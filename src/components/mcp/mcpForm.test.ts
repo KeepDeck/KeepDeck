@@ -65,12 +65,20 @@ describe("the server form", () => {
       command: "npx",
       args: ["-y", "pkg"],
       env: { A: "1", URL: "http://h:1/p?q=2" },
+      shareConnection: true,
     });
   });
 
   it("leaves an empty token out of a remote server", () => {
     const draft = draftOfForm({ ...EMPTY_MCP_FORM, name: "r", transport: "http", url: "https://x/", bearerToken: " " });
-    expect(draft.body).toEqual({ transport: "http", url: "https://x/", headers: {} });
+    expect(draft.body).toEqual({ transport: "http", url: "https://x/", headers: {}, shareConnection: true });
+  });
+
+  // A new server shares unless its author turns it off; an existing one
+  // keeps what its file says, which for a file without the key is private.
+  it("starts a new server shared and opens an existing one as stored", () => {
+    expect(EMPTY_MCP_FORM.shareConnection).toBe("on");
+    expect(formOfDraft(local).shareConnection).toBe("off");
   });
 
   it("names the first line that is not key<sep>value", () => {

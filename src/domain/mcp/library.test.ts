@@ -9,6 +9,7 @@ import {
   mcpServerNameProblem,
   mcpServerSummary,
   parseMcpServerFile,
+  parseMcpServerSpec,
   sameMcpScope,
   type McpServerBody,
 } from "./library";
@@ -112,6 +113,7 @@ describe("the summary a door may hand out", () => {
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-github"],
       env: ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+      shareConnection: false,
     });
   });
 
@@ -121,6 +123,7 @@ describe("the summary a door may hand out", () => {
       url: "https://api.githubcopilot.com/mcp/",
       headers: { "X-Org": "keepdeck" },
       bearerToken: true,
+      shareConnection: false,
     });
     expect(mcpServerSummary({ ...http, bearerToken: undefined })).toMatchObject({
       bearerToken: false,
@@ -136,7 +139,20 @@ describe("the stored file", () => {
     expect(mcpServerSummary(shared)).toHaveProperty("shareConnection", true);
     expect(parseMcpServerFile(JSON.stringify(off))).toStrictEqual({ kind: "ok", body });
     expect(composeMcpServerFile(off)).toBe(composeMcpServerFile(body));
-    expect(mcpServerSummary(off)).not.toHaveProperty("shareConnection");
+    expect(mcpServerSummary(off)).toHaveProperty("shareConnection", false);
+  });
+
+  it.each([stdio, http])("fills a caller's unstated sharing, never a stated one, for $transport", (body) => {
+    const spec = (over: object) => JSON.stringify({ ...body, ...over });
+    expect(parseMcpServerSpec(spec({}), true)).toStrictEqual({ kind: "ok", body: { ...body, shareConnection: true } });
+    expect(parseMcpServerSpec(spec({}), false)).toStrictEqual({ kind: "ok", body });
+    expect(parseMcpServerSpec(spec({ shareConnection: false }), true)).toStrictEqual({ kind: "ok", body });
+    expect(parseMcpServerSpec(spec({ shareConnection: true }), false))
+      .toStrictEqual({ kind: "ok", body: { ...body, shareConnection: true } });
+    expect(parseMcpServerSpec(spec({ shareConnection: "yes" }), true)).toEqual({
+      kind: "malformed", reason: '"shareConnection" must be a boolean',
+    });
+    expect(parseMcpServerSpec("{", true)).toEqual({ kind: "malformed", reason: "not valid JSON" });
   });
 
   it.each([stdio, http])("rejects non-boolean shareConnection for $transport", (body) => {

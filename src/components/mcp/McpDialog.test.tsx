@@ -175,6 +175,7 @@ describe("McpDialog", () => {
           command: "npx",
           args: ["-y", "@modelcontextprotocol/server-github"],
           env: { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_x" },
+          shareConnection: true,
         },
       },
       "create",
@@ -204,8 +205,25 @@ describe("McpDialog", () => {
           url: "https://api.githubcopilot.com/mcp/",
           headers: { "X-Org": "keepdeck" },
           bearerToken: "ghp_y",
+          shareConnection: true,
         },
       },
+      "create",
+    );
+  });
+
+  it("creates a private server once sharing is turned off", async () => {
+    render();
+    act(() => present(buttonByTitle("New global server"), "buttonByTitle \"New global server\"").click());
+    type(input("mcp-name"), "local");
+    type(input("mcp-command"), "npx");
+    const sharing = input("mcp-share-connection");
+    expect(sharing.checked).toBe(true);
+    act(() => sharing.click());
+    await act(async () => present(button("Create"), "button \"Create\"").click());
+    expect(lib.save).toHaveBeenCalledWith(
+      { kind: "global" },
+      { name: "local", body: { transport: "stdio", command: "npx", args: [], env: {} } },
       "create",
     );
   });
@@ -245,7 +263,8 @@ describe("McpDialog", () => {
     await act(async () => present(button("Save"), "button \"Save\"").click());
     expect(lib.save).toHaveBeenCalledWith(
       { kind: "global" },
-      { name: "broken", body: { transport: "stdio", command: "npx", args: [], env: {} } },
+      // Its file says nothing anyone can read, so it is saved as a new server.
+      { name: "broken", body: { transport: "stdio", command: "npx", args: [], env: {}, shareConnection: true } },
       "update",
     );
   });

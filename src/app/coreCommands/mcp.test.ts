@@ -82,6 +82,12 @@ describe("the MCP-library set as MCP tools", () => {
       },
       required: ["scope", "name", "spec"],
     });
+    // The default an agent is told is the one a spec without the flag gets.
+    for (const tool of ["mcp_create", "mcp_update"]) {
+      expect(JSON.stringify(tools.get(tool))).toContain(
+        String.raw`Left out, it is true for a new server and unchanged on update.`,
+      );
+    }
   });
 });
 
@@ -106,6 +112,7 @@ describe("mcp.list and mcp.read", () => {
           command: "npx",
           args: ["-y", "@modelcontextprotocol/server-github"],
           env: ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+          shareConnection: false,
         },
         { name: "broken", malformed: 'unknown field "x"' },
       ]);
@@ -135,6 +142,7 @@ describe("mcp.list and mcp.read", () => {
         url: "https://mcp.example/",
         headers: {},
         bearerToken: true,
+        shareConnection: false,
       });
     }
     // The caller's OWN workspace, not the one on screen (ws-1 is active).
@@ -156,9 +164,35 @@ describe("mcp.create and mcp.update", () => {
     if (result.ok) expect(result.value).toEqual({ name: "github" });
     expect(mcpLibrary.create).toHaveBeenCalledWith(
       { kind: "global" },
-      { name: "github", body: github },
+      { name: "github", body: { ...github, shareConnection: true } },
       null,
     );
+  });
+
+  it("creates a server shared unless the spec says otherwise", async () => {
+    const { registry, mcpLibrary } = setup([workspace({})]);
+    const spec = JSON.stringify({ ...github, shareConnection: false });
+
+    await registry.execute("mcp.create", { scope: "global", name: "github", spec }, PERSON);
+
+    expect(mcpLibrary.create).toHaveBeenCalledWith({ kind: "global" }, { name: "github", body: github }, null);
+  });
+
+  // An agent rewrites a server from what mcp.read showed it; leaving the
+  // flag out must not flip a private server to shared, or back.
+  it.each([
+    ["a private server", github, undefined, github],
+    ["a shared server", { ...github, shareConnection: true }, undefined, { ...github, shareConnection: true }],
+    ["a server the spec turns off", { ...github, shareConnection: true }, false, github],
+  ])("keeps the sharing of %s on update unless the spec states it", async (_, stored, stated, written) => {
+    const { registry, mcpLibrary } = setup([workspace({})]);
+    vi.mocked(mcpLibrary.read).mockResolvedValue({ name: "github", body: stored });
+    const spec = JSON.stringify({ ...github, ...(stated === undefined ? {} : { shareConnection: stated }) });
+
+    await registry.execute("mcp.update", { scope: "global", name: "github", spec }, PERSON);
+
+    expect(mcpLibrary.read).toHaveBeenCalledWith({ kind: "global" }, "github");
+    expect(mcpLibrary.update).toHaveBeenCalledWith({ kind: "global" }, { name: "github", body: written }, null);
   });
 
   it("refuses a spec the codec cannot carry, in the codec's words, before any call", async () => {
@@ -181,6 +215,7 @@ describe("mcp.create and mcp.update", () => {
 
   it("updates through the library, which refuses what is not there", async () => {
     const { registry, mcpLibrary } = setup([workspace({})]);
+    vi.mocked(mcpLibrary.read).mockRejectedValue(new Error('No server "github" in the global library'));
     vi.mocked(mcpLibrary.update).mockRejectedValue(new Error('No server "github" in the global library'));
 
     const result = await registry.execute(
@@ -191,7 +226,10 @@ describe("mcp.create and mcp.update", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain('No server "github"');
-    expect(mcpLibrary.update).toHaveBeenCalledWith({ kind: "global" }, { name: "github", body: github }, null);
+    // Nothing to keep: the spec gets a new server's default.
+    expect(mcpLibrary.update).toHaveBeenCalledWith(
+      { kind: "global" }, { name: "github", body: { ...github, shareConnection: true } }, null,
+    );
   });
 });
 
@@ -209,7 +247,9 @@ describe("an agent's MCP library write names its writer", () => {
     await registry.execute("mcp.delete", { scope: "global", name: "github" }, PERSON);
 
     const writer = expect.objectContaining({ workspace: "ws-1", pane: "p1" });
-    expect(mcpLibrary.create).toHaveBeenCalledWith({ kind: "global" }, { name: "github", body: github }, writer);
+    expect(mcpLibrary.create).toHaveBeenCalledWith(
+      { kind: "global" }, { name: "github", body: { ...github, shareConnection: true } }, writer,
+    );
     expect(mcpLibrary.remove).toHaveBeenNthCalledWith(1, { kind: "global" }, "github", writer);
     expect(mcpLibrary.remove).toHaveBeenNthCalledWith(2, { kind: "global" }, "github", null);
   });
