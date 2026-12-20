@@ -6,6 +6,7 @@
 import {
   type AgentContribution,
   type ForkPlanInput,
+  type ForkPreparation,
   type McpServerSpec,
   type SpawnArmOutput,
   type SpawnPlanInput,
@@ -19,6 +20,7 @@ import {
   type SpawnPlan,
   type SpawnPlanContext,
 } from "./plans";
+import { servicePreparation } from "../../ipc/session";
 import { log } from "../../ipc/log";
 import { execCovers } from "../../plugins/capabilities/execCovers";
 import { mintBridgeToken, mintMcpToken } from "../ids";
@@ -240,6 +242,17 @@ async function paneBridge(paneId: string, ctx: SpawnPlanContext) {
   return { token, bridge, failure };
 }
 
+export interface ForkScope extends ForkPreparation {
+  onFinish(release: () => Promise<void>): void;
+}
+
+async function prepareService(plugin: string, scope: ForkScope): Promise<ForkPreparation> {
+  const { handoff, cancelled, onRollback } = scope;
+  await servicePreparation(plugin, handoff, true);
+  scope.onFinish(() => servicePreparation(plugin, handoff, false));
+  return { handoff, cancelled, onRollback };
+}
+
 /** What a plan is FOR — fresh spawn, resume, or fork. Resume/fork carry
  * their session facts; the hook that runs is the variant's. */
 type PlanVariant =
@@ -250,7 +263,7 @@ type PlanVariant =
       origin: ResumeOrigin;
       retry?: boolean;
     }
-  | { kind: "fork"; sessionId: string; sourceCwd: string; transcriptPath?: string };
+  | { kind: "fork"; sessionId: string; sourceCwd: string; transcriptPath?: string; preparation?: ForkScope };
 
 /** Only an ordinary fresh local launch may fall back to bare. Continuing a
  * session, targeting a remote or requiring a managed service must preserve
@@ -389,6 +402,7 @@ export async function buildPlan(
         ...base,
         sessionId: variant.sessionId,
         sourceCwd: variant.sourceCwd,
+        ...(connect && variant.preparation && { preparation: await prepareService(pluginId, variant.preparation) }),
         ...(variant.transcriptPath !== undefined && {
           transcriptPath: variant.transcriptPath,
         }),

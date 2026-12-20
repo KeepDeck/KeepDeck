@@ -109,6 +109,19 @@ where
             .await
     }
 
+    /// Keep a preparatory operation's service through binding or rollback.
+    pub async fn service_preparation(
+        &self,
+        plugin: String,
+        handoff: String,
+        begin: bool,
+    ) -> Result<(), String> {
+        self.table
+            .services
+            .preparation(plugin, handoff, begin)
+            .await
+    }
+
     /// Start the machine. Call where a tokio runtime is entered.
     pub fn start() -> SessionMachine<T> {
         let table = Arc::new(Table::default());
@@ -150,6 +163,7 @@ where
     /// stopped, of either mode ([`Event::PageGone`]).
     pub fn page_gone(&self) {
         self.page_epoch.fetch_add(1, Ordering::AcqRel);
+        self.table.services.drop_preparations();
         self.machine.send(Event::PageGone);
     }
 

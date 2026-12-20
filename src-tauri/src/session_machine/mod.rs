@@ -290,6 +290,16 @@ pub async fn pty_open<R: tauri::Runtime>(
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn pty_service_preparation(
+    sessions: tauri::State<'_, SessionMachine>,
+    plugin: String,
+    handoff: String,
+    begin: bool,
+) -> Result<(), String> {
+    sessions.service_preparation(plugin, handoff, begin).await
+}
+
 #[tauri::command(async)]
 pub fn pty_write(
     sessions: tauri::State<'_, SessionMachine>,

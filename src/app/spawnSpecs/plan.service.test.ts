@@ -6,6 +6,9 @@ import { buildPlan } from "./plan";
 import { planReports } from "./plans";
 import { agentContribution, ctx, installedPlugin, spawnPluginsWith, ws } from "./planTestSupport";
 
+const prepare = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../ipc/session", () => ({ servicePreparation: prepare }));
+
 const client: SharedClientPlan = {
   service: {
     key: "v1",
@@ -34,6 +37,24 @@ function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "h
 }
 
 describe("shared server launch", () => {
+  it.each(["builtin", "external"] as const)("limits live rollback to built-in local services (%s)", async (source) => {
+    const { plugins, agent, facts } = setup(source);
+    const preparation = { handoff: "key", cancelled: () => false, onRollback: vi.fn() };
+    const onFinish = vi.fn<(release: () => Promise<void>) => void>();
+    const seen = vi.fn();
+    agent.entry.hooks["fork.plan"] = async (input) => { seen(input.preparation); };
+    const { plan } = await buildPlan(plugins, agent, facts, ctx, {
+      kind: "fork", sessionId: "session", sourceCwd: "/repo", preparation: { ...preparation, onFinish },
+    });
+    expect(seen).toHaveBeenCalledWith(source === "builtin" ? preparation : undefined);
+    expect(plan).not.toHaveProperty("preparation");
+    if (source === "builtin") {
+      expect(prepare).toHaveBeenCalledWith("test.agent", "key", true);
+      await onFinish.mock.calls[0][0]();
+      expect(prepare).toHaveBeenLastCalledWith("test.agent", "key", false);
+    } else expect(onFinish).not.toHaveBeenCalled();
+  });
+
   it("scopes only the service to the group and keeps tools on each PTY", async () => {
     const { plugins, agent, facts, shared, spawn, mcpAccess } = setup();
     const paneBridgeDir = vi.fn(ctx.paneBridgeDir);

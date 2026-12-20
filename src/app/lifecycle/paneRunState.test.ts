@@ -14,7 +14,7 @@ const DISCARD: Discard = { plugin: "keepdeck.claude", onceStarted: ["/kd/spec"],
 const fork: Cmd = { kind: "fork", workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT };
 const BUILT: Built<null> = { kind: "built", value: null };
 
-function rig(build: () => Promise<Built<Discard>> = () => Promise.resolve({ kind: "built", value: DISCARD })) {
+function rig(build: RunStatePorts["buildFork"] = () => Promise.resolve({ kind: "built", value: DISCARD })) {
   let accept: (bound: { paneId: string }) => void = () => {};
   const ports: RunStatePorts = {
     buildFork: vi.fn(build),
@@ -49,6 +49,47 @@ describe("the pane's run state, as the machine commands it", () => {
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-2");
   });
 
+  it("keeps a late fork rollback until that operation retires the unbound pane", async () => {
+    const undo = vi.fn(async () => {});
+    const release = vi.fn(async () => {});
+    let finish!: () => void;
+    const { runState, forkStep, carry } = rig(async ({ preparation }) => {
+      expect(preparation?.cancelled()).toBe(false);
+      await new Promise<void>((resolve) => { finish = resolve; });
+      expect(preparation?.cancelled()).toBe(true);
+      preparation?.onFinish(release);
+      preparation?.onRollback(undo);
+      return { kind: "built", value: DISCARD };
+    });
+    const building = carry(forkStep, fork);
+    await carry(runState, { kind: "dropBuild", op: 3 });
+    finish();
+    await building;
+    const retire = { kind: "retire", workspace: "ws-a", pane: "pane-7" } as const;
+    await carry(runState, retire, 4);
+    expect(undo).not.toHaveBeenCalled();
+    await carry(runState, retire);
+    await carry(runState, retire);
+    expect(undo).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+    expect(undo).toHaveBeenCalledBefore(release);
+  });
+
+  it("never rolls back a fork after the binding was accepted", async () => {
+    const undo = vi.fn(async () => {});
+    const release = vi.fn(async () => {});
+    const { runState, forkStep, carry, bind } = rig(async ({ preparation }) => {
+      preparation?.onFinish(release);
+      preparation?.onRollback(undo);
+      return { kind: "built", value: DISCARD };
+    });
+    await carry(forkStep, fork);
+    bind("pane-7");
+    expect(release).toHaveBeenCalledOnce();
+    await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-7" });
+    expect(undo).not.toHaveBeenCalled();
+  });
+
   it("calls the fork hook, hands back the scaffolding it declared, and says the call ended", async () => {
     const { ports, forkStep, carry } = rig();
     expect(await carry(forkStep, fork)).toEqual({ kind: "forked", discard: DISCARD });
@@ -64,7 +105,7 @@ describe("the pane's run state, as the machine commands it", () => {
   it("hands the build its own ask's draft, and gives the machine a build's refusal as the owner's", async () => {
     const { ports, runState, forkStep, carry } = rig(() => Promise.resolve({ kind: "refused", why: { kind: "notAsked" } }));
     expect(await carry(forkStep, fork)).toEqual({ kind: "rejected", why: { kind: "notAsked" } });
-    expect(ports.buildFork).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT, plan: { op: 3, index: 0 } });
+    expect(ports.buildFork).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT, plan: { op: 3, index: 0 }, preparation: expect.objectContaining({ cancelled: expect.any(Function), onRollback: expect.any(Function) }) });
     expect(ports.hookEnded).toHaveBeenCalledWith(3);
     vi.mocked(ports.buildResume).mockResolvedValue({ kind: "refused", why: { kind: "unreadable", what: "agent" } });
     expect(await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: null })).toEqual({

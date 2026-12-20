@@ -999,6 +999,38 @@ async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn preparations_end_independently_on_rollback_and_page_loss() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("client.sh"), "echo pane >> clients").unwrap();
+    for (index, key) in ["a", "b"].into_iter().enumerate() {
+        machine
+            .service_preparation("example".into(), key.into(), true)
+            .await
+            .unwrap();
+        let mut target = shared_spec(root);
+        target.service.as_mut().unwrap().handoff = Some(key.into());
+        let pane = connect(&machine, index as u64 + 1, target).await.unwrap();
+        wait_for_lines(&root.join("clients"), index + 1).await;
+        machine.stop_and_wait(pane).await;
+    }
+    for (plugin, key) in [("example", "a"), ("example", "a"), ("other", "b")] {
+        machine
+            .service_preparation(plugin.into(), key.into(), false)
+            .await
+            .unwrap();
+    }
+    assert!(!root.join("stops").exists());
+    machine.page_gone();
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() {
     let machine = SessionMachine::<Tag>::start();
     let dir = tempfile::tempdir().unwrap();

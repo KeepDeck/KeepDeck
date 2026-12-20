@@ -16,15 +16,16 @@ import {
   contributionSupportsFork,
   contributionSupportsResume,
 } from "../../plugins/agents/implementation";
-import type { AgentContribution } from "@keepdeck/plugin-api";
+import type { AgentContribution, ForkPlanInput } from "@keepdeck/plugin-api";
 import type { InstalledPlugin } from "../../plugins/model/installed";
 import type { Contribution } from "../../plugins/registries/contributions";
 import type { PluginManager } from "../pluginManager";
 import { buildAndCache, askedPlanOf } from "./cache";
-import { buildPlan, findAgent, type DeclaredDiscard, type PaneSpawnFacts } from "./plan";
+import { buildPlan, findAgent, type DeclaredDiscard, type ForkScope, type PaneSpawnFacts } from "./plan";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export * from "./plans";
+export type { ForkScope } from "./plan";
 // Named, not a star: `resetPaneSpawnSpecs` is a test-only API (the cache is
 // module-global state, which is the actual defect) and a star put it on the
 // FEATURE's door, where every consumer could reach it. Tests import it from
@@ -168,7 +169,7 @@ export async function buildForkSpec(
   agentType: string,
   facts: PaneSpawnFacts,
   ctx: SpawnPlanContext,
-  fork: { sessionId: string; sourceCwd: string; transcriptPath?: string },
+  fork: Pick<ForkPlanInput, "sessionId" | "sourceCwd" | "transcriptPath"> & { preparation?: ForkScope },
   plan?: CommandId,
 ): Promise<DeclaredDiscard> {
   const agent = findAgent(plugins, agentType);
