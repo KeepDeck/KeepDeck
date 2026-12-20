@@ -111,6 +111,7 @@ fn plan(root: &Path) -> SharedService {
         client_config: None,
         channel_env: None,
         handoff: None,
+        client_endpoint: None,
     }
 }
 

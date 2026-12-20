@@ -35,6 +35,11 @@ pub struct SharedService {
     // A short-lived operation identifier, never part of server identity.
     #[ts(optional)]
     pub handoff: Option<String>,
+    /// Where the client connects instead of the server: a built-in native
+    /// adapter's own endpoint in front of it. Never read from the page.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub client_endpoint: Option<String>,
 }
 
 /// A loopback URL announced on stdout, or an endpoint in a private directory.

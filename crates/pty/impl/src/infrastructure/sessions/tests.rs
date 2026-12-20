@@ -858,6 +858,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
         client_arg_index: None,
         channel_env: None,
         handoff: None,
+        client_endpoint: None,
         plugin: "example".into(),
         inherit_env: None,
         key: "v1".into(),

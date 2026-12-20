@@ -249,10 +249,13 @@ impl Lease {
     pub(super) fn prepare(&self, client: &mut PtySpec, plan: &SharedService) -> Result<(), String> {
         self.endpoint(|process, endpoint| {
             let index = plan.client_arg_index.unwrap_or_default();
-            client.args.splice(
-                index..index,
-                [plan.client_flag.clone(), process.endpoint().to_owned()],
-            );
+            let address = plan
+                .client_endpoint
+                .as_deref()
+                .unwrap_or(process.endpoint());
+            client
+                .args
+                .splice(index..index, [plan.client_flag.clone(), address.to_owned()]);
             if let (Some(name), Some(directory)) = (&plan.channel_env, &endpoint.channel) {
                 client
                     .env
