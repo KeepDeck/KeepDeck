@@ -114,16 +114,15 @@ describe("the commands", () => {
     expect(recipeV1.deleteArgs("ses_c")).toEqual(["session", "delete", "ses_c"]);
   });
 
-  it("2.x: `session` commands, each with its own server, the import told its directory", () => {
-    expect(recipeV2.exportArgs("ses_s")).toEqual(["session", "export", "ses_s", "--standalone"]);
+  it("2.x: `session` commands, the host adding the shared endpoint, the import told its directory", () => {
+    expect(recipeV2.exportArgs("ses_s")).toEqual(["session", "export", "ses_s"]);
     expect(recipeV2.importArgs("/tmp/f.json", "/repo")).toEqual([
       "session",
       "import",
       "/tmp/f.json",
       "--directory",
       "/repo",
-      "--standalone",
     ]);
-    expect(recipeV2.deleteArgs("ses_c")).toEqual(["session", "delete", "ses_c", "--standalone"]);
+    expect(recipeV2.deleteArgs("ses_c")).toEqual(["session", "delete", "ses_c"]);
   });
 });

@@ -94,17 +94,25 @@ const input = {
   cwd: "/repo",
 };
 
+const connected = {
+  ...input,
+  mcp: { servers: [{
+    name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [],
+    deckSocket: { path: "/fixture/socket", client: "client-secret" },
+  }] },
+};
+
 describe("shared OpenCode server", () => {
   const direct = {
     command: "opencode",
-    args: ["--standalone"],
+    args: [],
     env: [
       ["OPENCODE_CONFIG_CONTENT", '{"plugin":["/fixture/keepdeck-plugin"],"experimental":{"location_idle_timeout":false}}'],
       [DECK_SOCKET_ENV, '{"path":"/fixture/socket","client":"client-secret"}'],
     ] as [string, string][],
   };
   const shared = (agent: AgentContribution) => (launch: { cwd: string; cliVersion?: string }) =>
-    present(agent.hooks["service.connect"], "service.connect")({ ...input, ...launch }, direct);
+    present(agent.hooks["service.connect"], "service.connect")({ ...connected, ...launch }, direct);
   const service = {
     key: "opencode-2.6.4",
     command: "opencode",
@@ -123,18 +131,19 @@ describe("shared OpenCode server", () => {
     const launch = { cwd: "/repo", cliVersion: "opencode v2.6.4" };
     expect(await plan(launch)).toEqual({ service, args: [] });
     stored.sharedServer = false;
-    expect(await plan(launch)).toBeNull();
+    await expect(plan(launch)).rejects.toThrow("Enable Share");
     stored.sharedServer = true;
     for (const cliVersion of [undefined, "unknown", "1.19.3", "2.6.3", "3.0.0"]) {
-      expect(await plan({ ...launch, cliVersion })).toBeNull();
+      await expect(plan({ ...launch, cliVersion })).rejects.toThrow("OpenCode");
     }
     expect(await plan(launch)).toEqual({ service, args: [] });
     const connect = present(agent.hooks["service.connect"], "service.connect");
-    expect(await connect({ ...input, ...launch }, { ...direct, env: [] })).toBeNull();
-    expect(await connect({ ...input, ...launch, mcp: { servers: [
+    await expect(connect({ ...connected, ...launch }, { ...direct, env: [] })).rejects.toThrow("plugin");
+    await expect(connect({ ...connected, ...launch, mcp: { servers: [
+      ...connected.mcp.servers,
       { name: "extra", transport: "stdio", command: "external", args: [] },
-    ] } }, direct)).toBeNull();
-    const resumed = await connect({ ...input, ...launch }, { ...direct, args: ["--standalone", "-s", SRC] });
+    ] } }, direct)).rejects.toThrow("additional MCP");
+    const resumed = await connect({ ...connected, ...launch }, { ...direct, args: ["-s", SRC] });
     expect(resumed).toEqual({ service, args: ["-s", SRC] });
     expect(JSON.stringify(resumed)).not.toContain("client-secret");
     expect((await plan({ ...launch, cliVersion: "2.6.5" }))?.service.key).not.toBe(service.key);
@@ -180,7 +189,7 @@ describe("shared OpenCode server", () => {
     const agent = activate(null, fake.ports.services, stored, "opencode-native");
     const plan = shared(agent);
     const launch = { cwd: "/repo", cliVersion: "0.1.0-preview.6" };
-    expect(await plan(launch)).toBeNull();
+    await expect(plan(launch)).rejects.toThrow("Enable Share");
     expect(spawn).not.toHaveBeenCalled();
     delete stored.sharedServer;
     expect(await plan(launch)).toEqual({
@@ -190,14 +199,14 @@ describe("shared OpenCode server", () => {
       args: [],
     });
     expect(spawn.mock.calls[0][0]).toMatchObject({ command: "opencode", args: ["--version"] });
-    const resume = await present(agent.hooks["service.connect"], "service.connect")({ ...input, ...launch }, {
-      ...direct, args: ["--standalone", "-s", SRC], env: [...direct.env, ["KEEPDECK_OPENCODE_SESSION", SRC]],
+    const resume = await present(agent.hooks["service.connect"], "service.connect")({ ...connected, ...launch }, {
+      ...direct, args: ["-s", SRC], env: [...direct.env, ["KEEPDECK_OPENCODE_SESSION", SRC]],
     });
     expect(resume?.env).toContainEqual(["OPENCODE_KEEPDECK_SESSION", SRC]);
     expect(JSON.stringify(resume?.service)).not.toContain(SRC);
   });
 
-  it("keeps the normal Native path if opencode is missing, old or exits unsuccessfully", async () => {
+  it("blocks the Native launch if opencode is missing, old or exits unsuccessfully", async () => {
     for (const ports of [
       {},
       opencodeServices({ answer: () => ({ text: "1.18.1", code: 0 }) }),
@@ -205,19 +214,20 @@ describe("shared OpenCode server", () => {
     ]) {
       const agent = activate(null, ports, { sharedServer: true }, "opencode-native");
       const plan = shared(agent);
-      expect(await plan({ cwd: "/repo", cliVersion: "0.12.0" })).toBeNull();
+      await expect(plan({ cwd: "/repo", cliVersion: "0.12.0" })).rejects.toThrow("2.6.4");
     }
   });
 
-  it("stops a stalled version probe before falling back to Native", async () => {
+  it("stops a stalled version probe and blocks the Native launch", async () => {
     vi.useFakeTimers();
     try {
       const fake = fakeOpencode({ generation: 2, hang: () => true });
       const agent = activate(null, fake.ports.services, { sharedServer: true }, "opencode-native");
       const plan = shared(agent);
       const pending = plan({ cwd: "/repo", cliVersion: "0.12.0" });
+      const error = expect(pending).rejects.toThrow("2.6.4");
       await vi.advanceTimersByTimeAsync(3_000);
-      expect(await pending).toBeNull();
+      await error;
       expect(fake.kills.count).toBe(1);
     } finally {
       vi.useRealTimers();
@@ -237,9 +247,9 @@ describe("opencode plugin hooks", () => {
       skills: { dir: "/fixture/skills", skills: [] },
       mcp: { servers: [{ name: "fixture", transport: "stdio" as const, command: "/fixture/server", args: [] }] },
     };
-    for (const hook of ["spawn.plan", "resume.plan", "fork.plan"] as const) {
+    for (const hook of ["spawn.plan", "resume.plan"] as const) {
       const out = output();
-      await present(agent.hooks[hook], hook)({ ...local, sessionId: SRC, sourceCwd: local.cwd }, out);
+      await present(agent.hooks[hook], hook)({ ...local, sessionId: SRC }, out);
       const configs = out.env.filter(([name]) => name === "OPENCODE_CONFIG_CONTENT");
       expect(configs).toHaveLength(1);
       expect(JSON.parse(configs[0][1])).toEqual({
@@ -388,9 +398,10 @@ describe("opencode plugin hooks", () => {
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
     const resume = output();
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
-    const fork = output();
-    await present(agent.hooks["fork.plan"], "the fork.plan hook")({ ...v2, sessionId: SRC, sourceCwd: "/repo" }, fork);
-    for (const plan of [spawn, resume, fork]) {
+    await expect(present(agent.hooks["fork.plan"], "fork")(
+      { ...v2, cliVersion: "2.6.4", sessionId: SRC, sourceCwd: "/repo" }, output(),
+    )).rejects.toThrow("additional MCP");
+    for (const plan of [spawn, resume]) {
       expect(servers(plan)).toEqual(["fs"]);
       expect(decodeDeckSocket(handed(plan))).toEqual(deckSocket);
     }
@@ -741,12 +752,10 @@ describe("opencode plugin hooks", () => {
     expect(agent.status?.wake).toBe("bridge");
   });
 
-  it("gives a 2.x pane a server of its own on spawn, resume and fork, and a 1.x pane none", async () => {
-    // Without it every 2.x pane joins one background service that loaded the
-    // plugin with the first pane's environment; 1.x exits on the flag.
+  it("shares the local service on spawn, resume and fork", async () => {
     const agent = activate("/App/resources", opencodeServices({ generation: 2 }));
-    const v2 = { ...input, cliVersion: "opencode v2.1.2" };
-
+    const v2 = { ...connected, cliVersion: "opencode v2.6.4" };
+    const connect = present(agent.hooks["service.connect"], "service.connect");
     const spawn = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
     const resume = output();
@@ -754,7 +763,10 @@ describe("opencode plugin hooks", () => {
     const fork = output();
     await present(agent.hooks["fork.plan"], "the fork.plan hook")({ ...v2, sessionId: SRC, sourceCwd: "/repo" }, fork);
     for (const plan of [spawn, resume, fork]) {
-      expect(plan.args).toContain("--standalone");
+      expect(plan.args).not.toContain("--standalone");
+      const client = present(await connect(v2, plan), "shared client");
+      expect(client.service.key).toBe("opencode-2.6.4");
+      expect(!!client.service.handoff).toBe(plan === fork);
       expect(plan.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
     }
 
@@ -764,7 +776,7 @@ describe("opencode plugin hooks", () => {
     expect(Object.fromEntries(v1.envDefaults ?? [])).not.toHaveProperty("OPENCODE_CLI_CONFIG_CONTENT");
   });
 
-  it("puts 2.x's own server ahead of the YOLO flag, and the session after both", async () => {
+  it("orders the client's YOLO flag before the session", async () => {
     // The order every 2.x launch has had since task-376: a reshuffle here is
     // no visible failure, so it is pinned exactly rather than by `toContain`.
     const agent = activate("/App/resources");
@@ -772,25 +784,23 @@ describe("opencode plugin hooks", () => {
 
     const spawn = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
-    expect(spawn.args).toEqual(["--standalone", "--dangerously-skip-permissions"]);
+    expect(spawn.args).toEqual(["--dangerously-skip-permissions"]);
     // ...and the plan says the launch starts in YOLO.
     expect(spawn.yolo).toBe(true);
 
     const resume = output();
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
-    expect(resume.args).toEqual(["--standalone", "--dangerously-skip-permissions", "-s", "ses_x"]);
+    expect(resume.args).toEqual(["--dangerously-skip-permissions", "-s", "ses_x"]);
   });
 
   it("names a 2.x pane's resumed session in its environment too, and only there", async () => {
-    // Under --standalone the plugin runs in a child that never sees `-s`
-    // (task-382); the environment reaches it. 1.x reads its own arguments,
-    // and a fresh spawn has no session to name.
+    // The TUI worker needs the conversation ID before the first event.
     const agent = activate("/App/resources");
     const v2 = { ...input, cliVersion: "opencode v2.1.2" };
 
     const resume = output();
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_r" }, resume);
-    expect(resume.args).toEqual(["--standalone", "-s", "ses_r"]);
+    expect(resume.args).toEqual(["-s", "ses_r"]);
     expect(Object.fromEntries(resume.env)[OPENCODE_SESSION_ENV]).toBe("ses_r");
     // The name the plugin reads (resources/keepdeck-plugin/opencode-v2.js).
     expect(OPENCODE_SESSION_ENV).toBe("KEEPDECK_OPENCODE_SESSION");

@@ -1,3 +1,4 @@
+import { forkService } from "./forkService.test-support";
 import { describe, expect, it } from "vitest";
 import type { ForkPlanInput, PluginSqlite, ResumePlanInput } from "@keepdeck/plugin-api";
 import { fakeOpencode, v1Session, v2Session } from "./fakeOpencode.test-support";
@@ -94,12 +95,12 @@ describe("forking", () => {
       sessions: { [ID]: v2Session(ID, "/repo/source") },
       sqlite: store({ v2: 7000 }),
     });
-    const args = await sessionOpening(fake.ports).fork(forkOn("2.1.4"));
+    const args = await sessionOpening(fake.ports).fork(forkOn("2.6.4"), forkService);
     expect(args).toHaveLength(2);
     expect(args[0]).toBe("-s");
     expect(args[1]).not.toBe(ID);
     expect(args).not.toContain("--fork");
-    expect(fake.runs[0]?.args).toEqual(["session", "export", ID, "--standalone"]);
+    expect(fake.runs[0]?.args).toEqual(["session", "export", ID]);
   });
 
   it("refuses another generation's session before anything runs", async () => {

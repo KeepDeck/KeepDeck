@@ -126,9 +126,8 @@ const reachedByPlugin = (
  * which runs in a session of its own, outside the pane's terminal. The deck
  * places a socket caller by that terminal, so a shim there is nobody's pane.
  * The plugin's deck tools (resources/keepdeck-plugin/deck-tools.js) call the
- * socket from a standalone server (placed through its parent) or the
- * managed service’s TUI client. The deck is left out of opencode's servers,
- * and its socket and secret are handed to the plugin.
+ * socket from the managed service’s TUI client. Only that terminal receives
+ * the socket and its secret.
  *
  * One part decides the plugin and both halves of the handoff, so a pane never
  * offers KeepDeck's tools twice, and never loses them to one half missing: a
@@ -272,17 +271,10 @@ export function localServerConfig(config: Record<string, unknown> = {}) {
   return { ...config, experimental: { ...experimental, location_idle_timeout: false } };
 }
 
-/**
- * 2.x arguments: `--standalone` first.
- *
- * Without it every 2.x process on the machine joins one background service,
- * which loads KeepDeck's plugin once, with the environment of whichever pane
- * started it — so every other pane's reports would carry that pane's bridge.
- * 1.x has no such flag and EXITS on it (1.19.3, measured).
- */
+// The host inserts --server when the shared process has passed its readiness probe.
 const invocationV2 = (client?: Client) => part((input, draft) => {
   draft.config = localServerConfig(draft.config);
-  draft.args.push("--standalone", ...yoloSwitch(input, draft, yoloFlags(client)));
+  draft.args.push(...yoloSwitch(input, draft, yoloFlags(client)));
 });
 
 /**
@@ -326,12 +318,7 @@ const remoteServer = (endpoint: string, client?: Client) =>
  * — THE place the target is read; the generation is version.ts's answer.
  * How a recorded session opens on top of the launch is opening.ts's.
  *
- * An unknown version runs as 1.x, the launch 1.x survives. A 2.x binary whose
- * version could not be read then gets neither `--standalone` nor the deck
- * tools: it joins opencode's shared service, and the MCP server it is handed
- * runs where no pane can place it, so the deck refuses it from its first
- * request and the pane has no KeepDeck tools until it is restarted. Only the
- * version probe keeps a 2.x pane right. */
+ * Local launches are validated by the plugin before this stage. */
 export function launchFor(
   ctx: LaunchPorts,
   input: LaunchInput,

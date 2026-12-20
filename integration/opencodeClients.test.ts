@@ -102,9 +102,13 @@ describe("the two OpenCode clients", () => {
     expect(restored.deck.state.workspaces[0].panes).toMatchObject(panes);
   });
 
-  it("runs Native 0.x with the 2.x protocol, including every command of a relocating fork", async () => {
+  it("runs Native 0.x and the 2.x relocating fork commands with the same server recipe", async () => {
     const sessionId = "ses_0db9e24cbffej1WlbsRKynAHf3";
-    const { services } = fakeOpencode({ generation: 2, sessions: { [sessionId]: v2Session(sessionId, "/src") } }).ports;
+    const { services } = fakeOpencode({
+      generation: 2,
+      sessions: { [sessionId]: v2Session(sessionId, "/src") },
+      answer: (run) => run.args[0] === "--version" ? { text: "opencode v2.6.4", code: 0 } : undefined,
+    }).ports;
     const spawn = vi.spyOn(services.sessions, "spawn");
     const agents: AgentContribution[] = [];
     await native.activate(fakePluginContext({
@@ -130,7 +134,11 @@ describe("the two OpenCode clients", () => {
     const plan = (): SpawnPlanOutput => ({ command: agent.detect.bin, args: [], env: [] });
     const input = {
       paneId: "pane-1", workspace: { id: "ws-1", instance: "i" }, cwd: "/target",
-      yolo: true, cliVersion: "0.1.0", sessionId, sourceCwd: "/src",
+      cliVersion: "0.1.0", sessionId, sourceCwd: "/src",
+      mcp: { servers: [{
+        name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [],
+        deckSocket: { path: "/fixture/socket", client: "synthetic" },
+      }] },
     };
     const fresh = plan(), resume = plan(), fork = plan();
     await present(agent.hooks["spawn.plan"], "spawn")(input, fresh);
@@ -143,13 +151,22 @@ describe("the two OpenCode clients", () => {
         tabs: { mode: "off" },
         plugins: ["mine", "/resources/keepdeck-plugin"],
       });
-      expect(out.args.slice(0, 2)).toEqual(["--standalone", "--auto"]);
+      expect(out.args).not.toContain("--standalone");
       expect(Object.fromEntries(out.env).OPENCODE_KEEPDECK_SCREEN_DIR).toBe("/plugin/ws-1/screen-pane-1");
     }
-    expect(resume.args.slice(2)).toEqual(["-s", sessionId]);
-    expect(fork.args.slice(2)).toEqual(["-s", expect.stringMatching(/^ses_/)]);
-    expect(fork.args[3]).not.toBe(sessionId);
-    expect(spawn.mock.calls.map(([spec]) => spec.command)).toEqual(Array(3).fill("opencode-native"));
+    expect(resume.args.slice(-2)).toEqual(["-s", sessionId]);
+    expect(fork.args.slice(-2)).toEqual(["-s", expect.stringMatching(/^ses_/)]);
+    expect(fork.args[fork.args.length - 1]).not.toBe(sessionId);
+    const connect = present(agent.hooks["service.connect"], "service.connect");
+    const client = present(await connect(input, fork), "Native server");
+    expect(client.args).toEqual(fork.args.slice(-2));
+    expect(client.service.handoff).toBeTruthy();
+    const commands = spawn.mock.calls.map(([spec]) => spec).filter((spec) => spec.args?.[0] === "session");
+    expect(commands.map((spec) => spec.args?.[1])).toEqual(["export", "export", "import"]);
+    for (const spec of commands) {
+      expect(spec).toMatchObject({ command: "opencode", service: client.service });
+      expect(spec.args).not.toContain("--standalone");
+    }
 
     // The TUI beside a remote server observes no pane's screen.
     const remote = plan();

@@ -34,6 +34,10 @@ export interface ForkRecipe<Document> {
   readImport(run: CommandRun, newSessionId: string): ImportReading;
   /** The deletion of a clone a refused fork imported. */
   deleteArgs(sessionId: string): readonly string[];
+  /** Shared server imports can commit after the client disconnects. */
+  shared?: {
+    confirms(run: CommandRun, clone: Rekeyed<Document>, directory: string): boolean;
+  };
   /** How a generation whose import only CLAIMS reads its clone back. */
   verify?: {
     args(newSessionId: string): readonly string[];
@@ -161,7 +165,7 @@ export const recipeV1: ForkRecipe<V1Export> = {
 };
 
 export const recipeV2: ForkRecipe<V2Export> = {
-  exportArgs: (sessionId) => ["session", "export", sessionId, "--standalone"],
+  exportArgs: (sessionId) => ["session", "export", sessionId],
   readExport: (run) => exported(run, isV2Export, "2.x"),
   rekey(document) {
     if (!isV2Export(document)) throw new Error("opencode export is not a 2.x session");
@@ -173,7 +177,6 @@ export const recipeV2: ForkRecipe<V2Export> = {
     file,
     "--directory",
     directory,
-    "--standalone",
   ],
   readImport(run, newSessionId) {
     if (said(run, `Imported session: ${newSessionId}`) && !exitedBadly(run)) {
@@ -182,5 +185,18 @@ export const recipeV2: ForkRecipe<V2Export> = {
     if (said(run, "Session already exists")) return { kind: "collision" };
     return failed(`opencode session import did not import ${newSessionId}: ${tail(run.text)}`);
   },
-  deleteArgs: (sessionId) => ["session", "delete", sessionId, "--standalone"],
+  shared: {
+    confirms(run, clone, directory) {
+      const reading = exported(run, isV2Export, "2.x");
+      if (reading.kind !== "document" || !isV2Export(reading.document)) return false;
+      const { info, messages } = reading.document;
+      const destination = info.location.directory;
+      return info.id === clone.newSessionId &&
+        typeof destination === "string" && sameDirectory(destination, directory) &&
+        info.title === clone.document.info.title &&
+        messages.length === clone.document.messages.length &&
+        messages.every((msg, index) => msg.id === clone.document.messages[index]?.id);
+    },
+  },
+  deleteArgs: (sessionId) => ["session", "delete", sessionId],
 };

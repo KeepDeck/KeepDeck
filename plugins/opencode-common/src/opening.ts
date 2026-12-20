@@ -19,11 +19,8 @@ import { missingFrom, refusalOf, verdictOn } from "./whereabouts";
 /**
  * 2.x: `-s`, and the same id in the environment.
  *
- * Under `--standalone` KeepDeck's plugin runs in the child `opencode serve`
- * the TUI starts, whose arguments carry no `-s` — but the environment passes
- * through (measured, task-382). Without it the pane stays unbound until the
- * resumed session says something, and the deck's ring delivers nothing in
- * the meantime: mail waits for the user's own turn.
+ * The TUI plugin needs the starting conversation before the first turn.
+ * The server can host many clients and never inherits this identifier.
  */
 export const OPENCODE_SESSION_ENV = "KEEPDECK_OPENCODE_SESSION";
 
@@ -85,11 +82,11 @@ export function sessionOpening(ports: OpeningPorts) {
       return opener.resume(input.sessionId);
     },
 
-    async fork(input: ForkPlanInput): Promise<readonly string[]> {
+    async fork(input: ForkPlanInput, service?: ForkPorts["service"]): Promise<readonly string[]> {
       const generation = generationOf(input.cliVersion, ports.client);
       const refused = await refusal(input, generation, false);
       if (refused) throw new Error(refused);
-      const forked = await OPENERS[generation].fork(ports, {
+      const forked = await OPENERS[generation].fork(service ? { ...ports, service } : ports, {
         ...input,
         missing: missingFrom(generation, input.cliVersion, input.sessionId, ports.client),
       });

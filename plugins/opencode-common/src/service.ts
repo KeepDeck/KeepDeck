@@ -1,4 +1,4 @@
-import type { AgentHooks, PluginSettings, SettingsField } from "@keepdeck/plugin-api";
+import type { AgentHooks, PluginSettings, SettingsField, SharedClientPlan, SpawnPlanInput } from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
 import { DECK_SOCKET_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import { OPENCODE_SESSION_ENV } from "./opening";
@@ -15,9 +15,7 @@ export function sharedServerField(client: Client): SettingsField {
     kind: "boolean",
     key: SHARED_SERVER,
     label: "Share a local server",
-    description: "Compatible local panes can share a server across project directories. " +
-      "Each terminal checks direct KeepDeck calls against its active conversation. " +
-      "YOLO panes and panes with extra injected MCP servers start separately. " + requirement,
+    description: "All local panes use one server per plugin. Turning this off prevents local launches. " + requirement,
     default: true,
   };
 }
@@ -34,32 +32,60 @@ async function nativeServerVersion(ctx: ExecPorts): Promise<string | undefined> 
   }
 }
 
-export function servicePlan(
-  ctx: ExecPorts & { settings: Pick<PluginSettings, "read"> },
-  client: Client,
-): NonNullable<AgentHooks["service.connect"]> {
-  return async ({ cliVersion, target, yolo, mcp, skills, cwd }, direct) => {
-    if (target || yolo || direct.args[0] !== "--standalone") return null;
-    // A library server can depend on values scoped to this terminal.
-    // Forwarding it without those values would silently drop its tools.
-    if (mcp?.servers.some((server) => server.transport !== "stdio" || !server.deckSocket)) return null;
+type ServicePorts = ExecPorts & { settings: Pick<PluginSettings, "read"> };
+
+export function validateOpenCode(ctx: ServicePorts, client: Client) {
+  return async (input: SpawnPlanInput) => {
+    if (input.target) return;
+    if ((await ctx.settings.read())[SHARED_SERVER] === false) {
+      throw new Error("Enable Share a local server in the OpenCode plugin settings to start a local pane.");
+    }
+    const version = opencodeVersion(input.cliVersion);
+    if (!version) throw new Error("Cannot determine the OpenCode client version. Check the CLI on PATH.");
+    if (client === "opencode") requireServerVersion(version);
+    if (input.yolo) throw new Error("Turn off YOLO. This OpenCode client cannot isolate permission overrides per pane.");
+    const servers = input.mcp?.servers;
+    if (servers && servers.length > 1) {
+      throw new Error("Shared OpenCode cannot isolate additional MCP servers. Remove them from this pane before starting.");
+    }
+    const deck = servers?.[0];
+    if (deck?.name !== "keepdeck" || deck.transport !== "stdio" ||
+        !deck.deckSocket?.client || !deck.deckSocket.path.startsWith("/")) {
+      throw new Error("A connected KeepDeck tool socket is required. Wait for KeepDeck to finish starting and retry.");
+    }
+  };
+}
+
+function requireServerVersion(version?: string): asserts version is string {
+  const [major, minor, patch] = (version ?? "").split(".").map(Number);
+  if (!version || major !== 2 || minor < 6 || (minor === 6 && patch < 4)) {
+    throw new Error("Install OpenCode 2.6.4 or later in the 2.x series on PATH to use the shared server.");
+  }
+}
+
+export function servicePlan(ctx: ServicePorts, client: Client) {
+  const validate = validateOpenCode(ctx, client);
+  // A fork must transfer the exact recipe used to import the session, even
+  // if settings or PATH change before the final terminal plan is requested.
+  const prepared = new WeakMap<object, SharedClientPlan["service"]>();
+  const connect: NonNullable<AgentHooks["service.connect"]> = async (input, direct) => {
+    if (input.target) return null;
+    const { cliVersion, skills, cwd } = input;
+    const previous = prepared.get(direct);
+    if (!previous) await validate(input);
     const config = direct.env.find(([name]) => name === "OPENCODE_CONFIG_CONTENT");
     const deck = direct.env.find(([name]) => name === DECK_SOCKET_ENV);
-    if (!config || !deck) return null;
-    const values = await ctx.settings.read();
-    if (values[SHARED_SERVER] === false) return null;
-    const clientVersion = opencodeVersion(cliVersion);
-    if (!clientVersion) return null;
+    if (!config || !deck) throw new Error("Cannot load the KeepDeck OpenCode plugin. Check the plugin installation.");
     const native = client === "opencode-native";
     const resumed = direct.env.find(([name]) => name === OPENCODE_SESSION_ENV);
-    const version = native ? await nativeServerVersion(ctx) : clientVersion;
-    if (!version?.startsWith("2.")) return null;
-    const [, minor, patch] = version.split(".").map(Number);
-    if (minor < 6 || (minor === 6 && patch < 4)) return null;
+    const clientVersion = opencodeVersion(cliVersion);
+    const version = previous ? undefined : native ? await nativeServerVersion(ctx) : clientVersion;
+    if (!previous) requireServerVersion(version);
     // The same server loads its inline config for every location. Deliver
     // the staged directory through the terminal for this location only.
     const common: Record<string, unknown> = JSON.parse(config[1]);
     delete common.skills;
+    if (common.mcp) throw new Error("The shared server cannot inherit MCP settings from a pane.");
     const env: [string, string][] = [...direct.env];
     if (skills) env.push(["OPENCODE_KEEPDECK_SKILLS", JSON.stringify({ cwd, dir: skills.dir })]);
     if (native) {
@@ -67,7 +93,7 @@ export function servicePlan(
       if (resumed) env.push(["OPENCODE_KEEPDECK_SESSION", resumed[1]]);
     }
     return {
-      service: {
+      service: previous ?? {
         key: native ? `${client}-${clientVersion}-${version}` : `opencode-${version}`,
         command: "opencode",
         args: ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
@@ -82,7 +108,17 @@ export function servicePlan(
       // Native passes only OPENCODE_* variables to the TUI plugin worker.
       ...(native && { clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE" }),
       ...((native || skills) && { env }),
-      args: direct.args.slice(1),
+      args: [...direct.args],
     };
+  };
+  return {
+    connect,
+    async prepareFork(input: SpawnPlanInput, output: Parameters<typeof connect>[1]) {
+      const plan = await connect(input, output);
+      if (!plan) throw new Error("Fork requires a local OpenCode server.");
+      const service = { ...plan.service, handoff: crypto.randomUUID() };
+      prepared.set(output, service);
+      return service;
+    },
   };
 }

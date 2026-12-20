@@ -14,12 +14,14 @@
  * timers and a bracket scanner in the same file as the prose a user reads on a
  * badge — and made the scanner untestable without spawning something.
  */
-import type { PluginSessionHandle, PluginSessions } from "@keepdeck/plugin-api";
+import type { PluginSessionHandle, PluginSessions, SharedClientPlan } from "@keepdeck/plugin-api";
 import type { Client } from "./version";
 
 /** What running a command needs from the host: its PTY sessions. */
 export interface ExecPorts {
   client?: Client;
+  /** A relocating fork holds one server through preparation and TUI startup. */
+  service?: SharedClientPlan["service"];
   services: { sessions: Pick<PluginSessions, "spawn"> };
 }
 
@@ -54,7 +56,9 @@ export async function runOpencode(
   cwd?: string,
   timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<CommandRun> {
-  const command = ctx.client ?? "opencode";
+  // Both 2.x clients run session commands with the matching server CLI.
+  // The host supplies --server and OPENCODE_PASSWORD at the PTY boundary.
+  const command = ctx.service ? "opencode" : ctx.client ?? "opencode";
   const chunks: Uint8Array[] = [];
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -65,7 +69,10 @@ export async function runOpencode(
       fn();
     };
     const spawned: Promise<PluginSessionHandle> = ctx.services.sessions.spawn(
-      { command, args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40 },
+      {
+        command, args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40,
+        ...(ctx.service && { service: ctx.service }),
+      },
       (event) => {
         if (event.type === "output") chunks.push(event.bytes);
         else finish(() => resolve({ text: decode(chunks), code: event.code }));
