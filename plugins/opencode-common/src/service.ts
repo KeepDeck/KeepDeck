@@ -43,7 +43,6 @@ export function validateOpenCode(ctx: ServicePorts, client: Client) {
     const version = opencodeVersion(input.cliVersion);
     if (!version) throw new Error("Cannot determine the OpenCode client version. Check the CLI on PATH.");
     if (client === "opencode") requireServerVersion(version);
-    if (input.yolo) throw new Error("Turn off YOLO. This OpenCode client cannot isolate permission overrides per pane.");
     const servers = input.mcp?.servers;
     if (servers && servers.length > 1) {
       throw new Error("Shared OpenCode cannot isolate additional MCP servers. Remove them from this pane before starting.");
@@ -76,6 +75,9 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
     const config = direct.env.find(([name]) => name === "OPENCODE_CONFIG_CONTENT");
     const deck = direct.env.find(([name]) => name === DECK_SOCKET_ENV);
     if (!config || !deck) throw new Error("Cannot load the KeepDeck OpenCode plugin. Check the plugin installation.");
+    if ((direct.yolo === true) !== (input.yolo === true)) {
+      throw new Error("The OpenCode terminal did not prepare the requested permission mode.");
+    }
     const native = client === "opencode-native";
     const resumed = direct.env.find(([name]) => name === OPENCODE_SESSION_ENV);
     const clientVersion = opencodeVersion(cliVersion);
@@ -90,6 +92,7 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
     if (skills) env.push(["OPENCODE_KEEPDECK_SKILLS", JSON.stringify({ cwd, dir: skills.dir })]);
     if (native) {
       env.push(["OPENCODE_KEEPDECK_DECK", deck[1]]);
+      if (direct.yolo) env.push(["OPENCODE_KEEPDECK_SKIPS_APPROVALS", "1"]);
       if (resumed) env.push(["OPENCODE_KEEPDECK_SESSION", resumed[1]]);
     }
     return {

@@ -182,6 +182,28 @@ describe("shared OpenCode server", () => {
     expect(b).toEqual(bare);
   });
 
+  it.each(["opencode", "opencode-native"] as const)("keeps %s automatic approval local to its terminal", async (client) => {
+    const native = client === "opencode-native";
+    const services = opencodeServices({ generation: 2, answer: () => ({ text: "opencode v2.6.4", code: 0 }) });
+    const agent = activate("/App/resources", services, {}, client);
+    const launch = async (yolo: boolean) => {
+      const input = { ...connected, yolo, cliVersion: native ? "0.1.0-preview.6" : "2.6.4" };
+      await present(agent.hooks["service.validate"], "validate")(input);
+      const direct = output();
+      await present(agent.hooks["spawn.plan"], "spawn")(input, direct);
+      const plan = present(await present(agent.hooks["service.connect"], "connect")(input, direct), "plan");
+      return { ...plan, env: Object.fromEntries(plan.env ?? direct.env) };
+    };
+    const manual = await launch(false);
+    const auto = await launch(true);
+    expect(auto.service).toEqual(manual.service);
+    expect(auto.args).toEqual([native ? "--auto" : "--dangerously-skip-permissions"]);
+    expect(manual.args).toEqual([]);
+    const key = native ? "OPENCODE_KEEPDECK_SKIPS_APPROVALS" : "KEEPDECK_OPENCODE_SKIPS_APPROVALS";
+    expect(auto.env[key]).toBe("1");
+    expect(manual.env[key]).toBeUndefined();
+  });
+
   it("shares by default on Native and skips the opencode probe when disabled", async () => {
     const stored: Record<string, unknown> = { sharedServer: false };
     const fake = fakeOpencode({ generation: 2, answer: () => ({ text: "opencode v2.6.4\r\n", code: 0 }) });

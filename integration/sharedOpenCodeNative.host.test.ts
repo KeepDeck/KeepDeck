@@ -122,7 +122,10 @@ function provider() {
   return { server, first, results, requests, release: () => release?.() };
 }
 
-describe.each(["opencode-native", "opencode"])("%s shared service", (client) => {
+describe.each([
+  ["opencode-native", false], ["opencode-native", true],
+  ["opencode", false], ["opencode", true],
+] as const)("%s shared service (second client auto = %s)", (client, auto) => {
   const isNative = client === "opencode-native";
   const host = useHost();
   it.skipIf(!serverBinary || (isNative && !nativeBinary) || process.platform !== "darwin")(
@@ -208,8 +211,13 @@ describe.each(["opencode-native", "opencode"])("%s shared service", (client) => 
         const a = await open(d, team, "lead", client);
         if (isNative) await approve(h, d, a, plugin);
         await h.until("approved TUI online", () => existsSync(foreground(a)), waitForClient);
+        const normal = d.stub.shared;
+        if (auto) d.stub.shared = {
+          ...normal, args: [launcher, isNative ? "--auto" : "--dangerously-skip-permissions"],
+        };
         const b = await open(d, team, "impl-1", client);
         await h.until("second TUI reuses approval", () => existsSync(foreground(b)), waitForClient);
+        d.stub.shared = normal;
         const [service] = generations(starts);
         const { channel, pid } = service;
         expect(existsSync(channel)).toBe(true);
@@ -222,14 +230,24 @@ describe.each(["opencode-native", "opencode"])("%s shared service", (client) => 
         // tool result, which can arrive after the host's key echo timeout.
         expect(d.output(a)).toContain("keepdeck_task_create");
         expect(model.results.has("alpha")).toBe(false);
+        if (auto) {
+          // B may automatically answer only its own prompt. Keep A's
+          // approval open until the host has applied B's role policy.
+          await d.type(b, "fixture-bravo");
+          await h.until("automatic answer in the second session", () => model.results.has("bravo"), waitForClient);
+          expect(asking(a)).toBe(true);
+          expect(model.results.has("alpha")).toBe(false);
+        }
         await d.type(a, "");
         await h.until("lead allowed", () => model.results.has("alpha"), waitForClient);
-        await d.type(b, "fixture-bravo");
-        await h.until("second panel asks permission", () => asking(b), waitForClient);
-        expect(asking(a)).toBe(false);
-        expect(d.output(b)).toContain("keepdeck_task_create");
-        expect(model.results.has("bravo")).toBe(false);
-        await d.type(b, "");
+        if (!auto) {
+          await d.type(b, "fixture-bravo");
+          await h.until("second panel asks permission", () => asking(b), waitForClient);
+          expect(asking(a)).toBe(false);
+          expect(d.output(b)).toContain("keepdeck_task_create");
+          expect(model.results.has("bravo")).toBe(false);
+          await d.type(b, "");
+        }
         await h.until("both roles receive a tool result", () => model.results.size === 2, waitForClient);
         expect(model.results.get("alpha")).toContain("task-1");
         expect(model.results.get("bravo")).toContain("assignee is set by whoever runs");
