@@ -7,6 +7,9 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   92 — MCP entries can opt into shareConnection. The host identifies
+ *        managed stdio references with libraryToolServer so built-ins can
+ *        route library tools through the terminal's authenticated socket.
  *   91 — Built-ins declaring service.connect require an authenticated local
  *        service. service.validate can reject before launch preparation.
  *        LaunchAdapter.fork receives the staged output and a handoff ID
@@ -38,7 +41,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 91;
+export const API_VERSION = 92;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;
