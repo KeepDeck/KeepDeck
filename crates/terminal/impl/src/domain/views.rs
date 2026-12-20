@@ -113,10 +113,14 @@
 //!   shown where the view is next drawn ([`seat`]), and the view stays
 //!   there, at the bottom too, until the person moves it. What it tells the
 //!   page is told when it changes ([`Effect::Found`]).
+//! - **The way ahead** ([`ahead`]). A view that moved, or glides, has the
+//!   record it comes to next read before its frame needs it, one at a time;
+//!   nothing it shows waits for that.
 
 #[cfg(test)]
 mod tests;
 
+mod ahead;
 pub(crate) mod corners;
 pub(crate) mod jump;
 pub(crate) mod opening;
@@ -255,6 +259,8 @@ pub struct Views {
     /// The next request for a record the text under a pointer takes: never
     /// the same one twice.
     texts: u64,
+    /// The next request for a record ahead of a view, the same way.
+    aheads: u64,
 }
 
 /// The lines of a screen no change of which was told yet: none above its
@@ -306,6 +312,8 @@ struct Row {
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
     wheel_up: Option<bool>,
+    /// What was asked for ahead of it, the way it moves.
+    ahead: Option<ahead::Ahead>,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -560,6 +568,17 @@ pub enum Event {
         caret: Option<Caret>,
         thumb: Option<Thumb>,
     },
+    /// What [`Effect::LookAhead`] found: the `record` missing first that
+    /// way, or none near.
+    Ahead {
+        view: ViewId,
+        attempt: Attempt,
+        toward: Toward,
+        record: Option<Reserve>,
+    },
+    /// The record asked for by `request` ([`Effect::ReadAhead`]) is loaded,
+    /// or cannot be read: either way it is not asked for again.
+    AheadAnswered { view: ViewId, request: RequestId },
     /// `view`'s frame on screen was drawn again ([`Effect::Refresh`]), its
     /// text input at `caret` and its thumb at `thumb`: the view stands, and
     /// owes, as it did.
@@ -694,6 +713,23 @@ pub enum Effect {
     },
     /// Withdraw this view's exact request, leaving other readers alone.
     CancelRead { view: ViewId, request: RequestId },
+    /// Find the record missing first `toward` older or newer lines past the
+    /// frame just shown in `view`, seated under `attempt`, and tell it
+    /// ([`Event::Ahead`]).
+    LookAhead {
+        view: ViewId,
+        attempt: Attempt,
+        toward: Toward,
+    },
+    /// Read this record whole before `view` comes to it, after whatever is
+    /// waited for: it takes the place of the one asked for before.
+    ReadAhead {
+        view: ViewId,
+        request: RequestId,
+        record: Reserve,
+    },
+    /// Withdraw this exact request of [`Effect::ReadAhead`].
+    CancelAhead { view: ViewId, request: RequestId },
     /// The terminal takes this size; once it has, its screen changed.
     Size(Grid),
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
@@ -882,6 +918,7 @@ impl Views {
             geometry: seating::Geometry::default(),
             last: Attempt::default(),
             texts: 0,
+            aheads: 0,
         }
     }
 
@@ -1264,6 +1301,7 @@ impl Row {
             gathering: None,
             published: None,
             wheel_up: None,
+            ahead: None,
             grid,
             input,
             position: Position::Follow,
@@ -1529,8 +1567,15 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             // A new target alone leaves the frame on screen as it was.
             if hidden || scaled || before.is_some_and(|old| old.grid != row.grid) {
                 row.published = None;
+                row.ahead = None;
             }
+            row.keep_ahead(revision);
             if renewed {
+                if wrote {
+                    row.withdraw_ahead();
+                } else if let Some(old) = before {
+                    row.turn_ahead(old);
+                }
                 let turn = wheel
                     .filter(|(id, _)| *id == view && !reset && !hidden)
                     .map(|(_, up)| up);
@@ -1577,6 +1622,8 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 moved.push(view);
             }
             row.forgive_gone_corner();
+            // After the draw: the frame may have asked for the same record.
+            after_draw.extend(before.and_then(|old| old.drops_ahead(view, Some(row))));
             if !settles && before.is_some_and(|old| !row.same_target(old)) {
                 // The click was on what the view showed before.
                 row.opening = None;
@@ -1644,6 +1691,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
+                    before_draw.extend(row.drops_ahead(*view, None));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
                 }
@@ -1917,7 +1965,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // A replacement is submitted to Reads under the same source.
             // Cancelling in between could withdraw a shared queued job.
             let mut next = state.clone();
+            let mut handed = None;
             if let Some(row) = next.rows.get_mut(&view) {
+                handed = row.hand_over(need);
                 row.read = FrameRead::Waiting {
                     request,
                     need,
@@ -1925,7 +1975,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     corner,
                 };
             }
-            to(next).run(Effect::RequestRead { view, request, need })
+            let next = to(next).run(Effect::RequestRead { view, request, need });
+            let handed = handed.map(|request| Effect::CancelAhead { view, request });
+            handed.into_iter().fold(next, Next::run)
         }
         Event::Loaded {
             view,
@@ -2022,7 +2074,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 .filter(|_| jumped)
                 .map(|pointer| Effect::Under { view, pointer });
             // So is the hit its search moved to: its glide stopped there.
-            if row.reveal.take().is_some() {
+            let revealed = row.reveal.take().is_some();
+            if revealed {
                 row.glide = None;
             }
             if position == Position::Follow {
@@ -2030,9 +2083,25 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // follows.
                 row.glide = None;
             }
+            let toward = row.heading(used).filter(|_| !jumped && !revealed);
+            if position == Position::Follow {
+                row.withdraw_ahead();
+            }
+            let look = toward.map(|toward| Effect::LookAhead {
+                view,
+                attempt,
+                toward,
+            });
             let next = next.caret_at(view, caret);
-            under.into_iter().fold(next, Next::run)
+            under.into_iter().chain(look).fold(next, Next::run)
         }
+        Event::Ahead {
+            view,
+            attempt,
+            toward,
+            record,
+        } => ahead::looked(state, view, attempt, toward, record),
+        Event::AheadAnswered { view, request } => ahead::answered(state, view, request),
         Event::Refreshed { view, caret, thumb } => {
             let mut next = state.clone();
             let Some(row) = next.rows.get_mut(&view) else {
@@ -2082,8 +2151,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // Drawn by the screen's change that comes next.
             for row in next.rows.values_mut() {
                 if switched {
-                    // Another buffer's lines: none of it is selected or
-                    // searched.
+                    // Another buffer's lines: none of it is selected,
+                    // searched or read ahead.
+                    row.ahead = None;
                     row.selection = None;
                     row.taking = None;
                     row.opening = None;

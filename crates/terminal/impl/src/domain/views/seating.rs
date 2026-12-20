@@ -32,7 +32,7 @@ pub(crate) struct Screen {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Geometry {
     screen: Option<Screen>,
-    revision: u64,
+    pub(super) revision: u64,
     buffer: u64,
 }
 
