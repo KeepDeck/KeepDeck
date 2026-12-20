@@ -14,6 +14,7 @@ use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::shown::{self, Halt, Painted, Shown, Whole};
 use crate::domain::frame::Viewport;
 use crate::domain::terminal::Grid;
+use crate::domain::under::Moment;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -297,6 +298,14 @@ impl Views {
     /// The revision of the screen last observed.
     pub(crate) fn revision(&self) -> u64 {
         self.geometry.revision
+    }
+
+    /// The screen last observed, as a reading of its text goes by it.
+    pub(crate) fn moment(&self) -> Moment {
+        Moment {
+            buffer: self.geometry.buffer,
+            revision: self.geometry.revision,
+        }
     }
 
     pub(crate) fn anchored(&mut self, view: ViewId, attempt: Attempt, tail: Option<Tail>) {

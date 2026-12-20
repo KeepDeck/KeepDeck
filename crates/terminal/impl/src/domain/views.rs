@@ -87,10 +87,11 @@
 //!   scrollbar's thumb, pages from its track, moves the shell's cursor on
 //!   an Option+click and shows the link under it underlined — read again
 //!   each time the view is drawn anew while the pointer stays still over
-//!   it, as its text may have moved. Each view keeps its selection, which
-//!   a person's input, a switch of the screens and the history's eviction
-//!   clear, and tells whether it has one and what the pointer shows over
-//!   it when that changes.
+//!   it, as its text may have moved, and once for each cell it moves to
+//!   ([`over`]). Each view keeps its selection, which a person's input, a
+//!   switch of the screens and the history's eviction clear, and tells
+//!   whether it has one and what the pointer shows over it when that
+//!   changes.
 //! - **The scrollbar** follows the display's style: beside the grid,
 //!   always shown, or over it, shown while the view scrolls and a second
 //!   after, and while the pointer is over it. Its thumb stands where the
@@ -115,12 +116,13 @@
 mod tests;
 
 pub(crate) mod jump;
+pub(crate) mod over;
 mod press;
 pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
 
-pub(crate) use press::{over_text, reads_text};
+pub(crate) use press::{over_text, reads_text, takes_link};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -138,15 +140,16 @@ use super::frame::{
 use super::gesture::CssPoint;
 use super::keys::{Page, Writer};
 use super::layout::{Listed, ViewId};
+use super::links;
 use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
-use super::reads::RequestId;
+use super::reads::{RequestId, Reserve};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
     self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
     Scanned, Search,
 };
-use super::selection::{Selection, Unit};
+use super::selection::Selection;
 use super::terminal::Grid;
 
 /// The cell of the display the views are shown on, and its scale: what
@@ -244,6 +247,9 @@ pub struct Views {
     geometry: seating::Geometry,
     /// The last attempt given.
     last: Attempt,
+    /// The next request for a record the text under a pointer takes: never
+    /// the same one twice.
+    texts: u64,
 }
 
 /// The lines of a screen no change of which was told yet: none above its
@@ -320,8 +326,12 @@ struct Row {
     heard: press::Heard,
     /// What the pointer over it shows, as last told.
     hover: Hover,
-    /// The link under the pointer, underlined.
-    link: Option<Unit>,
+    /// The link under the pointer as it was read there, underlined: where it
+    /// leads and from where to where it goes. Shared, as the views' state is
+    /// cloned at every step and an address may be long.
+    link: Option<Arc<links::Found>>,
+    /// How the reading of that link stands.
+    over: over::Over,
     /// The pointer over its text holding nothing, as last told: where what
     /// lies under it is read again when the text moves under it.
     hovering: Option<Pointer>,
@@ -564,6 +574,17 @@ pub enum Event {
         hit: Box<Hit>,
         tracking: bool,
     },
+    /// The reading of the link under `view`'s `pointer` came to `came`: told
+    /// right after the pointer, or what lies under it, with the link.
+    Sought {
+        view: ViewId,
+        pointer: Pointer,
+        came: over::Came,
+    },
+    /// The record asked for by `request` ([`Effect::ReadText`]) is loaded.
+    TextLoaded { view: ViewId, request: RequestId },
+    /// It cannot be read.
+    TextFailed { view: ViewId, request: RequestId },
     /// Select all of `view`'s buffer: its lines `first` to `last`.
     SelectAll {
         view: ViewId,
@@ -669,6 +690,23 @@ pub enum Effect {
     /// Tell `view` what lies under its still `pointer`, in the frame last
     /// shown ([`Event::Under`]).
     Under { view: ViewId, pointer: Pointer },
+    /// Read this record whole for the link under `view`'s pointer, behind
+    /// what the views show: it takes the place of the one asked for before.
+    ReadText {
+        view: ViewId,
+        request: RequestId,
+        reserve: Reserve,
+    },
+    /// Nothing waits for this request of `view`'s any more: drop it, and the
+    /// reading that did.
+    DropText { view: ViewId, request: RequestId },
+    /// Go on with the reading that waited for `request` and tell `view` what
+    /// lies under its still `pointer` ([`Event::Under`]).
+    GoOn {
+        view: ViewId,
+        request: RequestId,
+        pointer: Pointer,
+    },
     /// Whether `view` has a selection changed.
     Selected { view: ViewId, has: bool },
     /// What the pointer over `view` shows changed.
@@ -769,6 +807,7 @@ impl Views {
             changing: false,
             geometry: seating::Geometry::default(),
             last: Attempt::default(),
+            texts: 0,
         }
     }
 
@@ -790,7 +829,7 @@ impl Views {
             .selection
             .filter(Selection::has)
             .map(|selection| selection.highlight());
-        let link = row.link.map(|link| Highlight {
+        let link = row.link.as_deref().map(|link| Highlight {
             kind: HighlightKind::Link,
             start: link.start,
             end: link.end,
@@ -1159,6 +1198,7 @@ impl Row {
             heard: press::Heard::default(),
             hover: Hover::default(),
             link: None,
+            over: over::Over::Idle,
             hovering: None,
             thumb: None,
             over_bar: false,
@@ -1391,6 +1431,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     });
                 }
             }
+            before_draw.extend(
+                before
+                    .and_then(|old| old.over.dropped(&row.over))
+                    .map(|request| Effect::DropText { view, request }),
+            );
             let had = before.is_some_and(Row::selects);
             let hover = before.map_or(Hover::default(), |before| before.hover);
             let selected = (row.selects() != had).then_some(Effect::Selected {
@@ -1448,6 +1493,9 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
+                    let dropped = row.over.dropped(&over::Over::Idle);
+                    let view = *view;
+                    before_draw.extend(dropped.map(|request| Effect::DropText { view, request }));
                 }
             }
             _ => {}
@@ -1843,7 +1891,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             pointer,
             hit,
             tracking,
-        } => press::under(state, view, pointer, &hit, tracking),
+        } => press::under(state, view, pointer, *hit, tracking),
+        Event::Sought {
+            view,
+            pointer,
+            came,
+        } => over::sought(state, view, pointer, came),
+        Event::TextLoaded { view, request } => over::recorded(state, view, request, true),
+        Event::TextFailed { view, request } => over::recorded(state, view, request, false),
         Event::SelectAll { view, first, last } => state.changed(view, |row| {
             row.selection = Some(Selection::all(first, last));
         }),
@@ -1862,6 +1917,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     // searched.
                     row.selection = None;
                     row.link = None;
+                    row.over = over::Over::Idle;
                     row.finding = None;
                     row.answering = false;
                     row.reveal = None;
@@ -1869,7 +1925,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.deferred = None;
                 } else {
                     row.selection = row.selection.and_then(|selection| selection.clamp(first));
-                    row.link = row.link.filter(|link| link.start.line >= first);
+                    row.link = row.link.take().filter(|link| link.start.line >= first);
                 }
             }
             let searching: Vec<ViewId> = next
@@ -2051,6 +2107,7 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
         if !shows(view) {
             row.hovering = None;
             row.link = None;
+            row.over = over::Over::Idle;
             row.hover = Hover::default();
         }
     }

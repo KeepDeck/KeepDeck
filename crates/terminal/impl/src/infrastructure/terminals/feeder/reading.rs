@@ -205,6 +205,13 @@ impl Feeder {
                     };
                     deliveries.push_back(Step::Jumps(event));
                 }
+                Source::Text(view) => {
+                    let event = match effect {
+                        Effect::Loaded { .. } => views::Event::TextLoaded { view, request },
+                        _ => views::Event::TextFailed { view, request },
+                    };
+                    deliveries.push_back(Step::Views(event));
+                }
             },
         }
     }

@@ -75,6 +75,13 @@ pub struct Pointer {
     pub mods: Mods,
 }
 
+impl Pointer {
+    /// Whether it is a move that holds nothing.
+    pub fn free(&self) -> bool {
+        self.action == Action::Move && self.button == Button::None
+    }
+}
+
 /// The modifiers held, as the page names them: Cmd is `meta`, Option
 /// `alt`.
 #[derive(Deserialize, TS)]

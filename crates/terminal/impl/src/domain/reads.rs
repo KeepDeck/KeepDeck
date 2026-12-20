@@ -58,6 +58,8 @@ pub enum Source {
     /// source, as its view may have a frame prepared meanwhile. Its needs are
     /// of [`Priority::Background`], never ahead of a frame's.
     Jump(PassId),
+    /// The reading of the text under this view's pointer.
+    Text(ViewId),
 }
 
 /// One source's current request identity. A newer request replaces an older

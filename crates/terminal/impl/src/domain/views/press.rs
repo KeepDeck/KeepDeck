@@ -27,7 +27,8 @@
 //!   holds the pointer or the word is spaces — not while the program hears
 //!   the mouse.
 //! - **A move with no button** underlines the link under it — none while
-//!   the view glides — and the cursor it shows follows
+//!   the view glides, or until a record of the history it takes is read
+//!   ([`over`]) — and the cursor it shows follows
 //!   ([`pointer::cursor`]); what lies under it is read again as the text
 //!   moves under the still pointer ([`under`]). It also lets go of a press
 //!   whose release was lost.
@@ -35,15 +36,18 @@
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
 
 use super::jump::Intent;
 use super::{
-    cell_at, css_px, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
+    cell_at, css_px, over, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
 };
 use crate::domain::display::ScrollerStyle;
 use crate::domain::gesture::CssPoint;
+use crate::domain::links::Found;
 use crate::domain::pointer::{self, Action, Button, Hit, Hover, Pointer, TextHit};
 use crate::domain::selection::{Kind, Selection, Unit};
 use crate::domain::terminal::Grid;
@@ -117,18 +121,32 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
 }
 
 /// Whether `pointer` over `view` does anything with the text under it: a
-/// press does, but on the scrollbar, and a move that selects, or looks for
-/// a link. The scrollbar held, the rest of a press the program heard and
-/// every release go by the pointer alone, so they wait for no history.
+/// press does, but on the scrollbar, and a move that selects. The scrollbar
+/// held, the rest of a press the program heard and every release go by the
+/// pointer alone, so they wait for no history; a move that holds nothing
+/// takes the link there alone ([`takes_link`]).
 pub(crate) fn reads_text(state: &Views, view: ViewId, pointer: Pointer, tracking: bool) -> bool {
     let (Some(cx), Some(row)) = (context(state, view, tracking), state.rows.get(&view)) else {
         return false;
     };
     match (pointer.action, pointer.button) {
-        (Action::Down, _) | (Action::Move, Button::None) => !over_bar(&cx, row, pointer.at),
+        (Action::Down, _) => !over_bar(&cx, row, pointer.at),
+        (Action::Move, Button::None) | (Action::Up, _) => false,
         (Action::Move, _) => matches!(row.press, Some(Press::Select { .. })),
-        (Action::Up, _) => false,
     }
+}
+
+/// Whether `pointer` over `view` shows the link under it: it holds nothing
+/// and is over the text, which does not glide under it.
+pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking: bool) -> bool {
+    context(state, view, tracking)
+        .zip(state.rows.get(&view))
+        .is_some_and(|(cx, row)| {
+            pointer.free()
+                && !over_bar(&cx, row, pointer.at)
+                && within(&cx, row.grid, pointer)
+                && row.glide.is_none()
+        })
 }
 
 /// Whether a click at `at` of `view`, shown, is for its text and not for the
@@ -157,7 +175,7 @@ pub(super) fn pointer(
     let Some(row) = next.rows.get_mut(&view) else {
         return stay();
     };
-    let done = handle(row, &mut last, &cx, pointer, &hit, seen);
+    let done = handle(row, &mut last, &cx, pointer, *hit, seen);
     next.last = last;
     let drawn = if done.redraw {
         next.drawn([view])
@@ -174,7 +192,7 @@ pub(super) fn under(
     state: &Views,
     view: ViewId,
     pointer: Pointer,
-    hit: &Hit,
+    hit: Hit,
     tracking: bool,
 ) -> Next<Views, Effect> {
     let Some(cx) = context(state, view, tracking) else {
@@ -190,8 +208,8 @@ pub(super) fn under(
     }
     let mut done = Done::default();
     let over = bar_under(row, &cx, pointer, &mut done);
-    let before = row.link;
-    hovered(row, &cx, pointer, hit, over);
+    let before = row.link.clone();
+    hovered(row, &cx, pointer, hit.link, over);
     if done.redraw || row.link != before {
         next.drawn([view])
     } else {
@@ -249,7 +267,7 @@ fn handle(
     last: &mut Attempt,
     cx: &Context,
     pointer: Pointer,
-    hit: &Hit,
+    hit: Hit,
     seen: Option<Seen>,
 ) -> Done {
     let mut attempt = || {
@@ -258,9 +276,9 @@ fn handle(
     };
     let mut done = Done::default();
     let over = bar_under(row, cx, pointer, &mut done);
-    let before = (row.selection, row.link);
+    let before = (row.selection, row.link.clone());
     // A move with no button held: a press still held lost its release.
-    if pointer.action == Action::Move && pointer.button == Button::None {
+    if pointer.free() {
         if let Some(press) = row.press.take() {
             if matches!(press, Press::Thumb { .. } | Press::Track) {
                 let_go_bar(row, &mut attempt, cx, &mut done);
@@ -272,7 +290,7 @@ fn handle(
             row.press = None;
             // Whatever press of it was heard before is over.
             row.heard.set(pointer.button, false);
-            down(row, &mut attempt, cx, pointer, hit, seen, &mut done);
+            down(row, &mut attempt, cx, pointer, &hit, seen, &mut done);
         }
         // The program heard the press: it hears the rest of it, whatever
         // Shift or another button does meanwhile.
@@ -286,7 +304,7 @@ fn handle(
             }
         }
         (Action::Move, Some(Press::Select { .. })) | (Action::Up, Some(Press::Select { .. })) => {
-            drag(row, &mut attempt, cx, pointer, hit, &mut done);
+            drag(row, &mut attempt, cx, pointer, &hit, &mut done);
         }
         // Only a move along the track drags: the view stays where the press
         // stopped it until then.
@@ -323,8 +341,8 @@ fn handle(
             }
         }
     }
-    hovered(row, cx, pointer, hit, over);
-    done.redraw |= (row.selection, row.link) != before;
+    hovered(row, cx, pointer, hit.link, over);
+    done.redraw |= row.selection != before.0 || row.link != before.1;
     done
 }
 
@@ -350,24 +368,24 @@ fn let_go_bar(row: &mut Row, attempt: &mut impl FnMut() -> Attempt, cx: &Context
 }
 
 /// What `row`'s pointer shows after `pointer`, over the scrollbar or not
-/// (`over`). A pointer that holds nothing over the text takes the link
+/// (`over`). A pointer that holds nothing over the text takes the `link`
 /// under it — none while the view glides, as its text moves under the
 /// pointer — and is kept, to read again where the view stands as it is
-/// drawn anew; any other is not.
-fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, hit: &Hit, over: bool) {
+/// drawn anew; any other is not, and nothing is read for it any more. A
+/// press leaves the link it was over.
+fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, link: Option<Found>, over: bool) {
     row.hovering = None;
-    if pointer.action == Action::Move && pointer.button == Button::None && row.press.is_none() {
+    let still = row.glide.is_none();
+    if pointer.free() && row.press.is_none() {
         let inside = !over && within(cx, row.grid, pointer);
-        let still = row.glide.is_none();
-        row.link = hit
-            .link
-            .as_ref()
-            .filter(|_| inside && still)
-            .map(|found| Unit {
-                start: found.start,
-                end: found.end,
-            });
+        let link = link.filter(|_| inside && still);
+        if link.as_ref() != row.link.as_deref() {
+            row.link = link.map(Arc::new);
+        }
         row.hovering = inside.then_some(pointer);
+    }
+    if row.hovering.is_none() || !still {
+        row.over = over::Over::Idle;
     }
     row.hover = Hover {
         cursor: pointer::cursor(

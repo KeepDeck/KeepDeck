@@ -9,7 +9,7 @@ use crate::domain::frame::TextPoint;
 use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, Reading, TextHit};
-use crate::domain::selection::{Kind, Word, LINE_END};
+use crate::domain::selection::{Kind, Unit, Word, LINE_END};
 use crate::domain::theme::Rgba;
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
