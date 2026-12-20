@@ -9,7 +9,7 @@
 //! told to the queue of counts ([`told`]).
 
 use keepdeck_fsm::{stay, to, Next};
-use keepdeck_vt::{ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
+use keepdeck_vt::{ExactRows, ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
 
 use super::relative::{self, Outcome, Progress};
 use super::{Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
@@ -248,6 +248,16 @@ impl Views {
         })
     }
 
+    /// Where the height just counted, `rows`, puts the view that waits for it
+    /// as `wanted`, at the height it has now; none if the row cannot be told.
+    pub(crate) fn place(&self, wanted: &Wanted, rows: &ExactRows<'_>) -> Option<Place> {
+        let shown = self.rows.get(&wanted.view)?.grid.rows;
+        match land(wanted.down, rows.rows(), shown) {
+            Landing::Follow => Some(Place::Follow),
+            Landing::Row(index) => rows.target(index).map(Place::Row),
+        }
+    }
+
     fn placed(&self, view: ViewId) -> bool {
         self.rows
             .get(&view)
@@ -298,6 +308,8 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
 /// another target, or with the place found for it gone. A view drawn again
 /// as it was tells nothing, and one that waits on is never told to leave
 /// first.
+// Nothing tells the queue yet: no view's wait starts a count.
+#[allow(dead_code)]
 pub(crate) fn told(before: &Views, after: &Views) -> Vec<jumps::Event> {
     let gone = before
         .rows

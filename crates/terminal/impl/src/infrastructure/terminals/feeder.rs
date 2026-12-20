@@ -43,8 +43,11 @@
 //! live lines are read at once, what they hold told before anything else
 //! queued, so the change that asked draws it; a chunk of the history is
 //! read and what it found posted to this inbox, behind whatever waits
-//! there. It decides nothing.
+//! there. The exact height a thumb's jump takes is counted here a portion at
+//! a time, as the queue of jumps ([`crate::domain::jumps`]) says, each next
+//! one behind whatever waits in this inbox. It decides nothing.
 
+mod jumping;
 mod reading;
 mod seating;
 mod spilling;
@@ -69,6 +72,7 @@ use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, Pasteboa
 use crate::domain::display::FrameSource;
 use crate::domain::frame::Viewport;
 use crate::domain::gesture::CssPoint;
+use crate::domain::jumps::{self, Jumps};
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
@@ -114,6 +118,9 @@ pub(super) enum Inbound {
     ReadStarted(AttemptId),
     /// The worker finished a spill read attempt with this result.
     ReadFinished(SpillReadResult),
+    /// An event for the queue of thumb jumps: a pass that let this inbox's
+    /// other messages through has its turn.
+    Jumps(jumps::Event),
     /// The window policy asks to spill packed history blocks before the
     /// newest `keep` held lines; the feeder chooses no boundary itself.
     Spill(usize),
@@ -177,6 +184,7 @@ enum Flow {
 enum Step {
     Terminal(Event),
     Views(views::Event),
+    Jumps(jumps::Event),
     /// Every block of the history the emulator has to pack sent to the
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
@@ -234,6 +242,10 @@ pub(super) struct Feeder {
     reads: Reads,
     /// Frame consumer requests never reuse an ID, even across views.
     next_frame_request: Option<u64>,
+    /// The thumb jumps that wait for the exact height.
+    jumps: Jumps,
+    /// What their current pass counts.
+    counted: Option<jumping::Counted>,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
@@ -290,6 +302,8 @@ impl Feeder {
             pack_waiting: false,
             reads: Reads::new(),
             next_frame_request: Some(0),
+            jumps: Jumps::default(),
+            counted: None,
             read_waiting: false,
             spilling: Spilling::new(),
             window: window::WindowDriver::new(),
@@ -461,6 +475,7 @@ impl Feeder {
             Inbound::Read(event) => self.read_event(event),
             Inbound::ReadStarted(attempt) => self.read_started(attempt),
             Inbound::ReadFinished(result) => self.read_finished(result),
+            Inbound::Jumps(event) => self.steps(Step::Jumps(event)),
             Inbound::Spill(keep) => self.spill_request(keep),
             Inbound::SpillWritten(result) => self.spill_written(result),
             Inbound::SpillRemoved(result) => self.spill_removed(result),
@@ -754,6 +769,7 @@ impl Feeder {
                 match step {
                     Step::Terminal(event) => self.step(event, &mut queue),
                     Step::Views(event) => self.step_views(event, &mut queue),
+                    Step::Jumps(event) => self.step_jumps(event, &mut queue),
                     Step::Pack => self.pack(),
                     Step::Reads => reads_due = true,
                     Step::Gone => {

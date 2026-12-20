@@ -114,8 +114,6 @@
 #[cfg(test)]
 mod tests;
 
-// No count in portions answers it yet.
-#[allow(dead_code)]
 pub(crate) mod jump;
 mod press;
 pub(crate) mod relative;

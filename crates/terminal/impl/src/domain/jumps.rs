@@ -95,10 +95,10 @@ pub enum Event {
     Resumed(PassId),
     /// The portion takes this record.
     Missing { pass: PassId, need: Need },
-    /// The read a pass asked for is in memory.
-    Loaded(RequestId),
+    /// The read `pass` asked for is in memory.
+    Loaded { pass: PassId, request: RequestId },
     /// It cannot be read.
-    Failed(RequestId),
+    Failed { pass: PassId, request: RequestId },
     /// The count cannot begin before the frame is closed.
     Open(PassId),
     /// The frame is closed.
@@ -149,6 +149,12 @@ impl Jumps {
     /// The current pass, if it is `pass` and a portion is asked of it.
     fn counting(&mut self, pass: PassId) -> Option<&mut Pass> {
         self.in_phase(Phase::Counting)
+            .filter(|current| current.id == pass)
+    }
+
+    /// The current pass, if it is `pass` and waits for `request`.
+    fn reading(&mut self, pass: PassId, request: RequestId) -> Option<&mut Pass> {
+        self.in_phase(Phase::Reading(request))
             .filter(|current| current.id == pass)
     }
 
@@ -267,14 +273,14 @@ pub fn update(state: &Jumps, event: Event) -> Next<Jumps, Effect> {
             }
         }
         Event::Missing { pass, need } => next.miss(pass, need, &mut effects),
-        Event::Loaded(request) => {
-            if let Some(current) = next.in_phase(Phase::Reading(request)) {
+        Event::Loaded { pass, request } => {
+            if let Some(current) = next.reading(pass, request) {
                 current.phase = Phase::Counting;
-                effects.push(Effect::Count(current.id));
+                effects.push(Effect::Count(pass));
             }
         }
-        Event::Failed(request) => {
-            if next.in_phase(Phase::Reading(request)).is_some() {
+        Event::Failed { pass, request } => {
+            if next.reading(pass, request).is_some() {
                 next.refuse(&mut effects);
             }
         }

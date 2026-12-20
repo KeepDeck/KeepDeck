@@ -13,6 +13,7 @@ use keepdeck_vt::{
 };
 
 use super::{Feeder, Flow, Inbound, Step};
+use crate::domain::jumps;
 use crate::domain::layout::ViewId;
 use crate::domain::packing::Kind;
 use crate::domain::reads::{
@@ -37,6 +38,25 @@ enum IssueStep {
     Unavailable,
     /// The issued attempt ended before the worker took it.
     Cancelled(AttemptId),
+}
+
+/// The record `need` names, asked for by `source`.
+pub(super) fn needed(
+    source: Source,
+    request: RequestId,
+    need: Need,
+    priority: Priority,
+) -> Event {
+    Event::Need {
+        source,
+        request,
+        reserve: need.reserve,
+        kind: match need.kind {
+            VtReadKind::Geometry => ReadKind::Geometry,
+            VtReadKind::Full => ReadKind::Full,
+        },
+        priority,
+    }
 }
 
 impl Feeder {
@@ -74,16 +94,7 @@ impl Feeder {
     ) {
         self.next_frame_request = request.0.checked_add(1);
         self.queue_read(
-            Event::Need {
-                source: Source::Frame(view),
-                request,
-                reserve: need.reserve,
-                kind: match need.kind {
-                    VtReadKind::Geometry => ReadKind::Geometry,
-                    VtReadKind::Full => ReadKind::Full,
-                },
-                priority: Priority::Visible,
-            },
+            needed(Source::Frame(view), request, need, Priority::Visible),
             queue,
         );
     }
@@ -187,9 +198,13 @@ impl Feeder {
                     };
                     deliveries.push_back(Step::Views(event));
                 }
-                // Nothing asks for a pass yet: the queue of jumps is not
-                // connected. Once it is, Loaded and Failed both go to it here.
-                Source::Jump(_) => {}
+                Source::Jump(pass) => {
+                    let event = match effect {
+                        Effect::Loaded { .. } => jumps::Event::Loaded { pass, request },
+                        _ => jumps::Event::Failed { pass, request },
+                    };
+                    deliveries.push_back(Step::Jumps(event));
+                }
             },
         }
     }
