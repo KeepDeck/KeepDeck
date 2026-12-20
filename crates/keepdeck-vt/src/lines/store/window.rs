@@ -260,30 +260,14 @@ impl LineStore {
 
     /// The displayed rows of held block `at` at `width`, reading forms or
     /// body through the cache only when exact layout requires them. At the
-    /// store's width, held rows are already exact for every block except a
+    /// width a block is laid out at, its rows are already exact, except for a
     /// head whose trimmed rows are still deferred.
     fn display_rows(&self, at: usize, width: usize) -> Result<u64, Need> {
         let block = &self.blocks[at];
-        if width == self.width {
-            if at == 0
-                && self
-                    .trimmed
-                    .as_ref()
-                    .is_some_and(|trimmed| trimmed.made == block.made)
-            {
-                return self.count_block(block, width);
-            }
-            return Ok(block.rows);
+        match self.exact_height(at, block, width) {
+            Some(rows) => Ok(rows),
+            None => self.count_block(block, width),
         }
-        if let Some(rows) = block.counted(width) {
-            return Ok(rows);
-        }
-        if let Some(max_cells) = block.simple_max_cells() {
-            if width >= max_cells as usize {
-                return Ok((block.end - block.front) as u64);
-            }
-        }
-        self.count_block(block, width)
     }
 
     /// The earliest fragment of any record represented in the protected

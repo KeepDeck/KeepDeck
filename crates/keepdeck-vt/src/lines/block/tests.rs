@@ -414,9 +414,9 @@ fn words_arrival_shortening_reports_the_previous_length_error() {
     arrivals[255] = 200;
     let expected = arrivals.clone();
     let rows = printed(b"x", 4, 20);
-    let mut block = Block::new(0, 0);
+    let mut block = Block::new(0, 0, 4);
     for &arrival in &arrivals {
-        block.push_line(Input::Rows(&rows, Some(arrival)), 4);
+        block.push_line(Input::Rows(&rows, Some(arrival)));
     }
     assert_eq!(block.len(), 256);
     let job = block

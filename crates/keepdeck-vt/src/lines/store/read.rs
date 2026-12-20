@@ -46,6 +46,7 @@ pub(super) struct LinesAt<'a> {
     store: &'a LineStore,
     block: &'a Block,
     width: usize,
+    /// The block is laid out at `width`: its lines' rows are read off it.
     own: bool,
     simple_max: Option<u32>,
     shapes: Option<&'a [Shape]>,
@@ -186,28 +187,15 @@ impl LineStore {
         Ok(lines.map(|(_, rows)| u64::from(rows)).sum())
     }
 
-    /// The count available without walking lines. At the store's width
-    /// the caller must first rule out a deferred trim on this fragment.
-    pub(super) fn known_rows(&self, block: &Block, width: usize) -> Option<u64> {
-        if width == self.width {
-            return Some(block.rows);
-        }
-        if let Some(rows) = block.counted(width) {
-            return Some(rows);
-        }
-        let max_cells = block.simple_max_cells()?;
-        (width >= max_cells as usize).then_some((block.end - block.front) as u64)
-    }
-
     fn block_rows(&self, block: &Block, width: usize) -> Result<u64, Need> {
-        match self.known_rows(block, width) {
+        match block.known_rows(width) {
             Some(rows) => Ok(rows),
             None => self.count_block(block, width),
         }
     }
 
     /// `block`'s held lines, each with its rows at `width`: the headers'
-    /// at the store's width; at another laid out from the header, and from
+    /// at the block's width; at another laid out from the header, and from
     /// the body — read once, around the cache — for a line with a unit.
     /// Simple geometry uses one row at `width >= max_cells`, and otherwise
     /// the protected forms for its original line indices.
@@ -253,7 +241,7 @@ impl LineStore {
         forms: impl FnOnce() -> Result<&'a [Shape], E>,
         body: impl FnOnce() -> Result<Unpacked<'a>, E>,
     ) -> Result<LinesAt<'a>, E> {
-        let own = width == self.width;
+        let own = width == block.laid;
         let simple_max = block.simple_max_cells();
         let mut shapes = None;
         let mut bytes = None;
@@ -289,14 +277,14 @@ impl LineStore {
         clamp: bool,
     ) -> Result<FragmentRow, Need> {
         let block = &self.blocks[at];
-        if at == 0 && width == self.width {
+        if at == 0 && width == block.laid {
             if let Some(need) = self.trimmed_need() {
                 return Err(need);
             }
         }
         let start = entry(block, toward);
         if !clamp && from == start {
-            if let Some(rows) = self.known_rows(block, width) {
+            if let Some(rows) = block.known_rows(width) {
                 if distance >= rows {
                     return Ok(FragmentRow::Past {
                         remaining: distance - rows,
@@ -557,7 +545,7 @@ impl LineStore {
             || match block.simple_max_cells() {
                 // Without a unit, a row breaks only once it is full.
                 Some(max_cells) => (cell as usize) < width || max_cells as usize <= width,
-                None => width == self.width && block.rows(index) == 1,
+                None => width == block.laid && block.rows(index) == 1,
             };
         if on_first {
             return Ok(FIRST);
@@ -591,7 +579,7 @@ impl LineStore {
     /// `line` (its last row past them); the next held line's first row for
     /// a line not held, and `rows_at(width)` past the last.
     pub(crate) fn index_of(&self, line: u64, sub: u32, width: usize) -> Result<u64, Need> {
-        if width == self.width {
+        if self.blocks.front().is_some_and(|head| width == head.laid) {
             if let Some(need) = self.trimmed_need() {
                 return Err(need);
             }

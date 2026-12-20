@@ -1,11 +1,11 @@
 //! The history: lines that left the main screen, in blocks, numbered for
 //! good, counted against the history limit by the rows they arrived in, and
 //! laid out when read — at the store's width, or at any other a view reads
-//! them at. Their rows at the store's width are kept by line; at one other
-//! width by block, counted when read and kept while the block holds the
-//! same lines. Its closed blocks outside the views' windows — one window a
-//! view, each kept until the frame closes — are handed out to be packed,
-//! and read through a cache once packed.
+//! them at. Their rows at the width their block is laid out at, which it
+//! keeps, are kept by line; at one other width by block, counted when read
+//! and kept while the block holds the same lines. Its closed blocks outside
+//! the views' windows — one window a view, each kept until the frame closes
+//! — are handed out to be packed, and read through a cache once packed.
 
 use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
@@ -162,7 +162,7 @@ pub(crate) struct LineStore {
     /// shape, arrival, bytes and serial stand; reading sees its prefix, and
     /// a change seals it first.
     clip: Option<Clip>,
-    /// The head Simple record's rows trimmed at a width below its
+    /// The head Simple record's rows trimmed while laid out narrower than its
     /// `max_cells`, deferred until its forms are loaded.
     trimmed: Option<Trimmed>,
     /// Resolving the trimmed head changed the store's rows since the owner
@@ -194,9 +194,10 @@ pub(crate) struct LineStore {
     pack_wait: Option<(u64, usize)>,
 }
 
-/// A head Simple record trimmed while narrower than its `max_cells`: its
-/// block's rows still include the phantom rows `from..front`, resolved when
-/// the record's forms are loaded or a new width is committed.
+/// A head Simple record trimmed while laid out narrower than its
+/// `max_cells`: its block's rows still include the phantom rows
+/// `from..front`, resolved when the record's forms are loaded or a new width
+/// is committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Trimmed {
     made: u64,
@@ -374,12 +375,12 @@ impl LineStore {
             if let Some(last) = blocks.back_mut() {
                 last.close();
             }
-            blocks.push_back(Block::new(number, *made));
+            blocks.push_back(Block::new(number, *made, width));
             *made += 1;
         }
         let block = blocks.back_mut().expect("a block takes the line");
         let (line_rows, line_arrival) = match line {
-            Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival), width),
+            Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival)),
             Line::Stored { source, index, end } => {
                 let read = read.as_ref().expect("a stored line read its body");
                 let view = read.bytes.view();
@@ -388,17 +389,14 @@ impl LineStore {
                 let prefix = LinePrefix::new(shape, end);
                 let arrival =
                     partial::capped_arrival(shape, line.layout, end, source.arrival(index));
-                block.push_line(
-                    Input::Stored {
-                        line,
-                        prefix,
-                        palette,
-                        arrival,
-                    },
-                    width,
-                )
+                block.push_line(Input::Stored {
+                    line,
+                    prefix,
+                    palette,
+                    arrival,
+                })
             }
-            Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix), width),
+            Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix)),
         };
         *rows += line_rows;
         *arrival += u64::from(line_arrival);
@@ -460,32 +458,28 @@ impl LineStore {
     }
 
     /// The oldest held line leaves, in O(1): its block with its last line.
-    /// A Simple head narrower than its `max_cells` subtracts its exact rows
-    /// when its forms are cached, and otherwise keeps the removed rows
-    /// deferred at the head until its forms are loaded.
+    /// A Simple head laid out narrower than its `max_cells` subtracts its
+    /// exact rows when its forms are cached, and otherwise keeps the removed
+    /// rows deferred at the head until its forms are loaded.
     fn evict(&mut self) {
         self.pack_next = None;
         let narrow_simple = self
             .blocks
             .front()
-            .and_then(Block::simple_max_cells)
-            .is_some_and(|max_cells| self.width < max_cells as usize);
+            .and_then(|block| Some(block.laid < block.simple_max_cells()? as usize))
+            .unwrap_or(false);
         if narrow_simple {
-            let (made, index, arrival) = {
+            let (made, laid, index, arrival) = {
                 let block = self.blocks.front().expect("a held line");
                 let index = block.front;
-                (block.made, index, block.arrival(index))
+                (block.made, block.laid, index, block.arrival(index))
             };
             let deferred_from = self
                 .trimmed
                 .filter(|trimmed| trimmed.made == made)
                 .map(|trimmed| trimmed.from);
             let removed = self.cache.shapes(made).map(|shapes| {
-                count_shapes(
-                    shapes,
-                    deferred_from.unwrap_or(index)..index + 1,
-                    self.width,
-                )
+                count_shapes(shapes, deferred_from.unwrap_or(index)..index + 1, laid)
             });
             let emptied = {
                 let block = self.blocks.front_mut().expect("a held line");
@@ -1160,19 +1154,20 @@ impl LineStore {
         )
     }
 
-    /// Takes `block`, a pending one, back as the newest held block.
+    /// Takes `block`, a pending one, back as the newest held block, its
+    /// rows summed anew at the width it is laid out at.
     fn adopt(&mut self, mut block: Block) {
         if let Some(last) = self.blocks.back_mut() {
             last.close();
         }
         let held = block.front..block.end;
         block.rows = if let Some(max_cells) = block.simple_max_cells() {
-            if self.width >= max_cells as usize {
+            if block.laid >= max_cells as usize {
                 (block.end - block.front) as u64
-            } else if let Some(rows) = block.counted(self.width) {
+            } else if let Some(rows) = block.counted(block.laid) {
                 rows
             } else if let Some(shapes) = self.cache.shapes(block.made) {
-                count_shapes(shapes, block.front..block.end, self.width)
+                count_shapes(shapes, block.front..block.end, block.laid)
             } else {
                 block.rows
             }
@@ -1205,7 +1200,7 @@ impl LineStore {
             }
             next = Some(block.end_number());
             if let Some(max_cells) = block.simple_max_cells() {
-                if self.width >= max_cells as usize {
+                if block.laid >= max_cells as usize {
                     let expected = (block.end - block.front) as u64;
                     if block.rows != expected {
                         return Err(format!(
@@ -1215,7 +1210,7 @@ impl LineStore {
                     }
                 } else if let Some(shapes) = self.cache.shapes(block.made) {
                     let mut expected =
-                        count_shapes(shapes, block.front..block.end, self.width);
+                        count_shapes(shapes, block.front..block.end, block.laid);
                     if at == 0 {
                         if let Some(trimmed) = self
                             .trimmed
@@ -1225,7 +1220,7 @@ impl LineStore {
                             expected += count_shapes(
                                 shapes,
                                 trimmed.from..block.front,
-                                self.width,
+                                block.laid,
                             );
                         }
                     }
@@ -1388,10 +1383,10 @@ impl LineStore {
             let Some(max_cells) = head.simple_max_cells() else {
                 return Err("trimmed rows stand on a non-simple block".to_string());
             };
-            if self.width >= max_cells as usize {
+            if head.laid >= max_cells as usize {
                 return Err(format!(
                     "trimmed rows stand at width {} not below {max_cells}",
-                    self.width
+                    head.laid
                 ));
             }
             if trimmed.from >= head.front || head.front >= head.end {

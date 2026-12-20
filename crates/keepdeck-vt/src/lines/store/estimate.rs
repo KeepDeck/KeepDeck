@@ -33,10 +33,10 @@ impl LineStore {
 
     /// The height of the lines held now, when it is known without a walk.
     pub(super) fn exact_height(&self, at: usize, block: &Block, width: usize) -> Option<u64> {
-        if width == self.width && self.trimmed_from(at).is_some() {
+        if width == block.laid && self.trimmed_from(at).is_some() {
             return None;
         }
-        self.known_rows(block, width)
+        block.known_rows(width)
     }
 
     /// The first line the head's rows still count, while those of its
@@ -48,7 +48,7 @@ impl LineStore {
     }
 
     /// Every line takes a row at any width, so only the rows past the first,
-    /// its wraps, are scaled from the store's width to `width`.
+    /// its wraps, are scaled from the block's width to `width`.
     fn estimated_height(&self, at: usize, block: &Block, width: usize) -> u64 {
         let lines = (block.end - block.front) as u64;
         let rows = match self.trimmed_from(at) {
@@ -56,7 +56,7 @@ impl LineStore {
             None => block.rows,
         };
         let width = width.max(1) as u64;
-        let wraps = scaled(rows.saturating_sub(lines), self.width as u64, width);
+        let wraps = scaled(rows.saturating_sub(lines), block.laid as u64, width);
         let height = lines.saturating_add(wraps);
         match block.simple_max_cells() {
             // No line of the block is longer than this.

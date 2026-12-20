@@ -98,7 +98,7 @@ impl<'a> Sections<'a> {
     }
 }
 
-/// A block's held lines' rows at another width than the store's, as
+/// A block's held lines' rows at another width than its own, as
 /// counted for the lines `front..end`: right while it holds those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Counted {
@@ -124,7 +124,10 @@ pub(super) struct Block {
     /// A limited packing scan left this closed block behind for good while
     /// its body did not change.
     pack_skipped: bool,
-    /// The held lines' rows at the store's width.
+    /// The width its held lines' rows are laid out at, each line's own and
+    /// their sum: whoever reads those rows compares its width with this one.
+    pub(super) laid: usize,
+    /// The held lines' rows at `laid`.
     pub(super) rows: u64,
     /// How many held lines hold a unit.
     unit_lines: usize,
@@ -144,7 +147,8 @@ enum Content {
 }
 
 impl Block {
-    pub(super) fn new(base: u64, made: u64) -> Self {
+    /// An empty block that lays the lines it takes out at `laid`.
+    pub(super) fn new(base: u64, made: u64, laid: usize) -> Self {
         Self {
             base,
             made,
@@ -157,6 +161,7 @@ impl Block {
             },
             refused: false,
             pack_skipped: false,
+            laid,
             rows: 0,
             unit_lines: 0,
             other: None,
@@ -172,6 +177,20 @@ impl Block {
                 (counted.width, counted.front, counted.end) == (width, self.front, self.end)
             })
             .map(|counted| counted.rows)
+    }
+
+    /// Its held lines' rows at `width` when no line need be walked for
+    /// them. At its own width the caller must first rule out a deferred
+    /// trim of it.
+    pub(super) fn known_rows(&self, width: usize) -> Option<u64> {
+        if width == self.laid {
+            return Some(self.rows);
+        }
+        if let Some(rows) = self.counted(width) {
+            return Some(rows);
+        }
+        let max_cells = self.simple_max_cells()?;
+        (width >= max_cells as usize).then_some((self.end - self.front) as u64)
     }
 
     /// The number of the line after the last held one.
@@ -379,7 +398,7 @@ impl Block {
 
     /// Splits this recorded block into ordered fragments for `ranges`,
     /// sharing its record and packed body: the last moves the original
-    /// owners, the others clone them.
+    /// owners, the others clone them. Their lines' rows stay at its width.
     pub(super) fn fragment(self, ranges: &[Range<usize>]) -> Vec<Self> {
         let Self {
             base,
@@ -387,6 +406,7 @@ impl Block {
             out,
             content,
             refused,
+            laid,
             ..
         } = self;
         let Content::Recorded { index, held } = content else {
@@ -405,6 +425,7 @@ impl Block {
             content: Content::Recorded { index, held },
             refused,
             pack_skipped: false,
+            laid,
             rows: 0,
             unit_lines: units,
             other: None,
@@ -483,7 +504,8 @@ impl Block {
         Some(builder.encode_prefix(index, self.shape(index), end, arrival))
     }
 
-    /// Line `index`'s current rows, only for held `index` in `self.front..self.end`.
+    /// Line `index`'s rows at the block's width, only for held `index` in
+    /// `self.front..self.end`.
     pub(super) fn rows(&self, index: usize) -> u32 {
         match &self.content {
             Content::Plain { headers, .. } => headers[index].rows,
@@ -505,11 +527,11 @@ impl Block {
         self.other = None;
     }
 
-    /// Encodes `input` as the next held line at `width`, updating `end`,
+    /// Encodes `input` as the next held line at its width, updating `end`,
     /// the block's row sum and closing the block when full. Returns the
     /// line's contribution to `(rows, arrival)`.
-    pub(super) fn push_line(&mut self, input: Input<'_>, width: usize) -> (u64, u32) {
-        let end = self.end;
+    pub(super) fn push_line(&mut self, input: Input<'_>) -> (u64, u32) {
+        let (end, width) = (self.end, self.laid);
         let rows = match &input {
             Input::Rows(rows, _) => Some(rows.len() as u32),
             Input::Stored { .. } | Input::Encoded(_) => None,
@@ -636,7 +658,7 @@ impl Block {
         self.drop_back_with_rows(rows)
     }
 
-    /// Drops the newest held line whose exact rows at the current width are
+    /// Drops the newest held line whose exact rows at the block's width are
     /// already known.
     pub(super) fn drop_back_with_rows(&mut self, rows: u32) -> (u64, u32) {
         let index = self.end - 1;
@@ -652,8 +674,9 @@ impl Block {
         (u64::from(rows), arrival)
     }
 
-    /// Counts the held lines in `self.front..self.end` at `width`, updating
-    /// their rows and the block's row sum.
+    /// Lays the held lines in `self.front..self.end` out at `width`: their
+    /// rows, the block's row sum and its width change together, or, when a
+    /// body is missing, none of them.
     pub(super) fn recount(&mut self, width: usize, cache: &mut Cache) -> Result<u64, Need> {
         let units = self.has_units();
         let Self {
@@ -661,6 +684,7 @@ impl Block {
             front,
             end,
             content,
+            laid,
             rows: block_rows,
             ..
         } = self;
@@ -688,13 +712,13 @@ impl Block {
                 units,
             )?,
         };
-        *block_rows = total;
+        (*laid, *block_rows) = (width, total);
         Ok(total)
     }
 
-    /// Writes already counted rows into this block's held lines and returns
-    /// their total.
-    pub(super) fn set_recounted_rows(&mut self, rows: &[u32]) -> u64 {
+    /// Writes rows already counted at `width` into this block's held lines,
+    /// laid out at it from now on, and returns their total.
+    pub(super) fn set_recounted_rows(&mut self, rows: &[u32], width: usize) -> u64 {
         let mut total = 0u64;
         match &mut self.content {
             Content::Plain { headers, .. } => {
@@ -712,7 +736,7 @@ impl Block {
                 }
             }
         }
-        self.rows = total;
+        (self.laid, self.rows) = (width, total);
         total
     }
 

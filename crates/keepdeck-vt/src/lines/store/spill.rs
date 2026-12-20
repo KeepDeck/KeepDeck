@@ -688,11 +688,10 @@ impl LineStore {
             .as_ref()
             .is_some_and(|trimmed| trimmed.made == made)
         {
-            let width = self.width;
             let resolved = if let Some(head) = self.blocks.front_mut() {
                 if let Some(trimmed) = self.trimmed {
                     if head.made == trimmed.made && head.simple_max_cells().is_some() {
-                        let rows = count_shapes(&shapes, trimmed.from..head.front, width);
+                        let rows = count_shapes(&shapes, trimmed.from..head.front, head.laid);
                         head.rows -= rows;
                         rows
                     } else {

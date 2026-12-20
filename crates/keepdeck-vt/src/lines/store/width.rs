@@ -58,7 +58,6 @@ impl LineStore {
             return Ok(());
         }
 
-        let old_width = self.width;
         let trimmed_made = self.trimmed.as_ref().map(|trimmed| trimmed.made);
         let mut total = 0u64;
         let Self {
@@ -71,7 +70,7 @@ impl LineStore {
         for (at, block) in blocks.iter_mut().enumerate() {
             if prepared.peek().is_some_and(|(index, _)| *index == at) {
                 let (_, rows) = prepared.next().expect("prepared rows");
-                total += block.set_recounted_rows(&rows);
+                total += block.set_recounted_rows(&rows, width);
             } else if block.simple_max_cells().is_some() {
                 let rows = block
                     .counted(width)
@@ -81,13 +80,13 @@ impl LineStore {
                     block.other = None;
                 } else {
                     block.other = Some(Counted {
-                        width: old_width,
+                        width: block.laid,
                         front: block.front,
                         end: block.end,
                         rows: block.rows,
                     });
                 }
-                block.rows = rows;
+                (block.laid, block.rows) = (width, rows);
                 total += rows;
             } else {
                 total += block.recount(width, cache)?;
