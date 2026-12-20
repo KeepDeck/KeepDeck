@@ -25,6 +25,7 @@ export { shellLine } from "./shellLine";
 export {
   MCP_SERVER_NAME_RULE,
   MCP_SPEC_SHAPE,
+  NEW_MCP_SERVER_SHARES_CONNECTION,
   composeMcpServerFile,
   isValidMcpServerName,
   mcpConnectionOptions,
@@ -34,6 +35,7 @@ export {
   mcpServerNameProblem,
   mcpServerSummary,
   parseMcpServerFile,
+  parseMcpServerSpec,
   sameMcpRef,
   sameMcpScope,
   type McpHttpBody,

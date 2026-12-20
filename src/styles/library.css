@@ -229,6 +229,23 @@
   line-height: 1.4;
 }
 
+/* A hint ends flush (no bottom margin), and an error pulls up 12px to sit
+   under the control before it — after a hint it would cover the hint's
+   last line instead. */
+.library__hint + .form__error {
+  margin-top: 8px;
+}
+
+/* A checkbox row in an editor: the settings toggle's anatomy, set off from
+   the field above as a field is. An error above already leaves the gap. */
+.library__toggle {
+  margin-top: 20px;
+}
+
+.form__error + .library__toggle {
+  margin-top: 0;
+}
+
 /* ---- Instructions + actions ---- */
 
 .library__body-label {

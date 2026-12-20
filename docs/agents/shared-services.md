@@ -100,7 +100,7 @@ For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck conne
 
 ## Library MCP connections
 
-The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definitions by name when a pane starts. A workspace replacement has its own identity, including when its settings match the global entry. **Share connection** is off by default. Change it on the library entry and relaunch the affected panes to apply it.
+The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definitions by name when a pane starts. A workspace replacement has its own identity, including when its settings match the global entry. **Share connection** is on for a new server, whether a person or an agent (`mcp.create`) creates it; a file without the key stays private, as 0.38.0 wrote it. Change it on the library entry and relaunch the affected panes to apply it.
 
 - A local CLI using its own MCP client keeps its native transport for private entries. For shared entries it starts the existing KeepDeck shim with a library selector. Each pane has its own shim, but compatible shims use one upstream connection.
 - Codex receives one stdio shim per selected entry for each conversation. Each shim names the library entry and uses the scoped client credential. The library retains the upstream credentials and decides whether to share a connection.

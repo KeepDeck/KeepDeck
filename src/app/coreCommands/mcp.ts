@@ -1,5 +1,10 @@
 import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
-import { MCP_SPEC_SHAPE, mcpServerSummary, parseMcpServerFile } from "../../domain/mcp";
+import {
+  MCP_SPEC_SHAPE,
+  NEW_MCP_SERVER_SHARES_CONNECTION,
+  mcpServerSummary,
+  parseMcpServerSpec,
+} from "../../domain/mcp";
 import type { McpLibrary } from "../mcpLibrary";
 import type { CommandDeck } from ".";
 import { requiredStr, text } from "./args";
@@ -42,13 +47,14 @@ const SPEC: ArgSpec = {
   required: true,
   // The shape is the codec's own statement of itself, so a key added or
   // dropped there changes this sentence with it.
-  description: `The server as JSON — ${MCP_SPEC_SHAPE}. "args" is a list of strings, "env" and "headers" are objects of strings. Values under env and bearerToken are stored privately and reach the server through its environment, never through a config file; nothing else is accepted.`,
+  description: `The server as JSON — ${MCP_SPEC_SHAPE}. "args" is a list of strings, "env" and "headers" are objects of strings. Values under env and bearerToken are stored privately and reach the server through its environment, never through a config file. "shareConnection" is a boolean: true lets panes that use this server with the same settings (and, for stdio, the same working directory) share one connection through KeepDeck instead of each starting its own; false gives every pane its own. Left out, it is ${NEW_MCP_SERVER_SHARES_CONNECTION} for a new server and unchanged on update. Nothing else is accepted.`,
 };
 
 /** The body a `spec` argument holds, read by the file's own codec — or the
- * codec's refusal, worded for the caller. */
-function bodyOf(args: CommandArgs) {
-  const verdict = parseMcpServerFile(text(args, SPEC.name));
+ * codec's refusal, worded for the caller. `sharing` stands in for a spec
+ * that does not say whether to share. */
+function bodyOf(args: CommandArgs, sharing: boolean) {
+  const verdict = parseMcpServerSpec(text(args, SPEC.name), sharing);
   if (verdict.kind === "malformed") throw new Error(`spec: ${verdict.reason}`);
   return verdict.body;
 }
@@ -93,7 +99,8 @@ export function registerMcpCommands(
       args: [SCOPE, NAME, SPEC],
       run: async (args, source) => {
         const name = requiredStr(args, NAME.name);
-        await library.create(scope(args, source), { name, body: bodyOf(args) }, writer(source));
+        const body = bodyOf(args, NEW_MCP_SERVER_SHARES_CONNECTION);
+        await library.create(scope(args, source), { name, body }, writer(source));
         return { name };
       },
     }),
@@ -104,7 +111,11 @@ export function registerMcpCommands(
       args: [SCOPE, NAME, SPEC],
       run: async (args, source) => {
         const name = requiredStr(args, NAME.name);
-        await library.update(scope(args, source), { name, body: bodyOf(args) }, writer(source));
+        const where = scope(args, source);
+        // A file that cannot be read is being repaired: it has no setting to keep.
+        const current = await library.read(where, name).catch(() => null);
+        const sharing = current ? current.body.shareConnection === true : NEW_MCP_SERVER_SHARES_CONNECTION;
+        await library.update(where, { name, body: bodyOf(args, sharing) }, writer(source));
         return { name };
       },
     }),

@@ -58,6 +58,10 @@ interface McpConnectionOptions {
   shareConnection?: boolean;
 }
 
+/** Whether a NEW server shares its connection when its author does not say.
+ * A stored file without the key stays private: 0.38.0 wrote "off" that way. */
+export const NEW_MCP_SERVER_SHARES_CONNECTION = true;
+
 /** Keep the original file and spec shape unless sharing is enabled. */
 export function mcpConnectionOptions(shareConnection?: boolean): McpConnectionOptions {
   return shareConnection === true ? { shareConnection } : {};
@@ -141,13 +145,15 @@ export function mcpServerBodyProblem(body: McpServerBody): McpServerBodyProblem 
 /** A body as it may leave the app through a door that must not carry a
  * credential: a spawned server's environment by NAME only, an endpoint's
  * token as a yes or no. The one statement of which fields are secrets. */
-export type McpServerSummary = McpConnectionOptions & (
+export type McpServerSummary = { shareConnection: boolean } & (
   | { transport: "stdio"; command: string; args: string[]; env: string[] }
   | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean }
 );
 
 export function mcpServerSummary(body: McpServerBody): McpServerSummary {
-  const connection = mcpConnectionOptions(body.shareConnection);
+  // Stated either way: a reader must tell a private server from one whose
+  // author never decided, which an absent key could not.
+  const connection = { shareConnection: body.shareConnection === true };
   return body.transport === "stdio"
     ? {
         transport: "stdio",
@@ -286,6 +292,20 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     );
   }
   return { kind: "ok", body };
+}
+
+/**
+ * Read a spec a caller sends — the file's codec, except for a spec that
+ * leaves "shareConnection" out: on disk that means private, from a caller it
+ * means "no opinion", so it takes `sharing` (the default for a new server,
+ * the server's current setting for an update).
+ */
+export function parseMcpServerSpec(content: string, sharing: boolean): McpServerVerdict {
+  const verdict = parseMcpServerFile(content);
+  if (verdict.kind !== "ok") return verdict;
+  const raw: unknown = JSON.parse(content);
+  if (isJsonRecord(raw) && raw.shareConnection !== undefined) return verdict;
+  return { kind: "ok", body: { ...verdict.body, ...mcpConnectionOptions(sharing) } };
 }
 
 /** Compose the stored file for a body: stable key order, an empty map left

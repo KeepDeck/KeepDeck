@@ -89,6 +89,8 @@ function provider() {
   const results = new Map<string, string>();
   const identities = new Map<string, string>();
   const requests: string[] = [];
+  /** The tool names each of `requests` offered, in step with it. */
+  const offered: string[][] = [];
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => { raw += chunk; });
@@ -96,9 +98,13 @@ function provider() {
       const input: unknown = JSON.parse(raw);
       if (!isJsonRecord(input)) return res.end();
       const messages = Array.isArray(input.messages) ? input.messages.filter(isJsonRecord) : [];
-      const main = Array.isArray(input.tools) && input.tools.length > 0;
+      const tools = Array.isArray(input.tools) ? input.tools.filter(isJsonRecord) : [];
+      const main = tools.length > 0;
       const text = JSON.stringify(messages);
-      if (main) requests.push(text);
+      if (main) {
+        requests.push(text);
+        offered.push(tools.map((tool) => isJsonRecord(tool.function) ? String(tool.function.name) : ""));
+      }
       // Leave this request outstanding when the service dies. The next
       // generation must wait for new user input instead of retrying it.
       if (main && text.includes("survives-close")) return;
@@ -131,7 +137,7 @@ function provider() {
       res.end("data: [DONE]\n\n");
     });
   });
-  return { server, first, results, identities, requests, release: () => release?.() };
+  return { server, first, results, identities, requests, offered, release: () => release?.() };
 }
 
 describe.each([
@@ -309,6 +315,12 @@ describe.each([
         expect(generations(starts)).toEqual([service]);
         const c = await open(d, team, "lead", client);
         await h.until("replacement joins the same server", () => existsSync(foreground(c)), waitForClient);
+        // Mail on home opens the conversation itself. It must open in the
+        // pane's directory, not the server's, where KeepDeck has no tools.
+        const opening = "opens-in-pane-directory";
+        expect(await d.ask(baseline.paneId, "mail.send", { to: `lead@${team}`, kind: "note", body: opening })).toMatchObject({ ok: true });
+        await h.until("mail opens a conversation", () => model.requests.some((text) => text.includes(opening)), waitForClient);
+        expect(model.offered[model.requests.findIndex((text) => text.includes(opening))]).toContain("keepdeck_task_create");
 
         // Only terminate the fixture we just started. Verify the executable
         // and command line in case the service has already exited.

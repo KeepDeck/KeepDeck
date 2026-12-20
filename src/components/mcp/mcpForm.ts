@@ -7,7 +7,11 @@
  * conversions are pure and live in this one object so the editor renders
  * strings and the machine saves drafts, and neither knows the other's shape.
  */
-import { mcpConnectionOptions, type McpServerDraft } from "../../domain/mcp";
+import {
+  NEW_MCP_SERVER_SHARES_CONNECTION,
+  mcpConnectionOptions,
+  type McpServerDraft,
+} from "../../domain/mcp";
 import type { McpRow } from "./mcpRows";
 
 export interface McpForm {
@@ -28,7 +32,7 @@ export interface McpForm {
 export const EMPTY_MCP_FORM: McpForm = {
   name: "",
   transport: "stdio",
-  shareConnection: "off",
+  shareConnection: NEW_MCP_SERVER_SHARES_CONNECTION ? "on" : "off",
   command: "",
   args: "",
   env: "",
