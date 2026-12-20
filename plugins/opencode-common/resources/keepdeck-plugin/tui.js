@@ -19,6 +19,9 @@
  * Inert outside a KeepDeck pane, and it never throws: a TUI plugin that
  * fails is a toast in the user's session (task-448).
  */
+import { mkdirSync } from "node:fs";
+import { channelPath } from "./shared-channel.js";
+import { startPanel } from "./shared-panel.js";
 import { readBridge } from "./keepdeck-bridge.js";
 import { POLL_MS, nativeScreenDir, observeRoute } from "./foreground.js";
 import { takeShowRequest } from "./show-request.js";
@@ -63,10 +66,11 @@ export function obeyShowRequests(router, dir, hasDraft = () => false) {
 
 export default {
   id: "keepdeck-screen",
-  /** @param {{ renderer?: { currentFocusedRenderable?: { plainText?: string } }, ui?: { router?: { current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown } } } | undefined} context */
+  /** @param {{ location?: { directory?: string }, renderer?: { currentFocusedRenderable?: { plainText?: string } }, ui?: { router?: { current: () => unknown, navigate?: (route: { type: string, sessionID: string }) => unknown } } } | undefined} context */
   setup(context) {
     try {
       const native = nativeScreenDir();
+      const path = channelPath(context?.location?.directory);
       const dir = native ?? readBridge()?.dir;
       const router = context?.ui?.router;
       if (!dir || typeof router?.current !== "function") return undefined;
@@ -77,11 +81,14 @@ export default {
         const route = routeOfV2(router.current());
         return route.route === "home" && hasDraft() ? { route: "other" } : route;
       };
+      if (path && native) mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const stopPanel = path ? startPanel(path, context, router, dir, hasDraft) : undefined;
       const stopRoute = observeRoute(readRoute, dir, undefined, native ? process.ppid : process.pid);
       const stopShow = obeyShowRequests(router, dir, hasDraft);
       // opencode 2.x calls this on reload and shutdown: a reloaded plugin
       // must not leave the old watch writing beside the new one.
       return () => {
+        stopPanel?.();
         stopRoute();
         stopShow();
       };

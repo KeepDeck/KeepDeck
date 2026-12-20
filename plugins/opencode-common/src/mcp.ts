@@ -1,8 +1,15 @@
 import {
   mapMcpServers,
   mcpHttpHeaders,
+  type McpServerSpec,
   type SpawnMcpInput,
 } from "@keepdeck/plugin-api";
+
+/** Only the host's prepared references can travel over a pane's deck socket. */
+export function isLibraryReference(server: McpServerSpec): boolean {
+  return server.transport === "stdio" && server.libraryToolServer === true &&
+    !server.deckSocket && !!server.name && server.name !== "keepdeck";
+}
 
 /**
  * The injected MCP servers as an opencode config fragment.

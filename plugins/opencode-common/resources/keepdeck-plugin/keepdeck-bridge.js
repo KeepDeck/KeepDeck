@@ -51,7 +51,8 @@ export const REPORTER = String(process.pid);
 
 /** This pane's bridge, or null when nothing spawned us from KeepDeck. */
 export function readBridge() {
-  return parseBridge(process.env.KEEPDECK_BRIDGE);
+  const nativeClient = process.env.OPENCODE_KEEPDECK_CHANNEL && process.env.OPENCODE_KEEPDECK_SCREEN_DIR;
+  return parseBridge(nativeClient ? process.env.OPENCODE_KEEPDECK_BRIDGE : process.env.KEEPDECK_BRIDGE);
 }
 
 /**

@@ -9,6 +9,68 @@ use ts_rs::TS;
 use super::mode::SessionMode;
 use super::sessions::{PaneSecrets, Secret};
 
+/// The host allows a single active recipe per plugin across all workspaces.
+/// Each terminal keeps its own directory, credentials and team.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub struct SharedService {
+    pub plugin: String,
+    pub key: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Profile variable names. Only the host resolves their values.
+    #[ts(optional)]
+    pub inherit_env: Option<Vec<String>>,
+    pub ready: Readiness,
+    pub client_flag: String,
+    /// Per-pane adapter input, consumed before acquiring a PTY.
+    #[ts(optional)]
+    pub client_config: Option<String>,
+    #[ts(optional)]
+    pub client_arg_index: Option<usize>,
+    #[ts(optional)]
+    pub channel_env: Option<String>,
+    // A short-lived operation identifier, never part of server identity.
+    #[ts(optional)]
+    pub handoff: Option<String>,
+}
+
+/// A loopback URL announced on stdout, or an endpoint in a private directory.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub enum Readiness {
+    JsonLine {
+        field: String,
+        #[serde(rename = "passwordEnv")]
+        password_env: String,
+        #[ts(optional, inline)]
+        probe: Option<LoopbackProbe>,
+    },
+    UnixSocket {
+        prefix: String,
+        #[ts(optional, inline)]
+        probe: Option<WebSocketProbe>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LoopbackProbe {
+    Tcp,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
+#[serde(tag = "kind", rename = "webSocket", rename_all = "camelCase")]
+pub struct WebSocketProbe {
+    pub method: String,
+    pub params: String,
+    pub result_field: String,
+    pub then: String,
+}
+
 /// The spawn request on the wire. `command` defaults to the user's shell.
 /// camelCase like every multi-word wire DTO: Tauri's own case conversion
 /// covers command PARAMETER names only — struct FIELDS are raw serde, and a
@@ -18,6 +80,8 @@ use super::sessions::{PaneSecrets, Secret};
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "pty/")]
 pub struct SpawnSpec {
+    #[ts(optional)]
+    pub service: Option<SharedService>,
     pub command: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
@@ -51,13 +115,25 @@ pub struct SpawnSecrets {
 }
 
 impl SpawnSecrets {
+    fn present(secret: &str) -> bool {
+        !secret.is_empty()
+    }
+
+    /// A native client binds both authenticated doors to one pane. A
+    /// short-lived service handoff carries no such authority.
+    pub fn admits_client(&self, handoff: Option<&str>) -> bool {
+        handoff.is_none()
+            && self.mcp.as_deref().is_some_and(Self::present)
+            && self.bridge.as_deref().is_some_and(Self::present)
+    }
+
     /// The secrets a session started with them holds: an empty one is none,
     /// so no door counts it and a caller naming the empty string speaks for
     /// nobody. Decided here alone — the page hands its plan's secrets over
     /// as it holds them.
     pub fn held(self) -> PaneSecrets {
         let given =
-            |secret: Option<String>| secret.filter(|secret| !secret.is_empty()).map(Secret::new);
+            |secret: Option<String>| secret.filter(|s| Self::present(s)).map(Secret::new);
         PaneSecrets {
             mcp: given(self.mcp),
             bridge: given(self.bridge),

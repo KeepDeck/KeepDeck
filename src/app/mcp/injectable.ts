@@ -15,7 +15,7 @@
  * this module reads that answer rather than making its own.
  */
 import type { McpServerSpec } from "@keepdeck/plugin-api";
-import { mcpServerSummary, type McpServerBody } from "../../domain/mcp";
+import { mcpConnectionOptions, mcpServerSummary, type McpServerBody } from "../../domain/mcp";
 import type { McpInjectable } from "./injection";
 
 /**
@@ -35,10 +35,12 @@ export function bearerTokenVar(name: string): string {
 
 export function injectableOf(name: string, body: McpServerBody): McpInjectable {
   const summary = mcpServerSummary(body);
+  const connection = mcpConnectionOptions(summary.shareConnection);
   if (body.transport === "stdio" && summary.transport === "stdio") {
     const spec: McpServerSpec = {
       name,
       transport: "stdio",
+      ...connection,
       command: body.command,
       args: body.args,
       ...(summary.env.length > 0 ? { envPassthrough: summary.env } : {}),
@@ -50,6 +52,7 @@ export function injectableOf(name: string, body: McpServerBody): McpInjectable {
     const spec: McpServerSpec = {
       name,
       transport: "http",
+      ...connection,
       url: body.url,
       ...(Object.keys(body.headers).length > 0 ? { headers: body.headers } : {}),
       ...(tokenVar ? { bearerTokenEnv: tokenVar } : {}),

@@ -158,6 +158,12 @@ pub struct Helper {
 }
 
 impl Helper {
+    /// Ask this group to finish so a server can remove its socket. The
+    /// caller still waits and enforces a deadline with kill_tree.
+    pub fn terminate_tree(&self) {
+        signal_group(self.child.id(), Signal::Term);
+    }
+
     /// Kill the helper and everything in its process group. Whether it was
     /// there to kill: `false` means it had already gone.
     pub fn kill_tree(&mut self) -> bool {

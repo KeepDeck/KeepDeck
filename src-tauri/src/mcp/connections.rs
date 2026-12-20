@@ -1,0 +1,26 @@
+//! The host's messages for library failures. No credentials or commands
+//! from the underlying transport are included in replies.
+pub(crate) use keepdeck_mcp_connections::{Connections, Definition, Failure, Lease};
+
+pub(crate) fn message(failure: Failure) -> &'static str {
+    match failure {
+        Failure::InvalidIdentity => "Missing or repeated MCP terminal identity",
+        Failure::InvalidName => "Missing or repeated MCP server name",
+        Failure::Closed => "MCP terminal closed",
+        Failure::Unavailable => "MCP server is unavailable for this terminal",
+        Failure::Unsupported => "Method not found",
+        Failure::Timeout => "MCP request timed out",
+        Failure::StartupTimeout => "MCP startup timed out",
+        Failure::List => "Cannot list MCP tools",
+        Failure::InvalidRequest => "Invalid MCP tool request",
+        Failure::Call => "MCP tool request failed",
+        Failure::InvalidResult => "Invalid MCP tool result",
+        Failure::Directory => "Missing MCP directory",
+        Failure::Launch => "Cannot launch MCP server",
+        Failure::Initialize => "MCP server did not initialize",
+        Failure::HttpClient => "Cannot create MCP HTTP client",
+        Failure::HeaderName => "Invalid MCP header name",
+        Failure::HeaderValue => "Invalid MCP header value",
+        Failure::HttpInitialize => "MCP HTTP server did not initialize",
+    }
+}

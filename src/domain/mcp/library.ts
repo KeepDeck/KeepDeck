@@ -54,10 +54,19 @@ export interface McpServerRef {
 export const sameMcpRef = (a: McpServerRef, b: McpServerRef): boolean =>
   a.name === b.name && sameMcpScope(a.scope, b.scope);
 
+interface McpConnectionOptions {
+  shareConnection?: boolean;
+}
+
+/** Keep the original file and spec shape unless sharing is enabled. */
+export function mcpConnectionOptions(shareConnection?: boolean): McpConnectionOptions {
+  return shareConnection === true ? { shareConnection } : {};
+}
+
 /** A server the CLI spawns. `env` holds the literal values the process needs
  * — the library is the one place they are stored; how they reach the process
  * (never on argv) is the injection's business. */
-export interface McpStdioBody {
+export interface McpStdioBody extends McpConnectionOptions {
   transport: "stdio";
   command: string;
   args: string[];
@@ -66,7 +75,7 @@ export interface McpStdioBody {
 
 /** A server the CLI reaches. `headers` are literal; the bearer token, when
  * there is one, is stored here and referenced from the config by name. */
-export interface McpHttpBody {
+export interface McpHttpBody extends McpConnectionOptions {
   transport: "http";
   url: string;
   headers: Record<string, string>;
@@ -132,23 +141,27 @@ export function mcpServerBodyProblem(body: McpServerBody): McpServerBodyProblem 
 /** A body as it may leave the app through a door that must not carry a
  * credential: a spawned server's environment by NAME only, an endpoint's
  * token as a yes or no. The one statement of which fields are secrets. */
-export type McpServerSummary =
+export type McpServerSummary = McpConnectionOptions & (
   | { transport: "stdio"; command: string; args: string[]; env: string[] }
-  | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean };
+  | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean }
+);
 
 export function mcpServerSummary(body: McpServerBody): McpServerSummary {
+  const connection = mcpConnectionOptions(body.shareConnection);
   return body.transport === "stdio"
     ? {
         transport: "stdio",
         command: body.command,
         args: body.args,
         env: Object.keys(body.env),
+        ...connection,
       }
     : {
         transport: "http",
         url: body.url,
         headers: body.headers,
         bearerToken: body.bearerToken !== undefined,
+        ...connection,
       };
 }
 
@@ -193,8 +206,8 @@ function stringMap(
 
 /** The keys a body may carry, per transport — anything else is refused. */
 const KNOWN_KEYS: Record<McpServerBody["transport"], readonly string[]> = {
-  stdio: ["transport", "command", "args", "env"],
-  http: ["transport", "url", "headers", "bearerToken"],
+  stdio: ["transport", "command", "args", "env", "shareConnection"],
+  http: ["transport", "url", "headers", "bearerToken", "shareConnection"],
 };
 
 /** The stored shape in words, DERIVED from the keys the codec accepts — for
@@ -231,6 +244,10 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
   }
   const unknown = Object.keys(raw).find((key) => !KNOWN_KEYS[transport].includes(key));
   if (unknown !== undefined) return malformed(`unknown field "${unknown}"`);
+  if (raw.shareConnection !== undefined && typeof raw.shareConnection !== "boolean") {
+    return malformed('"shareConnection" must be a boolean');
+  }
+  const connection = mcpConnectionOptions(raw.shareConnection);
 
   if (transport === "stdio") {
     const command = requiredText(raw, "command");
@@ -244,7 +261,7 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     if ("reason" in env) return malformed(env.reason);
     return {
       kind: "ok",
-      body: { transport, command: command.value, args: [...args], env: env.value },
+      body: { transport, command: command.value, args: [...args], env: env.value, ...connection },
     };
   }
 
@@ -261,6 +278,7 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     url: url.value,
     headers: headers.value,
     ...(typeof token === "string" ? { bearerToken: token } : {}),
+    ...connection,
   };
   if (carriesTwoCredentials(body)) {
     return malformed(
@@ -290,5 +308,5 @@ export function composeMcpServerFile(body: McpServerBody): string {
           ...(nonEmpty(body.headers) ? { headers: body.headers } : {}),
           ...(body.bearerToken !== undefined ? { bearerToken: body.bearerToken } : {}),
         };
-  return `${JSON.stringify(document, null, 2)}\n`;
+  return `${JSON.stringify({ ...document, ...mcpConnectionOptions(body.shareConnection) }, null, 2)}\n`;
 }

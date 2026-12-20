@@ -240,16 +240,17 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
               log.warn("web:mcp", `library server "${row.name}" not injected: ${verdict.reason}`);
               return [];
             }
-            return [{ name: row.name, body: verdict.body }];
+            return [{ name: row.name, body: verdict.body, scope: row.scope }];
           });
-      const effective = new Map<string, McpServerDraft>();
+      const effective = new Map<string, McpServerDraft & { scope: McpScope }>();
       for (const server of readable({ kind: "global" })) effective.set(server.name, server);
       for (const server of readable({ kind: "workspace", wsId: workspaceId })) {
         effective.set(server.name, server);
       }
-      const servers: McpInjectable[] = [...effective.values()].map((server) =>
-        injectableOf(server.name, server.body),
-      );
+      const servers: McpInjectable[] = [...effective.values()].map((server) => ({
+        ...injectableOf(server.name, server.body),
+        ...(server.scope.kind === "workspace" && { workspace: server.scope.wsId }),
+      }));
       // Two servers naming one variable would leave the pane with whichever
       // value was written last — worth a line in the log, since the losing
       // server will simply fail to authenticate.

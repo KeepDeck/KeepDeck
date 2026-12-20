@@ -11,6 +11,18 @@ pub use timers::Timers;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+/// Commit one event inline when a synchronous door (including Drop) must
+/// finish the transition before returning. The caller serializes access and
+/// handles the returned effects in order. Use Runtime for owed work or timers.
+#[must_use]
+pub fn step<S, E, F>(state: &mut S, event: E, update: fn(&S, E) -> Next<S, F>) -> Vec<F> {
+    let next = update(state, event);
+    if let Some(value) = next.state {
+        *state = value;
+    }
+    next.effects
+}
+
 /// The feature's handler: its side that touches the world.
 ///
 /// It is handed every effect — first those `update` asked for, then the new
@@ -370,6 +382,14 @@ mod tests {
     use super::*;
     use keepdeck_fsm::{stay, to};
     use std::time::Duration;
+
+    #[test]
+    fn inline_effects_are_returned_even_when_state_does_not_change() {
+        let mut state = 0;
+        assert_eq!(step(&mut state, 5, |_, n| to(n).run(1).run(2)), [1, 2]);
+        assert_eq!(step(&mut state, (), |_, _| stay().run(3)), [3]);
+        assert_eq!(state, 5);
+    }
 
     const SECOND: Duration = Duration::from_secs(1);
 

@@ -32,6 +32,7 @@ zstd = { version = "0.14", default-features = false }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: the default float parser is NOT correctly rounded, so
 # a JSON number written in float syntax can parse to a different value here
@@ -43,6 +44,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # (TS_RS_EXPORT_DIR, .cargo/config.toml), never by hand.
 ts-rs = "12"
 keepdeck-pty = { path = "../crates/keepdeck-pty" }
+keepdeck-mcp-connections = { path = "../crates/mcp/impl" }
 keepdeck-pty-sessions = { path = "../crates/pty/impl" }
 # The terminal engine: the window's terminals, which a Pane session's output
 # is read into, and the facts its programs report (keepdeck-vt's), which the
@@ -117,7 +119,7 @@ sha2 = "0.10"
 base64 = "0.22"
 minisign-verify = "0.2"
 # rt: the lifecycle machine's blocking work (spawn_blocking).
-tokio = { version = "1", features = ["sync", "time", "rt"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
 # Not only for tests: the `--version` probe sends a child's output to a temp
 # FILE rather than a pipe, because a pipe blocks its writer at 64 KB and its
 # reader until every inherited write end closes (src/agents.rs).
@@ -131,6 +133,9 @@ unicode-normalization = "0.1"
 # Tauri exists. Already in the build through the dialog plugin, at the same
 # version: no package of its own.
 rfd = { version = "0.16", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 
 # Our own AVCaptureDevice request with a REAL completion block (the plugin's
 # request passes a nil handler, which fails to raise the prompt in dev):

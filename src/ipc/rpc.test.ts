@@ -27,6 +27,27 @@ describe("the plugin rpc wire contract", () => {
     });
   });
 
+  it("sends a managed RPC service separately under the plugin ID assigned by the host", async () => {
+    const server = { id: "server", command: "tool", args: ["serve"], methods: ["read"] };
+    const shared = {
+      key: "shared",
+      command: "tool",
+      args: ["serve", "--socket"],
+      env: [],
+      ready: { kind: "unixSocket" as const, prefix: "rpc" },
+      plugin: "other",
+      clientFlag: "--ignored",
+    };
+    await pluginRpcRequest("dev.example", { ...server, shared }, "read", undefined);
+    expect(tauri.invoke).toHaveBeenCalledWith("plugin_rpc_request", {
+      pluginId: "dev.example",
+      server: { ...server, handshake: null },
+      service: { ...shared, plugin: "dev.example", clientFlag: "" },
+      method: "read",
+      params: null,
+    });
+  });
+
   it("carries the handshake and the params as given", async () => {
     const handshake = { method: "initialize", params: { client: "keepdeck" }, then: "initialized" };
     await pluginRpcRequest(

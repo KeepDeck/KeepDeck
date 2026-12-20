@@ -65,6 +65,7 @@ impl Screens for Refusing {
 /// `/bin/sh -c script` at 100×30 in `mode`.
 fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
     SpawnSpec {
+        service: None,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -441,6 +442,7 @@ async fn open_printing(
         true
     };
     let spec = SpawnSpec {
+        service: None,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), script.into()],
         env: Vec::new(),
@@ -836,4 +838,399 @@ fn the_spawn_line_carries_no_secret_and_no_env_value() {
         line.contains("cmd=/bin/<secret>") && line.contains("/tmp/<secret>/repo"),
         "{line}"
     );
+}
+
+fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
+    use crate::domain::wire::{Readiness, SharedService};
+    let mut launch = spec("", SessionMode::Pane);
+    launch.cwd = Some(dir.to_str().unwrap().into());
+    launch.args.clear();
+    launch
+        .env_defaults
+        .push(("KEEPDECK_FIXTURE".into(), "never".into()));
+    launch.secrets.mcp = Some("fixture-mcp-secret".into());
+    launch.secrets.bridge = Some("fixture-bridge-secret".into());
+    launch
+        .env
+        .push(("KEEPDECK_CLIENT_FIXTURE".into(), "ok".into()));
+    launch.service = Some(SharedService {
+        client_config: None,
+        client_arg_index: None,
+        channel_env: None,
+        handoff: None,
+        plugin: "example".into(),
+        inherit_env: None,
+        key: "v1".into(),
+        command: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            r#"
+          echo started >> starts
+          echo '{"url":"http://127.0.0.1:1234"}'
+          read line
+          echo stopped >> stops
+        "#
+            .into(),
+        ],
+        env: vec![("FIXTURE_ROOT".into(), dir.to_str().unwrap().into())],
+        ready: Readiness::JsonLine {
+            field: "url".into(),
+            password_env: "CLIENT_PASSWORD".into(),
+            probe: None,
+        },
+        // /bin/sh <script> <endpoint>
+        client_flag: "client.sh".into(),
+    });
+    launch
+}
+
+async fn connect(
+    machine: &SessionMachine<Tag>,
+    pane: u64,
+    mut launch: SpawnSpec,
+) -> Result<SessionId, NotStarted> {
+    let service = launch.service.as_mut().unwrap();
+    service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    machine
+        .open(
+            AttemptId(pane),
+            "client",
+            Some(PaneId(pane)),
+            launch,
+            |_| true,
+            Arc::new(Recorder::default()),
+        )
+        .await
+}
+
+async fn wait_for_lines(path: &std::path::Path, n: usize) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .count()
+            < n
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("fixture did not reach expected state");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo ready >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let mut reader = shared_spec(root).service.unwrap();
+    reader.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    reader.client_flag.clear();
+    reader.client_arg_index = Some(2);
+    let (rpc, pane) = tokio::join!(
+        machine.acquire_service(&reader),
+        connect(&machine, 1, shared_spec(root))
+    );
+    let rpc = rpc.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    machine.stop_and_wait(pane.unwrap()).await;
+    assert!(!root.join("stops").exists());
+    assert_eq!(rpc.address().unwrap(), "http://127.0.0.1:1234");
+    reader.key = "other".into();
+    assert!(machine.acquire_service(&reader).await.is_err());
+    rpc.release().await;
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("helper.sh"), "echo helper >> clients").unwrap();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo pane >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let mut helper = shared_spec(root);
+    helper.mode = SessionMode::Bytes;
+    helper.secrets = SpawnSecrets::default();
+    let service = helper.service.as_mut().unwrap();
+    service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    service.client_flag = "helper.sh".into();
+    service.handoff = Some("operation".into());
+    let (emit, heard) = page();
+    machine
+        .open(
+            AttemptId(1),
+            "helper",
+            None,
+            helper,
+            emit,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    tokio::task::spawn_blocking(move || until_exit(&heard))
+        .await
+        .unwrap();
+    assert!(!root.join("stops").exists());
+    let mut target = shared_spec(root);
+    target.service.as_mut().unwrap().handoff = Some("operation".into());
+    let pane = connect(&machine, 2, target).await.unwrap();
+    wait_for_lines(&root.join("clients"), 2).await;
+    machine.stop_and_wait(pane).await;
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        r#"
+        test "$1" = http://127.0.0.1:1234 && test -n "$CLIENT_PASSWORD" && test -z "$KEEPDECK_FIXTURE" && test "$KEEPDECK_CLIENT_FIXTURE" = ok || exit 1
+        echo ready >> clients
+        exec sleep 30
+    "#,
+    )
+    .unwrap();
+    let nested = root.join("other project");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::copy(root.join("client.sh"), nested.join("client.sh")).unwrap();
+    let mut second = shared_spec(root);
+    second.cwd = Some(nested.to_str().unwrap().into());
+    let (a, b) = tokio::join!(
+        connect(&machine, 1, shared_spec(root)),
+        connect(&machine, 2, second)
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    wait_for_lines(&root.join("clients"), 1).await;
+    wait_for_lines(&nested.join("clients"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
+    machine.stop_and_wait(a).await;
+    assert!(!root.join("stops").exists());
+    assert!(machine.table.get(b).is_some());
+    let mut other = shared_spec(root);
+    other.service.as_mut().unwrap().key = "different-profile".into();
+    assert!(matches!(
+        connect(&machine, 4, other).await,
+        Err(NotStarted::Failed(_))
+    ));
+    let mut other = shared_spec(root);
+    other.service.as_mut().unwrap().plugin = "another-agent".into();
+    let c = connect(&machine, 3, other).await.unwrap();
+    wait_for_lines(&root.join("clients"), 2).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\nstarted\n"
+    );
+    machine.stop_and_wait(b).await;
+    wait_for_lines(&root.join("stops"), 1).await;
+    machine.stop_and_wait(c).await;
+    wait_for_lines(&root.join("stops"), 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut launch = shared_spec(root);
+    launch
+        .service
+        .as_mut()
+        .unwrap()
+        .args
+        .push("fixture-mcp-secret".into());
+    assert!(matches!(
+        connect(&machine, 1, launch).await,
+        Err(NotStarted::Failed(_))
+    ));
+    machine.boundary.cancel(&[AttemptId(2)]);
+    assert_eq!(
+        connect(&machine, 2, shared_spec(root)).await,
+        Err(NotStarted::Cancelled)
+    );
+    assert!(!root.join("starts").exists());
+    let mut waiting = shared_spec(root);
+    waiting.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; echo stopped >> stops".into();
+    let (result, ()) = tokio::join!(connect(&machine, 3, waiting), async {
+        wait_for_lines(&root.join("waiting"), 1).await;
+        assert_eq!(machine.boundary.cancel(&[AttemptId(3)]), [AttemptId(3)]);
+    });
+    assert_eq!(result, Err(NotStarted::Cancelled));
+    wait_for_lines(&root.join("stops"), 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; echo stopped >> stops".into();
+    let (result, ()) = tokio::join!(connect(&machine, 1, launch), async {
+        wait_for_lines(&root.join("waiting"), 1).await;
+        let start = Instant::now();
+        machine.table.shutdown(Duration::from_millis(250));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    });
+    assert!(matches!(result, Err(NotStarted::Failed(_))));
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert!(connect(&machine, 2, shared_spec(root)).await.is_err());
+    assert!(!root.join("starts").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_client_cannot_release_a_replacement_service() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        r#"
+          trap 'echo lost >> lost; while [ ! -f release ]; do sleep 0.02; done; exit' TERM
+          echo live >> clients
+          while true; do sleep 0.05; done
+        "#,
+    )
+    .unwrap();
+    let recipe = || {
+        let mut launch = shared_spec(root);
+        launch.service.as_mut().unwrap().args[1] = r#"
+          if [ -f starts ]; then
+              echo starting >> replacement
+              while [ ! -f proceed ]; do sleep 0.02; done
+          fi
+          echo $$ >> starts
+          echo '{"url":"http://127.0.0.1:1234"}'
+          read line
+          echo stopped >> stops
+        "#
+        .into();
+        launch
+    };
+    let a = connect(&machine, 1, recipe()).await.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    let pid: i32 = std::fs::read_to_string(root.join("starts"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Only the fixture the test just started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    // No further attach should be needed to detect a crash.
+    wait_for_lines(&root.join("lost"), 1).await;
+    let (b, ()) = tokio::join!(connect(&machine, 2, recipe()), async {
+        wait_for_lines(&root.join("replacement"), 1).await;
+        // The replacement is blocked. The old exit must still publish.
+        std::fs::write(root.join("release"), "").unwrap();
+        let mut states = machine.machine.state();
+        drop(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                states.wait_for(|at| at.value.rows[&a.0].over()),
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+        );
+        assert!(machine.table.get(a).is_none());
+        std::fs::write(root.join("proceed"), "").unwrap();
+    });
+    let b = b.unwrap();
+    wait_for_lines(&root.join("starts"), 2).await;
+    machine.stop_and_wait(a).await;
+    assert!(!root.join("stops").exists());
+    machine.stop_and_wait(b).await;
+    wait_for_lines(&root.join("stops"), 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let previous = machine.for_current_page();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] =
+        "echo waiting > waiting; read line; sleep 0.1; echo stopped >> stops".into();
+    let (result, ()) = tokio::join!(connect(&machine, 1, launch), async {
+        wait_for_lines(&root.join("waiting"), 1).await;
+        machine.page_gone();
+    });
+    assert_eq!(result, Err(NotStarted::Cancelled));
+    assert_eq!(
+        connect(&previous, 3, shared_spec(root)).await,
+        Err(NotStarted::Cancelled)
+    );
+    assert!(!root.join("starts").exists());
+    assert!(
+        root.join("stops").exists(),
+        "helper still owns the directory"
+    );
+    std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();
+    let id = connect(&machine, 2, shared_spec(root)).await.unwrap();
+    machine.stop_and_wait(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_starter_preserves_the_pending_handshake_for_the_other_client() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] = r#"
+        echo start >> starts
+        while [ ! -f proceed ]; do sleep 0.02; done
+        echo '{"url":"http://127.0.0.1:1234"}'
+        read line
+    "#
+    .into();
+    let first = launch;
+    let mut second = shared_spec(root);
+    second.service.clone_from(&first.service);
+    let (a, b, ()) = tokio::join!(
+        connect(&machine, 1, first),
+        async {
+            wait_for_lines(&root.join("starts"), 1).await;
+            connect(&machine, 2, second).await
+        },
+        async {
+            machine.table.services.wait_for_waiters(2).await;
+            assert_eq!(machine.boundary.cancel(&[AttemptId(1)]), [AttemptId(1)]);
+            machine.table.services.wait_for_waiters(1).await;
+            std::fs::write(root.join("proceed"), "").unwrap();
+        }
+    );
+    assert_eq!(a, Err(NotStarted::Cancelled));
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "start\n"
+    );
+    machine.stop_and_wait(b.unwrap()).await;
 }

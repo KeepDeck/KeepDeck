@@ -5,6 +5,7 @@
  * through the bridge. The `-c` flags are GLOBAL and must precede the
  * `resume` subcommand.
  */
+import protocol from "./protocol.json";
 import {
   launchPlans,
   yoloSwitch,
@@ -22,6 +23,7 @@ import { codexHistory, type HistoryPorts } from "./history";
 import { icon } from "./icon";
 import { codexPresentation } from "./presentation";
 import { mcpArgs } from "./mcp";
+import { connectCodex, validateCodex } from "./service";
 import { processArgs } from "./process";
 import { cliArgs } from "./trust";
 import {
@@ -97,7 +99,7 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
         ]
       : []),
     ...(status
-      ? ["SessionStart", "UserPromptSubmit", "PreModelRequest", "Stop", "PermissionRequest", "PostToolUse", "Interrupt", "PostCompact"].map(
+      ? Object.keys(protocol.statusHooks).map(
           (event) => ({
             event,
             // Mail rides `additionalContext`, and past ~2500 tokens codex
@@ -105,7 +107,7 @@ async function hookArgs(resources: PluginResources): Promise<string[]> {
             // file. 0 keeps a long message whole on every event that can
             // carry context (trust.ts keeps the field only there); `Stop`
             // ignores it, verified live.
-            additionalContextLimit: 0,
+            additionalContextLimit: protocol.contextLimit,
             // `--ask` makes the reporter WAIT for the deck and print its
             // answer. Stop blocks and continues; UserPromptSubmit spills
             // extra context into the turn just opened; PostToolUse does the
@@ -218,10 +220,19 @@ export function registerCodex(ctx: CodexPorts): void {
     binding: codexBinding,
     history: codexHistory(ctx),
     hooks: {
+      "service.validate": validateCodex,
+      "service.connect": connectCodex,
       ...launchPlans({
         // Every `-c` flag, the process flag and the yolo switch are GLOBAL:
         // they precede the `resume`/`fork` subcommand the tail adds.
         stage: async (input, output) => {
+          if (input.serviceOperation) {
+            // The adapter applies this pane's policy and opens its thread.
+            // Only the remote TUI flags belong on the client command line.
+            yoloSwitch(input, output, []);
+            output.args.push("--cd", input.cwd, ...disablePasteBurstArgs);
+            return true;
+          }
           output.args.push(
             ...processArgs(input),
             ...(await hookArgs(ctx.resources)),

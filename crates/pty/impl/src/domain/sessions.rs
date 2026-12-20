@@ -137,6 +137,11 @@ pub struct Sessions<T> {
 }
 
 impl<T> Sessions<T> {
+    /// Tag of a registered session that can still receive calls.
+    pub fn live_tag(&self, id: Id) -> Option<&T> {
+        self.rows.get(&id).filter(|row| row.live()).map(|row| &row.tag)
+    }
+
     /// Whether `writer` may drive session `id` ([`Row::accepts`]); one never
     /// registered is not live.
     pub fn accepts(&self, id: Id, writer: Writer) -> Result<(), Refused> {

@@ -8,9 +8,13 @@
 //! what the machine and its rules decide, and report.
 
 pub mod boundary;
+pub mod client;
 pub mod delivery;
 pub mod output;
 pub mod reader;
+mod service_pool;
+pub use service_pool::Lease as ServiceLease;
+pub(crate) mod service_process;
 pub mod sessions;
 pub mod standing;
 pub mod table;

@@ -51,6 +51,11 @@ pub(super) fn open_door<R: Runtime>(app: AppHandle<R>, waiters: Arc<Waiters>, so
     let judge = move |peer, inbound: &Inbound| {
         let reporter = inbound.reporter();
         let secret = Secret::new(inbound.token());
+        if let Some(pane) =
+            crate::service_client::report(peer, reporter.as_deref(), &secret, inbound)
+        {
+            return origin::admitted(Ok(pane), inbound.pane());
+        }
         let caller = sessions.caller(peer, Some(&secret), origin::named(reporter.as_deref()), Door::Bridge);
         origin::admitted(tauri::async_runtime::block_on(caller), inbound.pane())
     };

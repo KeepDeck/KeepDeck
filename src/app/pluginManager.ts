@@ -551,6 +551,7 @@ export function createPluginManager(
         createCapabilityGate(manifest, serviceBackend, {
           // Both tiers enforce the manifest. Built-ins additionally log a
           // diagnostic because a violation there is our own packaging bug.
+          builtin: source === "builtin",
           diagnostics: source === "external" ? "silent" : "log",
           log: loggerFor(manifest.id),
           permissions: permissionsOf(manifest.id),

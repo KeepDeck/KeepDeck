@@ -93,7 +93,8 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
     if (reply.answer.kind === "refused") throw new Error(refusalText(reply.answer.refusal));
     if (reply.answer.kind !== "leased") throw new Error(`the lifecycle answered a launch lease with "${reply.answer.kind}"`);
     return deps.open(
-      { command: opts.command ?? null, args: opts.args ?? [], env: opts.env ?? [], cwd, cols: opts.cols, rows: opts.rows, mode },
+      { ...(opts.service && { service: { ...opts.service, plugin: pluginId } }),
+        command: opts.command ?? null, args: opts.args ?? [], env: opts.env ?? [], cwd, cols: opts.cols, rows: opts.rows, mode },
       reply.answer.permit,
       ask.owner,
       onEvent,

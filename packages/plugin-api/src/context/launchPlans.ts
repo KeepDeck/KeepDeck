@@ -38,8 +38,9 @@ export interface LaunchAdapter {
   resume(input: ResumePlanInput): ResumeLaunch | Promise<ResumeLaunch>;
   /** The store surgery a fork needs, then the arguments that open the fork —
    * with what of that surgery only the start needs, when there is any.
-   * Throwing must leave the store untouched. */
-  fork(input: ForkPlanInput): ForkLaunch | Promise<ForkLaunch>;
+   * The staged plan is already available for operations that need the
+   * same server as the eventual terminal. Throwing must leave the store untouched. */
+  fork(input: ForkPlanInput, staged: Readonly<SpawnPlanOutput>): ForkLaunch | Promise<ForkLaunch>;
 }
 
 /** How a recorded session opens: its arguments, or its arguments and the
@@ -106,7 +107,7 @@ export function launchPlans(
     },
     "fork.plan": async (input, output) => {
       if (await adapter.stage(input, output)) return;
-      const launch = await adapter.fork(input);
+      const launch = await adapter.fork(input, output);
       if (isArgs(launch)) {
         output.args.push(...launch);
         return;

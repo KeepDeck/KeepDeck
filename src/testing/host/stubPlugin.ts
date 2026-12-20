@@ -39,6 +39,7 @@ import {
   type ResumePlanInput,
   type SpawnPlanInput,
   type SpawnPlanOutput,
+  type SharedClientPlan,
 } from "@keepdeck/plugin-api";
 import { inject } from "vitest";
 import type { PluginInstall } from "../../plugins/host/host";
@@ -63,6 +64,7 @@ export type StubPlan =
 /** What a test tells the stub agent's plans, read at each plan — and what
  * the plans were asked. */
 export interface StubAgentControl {
+  shared?: SharedClientPlan;
   /** Every plan asked of the stub plugin's hooks, in order. */
   plans: StubPlan[];
   /** How many resumes, from the next, are refused: the agent exits at
@@ -426,6 +428,10 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
         ...(control.covers && { companion: { covers: ["status-records"] } }),
         ...(!control.voiceless && { status }),
         hooks: {
+          get "service.connect"() {
+            const shared = control.shared;
+            return shared && (async () => shared);
+          },
           "spawn.plan"(input, output) {
             control.plans.push({ hook: "spawn", input, folderStood: existsSync(input.cwd) });
             if (control.spawnPlanFails !== null) throw new Error(control.spawnPlanFails);

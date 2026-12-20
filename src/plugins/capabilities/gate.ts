@@ -131,7 +131,7 @@ export interface ServiceBackends {
   rpc: {
     request(
       pluginId: string,
-      server: RpcServerDeclaration,
+      server: RpcServerDeclaration & { shared?: import("@keepdeck/plugin-api").RpcCall["shared"] },
       method: string,
       params: JsonValue | undefined,
     ): Promise<RpcAnswer>;
@@ -213,6 +213,7 @@ export function createCapabilityGate(
   backend: ServiceBackends,
   opts: {
     diagnostics: GateDiagnostics;
+    builtin?: boolean;
     log: PluginLogger;
     /** What this manifest's `env` resolved to — the only source of env
      * values the gate hands out. */
@@ -271,6 +272,11 @@ export function createCapabilityGate(
    * `PluginSpawnOptions`). */
   function admitSession(door: string, spawnOpts: PluginSpawnOptions): void {
     const subject = spawnOpts.command ?? "$SHELL";
+    if (spawnOpts.service) {
+      admit(opts.builtin === true && door === "sessions.spawn" &&
+        spawnOpts.command === spawnOpts.service.command,
+        "Only built-in service utilities may attach to their own server");
+    }
     admit(
       execCovers(manifest.capabilities, subject),
       `${door}: "${subject}" requires an "exec" capability covering it, which the manifest does not declare`,
@@ -320,9 +326,16 @@ export function createCapabilityGate(
           server.methods.includes(call.method),
           `rpc.request: "${call.method}" is not a declared method of "${call.server}"`,
         );
+        const declared = withClientVersion(server, manifest.version);
+        if (call.shared) {
+          const recipe = call.shared;
+          admit(opts.builtin === true && recipe.command === server.command &&
+            server.args.every((arg, index) => arg === recipe.args[index]),
+            "Managed RPC requires the built-in plugin's declared server");
+        }
         return backend.rpc.request(
           manifest.id,
-          withClientVersion(server, manifest.version),
+          call.shared ? { ...declared, shared: call.shared } : declared,
           call.method,
           call.params,
         );

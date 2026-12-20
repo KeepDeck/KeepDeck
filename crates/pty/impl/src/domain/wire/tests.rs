@@ -2,6 +2,22 @@
 
 use super::*;
 
+#[test]
+fn native_clients_require_both_identities_and_no_handoff() {
+    let mut keys = SpawnSecrets::default();
+    assert!(!keys.admits_client(None));
+    keys.mcp = Some("m".into());
+    keys.bridge = Some(String::new());
+    assert!(!keys.admits_client(None));
+    keys.bridge = Some("b".into());
+    assert!(!keys.admits_client(Some("operation")));
+    assert!(keys.admits_client(None));
+    keys.mcp = Some(String::new());
+    assert!(!keys.admits_client(None));
+    keys.mcp = None;
+    assert!(!keys.admits_client(None));
+}
+
 /// The webview sends camelCase keys; the FIELD names are raw serde (no
 /// Tauri conversion) — this pins the wire shape end to end, especially
 /// the multi-word `envDefaults`. The sending side's wrapper must pin the
@@ -12,6 +28,12 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         r#"{
             "command": "opencode",
             "args": ["-s", "x"],
+            "service": {
+                "plugin": "sample", "workspace": "ws", "team": "one", "key": "v1",
+                "command": "server", "args": [], "env": [],
+                "ready": {"kind":"jsonLine","field":"url","passwordEnv":"PASSWORD"},
+                "clientFlag": "--server"
+            },
             "env": [["A", "1"]],
             "envDefaults": [["OPENCODE_CONFIG_DIR", "/kd/opencode/ws-1"]],
             "cwd": "/repo",
@@ -21,6 +43,11 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         }"#,
     )
     .unwrap();
+    let service = spec.service.unwrap();
+    assert_eq!(service.client_flag, "--server");
+    assert!(
+        matches!(service.ready, Readiness::JsonLine {password_env, ..} if password_env == "PASSWORD")
+    );
     assert_eq!(
         spec.env_defaults,
         vec![(
@@ -36,6 +63,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "env_defaults": [["K", "V"]], "cwd": null, "cols": 1, "rows": 1}"#,
     )
     .unwrap_or_else(|_| SpawnSpec {
+        service: None,
         command: None,
         args: vec![],
         env: vec![],

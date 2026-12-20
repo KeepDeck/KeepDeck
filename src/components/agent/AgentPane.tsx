@@ -130,6 +130,7 @@ export interface AgentPaneProps {
    * render the quiet tile instead of a terminal; mounting would spawn
    * without the plan's identity args. */
   body: PaneBody;
+  planError?: string;
   /** Retry building the pane's spawn plan (the error tile's "Try again"). */
   onRetryPlan?(): void;
   /** Re-issue the failed create from its stored intent. */
@@ -228,6 +229,7 @@ export function AgentPane({
   provisioning,
   unavailableAgent,
   body,
+  planError,
   onRetryPlan,
   place,
   form,
@@ -421,7 +423,7 @@ export function AgentPane({
           <div className="pane__card" role="status">
             <span className="pane__exit-title">Couldn't start this agent</span>
             <span className="pane__exit-sub">
-              Its spawn plan failed to build — see the log for details.
+              {planError ?? "Its spawn plan failed to build — see the log for details."}
             </span>
             {onRetryPlan && (
               <button

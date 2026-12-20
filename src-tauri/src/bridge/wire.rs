@@ -168,7 +168,7 @@ const OPAQUE_CHANNELS: &[(&str, &str)] = &[
 /// One interpreted envelope — the dispatch result `deliver` emits from — and
 /// the secret it names, which the door judges and nothing emits.
 #[derive(Debug, PartialEq)]
-pub(super) enum Inbound {
+pub(crate) enum Inbound {
     SessionBound {
         bound: SessionBound,
         token: String,

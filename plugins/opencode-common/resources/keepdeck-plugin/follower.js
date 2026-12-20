@@ -57,7 +57,7 @@ function create() {
    * the leaving: opencode can run a plugin's `server` twice in one process
    * (with `--port`, measured), and two couriers answering one move would ask
    * twice. The latest to join is the one told. */
-  /** @type {(() => void) | undefined} */
+  /** @type {((prompt?: boolean) => void) | undefined} */
   let settled;
   /** @type {(() => void) | undefined} */
   let initialHome;
@@ -67,14 +67,16 @@ function create() {
   let owner = process.pid;
   /** @type {string | undefined} */
   let watched;
+  /** @type {(() => import("./foreground.js").ForegroundState) | undefined} */
+  let live;
 
-  const tell = async () => {
+  const tell = async (prompt = false) => {
     await drained();
-    settled?.();
+    settled?.(prompt);
   };
 
   /** @param {import("./foreground.js").ForegroundState} state */
-  const follow = async (state) => {
+  const follow = async (state, prompt = false) => {
     if (state.kind !== "session" && state.kind !== "home") return;
     const from = lastScreen;
     lastScreen = state.kind;
@@ -95,10 +97,17 @@ function create() {
     if (leave && pane.root) await leave(pane.root, { replaced: true });
     if (move) await move(root);
     else pane.newGeneration(root);
-    await tell();
+    await tell(prompt);
   };
 
   return {
+    /** In a shared TUI the route is available before the next screen poll.
+     * Serialize that observation with the same queue as the file watcher.
+     * @param {string} sessionID */
+    showing(sessionID, prompt = false) {
+      chain = chain.then(() => follow({ kind: "session", sessionID }, prompt)).catch(() => {});
+      return chain;
+    },
     /** The reporter's half: move the pane to `root`, as one job. */
     /** @param {(root: string) => Promise<unknown>} handler */
     onMove(handler) {
@@ -111,7 +120,7 @@ function create() {
       leave = handler;
     },
     /** The courier's half: the pane moved or was left, and the deck knows. */
-    /** @param {() => void} listener */
+    /** @param {(prompt?: boolean) => void} listener */
     onSettled(listener) {
       settled = listener;
     },
@@ -124,25 +133,34 @@ function create() {
     /** What the TUI shows now, read as the follower reads it — the courier
      * asks here rather than naming the TUI's pid itself. */
     screen() {
+      if (live) return live();
       const dir = watched ?? readBridge()?.dir;
       return dir ? readForeground(dir, Date.now(), owner) : { kind: "unknown" };
     },
     /** Watch the route of the TUI `tui` (its pid) — once, after both
      * components joined. Changes are followed one at a time, in the order
      * they happened. Returns the stop. */
-    /** @param {string | undefined} [dir] @param {number} [tui] */
-    start(dir = readBridge()?.dir, tui = process.pid) {
+    /** @param {string | undefined} [dir] @param {number} [tui]
+     * @param {() => import("./foreground.js").ForegroundState} [read] */
+    start(dir = readBridge()?.dir, tui = process.pid, read = undefined) {
       if (started || !dir) return () => {};
       started = true;
       watched = dir;
+      live = read;
       owner = tui;
-      return watchForeground(
+      const stop = watchForeground(
         dir,
         (state) => {
           chain = chain.then(() => follow(state)).catch(() => {});
         },
         owner,
       );
+      return () => {
+        stop();
+        started = false;
+        live = undefined;
+        watched = undefined;
+      };
     },
   };
 }

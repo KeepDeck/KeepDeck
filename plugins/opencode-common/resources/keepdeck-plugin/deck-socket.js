@@ -11,6 +11,7 @@ import { isRecord } from "./guards.js";
  * only where the launch decided this plugin, not opencode's MCP client, hands
  * the pane KeepDeck's tools. */
 export const DECK_SOCKET_ENV = "KEEPDECK_OPENCODE_DECK";
+export const LIBRARY_ENV = "OPENCODE_KEEPDECK_LIBRARY";
 
 /** @typedef {{ path: string, client?: string }} DeckSocket */
 
@@ -43,7 +44,7 @@ export function decodeDeckSocket(raw) {
 /** The line a connection opens with, naming its pane. It is byte for byte
  * what the shim writes (src-tauri/src/mcp/shim.rs). Both sides are held to
  * src-tauri/src/mcp/client-greeting.json.
- * @param {string} token */
-export function greetingLine(token) {
-  return JSON.stringify({ jsonrpc: "2.0", method: "deck/client", params: { token } });
+ * @param {string} token @param {string} [library] */
+export function greetingLine(token, library) {
+  return JSON.stringify({ jsonrpc: "2.0", method: "deck/client", params: { token, library } });
 }

@@ -47,6 +47,9 @@ export interface McpInjectionTarget {
  * environment must carry for it — the values the spec only names. The two
  * travel as ONE thing so that whoever drops the spec drops its values too. */
 export interface McpInjectable {
+  /** Resolved by the host. A workspace override keeps its own connection
+   * even when its configuration matches the global entry byte for byte. */
+  workspace?: string;
   spec: McpServerSpec;
   env: [string, string][];
 }

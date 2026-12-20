@@ -7,6 +7,17 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   93 — Per-pane clientConfig for built-in native service adapters.
+ *   92 — MCP entries can opt into shareConnection. The host identifies
+ *        managed stdio references with libraryToolServer so built-ins can
+ *        route library tools through the terminal's authenticated socket.
+ *   91 — Built-ins declaring service.connect require an authenticated local
+ *        service. service.validate can reject before launch preparation.
+ *        LaunchAdapter.fork receives the staged output and a handoff ID
+ *        can link the operation's lease to its terminal. Built-in RPC
+ *        requests and byte-stream utilities can use the same service.
+ *   90 — Built-in service.connect can attach an authenticated PTY to a
+ *        managed local service after spawn, resume or fork planning.
  *   89 — AgentStatus.program opts a built-in agent into OSC 7501 lifecycle
  *        reports from the pane's terminal. Additive.
  *   88 — `sessions.spawnTerminal` and `ui.TerminalView`: a built-in plugin's
@@ -31,7 +42,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 89;
+export const API_VERSION = 93;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

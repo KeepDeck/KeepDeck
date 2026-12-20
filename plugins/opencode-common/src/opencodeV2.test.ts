@@ -929,8 +929,16 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, created } = createContext();
       const cleanup = await setup(context);
       await show({ route: "home" });
-      await ring();
+      // Deliver the notification synchronously so cleanup runs while the
+      // opening is pending. The before/after cases exercise real delivery.
+      const timers = vi.getTimerCount();
+      const wake = join(dir, "mail.wake");
+      writeFileSync(wake, "");
+      for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
+      expect(existsSync(wake)).toBe(false);
+      expect(vi.getTimerCount()).toBe(timers + 1);
       present(cleanup, "the cleanup")();
+      expect(vi.getTimerCount()).toBe(0);
       await advance(HEARTBEAT_MS);
       expect(created).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);

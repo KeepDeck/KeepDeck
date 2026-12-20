@@ -172,6 +172,19 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
+  /** Since API 91. For built-ins with service.connect, check local launch
+   * requirements before any spawn, resume or fork hook can change a store.
+   * Reject with the reason to show on the pane. */
+  "service.validate"?(input: SpawnPlanInput): Promise<void>;
+  /** Built-ins only. Declaring this hook requires a service for every
+   * local launch, including YOLO. Called after preparing the terminal's
+   * tools and skills. KeepDeck calls must originate in the client PTY
+   * or be verified by the built-in’s native adapter. A rejection or null stops the launch. Explicit
+   * remote targets bypass both service hooks. */
+  "service.connect"?(
+    input: SpawnPlanInput,
+    direct: Readonly<SpawnPlanOutput>,
+  ): Promise<SharedClientPlan | null>;
   /** Fill in how THIS CLI spawns for a pane: args, env, config injection. */
   "spawn.plan"?(
     input: SpawnPlanInput,
@@ -273,6 +286,9 @@ export function fitsArmCaps(output: SpawnArmOutput): boolean {
 }
 
 export interface SpawnPlanInput {
+  /** API 93. Present for a managed local launch only. The native adapter
+   * can open the conversation before the client enters its PTY. */
+  serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
   paneId: string;
   workspace: WorkspaceRef;
   cwd: string;
@@ -295,7 +311,7 @@ export interface SpawnPlanInput {
   target?: SpawnTarget;
   /** The version this agent's CLI prints for `--version` — the first dotted
    * number in its answer (`2.1.2` for `opencode v2.1.2`) — so a hook can
-   * pick the flags its RELEASE accepts (opencode 2.x needs `--standalone`).
+   * pick the flags its RELEASE accepts.
    * Asked anew for every launch, so a CLI swapped while the app runs is
    * launched as what it now is. Absent when it could not be asked or
    * answered, and on hosts older than API 62: a hook reads absence as "the
@@ -347,10 +363,15 @@ export interface SpawnMcpInput {
 
 /** One locally spawned (stdio) MCP server, as the host declares it. */
 export interface McpStdioServerSpec {
+  /** Host-managed library entry. A terminal plugin can use its own authenticated
+   * deck socket, adding this server's name as params.library to deck/client. */
+  libraryToolServer?: true;
   /** The key the CLI files this server under, and the prefix its tools carry
    * (`mcp__<name>__…`); constrained to `[A-Za-z0-9_-]`. */
   name: string;
   transport: "stdio";
+  /** Opt in to sharing this server connection across panes. */
+  shareConnection?: boolean;
   command: string;
   args: string[];
   /** Names of variables the server process must receive from the PANE's
@@ -385,6 +406,8 @@ export interface McpDeckSocket {
 export interface McpHttpServerSpec {
   name: string;
   transport: "http";
+  /** Opt in to sharing this server connection across panes. */
+  shareConnection?: boolean;
   url: string;
   /** Literal request headers. Not for secrets, for the reason `env` is not. */
   headers?: Record<string, string>;
@@ -610,6 +633,57 @@ export interface ForkPlanInput extends SpawnPlanInput {
    * from the session index (walking the agent's store again on a miss);
    * absent only when neither knows it, which a recipe that copies refuses. */
   transcriptPath?: string;
+}
+
+/** A declarative service and the remaining client arguments. No pane
+ * credentials belong here. The host owns one server per plugin. A
+ * concurrent incompatible recipe is refused. Working directories belong to clients. */
+export interface SharedClientPlan {
+  service: {
+    key: string;
+    command: string;
+    args: string[];
+    env: [string, string][];
+    /** Names of host environment variables that select the service profile.
+     * The host supplies their values when starting the service. */
+    inheritEnv?: string[];
+    ready:
+      | { kind: "jsonLine"; field: string; passwordEnv: string; probe?: "tcp" }
+      | {
+          kind: "unixSocket";
+          prefix: string;
+          /** Exchange one request and notification over the private socket. */
+          probe?: {
+            kind: "webSocket";
+            method: string;
+            /** JSON-encoded request parameters. */
+            params: string;
+            /** Required nonempty string in the matching response's result. */
+            resultField: string;
+            then: string;
+          };
+        };
+    /** Prepended to the client's arguments, followed by the ready endpoint. */
+    clientFlag: string;
+    /** API 93. JSON for this built-in’s native client adapter. Excluded
+     * from the service identity and environment. Never include secrets. */
+    clientConfig?: string;
+    /** Insert before this argument. Defaults to zero. */
+    clientArgIndex?: number;
+    /** Private directory shared by this generation and its clients only. */
+    channelEnv?: string;
+    /** Operation ID linking a preparatory service lease to this terminal.
+     * Scoped to this plugin and launch, excluded from server identity. */
+    handoff?: string;
+  };
+  /** Additional variable in the terminal for clients that filter the
+   * environment of their plugin workers. Never forwarded to the service. */
+  clientBridgeEnv?: string;
+  /** Overrides for the PTY only. The host adds its bridge afterwards. */
+  command?: string;
+  env?: [string, string][];
+  args?: string[];
+  envDefaults?: [string, string][];
 }
 
 /** Mutate-in-place spawn plan: hooks adjust what the host will run. */

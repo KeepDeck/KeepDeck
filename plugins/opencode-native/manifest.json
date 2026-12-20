@@ -2,11 +2,11 @@
   "id": "keepdeck.opencode-native",
   "name": "OpenCode Native (Preview)",
   "version": "0.2.0",
-  "minApiVersion": 86,
+  "minApiVersion": 92,
   "category": "cli",
   "description": "Official Rust terminal client for OpenCode.",
   "capabilities": [
-    { "kind": "exec", "commands": ["opencode-native"] },
+    { "kind": "exec", "commands": ["opencode-native", "opencode"] },
     { "kind": "sqliteReadonly", "paths": ["~/.local/share/opencode"] },
     { "kind": "fs", "scope": "everywhere" },
     { "kind": "fsWrite", "paths": ["/tmp/keepdeck-opencode", "/private/tmp/keepdeck-opencode"] },

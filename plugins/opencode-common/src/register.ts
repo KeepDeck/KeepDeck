@@ -12,7 +12,7 @@ import {
   type SpawnPlanInput,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
-import type { Client } from "./version";
+import { generationOf, type Client } from "./version";
 import { icon } from "./icon";
 import { opencodeBinding } from "./binding";
 import { opencodePresentation } from "./presentation";
@@ -20,9 +20,10 @@ import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
-import { sessionOpening, type OpeningPorts } from "./opening";
+import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { SESSION_TABS, sessionTabs } from "./tabs";
+import { servicePlan, sharedServerField, validateOpenCode } from "./service";
 import { normalizeOpencodeUsage } from "./usage";
 
 /** What the plugin needs from the host — the parts of its context it uses. */
@@ -45,9 +46,10 @@ export function registerOpencode(
   registration: ClientRegistration,
 ): void {
   const { client, label, prepareLocal } = registration;
-  ctx.settings.registerSection({ label, fields: [SESSION_TABS] });
+  ctx.settings.registerSection({ label, fields: [SESSION_TABS, sharedServerField(client)] });
   const opening = sessionOpening({ ...ctx, client });
   const launchPorts: LaunchPorts = { ...ctx, client, configDirs: skillsConfigDirs(ctx), tabs: sessionTabs(ctx.settings) };
+  const service = servicePlan(ctx, client);
   ctx.agents.register({
     id: client,
     label,
@@ -91,6 +93,8 @@ export function registerOpencode(
       wake: "bridge",
     },
     hooks: {
+      "service.validate": validateOpenCode(ctx, client),
+      "service.connect": service.connect,
       ...launchPlans({
         async stage(input, output) {
           const settled = await stageLaunch(launchPorts, input, output);
@@ -102,7 +106,13 @@ export function registerOpencode(
         // A fork copies the session INTO the pane's directory (fork.ts), or
         // refuses. Remote never gets here: `stage` settled it as a client.
         resume: (input) => opening.resume(input),
-        fork: (input) => opening.fork(input),
+        async fork(input, output) {
+          if (generationOf(input.cliVersion, client) === 1) return opening.fork(input);
+          const recipe = await service.prepareFork(input, output);
+          const args = await opening.fork(input, recipe);
+          output.env.push([OPENCODE_SESSION_ENV, args[1]]);
+          return args;
+        },
       }),
       "bare.plan": bareFloor(client),
     },

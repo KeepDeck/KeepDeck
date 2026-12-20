@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attempt {
     Admitted,
+    Preparing,
+    Cancelling,
     Exists(SessionId),
     Cancelled,
 }
@@ -46,6 +48,31 @@ impl Boundary {
             .clone()
     }
 
+    /// From here a helper can already own the worktree. A Close waits for
+    /// either registration or NotStarted, including the last helper's reap.
+    pub(super) fn preparing(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+        let record = self.record(attempt);
+        let mut state = record.lock().expect("attempt");
+        match *state {
+            Attempt::Admitted => {
+                *state = Attempt::Preparing;
+                Ok(())
+            }
+            Attempt::Preparing | Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
+        }
+    }
+
+    /// A cancelled launch must not start a helper. The final cross
+    /// checks again after any time spent waiting for that helper.
+    pub(super) fn check(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+        match *self.record(attempt).lock().expect("attempt") {
+            Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
+            Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
+            Attempt::Admitted | Attempt::Preparing => Ok(()),
+        }
+    }
+
     /// Cross the boundary: under the attempt's lock, `start` the process and
     /// hand it over — unless the attempt was cancelled. Only an admitted
     /// attempt enters the OS spawn.
@@ -57,9 +84,9 @@ impl Boundary {
         let record = self.record(attempt);
         let mut state = record.lock().expect("attempt");
         match *state {
-            Attempt::Cancelled => Err(NotStarted::Cancelled),
+            Attempt::Cancelled | Attempt::Cancelling => Err(NotStarted::Cancelled),
             Attempt::Exists(_) => Err(NotStarted::AlreadyStarted),
-            Attempt::Admitted => {
+            Attempt::Admitted | Attempt::Preparing => {
                 let session = start().map_err(NotStarted::Failed)?;
                 *state = Attempt::Exists(session);
                 Ok(session)
@@ -67,8 +94,8 @@ impl Boundary {
         }
     }
 
-    /// Cancel these attempts; the ones whose process already exists are
-    /// answered — the Close stops their sessions by id.
+    /// Return all attempts that can own a process. The lifecycle waits
+    /// for registration or NotStarted before cleaning their directory.
     pub fn cancel(&self, attempts: &[AttemptId]) -> Vec<AttemptId> {
         let mut started = Vec::new();
         for &attempt in attempts {
@@ -76,6 +103,10 @@ impl Boundary {
             let mut state = record.lock().expect("attempt");
             match *state {
                 Attempt::Admitted => *state = Attempt::Cancelled,
+                Attempt::Preparing | Attempt::Cancelling => {
+                    *state = Attempt::Cancelling;
+                    started.push(attempt);
+                }
                 Attempt::Exists(_) => started.push(attempt),
                 Attempt::Cancelled => {}
             }

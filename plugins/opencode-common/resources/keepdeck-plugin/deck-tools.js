@@ -32,6 +32,9 @@ import { readBridge } from "./keepdeck-bridge.js";
  * `keepdeck_<command>`: the names KeepDeck's MCP server gave them. */
 export const NAMESPACE = "keepdeck";
 
+/** @param {string} name */
+export const toolKey = (name) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+
 const NAMESPACE_DESCRIPTION = "KeepDeck's commands: mail, the task board, panes and teams of the deck this pane runs in";
 
 /** The turn event that re-lists: a command installed since the last turn
@@ -52,7 +55,7 @@ const TURN_STARTED = "session.execution.started";
 /** Whether `context` offers what this component uses.
  * @param {unknown} context
  * @returns {context is DeckToolsContext} */
-function isDeckToolsContext(context) {
+export function isDeckToolsContext(context) {
   if (!isRecord(context) || !isRecord(context.tool) || !isRecord(context.permission)) return false;
   return (
     typeof context.tool.transform === "function" &&
@@ -137,41 +140,8 @@ export async function startDeckTools({ context }) {
     }
   };
 
-  /** @param {string} name */
-  const execute = (name) => async (/** @type {unknown} */ input, /** @type {CallContext} */ call) => {
-    const args = isRecord(input) ? input : {};
-    // A refusal propagates as it came, as opencode asks of a plugin: what it
-    // makes of it is opencode's (packages/plugin/src/promise/permission.ts at
-    // v2.4.1). Measured on 2.4.1: the model gets a Tool.Error and the turn
-    // goes on.
-    await context.permission.assert({
-      sessionID: call.sessionID,
-      ...(call.agent === undefined ? {} : { agent: call.agent }),
-      action: `${NAMESPACE}_${name}`,
-      resources: ["*"],
-      save: ["*"],
-      metadata: { input: args },
-      source: { type: "tool", messageID: call.messageID, id: call.id },
-    });
-    return resultOf(await ask("tools/call", { name, arguments: args }, call.signal));
-  };
-
-  await context.tool.transform((editor) => {
-    if (tools.length === 0) return;
-    editor.namespace({ name: NAMESPACE, description: NAMESPACE_DESCRIPTION });
-    for (const tool of tools) {
-      editor.add({
-        name: tool.name,
-        options: { namespace: NAMESPACE },
-        description: tool.description,
-        input: tool.inputSchema,
-        // No declared output, as an MCP tool without one: the model is told
-        // the result's shape is unknown.
-        output: {},
-        execute: execute(tool.name),
-      });
-    }
-  });
+  await registerTools(context, () => tools, (name, args, call) =>
+    ask("tools/call", { name, arguments: args }, call.signal));
   void relist();
 
   return {
@@ -194,6 +164,7 @@ export async function startDeckTools({ context }) {
  * @param {{
  *   path: string,
  *   token: string | undefined,
+ *   library?: string,
  *   method: string,
  *   params: Record<string, unknown>,
  *   signal?: AbortSignal,
@@ -201,7 +172,7 @@ export async function startDeckTools({ context }) {
  * }} request
  * @returns {Promise<unknown>}
  */
-function request({ path, token, method, params, signal, open }) {
+export function request({ path, token, library, method, params, signal, open }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("the call was interrupted"));
@@ -225,7 +196,7 @@ function request({ path, token, method, params, signal, open }) {
     signal?.addEventListener("abort", onAbort, { once: true });
     connection.setEncoding("utf8");
     connection.on("connect", () => {
-      if (token) connection.write(`${greetingLine(token)}\n`);
+      if (token) connection.write(`${greetingLine(token, library)}\n`);
       connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`);
     });
     connection.on("data", (/** @type {string} */ chunk) => {
@@ -246,7 +217,7 @@ function request({ path, token, method, params, signal, open }) {
 /** The commands a `tools/list` answer offers, each with what a tool needs.
  * @param {unknown} answer
  * @returns {DeckTool[]} */
-function toolsOf(answer) {
+export function toolsOf(answer) {
   const result = rpcResult(answer);
   const listed = isRecord(result) && Array.isArray(result.tools) ? result.tools : [];
   return listed.flatMap((tool) =>
@@ -256,20 +227,49 @@ function toolsOf(answer) {
   );
 }
 
-/** A `tools/call` answer as an opencode tool result: what opencode makes of
- * an MCP tool's result, so the model reads the same thing either way.
+// OpenCode 2.6.4 accepts these image types as inline Tool.FileContent
+// (core/src/tool/read-filesystem.ts). Never pass arbitrary data URIs.
+const IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/** A tools/call result has two independent channels: structured output
+ * and display content. Preserve both, including the order of media.
  * @param {unknown} answer */
 function resultOf(answer) {
   const result = rpcResult(answer);
-  const parts = isRecord(result) && Array.isArray(result.content) ? result.content : [];
-  const content = parts.flatMap((part) =>
-    isRecord(part) && part.type === "text" && typeof part.text === "string" ? [{ type: "text", text: part.text }] : [],
-  );
-  const text = content.map((part) => part.text).join("\n");
-  if (isRecord(result) && result.isError === true) {
-    throw new Error(text.trim() || "the KeepDeck command failed");
+  if (!isRecord(result)) throw new Error("Missing MCP tool result");
+  const structured = result.structuredContent;
+  const content = [];
+  const lines = [];
+  const unsupported = [];
+  for (const part of Array.isArray(result.content) ? result.content : []) {
+    if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+      lines.push(part.text);
+      content.push({ type: "text", text: part.text });
+      continue;
+    }
+    if (isRecord(part) && part.type === "image" && typeof part.mimeType === "string" &&
+        typeof part.data === "string" && part.data) {
+      const mime = part.mimeType.split(";")[0].trim().toLowerCase();
+      if (IMAGES.has(mime)) {
+        content.push({ type: "file", mime, uri: `data:${mime};base64,${part.data}` });
+        continue;
+      }
+    }
+    const type = isRecord(part) && typeof part.type === "string" ? part.type : "unknown";
+    const message = `Unsupported MCP content block (${type})`;
+    unsupported.push(message);
+    content.push({ type: "text", text: message });
   }
-  return { output: outputOf(text), ...(content.length === 0 ? {} : { content }) };
+  const text = lines.join("\n");
+  if (result.isError === true) {
+    throw new Error(text.trim() || JSON.stringify(structured) || unsupported.join("\n") || "the KeepDeck command failed");
+  }
+  if (structured === undefined && unsupported.length && unsupported.length === content.length) {
+    throw new Error(unsupported.join("\n"));
+  }
+  // OpenCode requires the declared output even for file-only results.
+  // The attachment itself goes in content, never duplicated in output.
+  return { output: structured ?? outputOf(text), ...(content.length === 0 ? {} : { content }) };
 }
 
 /** The JSON-RPC result, or the error it answered with, thrown.
@@ -298,4 +298,51 @@ function outputOf(text) {
 /** @param {unknown} error */
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The same tool schema, permission request and result conversion for both transports.
+ * @param {DeckToolsContext} context
+ * @param {() => DeckTool[]} list
+ * @param {(name: string, args: Record<string, unknown>, call: CallContext) => Promise<unknown>} invoke
+ * @param {(call: CallContext, name:string, args: Record<string,unknown>) => Promise<{current:()=>boolean, resource:string}>} [pin] */
+export async function registerTools(context, list, invoke, pin) {
+  /** @param {string} name */
+  const execute = (name) => async (/** @type {unknown} */ input, /** @type {CallContext} */ call) => {
+    const args = isRecord(input) ? input : {};
+    // A refusal propagates as it came, as opencode asks of a plugin: what it
+    // makes of it is opencode's (packages/plugin/src/promise/permission.ts at
+    // v2.4.1). Measured on 2.4.1: the model gets a Tool.Error and the turn
+    // goes on.
+    const approval = await pin?.(call, name, args);
+    const resource = approval?.resource ?? "*";
+    await context.permission.assert({
+      sessionID: call.sessionID,
+      ...(call.agent === undefined ? {} : { agent: call.agent }),
+      action: `${NAMESPACE}_${name}`,
+      resources: [resource],
+      save: [resource],
+      metadata: { input: args },
+      source: { type: "tool", messageID: call.messageID, id: call.id },
+    });
+    if (approval && !approval.current()) throw new Error("KeepDeck terminal changed during approval");
+    return resultOf(await invoke(name, args, call));
+  };
+
+  await context.tool.transform((editor) => {
+    const tools = list();
+    if (tools.length === 0) return;
+    editor.namespace({ name: NAMESPACE, description: NAMESPACE_DESCRIPTION });
+    for (const tool of tools) {
+      editor.add({
+        name: tool.name,
+        options: { namespace: NAMESPACE, ...(pin && { codemode: false }) },
+        description: tool.description,
+        input: tool.inputSchema,
+        // No declared output, as an MCP tool without one: the model is told
+        // the result's shape is unknown.
+        output: {},
+        execute: execute(tool.name),
+      });
+    }
+  });
 }

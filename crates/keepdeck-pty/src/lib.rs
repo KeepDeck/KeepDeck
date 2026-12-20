@@ -117,6 +117,15 @@ impl PtySession {
     /// session's output, for one thread to read to the end and then reap the
     /// child ([`PtyOutput`]).
     pub fn spawn(spec: PtySpec) -> io::Result<(Self, PtyOutput)> {
+        Self::spawn_without(spec, &[])
+    }
+
+    /// Exclude inherited namespaces and defaults before applying explicit
+    /// variables for this launch. A host may itself run in a pane.
+    pub fn spawn_without(
+        spec: PtySpec,
+        excluded_prefixes: &[&str],
+    ) -> io::Result<(Self, PtyOutput)> {
         let pty = native_pty_system();
         let pair = pty
             .openpty(pty_size(spec.size.cols, spec.size.rows))
@@ -145,6 +154,21 @@ impl PtySession {
                 cmd.env(key, value);
             }
         }
+        if !excluded_prefixes.is_empty() {
+            let removed: Vec<_> = cmd
+                .iter_full_env_as_str()
+                .filter(|(key, _)| {
+                    excluded_prefixes
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix))
+                })
+                .map(|(key, _)| key.to_owned())
+                .collect();
+            for key in removed {
+                cmd.env_remove(key);
+            }
+        }
+
         for (key, value) in &spec.env {
             cmd.env(key, value);
         }
@@ -461,3 +485,8 @@ fn pty_size(cols: u16, rows: u16) -> PtySize {
 fn to_io<E: std::fmt::Display>(err: E) -> io::Error {
     io::Error::other(err.to_string())
 }
+
+#[cfg(unix)]
+mod peer;
+#[cfg(unix)]
+pub use peer::peer_pid;

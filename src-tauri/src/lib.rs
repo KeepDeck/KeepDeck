@@ -56,6 +56,14 @@ mod exec_once;
 mod keyed_locks;
 mod lifecycle;
 mod session_machine;
+mod service_client;
+
+#[path = "../../plugins/native.rs"]
+mod native_plugins;
+
+pub fn run_service_client_if_requested() {
+    service_client::run_if_waiting();
+}
 mod single;
 mod state;
 mod terminal_core;
@@ -771,6 +779,8 @@ mod tests {
         .expect("a server as a manifest declares it");
         let asked = rpc_child::plugin_rpc_request(
             handle.state(),
+            handle.state(),
+            None,
             "plugin".into(),
             server,
             "read".into(),

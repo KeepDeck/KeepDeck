@@ -1,4 +1,4 @@
-import { openSession, type Session, type SpawnSecrets } from "../ipc/session";
+import { openSession, type Session, type SpawnOptions, type SpawnSecrets } from "../ipc/session";
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
@@ -38,6 +38,8 @@ import { errorMessage } from "@keepdeck/plugin-api";
 
 /** What a pane runs — mirrors the Rust `SpawnSpec`. */
 export interface PaneSpawnSpec {
+  service?: SpawnOptions["service"];
+  library?: SpawnOptions["library"];
   /** Program to run; omitted/null spawns the user's shell. */
   command?: string | null;
   /** Read once at spawn time; later changes never restart a live session. */
@@ -91,6 +93,7 @@ export interface PaneSink {
 }
 
 interface Entry {
+  shared: boolean;
   paneId: string;
   /** Spawn identity: command + cwd. Args/env are spawn-time-only by design
    * (resume ids go stale the moment the session runs), so they don't key. */
@@ -157,6 +160,7 @@ export type OpenSession = typeof openSession;
 
 /** The session registry: every pane's process, and what the app knows of it. */
 export interface PtyManager {
+  usesSharedService(paneId: string): boolean;
   /** This pane's process state. Stable between changes. */
   state(paneId: string): PaneSessionState;
   /** Notify on every process-state change, for any pane. */
@@ -330,6 +334,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
     if (existing) void close(paneId);
 
     const entry: Entry = {
+      shared: !!spec.service,
       paneId,
       key: identity(spec),
       session: null,
@@ -356,6 +361,8 @@ export function createPtyManager(open: OpenSession): PtyManager {
     open(
       {
         command: spec.command,
+        ...(spec.service && { service: spec.service }),
+        ...(spec.library && { library: spec.library }),
         args: spec.args,
         env: spec.env,
         envDefaults: spec.envDefaults,
@@ -546,7 +553,8 @@ export function createPtyManager(open: OpenSession): PtyManager {
 
   const opened = (paneId: string): CommandId | null => entries.get(paneId)?.open ?? null;
 
-  return { state, subscribe, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
+  const usesSharedService = (paneId: string) => entries.get(paneId)?.shared === true;
+  return { usesSharedService, state, subscribe, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -560,6 +568,7 @@ export const isPaneLaunched = app.isLaunched;
 export const paneLaunched = app.launched;
 export const paneOfSession = app.paneOf;
 export const paneOpened = app.opened;
+export const paneUsesSharedService = app.usesSharedService;
 
 /** The session `paneId`'s program runs in, while it runs: the one whose
  * terminal takes what is written into the pane. */

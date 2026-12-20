@@ -52,6 +52,7 @@ export interface Launch {
  * for one that runs on another machine — in the deck's first workspace
  * unless another is named. */
 export interface AgentAsk {
+  agentType?: string;
   role: string;
   team?: string;
   /** Where a new team runs, for an agent that joins none. Absent: the
@@ -545,6 +546,7 @@ export type Lay = "rects" | "tiles";
  * false`) and measures it itself, through the runtime's own measure. Its
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
+  plugins?: import("../../plugins/host/host").PluginInstall[];
   waitForOpen?: boolean;
   waitForPlugins?: boolean;
   stage?: StageArea;
@@ -565,7 +567,7 @@ let mcpCalls = 0;
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
-  { waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
+  { plugins = [], waitForOpen = true, waitForPlugins = true, stage, measured = true, lay = "rects" }: DeckStart = {},
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
@@ -615,7 +617,7 @@ export async function startDeck(
   // As the app boots (appBoot): what reads roles is made once the first
   // catalog is in.
   const { makeRuntimeOnRoles } = await import("../../app/appBoot");
-  const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub)])));
+  const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
@@ -918,8 +920,8 @@ export async function startDeck(
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function addAgent({ endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
-    const draft = { agentType: STUB_AGENT, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
+  async function addAgent({ agentType = STUB_AGENT, endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
+    const draft = { agentType, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
     const ref = into ?? (await workspaceUp());
     // As the app does it: onto the team named, or as a new team's first
     // agent, where `team.create` puts one.

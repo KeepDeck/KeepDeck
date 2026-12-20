@@ -38,7 +38,9 @@ describe("codex account limits", () => {
     const read = await present(limits.read, "a limits read")();
 
     expect(read).toEqual({ body: '{"rateLimits":{}}', sourceAt: 4_242 });
-    expect(calls).toEqual([{ server: "app-server", method: "account/rateLimits/read" }]);
+    expect(calls).toMatchObject([{ server: "app-server", method: "account/rateLimits/read",
+      shared: { command: "codex", args: ["app-server", "--listen"], ready: { kind: "unixSocket" } },
+    }]);
     // The server and the method the plugin calls are the ones it declared —
     // the gate refuses anything else.
     const parsed = readManifest(manifestJson);
@@ -62,6 +64,43 @@ describe("codex account limits", () => {
 });
 
 describe("codex plugin hooks", () => {
+  it("shares the account server across launches without putting pane credentials in the recipe", async () => {
+    const { hooks } = activate("/kd/hook.sh");
+    const validate = present(hooks["service.validate"], "service.validate");
+    const connect = present(hooks["service.connect"], "service.connect");
+    const local: SpawnPlanInput = {
+      ...input, serviceOperation: { kind: "start" }, cliVersion: "0.179.0", yolo: true,
+      mcp: { servers: [
+        { name: "keepdeck", transport: "stdio", command: "/app", args: ["--client", "pane-secret"],
+          deckSocket: { path: "/deck.sock", client: "pane-secret" } },
+        { name: "memory", transport: "stdio", command: "/app", args: [], libraryToolServer: true },
+      ] },
+    };
+    await validate(local);
+    for (const kind of ["start", "resume", "fork"] as const) {
+      const operation = kind === "start" ? { kind } : { kind, id: "saved" };
+      const staged = output();
+      const plan = { ...local, serviceOperation: operation, sessionId: "saved", sourceCwd: "/source" };
+      await present(hooks[kind === "start" ? "spawn.plan" : kind === "resume" ? "resume.plan" : "fork.plan"], kind)(plan, staged);
+      const client = present(await connect(plan, staged), "client");
+      expect(staged.yolo).toBe(true);
+      expect(staged.args).toEqual(["--cd", "/repo", "-c", "disable_paste_burst=true"]);
+      expect(JSON.stringify(client)).not.toContain("pane-secret");
+      expect(client.service).toMatchObject({ command: "codex", args: ["app-server", "--listen"], clientFlag: "--remote" });
+      expect(JSON.parse(client.service.clientConfig ?? "null")).toEqual({
+        operation, socket: "/deck.sock", library: ["memory"], auto: true,
+      });
+    }
+    for (const cliVersion of ["0.177.0", "0.177.4", "0.178.0", "0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0", undefined]) {
+      const updated = { ...local, cliVersion };
+      await validate(updated);
+      expect(await connect(updated, output())).toMatchObject({ service: { clientFlag: "--remote" } });
+    }
+    await expect(validate({ ...local, cliVersion: "0.176.1" })).rejects.toThrow("0.177.0");
+    await expect(validate({ ...local, mcp: { servers: [] } })).rejects.toThrow("MCP socket");
+    expect(manifestJson.capabilities.find((cap) => cap.kind === "exec")?.commands).toEqual(["codex"]);
+  });
+
   it("injected MCP servers ride -c overrides on spawn AND resume", async () => {
     const mcp = {
       servers: [

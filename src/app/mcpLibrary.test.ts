@@ -193,6 +193,26 @@ describe("authoring", () => {
 });
 
 describe("what a workspace gets", () => {
+  it("keeps the sharing choice on each saved server even when a workspace overrides its name", async () => {
+    const stored: LibraryMcpServer[] = [];
+    const { library } = libraryOver({
+      fetch: async () => stored,
+      save: async (scope, name, content) => { stored.push(row(scope, name, content)); },
+    });
+    const draft = github("fixture");
+    const shared = { ...draft, body: { ...draft.body, shareConnection: true } };
+    await library.create(GLOBAL, shared, PERSON);
+    await library.create(WS, draft, PERSON);
+    expect(await library.read(GLOBAL, draft.name)).toStrictEqual(shared);
+    expect(await library.read(WS, draft.name)).toStrictEqual(draft);
+    const local = await library.serversFor("ws-1");
+    const global = await library.serversFor("ws-2");
+    expect(local).toHaveLength(1);
+    expect(global).toHaveLength(1);
+    expect(present(local[0], "workspace server").spec).not.toHaveProperty("shareConnection");
+    expect(present(global[0], "global server").spec.shareConnection).toBe(true);
+  });
+
   it("resolves global then workspace, a workspace entry replacing a global twin", async () => {
     const { library } = libraryOver();
     const servers = await library.serversFor("ws-1");

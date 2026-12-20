@@ -63,6 +63,22 @@ describe("createPluginSessions", () => {
     expect(handle.id).toBe("12");
   });
 
+  it("binds a service utility and its handoff to the plugin that owns the lease", async () => {
+    const r = rig(LEASED);
+    const service = {
+      plugin: "other", key: "local", command: "make", args: ["serve"], env: [],
+      ready: { kind: "jsonLine" as const, field: "url", passwordEnv: "FIXTURE_PASSWORD" },
+      clientFlag: "--connect", clientArgIndex: 1, handoff: "operation",
+    };
+    await r.sessions.spawn("p.run", { ...OPTS, service }, () => {});
+    expect(r.deps.open).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "bytes", service: { ...service, plugin: "p.run" } }),
+      3,
+      { kind: "plugin", plugin: "p.run", workspace: WS_A.id },
+      expect.any(Function),
+    );
+  });
+
   it("closes the exact session it started", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 3 } });
     const handle = await r.sessions.spawn("p.run", OPTS, () => {});

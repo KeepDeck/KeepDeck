@@ -9,7 +9,8 @@
 /** Whether this pane was launched with approval prompts skipped — the deck's
  * own choice at spawn, stated here because it cannot be discovered from
  * inside the process. Read once: the mode cannot change under a running CLI. */
-export const skipsApprovals = () => process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS === "1";
+export const skipsApprovals = () => process.env.KEEPDECK_OPENCODE_SKIPS_APPROVALS === "1" ||
+  process.env.OPENCODE_KEEPDECK_SKIPS_APPROVALS === "1";
 
 /** opencode's token usage (`{input, output, reasoning, cache: {read, write}}`,
  * the same in both generations) as the five counts a report carries. */

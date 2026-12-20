@@ -241,6 +241,24 @@ export function McpEditor({
             {`This line is not a pair: ${validation.badLine}`}
           </div>
         )}
+        {!readOnly && (
+          <label className="settings__toggle">
+            <input
+              id="mcp-share-connection"
+              type="checkbox"
+              checked={form.shareConnection === "on"}
+              onChange={(e) => onField("shareConnection", e.target.checked ? "on" : "off")}
+              aria-labelledby="mcp-share-label"
+              aria-describedby="mcp-share-hint"
+            />
+            <span className="settings__toggle-text">
+              <span id="mcp-share-label">Share connection</span>
+              <span id="mcp-share-hint" className="settings__hint">
+                Allow multiple panes to use one connection to this server.
+              </span>
+            </span>
+          </label>
+        )}
       </div>
     </EditorFrame>
   );

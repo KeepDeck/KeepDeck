@@ -1,3 +1,4 @@
+import { forkService } from "./forkService.test-support";
 import { describe, expect, it, vi } from "vitest";
 import type { CommandRun } from "./exec";
 import {
@@ -29,8 +30,11 @@ const request: ForkRequest = {
 
 const v1 = (options: Partial<FakeOpencodeOptions> = {}) =>
   fakeOpencode({ generation: 1, sessions: { [SRC]: v1Session(SRC, "/repo/source") }, ...options });
-const v2 = (options: Partial<FakeOpencodeOptions> = {}) =>
-  fakeOpencode({ generation: 2, sessions: { [SRC]: v2Session(SRC, "/repo/source") }, ...options });
+const v2 = (options: Partial<FakeOpencodeOptions> = {}) => {
+  const fake = fakeOpencode({ generation: 2, sessions: { [SRC]: v2Session(SRC, "/repo/source") }, ...options });
+  fake.ports.service = forkService;
+  return fake;
+};
 
 /** The verb of a run: `export`/`import` on 1.x, `session export`/… on 2.x. */
 const verb = (run: FakeRun) => run.args.find((arg) => arg === "export" || arg === "import");
@@ -220,20 +224,67 @@ describe("a 1.x fork", () => {
 });
 
 describe("a 2.x fork", () => {
-  it("runs 2.x's session commands, with its own server, from the target — and believes the exact success line", async () => {
+  it("refuses a missing or unusable server lease before any command or write", async () => {
+    for (const service of [
+      undefined,
+      { ...forkService, handoff: "" },
+      { ...forkService, clientFlag: "--connect" },
+    ]) {
+      const fake = v2();
+      fake.ports.service = service;
+      await expect(forkInto(fake.ports, recipeV2, request)).rejects.toThrow("shared OpenCode server");
+      expect(fake.runs).toEqual([]);
+      expect(fake.files.size).toBe(0);
+    }
+  });
+
+  it("runs 2.x's session commands, with the same lease, from the target — and believes the exact success line", async () => {
     const fake = v2();
+    const spawn = vi.spyOn(fake.ports.services.sessions, "spawn");
     const id = await forkInto(fake.ports, recipeV2, { ...request, missing: "gone" });
 
     expect(id).not.toBe(SRC);
     expect(fake.runs).toEqual([
-      { args: ["session", "export", SRC, "--standalone"], cwd: TARGET },
-      { args: ["session", "export", id, "--standalone"], cwd: TARGET },
+      { args: ["session", "export", SRC], cwd: TARGET },
+      { args: ["session", "export", id], cwd: TARGET },
       {
-        args: ["session", "import", SCRATCH, "--directory", TARGET, "--standalone"],
+        args: ["session", "import", SCRATCH, "--directory", TARGET],
         cwd: TARGET,
       },
     ]);
     expect(fake.sessions.get(id)).toMatchObject({ info: { id, location: { directory: TARGET } } });
+    expect(fake.removed).toEqual([SCRATCH]);
+    for (const [options] of spawn.mock.calls) {
+      expect(options).toMatchObject({ command: "opencode", service: forkService });
+      expect(options.args).not.toContain("--server");
+      expect(options.args).not.toContain("--standalone");
+    }
+  });
+
+  it("reconciles an import whose reply was lost without repeating the write", async () => {
+    const fake = v2();
+    const run = fake.ports.services.sessions.spawn;
+    vi.spyOn(fake.ports.services.sessions, "spawn").mockImplementation((opts, emit) =>
+      run(opts, (event) => {
+        if (opts.args?.[1] !== "import" || event.type === "exit") emit(event);
+      }),
+    );
+    const id = await forkInto(fake.ports, recipeV2, request);
+    expect(fake.sessions.has(id)).toBe(true);
+    expect(fake.runs.map(verb)).toEqual(["export", "export", "import", "export"]);
+    expect(fake.removed).toEqual([SCRATCH]);
+  });
+
+  it("never deletes or opens another client's session after an ambiguous error", async () => {
+    const fake = v2({
+      answer: (run, before) => {
+        if (verb(run) === "import") return { code: 1, text: "connection lost" };
+        if (isReadBack(run, before)) return ok(JSON.stringify(v2Session(run.args[2] ?? "", TARGET)));
+        return undefined;
+      },
+    });
+    await expect(forkInto(fake.ports, recipeV2, request)).rejects.toThrow("connection lost");
+    expect(fake.runs.map(verb)).toEqual(["export", "export", "import", "export"]);
     expect(fake.removed).toEqual([SCRATCH]);
   });
 
@@ -271,7 +322,7 @@ describe("a 2.x fork", () => {
   });
 
   it("refuses a session 2.x does not have, and a 1.x document from its export", async () => {
-    const missing = fakeOpencode({ generation: 2 });
+    const missing = v2({ sessions: {} });
     await expect(forkInto(missing.ports, recipeV2, request)).rejects.toThrow(request.missing);
 
     const wrong = v2({

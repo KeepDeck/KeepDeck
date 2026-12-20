@@ -14,12 +14,14 @@
  * timers and a bracket scanner in the same file as the prose a user reads on a
  * badge — and made the scanner untestable without spawning something.
  */
-import type { PluginSessionHandle, PluginSessions } from "@keepdeck/plugin-api";
+import type { PluginSessionHandle, PluginSessions, SharedClientPlan } from "@keepdeck/plugin-api";
 import type { Client } from "./version";
 
 /** What running a command needs from the host: its PTY sessions. */
 export interface ExecPorts {
   client?: Client;
+  /** A relocating fork holds one server through preparation and TUI startup. */
+  service?: SharedClientPlan["service"];
   services: { sessions: Pick<PluginSessions, "spawn"> };
 }
 
@@ -44,7 +46,7 @@ export class StillRunning extends Error {}
 /** Run `opencode <args>` to completion on a host PTY, returning its full
  * output text and exit code. A non-TUI command (export/import) writes plain
  * text; the PTY only maps `\n`→`\r\n` (harmless JSON whitespace). Rejects on a
- * spawn failure, or once the process is over after `RUN_TIMEOUT_MS` — its
+ * spawn failure, or once the process is over after `timeoutMs` — its
  * stop awaited to the end, a spawn still on its way included, so the caller
  * cleans up only after it. A stop that could not be confirmed rejects with
  * [`StillRunning`]. */
@@ -52,8 +54,11 @@ export async function runOpencode(
   ctx: ExecPorts,
   args: readonly string[],
   cwd?: string,
+  timeoutMs = RUN_TIMEOUT_MS,
 ): Promise<CommandRun> {
-  const command = ctx.client ?? "opencode";
+  // Both 2.x clients run session commands with the matching server CLI.
+  // The host supplies --server and OPENCODE_PASSWORD at the PTY boundary.
+  const command = ctx.service ? "opencode" : ctx.client ?? "opencode";
   const chunks: Uint8Array[] = [];
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -64,7 +69,10 @@ export async function runOpencode(
       fn();
     };
     const spawned: Promise<PluginSessionHandle> = ctx.services.sessions.spawn(
-      { command, args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40 },
+      {
+        command, args: [...args], ...(cwd ? { cwd } : {}), cols: 120, rows: 40,
+        ...(ctx.service && { service: ctx.service }),
+      },
       (event) => {
         if (event.type === "output") chunks.push(event.bytes);
         else finish(() => resolve({ text: decode(chunks), code: event.code }));
@@ -80,16 +88,16 @@ export async function runOpencode(
       void spawned.then(
         (handle) =>
           handle.close().then(
-            () => finish(() => reject(new Error(`${named} timed out after ${RUN_TIMEOUT_MS}ms`))),
+            () => finish(() => reject(new Error(`${named} timed out after ${timeoutMs}ms`))),
             (cause: unknown) =>
               finish(() =>
                 reject(new StillRunning(`${named} timed out, and its stop could not be confirmed (${String(cause)})`)),
               ),
           ),
         // It never started: there is nothing running to wait for.
-        () => finish(() => reject(new Error(`${named} timed out after ${RUN_TIMEOUT_MS}ms`))),
+        () => finish(() => reject(new Error(`${named} timed out after ${timeoutMs}ms`))),
       );
-    }, RUN_TIMEOUT_MS);
+    }, timeoutMs);
     spawned.catch((e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))));
   });
 }

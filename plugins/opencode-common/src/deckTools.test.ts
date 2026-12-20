@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,11 @@ import {
   encodeDeckSocket,
   greetingLine,
 } from "../resources/keepdeck-plugin/deck-socket.js";
+import { connectPanel, matchesCall } from "../resources/keepdeck-plugin/shared-client.js";
+import { deckCatalog, selectedServers } from "../resources/keepdeck-plugin/library-tools.js";
+import { channelPath } from "../resources/keepdeck-plugin/shared-channel.js";
+import { resumedSession, setupV2 } from "../resources/keepdeck-plugin/opencode-v2.js";
+import tui from "../resources/keepdeck-plugin/tui.js";
 import { NAMESPACE, startDeckTools } from "../resources/keepdeck-plugin/deck-tools.js";
 
 /**
@@ -33,9 +38,10 @@ interface Connection {
  * request chosen by the test. */
 async function standInDeck(path: string) {
   const connections: Connection[] = [];
-  let answer: (request: Rpc) => Answer | Promise<Answer> = () => undefined;
+  let answer: (request: Rpc, greeting: Rpc) => Answer | Promise<Answer> = () => undefined;
   const server: Server = createServer((socket) => {
     const connection: Connection = { lines: [], closed: false, socket };
+    let greeting: Rpc = {};
     connections.push(connection);
     let buffer = "";
     socket.setEncoding("utf8");
@@ -46,8 +52,10 @@ async function standInDeck(path: string) {
         buffer = buffer.slice(end + 1);
         connection.lines.push(line);
         const request: unknown = JSON.parse(line);
-        if (!isJsonRecord(request) || !("id" in request)) continue;
-        void Promise.resolve(answer(request)).then((body) => {
+        if (!isJsonRecord(request)) continue;
+        if (request.method === "deck/client" && isJsonRecord(request.params)) greeting = request.params;
+        if (!("id" in request)) continue;
+        void Promise.resolve(answer(request, greeting)).then((body) => {
           if (body !== undefined && !socket.destroyed) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })}\n`);
         });
       }
@@ -161,6 +169,7 @@ beforeEach(async () => {
   deck = await standInDeck(path);
   stops = [];
   vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path, client: "pane-secret" }));
+  vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", undefined);
   vi.stubEnv("KEEPDECK_BRIDGE", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -486,5 +495,344 @@ describe("the variable a 2.x launch writes", () => {
     );
     if (!isJsonRecord(shared) || typeof shared.token !== "string") throw new Error("the shared greeting has no token");
     expect(greetingLine(shared.token)).toBe(shared.line);
+  });
+});
+
+describe("tools in terminals of a shared server", () => {
+  const part = {
+    type: "tool", id: "call_1", name: "keepdeck_mail_send", executed: false,
+    state: { status: "running", input: { to: "lead" } },
+  };
+  const message = { type: "assistant", id: "msg_1", content: [part] };
+
+  it("accepts only a unique, running, direct call with the original input", () => {
+    const proposed = { ...call(), name: "mail_send", args: { to: "lead" } };
+    expect(matchesCall(message, proposed)).toBe(true);
+    for (const content of [
+      [part, part], [{ ...part, name: "execute" }], [{ ...part, executed: true }],
+      [{ ...part, state: { ...part.state, status: "completed" } }],
+    ]) expect(matchesCall({ ...message, content }, proposed)).toBe(false);
+    expect(matchesCall(message, { ...proposed, args: { to: "other" } })).toBe(false);
+    expect(matchesCall(message, { ...proposed, messageID: "different" })).toBe(false);
+  });
+
+  async function setup(directory?: string, clientDirectory = directory) {
+    const host = standInHost();
+    deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND) : text("sent"));
+    vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+    const channel = channelPath(clientDirectory);
+    if (!channel) throw new Error("Missing shared channel");
+    const hooks = new Map<string, (event: Record<string, unknown>) => Promise<void>>();
+    const hook = async (name: string, handler: (event: Record<string, unknown>) => Promise<void>) => {
+      hooks.set(name, handler);
+    };
+    const stop = await setupV2({
+      ...host.context, location: { directory }, event: { subscribe: vi.fn() }, session: { get: vi.fn(), hook },
+      tool: { ...host.context.tool, hook },
+    });
+    if (!stop) throw new Error("Shared plugin did not start");
+    stops.push(stop);
+    const attach = (sessionID: string) => {
+      const current = { type: "session", sessionID };
+      const get = vi.fn(async (): Promise<unknown> => message);
+      const boundary = vi.fn(async (id: string, after: boolean) => after ? "post-" + id : "role-" + id);
+      stops.push(connectPanel(channel, { current: () => current }, { get }, { on: () => () => {} }, boundary));
+      return { current, get, boundary };
+    };
+    const first = attach("ses_1");
+    await vi.waitFor(() => expect(host.registered().tools.some((tool) => tool.name === "mail_send")).toBe(true));
+    async function fire(name: string, event: Record<string, unknown>) {
+      const handler = hooks.get(name);
+      if (!handler) throw new Error("Unregistered hook " + name);
+      await handler(event);
+    }
+    return { host, attach, first, fire, channel, run: host.tool("mail_send") };
+  }
+
+  function running(name: string, id: string, input: Rpc) {
+    return { ...message, content: [{ ...part, id, name: "keepdeck_" + name, state: { status: "running", input } }] };
+  }
+
+  it("fails closed on a malformed selection and reserves both normalized command names", () => {
+    for (const raw of [undefined, "", "null", "{}", '["docs",null]', '["keepdeck"]', '[""]']) {
+      expect(selectedServers(raw).size).toBe(0);
+    }
+    const aliases = ["library_call", "library.call", "library_list", "library/list"];
+    expect(deckCatalog(listing(MAIL_SEND, ...aliases.map((name) => ({ ...TASK_LIST, name }))))).toEqual([MAIL_SEND]);
+  });
+
+  it("shares only static tools and selects the calling TUI's own library and role on every connection", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["alpha"]');
+    const { host, first, attach } = await setup();
+    const seen: Array<{ greeting: Rpc; request: Rpc }> = [];
+    deck.answer((request, greeting) => {
+      if (!greeting.library) return listing(MAIL_SEND);
+      seen.push({ greeting, request });
+      if (request.method === "tools/list") return listing({
+        name: greeting.library + ".read", description: "private schema", inputSchema: { type: "object" },
+      });
+      return text("result from " + greeting.library);
+    });
+    vi.stubEnv(DECK_SOCKET_ENV, undefined);
+    vi.stubEnv("OPENCODE_KEEPDECK_DECK", encodeDeckSocket({ path, client: "native-role" }));
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["bravo"]');
+    const second = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    expect(deck.requests("deck/client").map((r) => r.params)).toEqual([{ token: "pane-secret" }, { token: "native-role" }]);
+    expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "library_list", "library_call"]);
+    for (const [pane, sessionID, server, token] of [
+      [first, "ses_1", "alpha", "pane-secret"], [second, "ses_2", "bravo", "native-role"],
+    ] as const) {
+      pane.get.mockResolvedValueOnce(running("library_list", "list", {}));
+      const result = await host.tool("library_list")({}, call({ sessionID, id: "list" }));
+      expect(result).toMatchObject({ output: { servers: [{ server, tools: [{
+        name: server + ".read", description: "private schema", inputSchema: { type: "object" },
+      }] }] } });
+      const args = { server, tool: server + ".read", arguments: { key: "test" } };
+      pane.get.mockResolvedValue(running("library_call", "read", args));
+      expect(await host.tool("library_call")(args, call({ sessionID, id: "read" })))
+        .toMatchObject({ output: "result from " + server });
+      expect(seen.splice(0)).toEqual([
+        { greeting: { token, library: server }, request: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } },
+        { greeting: { token, library: server }, request: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } },
+        { greeting: { token, library: server }, request: {
+          jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: server + ".read", arguments: { key: "test" } },
+        } },
+      ]);
+      expect(host.assert).toHaveBeenCalledWith(expect.objectContaining({
+        sessionID, action: "keepdeck_library_call", metadata: { input: args },
+        resources: [server + "/" + args.tool], save: [server + "/" + args.tool],
+      }));
+      await expect(host.tool("library_call")(args, call({ sessionID, id: "read" }))).rejects.toThrow("verify");
+      expect(seen).toEqual([]);
+    }
+    expect(JSON.stringify(host.registered())).not.toMatch(/alpha|bravo|private schema/);
+  });
+
+  async function libraryResult() {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
+    const { host, first } = await setup();
+    const args = { server: "docs", tool: "read" };
+    let next = 0;
+    return (result: Rpc) => {
+      const id = "result-" + next++;
+      first.get.mockResolvedValue(running("library_call", id, args));
+      deck.answer((req) => req.method === "tools/list"
+        ? listing({ name: "read", inputSchema: { type: "object" } }) : { result });
+      return host.tool("library_call")(args, call({ id }));
+    };
+  }
+
+  it("keeps structured library output with or without display text and preserves errors", async () => {
+    const run = await libraryResult();
+    const structuredContent = { count: 3 };
+    const content = [{ type: "text", text: "Three records" }];
+    expect(await run({ structuredContent, content: [] })).toEqual({ output: structuredContent });
+    expect(await run({ structuredContent, content })).toEqual({ output: structuredContent, content });
+    await expect(run({ structuredContent, content: [], isError: true })).rejects.toThrow('{"count":3}');
+    await expect(run({ structuredContent, content, isError: true })).rejects.toThrow("Three records");
+  });
+
+  it("delivers an image-only library result as an OpenCode file and keeps mixed content in order", async () => {
+    const run = await libraryResult();
+    const image = {
+      type: "image", mimeType: "image/png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    };
+    const file = { type: "file", mime: "image/png", uri: "data:image/png;base64," + image.data };
+    expect(await run({ content: [image] })).toEqual({ output: null, content: [file] });
+    const caption = { type: "text", text: "Diagram" };
+    expect(await run({ content: [caption, image] })).toEqual({ output: "Diagram", content: [caption, file] });
+    await expect(run({ content: [{ ...image, mimeType: "image/svg+xml" }] }))
+      .rejects.toThrow("Unsupported MCP content block (image)");
+  });
+
+  it("reports unsupported library blocks without leaking bytes or dropping usable data", async () => {
+    const run = await libraryResult();
+    const audio = { type: "audio", mimeType: "audio/wav", data: "private-bytes" };
+    await expect(run({ content: [audio] })).rejects.toThrow("Unsupported MCP content block (audio)");
+    const mixed = await run({ structuredContent: { count: 3 }, content: [audio] });
+    expect(mixed).toMatchObject({ output: { count: 3 }, content: [{ type: "text", text: expect.stringContaining("audio") }] });
+    expect(JSON.stringify(mixed)).not.toContain("private-bytes");
+  });
+
+  it("checks a fresh listing and the running part before every call, without retrying a failed action", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
+    const { host, first } = await setup();
+    const tool = { name: "read/*", inputSchema: { type: "object" } };
+    const args = { server: "docs", tool: tool.name };
+    const run = (id: string) => {
+      first.get.mockResolvedValue(running("library_call", id, args));
+      return host.tool("library_call")(args, call({ id }));
+    };
+    deck.answer((req) => req.method === "tools/list" ? listing(tool) : text("failed once", true));
+    await expect(run("failed")).rejects.toThrow("failed once");
+    expect(host.assert).toHaveBeenCalledWith(expect.objectContaining({
+      resources: ["docs/read%2F%2A"], save: ["docs/read%2F%2A"],
+    }));
+    deck.answer(() => listing(TASK_LIST));
+    await expect(run("removed")).rejects.toThrow("Invalid library request");
+    deck.answer(() => {
+      first.get.mockResolvedValue(message);
+      return listing(tool);
+    });
+    await expect(run("no-longer-running")).rejects.toThrow("verify");
+    expect(deck.requests("tools/call")).toHaveLength(1);
+    deck.answer((req) => req.method === "tools/list" ? listing(tool) : text("available again"));
+    expect(await run("fresh")).toMatchObject({ output: "available again" });
+    expect(deck.requests("tools/call")).toHaveLength(2);
+  });
+
+  it("refuses a foreign selection, a forged running part or a denied permission before any library request", async () => {
+    const { host, attach } = await setup();
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["allowed"]');
+    const pane = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    const invoke = host.tool("library_call");
+    const args = { server: "allowed", tool: "read", arguments: {} };
+    await expect(invoke(args, call())).rejects.toThrow("active conversation");
+    expect(host.assert).not.toHaveBeenCalled();
+    const sessionID = "ses_2";
+    host.assert.mockRejectedValueOnce(new Error("denied"));
+    await expect(invoke(args, call({ sessionID }))).rejects.toThrow("denied");
+    expect(pane.get).not.toHaveBeenCalled();
+    pane.get.mockResolvedValueOnce(running("library_call", "forged", { ...args, tool: "other" }));
+    await expect(invoke(args, call({ sessionID, id: "forged" }))).rejects.toThrow("verify");
+    for (const [id, input] of Object.entries({
+      foreign: { ...args, server: "elsewhere" }, deck: { ...args, server: "keepdeck" },
+      role: { ...args, token: "different" }, invalid: { ...args, arguments: [] },
+    })) {
+      pane.get.mockResolvedValueOnce(running("library_call", id, input));
+      await expect(invoke(input, call({ sessionID, id }))).rejects.toThrow("Invalid library request");
+    }
+    pane.get.mockResolvedValueOnce(running("library_list", "list", { server: "other" }));
+    await expect(host.tool("library_list")({ server: "other" }, call({ sessionID, id: "list" })))
+      .rejects.toThrow("Invalid library request");
+    expect(deck.requests("deck/client")).toHaveLength(2);
+  });
+
+  it("isolates locations even for identical session and call ids, resolving aliases on both ends", async () => {
+    const a = mkdtempSync(join(dir, "project-"));
+    const b = mkdtempSync(join(dir, "project-"));
+    const alias = join(dir, "alias");
+    symlinkSync(a, alias);
+    const left = await setup(a, alias);
+    const right = await setup(b);
+    expect(channelPath()).toBe(channelPath(process.cwd()));
+    expect(channelPath(a)).toBe(left.channel);
+    expect(left.channel).not.toBe(right.channel);
+    await left.run({ to: "lead" }, call());
+    expect(left.first.get).toHaveBeenCalledOnce();
+    expect(right.first.get).not.toHaveBeenCalled();
+    await right.run({ to: "lead" }, call());
+    expect(right.first.get).toHaveBeenCalledOnce();
+    await right.fire("prompt", { sessionID: "ses_1", prompt: { text: "hello" } });
+    expect(left.first.boundary).not.toHaveBeenCalled();
+    expect(right.first.boundary).toHaveBeenCalledOnce();
+  });
+
+  it("uses the Native worker's project location and resumed session independently of its cwd", async () => {
+    const directory = mkdtempSync(join(dir, "project-"));
+    const { host, run, first } = await setup(directory);
+    const sessionID = "ses_native";
+    vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", join(dir, "screen"));
+    vi.stubEnv("OPENCODE_KEEPDECK_BRIDGE", JSON.stringify({
+      v: 3, dir, pane: "native", token: "native-token", socket: join(dir, "bridge.sock"),
+    }));
+    vi.stubEnv(DECK_SOCKET_ENV, undefined);
+    vi.stubEnv("OPENCODE_KEEPDECK_DECK", encodeDeckSocket({ path }));
+    vi.stubEnv("OPENCODE_KEEPDECK_SESSION", sessionID);
+    expect(resumedSession()).toBe(sessionID);
+    const get = vi.fn(async () => message);
+    const context = {
+      location: { directory },
+      client: { session: { message: { get }, get: async () => ({ id: sessionID }) } },
+      data: { on: () => () => {} },
+      ui: { router: { current: () => ({ type: "session", sessionID }) } },
+    };
+    const stop = tui.setup(context);
+    if (!stop) throw new Error("Native TUI did not start");
+    stops.push(stop);
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await run({ to: "lead" }, call({ sessionID }));
+    expect(get).toHaveBeenCalledOnce();
+    expect(first.get).not.toHaveBeenCalled();
+  });
+
+  it("waits for Native navigation at the first step, then asks only that terminal for mail", async () => {
+    const { fire, first, attach } = await setup();
+    const sessionID = "ses_2";
+    const prompt = { text: "hello" };
+    await fire("prompt", { sessionID, prompt });
+    expect(prompt.text).toBe("hello");
+    const step = { sessionID, first: true, messages: [] };
+    const pending = fire("experimental.step", step);
+    const second = attach(sessionID);
+    await pending;
+    await fire("experimental.step", step);
+    expect(step.messages).toEqual([{ text: "role-ses_2", metadata: { keepdeck: "mail" } }]);
+    const completed = { sessionID, status: "completed", result: { content: "output" } };
+    await fire("execute.after", completed);
+    expect(completed.result.content).toEqual([
+      { type: "text", text: "output" }, { type: "text", text: "post-ses_2" },
+    ]);
+    await fire("prompt", { sessionID, prompt, metadata: { keepdeck: "mail" } });
+    expect(second.boundary.mock.calls).toEqual([[sessionID, false], [sessionID, true]]);
+    expect(first.boundary).not.toHaveBeenCalled();
+  });
+
+  it("keeps mail taken during navigation for the original session only", async () => {
+    const { fire, first } = await setup();
+    const prompt = { text: "hello" };
+    first.boundary.mockImplementationOnce(async () => {
+      first.current.sessionID = "ses_2";
+      return "alpha-only";
+    });
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello");
+    const other = { text: "other" };
+    await fire("prompt", { sessionID: "ses_2", prompt: other });
+    expect(other.text).toBe("other\n\nrole-ses_2");
+    first.current.sessionID = "ses_1";
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello\n\nalpha-only");
+    await fire("prompt", { sessionID: "ses_1", prompt });
+    expect(prompt.text).toBe("hello\n\nalpha-only\n\nrole-ses_1");
+  });
+
+  it("separates identical call ids and refuses replay or ambiguous viewers", async () => {
+    const { attach, first, run, host } = await setup();
+    const second = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await Promise.all(["ses_1", "ses_2"].map((sessionID) => run({ to: "lead" }, call({ sessionID }))));
+    expect(first.get).toHaveBeenCalledOnce();
+    expect(second.get).toHaveBeenCalledOnce();
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
+    attach("ses_1");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(3));
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("one active terminal");
+    expect(deck.requests("tools/call")).toHaveLength(2);
+  });
+
+  it("does not transfer a pending approval when the conversation changes terminal", async () => {
+    const { host, attach, first, run } = await setup();
+    host.assert.mockImplementationOnce(async () => {
+      first.current.sessionID = "elsewhere";
+      attach("ses_1");
+      await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    });
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("changed during approval");
+    expect(deck.requests("tools/call")).toHaveLength(0);
+  });
+
+  it("checks the route again after reading the assistant message", async () => {
+    const { first, run } = await setup();
+    first.get.mockImplementationOnce(async () => {
+      first.current.sessionID = "other";
+      return message;
+    });
+    await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
+    expect(deck.requests("tools/call")).toHaveLength(0);
   });
 });

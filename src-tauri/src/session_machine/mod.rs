@@ -125,6 +125,30 @@ pub async fn open(
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
     screens: Arc<dyn Screens>,
 ) -> Result<SessionId, OpenError> {
+    let sessions = sessions.for_current_page();
+    let lifecycle = lifecycle.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    // Dropping the command future cannot cancel a blocking OS spawn.
+    // Own the entire admission through registration, including the answer
+    // to the lifecycle. If the receiver went away, retire that exact row.
+    tokio::spawn(async move {
+        let result = launch(&sessions, &lifecycle, permit, owner, spec, on_event, screens).await;
+        if let Err(Ok(id)) = send.send(result) {
+            sessions.stop(id);
+        }
+    });
+    receive.await.unwrap_or(Err(OpenError::Unavailable))
+}
+
+async fn launch(
+    sessions: &SessionMachine,
+    lifecycle: &LifecycleRequester,
+    permit: PermitId,
+    owner: LaunchOwner,
+    spec: SpawnSpec,
+    on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
+    screens: Arc<dyn Screens>,
+) -> Result<SessionId, OpenError> {
     let dir = match owner {
         LaunchOwner::Remote { .. } => None,
         _ => spec.cwd.as_deref().map(Dir::new),
@@ -144,7 +168,37 @@ pub async fn open(
             return Err(OpenError::Unavailable)
         }
     };
+    if spec.service.as_ref().is_some_and(|service| match &owner {
+        LaunchOwner::Pane { .. } => false,
+        LaunchOwner::Plugin { plugin, .. } => {
+            plugin != &service.plugin
+                || spec.mode != keepdeck_pty_sessions::domain::mode::SessionMode::Bytes
+        }
+        LaunchOwner::Remote { .. } => true,
+    }) {
+        lifecycle.send(LifecycleEvent::NotStarted { attempt });
+        return Err(OpenError::NotStarted(NotStarted::Failed(
+            "the launch owner cannot use this shared service".into(),
+        )));
+    }
     let pane = owner.pane();
+    let (spec, on_event, activate) = {
+        let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec)
+            .await
+            .map_err(|why| {
+                lifecycle.send(LifecycleEvent::NotStarted { attempt });
+                OpenError::NotStarted(NotStarted::Failed(why))
+            })?;
+        let activate = client.as_ref().map(|t| t.registration());
+        let mut on_event = on_event;
+        let deliver = move |event| {
+            if matches!(event, SessionEvent::Exit { .. }) {
+                client.take();
+            }
+            on_event(event)
+        };
+        (spec, deliver, activate)
+    };
     match sessions
         .open(
             attempt,
@@ -160,7 +214,12 @@ pub async fn open(
         )
         .await
     {
-        Ok(session) => Ok(session),
+        Ok(session) => {
+            if let Some(register) = activate {
+                register(session);
+            }
+            Ok(session)
+        }
         Err(why) => {
             lifecycle.send(LifecycleEvent::NotStarted { attempt });
             Err(OpenError::NotStarted(why))
@@ -168,25 +227,63 @@ pub async fn open(
     }
 }
 
+/// The delivery thread may retain the callback while it waits for the
+/// last service to stop. Revoke before telling the page the child exited.
+pub(crate) fn with_library(
+    mut lease: Option<crate::mcp::connections::Lease>,
+    mut send: impl FnMut(SessionEvent) -> bool,
+) -> impl FnMut(SessionEvent) -> bool {
+    move |event| {
+        if matches!(event, SessionEvent::Exit { .. }) {
+            lease.take();
+        }
+        let delivered = send(event);
+        if !delivered {
+            lease.take();
+        }
+        delivered
+    }
+}
+
 /// The spawn door for the page. A Pane session's screen is the app's
 /// terminal engine's.
 #[tauri::command]
-pub async fn pty_open(
-    sessions: tauri::State<'_, SessionMachine>,
-    lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
-    core: tauri::State<'_, TerminalCore>,
+pub async fn pty_open<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    library: Option<Vec<crate::mcp::connections::Definition>>,
     spec: SpawnSpec,
     permit: PermitId,
     owner: LaunchOwner,
     on_event: tauri::ipc::Channel<SessionEvent>,
 ) -> Result<SessionId, String> {
+    use tauri::Manager;
+    let sessions = app.state::<SessionMachine>();
+    let lifecycle = app.state::<crate::lifecycle::Lifecycle>();
+    let core = app.state::<TerminalCore>();
+    // Dropping the callback also covers failed admission and failed exec.
+    let lease = match library {
+        Some(entries) if !entries.is_empty() => {
+            use crate::mcp::connections::{message, Failure};
+            let mcp = app.state::<crate::mcp::bridge::McpBridge>();
+            if !matches!(owner, LaunchOwner::Pane { .. }) {
+                return Err("MCP library requires a local terminal".into());
+            }
+            Some(mcp.connections.attach(
+                spec.secrets.mcp.as_deref().ok_or("Missing MCP identity")?,
+                spec.secrets.bridge.as_deref(),
+                spec.cwd.as_deref().ok_or_else(|| message(Failure::Directory))?,
+                entries,
+            ).map_err(message)?)
+        }
+        _ => None,
+    };
     open(
         &sessions,
         &lifecycle.requester(),
         permit,
         owner,
         spec,
-        move |event| on_event.send(event).is_ok(),
+        with_library(lease, move |event| on_event.send(event).is_ok()),
         Arc::new(core.inner().clone()),
     )
     .await

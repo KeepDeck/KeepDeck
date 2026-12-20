@@ -10,7 +10,7 @@ const plugin: KeepDeckPlugin = {
       label: "OpenCode Native (Preview)",
       async prepareLocal(input, output) {
         // Only OPENCODE_* variables reach the TUI JS host. Give it a
-        // directory shared with the server, never the bridge token.
+        // screen directory. Only a connected PTY also gets a bridge alias.
         const root = await ctx.workspaces.dir(input.workspace);
         const dir = `${root}/screen-${encodeURIComponent(input.paneId)}`;
         output.env.push(["OPENCODE_KEEPDECK_SCREEN_DIR", dir]);

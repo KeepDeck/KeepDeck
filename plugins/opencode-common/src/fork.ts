@@ -71,6 +71,14 @@ export async function forkInto<Document>(
     throw running ? new StillRunning(words) : new Error(words);
   };
   const failedCopy = (detail: string, running = false) => refuse(`The copy failed: ${detail}`, detail, running);
+  if (recipe.shared) {
+    const service = ports.service;
+    if (!service?.handoff || service.command !== "opencode" || service.clientFlag !== "--server" ||
+        (service.clientArgIndex ?? 0) !== 0 || service.ready.kind !== "jsonLine" ||
+        service.ready.passwordEnv !== "OPENCODE_PASSWORD") {
+      return refuse("The fork requires the pane's shared OpenCode server.");
+    }
+  }
   /** A command run in the target; one that could not run or never ended is
    * a failed copy like any other — and one that may still be running stays
    * known as such. */
@@ -98,8 +106,7 @@ export async function forkInto<Document>(
   }
   // An import over an existing id rewrites THAT session (measured, 1.x: the
   // source's own id moved the source). So the minted id must be free before
-  // the import — and then whatever the import leaves under it is this fork's
-  // own, and only that may a refusal delete.
+  // the import. A shared server can still report a concurrent collision.
   if (clone.newSessionId === sessionId) return failedCopy("the clone kept the source's id");
   const taken = recipe.readExport(await run(recipe.exportArgs(clone.newSessionId)));
   if (taken.kind !== "missing") return failedCopy(`the clone's id ${clone.newSessionId} is not free`);
@@ -107,8 +114,7 @@ export async function forkInto<Document>(
   // One file per pane (overwritten on re-fork), not a pile of uuid files.
   const file = `${SCRATCH_DIR}/fork-${request.paneId}.json`;
   await ports.services.fsWrite.writeFile(file, JSON.stringify(clone.document));
-  /** Whether the minted id may now hold this fork's clone. */
-  let ours = true;
+  let collision = false;
   /** An import whose end could not be confirmed may still be writing: its
    * clone and the scratch it reads stay. */
   let running = false;
@@ -119,7 +125,7 @@ export async function forkInto<Document>(
     );
     if (imported.kind === "collision") {
       // Somebody else's session took the id since it was found free.
-      ours = false;
+      collision = true;
       return failedCopy("a session with the clone's id already exists");
     }
     if (imported.kind === "failed") return failedCopy(imported.detail);
@@ -138,13 +144,20 @@ export async function forkInto<Document>(
     return clone.newSessionId;
   } catch (refusal) {
     running = refusal instanceof StillRunning;
-    // The import may have written the clone even so — 1.x's always claims
-    // to — and a refused fork must not leave a stray session in the user's
-    // history. The id was free before the import, so what is under it now is
-    // this fork's; deleting one that was never written is a harmless "not
-    // found". Not while the import may still be running: a delete before its
-    // last write would leave that write behind.
-    if (ours && !running) await dropClone(ports, recipe, clone.newSessionId, cwd);
+    if (!collision && !running) {
+      if (recipe.shared) {
+        // A shared server can commit an import after the CLI lost its reply.
+        // Check the minted id once. Never repeat the import, or delete an id
+        // that another client might have claimed since the initial export.
+        const back = await run(recipe.exportArgs(clone.newSessionId)).catch(() => undefined);
+        if (back && recipe.shared.confirms(back, clone, cwd)) return clone.newSessionId;
+        ports.log.warn(`could not confirm the fork import of ${clone.newSessionId}; no deletion attempted`);
+      } else {
+        // 1.x can report success for a partial copy. Its read-back above
+        // refused the clone, so remove only that clone from the local store.
+        await dropClone(ports, recipe, clone.newSessionId, cwd);
+      }
+    }
     throw refusal;
   } finally {
     if (running) {

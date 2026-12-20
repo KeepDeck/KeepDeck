@@ -17,6 +17,7 @@
  *   every armed event's trust must ride in that one table — which is why
  *   this module takes the whole rule list at once.
  */
+import protocol from "./protocol.json";
 import { sha256Hex } from "@keepdeck/plugin-api";
 
 /** One hook to arm: the codex event name (CamelCase, as `hooks.<Event>`
@@ -90,26 +91,20 @@ function handlerTable(rule: HookRule): string {
  * If codex ever changes it, hook trust breaks first and everything armed
  * through this module goes quiet. That is the symptom to recognise.
  */
-export const CODEX_HOOK_TIMEOUT_SECONDS = 600;
+export const CODEX_HOOK_TIMEOUT_SECONDS = protocol.defaultTimeout;
 
 /** The default for the two events codex runs while it is shutting a turn or
  * a session down — `Interrupt` and `SessionEnd` — which it also clamps to
  * 1..3 s (hooks/src/engine/discovery.rs, normalize_command_hook, 0.163.0).
  * Hashing one of them with the general 600 makes codex skip it in silence:
  * verified live. */
-const SHUTDOWN_HOOK_TIMEOUT_SECONDS = 1;
+const eventTimeouts: Readonly<Record<string, number>> = protocol.timeouts;
 
 /** The events codex lets emit `additionalContext` — the only ones whose
  * `additionalContextLimit` it keeps. On any other it drops the field before
  * hashing, so declaring it there would trust a hook codex never sees: `Stop`
  * spills a long reason whatever the limit (verified live on 0.163.0). */
-const CONTEXT_EVENTS: ReadonlySet<string> = new Set([
-  "PreToolUse",
-  "PostToolUse",
-  "SessionStart",
-  "UserPromptSubmit",
-  "SubagentStart",
-]);
+const CONTEXT_EVENTS: ReadonlySet<string> = new Set(protocol.contextEvents);
 
 /** A rule's context limit as codex normalizes it: kept only where the event
  * can emit context. */
@@ -119,9 +114,7 @@ function contextLimitOf(rule: HookRule): number | undefined {
 
 /** The timeout codex normalizes a hook declaring none to, by event. */
 export function codexHookTimeout(event: string): number {
-  return event === "Interrupt" || event === "SessionEnd"
-    ? SHUTDOWN_HOOK_TIMEOUT_SECONDS
-    : CODEX_HOOK_TIMEOUT_SECONDS;
+  return eventTimeouts[event] ?? CODEX_HOOK_TIMEOUT_SECONDS;
 }
 
 /** codex's fingerprint of the normalized hook identity:
@@ -151,7 +144,8 @@ export async function trustedHash(rule: HookRule): Promise<string> {
 
 /** `SessionStart` → `session_start` — the state-key/fingerprint spelling. */
 function snakeCase(event: string): string {
-  return event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  const keys: Readonly<Record<string, string>> = protocol.statusHooks;
+  return keys[event] ?? event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 }
 
 /** A TOML basic string (double-quoted, `\` and `"` escaped). */

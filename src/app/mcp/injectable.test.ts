@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
+import type { McpServerBody } from "../../domain/mcp";
 import { bearerTokenVar, injectableOf } from "./injectable";
 
 describe("a library server as the injection hands it out", () => {
+  it.each<McpServerBody>([
+    { transport: "stdio", command: "local", args: [], env: { KEY: "value" } },
+    { transport: "http", url: "https://example.test", headers: {}, bearerToken: "value" },
+  ])("projects only enabled sharing without changing the $transport environment", (body) => {
+    const original = injectableOf("demo", body);
+    expect(original.spec).not.toHaveProperty("shareConnection");
+    expect(injectableOf("demo", { ...body, shareConnection: false })).toStrictEqual(original);
+    expect(injectableOf("demo", { ...body, shareConnection: true })).toStrictEqual({
+      spec: { ...original.spec, shareConnection: true },
+      env: original.env,
+    });
+  });
+
   it("names a spawned server's variables and carries their values beside", () => {
     // The spec declares the names (the passthrough is for the CLI that
     // filters its children's environment); the values go to the pane's

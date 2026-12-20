@@ -4,6 +4,27 @@ import { createDeckStore } from "../deckStore";
 import { createRunViewStore } from "./view";
 
 describe("the run view's notes", () => {
+  it("only explains a failed start with a reason from that attempt", () => {
+    const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+    let run = 4;
+    const view = createRunViewStore(store, () => ({
+      seq: 1,
+      panes: {
+        "pane-1": {
+          run, reach: { kind: "down", why: "failed-to-start" }, cause: "planFailed",
+          canWake: false, missingDir: null, failedBuild: { op: 9, index: 0 },
+          wakeFailed: null, occupied: null, permit: null,
+        },
+      },
+    }));
+    view.notePlanFailure("pane-1", run, "Enable the shared service.");
+    view.publish();
+    expect(view.get().planFailed["pane-1"].why).toBe("Enable the shared service.");
+    run++;
+    view.publish();
+    expect(view.get().planFailed["pane-1"].why).toBeUndefined();
+  });
+
   it("forgets what the person's earlier asks were told when they ask anew — never the start still under way", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     const view = createRunViewStore(store, () => null);

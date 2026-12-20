@@ -17,6 +17,9 @@
 //! gate.ts) — this module keeps no manifest store, exactly as `downloads`
 //! takes its allowed domains and `fsWrite` its roots as arguments.
 
+#[cfg(unix)]
+mod socket;
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -32,6 +35,8 @@ use serde_json::{json, Value};
 use tauri::State;
 
 use crate::exec_once::refuse_command;
+use crate::session_machine::SessionMachine;
+use keepdeck_pty_sessions::domain::wire::SharedService;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -270,15 +275,81 @@ impl RpcChildPool {
 #[tauri::command(async)]
 pub async fn plugin_rpc_request(
     pool: State<'_, RpcChildPool>,
+    sessions: State<'_, SessionMachine>,
+    service: Option<SharedService>,
     plugin_id: String,
     server: RpcServerSpec,
     method: String,
     params: Option<Value>,
 ) -> Result<RpcAnswer, String> {
+    if let Some(plan) = service {
+        server.admit(&method)?;
+        if plan.plugin != plugin_id
+            || plan.command != server.command
+            || !plan.args.starts_with(&server.args)
+            || plan.handoff.is_some()
+            || plan.client_config.is_some()
+        {
+            return Err("refused: the service does not match the RPC declaration".into());
+        }
+        #[cfg(unix)]
+        return managed_request(&sessions, plan, server, method, params).await;
+        #[cfg(not(unix))]
+        return Err("this platform does not support private service RPC".into());
+    }
     let pool = pool.inner().clone();
     tauri::async_runtime::spawn_blocking(move || pool.request(&plugin_id, &server, &method, params))
         .await
         .map_err(|error| format!("rpc request task failed: {error}"))?
+}
+
+/// Use the same lease as a terminal. The RPC operation owns it through the
+/// final read, including when the page awaiting this answer has gone away.
+#[cfg(unix)]
+async fn managed_request(
+    sessions: &SessionMachine,
+    plan: SharedService,
+    server: RpcServerSpec,
+    method: String,
+    params: Option<Value>,
+) -> Result<RpcAnswer, String> {
+    use keepdeck_pty_sessions::domain::wire::Readiness;
+    let Readiness::UnixSocket {
+        prefix,
+        probe: Some(_),
+    } = &plan.ready
+    else {
+        return Err("managed RPC requires a private WebSocket".into());
+    };
+    let lease = sessions.acquire_service(&plan).await?;
+    let address = lease.address()?;
+    let path = address
+        .strip_prefix(prefix)
+        .ok_or("invalid managed RPC address")?
+        .to_owned();
+    let (lease, response) = tauri::async_runtime::spawn_blocking(move || {
+        let init = server.handshake.as_ref().map(|init| socket::Handshake {
+            method: &init.method,
+            params: init.params.as_ref(),
+            then: init.then.as_deref(),
+        });
+        let result = socket::request(&path, init, &method, params, REQUEST_TIMEOUT);
+        (lease, result)
+    })
+    .await
+    .map_err(|error| format!("service RPC task failed: {error}"))?;
+    // A reply from a retired generation cannot complete a current request.
+    let active = lease.address();
+    lease.release().await;
+    active?;
+    let (sent, result) = response?;
+    Ok(RpcAnswer {
+        result: serde_json::to_string(&result).map_err(|error| error.to_string())?,
+        sent_at: sent
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    })
 }
 
 /// Stop every child of a plugin that went away.
