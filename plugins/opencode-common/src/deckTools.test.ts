@@ -11,6 +11,7 @@ import {
   greetingLine,
 } from "../resources/keepdeck-plugin/deck-socket.js";
 import { connectPanel, matchesCall } from "../resources/keepdeck-plugin/shared-client.js";
+import { deckCatalog, selectedServers } from "../resources/keepdeck-plugin/library-tools.js";
 import { channelPath } from "../resources/keepdeck-plugin/shared-channel.js";
 import { resumedSession, setupV2 } from "../resources/keepdeck-plugin/opencode-v2.js";
 import tui from "../resources/keepdeck-plugin/tui.js";
@@ -37,9 +38,10 @@ interface Connection {
  * request chosen by the test. */
 async function standInDeck(path: string) {
   const connections: Connection[] = [];
-  let answer: (request: Rpc) => Answer | Promise<Answer> = () => undefined;
+  let answer: (request: Rpc, greeting: Rpc) => Answer | Promise<Answer> = () => undefined;
   const server: Server = createServer((socket) => {
     const connection: Connection = { lines: [], closed: false, socket };
+    let greeting: Rpc = {};
     connections.push(connection);
     let buffer = "";
     socket.setEncoding("utf8");
@@ -50,8 +52,10 @@ async function standInDeck(path: string) {
         buffer = buffer.slice(end + 1);
         connection.lines.push(line);
         const request: unknown = JSON.parse(line);
-        if (!isJsonRecord(request) || !("id" in request)) continue;
-        void Promise.resolve(answer(request)).then((body) => {
+        if (!isJsonRecord(request)) continue;
+        if (request.method === "deck/client" && isJsonRecord(request.params)) greeting = request.params;
+        if (!("id" in request)) continue;
+        void Promise.resolve(answer(request, greeting)).then((body) => {
           if (body !== undefined && !socket.destroyed) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })}\n`);
         });
       }
@@ -165,6 +169,7 @@ beforeEach(async () => {
   deck = await standInDeck(path);
   stops = [];
   vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path, client: "pane-secret" }));
+  vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", undefined);
   vi.stubEnv("KEEPDECK_BRIDGE", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -529,13 +534,13 @@ describe("tools in terminals of a shared server", () => {
     stops.push(stop);
     const attach = (sessionID: string) => {
       const current = { type: "session", sessionID };
-      const get = vi.fn(async () => message);
+      const get = vi.fn(async (): Promise<unknown> => message);
       const boundary = vi.fn(async (id: string, after: boolean) => after ? "post-" + id : "role-" + id);
       stops.push(connectPanel(channel, { current: () => current }, { get }, { on: () => () => {} }, boundary));
       return { current, get, boundary };
     };
     const first = attach("ses_1");
-    await vi.waitFor(() => expect(host.registered().tools.length).toBe(1));
+    await vi.waitFor(() => expect(host.registered().tools.some((tool) => tool.name === "mail_send")).toBe(true));
     async function fire(name: string, event: Record<string, unknown>) {
       const handler = hooks.get(name);
       if (!handler) throw new Error("Unregistered hook " + name);
@@ -543,6 +548,121 @@ describe("tools in terminals of a shared server", () => {
     }
     return { host, attach, first, fire, channel, run: host.tool("mail_send") };
   }
+
+  function running(name: string, id: string, input: Rpc) {
+    return { ...message, content: [{ ...part, id, name: "keepdeck_" + name, state: { status: "running", input } }] };
+  }
+
+  it("fails closed on a malformed selection and reserves both normalized command names", () => {
+    for (const raw of [undefined, "", "null", "{}", '["docs",null]', '["keepdeck"]', '[""]']) {
+      expect(selectedServers(raw).size).toBe(0);
+    }
+    const aliases = ["library_call", "library.call", "library_list", "library/list"];
+    expect(deckCatalog(listing(MAIL_SEND, ...aliases.map((name) => ({ ...TASK_LIST, name }))))).toEqual([MAIL_SEND]);
+  });
+
+  it("shares only static tools and selects the calling TUI's own library and role on every connection", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["alpha"]');
+    const { host, first, attach } = await setup();
+    const seen: Array<{ greeting: Rpc; request: Rpc }> = [];
+    deck.answer((request, greeting) => {
+      if (!greeting.library) return listing(MAIL_SEND);
+      seen.push({ greeting, request });
+      if (request.method === "tools/list") return listing({
+        name: greeting.library + ".read", description: "private schema", inputSchema: { type: "object" },
+      });
+      return text("result from " + greeting.library);
+    });
+    vi.stubEnv(DECK_SOCKET_ENV, undefined);
+    vi.stubEnv("OPENCODE_KEEPDECK_DECK", encodeDeckSocket({ path, client: "native-role" }));
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["bravo"]');
+    const second = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    expect(deck.requests("deck/client").map((r) => r.params)).toEqual([{ token: "pane-secret" }, { token: "native-role" }]);
+    expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "library_list", "library_call"]);
+    for (const [pane, sessionID, server, token] of [
+      [first, "ses_1", "alpha", "pane-secret"], [second, "ses_2", "bravo", "native-role"],
+    ] as const) {
+      pane.get.mockResolvedValueOnce(running("library_list", "list", {}));
+      const result = await host.tool("library_list")({}, call({ sessionID, id: "list" }));
+      expect(result).toMatchObject({ output: { servers: [{ server, tools: [{
+        name: server + ".read", description: "private schema", inputSchema: { type: "object" },
+      }] }] } });
+      const args = { server, tool: server + ".read", arguments: { key: "test" } };
+      pane.get.mockResolvedValue(running("library_call", "read", args));
+      expect(await host.tool("library_call")(args, call({ sessionID, id: "read" })))
+        .toMatchObject({ output: "result from " + server });
+      expect(seen.splice(0)).toEqual([
+        { greeting: { token, library: server }, request: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } },
+        { greeting: { token, library: server }, request: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } },
+        { greeting: { token, library: server }, request: {
+          jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: server + ".read", arguments: { key: "test" } },
+        } },
+      ]);
+      expect(host.assert).toHaveBeenCalledWith(expect.objectContaining({
+        sessionID, action: "keepdeck_library_call", metadata: { input: args },
+        resources: [server + "/" + args.tool], save: [server + "/" + args.tool],
+      }));
+      await expect(host.tool("library_call")(args, call({ sessionID, id: "read" }))).rejects.toThrow("verify");
+      expect(seen).toEqual([]);
+    }
+    expect(JSON.stringify(host.registered())).not.toMatch(/alpha|bravo|private schema/);
+  });
+
+  it("checks a fresh listing and the running part before every call, without retrying a failed action", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
+    const { host, first } = await setup();
+    const tool = { name: "read/*", inputSchema: { type: "object" } };
+    const args = { server: "docs", tool: tool.name };
+    const run = (id: string) => {
+      first.get.mockResolvedValue(running("library_call", id, args));
+      return host.tool("library_call")(args, call({ id }));
+    };
+    deck.answer((req) => req.method === "tools/list" ? listing(tool) : text("failed once", true));
+    await expect(run("failed")).rejects.toThrow("failed once");
+    expect(host.assert).toHaveBeenCalledWith(expect.objectContaining({
+      resources: ["docs/read%2F%2A"], save: ["docs/read%2F%2A"],
+    }));
+    deck.answer(() => listing(TASK_LIST));
+    await expect(run("removed")).rejects.toThrow("Invalid library request");
+    deck.answer(() => {
+      first.get.mockResolvedValue(message);
+      return listing(tool);
+    });
+    await expect(run("no-longer-running")).rejects.toThrow("verify");
+    expect(deck.requests("tools/call")).toHaveLength(1);
+    deck.answer((req) => req.method === "tools/list" ? listing(tool) : text("available again"));
+    expect(await run("fresh")).toMatchObject({ output: "available again" });
+    expect(deck.requests("tools/call")).toHaveLength(2);
+  });
+
+  it("refuses a foreign selection, a forged running part or a denied permission before any library request", async () => {
+    const { host, attach } = await setup();
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["allowed"]');
+    const pane = attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    const invoke = host.tool("library_call");
+    const args = { server: "allowed", tool: "read", arguments: {} };
+    await expect(invoke(args, call())).rejects.toThrow("active conversation");
+    expect(host.assert).not.toHaveBeenCalled();
+    const sessionID = "ses_2";
+    host.assert.mockRejectedValueOnce(new Error("denied"));
+    await expect(invoke(args, call({ sessionID }))).rejects.toThrow("denied");
+    expect(pane.get).not.toHaveBeenCalled();
+    pane.get.mockResolvedValueOnce(running("library_call", "forged", { ...args, tool: "other" }));
+    await expect(invoke(args, call({ sessionID, id: "forged" }))).rejects.toThrow("verify");
+    for (const [id, input] of Object.entries({
+      foreign: { ...args, server: "elsewhere" }, deck: { ...args, server: "keepdeck" },
+      role: { ...args, token: "different" }, invalid: { ...args, arguments: [] },
+    })) {
+      pane.get.mockResolvedValueOnce(running("library_call", id, input));
+      await expect(invoke(input, call({ sessionID, id }))).rejects.toThrow("Invalid library request");
+    }
+    pane.get.mockResolvedValueOnce(running("library_list", "list", { server: "other" }));
+    await expect(host.tool("library_list")({ server: "other" }, call({ sessionID, id: "list" })))
+      .rejects.toThrow("Invalid library request");
+    expect(deck.requests("deck/client")).toHaveLength(2);
+  });
 
   it("isolates locations even for identical session and call ids, resolving aliases on both ends", async () => {
     const a = mkdtempSync(join(dir, "project-"));

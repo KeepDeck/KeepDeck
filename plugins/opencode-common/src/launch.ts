@@ -29,8 +29,8 @@ import {
 import { cliConfig, type CliSettings } from "./cliConfig";
 import { DECK_SOCKET_ENV, encodeDeckSocket } from "../resources/keepdeck-plugin/deck-socket.js";
 import type { SkillsConfigDirs } from "./layout";
-import { mcpConfigFragment } from "./mcp";
 import { screenPlugin, type ScreenPluginPorts } from "./screenPlugin";
+import { isLibraryReference, mcpConfigFragment } from "./mcp";
 import { generationOf, type Client } from "./version";
 import { warmConfigDir, type WarmPorts } from "./warm";
 
@@ -119,8 +119,8 @@ const reachedByPlugin = (
   server.transport === "stdio" && server.deckSocket !== undefined;
 
 /**
- * 2.x: KeepDeck's plugin, with KeepDeck's own server going to it and every
- * other server to opencode.
+ * The local TUI handles KeepDeck and prepared library references. Never
+ * write the library shims into a location's shared OpenCode config.
  *
  * On 2.x opencode starts its MCP servers as children of `opencode serve`,
  * which runs in a session of its own, outside the pane's terminal. The deck
@@ -135,13 +135,13 @@ const reachedByPlugin = (
  */
 const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
   async prepare(input, draft) {
+    const servers = (input.mcp?.servers ?? []).filter((server) => !isLibraryReference(server));
     const dir = await pluginDir(ctx);
     if (!dir) {
-      Object.assign(draft.config, mcpConfigFragment(input.mcp) ?? {});
+      Object.assign(draft.config, mcpConfigFragment({ servers }) ?? {});
       return;
     }
     draft.config.plugin = [dir];
-    const servers = input.mcp?.servers ?? [];
     Object.assign(draft.config, mcpConfigFragment({ servers: servers.filter((server) => !reachedByPlugin(server)) }) ?? {});
     const deck = servers.find(reachedByPlugin);
     if (deck) draft.env.push([DECK_SOCKET_ENV, encodeDeckSocket(deck.deckSocket)]);

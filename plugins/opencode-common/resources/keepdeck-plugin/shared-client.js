@@ -2,8 +2,9 @@
 // Runs in the TUI. Only this process holds the pane's deck credentials.
 import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { decodeDeckSocket, DECK_SOCKET_ENV } from "./deck-socket.js";
-import { NAMESPACE, request, toolsOf } from "./deck-tools.js";
+import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV } from "./deck-socket.js";
+import { NAMESPACE, request, toolKey } from "./deck-tools.js";
+import { deckCatalog, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
 import { isRecord } from "./guards.js";
 import { channelPath, readFrames, send } from "./shared-channel.js";
 import { readBridge } from "./keepdeck-bridge.js";
@@ -22,7 +23,7 @@ export function matchesCall(message, call) {
   const parts = message.content.filter((part) => isRecord(part) && part.type === "tool" && part.id === call.id);
   if (parts.length !== 1) return false;
   const part = parts[0];
-  return part.name === NAMESPACE + "_" + call.name.replace(/[^a-zA-Z0-9_-]/g, "_") &&
+  return part.name === NAMESPACE + "_" + toolKey(call.name) &&
     part.executed === false && isRecord(part.state) && part.state.status === "running" &&
     isDeepStrictEqual(part.state.input, call.args);
 }
@@ -47,7 +48,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
   const deck = decodeDeckSocket(process.env[DECK_SOCKET_ENV] ?? process.env.OPENCODE_KEEPDECK_DECK);
   const token = deck?.client ?? readBridge()?.token;
   if (!deck || !token) throw new Error("Missing KeepDeck client");
-  const address = deck.path;
+  const library = selectedServers(process.env[LIBRARY_ENV]);
   let staged;
   try {
     staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS ?? "null");
@@ -62,6 +63,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
   const skills = staged?.dir ?? null;
   /** @type {Set<import("node:net").Socket>} */
   const open = new Set();
+  const client = { path: deck.path, token, open };
   /** @type {Map<number,AbortController>} */
   const pending = new Map();
   // The host considers mail delivered once the terminal receives it.
@@ -96,12 +98,12 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
     const socket = connection;
     if (!socket || !admitted) return;
     try {
-      const reply = await request({ path: address, token, method: "tools/list", params: {}, open });
+      const reply = await request({ ...client, method: "tools/list", params: {} });
       if (socket !== connection) return;
-      const offered = toolsOf(reply).map((tool) => tool.name);
-      const keys = offered.map((name) => name.replace(/[^a-zA-Z0-9_-]/g, "_"));
+      const offered = deckCatalog(reply).map((tool) => tool.name);
+      const keys = offered.map(toolKey);
       names = new Set(offered.filter((_, i) => keys.indexOf(keys[i]) === keys.lastIndexOf(keys[i])));
-      send(socket, { kind: "catalog", reply });
+      send(socket, { kind: "catalog", reply, library: library.size > 0 });
     } catch { socket.destroy(); }
   }
 
@@ -127,19 +129,23 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
       }
       return text;
     }
-    if (!isCall(frame) || !names.has(frame.name) || frame.revision !== revision || frame.sessionID !== session) return;
+    if (!isCall(frame) || frame.revision !== revision || frame.sessionID !== session) return;
     const { sessionID, messageID, id, name, args } = frame;
+    if (isLibraryTool(name) ? !library.size : !names.has(name)) return;
     const key = JSON.stringify([sessionID, messageID, id]);
     if (used.has(key)) return;
-    const message = await messages.get({ sessionID, messageID });
-    publish();
-    if (signal.aborted || frame.revision !== revision || session !== sessionID ||
-        used.has(key) || !matchesCall(message, frame)) return;
+    const running = async () => {
+      const message = await messages.get({ sessionID, messageID });
+      publish();
+      return !signal.aborted && frame.revision === revision && session === sessionID && matchesCall(message, frame);
+    };
+    if (!await running() || used.has(key)) return;
     // Bound the replay cache for long-lived terminals. The SDK check
     // above rejects completed tool parts independently of this cache.
     if (used.size >= 4096) used.delete(used.values().next().value ?? "");
     used.add(key);
-    return request({ path: address, token, method: "tools/call", params: { name, arguments: args }, open, signal });
+    if (isLibraryTool(name)) return invokeLibrary(library, name, args, { ...client, signal }, running);
+    return request({ ...client, method: "tools/call", params: { name, arguments: args }, signal });
   }
 
   /** @type {ReturnType<typeof setTimeout>|undefined} */

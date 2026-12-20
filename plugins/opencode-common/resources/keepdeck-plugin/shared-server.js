@@ -3,12 +3,13 @@
 import { createServer } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
-import { registerTools, toolsOf } from "./deck-tools.js";
+import { registerTools } from "./deck-tools.js";
+import { deckCatalog, isLibraryTool, LIBRARY_TOOLS, permissionResource } from "./library-tools.js";
 import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
- * release?:()=>void, tools: ReturnType<typeof toolsOf>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
+ * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
 /** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
  * @param {string} path */
@@ -25,7 +26,7 @@ export async function servePanels(context, path) {
     if (closed) return;
     try {
       await context.tool.reload();
-      catalogReady = [...peers].some((peer) => peer.tools.length > 0);
+      catalogReady = [...peers].some((peer) => peer.tools.length > 0 || peer.library);
     } catch { /* the next catalog retries registration */ }
   };
   /** @param {string} session */
@@ -78,7 +79,7 @@ export async function servePanels(context, path) {
 
   const listener = createServer((socket) => {
     /** @type {Peer} */
-    const peer = { socket, session: null, revision: 0, tools: [], pending: new Map() };
+    const peer = { socket, session: null, revision: 0, tools: [], library: false, pending: new Map() };
     sockets.add(socket);
     readFrames(socket, (frame) => {
       if (frame.kind === "skills" && !peer.release) {
@@ -105,7 +106,8 @@ export async function servePanels(context, path) {
         peer.revision = frame.revision;
         for (const fail of peer.pending.values()) fail();
       } else if (frame.kind === "catalog") {
-        peer.tools = toolsOf(frame.reply);
+        peer.tools = deckCatalog(frame.reply);
+        peer.library = frame.library === true;
         void reload();
       } else if (frame.kind === "answer" && typeof frame.seq === "number" && frame.revision === peer.revision) {
         peer.pending.get(frame.seq)?.(frame.reply);
@@ -119,21 +121,34 @@ export async function servePanels(context, path) {
     });
   });
   listener.on("error", () => { for (const socket of sockets) socket.destroy(); });
-  await registerTools(context, () => [...peers].find((peer) => peer.tools.length)?.tools ?? [],
+  function catalog() {
+    const live = [...peers];
+    const tools = live.find((peer) => peer.tools.length)?.tools ?? [];
+    return live.some((peer) => peer.library) ? [...tools, ...LIBRARY_TOOLS] : tools;
+  }
+  /** @param {Peer} peer @param {string} name */
+  function offers(peer, name) {
+    return isLibraryTool(name) ? peer.library : peer.tools.some((tool) => tool.name === name);
+  }
+  await registerTools(context, catalog,
     async (name, args, call) => {
       const peer = owner(call.sessionID);
-      if (!peer || !peer.tools.some((tool) => tool.name === name) || call.signal?.aborted) {
+      if (!peer || call.signal?.aborted || !offers(peer, name)) {
         throw new Error("KeepDeck needs the active conversation in one live terminal");
       }
       return exchange(peer, call.sessionID, {
         kind: "call", name, args, messageID: call.messageID, id: call.id,
       }, call.signal);
-    }, async (call) => {
+    }, async (call, name, args) => {
       await waitForRoute(call.sessionID, call.signal);
       const peer = owner(call.sessionID);
       if (!peer || closed || call.signal?.aborted) throw new Error("KeepDeck needs one active terminal");
+      if (!offers(peer, name)) throw new Error("KeepDeck tool unavailable in the active conversation");
       const revision = peer.revision;
-      return () => owner(call.sessionID) === peer && peer.revision === revision;
+      return {
+        current: () => owner(call.sessionID) === peer && peer.revision === revision,
+        resource: permissionResource(name, args),
+      };
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {
     /** @param {string} id @param {boolean} afterTool */

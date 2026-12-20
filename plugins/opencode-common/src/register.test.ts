@@ -149,6 +149,37 @@ describe("shared OpenCode server", () => {
     expect((await plan({ ...launch, cliVersion: "2.6.5" }))?.service.key).not.toBe(service.key);
   });
 
+  it.each(["opencode", "opencode-native"] as const)("hands only selected library names to the %s TUI", async (client) => {
+    const services = opencodeServices({ generation: 2, answer: () => ({ text: "opencode v2.6.4", code: 0 }) });
+    const agent = activate("/App/resources", services, {}, client);
+    const spawn = present(agent.hooks["spawn.plan"], "spawn.plan");
+    const connect = present(agent.hooks["service.connect"], "service.connect");
+    const ref = {
+      name: "memory", transport: "stdio" as const, libraryToolServer: true as const,
+      command: "/fixture/private-shim", args: ["secret-value"], envPassthrough: ["SECRET_NAME"],
+    };
+    const local = {
+      ...connected, cliVersion: client === "opencode" ? "2.6.4" : "0.1.0",
+      mcp: { servers: [...connected.mcp.servers, ref, { ...ref, name: "docs" }] },
+    };
+    const out = output();
+    await spawn(local, out);
+    const plan = present(await connect(local, out), "shared service");
+    const env = Object.fromEntries(plan.env ?? out.env);
+    expect(JSON.parse(env.OPENCODE_KEEPDECK_LIBRARY)).toEqual(["memory", "docs"]);
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).not.toHaveProperty("mcp");
+    expect(JSON.stringify(plan.service)).not.toMatch(/memory|docs|KEEPDECK_LIBRARY|client-secret/);
+    expect(JSON.stringify([out, plan])).not.toMatch(/private-shim|secret-value|SECRET_NAME/);
+    for (const extra of [
+      { ...ref, name: "keepdeck" }, { ...ref, name: "memory" },
+      { ...ref, name: "plain", libraryToolServer: undefined },
+      { name: "http", transport: "http" as const, url: "https://example.test" },
+    ]) {
+      const mcp = { servers: [...local.mcp.servers, extra] };
+      await expect(connect({ ...local, mcp }, out)).rejects.toThrow("additional MCP");
+    }
+  });
+
   it.each(["opencode", "opencode-native"] as const)("keeps %s skills in the location's client plan", async (client) => {
     const services = opencodeServices({ generation: 2, answer: () => ({ text: "opencode v2.6.4", code: 0 }) });
     const agent = activate("/App/resources", services, {}, client);

@@ -32,6 +32,9 @@ import { readBridge } from "./keepdeck-bridge.js";
  * `keepdeck_<command>`: the names KeepDeck's MCP server gave them. */
 export const NAMESPACE = "keepdeck";
 
+/** @param {string} name */
+export const toolKey = (name) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+
 const NAMESPACE_DESCRIPTION = "KeepDeck's commands: mail, the task board, panes and teams of the deck this pane runs in";
 
 /** The turn event that re-lists: a command installed since the last turn
@@ -161,6 +164,7 @@ export async function startDeckTools({ context }) {
  * @param {{
  *   path: string,
  *   token: string | undefined,
+ *   library?: string,
  *   method: string,
  *   params: Record<string, unknown>,
  *   signal?: AbortSignal,
@@ -168,7 +172,7 @@ export async function startDeckTools({ context }) {
  * }} request
  * @returns {Promise<unknown>}
  */
-export function request({ path, token, method, params, signal, open }) {
+export function request({ path, token, library, method, params, signal, open }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("the call was interrupted"));
@@ -192,7 +196,7 @@ export function request({ path, token, method, params, signal, open }) {
     signal?.addEventListener("abort", onAbort, { once: true });
     connection.setEncoding("utf8");
     connection.on("connect", () => {
-      if (token) connection.write(`${greetingLine(token)}\n`);
+      if (token) connection.write(`${greetingLine(token, library)}\n`);
       connection.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`);
     });
     connection.on("data", (/** @type {string} */ chunk) => {
@@ -271,7 +275,7 @@ function messageOf(error) {
  * @param {DeckToolsContext} context
  * @param {() => DeckTool[]} list
  * @param {(name: string, args: Record<string, unknown>, call: CallContext) => Promise<unknown>} invoke
- * @param {(call: CallContext) => Promise<() => boolean>} [pin] */
+ * @param {(call: CallContext, name:string, args: Record<string,unknown>) => Promise<{current:()=>boolean, resource:string}>} [pin] */
 export async function registerTools(context, list, invoke, pin) {
   /** @param {string} name */
   const execute = (name) => async (/** @type {unknown} */ input, /** @type {CallContext} */ call) => {
@@ -280,17 +284,18 @@ export async function registerTools(context, list, invoke, pin) {
     // makes of it is opencode's (packages/plugin/src/promise/permission.ts at
     // v2.4.1). Measured on 2.4.1: the model gets a Tool.Error and the turn
     // goes on.
-    const current = await pin?.(call);
+    const approval = await pin?.(call, name, args);
+    const resource = approval?.resource ?? "*";
     await context.permission.assert({
       sessionID: call.sessionID,
       ...(call.agent === undefined ? {} : { agent: call.agent }),
       action: `${NAMESPACE}_${name}`,
-      resources: ["*"],
-      save: ["*"],
+      resources: [resource],
+      save: [resource],
       metadata: { input: args },
       source: { type: "tool", messageID: call.messageID, id: call.id },
     });
-    if (current && !current()) throw new Error("KeepDeck terminal changed during approval");
+    if (approval && !approval.current()) throw new Error("KeepDeck terminal changed during approval");
     return resultOf(await invoke(name, args, call));
   };
 
