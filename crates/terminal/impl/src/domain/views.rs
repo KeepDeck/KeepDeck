@@ -31,7 +31,10 @@
 //!   step that draws it ([`seat`]), with the content it shows: a row the
 //!   history evicted gives way to the oldest one held, and a view whose row
 //!   ED3 or RIS wiped goes back to the bottom — unless the program printed
-//!   the row again, and then it stays on it.
+//!   the row again, and then it stays on it. A view starts at the bottom of
+//!   the alternate screen: its place on the main one, shown or hidden, is
+//!   set aside with what it has moved since, and is where it stands again
+//!   once the main screen is back.
 //! - **The wheel.** A turn is counted in whole lines, the rest carried per
 //!   view (xterm's `getLinesScrolled`) — a turn the screen does not read
 //!   carries nothing — for the program's report or arrow keys; whether it
@@ -369,6 +372,8 @@ struct Row {
     position: Position,
     /// The points it has moved since, down: not seated yet.
     owed: f64,
+    /// Where it stood on the main screen, while the alternate one is shown.
+    aside: Option<Aside>,
     /// The part of a line its wheel turns carry, with the turns' sign.
     partial: f64,
     /// The screen said its last wheel turn scrolls it: a turn that went to
@@ -426,6 +431,15 @@ struct Row {
     step_active: bool,
     step_quiet: bool,
     deferred: Option<(Attempt, Scanned)>,
+}
+
+/// A view's place on the main screen: where it was last drawn there and the
+/// points it had moved since, not seated yet. Nothing on the alternate
+/// screen changes it; what became of its line is seen as it is seated again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Aside {
+    position: Position,
+    owed: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -712,8 +726,12 @@ pub enum Event {
         last: LineNo,
     },
     /// The screen shows the alternate buffer or not, holding the lines of
-    /// `history`: told before each change of the screen.
-    Buffer { alt: bool, history: History },
+    /// `history`, at `at`: told before each change of the screen.
+    Buffer {
+        alt: bool,
+        history: History,
+        at: Duration,
+    },
     /// The page asks `search` of `view`'s search: a Find's query is the
     /// selection's text already, when it offered it ([`search::offer`]).
     Search { view: ViewId, search: Search },
@@ -1150,6 +1168,12 @@ impl Views {
         self.listed.contains(&view)
     }
 
+    /// Whether the screen shows another buffer than it did once it shows
+    /// the alternate one or not, as `alt` says.
+    fn switches(&self, alt: bool) -> bool {
+        self.buffer.is_some_and(|(was, _)| was != alt)
+    }
+
     /// Whether the person's input through `view` reaches the program: as
     /// the layout last said — and for a view no layout listed yet, as
     /// through every view before the layout said.
@@ -1366,6 +1390,7 @@ impl Row {
             input,
             position: Position::Follow,
             owed: 0.0,
+            aside: None,
             partial: 0.0,
             scrolled: false,
             glide: None,
@@ -1543,6 +1568,29 @@ impl Row {
         self.reveal = None;
     }
 
+    /// The screen shows the alternate buffer or not from `at` on. Its place
+    /// on the main screen is set aside at the one switch, with the way its
+    /// glide went by then, and taken back at the other; on the alternate
+    /// screen it starts at the bottom. A jump not shown yet is dropped with
+    /// what it would have spent, and no glide goes over.
+    fn switch(&mut self, alt: bool, at: Duration) {
+        self.fold(at);
+        let jumped = self.jump.take().is_some();
+        let place = if alt {
+            self.aside = Some(Aside {
+                position: self.position,
+                owed: if jumped { 0.0 } else { self.owed },
+            });
+            None
+        } else {
+            self.aside.take()
+        };
+        (self.position, self.owed) =
+            place.map_or((Position::Follow, 0.0), |place| (place.position, place.owed));
+        self.reveal = None;
+        self.scrolled = false;
+    }
+
     /// The glide, if any, started anew at `at` (not before its start) from
     /// where it stands then, at the speed it has then: the distance it went
     /// is owed, and it goes on along the same curve to the same stop.
@@ -1583,6 +1631,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // A glide folded or stopped goes where it went.
     let settles = seated || matches!(event, Event::Changed { .. } | Event::Stopped { .. });
     let wrote = matches!(event, Event::Wrote(Writer::Person));
+    let switched = matches!(event, Event::Buffer { alt, .. } if state.switches(alt));
     let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
     // What its views show may be others with the same targets.
     let anew = relaid
@@ -1603,9 +1652,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         return next;
     };
     // A person's write supersedes even an outstanding Follow. Seating
-    // consumes the current target without asking for another one.
+    // consumes the current target without asking for another one. What was
+    // asked of one buffer answers nothing of the other.
     let scaled = state.metrics != after.metrics;
-    let reset = wrote || scaled;
+    let reset = wrote || scaled || switched;
     let last = &mut after.last;
     let listed = &after.listed;
     let revision = after.geometry.revision;
@@ -2215,8 +2265,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             row.selection = Some(Selection::all(first, last));
             row.taking = None;
         }),
-        Event::Buffer { alt, history } => {
-            let switched = state.buffer.is_some_and(|(was, _)| was != alt);
+        Event::Buffer { alt, history, at } => {
+            let switched = state.switches(alt);
             let mut next = Views {
                 buffer: Some((alt, history)),
                 changing: true,
@@ -2226,6 +2276,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // Drawn by the screen's change that comes next.
             for row in next.rows.values_mut() {
                 if switched {
+                    row.switch(alt, at);
                     // Another buffer's lines: none of it is selected,
                     // searched, read ahead or waited for.
                     row.ahead = None;
@@ -2237,7 +2288,6 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.over = over::Over::Idle;
                     row.finding = None;
                     row.answering = false;
-                    row.reveal = None;
                     row.clear_steps();
                     row.deferred = None;
                 } else {

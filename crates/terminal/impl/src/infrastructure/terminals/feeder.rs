@@ -869,14 +869,14 @@ impl Feeder {
         };
         screen.close_frame();
         self.views.observe(seating::facts(screen));
+        let at = crate::infrastructure::now();
         let buffer = views::Event::Buffer {
             alt: screen.modes().alt_screen,
             history: History::of(screen),
+            at,
         };
         let blinks = views::Event::Blinks(screen.view().cursor().blink);
-        let changed = views::Event::Changed {
-            at: crate::infrastructure::now(),
-        };
+        let changed = views::Event::Changed { at };
         queue.extend([
             Step::Views(buffer),
             Step::Views(blinks),

@@ -490,6 +490,7 @@ fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
             live: LineNo(first),
             wipes: 0,
         },
+        at: Duration::ZERO,
     };
     let mut views = selecting();
     on(&mut views, buffer(false, 0));

@@ -1737,6 +1737,7 @@ fn main_screen(first: u64, live: u64) -> Event {
             live: LineNo(live),
             wipes: 0,
         },
+        at: Duration::ZERO,
     }
 }
 
@@ -2159,6 +2160,7 @@ fn a_wipe_drops_an_old_deferred_scanned_response() {
             live: LineNo(100),
             wipes: 1,
         },
+        at: Duration::ZERO,
     };
     let effects = on(&mut views, wipe);
     let mut queue: std::collections::VecDeque<_> = pages(&effects).into();
@@ -2647,6 +2649,7 @@ fn alternate() -> Event {
             live: LineNo(100),
             wipes: 0,
         },
+        at: Duration::ZERO,
     }
 }
 
