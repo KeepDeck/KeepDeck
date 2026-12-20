@@ -9,7 +9,7 @@ const VERSION_TIMEOUT_MS = 3_000;
 
 export function sharedServerField(client: Client): SettingsField {
   const requirement = client === "opencode-native"
-    ? "Native needs opencode 2.6.4+ on PATH and approval of the KeepDeck TUI plugin in /plugins."
+    ? "Native needs opencode 2.6.4+ on PATH. If prompted, approve KeepDeck in /plugins."
     : "Requires OpenCode 2.6.4 or later.";
   return {
     kind: "boolean",
