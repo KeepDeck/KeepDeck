@@ -69,8 +69,8 @@ use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator,
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
-use crate::domain::display::{DrawnThumb, FrameSource};
-use crate::domain::frame::{Caret, Thumb, Viewport};
+use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
+use crate::domain::frame::{Caret, Thumb};
 use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Jumps};
 use crate::domain::keys::{self, Input, Route, Writer};
@@ -90,6 +90,10 @@ use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
 };
+
+/// Which frame of a view a pointer is read in: the one on screen for what
+/// the person does, the one last shown for what is read again after it.
+type Shows = fn(&Feeder, ViewId) -> Option<Drawn>;
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
@@ -540,20 +544,14 @@ impl Feeder {
         }
     }
 
-    /// The pointer over `view` at `at`, as its views hear it: with what
-    /// lies under it where the view stands then — nothing, when the views
-    /// do without it ([`views::reads_text`]) or it cannot be told yet: the
-    /// pointer is heard all the same — whether the program hears the mouse
-    /// and, for a press, what the view shows on screen. None for a fallen
-    /// screen.
-    fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
+    /// The pointer over `view`, as its views hear it: with what lies under
+    /// it in the frame `shows` gives — nothing, when the views do without it
+    /// ([`views::reads_text`]) or no frame can tell: the pointer is heard
+    /// all the same — whether the program hears the mouse and, for a press,
+    /// what the view shows on screen. None for a fallen screen.
+    fn hit(&mut self, view: ViewId, pointer: Pointer, shows: Shows) -> Option<views::Event> {
         let tracking = self.tracking()?;
-        let hit = if views::reads_text(&self.views, view, pointer, tracking) {
-            self.under(view, pointer, at)
-        } else {
-            None
-        };
-        let hit = hit.unwrap_or_default();
+        let hit = self.under(view, pointer, tracking, shows);
         let seen = match pointer.action {
             pointer::Action::Down => self.seen(view),
             pointer::Action::Move | pointer::Action::Up => None,
@@ -571,7 +569,7 @@ impl Feeder {
     /// as it was drawn of them.
     fn seen(&mut self, view: ViewId) -> Option<views::Seen> {
         let screen = self.screen.as_ref()?;
-        let drawn = DrawnThumb::of(&self.shown.drawn(self.session, view)?)?;
+        let drawn = DrawnThumb::of(&self.on_screen(view)?)?;
         self.views.observe(seating::facts(screen));
         self.views.seen(view, drawn, screen.view().first())
     }
@@ -582,65 +580,58 @@ impl Feeder {
         Some(mouse.reported() != MouseTracking::Off)
     }
 
-    /// What lies under `pointer` over `view` where the view stands at `at`.
-    /// None for a view with no row, one whose place misses a record, or a
-    /// fallen screen.
-    fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<Box<Hit>> {
-        let (screen, draw, viewport) = self.stood(view, at)?;
-        let hit = match draw.metrics.zip(viewport) {
-            Some((metrics, viewport)) => pointer::hit(
-                screen,
-                usize::from(draw.cols),
-                usize::from(draw.rows),
-                viewport,
-                metrics,
-                pointer.at,
-            ),
-            None => Hit::default(),
-        };
-        Some(Box::new(hit))
-    }
-
-    /// The link a click at `point` of `view` opens, where the view stands
-    /// now; none for a view with no row, or a fallen screen.
-    fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
-        let (screen, draw, viewport) = self.stood(view, crate::infrastructure::now())?;
-        pointer::link(
-            screen,
-            usize::from(draw.cols),
-            usize::from(draw.rows),
-            viewport?,
-            draw.metrics?,
-            point,
-        )
-    }
-
-    /// The screen, how `view` would be drawn at `at` and the viewport it
-    /// shows through, seated on the screen at its width; none for a view
-    /// with no row, or a fallen screen. Until a jump of its thumb is shown
-    /// the viewport is the frame's on screen, and none when that frame can no
-    /// longer be told by the screen: the pointer is over no text then, but is
-    /// still heard.
-    fn stood(
+    /// What lies under `pointer` over `view` in the frame `shows` gives;
+    /// nothing when the views do without it or the frame cannot tell.
+    fn under(
         &mut self,
         view: ViewId,
-        at: Duration,
-    ) -> Option<(&mut VtEmulator, Draw, Option<Viewport>)> {
-        self.views.observe(seating::facts(self.screen.as_ref()?));
-        let draw = views::stands(&self.views, view, at)?;
-        if self.views.jumps(view) {
-            let viewport = self.seen(view).map(|seen| self.views.seen_through(seen));
-            return Some((self.screen.as_mut()?, draw, viewport));
+        pointer: Pointer,
+        tracking: bool,
+        shows: Shows,
+    ) -> Box<Hit> {
+        if !views::reads_text(&self.views, view, pointer, tracking) {
+            return Box::default();
         }
+        let hit = shows(self, view).and_then(|drawn| {
+            let (screen, stands) = self.reads(view, &drawn)?;
+            Some(pointer::hit(screen, &drawn, pointer.at, stands))
+        });
+        Box::new(hit.unwrap_or_default())
+    }
+
+    /// The link a click at `point` of `view` opens, in the frame on screen;
+    /// none over its scrollbar, when that frame cannot tell, or for a fallen
+    /// screen.
+    fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
+        if !views::over_text(&self.views, view, point, self.tracking()?) {
+            return None;
+        }
+        let drawn = self.on_screen(view)?;
+        let (screen, stands) = self.reads(view, &drawn)?;
+        pointer::link(screen, &drawn, point, stands)
+    }
+
+    /// The frame on screen in `view`: what the person points at.
+    fn on_screen(&self, view: ViewId) -> Option<Drawn> {
+        self.shown.drawn(self.session, view)
+    }
+
+    /// The frame last shown in `view`, as it stands now, before it is drawn:
+    /// what is read again because of it, with no other read to come after.
+    fn just_shown(&self, view: ViewId) -> Option<Drawn> {
+        self.views.latest(view, crate::infrastructure::now())
+    }
+
+    /// The screen to read what `drawn` shows in `view` on, and whether it is
+    /// of the revision the frame was made from; none when the frame does not
+    /// tell where the view's text is any more ([`Views::fits`]).
+    fn reads(&mut self, view: ViewId, drawn: &Drawn) -> Option<(&mut VtEmulator, bool)> {
         let screen = self.screen.as_mut()?;
-        let cols = usize::from(draw.cols);
-        let wipes = screen.wipes();
-        let seated = match self.views.stood(&screen.view_for_step(cols), &draw, wipes) {
-            views::relative::Outcome::Absolute => views::seat(&screen.view_at(cols), &draw, wipes),
-            views::relative::Outcome::Ready(seated) => seated,
-            views::relative::Outcome::Need { .. } => return None,
-        };
-        Some((screen, draw, Some(seated.viewport)))
+        self.views.observe(seating::facts(screen));
+        let stands = drawn.source.revision == self.views.revision();
+        self.views
+            .fits(view, &drawn.source)
+            .then_some((screen, stands))
     }
 
     /// `input` where the keys' route says: what goes to the program handed
@@ -675,7 +666,7 @@ impl Feeder {
                 }));
                 Flow::On
             }
-            Route::Pointer { view, pointer } => match self.hit(view, pointer, at) {
+            Route::Pointer { view, pointer } => match self.hit(view, pointer, Self::on_screen) {
                 Some(event) => self.steps(Step::Views(event)),
                 None => Flow::On,
             },
@@ -1084,14 +1075,13 @@ impl Feeder {
                 }
             }
             views::Effect::Hit { view, pointer } => {
-                let at = crate::infrastructure::now();
-                if let Some(event) = self.hit(view, pointer, at) {
+                if let Some(event) = self.hit(view, pointer, Self::just_shown) {
                     queue.push_back(Step::Views(event));
                 }
             }
             views::Effect::Under { view, pointer } => {
-                let at = crate::infrastructure::now();
-                if let Some((hit, tracking)) = self.under(view, pointer, at).zip(self.tracking()) {
+                if let Some(tracking) = self.tracking() {
+                    let hit = self.under(view, pointer, tracking, Self::just_shown);
                     let under = views::Event::Under {
                         view,
                         pointer,
@@ -1190,6 +1180,7 @@ impl Feeder {
         let source = FrameSource {
             session: self.session,
             revision: self.views.revision(),
+            buffer: self.views.buffer(),
             cols: draw.cols,
             rows: draw.rows,
             metrics: draw.metrics,
@@ -1198,7 +1189,7 @@ impl Feeder {
         if self.shown.show(draw.view, Arc::clone(&frame), source) {
             let found = found.and_then(search::Found::needle).cloned();
             let found = found.map(|needle| (needle, made.hits));
-            let published = Published::new(frame, made.origin, found);
+            let published = Published::new(frame, source, made.origin, found);
             self.views.publish(draw.view, published);
         }
         (built.caret, thumb)

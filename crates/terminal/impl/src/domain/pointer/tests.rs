@@ -1,12 +1,20 @@
 //! What lies under the pointer, on what keepdeck-vt read from real bytes,
 //! and the pointer's arithmetic.
 
+use std::sync::Arc;
+
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, RowId};
 
 use super::*;
+use crate::domain::display::FrameSource;
+use crate::domain::frame::{build, Bar, CursorLook, Overlay, Viewport};
 use crate::domain::links::{Link, LinkKind};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::screen_for_tests::screen;
+use crate::domain::selection::LINE_END;
+use crate::domain::theme::{Rgba, TerminalTheme};
+use crate::domain::views::Metrics;
 
 /// 8 × 10 px cells at 2×: a cell 4 points wide, a row 5 tall.
 const METRICS: Metrics = Metrics {
@@ -37,6 +45,84 @@ fn at(x: f64, y: f64) -> CssPoint {
     CssPoint { x, y }
 }
 
+/// The frame a view `cols` × `rows` draws of `em` through `viewport`.
+fn drawn(
+    em: &mut VtEmulator,
+    cols: u16,
+    rows: u16,
+    viewport: Viewport,
+    metrics: Metrics,
+) -> Drawn {
+    let grey = Rgba {
+        r: 128,
+        g: 128,
+        b: 128,
+        a: 255,
+    };
+    let theme = TerminalTheme {
+        foreground: grey,
+        background: grey,
+        cursor: grey,
+        selection: grey,
+        found: grey,
+        found_current: grey,
+        scrollbar: grey,
+        ansi: [grey; 16],
+    };
+    let overlay = Overlay {
+        found: None,
+        highlights: &[],
+        cursor: CursorLook::Focused { on: true },
+        preedit: None,
+        bar: Bar::default(),
+    };
+    let view = em.view_at(usize::from(cols));
+    let built = build(view, viewport, usize::from(rows), &theme, &overlay);
+    Drawn {
+        frame: Arc::new(built.frame),
+        source: FrameSource {
+            session: SessionId(1),
+            revision: 0,
+            buffer: 0,
+            cols,
+            rows,
+            metrics: Some(metrics),
+        },
+    }
+}
+
+/// What lies under `at` in that frame, the screen as it was drawn.
+fn hit(
+    em: &mut VtEmulator,
+    cols: u16,
+    rows: u16,
+    viewport: Viewport,
+    metrics: Metrics,
+    at: CssPoint,
+) -> Hit {
+    let drawn = drawn(em, cols, rows, viewport, metrics);
+    super::hit(em, &drawn, at, true)
+}
+
+/// The link a click at `at` in that frame opens.
+fn link(
+    em: &mut VtEmulator,
+    cols: u16,
+    rows: u16,
+    viewport: Viewport,
+    metrics: Metrics,
+    at: CssPoint,
+) -> Option<Link> {
+    let drawn = drawn(em, cols, rows, viewport, metrics);
+    super::link(em, &drawn, at, true)
+}
+
+/// The cell under `at` in a view of the whole screen of [`three`].
+fn cell(em: &mut VtEmulator, x: f64, y: f64) -> Option<TextPoint> {
+    let drawn = drawn(em, 20, 3, Viewport::Bottom, METRICS);
+    Place::of(&drawn, at(x, y)).and_then(|place| place.cell)
+}
+
 fn text(em: &mut VtEmulator, viewport: Viewport, x: f64, y: f64) -> TextHit {
     hit(em, 20, 3, viewport, METRICS, at(x, y))
         .text
@@ -48,14 +134,14 @@ fn a_boundary_is_the_nearest_one_to_the_pointer() {
     let mut em = three();
     let on = |em: &mut VtEmulator, x| text(em, Viewport::Bottom, x, 1.0);
     // The cell is the one under it; the boundary moves on past its middle.
-    assert_eq!(on(&mut em, 1.0).cell, point(0, 0));
+    assert_eq!(cell(&mut em, 1.0, 1.0), Some(point(0, 0)));
     assert_eq!(on(&mut em, 2.0).point, point(0, 0));
     assert_eq!(on(&mut em, 2.1).point, point(0, 1));
-    assert_eq!(on(&mut em, 2.1).cell, point(0, 0));
+    assert_eq!(cell(&mut em, 2.1, 1.0), Some(point(0, 0)));
     // From the first column to past the last.
     assert_eq!(on(&mut em, -30.0).point, point(0, 0));
     assert_eq!(on(&mut em, 500.0).point, point(0, 20));
-    assert_eq!(on(&mut em, 500.0).cell, point(0, 19));
+    assert_eq!(cell(&mut em, 500.0, 1.0), None, "beside the grid");
 }
 
 #[test]
@@ -84,7 +170,7 @@ fn the_row_under_the_pointer_and_past_the_view_its_edge_row() {
         offset_px: 0.0,
     };
     let pinned = hit(&mut em, 20, 1, pinned, METRICS, at(1.0, 1.0)).text;
-    assert_eq!(pinned.map(|hit| hit.cell), Some(point(1, 0)));
+    assert_eq!(pinned.map(|hit| hit.point), Some(point(1, 0)));
 }
 
 #[test]
@@ -94,10 +180,11 @@ fn the_word_and_the_line_under_the_pointer() {
     let hit = text_at(&mut em, 5.0, 6.0);
     assert_eq!(hit.row.start, point(0, 4));
     assert_eq!(hit.row.end, point(0, LINE_END));
-    let word = hit.word.expect("a word");
+    let word = hit.word().expect("a word");
     assert_eq!((word.unit.start, word.unit.end), (point(0, 3), point(0, 8)));
+    let line = hit.line().expect("the line as it was drawn");
     assert_eq!(
-        (hit.line.start, hit.line.end),
+        (line.start, line.end),
         (point(0, 0), point(0, LINE_END))
     );
     // The first row ends where the second starts.

@@ -71,6 +71,9 @@ pub struct FrameSource {
     pub session: SessionId,
     /// The revision of that terminal's screen its rows were read at.
     pub revision: u64,
+    /// The buffer they were read in, the main one or the alternate, told
+    /// apart from the same one before a switch.
+    pub buffer: u64,
     /// The width of the view it was made for, in cells.
     pub cols: u16,
     /// That view's height, in rows: the Frame has fewer when fewer are held.

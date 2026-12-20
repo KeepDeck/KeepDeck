@@ -19,6 +19,10 @@ pub struct Place {
     /// character left empty as it went down to the next row: the line has
     /// none there. Past a line's end its empty cells are its own.
     pub cell: Option<TextPoint>,
+    /// `cell`, and on the cells past the row's own its place were the row to
+    /// go on: of the same cells in the line, as the next row's are. None
+    /// beside the grid, outside the view and below the last row.
+    pub spot: Option<TextPoint>,
     /// The boundary between cells nearest to it, in its row.
     pub point: TextPoint,
     /// The whole of its row in the line, the part a narrower view cuts off
@@ -62,12 +66,14 @@ impl Place {
             col,
         };
         let over = x >= 0.0
-            && whole(x) < own
+            && whole(x) < row.cells.len()
             && (0.0..height).contains(&at.y)
             && down == index;
+        let spot = over.then(|| point(row.start + whole(x) as u32));
         Some(Place {
             index,
-            cell: over.then(|| point(row.start + whole(x) as u32)),
+            cell: spot.filter(|_| whole(x) < own),
+            spot,
             point: point(row.start + nearest as u32),
             row: Unit {
                 start: point(row.start),

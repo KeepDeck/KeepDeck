@@ -454,6 +454,7 @@ impl LineStore {
             index,
             skip,
             links: Links::Full,
+            by_id: false,
             read: None,
         })
     }
@@ -461,6 +462,15 @@ impl LineStore {
     /// Begin on this held line without counting its predecessors. The
     /// first body read supplies the shape for clamping the requested sub.
     pub(crate) fn display_from(&self, top: RowId, width: usize) -> Option<StoredRows<'_>> {
+        self.walk_from(top, width, Links::Presence)
+    }
+
+    /// As [`display_from`](Self::display_from), with the links whole.
+    pub(crate) fn full_from(&self, top: RowId, width: usize) -> Option<StoredRows<'_>> {
+        self.walk_from(top, width, Links::Full)
+    }
+
+    fn walk_from(&self, top: RowId, width: usize, links: Links) -> Option<StoredRows<'_>> {
         let at = self.holding(top.line.0)?;
         Some(StoredRows {
             store: self,
@@ -468,7 +478,8 @@ impl LineStore {
             at,
             index: (top.line.0 - self.blocks[at].base) as usize,
             skip: top.sub,
-            links: Links::Presence,
+            links,
+            by_id: true,
             read: None,
         })
     }
@@ -571,6 +582,9 @@ pub(crate) struct StoredRows<'a> {
     /// The rows of the next line to leave out.
     skip: u32,
     links: Links,
+    /// It began at a row named by its id, so the line may have fewer rows
+    /// than `skip`: its last is read then.
+    by_id: bool,
     /// Block `at`'s body and forms, once its first line is read: a packed
     /// body the cache does not hold is unpacked once for the walk.
     read: Option<body::BlockRead<'a>>,
@@ -662,7 +676,7 @@ impl StoredRows<'_> {
         let (line, shape) = body::line(block, &view, source.shapes, index);
         let end = clipped_end(store.clip, &store.blocks, block, index).unwrap_or(shape.cells());
         let prefix = LinePrefix::new(shape, end);
-        let skip = if self.skip != 0 && matches!(self.links, Links::Presence) {
+        let skip = if self.skip != 0 && self.by_id {
             clamp_sub(self.skip, rows_at(prefix, line.layout, self.width))
         } else {
             self.skip

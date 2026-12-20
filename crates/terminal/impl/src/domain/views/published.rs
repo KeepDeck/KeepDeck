@@ -4,12 +4,14 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_vt::{Colors, LineNo, VtEmulator};
 
 use super::seating::{Seat, Stamp};
+use crate::domain::display::{Drawn, FrameSource};
 use crate::domain::frame::shown::{Measured, Painted};
-use crate::domain::frame::{text_of, Frame, TextPoint};
+use crate::domain::frame::{shown_at, text_of, Frame, TextPoint};
 use crate::domain::search::{Found, Hit, Needle};
 
 /// What a frame is made from, owned: the screen it was read on is let go.
@@ -37,16 +39,18 @@ struct Matches {
 pub(crate) struct Published {
     /// The very frame on screen.
     frame: Arc<Frame>,
+    source: FrameSource,
     origin: Origin,
     matches: Option<Matches>,
 }
 
 impl Published {
-    /// `frame` as it was shown, with the hits of a needle that reach it. Of
-    /// them it keeps those on its history rows: a line of the live screen
-    /// may read otherwise by the next frame.
+    /// `frame` as it was shown, made from `source`, with the hits of a
+    /// needle that reach it. Of them it keeps those on its history rows: a
+    /// line of the live screen may read otherwise by the next frame.
     pub(crate) fn new(
         frame: Arc<Frame>,
+        source: FrameSource,
         origin: Origin,
         found: Option<(Needle, Vec<Hit>)>,
     ) -> Self {
@@ -57,6 +61,7 @@ impl Published {
         });
         Self {
             frame,
+            source,
             origin,
             matches,
         }
@@ -71,6 +76,14 @@ impl Published {
 
     pub(crate) fn origin(&self) -> &Origin {
         &self.origin
+    }
+
+    /// What it shows at `at`, as a draw of it then tells it.
+    pub(super) fn shown_at(&self, at: Duration) -> Drawn {
+        Drawn {
+            frame: shown_at(&self.frame, at),
+            source: self.source,
+        }
     }
 
     /// Its rows, for the next frame to take the history's from.

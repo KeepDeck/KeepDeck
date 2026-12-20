@@ -241,17 +241,6 @@ pub(crate) struct RenderLoop {
     refresh: FrameTick,
 }
 
-/// What `latest` shows at `tick`'s refresh: itself, or — when it glides —
-/// its cut at the refresh's time. A pane is only ever drawn what this
-/// gives.
-pub(crate) fn shown_at(latest: &Arc<Frame>, tick: FrameTick) -> Arc<Frame> {
-    if latest.glide.is_some() {
-        Arc::new(frame::glide_at(latest, tick.at))
-    } else {
-        Arc::clone(latest)
-    }
-}
-
 impl RenderLoop {
     /// `face` and `input` are what a rebuild needs: a new painter of `face`
     /// whose faults are sent into `input`.
@@ -320,7 +309,7 @@ impl RenderLoop {
             (frame, beside)
         };
         Some(Wanted {
-            frame: shown_at(&latest, self.refresh),
+            frame: frame::shown_at(&latest, self.refresh.at),
             beside,
         })
     }

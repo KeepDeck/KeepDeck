@@ -46,7 +46,7 @@ use self::render::Running;
 use self::supervisor::Supervisor;
 use crate::domain::display::{DisplayFact, TerminalDisplay};
 use crate::domain::epochs::{self, Effect, Epochs, Event};
-use crate::domain::frame::Frame;
+use crate::domain::frame::{shown_at, Frame};
 use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::MARKER;
 use crate::domain::metrics::TextSize;
@@ -54,7 +54,7 @@ use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point}
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{PaintError, Painter};
 pub use crate::infrastructure::render_loop::GpuFact;
-use crate::infrastructure::render_loop::{lock, shown_at, Adopted, Input, RenderLoop, Shared};
+use crate::infrastructure::render_loop::{lock, Adopted, Input, RenderLoop, Shared};
 
 /// What the display reports, as codes.
 #[derive(Debug)]
@@ -572,7 +572,7 @@ impl Stage {
     /// launch, its glyphs rasterised and the process's first drawables made —
     /// about 21 ms, two to three frames at 120 Hz.
     fn prepare(&self, slot: Slot, frame: Arc<Frame>, scale: f64) -> PaneLayers {
-        let frame = shown_at(&frame, self.ticks.latest());
+        let frame = shown_at(&frame, self.ticks.latest().at);
         let (host, fit) = match slot {
             Slot::Hole(_) => (&self.below, Fit::Grid),
             Slot::Ghost(_) => (&self.above, Fit::Scaled),

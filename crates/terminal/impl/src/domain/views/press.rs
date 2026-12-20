@@ -43,6 +43,7 @@ use super::{
     cell_at, css_px, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
 };
 use crate::domain::display::ScrollerStyle;
+use crate::domain::gesture::CssPoint;
 use crate::domain::pointer::{self, Action, Button, Hit, Hover, Pointer, TextHit};
 use crate::domain::selection::{Kind, Selection, Unit};
 use crate::domain::terminal::Grid;
@@ -124,13 +125,18 @@ pub(crate) fn reads_text(state: &Views, view: ViewId, pointer: Pointer, tracking
         return false;
     };
     match (pointer.action, pointer.button) {
-        (Action::Down, Button::Left) | (Action::Move, Button::None) => {
-            !over_bar(&cx, row, pointer.at)
-        }
-        (Action::Down, _) => true,
+        (Action::Down, _) | (Action::Move, Button::None) => !over_bar(&cx, row, pointer.at),
         (Action::Move, _) => matches!(row.press, Some(Press::Select { .. })),
         (Action::Up, _) => false,
     }
+}
+
+/// Whether a click at `at` of `view`, shown, is for its text and not for the
+/// scrollbar over it.
+pub(crate) fn over_text(state: &Views, view: ViewId, at: CssPoint, tracking: bool) -> bool {
+    context(state, view, tracking)
+        .zip(state.rows.get(&view))
+        .is_some_and(|(cx, row)| !over_bar(&cx, row, at))
 }
 
 /// The pointer over `view`: what it does there, the view drawn anew when
@@ -410,11 +416,14 @@ fn down(
                         Kind::Cells,
                         pointer.mods.alt,
                     )),
-                    2 => Some(match text.word {
-                        Some(word) => Selection::new(word.unit, Kind::Words, false),
-                        None => Selection::new(Unit::at(text.point), Kind::Cells, false),
-                    }),
-                    _ => Some(Selection::new(text.line, Kind::Lines, false)),
+                    clicks => {
+                        let taken = match clicks {
+                            2 => text.word().map(|word| (word.unit, Kind::Words)),
+                            _ => text.line().map(|line| (line, Kind::Lines)),
+                        };
+                        let (unit, kind) = taken.unwrap_or((Unit::at(text.point), Kind::Cells));
+                        Some(Selection::new(unit, kind, false))
+                    }
                 },
             };
             // The time an Option+click walks the cursor in: never through a
@@ -431,7 +440,7 @@ fn down(
             let held = row
                 .selection
                 .is_some_and(|selection| selection.has() && selection.holds(text.point));
-            if let Some(word) = text.word.filter(|word| !word.blank && !held) {
+            if let Some(word) = text.word().filter(|word| !word.blank && !held) {
                 row.selection = Some(Selection::new(word.unit, Kind::Words, false));
             }
         }
@@ -481,10 +490,11 @@ fn drag(
 }
 
 /// What `selection`'s end takes under `text`: by its kind; past the view's
-/// edge, the edge row's end or start — a rectangle keeps the column.
+/// edge, the edge row's end or start — a rectangle keeps the column. A row
+/// that cannot be read as it is seen gives its cells alone.
 fn head(selection: &Selection, text: &TextHit) -> Unit {
-    if selection.kind == Kind::Lines {
-        return text.line;
+    if let Some(line) = text.line().filter(|_| selection.kind == Kind::Lines) {
+        return line;
     }
     let edge = match text.beyond {
         _ if selection.rect => None,
@@ -494,7 +504,7 @@ fn head(selection: &Selection, text: &TextHit) -> Unit {
     };
     match (edge, selection.kind) {
         (Some(edge), _) => Unit::at(edge),
-        (None, Kind::Words) => text.word.map_or(Unit::at(text.point), |word| word.unit),
+        (None, Kind::Words) => text.word().map_or(Unit::at(text.point), |word| word.unit),
         (None, _) => Unit::at(text.point),
     }
 }
@@ -566,7 +576,7 @@ fn report(cx: &Context, pointer: Pointer) -> MouseEvent {
 
 /// The width, in points, of a view of `grid`'s cells.
 fn grid_width(cx: &Context, grid: Grid) -> f64 {
-    f64::from(grid.cols) * f64::from(cx.metrics.cell.width) / cx.metrics.scale
+    f64::from(grid.cols) * cx.metrics.cell_pt().unwrap_or(0.0)
 }
 
 /// Whether `pointer` is over a view of `grid`'s cells.
@@ -580,7 +590,7 @@ fn within(cx: &Context, grid: Grid, pointer: Pointer) -> bool {
 /// the strip along the grid's right edge it is drawn over — the strip is
 /// the text's while there is no thumb to take, or the program hears the
 /// mouse.
-fn over_bar(cx: &Context, row: &Row, at: crate::domain::gesture::CssPoint) -> bool {
+fn over_bar(cx: &Context, row: &Row, at: CssPoint) -> bool {
     let width = grid_width(cx, row.grid);
     let height = f64::from(row.grid.rows) * cx.row_pt;
     let along = match cx.style {

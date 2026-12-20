@@ -7,8 +7,9 @@
 //!   it (xterm's half-cell rounding; a wide character's tail is its
 //!   head's, so a boundary on it moves past it), the word and the line
 //!   there, and the link on that cell.
-//! - **In the frame drawn** ([`Place`]) the same cell and boundary are told
-//!   by the frame alone, with nothing of the history read.
+//!   Where it is, the frame drawn tells alone ([`Place`]). The word, the
+//!   line and the link are read on the screen, and only while the row there
+//!   reads as it was drawn ([`Reading`]).
 //! - **A drag past the view** scrolls it by xterm's amount: one line, and
 //!   up to fourteen more as the pointer goes up to 50 points past its
 //!   edge ([`drag_scroll`]).
@@ -26,15 +27,15 @@ pub use place::Place;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use keepdeck_vt::{Mods, Toward, VtEmulator};
+use keepdeck_vt::{Mods, Need, ShownRow, Toward, VtEmulator};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::frame::{self, TextPoint, Viewport};
+use super::display::Drawn;
+use super::frame::TextPoint;
 use super::gesture::CssPoint;
 use super::links::{self, Found, Link};
-use super::selection::{self, Unit, Word, LINE_END};
-use super::views::Metrics;
+use super::selection::{self, Unit, Word};
 
 /// The buttons a pointer event names: the one pressed or released, or the
 /// one held as it moves.
@@ -135,18 +136,44 @@ pub struct Hit {
     pub link: Option<Found>,
 }
 
-/// The text under a pointer: the cell, the boundary nearest to it, its
-/// row, the word there (none past the view's last column), the whole
-/// line, and how far a drag scrolls the view (0 over it; positive below
-/// it).
+/// The text under a pointer, where the frame drawn has it: the boundary
+/// nearest to it, its row, how far a drag scrolls the view (0 over it;
+/// positive below it), and what the row reads now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextHit {
-    pub cell: TextPoint,
     pub point: TextPoint,
     pub row: Unit,
-    pub word: Option<Word>,
-    pub line: Unit,
     pub beyond: i32,
+    pub reading: Reading,
+}
+
+/// What a row of the frame drawn reads on the screen now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// What was drawn: the word under the pointer (none past the view's last
+    /// column), and the whole line.
+    Same { word: Option<Word>, line: Unit },
+    /// Something else, or it is gone: no more of it is known than where its
+    /// cells were drawn.
+    Changed,
+    /// Not told: this record of it is not in memory.
+    Need(Need),
+}
+
+impl TextHit {
+    pub fn word(&self) -> Option<Word> {
+        match self.reading {
+            Reading::Same { word, .. } => word,
+            Reading::Changed | Reading::Need(_) => None,
+        }
+    }
+
+    pub fn line(&self) -> Option<Unit> {
+        match self.reading {
+            Reading::Same { line, .. } => Some(line),
+            Reading::Changed | Reading::Need(_) => None,
+        }
+    }
 }
 
 /// How often a drag past the view scrolls it, as xterm's.
@@ -194,134 +221,96 @@ pub fn cursor(bar: bool, link: bool, crosshair: bool, tracking: bool) -> CursorK
     }
 }
 
-/// What lies under `at` in a view `width` cells wide and `rows` tall that
-/// shows `screen` through `viewport`, on cells of `metrics`.
-pub fn hit(
-    screen: &mut VtEmulator,
-    width: usize,
-    rows: usize,
-    viewport: Viewport,
-    metrics: Metrics,
-    at: CssPoint,
-) -> Hit {
-    let Some(under) = under(screen, width, rows, viewport, metrics, at) else {
+/// What lies under `at` in the view `drawn` shows, a frame of `screen`;
+/// `stands` while the screen is of the revision the frame was made from.
+pub fn hit(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -> Hit {
+    let Some(place) = Place::of(drawn, at) else {
         return Hit::default();
     };
-    let Under {
-        row,
-        cell,
-        round,
-        mut links,
-    } = under;
-    let line = cell.line;
+    let text = |reading| TextHit {
+        point: place.point,
+        row: place.row,
+        beyond: place.beyond,
+        reading,
+    };
+    let links = match links_of(screen, drawn, &place, stands) {
+        Ok(Some(links)) => links,
+        Ok(None) => {
+            return Hit {
+                text: Some(text(Reading::Changed)),
+                link: None,
+            }
+        }
+        Err(need) => {
+            return Hit {
+                text: Some(text(Reading::Need(need))),
+                link: None,
+            }
+        }
+    };
+    let line = place.row.start.line;
+    let cols = u32::from(drawn.source.cols);
+    let cell = word_cell(&place, cols);
     let mut word = None;
     screen.scan(line, Toward::Newer, |_, text| {
-        word = selection::word_at(text, line, row.start.col + round, row, width as u32);
+        word = selection::word_at(text, line, cell, place.row, cols);
         ControlFlow::Break(())
     });
-    let cols = screen.view().cols();
-    links.extend(links::around(screen, line, cols));
-    let height = metrics.row_pt().map_or(0.0, |row_pt| rows as f64 * row_pt);
+    let line = selection::line_of(screen, line);
+    let link = place.cell.and_then(|cell| links::link_at(&links, cell, 0));
     Hit {
-        text: Some(TextHit {
-            cell,
-            point: TextPoint {
-                line,
-                col: row.start.col + round,
-            },
-            row,
-            word,
-            line: selection::line_of(screen, line),
-            beyond: drag_scroll(at.y, height),
-        }),
-        link: links::link_at(&links, cell, 0).cloned(),
+        text: Some(text(Reading::Same { word, line })),
+        link: link.cloned(),
     }
 }
 
 /// The link a click at `at` in the view [`hit`] reads opens: one on the
-/// cell under it, else one a cell from it ([`links::PAD`]).
-pub fn link(
-    screen: &mut VtEmulator,
-    width: usize,
-    rows: usize,
-    viewport: Viewport,
-    metrics: Metrics,
-    at: CssPoint,
-) -> Option<Link> {
-    let Under {
-        cell, mut links, ..
-    } = under(screen, width, rows, viewport, metrics, at)?;
-    let cols = screen.view().cols();
-    links.extend(links::around(screen, cell.line, cols));
-    links::link_at(&links, cell, links::PAD).map(|found| found.link.clone())
+/// cell under it, else one a cell from it along its row ([`links::PAD`]).
+/// None over a row that does not read as it was drawn.
+pub fn link(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -> Option<Link> {
+    let place = Place::of(drawn, at)?;
+    let spot = place.spot?;
+    let links = links_of(screen, drawn, &place, stands).ok()??;
+    let links = links::on_row(links, place.row);
+    links::link_at(&links, spot, links::PAD).map(|found| found.link.clone())
 }
 
-/// The row of a view under a pointer, the cell under it and the boundary
-/// nearest to it — a column of the row — and the hyperlinks of the row.
-struct Under {
-    row: Unit,
-    cell: TextPoint,
-    round: u32,
-    links: Vec<Found>,
+/// The links of the line under `place`, the row's hyperlinks first; none
+/// when the row does not read on `screen` as `drawn` shows it. A frame's
+/// history rows do not tell where their hyperlinks lead: once the screen is
+/// of another revision a row with one has no link to give, as another may
+/// stand there under the same text.
+fn links_of(
+    screen: &mut VtEmulator,
+    drawn: &Drawn,
+    place: &Place,
+    stands: bool,
+) -> Result<Option<Vec<Found>>, Need> {
+    let row = &drawn.frame.rows[place.index];
+    let (mut links, cols) = {
+        let view = screen.view_for_step(usize::from(drawn.source.cols));
+        let same = |now: &ShownRow<'_>| now.start == row.start && row.print.matches(&now.row);
+        let Some(now) = view.row_of(row.id)?.filter(same) else {
+            return Ok(None);
+        };
+        if !stands && !row.print.tells_uris() {
+            return Ok(Some(Vec::new()));
+        }
+        (links::hyperlinks(&now), view.cols())
+    };
+    links.extend(links::around(screen, row.id.line, cols));
+    Ok(Some(links))
 }
 
-fn under(
-    screen: &mut VtEmulator,
-    width: usize,
-    rows: usize,
-    viewport: Viewport,
-    metrics: Metrics,
-    at: CssPoint,
-) -> Option<Under> {
-    metrics.row_pt()?;
-    let cell_pt = f64::from(metrics.cell.width) / metrics.scale;
-    if !(cell_pt > 0.0 && cell_pt.is_finite()) || width == 0 {
-        return None;
+/// The cell of `place`'s row whose word is under it, in a view `cols` wide:
+/// the one after the boundary, or the row's last where the next row starts
+/// there — but past the view's last column, which no word is under.
+fn word_cell(place: &Place, cols: u32) -> u32 {
+    let Unit { start, end } = place.row;
+    let col = place.point.col;
+    if col - start.col < cols {
+        col.min(end.col.saturating_sub(1)).max(start.col)
+    } else {
+        col
     }
-    let view = screen.view_at(width);
-    let held = view.held();
-    if held == 0 {
-        return None;
-    }
-    let (first, offset_px) = frame::origin(&view, viewport, rows.max(1));
-    // The rows shown: one more while the first is a part above the edge.
-    let shown = rows.max(1) + usize::from(offset_px > 0.0);
-    let y = (at.y * metrics.scale + offset_px) / f64::from(metrics.cell.height);
-    let down = if y > 0.0 { y.floor() as usize } else { 0 };
-    let index = (first + down.min(shown - 1)).min(held - 1);
-    let mut pair = view.rows(index..(index + 2).min(held));
-    let row = pair.next()?;
-    let end = match pair.next() {
-        Some(next) if next.id.line == row.id.line => next.start,
-        _ => LINE_END,
-    };
-    let x = at.x / cell_pt;
-    let floor = if x > 0.0 { x.floor() as usize } else { 0 };
-    let floor = floor.min(width - 1) as u32;
-    // xterm's `ceil((x + w/2) / w) - 1`, from the first column to past the
-    // last.
-    let round = (x + 0.5).ceil() - 1.0;
-    let round = if round > 0.0 { round as usize } else { 0 };
-    let mut round = round.min(width);
-    if row
-        .row
-        .cells()
-        .get(round)
-        .is_some_and(|cell| cell.flags().wide_char_spacer())
-    {
-        round += 1;
-    }
-    let point = |col: u32| TextPoint {
-        line: row.id.line,
-        col,
-    };
-    Some(Under {
-        row: Unit {
-            start: point(row.start),
-            end: point(end),
-        },
-        cell: point(row.start + floor),
-        round: round as u32,
-        links: links::hyperlinks(&row),
-    })
 }

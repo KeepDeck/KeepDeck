@@ -274,25 +274,6 @@ pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
     down * (1.0 - height)
 }
 
-/// Where the rows a Frame of `viewport` in a view `rows` rows tall shows
-/// start: the held index of its first row, and how far that row is drawn
-/// above the pane's top edge, physical px — for a glide, where the view
-/// stands as it starts.
-pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usize, f64) {
-    let shown = Indexed::of(screen, viewport, rows);
-    match shown.standing.glide {
-        Some(glide) => {
-            let down = (glide.segment.o0 / glide.row_px).floor();
-            let down = if down > 0.0 { down as usize } else { 0 };
-            (
-                shown.start + down,
-                glide.segment.o0 - down as f64 * glide.row_px,
-            )
-        }
-        None => (shown.start, f64::from(shown.standing.offset_px)),
-    }
-}
-
 /// The rows `viewport` shows of `screen` in a view `rows` rows tall: the id
 /// of the first, and how many — the rows [`build`] makes a Frame of, which
 /// the history keeps unpacked while they are shown (keepdeck-vt's `show`).

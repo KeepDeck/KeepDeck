@@ -29,6 +29,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::frame::TextPoint;
+use super::selection::Unit;
 
 /// What a link leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -298,6 +299,18 @@ pub fn hyperlinks(row: &ShownRow<'_>) -> Vec<Found> {
         }
     }
     found
+}
+
+/// What of `links` lies on `row`, each cut to its part there: none of the
+/// rows beside it is reached from it.
+pub fn on_row(links: Vec<Found>, row: Unit) -> Vec<Found> {
+    let cut = |found: Found| Found {
+        start: found.start.max(row.start),
+        end: found.end.min(row.end),
+        ..found
+    };
+    let links = links.into_iter().map(cut);
+    links.filter(|found| found.start < found.end).collect()
 }
 
 /// The link of `links` at `point`: one holding its cell, else — with `pad`

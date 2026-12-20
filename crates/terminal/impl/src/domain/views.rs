@@ -120,7 +120,7 @@ pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
 
-pub(crate) use press::reads_text;
+pub(crate) use press::{over_text, reads_text};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -663,11 +663,11 @@ pub enum Effect {
     /// An Option+click: walk the shell's cursor to this cell of the
     /// screen, as the person's input.
     Cursor(GridPoint),
-    /// Tell `view` again what lies under `pointer`, where the view stands
-    /// now ([`Event::Pointer`]).
+    /// Tell `view` again what lies under `pointer`, in the frame last shown
+    /// ([`Event::Pointer`]).
     Hit { view: ViewId, pointer: Pointer },
-    /// Tell `view` what lies under its still `pointer`, where the view
-    /// stands now ([`Event::Under`]).
+    /// Tell `view` what lies under its still `pointer`, in the frame last
+    /// shown ([`Event::Under`]).
     Under { view: ViewId, pointer: Pointer },
     /// Whether `view` has a selection changed.
     Selected { view: ViewId, has: bool },
@@ -2250,14 +2250,6 @@ pub fn selection(views: &Views, view: ViewId) -> Option<(Selection, usize)> {
 /// names no view.
 pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
     view.is_none_or(|view| views.takes_input(view))
-}
-
-/// How `view` would be drawn at `at`, the distance its glide went by then
-/// owed: where a pointer over it finds what lies under it.
-pub fn stands(views: &Views, view: ViewId, at: Duration) -> Option<Draw> {
-    let mut row = views.rows.get(&view)?.clone();
-    row.fold(at);
-    Some(views.draw_of(view, &row))
 }
 
 /// Where `draw`'s view stands once what it owes is seated on `screen` — the

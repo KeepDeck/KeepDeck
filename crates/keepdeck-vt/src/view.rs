@@ -229,6 +229,13 @@ impl<'a> RenderView<'a> {
         self.screen.held_rows_at(range, self.width)
     }
 
+    /// Held row `id` with its links whole, or the record missing to read it;
+    /// none when no such row is held at the view's width. The history is not
+    /// counted for it.
+    pub fn row_of(&self, id: RowId) -> Result<Option<ShownRow<'a>>, Need> {
+        self.screen.held_row_of(id, self.width)
+    }
+
     /// The index of held row `id`: its line's last row past its rows, the
     /// next held line's first row for a line not held (0 below the first),
     /// and `held()` past the last.

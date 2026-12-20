@@ -707,6 +707,40 @@ impl Screen {
         }
     }
 
+    /// Held row `id` of a view `width` wide, its links whole; none when no
+    /// such row is held. Only its line is read, and nothing is counted.
+    pub(crate) fn held_row_of(
+        &self,
+        id: RowId,
+        width: usize,
+    ) -> Result<Option<ShownRow<'_>>, Need> {
+        if id.line.0 >= self.base {
+            let row = self.ring_rows().find(|(at, ..)| *at == id);
+            return Ok(row.map(|(id, start, end, row)| ShownRow {
+                id,
+                start,
+                end,
+                row: self.cut(row, width),
+            }));
+        }
+        let store = self.store.as_ref();
+        let Some(mut walk) = store.and_then(|store| store.full_from(id, width)) else {
+            return Ok(None);
+        };
+        let mut read = None;
+        walk.visit_within(1, |id, start, end, row| {
+            read = Some(ShownRow {
+                id,
+                start,
+                end,
+                row: Cow::Owned(row),
+            });
+        })
+        .map_err(|(need, _)| need)?;
+        // A line with fewer rows than that gives its last.
+        Ok(read.filter(|row| row.id == id))
+    }
+
     /// Held rows `range` of a view `width` wide, each with its id and the
     /// offsets in its line of its first cell and of the next row: the stored
     /// ones laid out at `width`, the ring's cut to it (`cut`) with the ids

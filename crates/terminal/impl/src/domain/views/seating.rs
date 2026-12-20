@@ -2,16 +2,15 @@
 //! identifies the target and its FrameRead owns the only read binding.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
 
 use super::jump::Landed;
 use super::published::Published;
 use super::relative::{self, Outcome, Progress, Tail};
-use super::{
-    viewport, Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views,
-};
-use crate::domain::display::DrawnThumb;
+use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views};
+use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::shown::{self, Halt, Painted, Shown, Whole};
 use crate::domain::frame::Viewport;
 use crate::domain::terminal::Grid;
@@ -224,6 +223,20 @@ impl Views {
         }
     }
 
+    /// Whether a frame made from `source` tells where `view`'s text is: it is
+    /// of the buffer shown now, at the cell and the size the view has. What
+    /// its rows read may have changed since.
+    pub(crate) fn fits(&self, view: ViewId, source: &FrameSource) -> bool {
+        let grid = Grid {
+            cols: source.cols,
+            rows: source.rows,
+        };
+        self.metrics.is_some()
+            && source.metrics == self.metrics
+            && source.buffer == self.geometry.buffer
+            && self.rows.get(&view).is_some_and(|row| row.grid == grid)
+    }
+
     /// What `view` shows on screen, as `drawn` tells it: none once it is of
     /// another screen than the one last observed, of other cells than the
     /// view has now, or its top row is above `first`, the first line held —
@@ -233,13 +246,9 @@ impl Views {
         let screen = self.geometry.screen?;
         let metrics = self.metrics?;
         let source = drawn.source;
-        let grid = Grid {
-            cols: source.cols,
-            rows: drawn.rows,
-        };
         let stands = source.revision == self.geometry.revision
-            && source.metrics == Some(metrics)
-            && grid == row.grid
+            && self.fits(view, &source)
+            && drawn.rows == row.grid.rows
             && first <= drawn.top.line;
         stands.then(|| Seen {
             thumb: drawn.thumb,
@@ -273,6 +282,18 @@ impl Views {
             .then(|| Arc::clone(published))
     }
 
+    /// What the frame last shown in `view` shows at `at`, drawn yet or not;
+    /// none once its history rows read otherwise.
+    pub(crate) fn latest(&self, view: ViewId, at: Duration) -> Option<Drawn> {
+        let published = self.rows.get(&view)?.published.as_ref()?;
+        Some(published.shown_at(at))
+    }
+
+    /// The buffer of the screen last observed ([`FrameSource::buffer`]).
+    pub(crate) fn buffer(&self) -> u64 {
+        self.geometry.buffer
+    }
+
     /// The revision of the screen last observed.
     pub(crate) fn revision(&self) -> u64 {
         self.geometry.revision
@@ -292,30 +313,6 @@ impl Views {
         let anchor = row.tail?;
         (row.attempt == draw.attempt && anchor.buffer == self.geometry.buffer)
             .then_some(anchor.tail)
-    }
-
-    /// Whether `view` still shows the frame from before its thumb's jump,
-    /// its place found or not: the text under a pointer is that frame's, not
-    /// the one the jump takes it to. The alternate screen and a search's hit
-    /// wait for no height.
-    pub(crate) fn jumps(&self, view: ViewId) -> bool {
-        !self.geometry.screen.is_some_and(|screen| screen.alt)
-            && self
-                .rows
-                .get(&view)
-                .is_some_and(|row| row.jump.is_some() && row.reveal.is_none())
-    }
-
-    /// The viewport of the frame on screen, as it was drawn.
-    pub(crate) fn seen_through(&self, seen: Seen) -> Viewport {
-        viewport(seen.position, None, self.metrics)
-    }
-
-    /// Where a pointer finds a view that shows no frame from before a jump
-    /// ([`Views::jumps`]). It can use the input anchor but never spends a
-    /// walk.
-    pub(crate) fn stood(&self, screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Outcome {
-        relative::seat(screen, draw, wipes, self.tail(draw), None)
     }
 
     /// Where `draw`'s view stands, or the record missing to tell. A frame

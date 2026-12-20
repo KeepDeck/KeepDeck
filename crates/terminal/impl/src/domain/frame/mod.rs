@@ -1,7 +1,6 @@
 //! The Frame: what one pane shows at one moment, the inputs [`build()`]
-//! makes one from, the rows a viewport shows ([`window()`]) and where they
-//! start ([`origin()`]), and what a gliding Frame shows at a moment of its
-//! glide ([`glide_at()`]).
+//! makes one from, the rows a viewport shows ([`window()`]), and what a
+//! gliding Frame shows at a moment of its glide ([`glide_at()`]).
 
 mod build;
 mod contrast;
@@ -9,9 +8,9 @@ mod glide;
 mod print;
 pub(crate) mod shown;
 
-pub use build::{build, locate, origin, window, Built, Located};
+pub use build::{build, locate, window, Built, Located};
 pub(crate) use build::{prepare, text_of, Prepared};
-pub use glide::glide_at;
+pub use glide::{glide_at, shown_at};
 pub use print::RowPrint;
 
 use std::time::Duration;
