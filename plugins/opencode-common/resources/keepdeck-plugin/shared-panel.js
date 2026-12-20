@@ -60,6 +60,9 @@ export function startPanel(path, context, router, dir, hasDraft) {
   if (!bridge || !isRecord(context) || !isRecord(context.client) || !isRecord(context.data)) return;
   const client = /** @type {import("./opencode-v2.js").V2Context & { session: {message:import("./shared-client.js").Messages} }} */ (/** @type {unknown} */ (context.client));
   const bus = /** @type {import("./shared-client.js").Bus} */ (/** @type {unknown} */ (context.data));
+  // The client is the shared server's: only this TUI knows its location.
+  const directory = isRecord(context.location) && typeof context.location.directory === "string"
+    ? context.location.directory : undefined;
   /** @type {((id:string, tool:boolean)=>Promise<string>) | undefined} */
   let collect;
   const gate = skillGate(context);
@@ -75,7 +78,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     gate.set(state);
     if (state === "ready" && !started) {
       started = true;
-      void startReporting(client, bridge).then(report).catch(() => {});
+      void startReporting(client, bridge, directory).then(report).catch(() => {});
     } else if (state === "conflict" || state === "invalid") {
       stopReporting();
     }

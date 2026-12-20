@@ -135,8 +135,10 @@ export async function setupV2(context) {
  * The reporter, the courier and READY, for the pane `bridge` names.
  * @param {V2Context} context
  * @param {import("./keepdeck-wire.js").Bridge} bridge
+ * @param {string} [directory] The pane's location, where a conversation the
+ *   courier opens belongs. A shared server's TUI client carries none of its own.
  */
-export async function startReporting(context, bridge) {
+export async function startReporting(context, bridge, directory = context.location?.directory) {
   const pane = paneSession(parentLookupV2(context));
   // Bound before anything starts: a resumed session says nothing until it
   // works, and a ring already waiting on disk would otherwise find the pane
@@ -148,6 +150,7 @@ export async function startReporting(context, bridge) {
     context,
     bridge,
     pane,
+    directory,
     resumed,
   });
 }

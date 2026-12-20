@@ -43,8 +43,8 @@ const TURN_ENDS = new Set([
   "session.execution.interrupted",
 ]);
 
-/** @param {{ context: Context, bridge: Bridge, pane: Pane, resumed?: string }} input */
-export async function startCourierV2({ context, bridge, pane, resumed }) {
+/** @param {{ context: Context, bridge: Bridge, pane: Pane, resumed?: string, directory?: string }} input */
+export async function startCourierV2({ context, bridge, pane, resumed, directory }) {
   const ask = askMail(bridge);
 
   /** Put an answer into the pane's conversation. Our own prompt is marked,
@@ -124,7 +124,11 @@ export async function startCourierV2({ context, bridge, pane, resumed }) {
         return { agent: found?.agent, model: found?.model };
       },
       createSession: async (selection) => {
+        // Without a location, opencode 2.6.4 files the session under the
+        // server's own directory. On a shared server that is a private one with
+        // no terminal: no KeepDeck tools, no staged skills.
         const made = await context.session.create({
+          ...(directory ? { location: { directory } } : {}),
           ...(selection?.agent ? { agent: selection.agent } : {}),
           ...(selection?.model ? { model: selection.model } : {}),
         });
