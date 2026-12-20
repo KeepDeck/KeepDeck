@@ -95,7 +95,9 @@ impl Feeder {
             return None;
         }
         let drawn = shows(self, view)?;
-        self.reads(view, &drawn)?;
+        if !self.tells(view, &drawn) {
+            return None;
+        }
         let place = Place::of(&drawn, pointer.at)?;
         Some((drawn, place))
     }

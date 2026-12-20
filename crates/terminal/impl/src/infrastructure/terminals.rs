@@ -621,9 +621,10 @@ impl Terminals {
 
     /// The link a click at `point` of `view` of `session`'s terminal
     /// opens, to `done` on its feeder's thread, after everything given it
-    /// before — none at once for a session not open or a view the page let
-    /// go; dropped unheard if the app closes or the terminal is released
-    /// first.
+    /// before and what it reads of the history — none at once for a session
+    /// not open or a view the page let go, and none if the click is over
+    /// before: another press, a view hidden, scrolled elsewhere or let go, the
+    /// terminal released or the app closing. Told once, whatever comes.
     pub fn link(
         &self,
         session: SessionId,
@@ -631,10 +632,10 @@ impl Terminals {
         point: CssPoint,
         done: impl FnOnce(Option<Link>) + Send + 'static,
     ) {
-        let done: LinkAnswer = Box::new(done);
+        let done = LinkAnswer::new(done);
         let linking = |done| self.linking(session, view, point, done);
         if let Err(done) = self.common.shown.unless_gone(view, done, linking) {
-            done(None);
+            done.tell(None);
         }
     }
 
@@ -647,7 +648,7 @@ impl Terminals {
                     answer: done,
                 });
             }
-            None => done(None),
+            None => done.tell(None),
         }
     }
 

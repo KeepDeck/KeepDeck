@@ -1,30 +1,16 @@
 //! What lies under the pointer, on what keepdeck-vt read from real bytes,
 //! and the pointer's arithmetic.
 
-use std::sync::Arc;
-
-use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{LineNo, RowId};
+use keepdeck_vt::{LineNo, RowId, VtEmulator};
 
 use super::*;
-use crate::domain::display::FrameSource;
-use crate::domain::frame::{build, Bar, CursorLook, Overlay, Viewport};
+use crate::domain::frame::Viewport;
 use crate::domain::links::{Link, LinkKind};
 use crate::domain::metrics::CellMetrics;
-use crate::domain::screen_for_tests::screen;
+use crate::domain::screen_for_tests::{drawn, moment, screen, METRICS};
 use crate::domain::selection::LINE_END;
-use crate::domain::theme::{Rgba, TerminalTheme};
-use crate::domain::under::{LineRead, LinkRead, Moment, WordRead};
+use crate::domain::under::{LineRead, LinkRead, WordRead};
 use crate::domain::views::Metrics;
-
-/// 8 × 10 px cells at 2×: a cell 4 points wide, a row 5 tall.
-const METRICS: Metrics = Metrics {
-    cell: CellMetrics {
-        width: 8,
-        height: 10,
-    },
-    scale: 2.0,
-};
 
 fn point(line: u64, col: u32) -> TextPoint {
     TextPoint {
@@ -46,52 +32,6 @@ fn at(x: f64, y: f64) -> CssPoint {
     CssPoint { x, y }
 }
 
-/// The frame a view `cols` × `rows` draws of `em` through `viewport`.
-fn drawn(
-    em: &mut VtEmulator,
-    cols: u16,
-    rows: u16,
-    viewport: Viewport,
-    metrics: Metrics,
-) -> Drawn {
-    let grey = Rgba {
-        r: 128,
-        g: 128,
-        b: 128,
-        a: 255,
-    };
-    let theme = TerminalTheme {
-        foreground: grey,
-        background: grey,
-        cursor: grey,
-        selection: grey,
-        found: grey,
-        found_current: grey,
-        scrollbar: grey,
-        ansi: [grey; 16],
-    };
-    let overlay = Overlay {
-        found: None,
-        highlights: &[],
-        cursor: CursorLook::Focused { on: true },
-        preedit: None,
-        bar: Bar::default(),
-    };
-    let view = em.view_at(usize::from(cols));
-    let built = build(view, viewport, usize::from(rows), &theme, &overlay);
-    Drawn {
-        frame: Arc::new(built.frame),
-        source: FrameSource {
-            session: SessionId(1),
-            revision: 0,
-            buffer: 0,
-            cols,
-            rows,
-            metrics: Some(metrics),
-        },
-    }
-}
-
 /// What lies under `at` in that frame, all of it read, the screen as it was
 /// drawn.
 fn hit(
@@ -106,10 +46,7 @@ fn hit(
     let Some(place) = Place::of(&drawn, at) else {
         return Hit::default();
     };
-    let now = Moment {
-        buffer: drawn.source.buffer,
-        revision: drawn.source.revision,
-    };
+    let now = moment(&drawn);
     let word = WordRead::of(&drawn, &place).step(em, now);
     let line = LineRead::of(&drawn, &place).step(em, now);
     let link = place
@@ -135,7 +72,9 @@ fn link(
     at: CssPoint,
 ) -> Option<Link> {
     let drawn = drawn(em, cols, rows, viewport, metrics);
-    super::link(em, &drawn, at, true)
+    let place = Place::of(&drawn, at)?;
+    let told = LinkRead::near(&drawn, &place).step(em, moment(&drawn));
+    told.expect("read").map(|told| told.found.link)
 }
 
 /// The cell under `at` in a view of the whole screen of [`three`].

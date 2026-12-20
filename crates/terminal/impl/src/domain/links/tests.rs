@@ -4,7 +4,11 @@
 use keepdeck_vt::{LineNo, VtEmulator};
 
 use super::*;
-use crate::domain::screen_for_tests::screen;
+use crate::domain::frame::Viewport;
+use crate::domain::gesture::CssPoint;
+use crate::domain::pointer::Place;
+use crate::domain::screen_for_tests::{drawn, moment, screen, METRICS};
+use crate::domain::under::LinkRead;
 
 /// Each link in `text`: its kind and its text.
 fn kinds(text: &str) -> Vec<String> {
@@ -112,11 +116,45 @@ fn a_path_leads_to_its_file_without_its_line_and_column() {
 
 // ---- in the terminal's cells ----
 
-/// The links in line `line` of `em`'s text, and in the lines it goes on
-/// from and into.
+/// The links found from the cells of line `line` of `em`'s text, all of it
+/// shown, each once.
 fn in_line(em: &mut VtEmulator, line: u64) -> Vec<Found> {
     let cols = em.view().cols();
-    around(em, LineNo(line), cols)
+    let rows = em.view().held();
+    let of: Vec<u64> = em.view().rows(0..rows).map(|row| row.id.line.0).collect();
+    let rows = (0..rows).filter(|&row| of[row] == line);
+    let cells = rows.flat_map(|row| (0..cols).map(move |col| (row, col)));
+    once(cells.filter_map(|(row, col)| on_cell(em, row, col, 0)))
+}
+
+/// `found`, each once.
+fn once(found: impl Iterator<Item = Found>) -> Vec<Found> {
+    found.fold(Vec::new(), |mut links, found| {
+        if !links.contains(&found) {
+            links.push(found);
+        }
+        links
+    })
+}
+
+/// The link on cell `col` of row `row` of `em`, all of it shown: the one under
+/// a pointer there, or with `pad` the one a click there opens.
+fn on_cell(em: &mut VtEmulator, row: usize, col: usize, pad: u32) -> Option<Found> {
+    let cols = em.view().cols() as u16;
+    let rows = em.view().held() as u16;
+    let drawn = drawn(em, cols, rows, Viewport::Bottom, METRICS);
+    // A cell is 4 points wide, a row 5 tall.
+    let at = CssPoint {
+        x: col as f64 * 4.0 + 1.0,
+        y: row as f64 * 5.0 + 1.0,
+    };
+    let place = Place::of(&drawn, at)?;
+    let mut read = match pad {
+        0 => LinkRead::over(&drawn, &place),
+        _ => LinkRead::near(&drawn, &place),
+    };
+    let told = read.step(em, moment(&drawn)).expect("read");
+    told.map(|told| told.found)
 }
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -161,8 +199,9 @@ fn a_web_hyperlink_is_the_run_of_cells_written_under_it() {
     let em = screen(20, 2, bytes.as_bytes());
     let view = em.view();
     let row = view.rows(0..1).next().expect("a row");
+    let on = |cell| hyperlink_at(&row, cell).expect("not too long");
     assert_eq!(
-        hyperlinks(&row),
+        once((0..20).filter_map(on)),
         [Found {
             start: point(0, 2),
             end: point(0, 6),
@@ -177,29 +216,28 @@ fn a_web_hyperlink_is_the_run_of_cells_written_under_it() {
 
 #[test]
 fn the_link_under_a_cell_is_exact_and_a_click_s_forgives_a_cell() {
-    let link = |start, end, target: &str| Found {
-        start: point(0, start),
-        end: point(0, end),
-        link: Link {
-            kind: LinkKind::Url,
-            target: target.into(),
-        },
+    // `a` on cells 2 to 4 and `b` on 6 to 8, each a web page's.
+    let link = |host: &str| format!("\x1b]8;;https://{host}\x1b\\xxx\x1b]8;;\x1b\\");
+    let mut em = screen(20, 2, format!("  {} {}", link("a"), link("b")).as_bytes());
+    let mut on = |row, col, pad| {
+        let found = on_cell(&mut em, row, col, pad)?;
+        found.link.target.strip_prefix("https://").map(String::from)
     };
-    let links = [link(2, 5, "a"), link(6, 9, "b")];
-    let target =
-        |col, pad| link_at(&links, point(0, col), pad).map(|found| found.link.target.as_str());
-    assert_eq!(target(2, 0), Some("a"));
-    assert_eq!(target(4, 0), Some("a"));
+    let mut target = |col, pad| on(0, col, pad);
+    let a = || Some("a".to_string());
+    let b = || Some("b".to_string());
+    assert_eq!(target(2, 0), a());
+    assert_eq!(target(4, 0), a());
     assert_eq!(target(5, 0), None, "the end is not the link's");
     assert_eq!(target(1, 0), None);
     // With a cell of slack: the cells either side.
-    assert_eq!(target(1, PAD), Some("a"));
-    assert_eq!(target(5, PAD), Some("a"));
+    assert_eq!(target(1, PAD), a());
+    assert_eq!(target(5, PAD), a());
     assert_eq!(target(0, PAD), None);
     // One exactly under the cell wins over one near it.
-    assert_eq!(target(6, PAD), Some("b"));
+    assert_eq!(target(6, PAD), b());
     // Another line's is none.
-    assert_eq!(link_at(&links, point(1, 3), PAD), None);
+    assert_eq!(on(1, 3, PAD), None);
 }
 
 // ---- across a program's own wrap ----
@@ -261,15 +299,12 @@ fn a_seam_needs_a_link_s_character_on_either_side() {
 
 #[test]
 fn a_link_across_lines_holds_every_cell_between_its_ends() {
-    let links = [Found {
-        start: point(1, 4),
-        end: point(3, 2),
-        link: Link {
-            kind: LinkKind::Path,
-            target: "/x".into(),
-        },
-    }];
-    let target = |line, col, pad| link_at(&links, point(line, col), pad).is_some();
+    // A path wrapped by a program 10 wide, from cell 4 of line 1 to cell 2 of
+    // line 3.
+    let mut em = screen(10, 5, b"first\r\nsee /aa/bb\r\ncc/dd/ee/f\r\ngg");
+    let ends = one(&mut em, 2);
+    assert_eq!((ends.0, ends.1), (point(1, 4), point(3, 2)));
+    let mut target = |line, col, pad| on_cell(&mut em, line, col, pad).is_some();
     assert!(target(1, 4, 0));
     assert!(!target(1, 3, 0));
     assert!(target(1, 3, PAD));

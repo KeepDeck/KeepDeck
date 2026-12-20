@@ -27,14 +27,13 @@ pub use place::Place;
 
 use std::time::Duration;
 
-use keepdeck_vt::{Mods, Need, ShownRow, VtEmulator};
+use keepdeck_vt::Mods;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::display::Drawn;
 use super::frame::TextPoint;
 use super::gesture::CssPoint;
-use super::links::{self, Found, Link};
+use super::links::Found;
 use super::selection::{Unit, Word};
 
 /// The buttons a pointer event names: the one pressed or released, or the
@@ -213,43 +212,4 @@ pub fn cursor(bar: bool, link: bool, crosshair: bool, tracking: bool) -> CursorK
     } else {
         CursorKind::Text
     }
-}
-
-/// The link a click at `at` opens in the view `drawn` shows, a frame of
-/// `screen`; `stands` while the screen is of the revision the frame was made
-/// from. One on the cell under it, else one a cell from it along its row
-/// ([`links::PAD`]); none over a row that does not read as it was drawn.
-pub fn link(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -> Option<Link> {
-    let place = Place::of(drawn, at)?;
-    let spot = place.spot?;
-    let links = links_of(screen, drawn, &place, stands).ok()??;
-    let links = links::on_row(links, place.row);
-    links::link_at(&links, spot, links::PAD).map(|found| found.link.clone())
-}
-
-/// The links of the line under `place`, the row's hyperlinks first; none
-/// when the row does not read on `screen` as `drawn` shows it. A frame's
-/// history rows do not tell where their hyperlinks lead: once the screen is
-/// of another revision a row with one has no link to give, as another may
-/// stand there under the same text.
-fn links_of(
-    screen: &mut VtEmulator,
-    drawn: &Drawn,
-    place: &Place,
-    stands: bool,
-) -> Result<Option<Vec<Found>>, Need> {
-    let row = &drawn.frame.rows[place.index];
-    let (mut links, cols) = {
-        let view = screen.view_for_step(usize::from(drawn.source.cols));
-        let same = |now: &ShownRow<'_>| now.start == row.start && row.print.matches(&now.row);
-        let Some(now) = view.row_of(row.id)?.filter(same) else {
-            return Ok(None);
-        };
-        if !stands && !row.print.tells_uris() {
-            return Ok(Some(Vec::new()));
-        }
-        (links::hyperlinks(&now), view.cols())
-    };
-    links.extend(links::around(screen, row.id.line, cols));
-    Ok(Some(links))
 }

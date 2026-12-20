@@ -89,7 +89,8 @@
 //!   each time the view is drawn anew while the pointer stays still over
 //!   it, as its text may have moved, and once for each cell it moves to
 //!   ([`over`]). A word or a line it selects that is not in memory is taken
-//!   once it is read ([`taking`]). Each view keeps its selection, which a
+//!   once it is read ([`taking`]), and a click that asks for a link is
+//!   answered then too ([`opening`]). Each view keeps its selection, which a
 //!   person's input, a switch of the screens and the history's eviction
 //!   clear, and tells whether it has one and what the pointer shows over it
 //!   when that changes.
@@ -117,6 +118,7 @@
 mod tests;
 
 pub(crate) mod jump;
+pub(crate) mod opening;
 pub(crate) mod over;
 mod press;
 pub(crate) mod published;
@@ -323,6 +325,8 @@ struct Row {
     selection: Option<Selection>,
     /// What of its selection is still read.
     taking: Option<taking::Taking>,
+    /// The click on it that waits for its link.
+    opening: Option<opening::Opening>,
     /// What the pointer pressed in it and holds.
     press: Option<Press>,
     /// The buttons the program heard pressed in it, until it hears them
@@ -596,6 +600,23 @@ pub enum Event {
     /// The pointer just told needs no more read for the end of `view`'s
     /// selection.
     Settled { view: ViewId },
+    /// `click` on `view` asks for the link it opens.
+    Clicked {
+        view: ViewId,
+        click: opening::ClickId,
+    },
+    /// The reading for `click` on `view` came to `came`: told right after the
+    /// click, and as the reading goes on ([`Effect::GoOpen`]).
+    LinkCame {
+        view: ViewId,
+        click: opening::ClickId,
+        came: opening::Came,
+    },
+    /// `click`'s time to wait for open frames is out.
+    OpenLapsed {
+        view: ViewId,
+        click: opening::ClickId,
+    },
     /// The record asked for by `request` ([`Effect::ReadText`]) is loaded.
     TextLoaded { view: ViewId, request: RequestId },
     /// It cannot be read.
@@ -722,6 +743,17 @@ pub enum Effect {
     /// Go on with the reading for `ask` of `view`'s selection, and tell what
     /// it comes to ([`Event::Took`]).
     Take { view: ViewId, ask: taking::Ask },
+    /// Go on with the reading for `click` on `view`, and tell what it comes to
+    /// ([`Event::LinkCame`]).
+    GoOpen {
+        view: ViewId,
+        click: opening::ClickId,
+    },
+    /// `click` opens this link, or none: its one answer.
+    Opened {
+        click: opening::ClickId,
+        link: Option<links::Link>,
+    },
     /// Go on with the reading that waited for `request` and tell `view` what
     /// lies under its still `pointer` ([`Event::Under`]).
     GoOn {
@@ -1217,6 +1249,7 @@ impl Row {
             preedit: None,
             selection: None,
             taking: None,
+            opening: None,
             press: None,
             heard: press::Heard::default(),
             hover: Hover::default(),
@@ -1308,11 +1341,35 @@ impl Row {
     fn drops(&self, view: ViewId, now: Option<&Row>) -> Option<Effect> {
         let over = now.map_or(over::Over::Idle, |row| row.over);
         let taking = now.and_then(|row| row.taking);
-        let request = match self.taking.filter(|_| taking.is_none()) {
-            Some(taking) => taking.request(),
-            None => Some(self.over.dropped(&over)?),
+        let request = if let Some(opening) = self.ended(now) {
+            opening.request()
+        } else if let Some(taking) = self.taking.filter(|_| taking.is_none()) {
+            taking.request()
+        } else {
+            Some(self.over.dropped(&over)?)
         };
         Some(Effect::DropText { view, request })
+    }
+
+    /// Its click that is over once it stands as `now`, or is gone.
+    fn ended(&self, now: Option<&Row>) -> Option<&opening::Opening> {
+        let waits = now.and_then(|row| row.opening.as_ref());
+        let waits = waits.map(opening::Opening::click);
+        let opening = self.opening.as_ref();
+        opening.filter(|opening| waits != Some(opening.click()))
+    }
+
+    /// The answer its click is owed once it stands as `now`, or is gone,
+    /// unless it was `told`.
+    fn unopened(&self, now: Option<&Row>, told: Option<opening::ClickId>) -> Option<Effect> {
+        let click = self.ended(now)?.click();
+        (told != Some(click)).then_some(Effect::Opened { click, link: None })
+    }
+
+    /// Whether what a press asked for is still read: its text is read for
+    /// nothing else.
+    fn claimed(&self) -> bool {
+        self.taking.is_some() || self.opening.is_some()
     }
 
     /// Whether it has a selection with something in it.
@@ -1388,6 +1445,8 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
     let seated = matches!(event, Event::Seated { .. });
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
+    // A glide folded or stopped goes where it went.
+    let settles = seated || matches!(event, Event::Changed { .. } | Event::Stopped { .. });
     let wrote = matches!(event, Event::Wrote(Writer::Person));
     let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
     // What its views show may be others with the same targets.
@@ -1416,6 +1475,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let mut after_draw = Vec::new();
     let mut moved = Vec::new();
     let mut freed = Vec::new();
+    let opened = next.effects.iter().find_map(|effect| match effect {
+        Effect::Opened { click, .. } => Some(*click),
+        _ => None,
+    });
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1466,8 +1529,13 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     });
                 }
             }
+            if !settles && before.is_some_and(|old| !row.same_target(old)) {
+                // The click was on what the view showed before.
+                row.opening = None;
+            }
+            before_draw.extend(before.and_then(|old| old.unopened(Some(row), opened)));
             before_draw.extend(before.and_then(|old| old.drops(view, Some(row))));
-            if before.is_some_and(|old| old.taking.is_some()) && row.taking.is_none() {
+            if before.is_some_and(Row::claimed) && !row.claimed() {
                 // No link was looked for meanwhile.
                 freed.extend(row.hovering.map(|pointer| Effect::Under { view, pointer }));
             }
@@ -1528,6 +1596,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
+                    before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
                 }
             }
@@ -1563,7 +1632,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             for row in next.rows.values_mut() {
                 row.rebase(at);
             }
-            let going = taking::closed(&mut next);
+            let mut going = taking::closed(&mut next);
+            going.extend(opening::closed(&mut next));
             let shown = next.listed.clone();
             going.into_iter().fold(next.drawn_now(shown), Next::run)
         }
@@ -1936,6 +2006,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         } => over::sought(state, view, pointer, came),
         Event::Took { view, ask, came } => taking::took(state, view, ask, came),
         Event::Settled { view } => taking::settled(state, view),
+        Event::Clicked { view, click } => opening::clicked(state, view, click),
+        Event::LinkCame { view, click, came } => opening::came(state, view, click, came),
+        Event::OpenLapsed { view, click } => opening::lapsed(state, view, click),
         Event::TextLoaded { view, request } => recorded(state, view, request, true),
         Event::TextFailed { view, request } => recorded(state, view, request, false),
         Event::SelectAll { view, first, last } => state.changed(view, |row| {
@@ -1957,6 +2030,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     // searched.
                     row.selection = None;
                     row.taking = None;
+                    row.opening = None;
                     row.link = None;
                     row.over = over::Over::Idle;
                     row.finding = None;
@@ -2121,7 +2195,8 @@ fn recorded(
     request: RequestId,
     loaded: bool,
 ) -> Next<Views, Effect> {
-    taking::recorded(state, view, request, loaded)
+    opening::recorded(state, view, request, loaded)
+        .or_else(|| taking::recorded(state, view, request, loaded))
         .unwrap_or_else(|| over::recorded(state, view, request, loaded))
 }
 
@@ -2166,6 +2241,7 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
             row.link = None;
             row.over = over::Over::Idle;
             row.taking = None;
+            row.opening = None;
             row.hover = Hover::default();
         }
     }
@@ -2313,9 +2389,9 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
 
 /// The timers the views need: each gliding view's stop, the blink of the
 /// view with the focus while it is shown and its cursor blinks, each drag
-/// past a view's tick, the end of each Option+click's time, and each
-/// scrollbar's fade; each named by its attempt, so a late one changes
-/// nothing.
+/// past a view's tick, the end of each Option+click's time, the end of a
+/// click's wait for open frames, and each scrollbar's fade; each named by its
+/// attempt or its click, so a late one changes nothing.
 pub fn work(state: &Views) -> Owed<Effect, Event> {
     let owed = state
         .rows
@@ -2340,6 +2416,10 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
             }
             if let Some(attempt) = row.fade {
                 owed = owed.after(FADE, Event::Faded { view, attempt });
+            }
+            if let Some(opening) = row.opening.as_ref().filter(|opening| opening.runs_out()) {
+                let click = opening.click();
+                owed = owed.after(opening::OPEN_WAIT, Event::OpenLapsed { view, click });
             }
             owed
         });

@@ -48,15 +48,19 @@
 //! one behind whatever waits in this inbox. The link under a pointer is read
 //! here too, and so are the word and the line a selection takes; a reading
 //! that cannot be told yet is kept until its view says it goes on
-//! ([`hovering`], [`taking`]). It decides nothing.
+//! ([`hovering`], [`taking`]). So is the link a click asks for, and whoever
+//! waits for it ([`opening`]). It decides nothing.
 
 mod hovering;
 mod jumping;
+mod opening;
 mod reading;
 mod seating;
 mod spilling;
 mod taking;
 mod window;
+
+pub(super) use self::opening::LinkAnswer;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::ControlFlow;
@@ -80,17 +84,17 @@ use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Jumps};
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
-use crate::domain::links::Link;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::spilling::Spilling;
-use crate::domain::pointer::{self, Pointer};
+use crate::domain::pointer::Pointer;
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
 use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::under::TextRead;
+use crate::domain::views::opening::ClickId;
 use crate::domain::views::published::Published;
 use crate::domain::views::taking::{Ask, Part};
 use crate::domain::views::{self, Draw, Views};
@@ -181,9 +185,6 @@ pub(super) enum Copying {
 /// Who waits to hear what a copy handed to the clipboard.
 pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
 
-/// Who waits to hear the link a click opens.
-pub(super) type LinkAnswer = Box<dyn FnOnce(Option<Link>) + Send>;
-
 /// Whether the feeder goes on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -208,6 +209,8 @@ enum Step {
     Hit { view: ViewId, pointer: Pointer },
     /// The reading for a part of a view's selection gone on with.
     Take { view: ViewId, ask: Ask },
+    /// The reading for a click on a view gone on with.
+    GoOpen { view: ViewId, click: ClickId },
     /// Retry the coalesced read needs after a frame close or ready signal.
     Reads,
     /// The terminal is freed and its views let go: the screen goes, its
@@ -271,6 +274,10 @@ pub(super) struct Feeder {
     /// The readings for the views' selections that are not over, each by the
     /// part it is for.
     takings: BTreeMap<(ViewId, Part), TextRead>,
+    /// The clicks that wait for their links.
+    clicks: BTreeMap<ClickId, opening::Click>,
+    /// No two clicks have one ID.
+    next_click: u64,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
@@ -331,6 +338,8 @@ impl Feeder {
             counted: None,
             texts: BTreeMap::new(),
             takings: BTreeMap::new(),
+            clicks: BTreeMap::new(),
+            next_click: 0,
             read_waiting: false,
             spilling: Spilling::new(),
             window: window::WindowDriver::new(),
@@ -548,10 +557,7 @@ impl Feeder {
                 view,
                 point,
                 answer,
-            } => {
-                answer(self.link(view, point));
-                Flow::On
-            }
+            } => self.open(view, point, answer),
             Inbound::Search { view, search } => {
                 // A Find that offers the selection searches its text.
                 let search = match &mut self.screen {
@@ -581,18 +587,6 @@ impl Feeder {
         Some(mouse.reported() != MouseTracking::Off)
     }
 
-    /// The link a click at `point` of `view` opens, in the frame on screen;
-    /// none over its scrollbar, when that frame cannot tell, or for a fallen
-    /// screen.
-    fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
-        if !views::over_text(&self.views, view, point, self.tracking()?) {
-            return None;
-        }
-        let drawn = self.on_screen(view)?;
-        let (screen, stands) = self.reads(view, &drawn)?;
-        pointer::link(screen, &drawn, point, stands)
-    }
-
     /// The frame on screen in `view`: what the person points at.
     fn on_screen(&self, view: ViewId) -> Option<Drawn> {
         self.shown.drawn(self.session, view)
@@ -604,16 +598,14 @@ impl Feeder {
         self.views.latest(view, crate::infrastructure::now())
     }
 
-    /// The screen to read what `drawn` shows in `view` on, and whether it is
-    /// of the revision the frame was made from; none when the frame does not
-    /// tell where the view's text is any more ([`Views::fits`]).
-    fn reads(&mut self, view: ViewId, drawn: &Drawn) -> Option<(&mut VtEmulator, bool)> {
-        let screen = self.screen.as_mut()?;
+    /// Whether `drawn` still tells where `view`'s text is ([`Views::fits`]),
+    /// on a screen that has not fallen.
+    fn tells(&mut self, view: ViewId, drawn: &Drawn) -> bool {
+        let Some(screen) = &self.screen else {
+            return false;
+        };
         self.views.observe(seating::facts(screen));
-        let stands = drawn.source.revision == self.views.revision();
-        self.views
-            .fits(view, &drawn.source)
-            .then_some((screen, stands))
+        self.views.fits(view, &drawn.source)
     }
 
     /// `input` where the keys' route says: what goes to the program handed
@@ -779,6 +771,7 @@ impl Feeder {
                         self.touch(view, pointer, Self::just_shown, &mut queue);
                     }
                     Step::Take { view, ask } => self.take(view, ask, &mut queue),
+                    Step::GoOpen { view, click } => self.go_open(view, click, &mut queue),
                     Step::Reads => reads_due = true,
                     Step::Gone => {
                         self.shown.forget(self.session);
@@ -1091,6 +1084,10 @@ impl Feeder {
             ),
             views::Effect::DropText { view, request } => self.drop_text(view, request, queue),
             views::Effect::Take { view, ask } => queue.push_back(Step::Take { view, ask }),
+            views::Effect::GoOpen { view, click } => {
+                queue.push_back(Step::GoOpen { view, click });
+            }
+            views::Effect::Opened { click, link } => self.opened(click, link),
             views::Effect::GoOn {
                 view,
                 request,

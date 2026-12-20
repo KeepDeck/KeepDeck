@@ -1,7 +1,7 @@
 //! The links in a terminal's text, the rules of "what is a link":
 //!
 //! - **A hyperlink** the program wrote (OSC 8) with an `http(s)` URI: the
-//!   run of a row's cells written under it ([`hyperlinks`]).
+//!   run of a row's cells written under it ([`hyperlink_at`]).
 //! - **A URL or a path** in a line's text ([`detect`]). Detection is
 //!   conservative, to keep false links rare: a URL is `http(s)://` and what
 //!   follows up to a space, a quote or a bracket, less the punctuation that
@@ -10,33 +10,32 @@
 //!   extension, never in the middle of a word, with no space in it, and
 //!   may end in `:line` or `:line:col` — part of the link, not of where it
 //!   leads ([`Link`]). Plain words and `and/or`, `n/a` are no links.
-//! - **Across a program's own wrap** ([`around`]): a line's text goes on in
+//! - **Across a program's own wrap** ([`seam`]): a line's text goes on in
 //!   the next line's when the program wrapped a long token itself, as an
 //!   agent wraps a long path with a hanging indent — the line fills its last
 //!   row to the terminal's edge and ends in a link's character, and the next
-//!   line, past the spaces it is indented by, resumes with one ([`seam`]).
+//!   line, past the spaces it is indented by, resumes with one.
 //!   The indent is not the link's. A line too long to store whole goes on in
-//!   the next too. No more than [`SEAMED`] lines are read together.
-//! - **By parts** ([`stretch`]): the same links, read with no whole line
-//!   held, as far as their own characters go and in no more than
-//!   [`LONGEST`] bytes — one longer than that is none.
+//!   the next too.
+//! - **By parts** ([`stretch`]): a link is read with no whole line held, as
+//!   far as its own characters go and in no more than [`LONGEST`] bytes — one
+//!   longer than that is none.
 //!
-//! The link under a cell is the hyperlink first, then the text's
-//! ([`link_at`]); one under the pointer is exact, one a click opens forgives
-//! a cell either side ([`PAD`]).
+//! The link under a cell is the hyperlink first, then the text's; one under
+//! the pointer is exact, one a click opens forgives a cell either side
+//! ([`PAD`]).
 
 mod stretch;
 
 pub(crate) use stretch::{find, At, Part};
 
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 
-use keepdeck_vt::{LineNo, LineText, ShownRow, Toward, VtEmulator};
+use keepdeck_vt::{LineText, ShownRow};
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::frame::TextPoint;
-use super::selection::Unit;
 
 /// What a link leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -79,10 +78,6 @@ pub struct Found {
 /// The cells of slack either side of a link a click opens: a pointer near
 /// a link's edge lands on its neighbour as often as on it.
 pub const PAD: u32 = 1;
-
-/// The most lines [`around`] reads a link across: a line wrapped longer than
-/// that is read in parts.
-pub const SEAMED: usize = 64;
 
 /// The longest address a link read by parts leads to, and the most text it is
 /// looked for in, in bytes.
@@ -184,26 +179,6 @@ impl Edges {
     }
 }
 
-/// A line's text, and the indent it goes on from.
-struct Piece {
-    line: LineNo,
-    text: String,
-    edges: Edges,
-    /// The bytes of its text before what goes on from the line before.
-    indent: usize,
-}
-
-impl Piece {
-    fn of(line: LineNo, text: &LineText<'_>, cols: usize) -> Piece {
-        Piece {
-            line,
-            text: text.text().to_owned(),
-            edges: Edges::of(text, cols),
-            indent: 0,
-        }
-    }
-}
-
 /// Whether a character may be in a link: what a token a program wrapped
 /// ends and resumes with — no space, no tree's glyph.
 fn linked(ch: char) -> bool {
@@ -219,116 +194,8 @@ pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
     lower.entry().filter(|_| lower.continues || upper.brims)
 }
 
-/// The URLs and paths in line `line`'s text and in the lines it goes on
-/// from and into across the seams of a terminal `cols` wide ([`seam`]) — no
-/// more than [`SEAMED`] lines, `line` among them — by cell.
-pub fn around(screen: &mut VtEmulator, line: LineNo, cols: usize) -> Vec<Found> {
-    // From the line up, then down from it.
-    let mut pieces: Vec<Piece> = Vec::new();
-    screen.scan(line, Toward::Older, |at, text| {
-        let upper = Piece::of(at, text, cols);
-        let read = pieces.len();
-        let Some(lower) = pieces.last_mut() else {
-            if at != line {
-                return ControlFlow::Break(());
-            }
-            pieces.push(upper);
-            return ControlFlow::Continue(());
-        };
-        match seam(upper.edges, lower.edges) {
-            Some(indent) if read < SEAMED => {
-                lower.indent = indent;
-                pieces.push(upper);
-                ControlFlow::Continue(())
-            }
-            _ => ControlFlow::Break(()),
-        }
-    });
-    if pieces.is_empty() {
-        return Vec::new();
-    }
-    pieces.reverse();
-    let below = LineNo(line.0 + 1);
-    screen.scan(below, Toward::Newer, |at, text| {
-        let mut lower = Piece::of(at, text, cols);
-        let upper = pieces.last().filter(|upper| upper.line.0 + 1 == at.0);
-        match upper.and_then(|upper| seam(upper.edges, lower.edges)) {
-            Some(indent) if pieces.len() < SEAMED => {
-                lower.indent = indent;
-                pieces.push(lower);
-                ControlFlow::Continue(())
-            }
-            _ => ControlFlow::Break(()),
-        }
-    });
-    // Their texts joined, each from its indent.
-    let mut joined = String::new();
-    let mut starts = Vec::with_capacity(pieces.len());
-    for piece in &pieces {
-        starts.push(joined.len());
-        joined.push_str(&piece.text[piece.indent..]);
-    }
-    let detected = detect(&joined);
-    if detected.is_empty() {
-        return Vec::new();
-    }
-    // Each link's start and end as a piece and a byte of its text: an end
-    // in the piece of the byte before it.
-    let place = |offset: usize, probe: usize| {
-        let piece = starts
-            .partition_point(|&start| start <= probe)
-            .saturating_sub(1);
-        (piece, offset - starts[piece] + pieces[piece].indent)
-    };
-    let ends: Vec<(usize, usize)> = detected
-        .iter()
-        .flat_map(|link| [place(link.start, link.start), place(link.end, link.end - 1)])
-        .collect();
-    let mut cells = vec![0; ends.len()];
-    let mut read = 0;
-    screen.scan(pieces[0].line, Toward::Newer, |at, text| {
-        if let Some(piece) = pieces.iter().position(|piece| piece.line == at) {
-            for (cell, &(of, byte)) in cells.iter_mut().zip(&ends) {
-                if of == piece {
-                    *cell = text.cell_at(byte);
-                }
-            }
-        }
-        read += 1;
-        if read < pieces.len() {
-            ControlFlow::Continue(())
-        } else {
-            ControlFlow::Break(())
-        }
-    });
-    let point = |end: usize| TextPoint {
-        line: pieces[ends[end].0].line,
-        col: cells[end],
-    };
-    detected
-        .iter()
-        .enumerate()
-        .map(|(index, link)| Found {
-            start: point(2 * index),
-            end: point(2 * index + 1),
-            link: Link {
-                kind: link.kind,
-                target: target(link.kind, &joined[link.start..link.end]),
-            },
-        })
-        .collect()
-}
-
-/// The runs of `row`'s cells the program wrote under one `http(s)`
-/// hyperlink, by cell of the row's line.
-pub fn hyperlinks(row: &ShownRow<'_>) -> Vec<Found> {
-    let written = written(row).into_iter();
-    written
-        .map(|(cells, uri)| hyperlink(row, cells, uri))
-        .collect()
-}
-
-/// The one of [`hyperlinks`] on cell `cell` of the row's line.
+/// The hyperlink the program wrote on cell `cell` of the row's line, with an
+/// `http(s)` URI: the whole run of the row's cells written under it.
 pub(crate) fn hyperlink_at(row: &ShownRow<'_>, cell: u32) -> Result<Option<Found>, TooLong> {
     let mut written = written(row).into_iter();
     match written.find(|(cells, _)| cells.contains(&cell)) {
@@ -375,41 +242,6 @@ fn written<'a>(row: &'a ShownRow<'_>) -> Vec<(Range<u32>, &'a str)> {
         }
     }
     runs
-}
-
-/// What of `links` lies on `row`, each cut to its part there: none of the
-/// rows beside it is reached from it.
-pub fn on_row(links: Vec<Found>, row: Unit) -> Vec<Found> {
-    let cut = |found: Found| Found {
-        start: found.start.max(row.start),
-        end: found.end.min(row.end),
-        ..found
-    };
-    let links = links.into_iter().map(cut);
-    links.filter(|found| found.start < found.end).collect()
-}
-
-/// The link of `links` at `point`: one holding its cell, else — with `pad`
-/// cells of slack at its ends — one near it. A link across lines holds
-/// every cell of the lines between.
-pub fn link_at(links: &[Found], point: TextPoint, pad: u32) -> Option<&Found> {
-    let near = |pad: u32| {
-        move |found: &&Found| {
-            let start = TextPoint {
-                col: found.start.col.saturating_sub(pad),
-                ..found.start
-            };
-            let end = TextPoint {
-                col: found.end.col.saturating_add(pad),
-                ..found.end
-            };
-            (start..end).contains(&point)
-        }
-    };
-    links
-        .iter()
-        .find(near(0))
-        .or_else(|| links.iter().find(near(pad)))
 }
 
 /// Whether a hyperlink's URI leads to a web page.

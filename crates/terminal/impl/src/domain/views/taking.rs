@@ -10,8 +10,9 @@
 //!   start waits, the drag's last boundary stands behind it, and none before
 //!   it is read. Once the start is taken the end is read; with no start the
 //!   selection stays by cells, and its end is not read either.
-//! - **A release ends no wait.** A press does, and whatever clears the
-//!   selection, hides the view or lets it go.
+//! - **A release ends no wait.** A press does, a click that asks for a link
+//!   too ([`super::opening`]), and whatever clears the selection, hides the
+//!   view or lets it go.
 //! - **What it waits for** is a record, asked for ahead of a link under a
 //!   pointer ([`super::over`]), which is not looked for meanwhile, or the
 //!   close of an open frame: the screen's change that shows it goes on with
@@ -71,8 +72,9 @@ pub(super) struct Taking {
     behind: bool,
 }
 
+/// What a reading a press asked for waits for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Waits {
+pub(super) enum Waits {
     Record {
         request: RequestId,
         reserve: Reserve,
@@ -83,6 +85,15 @@ enum Waits {
     Going(Option<Reserve>),
 }
 
+impl Waits {
+    pub(super) fn request(&self) -> Option<RequestId> {
+        match self {
+            Waits::Record { request, .. } => Some(*request),
+            Waits::Frame | Waits::Going(_) => None,
+        }
+    }
+}
+
 impl Taking {
     /// The grain its start is read by, while that is what is read.
     pub(super) fn start(&self) -> Option<Grain> {
@@ -91,10 +102,7 @@ impl Taking {
 
     /// The request it waits for.
     pub(super) fn request(&self) -> Option<RequestId> {
-        match self.waits {
-            Waits::Record { request, .. } => Some(request),
-            Waits::Frame | Waits::Going(_) => None,
-        }
+        self.waits.request()
     }
 
     fn goes_on(&self, view: ViewId) -> Effect {

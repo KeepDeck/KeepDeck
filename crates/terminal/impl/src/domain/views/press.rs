@@ -184,8 +184,8 @@ pub(crate) fn takes(
 }
 
 /// Whether `pointer` over `view` shows the link under it: it holds nothing
-/// and is over the text, which does not glide under it, and no word or line
-/// is still read for the selection.
+/// and is over the text, which does not glide under it, and nothing a press
+/// asked for is still read there.
 pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking: bool) -> bool {
     context(state, view, tracking)
         .zip(state.rows.get(&view))
@@ -194,7 +194,7 @@ pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking
                 && !over_bar(&cx, row, pointer.at)
                 && within(&cx, row.grid, pointer)
                 && row.glide.is_none()
-                && row.taking.is_none()
+                && !row.claimed()
         })
 }
 
@@ -338,6 +338,7 @@ fn handle(
         (Action::Down, _) => {
             row.press = None;
             row.taking = None;
+            row.opening = None;
             // Whatever press of it was heard before is over.
             row.heard.set(pointer.button, false);
             down(row, &mut attempt, cx, pointer, &hit, seen, &mut done);
@@ -422,14 +423,16 @@ fn let_go_bar(row: &mut Row, attempt: &mut impl FnMut() -> Attempt, cx: &Context
 /// under it — none while the view glides, as its text moves under the
 /// pointer — and is kept, to read again where the view stands as it is
 /// drawn anew; any other is not, and nothing is read for it any more. A
-/// press leaves the link it was over.
+/// press leaves the link it was over, and so does a click still waiting for
+/// its own.
 fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, link: Option<Found>, over: bool) {
     row.hovering = None;
     let still = row.glide.is_none();
     if pointer.free() && row.press.is_none() {
         let inside = !over && within(cx, row.grid, pointer);
         let link = link.filter(|_| inside && still);
-        if link.as_ref() != row.link.as_deref() {
+        let waits = row.opening.is_some() && inside && still;
+        if !waits && link.as_ref() != row.link.as_deref() {
             row.link = link.map(Arc::new);
         }
         row.hovering = inside.then_some(pointer);

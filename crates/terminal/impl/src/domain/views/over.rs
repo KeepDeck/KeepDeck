@@ -15,9 +15,10 @@
 //!   is missing right after it was loaded, leaves the cell with no link, and
 //!   is not asked for again until a reading does without it or the pointer
 //!   leaves the text.
-//! - **A selection goes first.** While a word or a line of it is read
-//!   ([`super::taking`]) no link is looked for; once it is not, what lies
-//!   under the pointer is asked again.
+//! - **A press goes first.** While a word or a line of the selection is read
+//!   ([`super::taking`]), or a click waits for its link ([`super::opening`]),
+//!   none is looked for here; once neither is, what lies under the pointer is
+//!   asked again.
 //! - **An open frame** is not waited for: nothing of it is drawn, and the
 //!   screen's change that closes it draws the view anew. The terminal's
 //!   machine says how long that may take at most.

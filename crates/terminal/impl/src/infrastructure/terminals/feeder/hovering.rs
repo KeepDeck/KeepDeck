@@ -135,7 +135,7 @@ impl Feeder {
                 return Told::known(link);
             }
         }
-        if self.reads(view, &drawn).is_none() {
+        if !self.tells(view, &drawn) {
             return Told::untold();
         }
         self.read_on(cell, LinkRead::over(&drawn, &place))
