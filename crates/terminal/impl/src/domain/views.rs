@@ -1734,8 +1734,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             }
             row.owed -= used;
             row.thumb = thumb;
-            // Where the thumb was dragged to is where it stands now.
-            row.jump = None;
+            // Where the thumb was dragged to is where it stands now, and so
+            // is what lies under a still pointer, read until now in the frame
+            // from before.
+            let jumped = row.jump.take().is_some();
+            let under = row
+                .hovering
+                .filter(|_| jumped)
+                .map(|pointer| Effect::Under { view, pointer });
             // So is the hit its search moved to: its glide stopped there.
             if row.reveal.take().is_some() {
                 row.glide = None;
@@ -1745,7 +1751,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // follows.
                 row.glide = None;
             }
-            match caret {
+            let next = match caret {
                 // Where the text input stands, told when it moved — only in
                 // the view with the focus, and kept while the cursor's line
                 // is not shown.
@@ -1756,7 +1762,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     to(next).run(Effect::Caret { view, caret })
                 }
                 _ => to(next),
-            }
+            };
+            under.into_iter().fold(next, Next::run)
         }
         Event::Jumped { wanted, answer } => jump::answered(state, wanted, answer),
         Event::Pointer {

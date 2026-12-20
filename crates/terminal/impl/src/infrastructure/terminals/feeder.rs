@@ -572,8 +572,8 @@ impl Feeder {
     /// row, or a fallen screen.
     fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<(Box<Hit>, bool)> {
         let (screen, draw, viewport) = self.stood(view, at)?;
-        let hit = match draw.metrics {
-            Some(metrics) => pointer::hit(
+        let hit = match draw.metrics.zip(viewport) {
+            Some((metrics, viewport)) => pointer::hit(
                 screen,
                 usize::from(draw.cols),
                 usize::from(draw.rows),
@@ -598,7 +598,7 @@ impl Feeder {
             screen,
             usize::from(draw.cols),
             usize::from(draw.rows),
-            viewport,
+            viewport?,
             draw.metrics?,
             point,
         )
@@ -606,10 +606,22 @@ impl Feeder {
 
     /// The screen, how `view` would be drawn at `at` and the viewport it
     /// shows through, seated on the screen at its width; none for a view
-    /// with no row, or a fallen screen.
-    fn stood(&mut self, view: ViewId, at: Duration) -> Option<(&mut VtEmulator, Draw, Viewport)> {
-        let screen = self.screen.as_mut()?;
+    /// with no row, or a fallen screen. Until a jump of its thumb is shown
+    /// the viewport is the frame's on screen, and none when that frame can no
+    /// longer be told by the screen: the pointer is over no text then, but is
+    /// still heard.
+    fn stood(
+        &mut self,
+        view: ViewId,
+        at: Duration,
+    ) -> Option<(&mut VtEmulator, Draw, Option<Viewport>)> {
+        self.views.observe(seating::facts(self.screen.as_ref()?));
         let draw = views::stands(&self.views, view, at)?;
+        if self.views.jumps(view) {
+            let viewport = self.seen(view).map(|seen| self.views.seen_through(seen));
+            return Some((self.screen.as_mut()?, draw, viewport));
+        }
+        let screen = self.screen.as_mut()?;
         let cols = usize::from(draw.cols);
         let wipes = screen.wipes();
         let seated = match self.views.stood(&screen.view_for_step(cols), &draw, wipes) {
@@ -617,7 +629,7 @@ impl Feeder {
             views::relative::Outcome::Ready(seated) => seated,
             views::relative::Outcome::Need { .. } => return None,
         };
-        Some((screen, draw, seated.viewport))
+        Some((screen, draw, Some(seated.viewport)))
     }
 
     /// `input` where the keys' route says: what goes to the program handed

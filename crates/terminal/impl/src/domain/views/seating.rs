@@ -7,7 +7,9 @@ use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
 use super::jump::Landed;
 use super::relative::{self, Outcome, Progress, Tail};
-use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views};
+use super::{
+    viewport, Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views,
+};
 use crate::domain::display::DrawnThumb;
 use crate::domain::frame::shown::{self, Halt, Shown, Whole};
 use crate::domain::frame::Viewport;
@@ -254,7 +256,26 @@ impl Views {
             .then_some(anchor.tail)
     }
 
-    /// Pointer queries can use the input anchor but never spend a walk.
+    /// Whether `view` still shows the frame from before its thumb's jump,
+    /// its place found or not: the text under a pointer is that frame's, not
+    /// the one the jump takes it to. The alternate screen and a search's hit
+    /// wait for no height.
+    pub(crate) fn jumps(&self, view: ViewId) -> bool {
+        !self.geometry.screen.is_some_and(|screen| screen.alt)
+            && self
+                .rows
+                .get(&view)
+                .is_some_and(|row| row.jump.is_some() && row.reveal.is_none())
+    }
+
+    /// The viewport of the frame on screen, as it was drawn.
+    pub(crate) fn seen_through(&self, seen: Seen) -> Viewport {
+        viewport(seen.position, None, self.metrics)
+    }
+
+    /// Where a pointer finds a view that shows no frame from before a jump
+    /// ([`Views::jumps`]). It can use the input anchor but never spends a
+    /// walk.
     pub(crate) fn stood(&self, screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Outcome {
         relative::seat(screen, draw, wipes, self.tail(draw), None)
     }
