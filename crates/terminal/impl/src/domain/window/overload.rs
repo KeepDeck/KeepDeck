@@ -1,6 +1,7 @@
 //! How long the bodies that wait outside one Pane's protected window may stay
-//! over their last limit ([`LAST_BEYOND_WINDOW_BYTES`](super)) before the
-//! oldest history goes for it.
+//! over their allowance ([`MAX_BEYOND_WINDOW_BYTES`](super)) before the
+//! oldest history goes for it. One wait is for every cut made for memory's
+//! sake: to grow past a further limit meanwhile starts none.
 //!
 //! A burst of output gets ahead of the packing and the writing, and they catch
 //! up by themselves. So the overload is given [`OVERLOAD_WAIT`] from its start,
@@ -12,7 +13,7 @@
 //! then.
 //!
 //! Output is no progress, nor is a write tried in vain. A window back within
-//! the limit ends the wait, and the next overload gets one of its own.
+//! the allowance ends the wait, and the next overload gets one of its own.
 
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ struct Wait {
 /// What reaches it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The bodies that wait are found over the last limit.
+    /// The bodies that wait are found over their allowance.
     Over,
     /// They are found within it, or there are none any more.
     Within,

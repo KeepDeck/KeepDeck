@@ -77,7 +77,7 @@ pub(super) struct WindowDriver {
     next_request: Option<u64>,
     /// The first protected line the last decision went by.
     protected: Option<LineNo>,
-    /// How long the window is over its last limit.
+    /// How long the window is over its allowance.
     overload: Overload,
     pub(super) timers: Timers<overload::Event>,
 }

@@ -6,19 +6,19 @@
 //! chooses one executable release of an already written body first, then one
 //! oldest executable write when the slot is ready and its bytes would leave
 //! the waiting allowance at or below its limit, otherwise the minimal oldest
-//! contiguous trim when the waiting bodies exceed the allowance, and waits
-//! when no such action exists.
+//! contiguous trim when the waiting bodies exceed the allowance for too long,
+//! and waits when no such action exists.
 //!
-//! A trim for memory's sake takes no record on disk along: the waiting bodies
-//! stand past the history written before them, all of which would go for what
-//! may be a short delay. So they may grow over the allowance while the disk is
-//! slow or stopped, up to a second limit, the last one. Past that the packing
-//! and the writing still go on for a while, as long as they get anywhere
-//! ([`overload`]). Once they do not, or past a third limit whatever they do,
-//! the oldest history goes, on disk or not, as little as brings the bodies
-//! back to the allowance, and no read or write out is waited for
-//! ([`Decision::Evict`]): what is left is still the newest history, with no
-//! gap.
+//! Nothing is dropped for memory's sake the moment the allowance is exceeded:
+//! the packing and the writing go on for a while, as long as they get anywhere
+//! ([`overload`]). Once they do not, the bodies may be trimmed, but with no
+//! record on disk taken along: they stand past the history written before
+//! them, all of which would go for what may be a short delay. So they may grow
+//! over the allowance while the disk is slow or stopped, up to a second limit,
+//! the last one. Past that the oldest history goes, on disk or not, as little
+//! as brings the bodies back to the allowance, and no read or write out is
+//! waited for ([`Decision::Evict`]): what is left is still the newest history,
+//! with no gap. Past a third limit it goes at once, whatever progress is made.
 //!
 //! Writing stopped for a known want of room has a rule of its own
 //! ([`NoRoom`]): the Pane drops its own oldest records, as few as free what is
@@ -60,8 +60,9 @@ use keepdeck_vt::{
 /// caches and index are counted separately.
 pub const MAX_BEYOND_WINDOW_BYTES: u64 = 16 * 1024 * 1024;
 
-/// What the same bodies may stay over only while they make progress
-/// ([`overload`]). Provisional until the measurements of stage 05 tune it.
+/// What the same bodies may stay over only while they make progress: the
+/// wait for it ([`overload`]) is the one that began at their allowance.
+/// Provisional until the measurements of stage 05 tune it.
 pub const LAST_BEYOND_WINDOW_BYTES: u64 = 24 * 1024 * 1024;
 
 /// What the same bodies may not be over at all, whatever progress they make.
@@ -269,10 +270,10 @@ impl Memory {
         self.waiting() > self.most
     }
 
-    /// Whether the last limit is exceeded with the body being written, which
+    /// Whether the allowance is exceeded with the body being written, which
     /// waits again if that fails: a write tried in vain ends no overload.
     pub fn overloaded(&self) -> bool {
-        self.waiting().saturating_add(self.in_flight) > self.last
+        self.waiting().saturating_add(self.in_flight) > self.limit
     }
 
     /// Waiting bytes beyond the allowance, zero when within it.
@@ -326,7 +327,7 @@ pub struct Facts {
     /// Writing is stopped for this want of room; none when it is not, or
     /// when dropping history would not help.
     pub room: Option<NoRoom>,
-    /// The bodies were over the last limit long enough with no progress
+    /// The bodies were over their allowance long enough with no progress
     /// ([`overload::Overload::overdue`]).
     pub overdue: bool,
 }
@@ -457,10 +458,10 @@ pub enum Decision {
     Release { body: BodyId },
     /// Start one write attempt for this executable unwritten old body.
     Write { body: BodyId },
-    /// The waiting allowance is exceeded and ordinary unloading cannot help:
-    /// trim the oldest contiguous history prefix through `through`
-    /// (inclusive), which has no record on disk, and mark the history
-    /// incomplete. Logical trimming does not itself release retained
+    /// The waiting allowance is exceeded for too long and ordinary unloading
+    /// cannot help: trim the oldest contiguous history prefix through
+    /// `through` (inclusive), which has no record on disk, and mark the
+    /// history incomplete. Logical trimming does not itself release retained
     /// references or reduce counted memory.
     Trim {
         /// The last line of the oldest prefix to trim, inclusive.
@@ -475,25 +476,25 @@ pub enum Decision {
     /// There is no room to write, and only the copy being made keeps the
     /// records dropped for it on the disk: give the copy up.
     EndCopy,
-    /// The last limit is exceeded for too long, or the third one is: drop the
-    /// oldest contiguous history prefix through `through` (inclusive), whatever
-    /// holds it, records on disk included, and mark the history incomplete.
+    /// The last limit is exceeded, the allowance for too long, or the third
+    /// limit is: drop the oldest contiguous history prefix through `through`
+    /// (inclusive), whatever holds it, records on disk included, and mark the
+    /// history incomplete.
     Evict { through: LineNo },
 }
 
 /// Decides the next action from exact facts.
 ///
 /// Priority is: an executable release of a written old body; then, past the
-/// last limit once it is overdue, or past the third one, the eviction that
-/// brings the waiting bytes back to the allowance, unless one write accepted
-/// would bring them within the last limit;
-/// then what [`make_room`] says while room is missing; then, when the slot is
-/// ready, one oldest executable write whose own bytes would leave the waiting
-/// allowance at or below the limit (also when the waiting bytes already fit);
-/// otherwise the minimal oldest contiguous trim when the waiting bytes exceed
+/// last limit once the overload is overdue, or past the third one, the
+/// eviction that brings the waiting bytes back to the allowance, unless one
+/// write accepted would bring them within the last limit; then what
+/// [`make_room`] says while room is missing; then, once the overload is
+/// overdue, the minimal oldest contiguous trim when the waiting bytes exceed
 /// the allowance and a cut before `trim_before` and `first_recorded` frees
-/// enough; if no such cut reaches the excess, one executable Ready write
-/// even when it alone is insufficient, otherwise Wait. A retained,
+/// enough, unless one write accepted would bring them within the allowance;
+/// then, when the slot is ready, one oldest executable write, even when it
+/// alone is insufficient; otherwise Wait. A retained,
 /// reference-less or temporarily non-executable body is never offered; a
 /// trim counts only trimmable bodies once all their references lie inside
 /// the cut. A retained body is excluded from the waiting allowance until it
@@ -546,7 +547,7 @@ pub fn decide(facts: &Facts) -> Decision {
             return decision;
         }
     }
-    if memory.over_limit() {
+    if facts.overdue && memory.over_limit() {
         if let Some(body) = enough(memory.limit) {
             return Decision::Write { body: body.id };
         }
@@ -559,10 +560,6 @@ pub fn decide(facts: &Facts) -> Decision {
                 incomplete: true,
             };
         }
-        if let Some(body) = writable {
-            return Decision::Write { body: body.id };
-        }
-        return Decision::Wait;
     }
     if let Some(body) = writable {
         return Decision::Write { body: body.id };
