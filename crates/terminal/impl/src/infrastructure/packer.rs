@@ -55,7 +55,7 @@ enum Job {
 }
 
 struct CopyWork {
-    portion: Portion,
+    portion: Arc<Portion>,
     gathering: Gathering,
     reservation: Reserved,
     reply: Box<dyn FnOnce(CopyOutcome) + Send>,
@@ -618,7 +618,7 @@ impl Packer {
     /// told, when the worker takes no more jobs.
     pub(crate) fn read_copy(
         &self,
-        portion: Portion,
+        portion: Arc<Portion>,
         gathering: Gathering,
         reservation: Reserved,
         reply: impl FnOnce(CopyOutcome) + Send + 'static,

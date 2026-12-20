@@ -2,6 +2,7 @@
 //! they take.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 use keepdeck_vt::{record, RecordedPart, Reserve, Snapshot, SnapshotPart};
 
@@ -9,7 +10,8 @@ use crate::domain::clipboard::Refused;
 
 /// Consecutive parts of a copy's lines, read together: one alone, or all of
 /// a record's with whatever lies between them. No other portion takes a
-/// record of this one's, so each is read once and kept for one portion only.
+/// record of this one's, so each is kept in memory for one portion only. It
+/// is shared, as a copy may read one twice.
 /// A record's parts are within the numbers of its own lines, so a portion
 /// takes no more lines than a block has.
 pub struct Portion {
@@ -17,7 +19,7 @@ pub struct Portion {
 }
 
 /// `lines` in portions, the oldest first.
-pub fn portions(lines: Snapshot) -> VecDeque<Portion> {
+pub fn portions(lines: Snapshot) -> VecDeque<Arc<Portion>> {
     let parts: Vec<_> = lines.collect();
     // Where each record's last part is.
     let last: HashMap<Reserve, usize> = parts
@@ -34,7 +36,7 @@ pub fn portions(lines: Snapshot) -> VecDeque<Portion> {
         open.push(part);
         if at == end {
             let parts = std::mem::take(&mut open);
-            portions.push_back(Portion { parts });
+            portions.push_back(Arc::new(Portion { parts }));
         }
     }
     portions
@@ -79,22 +81,34 @@ impl Portion {
     }
 }
 
-/// The records a copy has not read yet. One the history lets go of meanwhile
-/// stays on disk until the copy has read it, or is over.
+/// The records a copy has still to read. One the history lets go of meanwhile
+/// stays on disk until the copy has read it for the last time, or is over.
 #[derive(Debug, Default)]
 pub struct Records {
-    /// Each one, and whether the history has let go of it.
-    left: BTreeMap<Reserve, bool>,
+    left: BTreeMap<Reserve, Left>,
     /// Those of the portion being read.
     reading: Vec<Reserve>,
 }
 
+/// What is left of a record.
+#[derive(Debug, Default)]
+struct Left {
+    /// How many times it is still to be read.
+    reads: usize,
+    /// The history has let go of it.
+    gone: bool,
+}
+
 impl Records {
-    /// The records `portions` take.
-    pub fn of(portions: &VecDeque<Portion>) -> Self {
-        let records = portions.iter().flat_map(|portion| portion.records().into_keys());
+    /// The records `portions` take, each read once for every portion that has
+    /// it.
+    pub fn of(portions: &VecDeque<Arc<Portion>>) -> Self {
+        let mut left: BTreeMap<Reserve, Left> = BTreeMap::new();
+        for record in portions.iter().flat_map(|portion| portion.records().into_keys()) {
+            left.entry(record).or_default().reads += 1;
+        }
         Self {
-            left: records.map(|record| (record, false)).collect(),
+            left,
             reading: Vec::new(),
         }
     }
@@ -102,10 +116,10 @@ impl Records {
     /// The history lets go of `record`: whether its file is to stay for now.
     /// It is given back once it may go.
     pub fn keep(&mut self, record: Reserve) -> bool {
-        let Some(gone) = self.left.get_mut(&record) else {
+        let Some(left) = self.left.get_mut(&record) else {
             return false;
         };
-        *gone = true;
+        left.gone = true;
         true
     }
 
@@ -114,19 +128,28 @@ impl Records {
         self.reading = portion.records().into_keys().collect();
     }
 
-    /// The portion sent is read: the records kept for it alone, which the
-    /// history let go of.
+    /// The portion sent is read: its records no portion after it takes, which
+    /// the history let go of.
     pub fn read(&mut self) -> Vec<Reserve> {
-        let read = std::mem::take(&mut self.reading);
-        read.into_iter()
-            .filter(|record| self.left.remove(record) == Some(true))
-            .collect()
+        let mut read = std::mem::take(&mut self.reading);
+        read.retain(|record| {
+            let Some(left) = self.left.get_mut(record) else {
+                return false;
+            };
+            left.reads -= 1;
+            let (last, gone) = (left.reads == 0, left.gone);
+            if last {
+                self.left.remove(record);
+            }
+            last && gone
+        });
+        read
     }
 
     /// Nothing more is read: the records kept, which the history let go of.
     pub fn over(self) -> impl Iterator<Item = Reserve> {
         self.left
             .into_iter()
-            .filter_map(|(record, gone)| gone.then_some(record))
+            .filter_map(|(record, left)| left.gone.then_some(record))
     }
 }

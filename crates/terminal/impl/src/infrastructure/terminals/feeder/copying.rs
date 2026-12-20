@@ -5,6 +5,7 @@
 //! which copy is still wanted, is the copies' ([`crate::domain::copies`]).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use keepdeck_fsm::Next;
 use keepdeck_vt::Reserve;
@@ -24,7 +25,7 @@ pub(super) struct Pending {
     reads: Copying,
     answer: Answer,
     /// Its lines not sent to be read yet: none until it is taken.
-    portions: VecDeque<Portion>,
+    portions: VecDeque<Arc<Portion>>,
     /// The records of those and of the portion out.
     records: Records,
     /// Its text so far, while no portion is out with it.
@@ -87,15 +88,14 @@ impl Feeder {
                 .map(|(selection, width)| gathering::selected(screen, &selection, width)),
         };
         match taken {
-            Some(Taken::Lines(gathering, portions)) => {
+            Some(Taken {
+                gathering,
+                portions,
+            }) => {
                 copy.gathering = Some(gathering);
                 copy.records = Records::of(&portions);
                 copy.portions = portions;
                 Event::More(turn)
-            }
-            Some(Taken::Text(made)) => {
-                copy.made = made;
-                Event::Over(turn)
             }
             None => Event::Over(turn),
         }
@@ -105,7 +105,7 @@ impl Feeder {
     /// once the budget has room for it; what it came to when none was sent.
     fn send_part(&mut self, turn: Turn) -> Option<Event> {
         let copy = self.copying.get_mut(&turn)?;
-        let bytes = match copy.portions.front().map(Portion::bytes) {
+        let bytes = match copy.portions.front().map(|portion| portion.bytes()) {
             Some(Ok(bytes)) => bytes,
             Some(Err(refused)) => {
                 copy.made = Err(refused);

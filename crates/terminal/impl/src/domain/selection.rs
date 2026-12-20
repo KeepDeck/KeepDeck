@@ -16,21 +16,21 @@
 //! - **Its lifetime.** The history's eviction moves a point above the
 //!   first line held onto it, and drops a selection wholly above it
 //!   ([`Selection::clamp`]); the rest is the views'.
-//! - **Its text** is read along the lines, each line's pieces joined, or
-//!   row by row for a rectangle, as the clipboard's [`Text`] builds a copy
-//!   ([`copy`]).
+//! - **Its text** is read along the lines, each line's pieces joined
+//!   ([`Unit::copy`]), or row by row for a rectangle, as the clipboard's
+//!   [`Text`] builds a copy ([`super::copies::gathering`]).
 
 #[cfg(test)]
 mod tests;
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{clusters, LineNo, LineText, RowId, VtEmulator};
+use keepdeck_vt::{clusters, LineNo, LineText, VtEmulator};
 use serde::Deserialize;
 use ts_rs::TS;
 
-use super::clipboard::{self, Clip, Refused, Text};
-use super::frame::{self, Highlight, HighlightKind, Shape, TextPoint};
+use super::clipboard::{Clip, Refused, Text};
+use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
 
 /// A cell past every line's end: what a line's end, or a row's last, is
 /// spanned to.
@@ -295,87 +295,20 @@ pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u3
     })
 }
 
-/// The text `selection` copies from `screen`, read at `width` for a
-/// rectangle; none when it holds none.
-pub fn copy(
+/// The text of `stretch`, read from `screen` at once; none when it holds none.
+/// Refused when a line of it is not in memory, or past `limit` bytes, before
+/// more of it is read.
+pub fn read(
     screen: &mut VtEmulator,
-    selection: &Selection,
-    width: usize,
-) -> Result<Option<Clip>, Refused> {
-    copy_within(screen, selection, width, clipboard::LIMIT)
-}
-
-/// What [`copy`] copies, refused past `limit` bytes before more of it is
-/// read.
-pub fn copy_within(
-    screen: &mut VtEmulator,
-    selection: &Selection,
-    width: usize,
+    stretch: Unit,
     limit: u32,
 ) -> Result<Option<Clip>, Refused> {
-    if !selection.has() {
-        return Ok(None);
-    }
     let mut text = Text::within(limit);
-    if selection.rect {
-        rect(screen, selection, width, &mut text)?;
-    } else {
-        let (start, end) = selection.range();
-        let stretch = Unit { start, end };
-        text.read(screen, start.line, end.line, |text, line, piece| {
-            stretch.copy(text, line, piece)
-        })?;
-    }
+    text.read(
+        screen,
+        stretch.start.line,
+        stretch.end.line,
+        |text, line, piece| stretch.copy(text, line, piece),
+    )?;
     text.done()
-}
-
-/// A rectangle's rows into `text`, each its own line: the same columns of
-/// every row from the upper point's to the lower one's, at `width`.
-fn rect(
-    screen: &mut VtEmulator,
-    selection: &Selection,
-    width: usize,
-    text: &mut Text,
-) -> Result<(), Refused> {
-    let (a, b) = selection.range();
-    // Each row's line and the cells of it the columns take.
-    let rows: Vec<(LineNo, u32, u32)> = {
-        let view = screen.view_at(width);
-        let (Some(a), Some(b)) = (frame::locate(&view, a), frame::locate(&view, b)) else {
-            return Ok(());
-        };
-        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
-        let (left, right) = (a.col.min(b.col), a.col.max(b.col));
-        let shown: Vec<_> = view
-            .rows(top..(bottom + 2).min(view.held()))
-            .map(|row| (row.id, row.start))
-            .collect();
-        shown
-            .iter()
-            .take(bottom - top + 1)
-            .enumerate()
-            .map(|(index, &(RowId { line, .. }, start))| {
-                let end = match shown.get(index + 1) {
-                    Some(&(next, next_start)) if next.line == line => next_start,
-                    _ => LINE_END,
-                };
-                let from = start.saturating_add(left).min(end);
-                (line, from, start.saturating_add(right).min(end).max(from))
-            })
-            .collect()
-    };
-    let (Some(&(first, ..)), Some(&(last, ..))) = (rows.first(), rows.last()) else {
-        return Ok(());
-    };
-    let mut pending = rows.iter().peekable();
-    text.read(screen, first, last, |text, line, piece| {
-        while let Some(&(_, from, to)) = pending.next_if(|&&(at, ..)| at == line) {
-            let from = piece.byte_at(from);
-            text.push_row(&piece.text()[from..piece.byte_at(to).max(from)])?;
-        }
-        match pending.peek() {
-            Some(_) => ControlFlow::Continue(()),
-            None => ControlFlow::Break(()),
-        }
-    })
 }

@@ -50,7 +50,9 @@ Through that port the feeder carries out:
   The copy of the whole buffer waits for none. A terminal
   makes one copy at a time, and a newer one ends it. Every text for the
   clipboard, a program's too, has the turn it was asked at, and a late one
-  never replaces a later one's (`Turns`). A rectangle is still read at once.
+  never replaces a later one's (`Turns`). A rectangle is read the same way,
+  at its view's width: the part its lower corner is in goes first as well, as
+  either corner may set its columns.
 - **Input.** «Paste and send» is one command of the domain,
   `Input::Paste { text, submit, by }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder

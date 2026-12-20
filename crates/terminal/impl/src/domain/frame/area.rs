@@ -50,6 +50,22 @@ impl Area {
         }
     }
 
+    /// Whether it has no column.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.cols.is_empty()
+    }
+
+    /// The cells of its line it takes of `row`, whose next one on the line
+    /// starts at cell `end`, none for the line's last; none for a row out of
+    /// it.
+    pub(crate) fn cells(&self, row: RowStart, end: Option<u32>) -> Option<Range<u32>> {
+        if !self.rows.contains(&row.id) {
+            return None;
+        }
+        let cell = |col| row.start.saturating_add(col).min(end.unwrap_or(u32::MAX));
+        Some(cell(self.cols.start)..cell(self.cols.end))
+    }
+
     /// Which of `rows`, in order, it covers.
     pub(super) fn among(&self, rows: &[FrameRow]) -> Range<usize> {
         let from = rows.partition_point(|row| row.id < *self.rows.start());

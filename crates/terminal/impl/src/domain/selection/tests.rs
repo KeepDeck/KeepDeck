@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use keepdeck_vt::{LineNo, Toward, VtEmulator};
 
 use super::*;
+use crate::domain::copies::gathering::{self, Taken};
 use crate::domain::screen_for_tests::screen;
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -164,7 +165,18 @@ fn all_is_the_first_line_s_start_to_the_last_s_end() {
 // ---- copy ----
 
 fn copied(em: &mut VtEmulator, selection: Selection, width: usize) -> Option<String> {
-    copy(em, &selection, width)
+    let Taken {
+        mut gathering,
+        portions,
+    } = gathering::selected(em, &selection, width);
+    for portion in portions {
+        let added = gathering.add(&portion, |_| None);
+        if added.expect("nothing on disk").is_break() {
+            break;
+        }
+    }
+    gathering
+        .done()
         .expect("read whole, within the limit")
         .map(|clip| clip.text)
 }

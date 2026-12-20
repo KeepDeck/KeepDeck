@@ -12,10 +12,10 @@
 use std::ops::{ControlFlow, Range};
 
 use super::block::{BlockView, Body, Builder, Recorded};
-use super::line::{row_starts, Encoded, LinePrefix, LineText, Shape};
-use super::{Descriptor, LineNo, ReadJob, Reserve};
+use super::line::{row_holding, row_starts, Encoded, LinePrefix, LineText, Shape};
+use super::{Descriptor, LineNo, ReadJob, Reserve, RowId};
 use crate::record::{Error, ReadDone};
-use crate::Row;
+use crate::{Row, RowStart};
 
 /// The parts of the lines taken, the oldest first. A part given out leaves
 /// it: what that part holds is let go with it.
@@ -74,6 +74,27 @@ impl SnapshotLine<'_> {
         match self.rows {
             Rows::Laid(line, prefix) => starts.extend(row_starts(line, prefix, width)),
             Rows::Screen(rows) => starts.extend_from_slice(rows),
+        }
+    }
+
+    /// The line's row that holds its cell `cell` in a view `width` wide, its
+    /// last for a cell past its end, as
+    /// [`RenderView::row_holding`](crate::RenderView::row_holding) tells it.
+    pub fn row_holding(&self, cell: u32, width: usize) -> RowStart {
+        let (sub, start) = match self.rows {
+            Rows::Laid(line, prefix) => row_holding(line, prefix, cell, width),
+            Rows::Screen(rows) => (0..)
+                .zip(rows.iter().copied())
+                .take_while(|&(_, start)| start <= cell)
+                .last()
+                .expect("a line's first row starts at its cell 0"),
+        };
+        RowStart {
+            id: RowId {
+                line: self.number,
+                sub,
+            },
+            start,
         }
     }
 }

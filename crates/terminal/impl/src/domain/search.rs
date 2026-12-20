@@ -71,7 +71,7 @@ pub(crate) use tints::{live_text, Tints};
 pub use wire::{Findings, History, Search};
 
 use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
-use super::selection::{self, Selection};
+use super::selection::{self, Selection, Unit};
 
 /// The rows a revealed hit stands inside its view at least, from its
 /// nearer edge.
@@ -307,7 +307,8 @@ impl Hit {
 }
 
 /// The Find a search runs: one that offers the selection searches the
-/// selection's text when it lies within one line and holds some text, all of
+/// selection's text when it lies within one line — a rectangle, within one
+/// row of it, as its rows are lines of its text — and holds some text, all of
 /// it read and no more than [`OFFERED`]; else its own query stays.
 pub fn offer(
     search: Search,
@@ -322,15 +323,8 @@ pub fn offer(
             asked,
         } => {
             let text = selection
-                .filter(|(selection, _)| {
-                    let (start, end) = selection.range();
-                    start.line == end.line
-                })
-                .and_then(|(selection, width)| {
-                    selection::copy_within(screen, &selection, width, OFFERED)
-                        .ok()
-                        .flatten()
-                })
+                .and_then(|(selection, width)| one_line(screen, &selection, width))
+                .and_then(|stretch| selection::read(screen, stretch, OFFERED).ok().flatten())
                 .map(|clip| clip.text)
                 .filter(|text| !text.is_empty());
             Search::Find {
@@ -342,6 +336,27 @@ pub fn offer(
         }
         search => search,
     }
+}
+
+/// The stretch `selection` is, in a view of `screen` `width` wide, when its
+/// text is one line; none for a rectangle whose row is not in memory to tell.
+/// Nothing is counted for it.
+fn one_line(screen: &VtEmulator, selection: &Selection, width: usize) -> Option<Unit> {
+    let (a, b) = selection.range();
+    if a.line != b.line {
+        return None;
+    }
+    if selection.rect {
+        let view = screen.view_for_step(width);
+        let row = |point: TextPoint| view.row_holding(point.line, point.col).ok().flatten();
+        if row(a)?.id != row(b)?.id {
+            return None;
+        }
+    }
+    Some(Unit {
+        start: a.min(b),
+        end: a.max(b),
+    })
 }
 
 /// The rows below a view's top a hit may stand on for the view to stay: from
