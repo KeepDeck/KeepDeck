@@ -856,6 +856,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     launch.service = Some(SharedService {
         client_arg_index: None,
         channel_env: None,
+        handoff: None,
         plugin: "example".into(),
         inherit_env: None,
         key: "v1".into(),
@@ -914,6 +915,86 @@ async fn wait_for_lines(path: &std::path::Path, n: usize) {
     })
     .await
     .expect("fixture did not reach expected state");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo ready >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let mut reader = shared_spec(root).service.unwrap();
+    reader.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    reader.client_flag.clear();
+    reader.client_arg_index = Some(2);
+    let (rpc, pane) = tokio::join!(
+        machine.acquire_service(&reader),
+        connect(&machine, 1, shared_spec(root))
+    );
+    let rpc = rpc.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    machine.stop_and_wait(pane.unwrap()).await;
+    assert!(!root.join("stops").exists());
+    assert_eq!(rpc.address().unwrap(), "http://127.0.0.1:1234");
+    reader.key = "other".into();
+    assert!(machine.acquire_service(&reader).await.is_err());
+    rpc.release().await;
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("helper.sh"), "echo helper >> clients").unwrap();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo pane >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let mut helper = shared_spec(root);
+    helper.mode = SessionMode::Bytes;
+    helper.secrets = SpawnSecrets::default();
+    let service = helper.service.as_mut().unwrap();
+    service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    service.client_flag = "helper.sh".into();
+    service.handoff = Some("operation".into());
+    let (emit, heard) = page();
+    machine
+        .open(
+            AttemptId(1),
+            "helper",
+            None,
+            helper,
+            emit,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    tokio::task::spawn_blocking(move || until_exit(&heard))
+        .await
+        .unwrap();
+    assert!(!root.join("stops").exists());
+    let mut target = shared_spec(root);
+    target.service.as_mut().unwrap().handoff = Some("operation".into());
+    let pane = connect(&machine, 2, target).await.unwrap();
+    wait_for_lines(&root.join("clients"), 2).await;
+    machine.stop_and_wait(pane).await;
+    wait_for_lines(&root.join("stops"), 1).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("starts")).unwrap(),
+        "started\n"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

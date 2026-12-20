@@ -168,10 +168,17 @@ async fn launch(
             return Err(OpenError::Unavailable)
         }
     };
-    if spec.service.is_some() && !matches!(owner, LaunchOwner::Pane { .. }) {
+    if spec.service.as_ref().is_some_and(|service| match &owner {
+        LaunchOwner::Pane { .. } => false,
+        LaunchOwner::Plugin { plugin, .. } => {
+            plugin != &service.plugin
+                || spec.mode != keepdeck_pty_sessions::domain::mode::SessionMode::Bytes
+        }
+        LaunchOwner::Remote { .. } => true,
+    }) {
         lifecycle.send(LifecycleEvent::NotStarted { attempt });
         return Err(OpenError::NotStarted(NotStarted::Failed(
-            "only a local pane can use a shared service".into(),
+            "the launch owner cannot use this shared service".into(),
         )));
     }
     let pane = owner.pane();

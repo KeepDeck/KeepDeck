@@ -27,6 +27,10 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub fn idle(&self) -> bool {
+        self.phase == Phase::Idle && self.waiting.is_empty() && self.active.is_empty()
+    }
+
     pub fn outcome(&self, ticket: Ticket) -> Option<Result<Generation, String>> {
         if self.active.contains(&ticket) {
             Some(Ok(self.generation))

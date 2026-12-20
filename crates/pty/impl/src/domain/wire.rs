@@ -29,6 +29,9 @@ pub struct SharedService {
     pub client_arg_index: Option<usize>,
     #[ts(optional)]
     pub channel_env: Option<String>,
+    // A short-lived operation identifier, never part of server identity.
+    #[ts(optional)]
+    pub handoff: Option<String>,
 }
 
 /// A loopback URL announced on stdout, or an endpoint in a private directory.

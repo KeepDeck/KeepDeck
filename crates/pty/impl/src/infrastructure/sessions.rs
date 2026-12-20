@@ -96,6 +96,19 @@ impl<T> SessionMachine<T>
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
+    /// A native background operation shares the PTY pool without creating
+    /// a terminal, inheriting a pane identity or touching the screen.
+    pub async fn acquire_service(
+        &self,
+        plan: &crate::domain::wire::SharedService,
+    ) -> Result<super::ServiceLease, String> {
+        let epoch = self.page_epoch.load(Ordering::Acquire);
+        self.table
+            .services
+            .acquire(plan, || self.page_epoch.load(Ordering::Acquire) != epoch)
+            .await
+    }
+
     /// Start the machine. Call where a tokio runtime is entered.
     pub fn start() -> SessionMachine<T> {
         let table = Arc::new(Table::default());
@@ -267,18 +280,19 @@ where
         }
         let secrets = spec.secrets.held();
         if let Some(plan) = &spec.service {
-            let (Some(mcp), Some(bridge)) = (&secrets.mcp, &secrets.bridge) else {
-                return Err(NotStarted::Failed(
-                    "shared clients require their own pane credentials".into(),
-                ));
-            };
             let recipe = serde_json::to_string(plan)
                 .map_err(|_| NotStarted::Failed("invalid service recipe".into()))?;
-            if pane.is_none()
-                || spec.mode != SessionMode::Pane
+            let allowed = match (pane.is_some(), spec.mode, &secrets.mcp, &secrets.bridge) {
+                (true, SessionMode::Pane, Some(mcp), Some(bridge)) => {
+                    !recipe.contains(mcp.expose()) && !recipe.contains(bridge.expose())
+                }
+                (false, SessionMode::Bytes, None, None) => {
+                    spec.command.as_deref() == Some(plan.command.as_str())
+                }
+                _ => false,
+            };
+            if !allowed
                 || spec.command.is_none()
-                || recipe.contains(mcp.expose())
-                || recipe.contains(bridge.expose())
                 || plan.env.iter().any(|(key, _)| key.starts_with("KEEPDECK_"))
                 || plan.client_arg_index.unwrap_or_default() > spec.args.len()
             {
@@ -325,7 +339,7 @@ where
             Some(
                 this.table
                     .services
-                    .attach(plan, &pty, || check().is_err())
+                    .attach(plan, &pty, mode == SessionMode::Bytes, || check().is_err())
                     .await
                     .map_err(|why| check().err().unwrap_or(NotStarted::Failed(why)))?,
             )
@@ -449,7 +463,7 @@ where
                 }
             }
             if let Some(service) = lease {
-                runtime.block_on(service.release());
+                runtime.block_on(service.finish());
             }
             this.table.remove(id);
             this.machine.send(Event::Exited { id: id.0 });

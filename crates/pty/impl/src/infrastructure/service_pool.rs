@@ -12,7 +12,36 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
-type Groups = HashMap<String, Weak<Group>>;
+// Keep a retiring group discoverable until Ended. A weak slot alone could
+// vanish during the last lease's Drop, before the previous child was reaped.
+type Groups = HashMap<String, Arc<Group>>;
+
+#[derive(Clone, PartialEq, Eq)]
+struct ServerRecipe {
+    command: String,
+    args: Vec<String>,
+    key: String,
+    env: Vec<(String, String)>,
+    inherit_env: Option<Vec<String>>,
+    ready: crate::domain::wire::Readiness,
+    channel_env: Option<String>,
+}
+
+impl From<&SharedService> for ServerRecipe {
+    fn from(plan: &SharedService) -> Self {
+        Self {
+            command: plan.command.clone(),
+            args: plan.args.clone(),
+            key: plan.key.clone(),
+            env: plan.env.clone(),
+            inherit_env: plan.inherit_env.clone(),
+            ready: plan.ready.clone(),
+            channel_env: plan.channel_env.clone(),
+        }
+    }
+}
+
+type Transfers = HashMap<String, Arc<tokio::sync::Notify>>;
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -22,7 +51,8 @@ pub(super) struct Pool {
 }
 
 struct Group {
-    recipe: SharedService,
+    recipe: ServerRecipe,
+    transfers: Mutex<Transfers>,
     machine: Runtime<State, Event>,
     worker: Arc<Worker>,
 }
@@ -44,7 +74,7 @@ struct Worker {
 
 struct Handler {
     worker: Arc<Worker>,
-    plan: SharedService,
+    plan: ServerRecipe,
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -91,7 +121,7 @@ impl Worker {
     fn serve(
         &self,
         generation: u64,
-        plan: &SharedService,
+        plan: &ServerRecipe,
         events: &Events<Event>,
     ) -> Result<(), String> {
         let cancelled = || self.stop.load(Ordering::Acquire);
@@ -172,16 +202,20 @@ impl Drop for Group {
     }
 }
 
-pub(super) struct Lease {
+pub struct Lease {
     group: Arc<Group>,
     ticket: Ticket,
     released: bool,
+    transfer: Option<(String, Arc<tokio::sync::Notify>)>,
 }
 
 impl Lease {
     /// Recheck at the spawn boundary. The monitor may still be asleep
     /// when a second client arrives just after the server died.
-    pub(super) fn prepare(&self, client: &mut PtySpec, plan: &SharedService) -> Result<(), String> {
+    fn endpoint<T>(
+        &self,
+        use_endpoint: impl FnOnce(&ServiceProcess, &Endpoint) -> T,
+    ) -> Result<T, String> {
         let outcome = self
             .group
             .machine
@@ -203,20 +237,71 @@ impl Lease {
         if !process.alive() {
             return Err("service exited before client startup".into());
         }
-        let index = plan.client_arg_index.unwrap_or_default();
-        client.args.splice(
-            index..index,
-            [plan.client_flag.clone(), process.endpoint().to_owned()],
-        );
-        if let (Some(name), Some(directory)) = (&plan.channel_env, &endpoint.channel) {
-            client
-                .env
-                .push((name.clone(), directory.path().display().to_string()));
+        Ok(use_endpoint(&process, endpoint))
+    }
+
+    /// Return the private address to a trusted native client only.
+    pub fn address(&self) -> Result<String, String> {
+        self.endpoint(|process, _| process.endpoint().to_owned())
+    }
+
+    pub(super) fn prepare(&self, client: &mut PtySpec, plan: &SharedService) -> Result<(), String> {
+        self.endpoint(|process, endpoint| {
+            let index = plan.client_arg_index.unwrap_or_default();
+            client.args.splice(
+                index..index,
+                [plan.client_flag.clone(), process.endpoint().to_owned()],
+            );
+            if let (Some(name), Some(directory)) = (&plan.channel_env, &endpoint.channel) {
+                client
+                    .env
+                    .push((name.clone(), directory.path().display().to_string()));
+            }
+            if let Some((name, value)) = process.client_env() {
+                client.env.push((name.to_owned(), value.to_owned()));
+            }
+        })
+    }
+
+    // A chain of short-lived clients can hand a server to its next client.
+    // Register before spawn so an early exit event cannot race its successor.
+    fn transfer(&mut self, key: &str, helper: bool) {
+        let mut pending = self.group.transfers.lock().expect("service transfers");
+        if let Some(previous) = pending.remove(key) {
+            previous.notify_one();
         }
-        if let Some((name, value)) = process.client_env() {
-            client.env.push((name.to_owned(), value.to_owned()));
+        if helper {
+            let signal = Arc::new(tokio::sync::Notify::new());
+            pending.insert(key.to_owned(), signal.clone());
+            self.transfer = Some((key.to_owned(), signal));
         }
-        Ok(())
+    }
+
+    fn remove_transfer(&mut self) {
+        if let Some((key, signal)) = self.transfer.take() {
+            let mut pending = self.group.transfers.lock().expect("service transfers");
+            if pending
+                .get(&key)
+                .is_some_and(|next| Arc::ptr_eq(next, &signal))
+            {
+                pending.remove(&key);
+            }
+        }
+    }
+
+    /// Cleanup of an abandoned preparation is bounded even when the page
+    /// disappears before it can request the actual terminal.
+    pub(super) async fn finish(self) {
+        if self.transfer.is_some() {
+            tokio::spawn(async move {
+                if let Some((_, signal)) = &self.transfer {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), signal.notified()).await;
+                }
+                self.release().await;
+            });
+        } else {
+            self.release().await;
+        }
     }
 
     /// Called only once the session row exists. A loss before registration
@@ -237,7 +322,7 @@ impl Lease {
     }
 
     /// The delivery thread waits for cleanup before announcing Exited.
-    pub(super) async fn release(mut self) {
+    pub async fn release(mut self) {
         self.released = true;
         let mut states = self.group.machine.state();
         self.group.machine.send(Event::Release(self.ticket));
@@ -247,6 +332,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        self.remove_transfer();
         if !self.released {
             self.group.machine.send(Event::Release(self.ticket));
         }
@@ -258,6 +344,7 @@ impl Pool {
         &self,
         plan: &SharedService,
         client: &PtySpec,
+        helper: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Lease, String> {
         client
@@ -266,26 +353,44 @@ impl Pool {
             .and_then(|path| path.to_str())
             .filter(|cwd| !cwd.is_empty())
             .ok_or("shared terminal requires a directory")?;
+        let mut lease = self.acquire(plan, cancelled).await?;
+        if let Some(key) = &plan.handoff {
+            lease.transfer(key, helper);
+        }
+        Ok(lease)
+    }
+
+    pub(super) async fn acquire(
+        &self,
+        plan: &SharedService,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Lease, String> {
+        if plan.plugin.is_empty() || plan.env.iter().any(|(key, _)| !valid_key(key)) {
+            return Err("invalid service recipe".into());
+        }
+        let recipe = ServerRecipe::from(plan);
         let group = {
             let mut groups = self.groups.lock().expect("service registry");
             if self.closing.load(Ordering::Acquire) {
                 return Err("the app is exiting".into());
             }
-            groups.retain(|_, slot| slot.strong_count() > 0);
-            let slot = groups.entry(plan.plugin.clone()).or_default();
-            if let Some(active) = slot.upgrade() {
-                if active.recipe != *plan {
+            groups.retain(|_, group| {
+                Arc::strong_count(group) > 1 || !group.machine.state().borrow().value.idle()
+            });
+            if let Some(active) = groups.get(&plan.plugin) {
+                if active.recipe != recipe {
                     return Err("this plugin already has a server with different settings".into());
                 }
-                active
+                active.clone()
             } else {
                 let worker = Arc::new(Worker::default());
                 let handler = Handler {
                     worker: worker.clone(),
-                    plan: plan.clone(),
+                    plan: recipe.clone(),
                 };
                 let group = Arc::new(Group {
-                    recipe: plan.clone(),
+                    recipe,
+                    transfers: Mutex::default(),
                     machine: Runtime::start(
                         State::default(),
                         service::update,
@@ -294,7 +399,7 @@ impl Pool {
                     ),
                     worker,
                 });
-                *slot = Arc::downgrade(&group);
+                groups.insert(plan.plugin.clone(), group.clone());
                 group
             }
         };
@@ -303,6 +408,7 @@ impl Pool {
             group,
             ticket,
             released: false,
+            transfer: None,
         };
         let machine = &lease.group.machine;
         let mut states = machine.state();
@@ -345,7 +451,6 @@ impl Pool {
                     .lock()
                     .unwrap()
                     .values()
-                    .filter_map(Weak::upgrade)
                     .any(|group| group.machine.state().borrow().value.waiting.len() == n);
                 if found {
                     break;
@@ -361,7 +466,7 @@ impl Pool {
         self.closing.store(true, Ordering::Release);
         let groups = std::mem::take(&mut *self.groups.lock().expect("service registry"));
         thread::scope(|scope| {
-            for group in groups.into_values().filter_map(|slot| slot.upgrade()) {
+            for group in groups.into_values() {
                 scope.spawn(move || group.worker.shutdown());
             }
         });
