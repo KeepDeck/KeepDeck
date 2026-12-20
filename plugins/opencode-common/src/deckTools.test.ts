@@ -609,6 +609,53 @@ describe("tools in terminals of a shared server", () => {
     expect(JSON.stringify(host.registered())).not.toMatch(/alpha|bravo|private schema/);
   });
 
+  async function libraryResult() {
+    vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
+    const { host, first } = await setup();
+    const args = { server: "docs", tool: "read" };
+    let next = 0;
+    return (result: Rpc) => {
+      const id = "result-" + next++;
+      first.get.mockResolvedValue(running("library_call", id, args));
+      deck.answer((req) => req.method === "tools/list"
+        ? listing({ name: "read", inputSchema: { type: "object" } }) : { result });
+      return host.tool("library_call")(args, call({ id }));
+    };
+  }
+
+  it("keeps structured library output with or without display text and preserves errors", async () => {
+    const run = await libraryResult();
+    const structuredContent = { count: 3 };
+    const content = [{ type: "text", text: "Three records" }];
+    expect(await run({ structuredContent, content: [] })).toEqual({ output: structuredContent });
+    expect(await run({ structuredContent, content })).toEqual({ output: structuredContent, content });
+    await expect(run({ structuredContent, content: [], isError: true })).rejects.toThrow('{"count":3}');
+    await expect(run({ structuredContent, content, isError: true })).rejects.toThrow("Three records");
+  });
+
+  it("delivers an image-only library result as an OpenCode file and keeps mixed content in order", async () => {
+    const run = await libraryResult();
+    const image = {
+      type: "image", mimeType: "image/png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    };
+    const file = { type: "file", mime: "image/png", uri: "data:image/png;base64," + image.data };
+    expect(await run({ content: [image] })).toEqual({ output: null, content: [file] });
+    const caption = { type: "text", text: "Diagram" };
+    expect(await run({ content: [caption, image] })).toEqual({ output: "Diagram", content: [caption, file] });
+    await expect(run({ content: [{ ...image, mimeType: "image/svg+xml" }] }))
+      .rejects.toThrow("Unsupported MCP content block (image)");
+  });
+
+  it("reports unsupported library blocks without leaking bytes or dropping usable data", async () => {
+    const run = await libraryResult();
+    const audio = { type: "audio", mimeType: "audio/wav", data: "private-bytes" };
+    await expect(run({ content: [audio] })).rejects.toThrow("Unsupported MCP content block (audio)");
+    const mixed = await run({ structuredContent: { count: 3 }, content: [audio] });
+    expect(mixed).toMatchObject({ output: { count: 3 }, content: [{ type: "text", text: expect.stringContaining("audio") }] });
+    expect(JSON.stringify(mixed)).not.toContain("private-bytes");
+  });
+
   it("checks a fresh listing and the running part before every call, without retrying a failed action", async () => {
     vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
     const { host, first } = await setup();

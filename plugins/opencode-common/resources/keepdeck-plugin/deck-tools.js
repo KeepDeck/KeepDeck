@@ -227,20 +227,49 @@ export function toolsOf(answer) {
   );
 }
 
-/** A `tools/call` answer as an opencode tool result: what opencode makes of
- * an MCP tool's result, so the model reads the same thing either way.
+// OpenCode 2.6.4 accepts these image types as inline Tool.FileContent
+// (core/src/tool/read-filesystem.ts). Never pass arbitrary data URIs.
+const IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/** A tools/call result has two independent channels: structured output
+ * and display content. Preserve both, including the order of media.
  * @param {unknown} answer */
 function resultOf(answer) {
   const result = rpcResult(answer);
-  const parts = isRecord(result) && Array.isArray(result.content) ? result.content : [];
-  const content = parts.flatMap((part) =>
-    isRecord(part) && part.type === "text" && typeof part.text === "string" ? [{ type: "text", text: part.text }] : [],
-  );
-  const text = content.map((part) => part.text).join("\n");
-  if (isRecord(result) && result.isError === true) {
-    throw new Error(text.trim() || "the KeepDeck command failed");
+  if (!isRecord(result)) throw new Error("Missing MCP tool result");
+  const structured = result.structuredContent;
+  const content = [];
+  const lines = [];
+  const unsupported = [];
+  for (const part of Array.isArray(result.content) ? result.content : []) {
+    if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+      lines.push(part.text);
+      content.push({ type: "text", text: part.text });
+      continue;
+    }
+    if (isRecord(part) && part.type === "image" && typeof part.mimeType === "string" &&
+        typeof part.data === "string" && part.data) {
+      const mime = part.mimeType.split(";")[0].trim().toLowerCase();
+      if (IMAGES.has(mime)) {
+        content.push({ type: "file", mime, uri: `data:${mime};base64,${part.data}` });
+        continue;
+      }
+    }
+    const type = isRecord(part) && typeof part.type === "string" ? part.type : "unknown";
+    const message = `Unsupported MCP content block (${type})`;
+    unsupported.push(message);
+    content.push({ type: "text", text: message });
   }
-  return { output: outputOf(text), ...(content.length === 0 ? {} : { content }) };
+  const text = lines.join("\n");
+  if (result.isError === true) {
+    throw new Error(text.trim() || JSON.stringify(structured) || unsupported.join("\n") || "the KeepDeck command failed");
+  }
+  if (structured === undefined && unsupported.length && unsupported.length === content.length) {
+    throw new Error(unsupported.join("\n"));
+  }
+  // OpenCode requires the declared output even for file-only results.
+  // The attachment itself goes in content, never duplicated in output.
+  return { output: structured ?? outputOf(text), ...(content.length === 0 ? {} : { content }) };
 }
 
 /** The JSON-RPC result, or the error it answered with, thrown.
