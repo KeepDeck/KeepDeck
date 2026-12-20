@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use keepdeck_vt::{RenderView, VtEmulator};
 
 use super::{Feeder, Step};
+use crate::domain::frame::area::Area;
 use crate::domain::frame::shown::{Painted, Shown, Whole};
 use crate::domain::frame::{self, Overlay, Prepared};
 use crate::domain::search::Hit;
@@ -34,19 +35,21 @@ pub(super) struct Made {
 }
 
 /// Paint what `take` reads of `screen` for `draw`, seated at `seat`, with
-/// the rows `published` has, and find its search's hits. The rows are
-/// painted before VT is told to keep them: what it keeps is what was read,
-/// not a range counted again. The history's rows on screen already are
-/// neither read nor searched again. The whole history is counted only for
-/// an overlay that needs it, and a record missing for that is a miss as one
-/// of the rows is.
+/// the rows `published` has — its rows and what the rectangle over them
+/// covers — and find its search's hits. The rows are painted before VT is
+/// told to keep them: what it keeps is what was read, not a range counted
+/// again. The history's rows on screen already are neither read nor searched
+/// again, and the whole history is never counted.
 fn make(
     screen: &mut VtEmulator,
     theme: &TerminalTheme,
     draw: &Draw,
     seat: Seat,
     published: Option<&Published>,
-    take: impl for<'a> FnOnce(&RenderView<'a>, &Painted<'a>) -> Result<Whole<'a>, Miss>,
+    take: impl for<'a> FnOnce(
+        &RenderView<'a>,
+        &Painted<'a>,
+    ) -> Result<(Whole<'a>, Option<Area>), Miss>,
 ) -> Result<Made, Miss> {
     let overlay = Overlay {
         found: None,
@@ -57,13 +60,8 @@ fn make(
     };
     let painted = published.map_or_else(Painted::default, Published::painted);
     let (prepared, origin, fresh) = {
-        let cols = usize::from(draw.cols);
-        let view = if overlay.needs_count() {
-            screen.try_view_at(cols).map_err(Miss::Need)?
-        } else {
-            screen.view_for_step(cols)
-        };
-        let whole = take(&view, &painted)?;
+        let view = screen.view_for_step(usize::from(draw.cols));
+        let (whole, area) = take(&view, &painted)?;
         let origin = Origin {
             seat,
             measured: whole.measured,
@@ -77,6 +75,7 @@ fn make(
             &whole.rows,
             theme,
             &overlay,
+            area,
         );
         (prepared, origin, whole.fresh())
     };
@@ -167,8 +166,8 @@ impl Feeder {
 
     /// The frame on screen in `draw`'s view painted again: the range it was
     /// measured at, its live rows as they are now. None when that range
-    /// cannot be told by the screen any more or misses a record, which is
-    /// not asked for.
+    /// cannot be told by the screen any more, or it or the rectangle over it
+    /// misses a record, which is not asked for.
     pub(super) fn refreshed_frame(&mut self, draw: &Draw) -> Option<Made> {
         let screen = self.screen.as_mut()?;
         self.views.observe(facts(screen));
@@ -176,13 +175,18 @@ impl Feeder {
         let stamp = self.views.stamp(&view, screen.wipes());
         let published = self.views.published(draw.view, &stamp, view.colors())?;
         let Origin { seat, measured, .. } = *published.origin();
+        let views = &mut self.views;
         make(
             screen,
             &self.theme,
             draw,
             Seat { stamp, ..seat },
             Some(&*published),
-            |view, painted| Ok(Shown::of(measured).read(view, painted)?),
+            |view, painted| {
+                let whole = Shown::of(measured).read(view, painted)?;
+                let area = views.area(draw, view, &stamp, &whole.rows);
+                Ok((whole, area.map_err(Miss::Need)?))
+            },
         )
         .ok()
     }

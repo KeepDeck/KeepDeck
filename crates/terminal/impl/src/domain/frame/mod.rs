@@ -287,13 +287,6 @@ impl<'a> Overlay<'a> {
             .iter()
             .chain(self.highlights)
     }
-
-    /// Whether it is laid by where rows stand among all those held, which
-    /// takes the whole history counted: a rectangle's corners may be far
-    /// from the rows shown. All else is laid by the rows' own ids.
-    pub(crate) fn needs_count(&self) -> bool {
-        self.runs().any(|run| run.shape == Shape::Rect)
-    }
 }
 
 /// How a view draws its scrollbar: its track's width, physical px; whether
@@ -340,6 +333,17 @@ pub struct Highlight {
     pub start: TextPoint,
     pub end: TextPoint,
     pub shape: Shape,
+}
+
+impl Highlight {
+    /// Whether it covers anything: a rectangle some columns, a run some
+    /// cells.
+    pub fn has(&self) -> bool {
+        match self.shape {
+            Shape::Linear => self.start != self.end,
+            Shape::Rect => self.start.col != self.end.col,
+        }
+    }
 }
 
 /// How a highlight's two points bound it.

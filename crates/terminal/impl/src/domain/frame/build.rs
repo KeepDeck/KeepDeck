@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use keepdeck_vt::{
     clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, RenderView, RowId,
-    RowStart, ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
+    ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
 use super::area::{column, Area, Corner};
@@ -65,7 +65,8 @@ pub fn build(
             })
         })
         .collect();
-    prepare_range(&screen, standing, rows, &display, theme, overlay)
+    let marks = marks(overlay, |rect| area_on(&screen, rect));
+    prepare_range(&screen, standing, rows, &display, theme, overlay, marks)
         .finish(&[], theme)
 }
 
@@ -114,9 +115,8 @@ pub(crate) fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
     Some(point(first, first.start)..point(last, end))
 }
 
-/// Paint the display rows of a whole frame, standing at `placement`. The
-/// history is counted for nothing but an overlay that needs it
-/// ([`Overlay::needs_count`]).
+/// Paint the display rows of a whole frame, standing at `placement`, its
+/// overlay's rectangle covering `area`. The history is counted for nothing.
 pub(crate) fn prepare(
     screen: &RenderView<'_>,
     placement: Placement,
@@ -124,9 +124,11 @@ pub(crate) fn prepare(
     display: &[RowSource<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
+    area: Option<Area>,
 ) -> Prepared {
     let standing = Standing::read(screen, display, placement, rows.max(1));
-    prepare_range(screen, standing, rows, display, theme, overlay)
+    let marks = marks(overlay, |_| area.clone());
+    prepare_range(screen, standing, rows, display, theme, overlay, marks)
 }
 
 fn prepare_range(
@@ -136,11 +138,8 @@ fn prepare_range(
     display: &[RowSource<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
+    marks: Vec<Mark>,
 ) -> Prepared {
-    let marks = overlay
-        .runs()
-        .filter_map(|highlight| Mark::resolve(screen, highlight))
-        .collect();
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
         thumb: thumb_at(
@@ -717,8 +716,8 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
-/// Rectangle corners can both be outside the displayed rows. Resolve them
-/// while the resident view is available, before clipping to the frame.
+/// A highlight to lay on the frame's rows by their ids. What a rectangle
+/// covers is told beforehand: its corners may be on none of those rows.
 struct Mark {
     kind: HighlightKind,
     bounds: Bounds,
@@ -739,35 +738,31 @@ impl Mark {
             ),
         }
     }
+}
 
-    fn resolve(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Self> {
-        let bounds = match highlight.shape {
-            Shape::Linear => return Some(Self::linear(highlight)),
-            Shape::Rect => Bounds::Rect(Self::rect(screen, highlight)?),
-        };
-        Some(Self {
-            kind: highlight.kind,
-            bounds,
-        })
-    }
+/// `overlay`'s runs, each rectangle with what `area` says it covers, left
+/// out when it says nothing.
+fn marks(overlay: &Overlay<'_>, area: impl Fn(&Highlight) -> Option<Area>) -> Vec<Mark> {
+    let mark = |run: &Highlight| match run.shape {
+        Shape::Linear => Some(Mark::linear(run)),
+        Shape::Rect => Some(Mark {
+            kind: run.kind,
+            bounds: Bounds::Rect(area(run)?),
+        }),
+    };
+    overlay.runs().filter_map(mark).collect()
+}
 
-    /// The one highlight laid by counting the rows held, to find its
-    /// corners.
-    fn rect(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Area> {
-        let corner = |point| {
-            let at = locate(screen, point)?.row;
-            let row = screen.rows(at..at + 1).next()?;
-            let row = RowStart {
-                id: row.id,
-                start: row.start,
-            };
-            Some(Corner::of(point, row, screen.width()))
-        };
-        Some(Area::between(
-            corner(highlight.start)?,
-            corner(highlight.end)?,
-        ))
-    }
+/// What `rect` covers on a `screen` whose records are all in memory; none
+/// when a line of its corners is not held.
+fn area_on(screen: &RenderView<'_>, rect: &Highlight) -> Option<Area> {
+    let corner = |point: TextPoint| {
+        let row = screen
+            .row_holding(point.line, point.col)
+            .expect("a frame is built of a screen whose records are in memory")?;
+        Some(Corner::of(point, row, screen.width()))
+    };
+    Some(Area::between(corner(rect.start)?, corner(rect.end)?))
 }
 
 /// Each highlight as one span per frame row it covers, in its kind's colour

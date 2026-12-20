@@ -147,6 +147,17 @@ impl From<DisplayRow<'_>> for StoredRow {
     }
 }
 
+impl StoredRow {
+    fn display(&self) -> DisplayRow<'_> {
+        DisplayRow {
+            id: self.id,
+            start: self.start,
+            end: self.end,
+            row: Cow::Borrowed(&self.row),
+        }
+    }
+}
+
 impl From<StoredRow> for DisplayRow<'_> {
     fn from(row: StoredRow) -> Self {
         Self {
@@ -287,6 +298,31 @@ impl Whole<'_> {
     pub(crate) fn fresh(&self) -> Option<LineNo> {
         self.rows.get(self.painted).map(|row| row.id().line)
     }
+
+    /// The range again, as far as it stays read: the history's rows are
+    /// kept, and the live screen's are read anew.
+    pub(crate) fn into_range(self) -> Shown {
+        let Self {
+            mut rows,
+            painted,
+            history,
+            measured,
+            ..
+        } = self;
+        let next = rows.get(history).map_or(measured.first, RowSource::id);
+        rows.truncate(history);
+        let read = rows.into_iter().filter_map(|row| match row {
+            RowSource::Read(read) => Some(StoredRow::from(read)),
+            RowSource::Painted(_) => None,
+        });
+        Shown {
+            measured,
+            painted,
+            rows: read.collect(),
+            next,
+            remaining: measured.limit - history,
+        }
+    }
 }
 
 /// Why a range is not whole. It stays where its reading stopped.
@@ -377,6 +413,21 @@ impl Shown {
             DisplayStop::Lost => Err(Halt::Lost),
             DisplayStop::End | DisplayStop::Limit { .. } => Ok(live),
         }
+    }
+
+    /// The rows it has once [`stock`](Self::stock) answered with `live`,
+    /// those left to `painted` among them.
+    pub(crate) fn rows<'r>(
+        &'r self,
+        painted: &Painted<'r>,
+        live: Vec<DisplayRow<'r>>,
+    ) -> Vec<RowSource<'r>> {
+        let from = painted.leading(&self.measured).start;
+        let read = self.rows.iter().map(StoredRow::display).chain(live);
+        painted
+            .sources(from..from + self.painted)
+            .chain(read.map(RowSource::Read))
+            .collect()
     }
 
     /// Read the range to its end, handing over its rows, those `painted`

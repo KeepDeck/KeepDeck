@@ -135,15 +135,9 @@ impl Selection {
         }
     }
 
-    /// Whether it selects anything: a rectangle some columns, a run some
-    /// cells.
+    /// Whether it selects anything ([`Highlight::has`]).
     pub fn has(&self) -> bool {
-        let (start, end) = self.range();
-        if self.rect {
-            start.col != end.col
-        } else {
-            start != end
-        }
+        self.highlight().has()
     }
 
     /// Whether `point` lies in it, read in reading order from its start

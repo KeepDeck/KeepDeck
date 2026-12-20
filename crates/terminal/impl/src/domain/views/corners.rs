@@ -9,6 +9,10 @@
 //!   target of the view or other colours change neither. So two corners in
 //!   two records need not have both at once. A row of the live screen is
 //!   never kept: output moves it, and it is always at hand.
+//! - **Asked for with the frame.** The rows come first, then the corners: a
+//!   record missing for one holds the frame back as one of a row does, with
+//!   the rows read so far ([`Views::gather`]). A frame only refreshed asks
+//!   for nothing, and stays as it was.
 //! - **No read for nothing.** A rectangle with no columns, or with every line
 //!   of it above or below the frame, draws nothing: its corners are taken
 //!   only from what is at hand. That way a press keeps its anchor while the
@@ -17,10 +21,10 @@
 use keepdeck_vt::{Need, RenderView, RowStart};
 
 use super::seating::Stamp;
-use super::{ViewId, Views};
+use super::{Draw, Views};
 use crate::domain::frame::area::{row_holding, Area, Corner};
 use crate::domain::frame::shown::RowSource;
-use crate::domain::frame::TextPoint;
+use crate::domain::frame::{Highlight, TextPoint};
 
 /// The row of the history found to hold `point`, on the screen of `stamp`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,22 +47,23 @@ impl Corners {
 }
 
 impl Views {
-    /// What the rectangle between `points` covers in `view`, whose frame
-    /// shows `rows` of the `screen` stamped `now`; none when it draws nothing
-    /// there, or a line of its corners is not held. With a record missing to
-    /// tell a corner, the other one, if found, is kept for the next call.
+    /// What `draw`'s rectangle covers in its view, whose frame shows `rows`
+    /// of the `screen` stamped `now`; none when there is none, it draws
+    /// nothing there, or a line of its corners is not held. With a record
+    /// missing to tell a corner, the other one, if found, is kept for the
+    /// next call.
     pub(crate) fn area(
         &mut self,
-        view: ViewId,
+        draw: &Draw,
         screen: &RenderView<'_>,
         now: &Stamp,
-        points: [TextPoint; 2],
         rows: &[RowSource<'_>],
     ) -> Result<Option<Area>, Need> {
-        let Some(row) = self.rows.get_mut(&view) else {
+        let (Some(rect), Some(row)) = (draw.rectangle(), self.rows.get_mut(&draw.view)) else {
             return Ok(None);
         };
-        let draws = draws(points, rows);
+        let points = [rect.start, rect.end];
+        let draws = draws(rect, rows);
         let found = points.map(|point| {
             let at_hand = row.corners.row(point, now);
             match at_hand.or_else(|| row_holding(rows, point)) {
@@ -96,13 +101,11 @@ impl Views {
     }
 }
 
-/// Whether the rectangle between `points` may show on `rows`, as far as the
-/// points alone tell.
-fn draws([a, b]: [TextPoint; 2], rows: &[RowSource<'_>]) -> bool {
+/// Whether `rect` may show on `rows`, as far as its points alone tell.
+fn draws(rect: &Highlight, rows: &[RowSource<'_>]) -> bool {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return false;
     };
-    a.col != b.col
-        && a.line.max(b.line) >= first.id().line
-        && a.line.min(b.line) <= last.id().line
+    let (a, b) = (rect.start.line, rect.end.line);
+    rect.has() && a.max(b) >= first.id().line && a.min(b) <= last.id().line
 }

@@ -117,8 +117,6 @@
 #[cfg(test)]
 mod tests;
 
-// Draws take a rectangle's bounds from it in the next change.
-#[allow(dead_code)]
 pub(crate) mod corners;
 pub(crate) mod jump;
 pub(crate) mod opening;
@@ -787,8 +785,10 @@ pub enum Effect {
 /// cells — its width the one its rows are laid out at — the display's
 /// cell and scale, its glide, how it draws the cursor and the text an
 /// input method composes in it, what it lays over its text — its search's
-/// hits (boxed, as the views' effects go by value), under its selection,
-/// then the link under the pointer — and its scrollbar.
+/// hits (boxed, as the views' effects go by value), under its selection —
+/// a rectangle with nothing in it too, whose anchor is found while it is
+/// shown ([`corners`]) — then the link under the pointer — and its
+/// scrollbar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw {
     pub view: ViewId,
@@ -817,6 +817,13 @@ pub struct Seated {
 }
 
 impl Draw {
+    /// The rectangle selected in it, with something in it or not.
+    fn rectangle(&self) -> Option<&Highlight> {
+        self.highlights
+            .iter()
+            .find(|highlight| highlight.shape == Shape::Rect)
+    }
+
     fn stays_revealed(&self) -> bool {
         matches!(
             self.position,
@@ -885,10 +892,6 @@ impl Views {
 
     /// How `row`, `view`'s, is drawn.
     fn draw_of(&self, view: ViewId, row: &Row) -> Draw {
-        let selection = row
-            .selection
-            .filter(Selection::has)
-            .map(|selection| selection.highlight());
         let link = row.link.as_deref().map(|link| Highlight {
             kind: HighlightKind::Link,
             start: link.start,
@@ -901,7 +904,16 @@ impl Views {
                 .finding
                 .as_ref()
                 .map(|finding| Box::new(finding.found().clone())),
-            highlights: selection.into_iter().chain(link).collect(),
+            highlights: row.selected().into_iter().chain(link).collect(),
+            ..self.seat_draw(view, row)
+        }
+    }
+
+    /// How the history's part of `row`'s frame is held: its seat, and its
+    /// selection, as a rectangle's corners may miss a record too.
+    fn hold_draw(&self, view: ViewId, row: &Row) -> Draw {
+        Draw {
+            highlights: row.selected().into_iter().collect(),
             ..self.seat_draw(view, row)
         }
     }
@@ -1377,6 +1389,13 @@ impl Row {
     /// nothing else.
     fn claimed(&self) -> bool {
         self.taking.is_some() || self.opening.is_some()
+    }
+
+    /// Its selection as a draw takes it: an empty run is none, and an empty
+    /// rectangle still has an anchor.
+    fn selected(&self) -> Option<Highlight> {
+        let selection = self.selection?.highlight();
+        (selection.has() || selection.shape == Shape::Rect).then_some(selection)
     }
 
     /// Whether it has a selection with something in it.
@@ -1919,7 +1938,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 if !next.held {
                     return next.drawn([view]);
                 }
-                let draw = next.rows.get(&view).map(|row| next.seat_draw(view, row));
+                let draw = next.rows.get(&view).map(|row| next.hold_draw(view, row));
                 draw.into_iter().map(Effect::Resume).fold(to(next), Next::run)
             } else {
                 // This transition also drops the walk, its input anchor and
