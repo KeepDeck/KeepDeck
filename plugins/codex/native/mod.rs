@@ -17,7 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use subscription::Control;
-use tungstenite::{Message, WebSocket};
+use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 use uuid::Uuid;
 
 type Socket = WebSocket<UnixStream>;
@@ -158,6 +158,17 @@ fn hook(
         .then_some(grant.activation.pane)
 }
 
+/// Codex's own remote client takes messages up to 128 MiB, and the server
+/// sends each one as a single frame. The subscription shares this socket, so a
+/// smaller limit would drop a large notification and revoke the pane's grant.
+const MAX_MESSAGE: usize = 128 << 20;
+
+fn socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_frame_size(Some(MAX_MESSAGE))
+        .max_message_size(Some(MAX_MESSAGE))
+}
+
 fn rpc(socket: &mut Socket, id: u64, method: &str, params: Value) -> Result<Value, String> {
     let end = Instant::now() + Duration::from_secs(15);
     let request = json!({"method":method, "id":id, "params":params});
@@ -259,6 +270,27 @@ fn fresh_permissions(
     Ok(fresh)
 }
 
+/// The request that opens the pane's conversation. Resume and fork skip the
+/// history: the TUI loads its own, and Codex sends a long conversation's
+/// turns as one frame, far past any socket limit (79 MiB for a 161 MB rollout).
+fn open(operation: &Operation, params: &mut Value) -> Result<&'static str, String> {
+    Ok(match operation {
+        Operation::Start => {
+            params["dynamicTools"] = remote_tools()?;
+            "thread/start"
+        }
+        Operation::Resume { id } | Operation::Fork { id } => {
+            params["threadId"] = json!(id);
+            params["excludeTurns"] = json!(true);
+            if matches!(operation, Operation::Resume { .. }) {
+                "thread/resume"
+            } else {
+                "thread/fork"
+            }
+        }
+    })
+}
+
 fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let Request {
         spec,
@@ -279,8 +311,8 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     stream
         .set_write_timeout(Some(Duration::from_secs(15)))
         .map_err(|_| "no timeout")?;
-    let (mut socket, _) =
-        tungstenite::client("ws://localhost/", stream).map_err(|_| "bad handshake")?;
+    let (mut socket, _) = client_with_config("ws://localhost/", stream, Some(socket_config()))
+        .map_err(|_| "bad handshake")?;
     let initialized = rpc(
         &mut socket,
         1,
@@ -333,20 +365,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     } else if !matches!(settings.operation, Operation::Start) {
         defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
-    let method = match &settings.operation {
-        Operation::Start => {
-            params["dynamicTools"] = remote_tools()?;
-            "thread/start"
-        }
-        Operation::Resume { id } => {
-            params["threadId"] = json!(id);
-            "thread/resume"
-        }
-        Operation::Fork { id } => {
-            params["threadId"] = json!(id);
-            "thread/fork"
-        }
-    };
+    let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
     if defaults.is_some_and(|fresh| {
         [
@@ -422,6 +441,111 @@ mod tests {
             assert!(server_version(&json!({"userAgent":agent})).is_err());
         }
         assert!(server_version(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn resume_and_fork_open_without_history_and_start_offers_the_remote_tools() {
+        let mut params = json!({"cwd":"/w"});
+        assert_eq!(open(&Operation::Start, &mut params).unwrap(), "thread/start");
+        assert_eq!(params["dynamicTools"], remote_tools().unwrap());
+        assert!(params.get("excludeTurns").is_none());
+        assert!(params.get("threadId").is_none());
+        for (operation, method) in [
+            (Operation::Resume { id: "t".into() }, "thread/resume"),
+            (Operation::Fork { id: "t".into() }, "thread/fork"),
+        ] {
+            let mut params = json!({"cwd":"/w"});
+            assert_eq!(open(&operation, &mut params).unwrap(), method);
+            assert_eq!(params, json!({"cwd":"/w","threadId":"t","excludeTurns":true}));
+        }
+    }
+
+    // Codex sends a reply as one frame. A long conversation's frame is far
+    // past tungstenite's 16 MiB default; the control socket must still read it.
+    #[test]
+    fn a_reply_in_one_frame_over_the_default_limit_is_read() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let big = "a".repeat(20 << 20);
+        let echo = big.clone();
+        let peer = std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(server).unwrap();
+            let request: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+            let reply = json!({"id":request["id"], "result":{"text":echo}});
+            socket.send(Message::text(reply.to_string())).unwrap();
+        });
+        let (mut socket, _) =
+            client_with_config("ws://localhost/", client, Some(socket_config())).unwrap();
+        let result = rpc(&mut socket, 7, "thread/resume", json!({})).unwrap();
+        assert_eq!(result["text"].as_str().map(str::len), Some(big.len()));
+        peer.join().unwrap();
+    }
+
+    // Opt in with KEEPDECK_TEST_CODEX=/path/to/codex (0.177.0 or later). Runs a
+    // stock app-server in a disposable CODEX_HOME; no model is contacted.
+    #[test]
+    fn a_real_codex_resumes_and_forks_a_conversation_without_its_history() {
+        let Ok(binary) = std::env::var("KEEPDECK_TEST_CODEX") else {
+            return;
+        };
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        std::fs::write(home.path().join("config.toml"), "model = \"gpt-5\"\n").unwrap();
+        let path = home.path().join("s");
+        let mut server = std::process::Command::new(binary)
+            .args(["app-server", "--listen", &format!("unix://{}", path.display())])
+            .env("CODEX_HOME", home.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let connect = || {
+            let end = Instant::now() + Duration::from_secs(20);
+            let stream = loop {
+                match UnixStream::connect(&path) {
+                    Ok(stream) => break stream,
+                    Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+                    Err(error) => panic!("no app-server socket: {error}"),
+                }
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let (mut socket, _) =
+                client_with_config("ws://localhost/", stream, Some(socket_config())).unwrap();
+            let init = json!({"clientInfo":{"name":"keepdeck-test","version":"0"},
+                "capabilities":{"experimentalApi":true}});
+            rpc(&mut socket, 1, "initialize", init).unwrap();
+            socket.send(Message::text(r#"{"method":"initialized"}"#)).unwrap();
+            socket
+        };
+        // One turn of history, recorded without a model.
+        let mut socket = connect();
+        let started = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
+        let id = started["thread"]["id"].as_str().unwrap().to_owned();
+        rpc(&mut socket, 3, "thread/name/set", json!({"threadId":id,"name":"history"})).unwrap();
+        rpc(&mut socket, 4, "thread/shellCommand", json!({"threadId":id,"command":"echo history"}))
+            .unwrap();
+        loop {
+            let Message::Text(text) = socket.read().unwrap() else { continue };
+            if serde_json::from_str::<Value>(&text).unwrap()["method"] == "turn/completed" {
+                break;
+            }
+        }
+        let read = rpc(&mut connect(), 2, "thread/read", json!({"threadId":id,"includeTurns":true}))
+            .unwrap();
+        assert_eq!(read["thread"]["turns"].as_array().map(Vec::len), Some(1));
+
+        for (n, operation) in [Operation::Resume { id: id.clone() }, Operation::Fork { id: id.clone() }]
+            .into_iter()
+            .enumerate()
+        {
+            let mut socket = connect();
+            let mut params = json!({"cwd":"/tmp"});
+            let method = open(&operation, &mut params).unwrap();
+            let opened = rpc(&mut socket, 10 + n as u64, method, params).unwrap();
+            assert_eq!(opened["thread"]["turns"], json!([]), "{method}");
+            let opened_id = opened["thread"]["id"].as_str().unwrap();
+            assert_eq!(opened_id == id, matches!(operation, Operation::Resume { .. }), "{method}");
+        }
+        server.kill().unwrap();
+        server.wait().unwrap();
     }
 
     #[tokio::test]
