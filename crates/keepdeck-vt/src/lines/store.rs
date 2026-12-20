@@ -253,12 +253,15 @@ pub(crate) enum Closed {
     Unmatched,
 }
 
-/// Why a scan stopped before the end of the held lines.
+/// Why a scan stopped before the end of the held lines. It borrows nothing:
+/// it can be kept while a record is loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScanStop {
+pub enum ScanStop {
     /// The visitor returned `Break`.
     Visitor,
-    /// The next line belongs to a record whose body must be loaded.
+    /// The next line belongs to a record whose whole body must be loaded. It
+    /// was not visited, and every held line before it was: a scan `from` it
+    /// `toward` the same way goes on with it, repeating none.
     Need {
         need: Need,
         from: LineNo,
@@ -679,7 +682,8 @@ impl LineStore {
         };
         match toward {
             Toward::Newer => {
-                for block in blocks.iter() {
+                let first = blocks.partition_point(|block| block.end_number() <= from);
+                for block in blocks.range(first..) {
                     let start = from.saturating_sub(block.base).max(block.front as u64);
                     if let ControlFlow::Break(stop) =
                         each(blocks, block, &mut (start as usize..block.end))
@@ -689,7 +693,8 @@ impl LineStore {
                 }
             }
             Toward::Older => {
-                for block in blocks.iter().rev() {
+                let past = blocks.partition_point(|block| block.number(block.front) <= from);
+                for block in blocks.range(..past).rev() {
                     let end = from
                         .saturating_add(1)
                         .saturating_sub(block.base)

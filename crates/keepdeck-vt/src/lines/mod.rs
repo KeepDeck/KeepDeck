@@ -38,9 +38,9 @@ pub(crate) use store::{
 };
 pub use store::{
     Finished, ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
-    Refusal, Reserve, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction, WindowBody,
-    WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome, WindowSignal,
-    WindowWriteState,
+    Refusal, Reserve, ScanStop, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction,
+    WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome,
+    WindowSignal, WindowWriteState,
 };
 
 /// One held record whose exact data must be loaded before its lines can be

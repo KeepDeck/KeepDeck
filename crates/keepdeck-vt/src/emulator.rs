@@ -23,8 +23,9 @@ use std::ops::ControlFlow;
 use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
     Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
-    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, ShowError, SpillJob,
-    SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome, WindowSignal,
+    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, ScanStop,
+    ShowError, SpillJob, SpillOutcome, Toward, Wheel, WindowAction, WindowFacts, WindowOutcome,
+    WindowSignal,
 };
 
 /// What the emulator starts with.
@@ -371,17 +372,39 @@ impl VtEmulator {
     /// Visits the shown buffer's held lines with their texts, from line
     /// `from` (or the next held one that way) toward `toward`, until `visit`
     /// breaks. A packed block of the history is unpacked into the history's
-    /// cache, which keeps the four read last.
+    /// cache, which keeps the four read last. It ends as well at a line
+    /// whose record is not in memory, and does not say so:
+    /// [`try_scan`](Self::try_scan) does.
     pub fn scan(
         &mut self,
         from: LineNo,
         toward: Toward,
-        mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+        visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) {
+        let _ = self.try_scan(from, toward, visit);
+    }
+
+    /// As [`scan`](Self::scan), telling how it ended: `Continue` past the
+    /// last held line that way, else why it stopped before
+    /// ([`ScanStop`]). On a miss nothing of the line it names was visited;
+    /// once its record is loaded, another scan from that line goes on.
+    ///
+    /// Nothing is held for that line meanwhile. One evicted by then is passed
+    /// over, as any line not held is: the first line visited has another
+    /// number. After a wipe ([`wipes`](Self::wipes)) or a switch of the
+    /// buffer the number may be another line's. While a frame is open
+    /// ([`has_pending_frame`](Self::has_pending_frame)) the lines it set
+    /// aside are not held, and none is needed for them.
+    pub fn try_scan(
+        &mut self,
+        from: LineNo,
+        toward: Toward,
+        mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> ControlFlow<ScanStop> {
         self.state
             .buffers
             .active_mut()
-            .scan(from, toward, &mut visit);
+            .try_scan(from, toward, &mut visit)
     }
 
     /// View `view` — any number the caller keeps for it — `width` wide (as

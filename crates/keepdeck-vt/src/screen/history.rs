@@ -19,7 +19,7 @@ use crate::lines::{
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
+    ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -1089,14 +1089,14 @@ impl Screen {
     // --- Text -----------------------------------------------------------------
 
     /// Visits the held lines from `from` (or the next held one that way)
-    /// toward `toward`, each with its text, until `visit` breaks. Packed
-    /// lines are read through the store's cache.
-    pub(crate) fn scan(
+    /// toward `toward`, each with its text, until `visit` breaks or a record
+    /// must be loaded. Packed lines are read through the store's cache.
+    pub(crate) fn try_scan(
         &mut self,
         from: LineNo,
         toward: Toward,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
-    ) {
+    ) -> ControlFlow<ScanStop> {
         let mut lines: Vec<(LineNo, Range<usize>)> = Vec::new();
         for (at, (id, _)) in self.ring_ids().enumerate() {
             match lines.last_mut() {
@@ -1109,22 +1109,19 @@ impl Screen {
         match toward {
             Toward::Newer => {
                 if let Some(store) = store {
-                    if store.scan(from.0, toward, visit).is_break() {
-                        return;
-                    }
+                    store.scan(from.0, toward, visit)?;
                 }
                 let ring_rows = ring.lines.make_contiguous();
                 let newer = lines.iter().filter(|(line, _)| *line >= from);
-                let _ = Self::visit_ring(ring_rows, newer, &mut scratch, visit);
+                Self::visit_ring(ring_rows, newer, &mut scratch, visit)
             }
             Toward::Older => {
                 let ring_rows = ring.lines.make_contiguous();
                 let older = lines.iter().rev().filter(|(line, _)| *line <= from);
-                if Self::visit_ring(ring_rows, older, &mut scratch, visit).is_break() {
-                    return;
-                }
-                if let Some(store) = store {
-                    let _ = store.scan(from.0, toward, visit);
+                Self::visit_ring(ring_rows, older, &mut scratch, visit)?;
+                match store {
+                    Some(store) => store.scan(from.0, toward, visit),
+                    None => ControlFlow::Continue(()),
                 }
             }
         }
@@ -1136,10 +1133,12 @@ impl Screen {
         lines: impl Iterator<Item = &'l (LineNo, Range<usize>)>,
         scratch: &mut Scratch,
         visit: &mut dyn FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<ScanStop> {
         for (line, rows) in lines {
             let rows = &ring_rows[rows.start..rows.end];
-            visit(*line, &scratch.text(rows))?;
+            if visit(*line, &scratch.text(rows)).is_break() {
+                return ControlFlow::Break(ScanStop::Visitor);
+            }
         }
         ControlFlow::Continue(())
     }
