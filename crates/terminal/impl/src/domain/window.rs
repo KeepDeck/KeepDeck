@@ -2,20 +2,29 @@
 //!
 //! The policy is a pure decision over exact facts supplied by its owner: the
 //! exact protected tail at the current width, the one write slot's state, and
-//! the compressed bodies resident in memory. It chooses one executable
-//! release of an already written body first, then one oldest executable write
-//! when the slot is ready and its bytes would leave the waiting allowance at
-//! or below the 16 MiB limit, otherwise the minimal oldest contiguous trim
-//! when the waiting bodies exceed the allowance, and waits when no such
-//! action exists.
+//! the bodies of closed blocks resident in memory, packed or not yet. It
+//! chooses one executable release of an already written body first, then one
+//! oldest executable write when the slot is ready and its bytes would leave
+//! the waiting allowance at or below its limit, otherwise the minimal oldest
+//! contiguous trim when the waiting bodies exceed the allowance, and waits
+//! when no such action exists.
 //!
-//! Writing stopped by the full disk quota has a rule of its own
-//! ([`FullQuota`]): the Pane drops its own oldest records, as few as free what
-//! the quota lacks, and none when all it may drop frees less. One such cut is
-//! made at a time: nothing more is trimmed until the records it dropped are
-//! off the disk. Once one of them cannot be removed, none is made at all: the
-//! next could free as little. Bodies over their allowance take no record along
-//! meanwhile: the first of them may stand past the whole history on disk.
+//! A trim for memory's sake takes no record on disk along: the waiting bodies
+//! stand past the history written before them, all of which would go for what
+//! may be a short delay. So they may grow over the allowance while the disk is
+//! slow or stopped, up to a second limit, the last one. Past that the oldest
+//! history goes, on disk or not, as little as brings them back to the
+//! allowance, and nothing is waited for ([`Decision::Evict`]): what is left is
+//! still the newest history, with no gap.
+//!
+//! Writing stopped for a known want of room has a rule of its own
+//! ([`NoRoom`]): the Pane drops its own oldest records, as few as free what is
+//! missing, and none when all it may drop frees less. For the quota it does so
+//! at once, as only its terminals free it; for the disk, which others fill and
+//! free as well, only once the waiting bodies exceed the allowance. One such
+//! cut is made at a time: nothing more is trimmed, short of the last limit,
+//! until the records it dropped are off the disk. If only a copy still keeps
+//! them there, it is given up once the allowance is exceeded.
 //!
 //! A body is one identity with one cost and all held line ranges referencing
 //! it. Several fragments share that identity and count its bytes once; if
@@ -40,17 +49,21 @@ use keepdeck_vt::{
     HeldRecords, LineNo, ProtectedTail, WindowBodyState, WindowBoundary, WindowWriteState,
 };
 
-/// Starting allowance for compressed bodies waiting outside the protected
-/// window, per Pane. One body accepted into a write attempt may temporarily
-/// be over this allowance. The screen, fresh tail, crossing block, shared
-/// queue, read caches and index are counted separately.
+/// Starting allowance for the bodies waiting outside the protected window, per
+/// Pane. One body accepted into a write attempt may temporarily be over this
+/// allowance. The screen, fresh tail, crossing block, shared queue, read
+/// caches and index are counted separately.
 pub const MAX_BEYOND_WINDOW_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Stable identity of one compressed body in memory.
+/// What the same bodies may never stay over, whatever the disk does.
+/// Provisional until the measurements of stage 05 tune it.
+pub const LAST_BEYOND_WINDOW_BYTES: u64 = 24 * 1024 * 1024;
+
+/// Stable identity of one body in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BodyId(pub u64);
 
-/// One held line range referencing a compressed body.
+/// One held line range referencing a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineRef {
     /// The first held line of the reference.
@@ -62,6 +75,9 @@ pub struct LineRef {
 /// What the policy knows about a body's write state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyState {
+    /// Its block is closed, but it is not packed yet: there is nothing to
+    /// write.
+    Unpacked,
     /// Packed in memory and not written to disk yet.
     Unwritten,
     /// Permanent preparation refusal (for example TooLarge); it stays
@@ -71,16 +87,17 @@ pub enum BodyState {
     Written,
 }
 
-/// One compressed body currently resident in memory. All fragments and live
-/// references to the same identity are collected in one entry.
+/// One body currently resident in memory. All fragments and live references
+/// to the same identity are collected in one entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Body {
     /// The body's stable identity.
     pub id: BodyId,
-    /// Compressed body size in bytes; the same for every reference to `id`.
+    /// Its size in bytes as it is kept, packed or not yet; the same for every
+    /// reference to `id`.
     pub bytes: u64,
-    /// Whether the body can still be written, is permanently refused, or is
-    /// already written.
+    /// Whether the body is still to be packed, can still be written, is
+    /// permanently refused, or is already written.
     pub state: BodyState,
     /// All held line references to this body, including fragments of one
     /// record. A reference is never lost when several fragments name `id`.
@@ -197,7 +214,7 @@ pub enum Boundary {
 /// The exact memory accounting derived from the ready boundary and bodies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Memory {
-    /// All resident compressed bytes of bodies wholly outside the protected
+    /// All resident bytes of bodies wholly outside the protected
     /// tail, including the one accepted in-flight body.
     pub beyond_window: u64,
     /// The portion of `beyond_window` belonging to the accepted in-flight
@@ -206,15 +223,17 @@ pub struct Memory {
     /// The portion of `beyond_window` of the other bodies a reference outside
     /// the history keeps resident.
     pub retained: u64,
-    /// Resident compressed bytes of bodies touching the protected tail,
+    /// Resident bytes of bodies touching the protected tail,
     /// including the whole crossing block.
     pub protected: u64,
     /// The currently configured waiting allowance.
     pub limit: u64,
+    /// What the waiting bytes may never stay over.
+    pub last: u64,
 }
 
 impl Memory {
-    /// Compressed bytes outside the window that must fit the waiting
+    /// Bytes outside the window that must fit the waiting
     /// allowance; the one accepted in-flight body and the retained ones are
     /// temporarily allowed above it and still remain counted in
     /// `beyond_window`.
@@ -229,23 +248,39 @@ impl Memory {
         self.waiting() > self.limit
     }
 
+    /// Whether the last limit is exceeded.
+    pub fn over_last(&self) -> bool {
+        self.waiting() > self.last
+    }
+
     /// Waiting bytes beyond the allowance, zero when within it.
     pub fn excess(&self) -> u64 {
         self.waiting().saturating_sub(self.limit)
     }
 }
 
-/// What is known while writing is stopped by the full disk quota.
+/// Where the room is missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// In the quota all terminals share.
+    Quota,
+    /// On the disk.
+    Disk,
+}
+
+/// What is known while writing is stopped for a want of room told in bytes,
+/// and dropping records may give it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FullQuota {
+pub enum NoRoom {
     /// Records out of the history still take their space on the disk: what
-    /// they free is not counted yet.
-    Leaving,
-    /// Some out of the history could not be removed from the disk: dropping
-    /// more, of which these have lines held, may free nothing either.
-    Stuck { held: HeldRecords },
-    /// The quota lacks `bytes`, and these records have lines held.
-    Missing { bytes: u64, held: HeldRecords },
+    /// they free is not counted yet. A copy alone keeps them all when `kept`.
+    Leaving { kept: bool },
+    /// `room` lacks `bytes`, and these records have lines held.
+    Missing {
+        room: Room,
+        bytes: u64,
+        held: HeldRecords,
+    },
 }
 
 /// All pure facts the policy decides on.
@@ -256,15 +291,19 @@ pub struct Facts {
     /// Whether one write may start, one is already busy, or writes are
     /// unavailable now.
     pub write: WriteState,
-    /// All compressed bodies currently resident in memory, assembled by
+    /// All bodies of closed blocks currently resident in memory, assembled by
     /// unique identity with all their reference ranges.
     pub bodies: Bodies,
     /// Exclusive upper bound for a trim cut: `through < line` must hold.
     /// The first line of the oldest block that forbids trimming, or the
     /// clipped line; `None` when nothing forbids a cut.
     pub trim_before: Option<LineNo>,
-    /// The disk quota stopped the writing; none when it did not.
-    pub quota: Option<FullQuota>,
+    /// The first line of the oldest record on disk: a trim for memory's sake
+    /// ends before it. `None` when no line held has one.
+    pub first_recorded: Option<LineNo>,
+    /// Writing is stopped for this want of room; none when it is not, or
+    /// when dropping history would not help.
+    pub room: Option<NoRoom>,
 }
 
 impl Facts {
@@ -275,7 +314,8 @@ impl Facts {
             write,
             bodies: Bodies::new(),
             trim_before: None,
-            quota: None,
+            first_recorded: None,
+            room: None,
         }
     }
 
@@ -286,6 +326,7 @@ impl Facts {
             write,
             bodies,
             trim_before,
+            first_recorded,
         } = facts;
         let boundary = match boundary {
             WindowBoundary::Ready(tail) => Boundary::Ready(tail),
@@ -303,6 +344,7 @@ impl Facts {
                 id: BodyId(body.id),
                 bytes: body.bytes,
                 state: match body.state {
+                    WindowBodyState::Unpacked => BodyState::Unpacked,
                     WindowBodyState::Unwritten => BodyState::Unwritten,
                     WindowBodyState::TooLarge => BodyState::TooLarge,
                     WindowBodyState::Written => BodyState::Written,
@@ -327,7 +369,8 @@ impl Facts {
             write,
             bodies,
             trim_before,
-            quota: None,
+            first_recorded,
+            room: None,
         }
     }
 
@@ -364,6 +407,7 @@ impl Facts {
             retained,
             protected,
             limit: MAX_BEYOND_WINDOW_BYTES,
+            last: LAST_BEYOND_WINDOW_BYTES,
         })
     }
 }
@@ -387,27 +431,38 @@ pub enum Decision {
     Write { body: BodyId },
     /// The waiting allowance is exceeded and ordinary unloading cannot help:
     /// trim the oldest contiguous history prefix through `through`
-    /// (inclusive) and mark the history incomplete. Logical trimming does not
-    /// itself release retained references or reduce counted memory.
+    /// (inclusive), which has no record on disk, and mark the history
+    /// incomplete. Logical trimming does not itself release retained
+    /// references or reduce counted memory.
     Trim {
         /// The last line of the oldest prefix to trim, inclusive.
         through: LineNo,
         /// The explicit incompleteness mark carried by the trim.
         incomplete: bool,
     },
-    /// The disk quota is full: trim the oldest contiguous history prefix
+    /// There is no room to write: trim the oldest contiguous history prefix
     /// through `through` (inclusive), blocks a view shows included, whose
-    /// records free what the quota lacks.
+    /// records free what is missing.
     MakeRoom { through: LineNo },
+    /// There is no room to write, and only the copy being made keeps the
+    /// records dropped for it on the disk: give the copy up.
+    EndCopy,
+    /// The last limit is exceeded: drop the oldest contiguous history prefix
+    /// through `through` (inclusive), whatever holds it, records on disk
+    /// included, and mark the history incomplete.
+    Evict { through: LineNo },
 }
 
 /// Decides the next action from exact facts.
 ///
-/// Priority is: an executable release of a written old body; then, when the
-/// slot is ready, one oldest executable write whose own bytes would leave
-/// the waiting allowance at or below the limit (also when the waiting bytes
-/// already fit); otherwise the minimal oldest contiguous trim when the
-/// waiting bytes exceed the allowance and a cut before `trim_before` frees
+/// Priority is: an executable release of a written old body; then, past the
+/// last limit, the eviction that brings the waiting bytes back to the
+/// allowance, unless one write accepted would bring them within that limit;
+/// then what [`make_room`] says while room is missing; then, when the slot is
+/// ready, one oldest executable write whose own bytes would leave the waiting
+/// allowance at or below the limit (also when the waiting bytes already fit);
+/// otherwise the minimal oldest contiguous trim when the waiting bytes exceed
+/// the allowance and a cut before `trim_before` and `first_recorded` frees
 /// enough; if no such cut reaches the excess, one executable Ready write
 /// even when it alone is insufficient, otherwise Wait. A retained,
 /// reference-less or temporarily non-executable body is never offered; a
@@ -416,8 +471,7 @@ pub enum Decision {
 /// is let go. A busy write body is excluded from the waiting allowance
 /// only while it remains accepted; its bytes stay in `Memory::beyond_window`
 /// until released, and are waiting again as soon as the next facts no longer
-/// name it busy. While the disk quota is full, what follows a release is
-/// [`make_room`]'s. The projection for a possible write changes only the
+/// name it busy. The projection for a possible write changes only the
 /// decision, never the accounted bytes before the write is actually accepted.
 pub fn decide(facts: &Facts) -> Decision {
     let Boundary::Ready(tail) = facts.boundary else {
@@ -439,9 +493,6 @@ pub fn decide(facts: &Facts) -> Decision {
     if let Some(body) = releasable {
         return Decision::Release { body: body.id };
     }
-    if let Some(quota) = &facts.quota {
-        return make_room(facts, quota, first, &memory);
-    }
     let writable = if facts.write == WriteState::Ready {
         facts
             .bodies
@@ -451,19 +502,29 @@ pub fn decide(facts: &Facts) -> Decision {
     } else {
         None
     };
-    if memory.over_limit() {
-        if let Some(body) = writable {
-            if memory.waiting().saturating_sub(body.bytes) <= memory.limit {
-                return Decision::Write { body: body.id };
-            }
+    let enough = |most: u64| {
+        writable.filter(|body| memory.waiting().saturating_sub(body.bytes) <= most)
+    };
+    if memory.over_last() {
+        if let Some(body) = enough(memory.last) {
+            return Decision::Write { body: body.id };
         }
-        if let Some(through) = trim_through(
-            &facts.bodies,
-            first,
-            busy,
-            facts.trim_before,
-            memory.excess(),
-        ) {
+        return evict_through(&facts.bodies, first, busy, memory.excess())
+            .map_or(Decision::Wait, |through| Decision::Evict { through });
+    }
+    if let Some(room) = &facts.room {
+        if let Some(decision) = make_room(room, first, &memory) {
+            return decision;
+        }
+    }
+    if memory.over_limit() {
+        if let Some(body) = enough(memory.limit) {
+            return Decision::Write { body: body.id };
+        }
+        let barrier = facts.trim_before.into_iter().chain(facts.first_recorded).min();
+        if let Some(through) =
+            trim_through(&facts.bodies, first, busy, barrier, memory.excess())
+        {
             return Decision::Trim {
                 through,
                 incomplete: true,
@@ -480,43 +541,24 @@ pub fn decide(facts: &Facts) -> Decision {
     Decision::Wait
 }
 
-/// What to drop while the disk quota is full: nothing until the records
-/// dropped before are off the disk; then the fewest oldest records that free
-/// what the quota lacks; and when those that may go free less, or records
-/// cannot be removed, at most what the bodies over their allowance take
-/// without a record.
-fn make_room(
-    facts: &Facts,
-    quota: &FullQuota,
-    first: Option<LineNo>,
-    memory: &Memory,
-) -> Decision {
-    let held = match quota {
-        FullQuota::Leaving => return Decision::Wait,
-        FullQuota::Stuck { held } => held,
-        FullQuota::Missing { bytes, held } => {
+/// What to do about the room missing: nothing until the records dropped
+/// before are off the disk, but to give up the copy that alone keeps them
+/// there once the allowance is exceeded; then drop the fewest oldest records
+/// that free what is missing. None when those that may go free less, or it is
+/// too early to: what memory takes decides.
+fn make_room(room: &NoRoom, first: Option<LineNo>, memory: &Memory) -> Option<Decision> {
+    match room {
+        NoRoom::Leaving { kept: true } if memory.over_limit() => Some(Decision::EndCopy),
+        NoRoom::Leaving { .. } => Some(Decision::Wait),
+        NoRoom::Missing {
+            room: Room::Disk, ..
+        } if !memory.over_limit() => None,
+        NoRoom::Missing { bytes, held, .. } => {
             let records = held.records.iter().map(|record| (record.last, record.bytes));
-            if let Some(through) = prefix_freeing(records, first, held.trim_before, *bytes) {
-                return Decision::MakeRoom { through };
-            }
-            held
+            let through = prefix_freeing(records, first, held.trim_before, *bytes)?;
+            Some(Decision::MakeRoom { through })
         }
-    };
-    if !memory.over_limit() {
-        return Decision::Wait;
     }
-    trim_through(
-        &facts.bodies,
-        first,
-        None,
-        facts.trim_before,
-        memory.excess(),
-    )
-    .filter(|&through| held.records.iter().all(|record| record.first > through))
-    .map_or(Decision::Wait, |through| Decision::Trim {
-        through,
-        incomplete: true,
-    })
 }
 
 /// A written old body whose release can be executed now.
@@ -553,6 +595,31 @@ fn oldest_line(body: &Body) -> LineNo {
         .unwrap_or(LineNo(u64::MAX))
 }
 
+/// Whether the bytes of `body`, outside the window, are among those that wait.
+fn waits(body: &Body, busy: Option<BodyId>) -> bool {
+    busy != Some(body.id) && !body.retained
+}
+
+/// The newest held line referencing `body`: once it goes, the body goes.
+fn newest_line(body: &Body) -> Option<LineNo> {
+    body.refs.iter().map(|line| line.last).max()
+}
+
+/// The earliest prefix end that takes at least `excess` waiting bytes out of
+/// the history, whatever holds its lines.
+fn evict_through(
+    bodies: &Bodies,
+    first: Option<LineNo>,
+    busy: Option<BodyId>,
+    excess: u64,
+) -> Option<LineNo> {
+    let freed = bodies
+        .iter()
+        .filter(|body| waits(body, busy))
+        .filter_map(|body| Some((newest_line(body)?, body.bytes)));
+    prefix_freeing(freed, first, None, excess)
+}
+
 /// The earliest contiguous prefix end whose complete removable bodies cover
 /// at least `excess` waiting bytes. A body is counted only when it is
 /// outside the window, trimmable, not retained, has references, is not the
@@ -575,11 +642,8 @@ fn trim_through(
     }
     let freed = bodies
         .iter()
-        .filter(|body| busy != Some(body.id) && !body.retained && body.trimmable)
-        .filter_map(|body| {
-            let last = body.refs.iter().map(|line| line.last).max()?;
-            Some((last, body.bytes))
-        });
+        .filter(|body| waits(body, busy) && body.trimmable)
+        .filter_map(|body| Some((newest_line(body)?, body.bytes)));
     prefix_freeing(freed, first, trim_before, excess)
 }
 

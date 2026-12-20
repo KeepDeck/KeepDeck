@@ -586,7 +586,9 @@ impl Screen {
         let outcome = store.apply_window(action, rows, expected);
         let trims = matches!(
             action,
-            WindowAction::Trim { .. } | WindowAction::TrimShown { .. }
+            WindowAction::Trim { .. }
+                | WindowAction::TrimShown { .. }
+                | WindowAction::Evict { .. }
         );
         self.lost |= trims
             && matches!(
@@ -609,6 +611,7 @@ impl Screen {
                 write: WindowWriteState::Unavailable,
                 bodies: Vec::new(),
                 trim_before: None,
+                first_recorded: None,
             };
         };
         let mut facts = store.window_facts(rows);

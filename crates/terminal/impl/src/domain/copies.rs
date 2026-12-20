@@ -17,8 +17,9 @@
 //! - **A part at a time.** The next part goes once the one before is added,
 //!   and waits for room when there is none.
 //! - **Its end** is told once: when no part is left or wanted, when one
-//!   cannot be read, when its selection is dropped, when another copy is
-//!   asked for, or when the screen falls.
+//!   cannot be read, when it is given up for the files it keeps, when its
+//!   selection is dropped, when another copy is asked for, or when the screen
+//!   falls.
 //!
 //! Whatever names a copy that is over changes nothing.
 
@@ -109,6 +110,11 @@ impl Copies {
     fn reads(&self, turn: Turn) -> bool {
         *self == Self::at(turn, Phase::Reading)
     }
+
+    /// Whether the copy being made is `turn`'s, and its lines are taken.
+    fn taken(&self, turn: Turn) -> bool {
+        self.reads(turn) || *self == Self::at(turn, Phase::Waiting)
+    }
 }
 
 /// What `event` does to the copies, and the effects it asks for.
@@ -144,7 +150,7 @@ pub fn update(state: &Copies, event: Event) -> Next<Copies, Effect> {
         (Event::Room, Some(Current { turn, phase: Phase::Waiting })) => {
             to(Copies::at(turn, Phase::Reading)).run(Effect::Part(turn))
         }
-        (Event::Over(turn), _) if state.reads(turn) => {
+        (Event::Over(turn), _) if state.taken(turn) => {
             to(Copies::default()).run(Effect::End(turn))
         }
         (Event::Fell, Some(Current { turn, .. })) => to(Copies::default()).run(Effect::End(turn)),

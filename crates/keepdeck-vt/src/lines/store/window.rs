@@ -54,6 +54,10 @@ pub enum WindowAction {
     /// The same, blocks a view shows included: as with lines past the
     /// history's limit, the owner has its views shown anew.
     TrimShown { through: LineNo },
+    /// The same, whatever holds a block of it, as lines past the history's
+    /// limit go: a read or a write out for one finds it gone when it is done.
+    /// The owner has its views shown anew.
+    Evict { through: LineNo },
 }
 
 /// What applying a [`WindowAction`] did.
@@ -105,7 +109,10 @@ impl LineStore {
         if self.pending.is_some() {
             return WindowOutcome::Deferred;
         }
-        if let WindowAction::Trim { through } | WindowAction::TrimShown { through } = action {
+        if let WindowAction::Trim { through }
+        | WindowAction::TrimShown { through }
+        | WindowAction::Evict { through } = action
+        {
             if self.first().is_none_or(|first| first > through.0) {
                 return WindowOutcome::Stale;
             }
@@ -126,6 +133,7 @@ impl LineStore {
             WindowAction::TrimShown { through } => {
                 self.trim_prefix(through, current, TrimHolds::busy)
             }
+            WindowAction::Evict { through } => self.trim_prefix(through, current, |_| false),
         }
     }
 

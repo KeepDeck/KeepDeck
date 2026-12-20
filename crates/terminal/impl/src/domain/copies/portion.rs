@@ -123,6 +123,11 @@ impl Records {
         true
     }
 
+    /// Whether a file stays that the history let go of.
+    pub fn keeps(&self) -> bool {
+        self.left.values().any(|left| left.gone)
+    }
+
     /// `portion` is being read.
     pub fn sent(&mut self, portion: &Portion) {
         self.reading = portion.records().into_keys().collect();

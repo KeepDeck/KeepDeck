@@ -611,13 +611,20 @@ impl Block {
         *rows += u64::from(header.rows);
     }
 
+    /// This closed block's body while it is not packed, out to be packed or
+    /// not.
+    pub(super) fn closed_body(&self) -> Option<&Arc<[u8]>> {
+        match &self.content {
+            Content::Plain {
+                body: Body::Closed(body),
+                ..
+            } => Some(body),
+            _ => None,
+        }
+    }
+
     fn pack_body<'a>(&'a self, shown: impl FnOnce(&Block) -> bool) -> Option<&'a Arc<[u8]>> {
-        let Content::Plain { body, .. } = &self.content else {
-            return None;
-        };
-        let Body::Closed(body) = body else {
-            return None;
-        };
+        let body = self.closed_body()?;
         if self.out || shown(self) {
             return None;
         }

@@ -11,8 +11,8 @@ use super::{clipped_end, LineStore, ProtectedTail};
 pub enum WindowBoundary {
     /// The protected tail is exact at the store's width.
     Ready(ProtectedTail),
-    /// The boundary cannot be exact yet (unsettled width, a trimmed head
-    /// waiting for its forms, or missing exact geometry).
+    /// The boundary cannot be exact yet (unsettled width, or missing exact
+    /// geometry of a block it takes).
     NotReady,
     /// A frame is open and its pending lines are not in the boundary.
     FrameOpen,
@@ -31,9 +31,11 @@ pub enum WindowWriteState {
     Unavailable,
 }
 
-/// What is known about one resident compressed body's write state.
+/// How far one resident body is on its way to the disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowBodyState {
+    /// A closed body not packed yet, whether it is out for that or not.
+    Unpacked,
     /// A packed plain body not yet written to disk and not refused.
     Unwritten,
     /// Permanently refused preparation; it stays resident and counted.
@@ -42,26 +44,28 @@ pub enum WindowBodyState {
     Written,
 }
 
-/// One held line interval referencing a compressed body.
+/// One held line interval referencing a resident body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowLineRef {
     pub first: LineNo,
     pub last: LineNo,
 }
 
-/// One compressed body resident in memory, with all its held intervals.
+/// One body of closed blocks resident in memory, with all its held intervals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowBody {
     /// Stable record/block identity (`made`), shared by all its fragments.
     pub id: u64,
-    /// Compressed body size in bytes, counted once per id.
+    /// The bytes the body takes as it is kept, packed or not yet, counted once
+    /// per id.
     pub bytes: u64,
-    /// Whether the body is unwritten, permanently refused, or written.
+    /// Whether the body is unpacked, unwritten, permanently refused, or
+    /// written.
     pub state: WindowBodyState,
     /// Intervals of every held fragment referencing this body.
     pub refs: Vec<WindowLineRef>,
     /// Whether a live reference outside the fragments' own body owners keeps
-    /// the body resident.
+    /// the body resident; a packing it is out for is none.
     pub retained: bool,
     /// Whether the relevant action on the body can execute now.
     /// Temporary read, window, clip, pending-frame and refused-write holds
@@ -84,6 +88,9 @@ pub struct WindowFacts {
     /// read/spill hold blocks trimming, or the clipped line; `None` when no
     /// block or line forbids a cut.
     pub trim_before: Option<LineNo>,
+    /// The first line of the oldest block with a record on disk: a cut reaches
+    /// no record while `through < line`. `None` when no block has one.
+    pub first_recorded: Option<LineNo>,
 }
 
 /// One accepted record with lines held, however many fragments they are in.
@@ -199,15 +206,6 @@ struct BodyBuild {
 }
 
 impl LineStore {
-    /// Whether the oldest held block is laid out at the store's width: the
-    /// protected tail counts its rows then, and takes a row a line
-    /// otherwise.
-    fn head_laid(&self) -> bool {
-        self.blocks
-            .front()
-            .is_some_and(|head| head.laid == self.width)
-    }
-
     /// Builds the cheap material-change signal for the window policy without
     /// scanning blocks, rows or lines. Cost is O(shown views).
     pub(crate) fn window_signal(&self, wipes: u64) -> WindowSignal {
@@ -286,17 +284,19 @@ impl LineStore {
     /// without copying or unpacking contents or walking lines.
     ///
     /// Cost is expected `O(B + R)` for `B` held and pending blocks and `R`
-    /// fragment intervals (one per compressed block), plus `O(B · W)` for
-    /// the `W` shown view windows checked per block. The output holds one
-    /// body per compressed identity and one interval per holding fragment.
-    /// No content is copied or unpacked, no lines are walked, and blocks are
-    /// not scanned repeatedly.
+    /// fragment intervals (one per block with a resident body), plus
+    /// `O(B · W)` for the `W` shown view windows checked per block. The output holds one
+    /// body per identity, packed or closed and not packed yet, and one
+    /// interval per holding fragment. No content is copied or unpacked, no
+    /// lines are walked, and blocks are not scanned repeatedly.
+    ///
+    /// The head's trimmed rows that wait for a read leave the boundary exact:
+    /// it takes the rows of the blocks it protects alone, and names the head's
+    /// need itself when the head is one of them.
     pub(crate) fn window_facts(&self, rows: usize) -> WindowFacts {
         let pending_open = self.pending.is_some();
         let boundary = if pending_open {
             WindowBoundary::FrameOpen
-        } else if self.trimmed.is_some() && self.head_laid() {
-            WindowBoundary::NotReady
         } else {
             match self.protected_tail(self.width, rows) {
                 Ok(tail) => WindowBoundary::Ready(tail),
@@ -321,27 +321,37 @@ impl LineStore {
         };
 
         let mut trim_before = self.clip_trim_barrier();
+        let mut first_recorded: Option<LineNo> = None;
         let mut index: HashMap<u64, usize> = HashMap::new();
         let mut raw: Vec<BodyBuild> = Vec::new();
         let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
         for block in pending.chain(self.blocks.iter()) {
+            let first = LineNo(block.number(block.front));
             let holds = self.trim_holds(block);
             if holds.blocks() {
-                let at = LineNo(block.number(block.front));
-                trim_before = Some(trim_before.map_or(at, |current| current.min(at)));
+                trim_before = Some(trim_before.map_or(first, |current| current.min(first)));
             }
-            let Some(packed) = block.packed_body() else {
+            if block.has_record() {
+                first_recorded = first_recorded.or(Some(first));
+            }
+            let (bytes, state, strong) = if let Some(packed) = block.packed_body() {
+                let state = if block.has_record() {
+                    WindowBodyState::Written
+                } else if block.refused() {
+                    WindowBodyState::TooLarge
+                } else {
+                    WindowBodyState::Unwritten
+                };
+                (packed.bytes.len(), state, Arc::strong_count(packed))
+            } else if let Some(body) = block.closed_body() {
+                // The packing it is out for lets go of it by itself.
+                let strong = Arc::strong_count(body) - usize::from(block.out);
+                (body.len(), WindowBodyState::Unpacked, strong)
+            } else {
                 continue;
             };
             let id = block.made;
-            let bytes = u64::try_from(packed.bytes.len()).unwrap_or(u64::MAX);
-            let state = if block.has_record() {
-                WindowBodyState::Written
-            } else if block.refused() {
-                WindowBodyState::TooLarge
-            } else {
-                WindowBodyState::Unwritten
-            };
+            let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
             let slot = match index.get(&id) {
                 Some(&slot) => slot,
                 None => {
@@ -364,16 +374,15 @@ impl LineStore {
                 }
             };
             let entry = &mut raw[slot];
-            debug_assert_eq!(entry.bytes, bytes, "one body has one compressed size");
-            debug_assert_eq!(entry.state, state, "one body has one write state");
-            let first = LineNo(block.number(block.front));
+            debug_assert_eq!(entry.bytes, bytes, "one body has one size");
+            debug_assert_eq!(entry.state, state, "one body has one state");
             let last = LineNo(block.number(block.end - 1));
             if protected_first.is_some_and(|protected| last >= protected) {
                 entry.outside = false;
             }
             entry.refs.push(WindowLineRef { first, last });
             entry.own_refs += 1;
-            entry.strong = entry.strong.max(Arc::strong_count(packed));
+            entry.strong = entry.strong.max(strong);
             entry.shown |= holds.shown;
             entry.clipped |=
                 clipped_end(self.clip, &self.blocks, block, block.end - 1).is_some();
@@ -393,6 +402,8 @@ impl LineStore {
                     false
                 } else {
                     match build.state {
+                        // Nothing to write or release until it is packed.
+                        WindowBodyState::Unpacked => false,
                         WindowBodyState::Unwritten => {
                             !(build.spill_active && accepted != Some(build.id))
                         }
@@ -422,6 +433,7 @@ impl LineStore {
             write,
             bodies,
             trim_before,
+            first_recorded,
         }
     }
 }

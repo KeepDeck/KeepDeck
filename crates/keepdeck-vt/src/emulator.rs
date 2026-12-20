@@ -273,10 +273,10 @@ impl VtEmulator {
     /// Applies one owner-chosen memory-window action when `rows` displayed
     /// history rows still have `expected` as their protected tail at the
     /// store's width. Defers before changing anything on an open frame,
-    /// active job, displayed prefix, unavailable exact geometry or unsettled
-    /// width; stale decisions change nothing. A trim that leaves a trimmed
-    /// head reports its concrete `Need` in `AppliedNeed` instead of repeating
-    /// the completed trim.
+    /// unavailable exact geometry, unsettled width, or what else holds its
+    /// blocks as the action tells; stale decisions change nothing. A trim that
+    /// leaves a trimmed head reports its concrete `Need` in `AppliedNeed`
+    /// instead of repeating the completed trim.
     pub fn apply_window(
         &mut self,
         action: WindowAction,
@@ -321,8 +321,9 @@ impl VtEmulator {
 
     /// Gathers one Pane's window-policy facts at the store's agreed width:
     /// boundary readiness, open frame, the write slot and every resident
-    /// compressed body with its intervals, holds and executability. Does not
-    /// copy or unpack bodies, walk lines, read disk or make a decision.
+    /// body of a closed block with its intervals, holds and executability.
+    /// Does not copy or unpack bodies, walk lines, read disk or make a
+    /// decision.
     pub fn window_facts(&self, rows: usize) -> WindowFacts {
         self.state.buffers.main().window_facts(rows)
     }

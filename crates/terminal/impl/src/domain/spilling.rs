@@ -48,6 +48,11 @@
 //! says nothing of this terminal's own files. But if the quota still refuses,
 //! those stuck are tried once more, once for that signal however many came
 //! meanwhile: whatever kept them may have passed as well.
+//!
+//! History dropped for room on the disk ([`Event::MadeRoom`]) may give it
+//! none: others may take it, or keep it for themselves. A later refusal that
+//! lacks no less tells so, and dropping more is futile until a record is
+//! written. The quota counts what is freed itself.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -203,6 +208,8 @@ pub enum Event {
     Closed,
     /// Another terminal's files were confirmed off the disk.
     RoomFreed,
+    /// History was dropped for the room the pause names.
+    MadeRoom,
     /// A history cleanup/clear fact occurred.
     Cleaned,
     /// The last held fragment carrying this record left the history, and
@@ -568,6 +575,8 @@ pub struct Spilling {
     records: Records,
     /// How many of them are out of the history, their removal not settled.
     leaving: usize,
+    /// How many of them are out of the history, kept for a copy.
+    kept: usize,
     /// How many of them are stuck.
     stuck: usize,
     /// The round of failed removals that waits, or waited last. One that
@@ -581,6 +590,9 @@ pub struct Spilling {
     /// Another terminal freed room while records here were stuck: they are
     /// tried once more if the quota refuses the next write.
     unstick: bool,
+    /// What the disk lacked when history was last dropped for room on it,
+    /// until a record is written.
+    made_room: Option<u64>,
     /// Whether window policy scheduling owns attempts instead of the
     /// legacy external keep-depth trigger.
     window: bool,
@@ -602,11 +614,13 @@ impl Spilling {
             phase: Phase::Idle,
             records: Records::new(),
             leaving: 0,
+            kept: 0,
             stuck: 0,
             round: 0,
             retry_due: false,
             space_released: false,
             unstick: false,
+            made_room: None,
             window: false,
             target: None,
         }
@@ -620,7 +634,30 @@ impl Spilling {
     /// Whether a record that left the history is still to free its space on
     /// the disk: its removal is not settled, or waits for a copy.
     pub fn leaving(&self) -> bool {
-        self.leaving > 0
+        self.leaving > 0 || self.kept > 0
+    }
+
+    /// Whether all such records wait for a copy: none frees its space before
+    /// the copy is over with it.
+    pub fn kept(&self) -> bool {
+        self.leaving == 0 && self.kept > 0
+    }
+
+    /// Whether dropping more history may free nothing: a record dropped
+    /// before could not be removed, or the disk lacks no less than it did
+    /// when history was last dropped for it.
+    pub fn futile(&self) -> bool {
+        let no_less = match (self.phase, self.made_room) {
+            (
+                Phase::Paused {
+                    stop: Stop::NoSpace { missing: Some(now) },
+                    ..
+                },
+                Some(before),
+            ) => now >= before,
+            _ => false,
+        };
+        self.stuck() || no_less
     }
 
     /// Whether a record that left the history keeps its space on the disk: it
@@ -660,7 +697,8 @@ impl Spilling {
     fn count(&mut self, record: Record) -> Option<&mut usize> {
         match record {
             Record::Stored => None,
-            Record::Kept | Record::Removing | Record::Failed { .. } | Record::Retrying => {
+            Record::Kept => Some(&mut self.kept),
+            Record::Removing | Record::Failed { .. } | Record::Retrying => {
                 Some(&mut self.leaving)
             }
             Record::Stuck => Some(&mut self.stuck),
@@ -787,6 +825,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 if active == attempt {
                     next.space_released = false;
                     next.unstick = false;
+                    next.made_room = None;
                     if accepted {
                         next.put(reserve, Some(Record::Stored));
                     } else if next.put(reserve, Some(Record::Removing)).is_none() {
@@ -876,6 +915,15 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             next.target = None;
         }
         Event::RoomFreed => room_freed(&mut next, &mut effects),
+        Event::MadeRoom => {
+            if let Phase::Paused {
+                stop: Stop::NoSpace { missing },
+                ..
+            } = next.phase
+            {
+                next.made_room = missing;
+            }
+        }
         Event::Cleaned => resume(&mut next, &mut effects),
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
@@ -931,6 +979,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         || next.phase != state.phase
         || next.space_released != state.space_released
         || next.unstick != state.unstick
+        || next.made_room != state.made_room
         || next.window != state.window
         || next.target != state.target
         || next.round != state.round

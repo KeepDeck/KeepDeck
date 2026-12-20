@@ -176,6 +176,17 @@ impl Feeder {
             .any(|copy| copy.records.keep(record))
     }
 
+    /// The copy that keeps files the history let go of cannot be read to its
+    /// end: their room is needed. What tells its machine so.
+    pub(super) fn give_up_copy(&mut self) -> Option<Event> {
+        let (&turn, copy) = self
+            .copying
+            .iter_mut()
+            .find(|(_, copy)| copy.records.keeps())?;
+        copy.made = Err(Refused::Unreadable);
+        Some(Event::Over(turn))
+    }
+
     /// `turn`'s copy over: what it holds let go of, its text put on the
     /// clipboard if it has one and no later text is there, and who waits for
     /// it told.

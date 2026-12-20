@@ -21,10 +21,10 @@ use keepdeck_vt::{
 use super::{Feeder, Inbound, Step};
 use crate::domain::packing::Kind;
 use crate::domain::reads;
-use crate::domain::spilling::{Phase, Stop};
+use crate::domain::spilling::{self, Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
-use crate::domain::window::{Decision, Facts, FullQuota};
+use crate::domain::window::{Decision, Facts, NoRoom, Room};
 
 /// Displayed history rows protected from memory pressure by the Pane window.
 pub(super) const WINDOW_ROWS: usize = 5_000;
@@ -443,7 +443,7 @@ impl Feeder {
             WindowBoundary::NotReady | WindowBoundary::FrameOpen => None,
         };
         let mut facts = Facts::from_vt(raw);
-        facts.quota = self.full_quota();
+        facts.room = self.no_room();
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
@@ -486,23 +486,16 @@ impl Feeder {
                 }
             }
             Decision::MakeRoom { through } => {
+                if self.cut_shown(WindowAction::TrimShown { through }, tail, queue) {
+                    self.spill_event(spilling::Event::MadeRoom);
+                }
+            }
+            Decision::Evict { through } => {
+                self.cut_shown(WindowAction::Evict { through }, tail, queue);
+            }
+            Decision::EndCopy => {
                 self.window_wait_clear();
-                let outcome = match (tail, self.screen.as_mut()) {
-                    (Some(tail), Some(screen)) => Some(screen.apply_window(
-                        WindowAction::TrimShown { through },
-                        rows,
-                        tail,
-                    )),
-                    _ => None,
-                };
-                if let Some(WindowOutcome::AppliedNeed(need)) = outcome {
-                    self.request_geometry(need.reserve, queue);
-                }
-                if let Some(WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)) = outcome {
-                    // A view may have shown them.
-                    queue.push_back(Step::Terminal(terminal::Event::Limited));
-                    self.window_progress();
-                }
+                queue.extend(self.give_up_copy().map(Step::Copies));
             }
             Decision::Write { body } => {
                 let Some(tail) = tail else {
@@ -540,28 +533,51 @@ impl Feeder {
         }
     }
 
-    /// What the policy goes by while the disk quota keeps the writing
-    /// stopped; none otherwise.
-    fn full_quota(&self) -> Option<FullQuota> {
-        let Phase::Paused {
-            stop: Stop::Quota { missing },
-            ..
-        } = self.spilling.phase()
-        else {
+    /// Carries out `cut`, which may take blocks a view shows: the views are
+    /// shown anew. Whether the lines went.
+    fn cut_shown(
+        &mut self,
+        cut: WindowAction,
+        tail: Option<ProtectedTail>,
+        queue: &mut VecDeque<Step>,
+    ) -> bool {
+        self.window_wait_clear();
+        let (Some(tail), Some(screen)) = (tail, self.screen.as_mut()) else {
+            return false;
+        };
+        match screen.apply_window(cut, WINDOW_ROWS, tail) {
+            WindowOutcome::Applied => {}
+            WindowOutcome::AppliedNeed(need) => self.request_geometry(need.reserve, queue),
+            WindowOutcome::Deferred | WindowOutcome::Stale => return false,
+        }
+        queue.push_back(Step::Terminal(terminal::Event::Limited));
+        self.window_progress();
+        true
+    }
+
+    /// What the policy goes by while writing is stopped for a want of room,
+    /// told in bytes, that dropping history may give; none otherwise.
+    fn no_room(&self) -> Option<NoRoom> {
+        let Phase::Paused { stop, .. } = self.spilling.phase() else {
             return None;
         };
+        let (room, bytes) = match stop {
+            Stop::Quota { missing } => (Room::Quota, missing),
+            Stop::NoSpace {
+                missing: Some(missing),
+            } => (Room::Disk, missing),
+            Stop::NoSpace { missing: None } | Stop::Refused | Stop::Failed => return None,
+        };
         if self.spilling.leaving() {
-            return Some(FullQuota::Leaving);
+            return Some(NoRoom::Leaving {
+                kept: self.spilling.kept(),
+            });
+        }
+        if self.spilling.futile() {
+            return None;
         }
         let held = self.screen.as_ref()?.held_records();
-        Some(if self.spilling.stuck() {
-            FullQuota::Stuck { held }
-        } else {
-            FullQuota::Missing {
-                bytes: missing,
-                held,
-            }
-        })
+        Some(NoRoom::Missing { room, bytes, held })
     }
 
     /// A write-budget wake resumes only the waiting window request after a
