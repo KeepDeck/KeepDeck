@@ -6,6 +6,7 @@ import { useTerminalHole } from "../../app/useTerminalHole";
 import { FindBar } from "./FindBar";
 import { useHoleLinks } from "./useHoleLinks";
 import { useFindBar } from "./useFindBar";
+import { useLateFrame } from "./useLateFrame";
 
 /** A hole's keyboard, as whoever gives its pane the keyboard holds it: the
  * ref its input is handed to, the ref of its find bar's field, and the way
@@ -20,7 +21,9 @@ export interface HoleKeyboard {
  * A hole in the page that `session`'s terminal shows through: the window's
  * display draws it in a layer below the page, at the box the terminal
  * surface measures off this element, so the hole itself draws nothing but
- * the hint a click on a link gets. Its input is where the keyboard and the
+ * the hint a click on a link gets and, in its bottom left, that its
+ * terminal's history is loading while the frame it is to show is late — the
+ * last one stays under it. Its input is where the keyboard and the
  * IME are focused, never seen — handed to whoever gives the hole the
  * keyboard through `keyboard`; what the person writes there reaches the
  * program only while `input` says so. Its terminal is counted in cells by
@@ -33,10 +36,10 @@ export interface HoleKeyboard {
  */
 export function TerminalHole({ session, input, form, keyboard, cwd }: { session: SessionId; input: boolean; form: HoleForm | null; keyboard: HoleKeyboard; cwd: string | null }) {
   const { links, hint } = useHoleLinks(cwd);
+  const late = useLateFrame(session);
   // The hole and its bar call on each other: the hole's Cmd+F and its
   // view's findings go to the bar, the bar's searches to the hole's view.
-  // Nothing shows yet that its frame is late.
-  const hole = useTerminalHole(session, input, form, { ...links, find: () => bar.find(), found: (findings) => bar.found(findings), late: () => {} });
+  const hole = useTerminalHole(session, input, form, { ...links, find: () => bar.find(), found: (findings) => bar.found(findings), late: late.told });
   const bar = useFindBar(hole.search, keyboard.field, keyboard.giveBack);
   return (
     <>
@@ -51,6 +54,11 @@ export function TerminalHole({ session, input, form, keyboard, cwd }: { session:
           autoCorrect="off"
           spellCheck={false}
         />
+        {late.words !== null && (
+          <div className="terminal-hole__late" role="status">
+            {late.words}
+          </div>
+        )}
         <PaneHintView hint={hint} />
       </div>
       {bar.view && (
