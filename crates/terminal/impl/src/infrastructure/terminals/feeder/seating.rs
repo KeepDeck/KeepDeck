@@ -3,12 +3,13 @@
 
 use std::collections::VecDeque;
 
-use keepdeck_vt::VtEmulator;
+use keepdeck_vt::{RenderView, VtEmulator};
 
 use super::{Feeder, Step};
-use crate::domain::frame::shown::Painted;
+use crate::domain::frame::shown::{Painted, Shown, Whole};
 use crate::domain::frame::{self, Overlay, Prepared};
 use crate::domain::search::Hit;
+use crate::domain::theme::TerminalTheme;
 use crate::domain::views::published::{self, Origin, Published};
 use crate::domain::views::relative::Outcome;
 use crate::domain::views::seating::{Miss, Screen, Seat};
@@ -25,16 +26,63 @@ pub(super) fn facts(screen: &VtEmulator) -> Screen {
     }
 }
 
-/// The rows `published` gives the next frame; none without it.
-fn painted(published: Option<&Published>) -> Painted<'_> {
-    published.map_or_else(Painted::default, Published::painted)
-}
-
 /// A frame painted but for its search's tints, with the hits to tint.
 pub(super) struct Made {
     pub prepared: Prepared,
     pub origin: Origin,
     pub hits: Vec<Hit>,
+}
+
+/// Paint what `take` reads of `screen` for `draw`, seated at `seat`, with
+/// the rows `published` has, and find its search's hits. The rows are
+/// painted before VT is told to keep them: what it keeps is what was read,
+/// not a range counted again. The history's rows on screen already are
+/// neither read nor searched again.
+fn make(
+    screen: &mut VtEmulator,
+    theme: &TerminalTheme,
+    draw: &Draw,
+    seat: Seat,
+    published: Option<&Published>,
+    take: impl for<'a> FnOnce(&RenderView<'a>, &Painted<'a>) -> Result<Whole<'a>, Miss>,
+) -> Result<Made, Miss> {
+    let overlay = Overlay {
+        found: None,
+        highlights: &draw.highlights,
+        cursor: draw.cursor,
+        preedit: draw.preedit.as_deref(),
+        bar: draw.bar,
+    };
+    let painted = published.map_or_else(Painted::default, Published::painted);
+    let (prepared, origin, fresh) = {
+        let view = screen.view_at(usize::from(draw.cols));
+        let whole = take(&view, &painted)?;
+        let origin = Origin {
+            seat,
+            measured: whole.measured,
+            history: whole.history,
+            colors: view.colors().clone(),
+        };
+        let prepared = frame::prepare(
+            &view,
+            whole.placement,
+            usize::from(draw.rows),
+            &whole.rows,
+            theme,
+            &overlay,
+        );
+        (prepared, origin, whole.fresh())
+    };
+    screen.show_prepared(draw.view.0, prepared.ids())?;
+    let hits = match (draw.found.as_deref(), prepared.text()) {
+        (Some(found), Some(text)) => published::hits(screen, found, text, fresh, published),
+        _ => Vec::new(),
+    };
+    Ok(Made {
+        prepared,
+        origin,
+        hits,
+    })
 }
 
 impl Feeder {
@@ -84,61 +132,52 @@ impl Feeder {
         };
         self.views.observe(facts(screen));
         let view = screen.view_for_step(usize::from(draw.cols));
-        let published = self.views.published(draw.view, seat, view.colors());
-        let painted = painted(published.as_deref());
+        let published = self.views.published(draw.view, &seat.stamp, view.colors());
+        let painted = published
+            .as_deref()
+            .map_or_else(Painted::default, Published::painted);
         self.views.hold(&view, draw, seat, screen.wipes(), &painted)
     }
 
-    /// The rows are painted before VT is told to keep them: what it keeps
-    /// is what was read, not a range counted again. The history's rows on
-    /// screen already are neither read nor searched again.
     fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<Made, Miss> {
         let Some(screen) = &mut self.screen else {
             return Err(Miss::Stale);
         };
         self.views.observe(facts(screen));
         let wipes = screen.wipes();
-        let overlay = Overlay {
-            found: None,
-            highlights: &draw.highlights,
-            cursor: draw.cursor,
-            preedit: draw.preedit.as_deref(),
-            bar: draw.bar,
-        };
         let colors = screen.view().colors();
-        let published = self.views.published(draw.view, seat, colors);
-        let painted = painted(published.as_deref());
-        let (prepared, origin, fresh) = {
-            let view = screen.view_at(usize::from(draw.cols));
-            let whole = self.views.gather(&view, draw, seat, wipes, &painted)?;
-            let origin = Origin {
-                seat: *seat,
-                measured: whole.measured,
-                history: whole.history,
-                colors: view.colors().clone(),
-            };
-            let prepared = frame::prepare(
-                &view,
-                whole.placement,
-                usize::from(draw.rows),
-                &whole.rows,
-                &self.theme,
-                &overlay,
-            );
-            (prepared, origin, whole.fresh())
-        };
-        screen.show_prepared(draw.view.0, prepared.ids())?;
-        let hits = match (draw.found.as_deref(), prepared.text()) {
-            (Some(found), Some(text)) => {
-                published::hits(screen, found, text, fresh, published.as_deref())
-            }
-            _ => Vec::new(),
-        };
-        Ok(Made {
-            prepared,
-            origin,
-            hits,
-        })
+        let published = self.views.published(draw.view, &seat.stamp, colors);
+        let views = &mut self.views;
+        make(
+            screen,
+            &self.theme,
+            draw,
+            *seat,
+            published.as_deref(),
+            |view, painted| views.gather(view, draw, seat, wipes, painted),
+        )
+    }
+
+    /// The frame on screen in `draw`'s view painted again: the range it was
+    /// measured at, its live rows as they are now. None when that range
+    /// cannot be told by the screen any more or misses a record, which is
+    /// not asked for.
+    pub(super) fn refreshed_frame(&mut self, draw: &Draw) -> Option<Made> {
+        let screen = self.screen.as_mut()?;
+        self.views.observe(facts(screen));
+        let view = screen.view_for_step(usize::from(draw.cols));
+        let stamp = self.views.stamp(&view, screen.wipes());
+        let published = self.views.published(draw.view, &stamp, view.colors())?;
+        let Origin { seat, measured, .. } = *published.origin();
+        make(
+            screen,
+            &self.theme,
+            draw,
+            Seat { stamp, ..seat },
+            Some(&*published),
+            |view, painted| Ok(Shown::of(measured).read(view, painted)?),
+        )
+        .ok()
     }
 
     fn seat_frame(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) -> Option<Seat> {

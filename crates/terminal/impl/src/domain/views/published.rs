@@ -74,6 +74,10 @@ impl Published {
         self.origin.seat.stamp.keeps(now, oldest) && self.origin.colors == *colors
     }
 
+    pub(crate) fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
     /// Its rows, for the next frame to take the history's from.
     pub(crate) fn painted(&self) -> Painted<'_> {
         Painted {

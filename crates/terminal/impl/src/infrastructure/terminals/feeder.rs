@@ -70,7 +70,7 @@ use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
 use crate::domain::display::FrameSource;
-use crate::domain::frame::Viewport;
+use crate::domain::frame::{Caret, Thumb, Viewport};
 use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Jumps};
 use crate::domain::keys::{self, Input, Route, Writer};
@@ -994,6 +994,7 @@ impl Feeder {
         match effect {
             views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
             views::Effect::Draw(draw) => self.draw(&draw, queue),
+            views::Effect::Refresh(draw) => self.refresh(&draw, queue),
             views::Effect::Anchor { view, attempt } => {
                 if let Some(screen) = &self.screen {
                     self.views.observe(seating::facts(screen));
@@ -1142,6 +1143,35 @@ impl Feeder {
         let Some((seated, made)) = self.whole_frame(draw, queue) else {
             return;
         };
+        let (caret, thumb) = self.put(draw, made);
+        queue.push_front(Step::Views(views::Event::Seated {
+            view: draw.view,
+            attempt: seated.attempt,
+            position: seated.position,
+            used: draw.by,
+            caret,
+            thumb,
+        }));
+    }
+
+    /// The frame on screen in `draw`'s view shown again with what `draw`
+    /// lays over it, and the view told. Its rows are those of the frame
+    /// shown last, so it never brings back one from before.
+    fn refresh(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
+        let Some(made) = self.refreshed_frame(draw) else {
+            return;
+        };
+        let (caret, thumb) = self.put(draw, made);
+        queue.push_front(Step::Views(views::Event::Refreshed {
+            view: draw.view,
+            caret,
+            thumb,
+        }));
+    }
+
+    /// `made`, tinted, shown in `draw`'s view and kept by the views as what
+    /// it shows; where its text input and its thumb stand.
+    fn put(&mut self, draw: &Draw, made: seating::Made) -> (Option<Caret>, Option<Thumb>) {
         let found = draw.found.as_deref();
         let tints = found.map_or_else(Vec::new, |found| found.tinted(&made.hits));
         let (built, starts) = made.prepared.finish(&tints, &self.theme);
@@ -1160,14 +1190,7 @@ impl Feeder {
             let published = Published::new(frame, starts, made.origin, found);
             self.views.publish(draw.view, published);
         }
-        queue.push_front(Step::Views(views::Event::Seated {
-            view: draw.view,
-            attempt: seated.attempt,
-            position: seated.position,
-            used: draw.by,
-            caret: built.caret,
-            thumb,
-        }));
+        (built.caret, thumb)
     }
 }
 

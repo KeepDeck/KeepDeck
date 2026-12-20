@@ -300,13 +300,26 @@ impl Shown {
             .then(|| self.measured.oldest())
     }
 
+    /// None of `measured` read yet.
+    pub(crate) fn of(measured: Measured) -> Self {
+        Self {
+            measured,
+            painted: 0,
+            rows: Vec::new(),
+            next: measured.first,
+            remaining: measured.limit,
+        }
+    }
+
     /// Leave to `painted` the rows it begins with, and answer with which of
-    /// its they are. A range counting on others, of a frame that no longer
-    /// serves, is read from its start.
+    /// its they are. A range already begun goes on with as many as it left
+    /// then, though the frame may have more by now; one whose frame no
+    /// longer has them is read from its start.
     fn lean(&mut self, painted: &Painted<'_>) -> Range<usize> {
         let Measured { first, limit, .. } = self.measured;
         let leading = painted.leading(&self.measured);
-        if leading.len() != self.painted {
+        let begun = self.painted > 0 || !self.rows.is_empty();
+        if !begun || leading.len() < self.painted {
             self.painted = leading.len();
             self.rows.clear();
             self.next = match painted.rows.get(leading.end) {
@@ -315,7 +328,7 @@ impl Shown {
             };
             self.remaining = limit - leading.len();
         }
-        leading
+        leading.start..leading.start + self.painted
     }
 
     /// Take over the history's rows from where the range stopped, but for
@@ -482,18 +495,12 @@ fn advance(
             ),
         };
         let ready = |first, above, limit| {
-            Outcome::Ready(Shown {
-                measured: Measured {
-                    plan,
-                    first,
-                    above,
-                    limit,
-                },
-                painted: 0,
-                rows: Vec::new(),
-                next: first,
-                remaining: limit,
-            })
+            Outcome::Ready(Shown::of(Measured {
+                plan,
+                first,
+                above,
+                limit,
+            }))
         };
         let (top, first, above) = match phase {
             Phase::Bottom => return ready(position, 0, distance.saturating_add(1)),

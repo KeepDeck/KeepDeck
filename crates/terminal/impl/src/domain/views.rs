@@ -520,6 +520,14 @@ pub enum Event {
         caret: Option<Caret>,
         thumb: Option<Thumb>,
     },
+    /// `view`'s frame on screen was drawn again ([`Effect::Refresh`]), its
+    /// text input at `caret` and its thumb at `thumb`: the view stands, and
+    /// owes, as it did.
+    Refreshed {
+        view: ViewId,
+        caret: Option<Caret>,
+        thumb: Option<Thumb>,
+    },
     /// The exact height a view waited for is counted, or cannot be: where
     /// `wanted` puts the view by it.
     Jumped {
@@ -612,6 +620,12 @@ pub enum Effect {
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
     /// [`Event::Seated`].
     Draw(Draw),
+    /// Draw the frame on screen in a view again, with what is laid over it
+    /// as it is now: the same rows, wherever the view is to go and whatever
+    /// it waits for. Nothing is seated or asked for, and the answer is
+    /// [`Event::Refreshed`] — none, and the frame stays, when its rows are
+    /// not at hand any more.
+    Refresh(Draw),
     /// A wheel turn for the terminal's screen to place: `lines` whole lines
     /// at `event`, or a scroll of the view by `by` points ([`Event::Scrolled`]
     /// at `at`).
@@ -876,6 +890,19 @@ impl Views {
             row.owed -= by;
             row.scrolled = true;
         })
+    }
+
+    /// The views once `view` is drawn with its text input at `caret`: told
+    /// when it moved — only in the view with the focus, and kept while the
+    /// cursor's line is not shown.
+    fn caret_at(mut self, view: ViewId, caret: Option<Caret>) -> Next<Views, Effect> {
+        match caret {
+            Some(caret) if self.focused == Some(view) && self.caret != Some((view, caret)) => {
+                self.caret = Some((view, caret));
+                to(self).run(Effect::Caret { view, caret })
+            }
+            _ => to(self),
+        }
     }
 
     /// The blink started anew, shown — its timer counts from now — if the
@@ -1266,7 +1293,9 @@ impl Row {
 /// went while its view stays, its Find answered or not — that fact; then, for each view drawn anew
 /// by anything but the pointer's own events, whose pointer holds nothing
 /// over its text, a read of what lies under the pointer now: the text may
-/// have moved under it. Every effect comes from here; [`work`] owes only
+/// have moved under it. A view that is to stand where it was, on the same
+/// screen, is not drawn anew: the frame it shows is refreshed, with only
+/// what is laid over it made again. Every effect comes from here; [`work`] owes only
 /// timers.
 pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // The pointer's own events read what lies under it themselves.
@@ -1275,6 +1304,12 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     let wrote = matches!(event, Event::Wrote(Writer::Person));
     let relaid = matches!(event, Event::Laid(_) | Event::Metrics(_) | Event::Scroller(_));
+    // What its views show may be others with the same targets.
+    let anew = relaid
+        || matches!(
+            event,
+            Event::Changed { .. } | Event::Loaded { .. } | Event::Jumped { .. }
+        );
     let wheel = match &event {
         Event::Scrolled { view, by, .. } | Event::Wheel { view, by, .. }
             if by.is_finite() && *by != 0.0 => Some((*view, *by > 0.0)),
@@ -1293,6 +1328,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let revision = after.geometry.revision;
     let mut before_draw = Vec::new();
     let mut after_draw = Vec::new();
+    let mut moved = Vec::new();
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1321,6 +1357,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 *last = last.next();
                 row.renew(*last);
+                moved.push(view);
                 row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
@@ -1369,7 +1406,16 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         })
         .collect();
     // The effects were built during the decision, before targets were
-    // compared. Publish the attempt the row now holds on every draw.
+    // compared. A draw that moves nothing only refreshes the frame on
+    // screen, whatever its view waits for.
+    next.effects = std::mem::take(&mut next.effects)
+        .into_iter()
+        .map(|effect| match effect {
+            Effect::Draw(draw) if !anew && !moved.contains(&draw.view) => Effect::Refresh(draw),
+            effect => effect,
+        })
+        .collect();
+    // Publish the attempt the row now holds on every other draw.
     let mut again = Vec::new();
     next.effects.retain_mut(|effect| {
         match effect {
@@ -1761,19 +1807,16 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // follows.
                 row.glide = None;
             }
-            let next = match caret {
-                // Where the text input stands, told when it moved — only in
-                // the view with the focus, and kept while the cursor's line
-                // is not shown.
-                Some(caret)
-                    if state.focused == Some(view) && state.caret != Some((view, caret)) =>
-                {
-                    next.caret = Some((view, caret));
-                    to(next).run(Effect::Caret { view, caret })
-                }
-                _ => to(next),
-            };
+            let next = next.caret_at(view, caret);
             under.into_iter().fold(next, Next::run)
+        }
+        Event::Refreshed { view, caret, thumb } => {
+            let mut next = state.clone();
+            let Some(row) = next.rows.get_mut(&view) else {
+                return stay();
+            };
+            row.thumb = thumb;
+            next.caret_at(view, caret)
         }
         Event::Jumped { wanted, answer } => jump::answered(state, wanted, answer),
         Event::Pointer {

@@ -118,6 +118,15 @@ pub(crate) enum Miss {
     Lost,
 }
 
+impl From<Halt> for Miss {
+    fn from(halt: Halt) -> Self {
+        match halt {
+            Halt::Need(need) => Self::Need(need),
+            Halt::Short | Halt::Lost => Self::Lost,
+        }
+    }
+}
+
 impl From<ShowError> for Miss {
     fn from(error: ShowError) -> Self {
         match error {
@@ -251,16 +260,16 @@ impl Views {
     }
 
     /// The frame on screen in `view`, while its history rows read the same,
-    /// in these `colors`, where `seat` was found.
+    /// in these `colors`, on the screen of `stamp`.
     pub(crate) fn published(
         &self,
         view: ViewId,
-        seat: &Seat,
+        stamp: &Stamp,
         colors: &Colors,
     ) -> Option<Arc<Published>> {
         let published = self.rows.get(&view)?.published.as_ref()?;
         published
-            .stands(&seat.stamp, colors)
+            .stands(stamp, colors)
             .then(|| Arc::clone(published))
     }
 
