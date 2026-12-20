@@ -273,6 +273,7 @@ impl Views {
             row.jump = None;
             row.renew(attempt);
             row.read = FrameRead::Idle;
+            row.corners.forgive();
         }
     }
 }
@@ -307,6 +308,7 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     // it is withdrawn after.
     let read = row.read.cancel(wanted.view);
     row.read = FrameRead::Idle;
+    row.corners.forgive();
     row.gathering = None;
     row.reseated = false;
     read.into_iter().fold(next.drawn([wanted.view]), Next::run)

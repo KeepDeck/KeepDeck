@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
 
+use super::corners::Missing;
 use super::jump::Landed;
 use super::published::Published;
 use super::relative::{self, Outcome, Progress, Tail};
@@ -115,6 +116,9 @@ pub(crate) enum Miss {
     /// This record of the range is not in memory. The rows read so far wait
     /// for it with the target.
     Need(Need),
+    /// The range is whole, and waits so for a corner of the rectangle over
+    /// it.
+    Corner(Missing),
     /// Rows of the range are gone, or no longer follow one another.
     Lost,
 }
@@ -427,9 +431,9 @@ impl Views {
         };
         match self.area(draw, screen, &seat.stamp, &whole.rows) {
             Ok(area) => Ok((whole, area)),
-            Err(need) => {
+            Err(missing) => {
                 self.suspend(draw.view, seat, Suspended::Rows(whole.into_range()));
-                Err(Miss::Need(need))
+                Err(Miss::Corner(missing))
             }
         }
     }
@@ -450,7 +454,7 @@ impl Views {
             Ok(live) => self
                 .area(draw, screen, &seat.stamp, &range.rows(painted, live))
                 .map(|_| ())
-                .map_err(Miss::Need),
+                .map_err(Miss::Corner),
             Err(Halt::Need(need)) => Err(Miss::Need(need)),
             Err(Halt::Short | Halt::Lost) => return Err(Miss::Lost),
         };

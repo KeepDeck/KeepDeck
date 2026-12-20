@@ -123,8 +123,13 @@ impl Feeder {
                 Ok(taken) => return Some((seat.seated, taken)),
                 Err(miss) => miss,
             };
-            if let Miss::Need(need) = miss {
-                self.request_frame_read(draw.view, draw.attempt, need, None, queue);
+            let missing = match miss {
+                Miss::Need(need) => Some((need, None)),
+                Miss::Corner(corner) => Some((corner.need, Some(corner.point))),
+                Miss::Stale | Miss::Lost => None,
+            };
+            if let Some((need, corner)) = missing {
+                self.request_frame_read(draw.view, draw.attempt, need, None, corner, queue);
             }
             if !self.views.reseat(draw.view, draw.attempt, miss) {
                 return None;
@@ -185,7 +190,7 @@ impl Feeder {
             |view, painted| {
                 let whole = Shown::of(measured).read(view, painted)?;
                 let area = views.area(draw, view, &stamp, &whole.rows);
-                Ok((whole, area.map_err(Miss::Need)?))
+                Ok((whole, area.map_err(Miss::Corner)?))
             },
         )
         .ok()
@@ -202,7 +207,7 @@ impl Feeder {
             Outcome::Absolute => views::seat(&screen.view_at(cols), draw, wipes),
             Outcome::Ready(seated) => seated,
             Outcome::Need { need, progress } => {
-                self.request_frame_read(draw.view, draw.attempt, need, Some(progress), queue);
+                self.request_frame_read(draw.view, draw.attempt, need, Some(progress), None, queue);
                 return None;
             }
         };

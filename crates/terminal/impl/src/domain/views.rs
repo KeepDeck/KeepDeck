@@ -385,6 +385,9 @@ enum FrameRead {
         /// Where the search for the position goes on. None when the view is
         /// seated and reads its rows: the row's gathering holds that.
         walk: Option<Arc<seating::Walk>>,
+        /// The corner of its rectangle it is for: the frame's rows are all
+        /// there.
+        corner: Option<TextPoint>,
     },
     /// Keep the last ID so a delayed Waiting cannot reopen a finished read,
     /// and the walk that read was for until the view is seated.
@@ -521,7 +524,8 @@ pub enum Event {
     /// before each change of the screen.
     Blinks(bool),
     /// Register the draw's missing record before submitting its read: for
-    /// the position `progress` looks for, or else for the rows of a frame
+    /// the position `progress` looks for, for the `corner` of the rectangle
+    /// over a frame whose rows are there, or else for the rows of a frame
     /// already seated.
     Waiting {
         view: ViewId,
@@ -529,6 +533,7 @@ pub enum Event {
         request: RequestId,
         need: Need,
         progress: Option<relative::Progress>,
+        corner: Option<TextPoint>,
     },
     /// Go on with this target once its exact request has loaded.
     Loaded {
@@ -536,7 +541,9 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
     },
-    /// Leave the last frame in place and stop requesting reads for this target.
+    /// Leave the last frame in place and stop requesting reads for this
+    /// target; for a corner, draw the frame without its rectangle
+    /// ([`corners`]).
     Failed {
         view: ViewId,
         attempt: Attempt,
@@ -1479,7 +1486,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let anew = relaid
         || matches!(
             event,
-            Event::Changed { .. } | Event::Loaded { .. } | Event::Jumped { .. }
+            Event::Changed { .. }
+                | Event::Loaded { .. }
+                | Event::Failed { .. }
+                | Event::Jumped { .. }
         );
     let wheel = match &event {
         Event::Scrolled { view, by, .. } | Event::Wheel { view, by, .. }
@@ -1539,6 +1549,9 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
                     row.read = FrameRead::Idle;
                 }
+                if !refresh {
+                    row.corners.forgive();
+                }
                 if let (Some(up), Some(old)) = (turn, before) {
                     before_draw.extend(state.continue_wheel(view, old, row, up));
                 }
@@ -1555,6 +1568,15 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     });
                 }
             }
+            if row.waits_for_gone_corner() {
+                // Another corner may take the same record: the read is
+                // withdrawn after the draw, which is a whole one, though
+                // the view stands where it did.
+                after_draw.extend(row.read.cancel(view));
+                row.read = FrameRead::Idle;
+                moved.push(view);
+            }
+            row.forgive_gone_corner();
             if !settles && before.is_some_and(|old| !row.same_target(old)) {
                 // The click was on what the view showed before.
                 row.opening = None;
@@ -1883,6 +1905,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             request,
             need,
             progress,
+            corner,
         } => {
             if !state.shown(view)
                 || !state.rows.get(&view).is_some_and(|row| {
@@ -1899,6 +1922,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     request,
                     need,
                     walk: progress.map(|progress| Arc::new(state.geometry.walk(progress))),
+                    corner,
                 };
             }
             to(next).run(Effect::RequestRead { view, request, need })
@@ -1920,6 +1944,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 request: current,
                 need,
                 ref walk,
+                corner,
             } = target.read else {
                 return stay();
             };
@@ -1940,6 +1965,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 let draw = next.rows.get(&view).map(|row| next.hold_draw(view, row));
                 draw.into_iter().map(Effect::Resume).fold(to(next), Next::run)
+            } else if let Some(point) = corner {
+                // The rows read wait on, and are shown without it.
+                row.read = FrameRead::Idle;
+                row.corners.refuse(point, need);
+                next.drawn([view])
             } else {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete.

@@ -13,6 +13,7 @@ use keepdeck_vt::{
 };
 
 use super::{Feeder, Flow, Inbound, Step};
+use crate::domain::frame::TextPoint;
 use crate::domain::jumps;
 use crate::domain::layout::ViewId;
 use crate::domain::packing::Kind;
@@ -68,6 +69,7 @@ impl Feeder {
         attempt: views::Attempt,
         need: Need,
         progress: Option<views::relative::Progress>,
+        corner: Option<TextPoint>,
         queue: &mut VecDeque<Step>,
     ) {
         let Some(id) = self.next_frame_request else {
@@ -80,6 +82,7 @@ impl Feeder {
                 request: RequestId(id),
                 need,
                 progress,
+                corner,
             },
             queue,
         );
