@@ -350,7 +350,9 @@ impl SpillDir {
                 Err(ReserveError::Quota { missing }) => {
                     return Err(WriteError::Quota { missing })
                 }
-                Err(ReserveError::NoSpace) => return Err(WriteError::NoSpace),
+                Err(ReserveError::NoSpace { missing }) => {
+                    return Err(WriteError::NoSpace { missing })
+                }
                 Err(ReserveError::FreeSpace(error)) => return Err(WriteError::FreeSpace(error)),
             },
             None => None,

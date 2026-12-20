@@ -24,9 +24,9 @@ pub(crate) enum ReserveError {
     /// The instance quota cannot fit this record: `missing` bytes of it must
     /// be freed first.
     Quota { missing: u64 },
-    /// The filesystem's free space cannot fit this record, the unfinished
-    /// reservations and the floor kept after them.
-    NoSpace,
+    /// The filesystem's free space is `missing` bytes short of this record,
+    /// the unfinished reservations and the floor kept after them.
+    NoSpace { missing: u64 },
     /// Reading the filesystem's available space failed.
     FreeSpace(io::Error),
 }
@@ -90,12 +90,9 @@ impl Quota {
             state.reserved
         };
         let free = (self.available.as_ref())(path).map_err(ReserveError::FreeSpace)?;
-        let required = reserved_before
-            .checked_add(bytes)
-            .and_then(|value| value.checked_add(self.min_free))
-            .ok_or(ReserveError::NoSpace)?;
-        if free < required {
-            return Err(ReserveError::NoSpace);
+        let required = u128::from(reserved_before) + u128::from(bytes) + u128::from(self.min_free);
+        if let Some(missing) = lacking(required, free) {
+            return Err(ReserveError::NoSpace { missing });
         }
         let mut state = self.lock();
         self.fits(&state, bytes)?;
@@ -112,11 +109,9 @@ impl Quota {
     /// for a record too large for an empty quota.
     fn fits(&self, state: &State, bytes: u64) -> Result<(), ReserveError> {
         let charged = u128::from(state.used) + u128::from(state.reserved) + u128::from(bytes);
-        match charged.saturating_sub(u128::from(self.limit)) {
-            0 => Ok(()),
-            missing => Err(ReserveError::Quota {
-                missing: u64::try_from(missing).unwrap_or(u64::MAX),
-            }),
+        match lacking(charged, self.limit) {
+            None => Ok(()),
+            Some(missing) => Err(ReserveError::Quota { missing }),
         }
     }
 
@@ -177,6 +172,14 @@ impl Drop for Reservation {
             self.active = false;
             self.quota.release_reserved(self.bytes);
         }
+    }
+}
+
+/// How much `room` lacks for `needed`; none when it is enough.
+fn lacking(needed: u128, room: u64) -> Option<u64> {
+    match needed.saturating_sub(u128::from(room)) {
+        0 => None,
+        missing => Some(u64::try_from(missing).unwrap_or(u64::MAX)),
     }
 }
 

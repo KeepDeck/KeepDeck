@@ -101,8 +101,8 @@ pub(crate) enum SpillWriteOutcome {
     /// No record was written, including closed or not-open sessions. The
     /// owner cancels the original spill job to free its VT cell and releases
     /// the reservation; a retry uses a new Reserve id while the source stays
-    /// available. `record_len` is the whole record's, in bytes.
-    Failed { error: WriteError, record_len: u64 },
+    /// available.
+    Failed(WriteError),
     /// The worker panicked while preparing or writing. The owner cancels
     /// the original spill job to free its VT cell and releases the
     /// reservation, keeping the source available.
@@ -232,10 +232,7 @@ impl Worker {
                 let history = self.history.as_deref();
                 match self.spill.write(history, sender, &prepared) {
                     Ok(()) => SpillWriteOutcome::Written(prepared.confirm()),
-                    Err(error) => SpillWriteOutcome::Failed {
-                        error,
-                        record_len: prepared.parts().descriptor().record_len,
-                    },
+                    Err(error) => SpillWriteOutcome::Failed(error),
                 }
             }
             Err(refusal) => SpillWriteOutcome::Refused(refusal),

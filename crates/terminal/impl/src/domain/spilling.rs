@@ -10,10 +10,12 @@
 //! pauses the phase, which keeps the reason ([`Stop`]) until it goes on; a new
 //! readiness fact, confirmed space release, depth change or cleanup may start
 //! at most one new attempt per event. A repeated failure pauses again without
-//! another attempt, for its own reason. Output is not an event of this machine,
-//! and its one timer, for removals, never resumes a pause. A closed generation
-//! is absorbing. A permanent preparation refusal is executed through `Refuse`
-//! and the machine continues with the next candidate.
+//! another attempt, for its own reason. A pause for a full disk or a passing
+//! failure is also ended by the program's output, once [`WRITE_RETRY`] is
+//! over: with none coming nothing piles up, so nothing is tried. No timer
+//! resumes a pause by itself. A closed generation is absorbing. A permanent
+//! preparation refusal is executed through `Refuse` and the machine continues
+//! with the next candidate.
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
@@ -50,6 +52,9 @@ use keepdeck_vt::Reserve;
 /// How long after removals failed they are tried again.
 pub const REMOVAL_RETRY: Duration = Duration::from_secs(1);
 
+/// How long after a failed write output does not have it tried again.
+pub const WRITE_RETRY: Duration = Duration::from_secs(10);
+
 /// One spill-write attempt minted by this machine. The feeder forms the VT
 /// [`Reserve`] with this attempt's numeric id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,8 +72,13 @@ pub enum Phase {
     /// One spill job is out for this attempt.
     Active { keep: usize, attempt: AttemptId },
     /// Writing is paused, for the reason `stop` names; the source is
-    /// preserved in VT and a new resume fact may try again.
-    Paused { keep: usize, stop: Stop },
+    /// preserved in VT and a new resume fact may try again: output too once
+    /// it has `rested`.
+    Paused {
+        keep: usize,
+        stop: Stop,
+        rested: bool,
+    },
     /// The generation is closed and no fact revives it.
     Closed,
 }
@@ -79,13 +89,26 @@ pub enum Stop {
     /// The quota shared by every terminal lacked `missing` bytes to fit a
     /// record.
     Quota { missing: u64 },
-    /// The disk had no room for a record of `required` bytes: less was free
-    /// than it takes with what is kept free, or it filled up as it was
-    /// written.
-    NoSpace { required: u64 },
+    /// The disk had no room for a record: it lacked `missing` bytes of what
+    /// the record takes with what is kept free, or, with none named, filled up
+    /// as it was written.
+    NoSpace { missing: Option<u64> },
+    /// The record itself was refused: another try would do no better.
+    Refused,
     /// Anything else: a disk error, free space that could not be read, or a
-    /// worker panic.
+    /// worker panic. It may pass.
     Failed,
+}
+
+impl Stop {
+    /// Whether output has the write tried again. Room under the quota is told
+    /// of when it comes.
+    fn retried(self) -> bool {
+        match self {
+            Stop::NoSpace { .. } | Stop::Failed => true,
+            Stop::Quota { .. } | Stop::Refused => false,
+        }
+    }
 }
 
 /// The I/O failure facts a worker reports before the phase decision.
@@ -194,6 +217,10 @@ pub enum Event {
     },
     /// The wait of this round of failed removals is over.
     RemovalRetry { round: u64 },
+    /// The program's output came.
+    Output,
+    /// The pause lasted [`WRITE_RETRY`].
+    Rested,
 }
 
 /// What the feeder executes after a decision.
@@ -641,13 +668,28 @@ impl Spilling {
     }
 }
 
-/// The timer the state needs: the wait of the round of failed removals. A
-/// closed generation needs none.
+/// The timers the state needs: the wait of the round of failed removals, and
+/// a pause's before output may end it. Two pauses have a write between them,
+/// so each has its own wait. A closed generation needs none.
 pub fn work(state: &Spilling) -> Owed<Effect, Event> {
-    if !state.retry_due || state.phase == Phase::Closed {
-        return Owed::nothing();
+    let mut owed = Owed::nothing();
+    if state.phase == Phase::Closed {
+        return owed;
     }
-    Owed::nothing().after(REMOVAL_RETRY, Event::RemovalRetry { round: state.round })
+    if state.retry_due {
+        owed = owed.after(REMOVAL_RETRY, Event::RemovalRetry { round: state.round });
+    }
+    if let Phase::Paused {
+        stop,
+        rested: false,
+        ..
+    } = state.phase
+    {
+        if stop.retried() {
+            owed = owed.after(WRITE_RETRY, Event::Rested);
+        }
+    }
+    owed
 }
 
 /// Applies one fact to the spill state and returns the effects the feeder
@@ -792,6 +834,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                                 next.phase = Phase::Paused {
                                     keep,
                                     stop: failure.stop(),
+                                    rested: false,
                                 };
                             }
                         }
@@ -813,6 +856,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                                     next.phase = Phase::Paused {
                                         keep,
                                         stop: failure.stop(),
+                                        rested: false,
                                     };
                                 }
                             }
@@ -830,16 +874,15 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             next.target = None;
         }
         Event::SpaceReleased => emit_space_released(&mut next, &mut effects),
-        Event::Cleaned => {
-            if next.window {
-                if matches!(next.phase, Phase::Paused { .. }) {
-                    next.space_released = false;
-                    next.phase = Phase::Idle;
-                    next.target = None;
-                }
-            } else if let Phase::Paused { keep, .. } = next.phase {
-                next.space_released = false;
-                begin(&mut next, keep, true, &mut effects);
+        Event::Cleaned => resume(&mut next, &mut effects),
+        Event::Output => {
+            if matches!(next.phase, Phase::Paused { rested: true, .. }) {
+                resume(&mut next, &mut effects);
+            }
+        }
+        Event::Rested => {
+            if let Phase::Paused { rested, .. } = &mut next.phase {
+                *rested = true;
             }
         }
         Event::LastFragmentGone { reserve } => {
@@ -963,25 +1006,25 @@ fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
 /// consumes it immediately for one attempt, an active write defers one
 /// coalesced signal until that attempt's outcome, and other phases ignore it.
 fn emit_space_released(next: &mut Spilling, effects: &mut Vec<Effect>) {
-    if next.window {
-        match next.phase {
-            Phase::Paused { .. } => {
-                next.space_released = false;
-                next.phase = Phase::Idle;
-                next.target = None;
-            }
-            Phase::Active { .. } => next.space_released = true,
-            _ => {}
-        }
-        return;
-    }
     match next.phase {
-        Phase::Paused { keep, .. } => {
-            next.space_released = false;
-            begin(next, keep, true, effects);
-        }
+        Phase::Paused { .. } => resume(next, effects),
         Phase::Active { .. } => next.space_released = true,
         _ => {}
+    }
+}
+
+/// A pause ended: one new attempt, which the window policy chooses itself
+/// when it drives the writing. Any other phase stays.
+fn resume(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    let Phase::Paused { keep, .. } = next.phase else {
+        return;
+    };
+    next.space_released = false;
+    if next.window {
+        next.phase = Phase::Idle;
+        next.target = None;
+    } else {
+        begin(next, keep, true, effects);
     }
 }
 

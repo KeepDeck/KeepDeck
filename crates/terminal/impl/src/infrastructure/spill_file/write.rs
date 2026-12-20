@@ -31,9 +31,9 @@ pub(crate) enum WriteError {
     /// The instance quota lacks `missing` bytes to fit the record; no file
     /// was opened.
     Quota { missing: u64 },
-    /// The free space, less what is kept of it, cannot fit the record; no
-    /// file was opened.
-    NoSpace,
+    /// The free space, less what is kept of it, is `missing` bytes short of
+    /// the record; no file was opened.
+    NoSpace { missing: u64 },
     /// The free-space query itself failed before a file was opened.
     FreeSpace(io::Error),
     /// Refused before a file was created or registered.

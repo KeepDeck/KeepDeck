@@ -91,7 +91,7 @@ impl Feeder {
         );
     }
 
-    /// Applies one machine decision, arms the timer its state owes now, and
+    /// Applies one machine decision, arms the timers its state owes now, and
     /// executes its effects in order. Every effect works only on the
     /// settlement of the active attempt, so a stale or foreign result cannot
     /// touch the current VT cell or reservation.
@@ -345,9 +345,9 @@ impl Feeder {
                 settlement.refusal = Some(refusal);
                 Event::Refused { attempt }
             }
-            SpillWriteOutcome::Failed { error, record_len } => Event::Failed {
+            SpillWriteOutcome::Failed(error) => Event::Failed {
                 attempt,
-                failure: io_failure(&error, record_len),
+                failure: io_failure(&error),
                 ready: self.packer.history_ready(),
             },
             SpillWriteOutcome::Panicked => Event::Failed {
@@ -373,14 +373,28 @@ impl Feeder {
             return Flow::On;
         }
         let outcome = removal_outcome(&outcome);
-        let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
-        self.spill_event(Event::RemovalResult { reserve, outcome });
-        if paused && !matches!(self.spilling.phase(), Phase::Paused { .. }) {
-            self.window_facts_changed();
-        } else {
+        if !self.spill_resumed(Event::RemovalResult { reserve, outcome }) {
             self.window_delay_changed();
         }
         Flow::On
+    }
+
+    /// The program's output came: writing paused for long enough is tried
+    /// again.
+    pub(super) fn spill_output(&mut self) {
+        self.spill_resumed(Event::Output);
+    }
+
+    /// Feeds `event` to the machine, and has the window policy look again if
+    /// it ended a pause; whether it did.
+    fn spill_resumed(&mut self, event: Event) -> bool {
+        let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
+        self.spill_event(event);
+        let resumed = paused && !matches!(self.spilling.phase(), Phase::Paused { .. });
+        if resumed {
+            self.window_facts_changed();
+        }
+        resumed
     }
 
     /// Accounts the removal outcome carried by every read result once before
@@ -395,11 +409,7 @@ impl Feeder {
             return;
         }
         let outcome = removal_outcome(&removal);
-        let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
-        self.spill_event(Event::ReadRemoval { reserve, outcome });
-        if paused && !matches!(self.spilling.phase(), Phase::Paused { .. }) {
-            self.window_facts_changed();
-        } else {
+        if !self.spill_resumed(Event::ReadRemoval { reserve, outcome }) {
             self.window_delay_changed();
         }
     }
@@ -455,14 +465,11 @@ fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
     }
 }
 
-/// Translates the worker's I/O error shape, met by a record of `record_len`
-/// bytes, into domain facts; the domain decides whether those facts mean
-/// waiting, pause or a closed generation. A disk that filled up during the
-/// write is out of space as one found full before it is.
-fn io_failure(error: &WriteError, record_len: u64) -> WriteFailure {
-    let no_space = WriteFailure::Stopped(Stop::NoSpace {
-        required: record_len,
-    });
+/// Translates the worker's I/O error shape into domain facts; the domain
+/// decides whether those facts mean waiting, pause or a closed generation. A
+/// disk, or the user's quota on it, that filled up during the write is out of
+/// space as one found full before it is, but does not tell how much it lacks.
+fn io_failure(error: &WriteError) -> WriteFailure {
     match error {
         WriteError::Closed => WriteFailure::Closed,
         WriteError::Refused(Error::Io(error))
@@ -473,16 +480,24 @@ fn io_failure(error: &WriteError, record_len: u64) -> WriteFailure {
         WriteError::Quota { missing } => {
             WriteFailure::Stopped(Stop::Quota { missing: *missing })
         }
-        WriteError::NoSpace => no_space,
+        WriteError::NoSpace { missing } => WriteFailure::Stopped(Stop::NoSpace {
+            missing: Some(*missing),
+        }),
         WriteError::Refused(Error::Io(error))
         | WriteError::Cleaned(error)
         | WriteError::Leftover { write: error, .. }
-            if error.kind() == io::ErrorKind::StorageFull =>
+            if matches!(
+                error.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            ) =>
         {
-            no_space
+            WriteFailure::Stopped(Stop::NoSpace { missing: None })
+        }
+        WriteError::Refused(Error::Record(_) | Error::WrongReserve) => {
+            WriteFailure::Stopped(Stop::Refused)
         }
         WriteError::FreeSpace(_)
-        | WriteError::Refused(_)
+        | WriteError::Refused(Error::Io(_))
         | WriteError::Cleaned(_)
         | WriteError::Leftover { .. } => WriteFailure::Stopped(Stop::Failed),
     }

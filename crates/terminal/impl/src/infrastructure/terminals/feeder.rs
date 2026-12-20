@@ -507,7 +507,13 @@ impl Feeder {
 
     fn dispatch(&mut self, message: Inbound) -> Flow {
         match message {
-            Inbound::Output(bytes) => self.output(&bytes),
+            Inbound::Output(bytes) => {
+                let flow = self.output(&bytes);
+                if flow == Flow::On {
+                    self.spill_output();
+                }
+                flow
+            }
             Inbound::Event(event) => self.steps(Step::Terminal(event)),
             Inbound::View(event) => self.steps(Step::Views(event)),
             Inbound::Input(input) => self.input(input),
