@@ -1170,11 +1170,12 @@ impl Feeder {
             self.step_views(views::Event::Undrawn { view: draw.view }, queue);
             return;
         };
+        let position = seated.position.told(|top| made.prepared.start_of(top));
         let (caret, thumb) = self.put(draw, made);
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,
             attempt: seated.attempt,
-            position: seated.position,
+            position,
             used: draw.by,
             caret,
             thumb,

@@ -260,6 +260,7 @@ impl Views {
             thumb: drawn.thumb,
             position: Position::Pinned {
                 top: drawn.top,
+                cell: Some(drawn.start),
                 into: f64::from(drawn.offset_px) / metrics.scale,
                 wipes: screen.wipes,
                 revealed: false,
@@ -387,7 +388,13 @@ impl Views {
                 }
             }
         }
-        Some(relative::seat(screen, draw, wipes, self.tail(draw), progress))
+        // The frame on screen spares reading the record of its top row again.
+        let at_hand = draw.position.anchor().and_then(|point| {
+            let published = row.published.as_ref()?;
+            published.row_holding(point)
+        });
+        let tail = self.tail(draw);
+        Some(relative::seat(screen, draw, wipes, tail, progress, at_hand))
     }
 
     pub(crate) fn stamp(&self, screen: &RenderView<'_>, wipes: u64) -> Stamp {

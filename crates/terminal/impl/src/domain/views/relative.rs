@@ -3,6 +3,7 @@
 use keepdeck_vt::{Need, RenderView, RowId, Seek, SeekFrom, SeekResult};
 
 use super::{row_shift, Draw, Position, Seated, SCROLL_BOTTOM_EPSILON};
+use crate::domain::frame::TextPoint;
 
 /// The last row when the person started moving away from Follow. Its
 /// identity survives a delayed draw and a restart at another width.
@@ -41,6 +42,11 @@ pub(crate) struct Progress {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Movement {
     from: SeekFrom,
+    /// The cell the view stands by, which tells its row at the width walked
+    /// at in place of `from`.
+    anchor: Option<TextPoint>,
+    /// The row that holds it, once found.
+    row: Option<RowId>,
     wipes: u64,
     /// The points it is counted from: it starts over with them.
     owed: f64,
@@ -71,6 +77,8 @@ impl Movement {
         };
         Some(Self {
             from,
+            anchor: None,
+            row: None,
             wipes,
             owed,
             by,
@@ -90,8 +98,33 @@ impl Movement {
             }
             Position::Pinned {
                 top, into, wipes, ..
-            } => Self::start(draw, draw.by, SeekFrom::Row(top), into, wipes),
+            } => {
+                let mut movement = Self::start(draw, draw.by, SeekFrom::Row(top), into, wipes)?;
+                movement.anchor = draw.position.anchor();
+                Some(movement)
+            }
         }
+    }
+
+    /// Where it starts at the width walked at: the row its anchor stands on,
+    /// found once; none when that line is not held.
+    fn origin(&mut self, screen: &RenderView<'_>) -> Result<Option<SeekFrom>, Need> {
+        let Some(point) = self.anchor else {
+            return Ok(Some(self.from));
+        };
+        if self.row.is_none() {
+            let holding = screen.row_holding(point.line, point.col)?;
+            self.row = holding.map(|row| row.id);
+        }
+        Ok(self.row.map(SeekFrom::Row))
+    }
+
+    /// The cell the view stands by on: the one it stood by, when it was not
+    /// moved from there.
+    fn cell(self, moved: i64) -> Option<u32> {
+        self.anchor
+            .filter(|_| self.owed == 0.0 && moved == 0)
+            .map(|point| point.col)
     }
 
     /// Only a move past the first row loses its fractional offset.
@@ -119,6 +152,8 @@ impl Progress {
         Self {
             movement: Movement {
                 from,
+                anchor: None,
+                row: None,
                 wipes,
                 owed: 0.0,
                 by: 0,
@@ -133,9 +168,10 @@ impl Progress {
     /// seek only if it still visits the same record on the same leg.
     pub(super) fn retarget(mut self, draw: &Draw, tail: Option<Tail>) -> Option<Self> {
         let old = self.movement;
-        let movement = Movement::for_draw(draw, old.wipes, tail)?;
+        let mut movement = Movement::for_draw(draw, old.wipes, tail)?;
         let crossed = self.phase.crossed();
         if movement.from != old.from
+            || movement.anchor != old.anchor
             || movement.wipes != old.wipes
             || movement.by.is_negative() != old.by.is_negative()
             || movement.by.unsigned_abs() < crossed.unsigned_abs()
@@ -160,12 +196,14 @@ impl Progress {
                 }
             }
         }
+        movement.row = old.row;
         self.movement = movement;
         Some(self)
     }
 
     pub(super) fn awaits_record(self) -> bool {
-        self.resume.is_some()
+        let Movement { anchor, row, .. } = self.movement;
+        self.resume.is_some() || (anchor.is_some() && row.is_none())
     }
 }
 
@@ -179,13 +217,16 @@ impl Phase {
 }
 
 /// Start or continue the same draw at the same width. Only the eventual
-/// `Seated` accounts for the points owed by the view.
+/// `Seated` accounts for the points owed by the view. `at_hand` is the row
+/// the view's anchor stands on at this width, when the frame on screen tells
+/// it.
 pub(crate) fn seat(
     screen: &RenderView<'_>,
     draw: &Draw,
     wipes: u64,
     tail: Option<Tail>,
     progress: Option<Progress>,
+    at_hand: Option<RowId>,
 ) -> Outcome {
     if draw.jump.is_some() || draw.reveal.is_some() || draw.stays_revealed() {
         return Outcome::Absolute;
@@ -194,9 +235,10 @@ pub(crate) fn seat(
     let progress = match progress {
         Some(progress) => progress,
         None => {
-            let Some(movement) = Movement::for_draw(draw, wipes, tail) else {
+            let Some(mut movement) = Movement::for_draw(draw, wipes, tail) else {
                 return Outcome::Ready(draw.seated(Position::Follow));
             };
+            movement.row = at_hand;
             Progress {
                 movement,
                 phase: Phase::Move,
@@ -235,9 +277,23 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
 
     loop {
         let (from, by) = match phase {
-            Phase::Move => (movement.from, movement.by),
-            Phase::From { top, moved } => (SeekFrom::Row(top), movement.by - moved),
-            Phase::Bottom { top, moved } => (SeekFrom::Row(top), movement.probe(moved, draw)),
+            Phase::Move => match movement.origin(screen) {
+                Ok(from) => (from, movement.by),
+                Err(need) => {
+                    return Outcome::Need {
+                        need,
+                        progress: Progress {
+                            movement,
+                            phase,
+                            resume: None,
+                        },
+                    };
+                }
+            },
+            Phase::From { top, moved } => (Some(SeekFrom::Row(top)), movement.by - moved),
+            Phase::Bottom { top, moved } => {
+                (Some(SeekFrom::Row(top)), movement.probe(moved, draw))
+            }
         };
         let step = if let Some(seek) = resume.take() {
             // A newer continuation can survive eviction of the candidate.
@@ -255,7 +311,7 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
                 result => result,
             }
         } else {
-            screen.step(from, by)
+            from.map_or(SeekResult::Lost, |from| screen.step(from, by))
         };
         match step {
             SeekResult::Need { need, resume } => {
@@ -309,6 +365,7 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
                     }
                     return Outcome::Ready(draw.seated(Position::Pinned {
                         top,
+                        cell: movement.cell(crossed),
                         into: movement.offset(crossed),
                         wipes,
                         revealed: false,

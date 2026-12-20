@@ -194,17 +194,51 @@ impl Metrics {
 pub enum Position {
     /// At the bottom: the newest rows, whatever comes.
     Follow,
-    /// Row `top` — a row at the view's width — at the view's top edge,
-    /// `into` points of it above the edge (`0 ≤ into <` a row's height), as
-    /// the history stood after `wipes` wipes of it; `revealed` while it
-    /// stands where its search put it to show a hit, and the person has not
-    /// moved it since.
+    /// Row `top` — a row at the width the view was seated at — at the view's
+    /// top edge, `into` points of it above the edge (`0 ≤ into <` a row's
+    /// height), as the history stood after `wipes` wipes of it; `revealed`
+    /// while it stands where its search put it to show a hit, and the person
+    /// has not moved it since.
+    ///
+    /// `cell` is the cell of `top`'s line the view stands by: at any width
+    /// its top row is the one that holds it, so a change of width alone
+    /// leaves it as it was. It is the first cell of the row the view was last
+    /// moved to, and none until the frame shown there tells it.
     Pinned {
         top: RowId,
+        cell: Option<u32>,
         into: f64,
         wipes: u64,
         revealed: bool,
     },
+}
+
+impl Position {
+    /// The cell it stands by, if it is told.
+    fn anchor(self) -> Option<TextPoint> {
+        match self {
+            Self::Pinned {
+                top,
+                cell: Some(col),
+                ..
+            } => Some(TextPoint {
+                line: top.line,
+                col,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The same place, by the cell its top row starts at when it stands by
+    /// none yet: `start` tells it of a row of the frame read there.
+    pub(crate) fn told(mut self, start: impl FnOnce(RowId) -> Option<u32>) -> Self {
+        if let Self::Pinned { top, cell, .. } = &mut self {
+            if cell.is_none() {
+                *cell = start(*top);
+            }
+        }
+        self
+    }
 }
 
 /// A glide's or a blink's attempt: what its timer names.
@@ -2628,10 +2662,13 @@ pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
 /// starts there too — or to eviction — and starts at the oldest row held,
 /// at its top. Then it moves by what it owes, row by row, no higher than
 /// the first row held; at or past the top of the newest rows — or less
-/// than [`SCROLL_BOTTOM_EPSILON`] short of it — it follows them. A resize keeps its row: a row of a line that has fewer rows now is
-/// that line's last — as a change of the view's own width does. Only a
-/// pinned view glides. A view whose thumb was dragged stands at the row
-/// as far down the rows above the bottom's, and owes nothing.
+/// than [`SCROLL_BOTTOM_EPSILON`] short of it — it follows them. A resize,
+/// as a change of the view's own width, keeps the cell it stands by: its top
+/// is the row that holds the cell now, the line's last for a cell past its
+/// end. With none told it keeps its row, the line's last when the line has
+/// fewer rows now. Only a pinned view glides. A view whose thumb was dragged
+/// stands at the row as far down the rows above the bottom's, and owes
+/// nothing.
 ///
 /// A view whose search moved to a hit, from where it stands so, shows the
 /// row the hit starts on as [`search::reveal`] says, its top a whole row
@@ -2645,27 +2682,33 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let rows = usize::from(draw.rows).max(1);
     let bottom = jump::bottom(screen.held() as u64, draw.rows) as usize;
     let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
-    let (from, stays) = match (draw.jump, draw.position) {
-        (Some(down), _) => ((jump::index(down, bottom as u64) as usize, 0.0), false),
-        (None, Position::Follow) => ((bottom, 0.0), false),
+    let (from, stays, cell) = match (draw.jump, draw.position) {
+        (Some(down), _) => ((jump::index(down, bottom as u64) as usize, 0.0), false, None),
+        (None, Position::Follow) => ((bottom, 0.0), false, None),
         (
             None,
             Position::Pinned {
                 top,
+                cell,
                 into,
                 wipes: seen,
                 ..
             },
         ) => {
-            let index = screen.index_of(top);
-            if row_id(screen, index).is_some_and(|id| id.line == top.line) {
-                ((index, into), draw.stays_revealed() && bottom > 0)
+            let index = match draw.position.anchor() {
+                Some(point) => frame::locate(screen, point).map(|at| at.row),
+                None => Some(screen.index_of(top)).filter(|&index| {
+                    row_id(screen, index).is_some_and(|id| id.line == top.line)
+                }),
+            };
+            if let Some(index) = index {
+                ((index, into), draw.stays_revealed() && bottom > 0, cell)
             } else if wipes > seen {
                 // ED3 or RIS took its line, and no reprint brought it back.
-                ((bottom, 0.0), false)
+                ((bottom, 0.0), false, None)
             } else {
                 // Evicted: the oldest row held.
-                ((0, 0.0), false)
+                ((0, 0.0), false, None)
             }
         }
     };
@@ -2678,6 +2721,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
         let position = match row_id(screen, top) {
             Some(top) if bottom > 0 => Position::Pinned {
                 top,
+                cell: None,
                 into: 0.0,
                 wipes,
                 revealed: true,
@@ -2699,6 +2743,7 @@ pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
         .flatten()
         .map_or(Position::Follow, |top| Position::Pinned {
             top,
+            cell: cell.filter(|_| by == 0.0 && index == from.0),
             into,
             wipes,
             revealed: stays,

@@ -6,12 +6,13 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_vt::{Colors, LineNo, Toward, VtEmulator};
+use keepdeck_vt::{Colors, LineNo, RowId, Toward, VtEmulator};
 
 use super::seating::{Seat, Stamp};
 use super::Attempt;
 use crate::domain::display::{Drawn, FrameSource};
-use crate::domain::frame::shown::{Measured, Painted};
+use crate::domain::frame::area::row_holding;
+use crate::domain::frame::shown::{Measured, Painted, RowSource};
 use crate::domain::frame::{shown_at, text_of, Frame, TextPoint};
 use crate::domain::search::{Found, Hit, Needle};
 
@@ -107,6 +108,13 @@ impl Published {
                 }
             }
         }
+    }
+
+    /// The history row of it that holds `point`, if it shows that row.
+    pub(super) fn row_holding(&self, point: TextPoint) -> Option<RowId> {
+        let history = &self.frame.rows[..self.origin.history];
+        let rows: Vec<_> = history.iter().map(RowSource::Painted).collect();
+        row_holding(&rows, point).map(|row| row.id)
     }
 
     /// What it shows at `at`, as a draw of it then tells it.

@@ -83,6 +83,12 @@ impl Prepared {
         self.built.frame.rows.iter().map(|row| row.id)
     }
 
+    /// Where its row `id` starts in its line, in cells; none for another.
+    pub(crate) fn start_of(&self, id: RowId) -> Option<u32> {
+        let rows = &self.built.frame.rows;
+        rows.iter().find(|row| row.id == id).map(|row| row.start)
+    }
+
     /// The text its rows show.
     pub(crate) fn text(&self) -> Option<Range<TextPoint>> {
         text_of(&self.built.frame.rows)

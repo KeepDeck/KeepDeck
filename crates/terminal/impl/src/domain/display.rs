@@ -92,6 +92,8 @@ pub struct DrawnThumb {
     pub rows: u16,
     /// The first row drawn.
     pub top: RowId,
+    /// Where that row starts in its line, in cells.
+    pub start: u32,
     /// How far that row was drawn above the pane's top edge, physical px.
     pub offset_px: f32,
     pub source: FrameSource,
@@ -102,11 +104,12 @@ impl DrawnThumb {
     /// where the Frame stands.
     pub fn of(drawn: &Drawn) -> Option<DrawnThumb> {
         let Drawn { frame, source } = drawn;
-        let top = frame.rows.first()?.id;
+        let top = frame.rows.first()?;
         frame.bar.thumb.map(|thumb| DrawnThumb {
             thumb,
             rows: frame.grid().rows,
-            top,
+            top: top.id,
+            start: top.start,
             offset_px: frame.offset_px,
             source: *source,
         })

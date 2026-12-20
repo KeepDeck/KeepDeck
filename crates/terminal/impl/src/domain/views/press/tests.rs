@@ -1062,6 +1062,7 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
                     line: LineNo(10),
                     sub: 0,
                 },
+                cell: None,
                 into: 0.0,
                 wipes: 0,
                 revealed: false,
