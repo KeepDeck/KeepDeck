@@ -540,6 +540,11 @@ impl Screen {
         )
     }
 
+    /// The number of the ring's first line: those below it are stored.
+    pub(crate) fn live_line(&self) -> LineNo {
+        LineNo(self.base)
+    }
+
     /// The protected fresh history tail for `rows` displayed history rows at
     /// the screen's width (`LineStore::protected_tail`).
     pub(crate) fn protected_tail(&self, rows: usize) -> Result<ProtectedTail, Need> {

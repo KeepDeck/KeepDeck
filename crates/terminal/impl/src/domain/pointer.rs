@@ -250,7 +250,7 @@ pub fn hit(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -
     };
     let line = place.row.start.line;
     let cols = u32::from(drawn.source.cols);
-    let cell = word_cell(&place, cols);
+    let cell = place.word_cell(cols);
     let mut word = None;
     screen.scan(line, Toward::Newer, |_, text| {
         word = selection::word_at(text, line, cell, place.row, cols);
@@ -300,17 +300,4 @@ fn links_of(
     };
     links.extend(links::around(screen, row.id.line, cols));
     Ok(Some(links))
-}
-
-/// The cell of `place`'s row whose word is under it, in a view `cols` wide:
-/// the one after the boundary, or the row's last where the next row starts
-/// there — but past the view's last column, which no word is under.
-fn word_cell(place: &Place, cols: u32) -> u32 {
-    let Unit { start, end } = place.row;
-    let col = place.point.col;
-    if col - start.col < cols {
-        col.min(end.col.saturating_sub(1)).max(start.col)
-    } else {
-        col
-    }
 }

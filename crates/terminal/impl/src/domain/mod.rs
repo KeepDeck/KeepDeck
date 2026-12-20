@@ -13,7 +13,8 @@
 //! name, the shared history budget and its priority wait, the coalesced read
 //! needs and their one issued attempt, the thumb jumps that wait for the
 //! exact height, the history spill write and removal state, the history
-//! memory-window policy, and a search of its lines and a view's search.
+//! memory-window policy, the word and the line under a pointer read by
+//! parts, and a search of its lines and a view's search.
 //! Pure — no IO, no clock, no threads, no GPU, nothing of the
 //! infrastructure; `tests/domain_is_pure.rs` reads the source and holds it
 //! to that.
@@ -44,5 +45,6 @@ pub mod selection;
 pub mod spilling;
 pub mod terminal;
 pub mod theme;
+pub mod under;
 pub mod views;
 pub mod window;

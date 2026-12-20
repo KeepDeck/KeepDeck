@@ -82,6 +82,19 @@ impl Place {
             beyond: drag_scroll(at.y, height),
         })
     }
+
+    /// The cell of its row whose word is under it, in a view `cols` wide: the
+    /// one after the boundary, or the row's last where the next row starts
+    /// there — but past the view's last column, which no word is under.
+    pub(crate) fn word_cell(&self, cols: u32) -> u32 {
+        let Unit { start, end } = self.row;
+        let col = self.point.col;
+        if col - start.col < cols {
+            col.min(end.col.saturating_sub(1)).max(start.col)
+        } else {
+            col
+        }
+    }
 }
 
 /// `n` without its part; 0 below it, and for what is not a number.

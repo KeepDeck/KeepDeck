@@ -225,45 +225,37 @@ pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u3
     }
     let point = |col| TextPoint { line, col };
     let body = text.text();
-    // Each cluster's bytes, in order.
-    let mut spans = Vec::new();
+    let byte = text.byte_at(cell);
+    // One pass, with no list of the clusters: where the spaces and the word
+    // that reach the one read last start, until the cell's is found; then how
+    // far its own go.
+    let (mut spaces, mut word) = (None, None);
+    let mut found: Option<(usize, usize, bool)> = None;
     let mut at = 0;
     for (cluster, _) in clusters(body, usize::MAX) {
-        spans.push((at, at + cluster.len()));
+        let start = at;
         at += cluster.len();
+        let space = cluster == " ";
+        let goes_on = |blank: bool| if blank { space } else { !separates(cluster) };
+        match &mut found {
+            Some((_, end, blank)) if goes_on(*blank) => *end = at,
+            Some(_) => break,
+            None => {
+                let run = if space { spaces } else { word };
+                if at > byte {
+                    // Whatever it is, the cell's cluster is taken.
+                    found = Some((run.unwrap_or(start), at, space));
+                }
+                spaces = goes_on(true).then(|| spaces.unwrap_or(start));
+                word = goes_on(false).then(|| word.unwrap_or(start));
+            }
+        }
     }
-    let space = |index: usize| {
-        let (start, end) = spans[index];
-        &body[start..end] == " "
-    };
-    let byte = text.byte_at(cell);
-    let index = spans.iter().position(|&(_, end)| end > byte);
-    let blank = index.is_none_or(space);
-    let (first, last) = match index {
+    let (start, end, blank) = match found {
+        Some((start, end, blank)) => (text.cell_at(start), text.cell_at(end), blank),
         // Past the end: the spaces it ends with, then the row's empty cells.
-        None => {
-            let first = (0..spans.len()).rev().take_while(|&i| space(i)).last();
-            (first, None)
-        }
-        Some(index) if blank => {
-            let first = (0..=index).rev().take_while(|&i| space(i)).last();
-            let last = (index..spans.len()).take_while(|&i| space(i)).last();
-            (first, last)
-        }
-        Some(index) => {
-            let words = |i: &usize| !separates(&body[spans[*i].0..spans[*i].1]);
-            let first = (0..index).rev().take_while(words).last().unwrap_or(index);
-            let last = (index + 1..spans.len())
-                .take_while(words)
-                .last()
-                .unwrap_or(index);
-            (Some(first), Some(last))
-        }
+        None => (text.cell_at(spaces.unwrap_or(body.len())), LINE_END, true),
     };
-    let start = first.map_or(text.cell_at(body.len()), |first| {
-        text.cell_at(spans[first].0)
-    });
-    let end = last.map_or(LINE_END, |last| text.cell_at(spans[last].1));
     let (start, end) = if blank {
         // A run of spaces stays on its row.
         (start.max(row.start.col), end.min(row.end.col))

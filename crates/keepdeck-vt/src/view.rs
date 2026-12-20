@@ -213,6 +213,15 @@ impl<'a> RenderView<'a> {
         self.screen.first_line()
     }
 
+    /// The first line of the live screen, with the rows of it that left the
+    /// screen: it and those after it are always in memory, and may be
+    /// written over. Those before it are the history's, which stay as they
+    /// are until they are evicted, the history is wiped or the screen is
+    /// resized.
+    pub fn live(&self) -> LineNo {
+        self.screen.live_line()
+    }
+
     /// The protected fresh history tail for `rows` displayed history rows at
     /// this view's width.
     pub fn protected_tail(&self, rows: usize) -> Result<ProtectedTail, Need> {
