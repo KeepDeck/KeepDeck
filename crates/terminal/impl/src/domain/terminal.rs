@@ -215,7 +215,8 @@ pub enum Event {
     Input(Writer),
     /// The readiness's timer: the deck's input waits no more.
     Ready,
-    /// The history's limit changed: lines past it may be gone.
+    /// The history's oldest lines may be gone, by no output: its limit
+    /// changed, or they made room on the disk.
     Limited,
 }
 

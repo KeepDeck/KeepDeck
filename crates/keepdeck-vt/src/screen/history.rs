@@ -11,10 +11,10 @@ use std::ops::{ControlFlow, Range, RangeInclusive};
 
 use super::{exact_store, Screen};
 use crate::lines::{
-    given_len, Closed, Finished, HeldPart, LineStore, LineText, Need, ProtectedTail, Pulled,
-    ReadAvailability, ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt, Refusal, Reserve,
-    Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary, WindowFacts, WindowOutcome,
-    WindowSignal, WindowWriteState, PIECE,
+    given_len, Closed, Finished, HeldPart, HeldRecords, LineStore, LineText, Need,
+    ProtectedTail, Pulled, ReadAvailability, ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt,
+    Refusal, Reserve, Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary, WindowFacts,
+    WindowOutcome, WindowSignal, WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
@@ -605,6 +605,14 @@ impl Screen {
             }
         }
         facts
+    }
+
+    /// The records of the history's held lines (`LineStore::held_records`).
+    pub(crate) fn held_records(&self) -> HeldRecords {
+        self.store
+            .as_ref()
+            .map(LineStore::held_records)
+            .unwrap_or_default()
     }
 
     /// The number the alternate buffer's first row takes.

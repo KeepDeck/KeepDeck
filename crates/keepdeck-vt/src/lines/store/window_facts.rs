@@ -86,6 +86,31 @@ pub struct WindowFacts {
     pub trim_before: Option<LineNo>,
 }
 
+/// One accepted record with lines held, however many fragments they are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldRecord {
+    /// The first held line of its oldest fragment.
+    pub first: LineNo,
+    /// The last held line of its newest fragment: once it goes, nothing holds
+    /// the record.
+    pub last: LineNo,
+    /// The bytes its file takes.
+    pub bytes: u64,
+}
+
+/// The records of the held lines, the oldest first, whether their bodies are
+/// in memory or not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldRecords {
+    pub records: Vec<HeldRecord>,
+    /// Exclusive upper bound for [`WindowAction::TrimShown`]: the first line
+    /// of the oldest block a read or a spill holds, or the clipped line;
+    /// `None` when nothing forbids a cut.
+    ///
+    /// [`WindowAction::TrimShown`]: super::WindowAction::TrimShown
+    pub trim_before: Option<LineNo>,
+}
+
 /// A cheap material-change signal for one Pane's window policy.
 ///
 /// Comparing this value avoids gathering exact window facts or recomputing
@@ -219,6 +244,42 @@ impl LineStore {
             windows,
             wipes,
         }
+    }
+
+    /// The records of the held lines: one walk over the blocks, nothing read
+    /// or unpacked. None of them while a frame is open.
+    pub(crate) fn held_records(&self) -> HeldRecords {
+        let mut held = HeldRecords {
+            records: Vec::new(),
+            trim_before: self.clip_trim_barrier(),
+        };
+        if self.pending.is_some() {
+            return held;
+        }
+        let mut index: HashMap<u64, usize> = HashMap::new();
+        for block in &self.blocks {
+            let first = LineNo(block.number(block.front));
+            let holds = self.trim_holds(block);
+            if holds.busy() {
+                held.trim_before = Some(held.trim_before.map_or(first, |at| at.min(first)));
+            }
+            let Some(recorded) = block.recorded() else {
+                continue;
+            };
+            let last = LineNo(block.number(block.end - 1));
+            match index.get(&block.made) {
+                Some(&at) => held.records[at].last = last,
+                None => {
+                    index.insert(block.made, held.records.len());
+                    held.records.push(HeldRecord {
+                        first,
+                        last,
+                        bytes: recorded.descriptor.record_len,
+                    });
+                }
+            }
+        }
+        held
     }
 
     /// Builds the Pane's window facts on demand, at the store's agreed width,

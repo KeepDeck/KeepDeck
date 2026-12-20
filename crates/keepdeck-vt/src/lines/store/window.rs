@@ -51,6 +51,9 @@ pub enum WindowAction {
     /// Drop the held prefix through `through`, inclusive, after the policy
     /// explicitly chose a trim. VT never chooses a trim by itself.
     Trim { through: LineNo },
+    /// The same, blocks a view shows included: as with lines past the
+    /// history's limit, the owner has its views shown anew.
+    TrimShown { through: LineNo },
 }
 
 /// What applying a [`WindowAction`] did.
@@ -80,7 +83,12 @@ pub(super) struct TrimHolds {
 
 impl TrimHolds {
     pub(super) fn blocks(&self) -> bool {
-        self.shown || self.read || self.spill
+        self.shown || self.busy()
+    }
+
+    /// Whether a job out for the block holds it.
+    pub(super) fn busy(&self) -> bool {
+        self.read || self.spill
     }
 }
 
@@ -97,7 +105,7 @@ impl LineStore {
         if self.pending.is_some() {
             return WindowOutcome::Deferred;
         }
-        if let WindowAction::Trim { through } = action {
+        if let WindowAction::Trim { through } | WindowAction::TrimShown { through } = action {
             if self.first().is_none_or(|first| first > through.0) {
                 return WindowOutcome::Stale;
             }
@@ -112,7 +120,12 @@ impl LineStore {
         match action {
             WindowAction::Release { reserve } => self.release_recorded(reserve, current),
             WindowAction::ReleaseBody { made } => self.release_recorded_body(made, current),
-            WindowAction::Trim { through } => self.trim_prefix(through, current),
+            WindowAction::Trim { through } => {
+                self.trim_prefix(through, current, TrimHolds::blocks)
+            }
+            WindowAction::TrimShown { through } => {
+                self.trim_prefix(through, current, TrimHolds::busy)
+            }
         }
     }
 
@@ -154,7 +167,14 @@ impl LineStore {
         }
     }
 
-    fn trim_prefix(&mut self, through: LineNo, protected: ProtectedTail) -> WindowOutcome {
+    /// Drops the held prefix through `through`, unless a block of it is held
+    /// as `holds` tells.
+    fn trim_prefix(
+        &mut self,
+        through: LineNo,
+        protected: ProtectedTail,
+        holds: fn(&TrimHolds) -> bool,
+    ) -> WindowOutcome {
         let Some(first) = self.first() else {
             return WindowOutcome::Stale;
         };
@@ -178,7 +198,7 @@ impl LineStore {
             if block.number(block.front) > through.0 {
                 break;
             }
-            if self.trim_holds(block).blocks() {
+            if holds(&self.trim_holds(block)) {
                 return WindowOutcome::Deferred;
             }
         }

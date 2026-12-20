@@ -21,11 +21,11 @@ use crate::screen::exact_store;
 use std::ops::ControlFlow;
 
 use crate::{
-    Changes, Colors, CursorShape, CursorState, Fact, Finished, LineNo, LineText, Modes, MouseEvent,
-    Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail, ReadAvailability, ReadFinish,
-    ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView, Reserve, RowId, ScanStop,
-    ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel, WindowAction, WindowFacts,
-    WindowOutcome, WindowSignal,
+    Changes, Colors, CursorShape, CursorState, Fact, Finished, HeldRecords, LineNo, LineText,
+    Modes, MouseEvent, Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail,
+    ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView,
+    Reserve, RowId, ScanStop, ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel,
+    WindowAction, WindowFacts, WindowOutcome, WindowSignal,
 };
 
 /// What the emulator starts with.
@@ -325,6 +325,13 @@ impl VtEmulator {
     /// copy or unpack bodies, walk lines, read disk or make a decision.
     pub fn window_facts(&self, rows: usize) -> WindowFacts {
         self.state.buffers.main().window_facts(rows)
+    }
+
+    /// The records on disk the main history's held lines are in, the oldest
+    /// first, and what keeps the oldest lines from going. Walks the blocks
+    /// alone; reads nothing.
+    pub fn held_records(&self) -> HeldRecords {
+        self.state.buffers.main().held_records()
     }
 
     /// The shown screen as a view `width` wide reads it.

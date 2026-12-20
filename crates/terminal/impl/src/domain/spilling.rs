@@ -17,9 +17,11 @@
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
-//! starts exactly one removal. A confirmed removal releases the record entry
-//! instead of keeping completed records. A read result's independent removal
-//! outcome is accounted once before any frame decision; its confirmation is
+//! starts exactly one removal; a record a copy has still to read is kept until
+//! then. A record out of the history counts as leaving until its removal is
+//! confirmed, so no more is dropped for room meanwhile. A confirmed removal
+//! releases the record entry instead of keeping completed records. A read
+//! result's independent removal outcome is accounted once before any frame decision; its confirmation is
 //! the same confirmation path as a remove command result, and a confirmed
 //! read sends the one repeat command that consumes the worker's confirmation
 //! marker. With the current single worker, a remove command cannot run while
@@ -63,9 +65,9 @@ pub enum Phase {
 /// Why writing is paused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// The quota shared by every terminal could not fit a record of
-    /// `required` bytes.
-    Quota { required: u64 },
+    /// The quota shared by every terminal lacked `missing` bytes to fit a
+    /// record.
+    Quota { missing: u64 },
     /// The disk had no room for a record of `required` bytes: less was free
     /// than it takes with what is kept free, or it filled up as it was
     /// written.
@@ -158,8 +160,12 @@ pub enum Event {
     SpaceReleased,
     /// A history cleanup/clear fact occurred.
     Cleaned,
-    /// The last held fragment carrying this record left the history.
+    /// The last held fragment carrying this record left the history, and
+    /// nothing else needs its file, or does any more.
     LastFragmentGone { reserve: Reserve },
+    /// It left the history, but a copy has still to read the record: its
+    /// file goes once [`LastFragmentGone`](Self::LastFragmentGone) is told.
+    LastFragmentKept { reserve: Reserve },
     /// One remove command finished with this outcome for the full Reserve.
     RemovalResult {
         reserve: Reserve,
@@ -204,6 +210,8 @@ pub enum Effect {
 enum Record {
     /// VT holds the accepted record and its file exists.
     Stored,
+    /// Out of the history, its file kept for a copy to read.
+    Kept,
     /// One removal has been initiated and not yet confirmed.
     Removing,
 }
@@ -499,6 +507,8 @@ pub struct Spilling {
     phase: Phase,
     /// The actual stored or removing records, keyed by their full Reserve.
     records: Records,
+    /// How many of them are out of the history, their space not free yet.
+    leaving: usize,
     /// At least one confirmed removal released space while a write attempt
     /// was active; coalesced until that attempt ends.
     space_released: bool,
@@ -522,6 +532,7 @@ impl Spilling {
             next_id: Some(0),
             phase: Phase::Idle,
             records: Records::new(),
+            leaving: 0,
             space_released: false,
             window: false,
             target: None,
@@ -531,6 +542,12 @@ impl Spilling {
     /// The current phase, for observation by the owner and tests.
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// Whether a record that left the history still takes its space on the
+    /// disk: its removal is not confirmed, or waits for a copy.
+    pub fn leaving(&self) -> bool {
+        self.leaving > 0
     }
 
     /// Whether the owner's window policy drives this write path.
@@ -640,6 +657,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                         .insert(reserve, Record::Removing)
                         .is_none()
                     {
+                        next.leaving += 1;
                         effects.push(Effect::Remove { reserve });
                     }
                     if next.window {
@@ -748,10 +766,19 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
         }
         Event::LastFragmentGone { reserve } => {
-            let stored = matches!(next.records.get(&reserve), Some(Record::Stored));
-            if stored {
+            let record = next.records.get(&reserve).copied();
+            if let Some(Record::Stored | Record::Kept) = record {
+                if record == Some(Record::Stored) {
+                    next.leaving += 1;
+                }
                 next.records.insert(reserve, Record::Removing);
                 effects.push(Effect::Remove { reserve });
+            }
+        }
+        Event::LastFragmentKept { reserve } => {
+            if next.records.get(&reserve) == Some(&Record::Stored) {
+                next.leaving += 1;
+                next.records.insert(reserve, Record::Kept);
             }
         }
         Event::RemovalResult { reserve, outcome } => match outcome {
@@ -795,6 +822,9 @@ fn confirm_removed(
     let Some(record) = next.records.remove(&reserve) else {
         return;
     };
+    if record != Record::Stored {
+        next.leaving -= 1;
+    }
     if from_read && record == Record::Removing {
         effects.push(Effect::Remove { reserve });
     }

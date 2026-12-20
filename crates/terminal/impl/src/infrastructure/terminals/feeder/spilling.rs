@@ -392,16 +392,20 @@ impl Feeder {
         }
     }
 
-    /// Reports each record whose last held fragment left the history, but
-    /// those a copy has still to read, which it reports once it is done with
-    /// them.
+    /// Reports each record whose last held fragment left the history: those a
+    /// copy has still to read as kept, until it is done with them.
     pub(super) fn drain_released(&mut self) {
         let released = match &mut self.screen {
             Some(screen) => screen.take_released_records(),
             None => return,
         };
         for reserve in released {
-            if self.same_spill_pair(reserve) && !self.copy_keeps(reserve) {
+            if !self.same_spill_pair(reserve) {
+                continue;
+            }
+            if self.copy_keeps(reserve) {
+                self.spill_event(Event::LastFragmentKept { reserve });
+            } else {
                 self.records_gone([reserve]);
             }
         }
@@ -446,9 +450,9 @@ fn io_failure(error: &WriteError, record_len: u64) -> WriteFailure {
         {
             WriteFailure::NotOpen
         }
-        WriteError::Quota => WriteFailure::Stopped(Stop::Quota {
-            required: record_len,
-        }),
+        WriteError::Quota { missing } => {
+            WriteFailure::Stopped(Stop::Quota { missing: *missing })
+        }
         WriteError::NoSpace => no_space,
         WriteError::Refused(Error::Io(error))
         | WriteError::Cleaned(error)

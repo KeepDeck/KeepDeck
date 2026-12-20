@@ -21,8 +21,9 @@ pub(crate) const INITIAL_FREE_AFTER_WRITE: u64 = 1024 * 1024 * 1024;
 /// Why a write reservation could not be granted.
 #[derive(Debug)]
 pub(crate) enum ReserveError {
-    /// The instance quota cannot fit this record.
-    Quota,
+    /// The instance quota cannot fit this record: `missing` bytes of it must
+    /// be freed first.
+    Quota { missing: u64 },
     /// The filesystem's free space cannot fit this record, the unfinished
     /// reservations and the floor kept after them.
     NoSpace,
@@ -85,9 +86,7 @@ impl Quota {
     ) -> Result<Reservation, ReserveError> {
         let reserved_before = {
             let state = self.lock();
-            if !fits(&state, bytes, self.limit) {
-                return Err(ReserveError::Quota);
-            }
+            self.fits(&state, bytes)?;
             state.reserved
         };
         let free = (self.available.as_ref())(path).map_err(ReserveError::FreeSpace)?;
@@ -99,18 +98,26 @@ impl Quota {
             return Err(ReserveError::NoSpace);
         }
         let mut state = self.lock();
-        if !fits(&state, bytes, self.limit) {
-            return Err(ReserveError::Quota);
-        }
-        state.reserved = state
-            .reserved
-            .checked_add(bytes)
-            .ok_or(ReserveError::Quota)?;
+        self.fits(&state, bytes)?;
+        state.reserved += bytes;
         Ok(Reservation {
             quota: Arc::clone(self),
             bytes,
             active: true,
         })
+    }
+
+    /// Whether `bytes` more fit the quota beside what is on the disk and
+    /// reserved, and what is missing when they do not: more than all of that
+    /// for a record too large for an empty quota.
+    fn fits(&self, state: &State, bytes: u64) -> Result<(), ReserveError> {
+        let charged = u128::from(state.used) + u128::from(state.reserved) + u128::from(bytes);
+        match charged.saturating_sub(u128::from(self.limit)) {
+            0 => Ok(()),
+            missing => Err(ReserveError::Quota {
+                missing: u64::try_from(missing).unwrap_or(u64::MAX),
+            }),
+        }
     }
 
     fn settle(&self, reserved: u64, actual: u64) {
@@ -171,14 +178,6 @@ impl Drop for Reservation {
             self.quota.release_reserved(self.bytes);
         }
     }
-}
-
-fn fits(state: &State, bytes: u64, limit: u64) -> bool {
-    state
-        .used
-        .checked_add(state.reserved)
-        .and_then(|value| value.checked_add(bytes))
-        .is_some_and(|charged| charged <= limit)
 }
 
 /// Available bytes on the filesystem containing `path`, without following

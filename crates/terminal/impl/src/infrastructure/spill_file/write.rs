@@ -28,8 +28,9 @@ pub(super) enum Attempt {
 /// A write failure returned through the owning directory.
 #[derive(Debug)]
 pub(crate) enum WriteError {
-    /// The instance quota cannot fit the record; no file was opened.
-    Quota,
+    /// The instance quota lacks `missing` bytes to fit the record; no file
+    /// was opened.
+    Quota { missing: u64 },
     /// The free space, less what is kept of it, cannot fit the record; no
     /// file was opened.
     NoSpace,

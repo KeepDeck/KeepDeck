@@ -21,10 +21,10 @@ use keepdeck_vt::{
 use super::{Feeder, Inbound, Step};
 use crate::domain::packing::Kind;
 use crate::domain::reads;
-use crate::domain::spilling::Phase;
+use crate::domain::spilling::{Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
-use crate::domain::window::{Decision, Facts};
+use crate::domain::window::{Decision, Facts, FullQuota};
 
 /// Displayed history rows protected from memory pressure by the Pane window.
 pub(super) const WINDOW_ROWS: usize = 5_000;
@@ -442,7 +442,8 @@ impl Feeder {
             WindowBoundary::Ready(tail) => Some(tail),
             WindowBoundary::NotReady | WindowBoundary::FrameOpen => None,
         };
-        let facts = Facts::from_vt(raw);
+        let mut facts = Facts::from_vt(raw);
+        facts.quota = self.full_quota();
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
@@ -481,6 +482,25 @@ impl Feeder {
                     _ => {}
                 }
             }
+            Decision::MakeRoom { through } => {
+                self.window_wait_clear();
+                let outcome = match (tail, self.screen.as_mut()) {
+                    (Some(tail), Some(screen)) => Some(screen.apply_window(
+                        WindowAction::TrimShown { through },
+                        rows,
+                        tail,
+                    )),
+                    _ => None,
+                };
+                if let Some(WindowOutcome::AppliedNeed(need)) = outcome {
+                    self.request_geometry(need.reserve, queue);
+                }
+                if let Some(WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)) = outcome {
+                    // A view may have shown them.
+                    queue.push_back(Step::Terminal(terminal::Event::Limited));
+                    self.window_progress();
+                }
+            }
             Decision::Write { body } => {
                 let Some(tail) = tail else {
                     self.window_wait_clear();
@@ -515,6 +535,25 @@ impl Feeder {
                 }
             }
         }
+    }
+
+    /// What the policy goes by while the disk quota keeps the writing
+    /// stopped; none otherwise.
+    fn full_quota(&self) -> Option<FullQuota> {
+        let Phase::Paused {
+            stop: Stop::Quota { missing },
+            ..
+        } = self.spilling.phase()
+        else {
+            return None;
+        };
+        if self.spilling.leaving() {
+            return Some(FullQuota::Leaving);
+        }
+        Some(FullQuota::Missing {
+            bytes: missing,
+            held: self.screen.as_ref()?.held_records(),
+        })
     }
 
     /// A write-budget wake resumes only the waiting window request after a

@@ -9,6 +9,13 @@
 //! when the waiting bodies exceed the allowance, and waits when no such
 //! action exists.
 //!
+//! Writing stopped by the full disk quota has a rule of its own
+//! ([`FullQuota`]): the Pane drops its own oldest records, as few as free what
+//! the quota lacks, and none when all it may drop frees less. One such cut is
+//! made at a time: nothing more is trimmed until the records it dropped are
+//! off the disk. Bodies over their allowance take no record along meanwhile:
+//! the first of them may stand past the whole history on disk.
+//!
 //! A body is one identity with one cost and all held line ranges referencing
 //! it. Several fragments share that identity and count its bytes once; if
 //! any fragment touches the protected tail, the whole body is protected and
@@ -29,7 +36,7 @@
 use std::collections::BTreeMap;
 
 use keepdeck_vt::{
-    LineNo, ProtectedTail, WindowBodyState, WindowBoundary, WindowWriteState,
+    HeldRecords, LineNo, ProtectedTail, WindowBodyState, WindowBoundary, WindowWriteState,
 };
 
 /// Starting allowance for compressed bodies waiting outside the protected
@@ -227,6 +234,16 @@ impl Memory {
     }
 }
 
+/// What is known while writing is stopped by the full disk quota.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FullQuota {
+    /// Records out of the history still take their space on the disk: what
+    /// they free is not counted yet.
+    Leaving,
+    /// The quota lacks `bytes`, and these records have lines held.
+    Missing { bytes: u64, held: HeldRecords },
+}
+
 /// All pure facts the policy decides on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
@@ -242,6 +259,8 @@ pub struct Facts {
     /// The first line of the oldest block that forbids trimming, or the
     /// clipped line; `None` when nothing forbids a cut.
     pub trim_before: Option<LineNo>,
+    /// The disk quota stopped the writing; none when it did not.
+    pub quota: Option<FullQuota>,
 }
 
 impl Facts {
@@ -252,6 +271,7 @@ impl Facts {
             write,
             bodies: Bodies::new(),
             trim_before: None,
+            quota: None,
         }
     }
 
@@ -303,6 +323,7 @@ impl Facts {
             write,
             bodies,
             trim_before,
+            quota: None,
         }
     }
 
@@ -370,6 +391,10 @@ pub enum Decision {
         /// The explicit incompleteness mark carried by the trim.
         incomplete: bool,
     },
+    /// The disk quota is full: trim the oldest contiguous history prefix
+    /// through `through` (inclusive), blocks a view shows included, whose
+    /// records free what the quota lacks.
+    MakeRoom { through: LineNo },
 }
 
 /// Decides the next action from exact facts.
@@ -387,7 +412,8 @@ pub enum Decision {
 /// is let go. A busy write body is excluded from the waiting allowance
 /// only while it remains accepted; its bytes stay in `Memory::beyond_window`
 /// until released, and are waiting again as soon as the next facts no longer
-/// name it busy. The projection for a possible write changes only the
+/// name it busy. While the disk quota is full, what follows a release is
+/// [`make_room`]'s. The projection for a possible write changes only the
 /// decision, never the accounted bytes before the write is actually accepted.
 pub fn decide(facts: &Facts) -> Decision {
     let Boundary::Ready(tail) = facts.boundary else {
@@ -408,6 +434,9 @@ pub fn decide(facts: &Facts) -> Decision {
         .min_by_key(|body| (oldest_line(body), body.id));
     if let Some(body) = releasable {
         return Decision::Release { body: body.id };
+    }
+    if let Some(quota) = &facts.quota {
+        return make_room(facts, quota, first, &memory);
     }
     let writable = if facts.write == WriteState::Ready {
         facts
@@ -445,6 +474,40 @@ pub fn decide(facts: &Facts) -> Decision {
         return Decision::Write { body: body.id };
     }
     Decision::Wait
+}
+
+/// What to drop while the disk quota is full: nothing until the records
+/// dropped before are off the disk; then the fewest oldest records that free
+/// what the quota lacks; and when those that may go free less, at most what
+/// the bodies over their allowance take without a record.
+fn make_room(
+    facts: &Facts,
+    quota: &FullQuota,
+    first: Option<LineNo>,
+    memory: &Memory,
+) -> Decision {
+    let FullQuota::Missing { bytes, held } = quota else {
+        return Decision::Wait;
+    };
+    let records = held.records.iter().map(|record| (record.last, record.bytes));
+    if let Some(through) = prefix_freeing(records, first, held.trim_before, *bytes) {
+        return Decision::MakeRoom { through };
+    }
+    if !memory.over_limit() {
+        return Decision::Wait;
+    }
+    trim_through(
+        &facts.bodies,
+        first,
+        None,
+        facts.trim_before,
+        memory.excess(),
+    )
+    .filter(|&through| held.records.iter().all(|record| record.first > through))
+    .map_or(Decision::Wait, |through| Decision::Trim {
+        through,
+        incomplete: true,
+    })
 }
 
 /// A written old body whose release can be executed now.
@@ -501,26 +564,29 @@ fn trim_through(
             .filter(|last| trim_before.is_none_or(|barrier| *last < barrier))
             .min();
     }
-    let mut cuts: Vec<(LineNo, u64)> = Vec::new();
-    for body in bodies.iter() {
-        if busy == Some(body.id)
-            || body.retained
-            || !body.trimmable
-            || body.refs.is_empty()
-        {
-            continue;
-        }
-        let Some(last) = body.refs.iter().map(|line| line.last).max() else {
-            continue;
-        };
-        if first.is_some_and(|first| last >= first) {
-            continue;
-        }
-        if trim_before.is_some_and(|barrier| last >= barrier) {
-            continue;
-        }
-        cuts.push((last, body.bytes));
-    }
+    let freed = bodies
+        .iter()
+        .filter(|body| busy != Some(body.id) && !body.retained && body.trimmable)
+        .filter_map(|body| {
+            let last = body.refs.iter().map(|line| line.last).max()?;
+            Some((last, body.bytes))
+        });
+    prefix_freeing(freed, first, trim_before, excess)
+}
+
+/// The earliest prefix end that frees at least `needed` bytes, each of `ends`
+/// freeing its bytes once the prefix reaches its line. None reaches the
+/// protected line `first` or the barrier `trim_before`.
+fn prefix_freeing(
+    ends: impl Iterator<Item = (LineNo, u64)>,
+    first: Option<LineNo>,
+    trim_before: Option<LineNo>,
+    needed: u64,
+) -> Option<LineNo> {
+    let mut cuts: Vec<(LineNo, u64)> = ends
+        .filter(|(last, _)| first.is_none_or(|first| *last < first))
+        .filter(|(last, _)| trim_before.is_none_or(|barrier| *last < barrier))
+        .collect();
     cuts.sort_unstable_by_key(|(last, _)| *last);
     let mut freed = 0u64;
     let mut index = 0usize;
@@ -530,7 +596,7 @@ fn trim_through(
             freed = freed.saturating_add(cuts[index].1);
             index += 1;
         }
-        if freed >= excess {
+        if freed >= needed {
             return Some(through);
         }
     }

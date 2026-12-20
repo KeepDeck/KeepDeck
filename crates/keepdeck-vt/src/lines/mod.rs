@@ -40,8 +40,8 @@ pub(crate) use store::{
     Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled,
 };
 pub use store::{
-    Finished, ProtectedTail, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt,
-    Refusal, Reserve, ScanStop, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction,
+    Finished, HeldRecord, HeldRecords, ProtectedTail, ReadAvailability, ReadFinish, ReadJob,
+    ReadKind, ReadOutcome, Receipt, Refusal, Reserve, ScanStop, Seek, SeekFrom, SeekResult, SpillJob, SpillOutcome, WindowAction,
     WindowBody, WindowBodyState, WindowBoundary, WindowFacts, WindowLineRef, WindowOutcome,
     WindowSignal, WindowWriteState,
 };
