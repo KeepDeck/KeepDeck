@@ -9,9 +9,10 @@ use std::ops::Range;
 
 use keepdeck_vt::{
     clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, RenderView, RowId,
-    ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
+    RowStart, ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
+use super::area::{column, Area, Corner};
 use super::contrast::readable;
 use super::shown::{Placement, Plan, RowSource};
 use super::{
@@ -138,7 +139,7 @@ fn prepare_range(
 ) -> Prepared {
     let marks = overlay
         .runs()
-        .filter_map(|highlight| Mark::resolve(screen, display, highlight))
+        .filter_map(|highlight| Mark::resolve(screen, highlight))
         .collect();
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
@@ -725,9 +726,7 @@ struct Mark {
 
 enum Bounds {
     Linear(TextPoint, TextPoint),
-    /// The same columns of these rows, counted from the Frame's first; they
-    /// may go on past its last.
-    Rect { rows: Range<usize>, cols: Range<u32> },
+    Rect(Area),
 }
 
 impl Mark {
@@ -741,14 +740,10 @@ impl Mark {
         }
     }
 
-    fn resolve(
-        screen: &RenderView<'_>,
-        display: &[RowSource<'_>],
-        highlight: &Highlight,
-    ) -> Option<Self> {
+    fn resolve(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Self> {
         let bounds = match highlight.shape {
             Shape::Linear => return Some(Self::linear(highlight)),
-            Shape::Rect => Self::rect(screen, display, highlight)?,
+            Shape::Rect => Bounds::Rect(Self::rect(screen, highlight)?),
         };
         Some(Self {
             kind: highlight.kind,
@@ -756,21 +751,22 @@ impl Mark {
         })
     }
 
-    /// The one highlight laid by counting the rows held: its corners and the
-    /// Frame's first row from the first held one.
-    fn rect(
-        screen: &RenderView<'_>,
-        display: &[RowSource<'_>],
-        highlight: &Highlight,
-    ) -> Option<Bounds> {
-        let first = screen.index_of(display.first()?.id());
-        let a = locate(screen, highlight.start)?;
-        let b = locate(screen, highlight.end)?;
-        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
-        Some(Bounds::Rect {
-            rows: top.saturating_sub(first)..(bottom + 1).saturating_sub(first),
-            cols: a.col.min(b.col)..a.col.max(b.col),
-        })
+    /// The one highlight laid by counting the rows held, to find its
+    /// corners.
+    fn rect(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Area> {
+        let corner = |point| {
+            let at = locate(screen, point)?.row;
+            let row = screen.rows(at..at + 1).next()?;
+            let row = RowStart {
+                id: row.id,
+                start: row.start,
+            };
+            Some(Corner::of(point, row, screen.width()))
+        };
+        Some(Area::between(
+            corner(highlight.start)?,
+            corner(highlight.end)?,
+        ))
     }
 }
 
@@ -783,9 +779,9 @@ impl Mark {
 ///   line shows the cells from its own start. The rows go in line order:
 ///   the first the run covers is found by halving them.
 /// - **Rect:** each point stands on the row of its line that holds its cell
-///   at the view's width ([`locate`]); every row from the upper one to the
+///   at the view's width ([`Corner`]); every row from the upper one to the
 ///   lower one spans the same columns, from the left point's to the right
-///   one's.
+///   one's ([`Area`]).
 fn spans(
     highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
@@ -831,18 +827,12 @@ fn spans(
                     span(index, clip(from), clip(to))
                 }));
             }
-            Bounds::Rect {
-                rows: covered,
-                cols,
-            } => {
-                let covered = rows
-                    .iter()
-                    .enumerate()
-                    .take(covered.end)
-                    .skip(covered.start);
+            Bounds::Rect(area) => {
+                let covered = area.among(rows);
+                let covered = covered.clone().zip(&rows[covered]);
                 spans.extend(covered.filter_map(|(index, row)| {
                     let width = row.cells.len() as u32;
-                    span(index, cols.start.min(width), cols.end.min(width))
+                    span(index, area.cols.start.min(width), area.cols.end.min(width))
                 }));
             }
         }
@@ -928,10 +918,9 @@ pub fn locate(screen: &RenderView<'_>, point: TextPoint) -> Option<Located> {
         }
     }
     let (row, start) = found?;
-    let width = u32::try_from(screen.width()).unwrap_or(u32::MAX);
     Some(Located {
         row,
-        col: point.col.saturating_sub(start).min(width),
+        col: column(point, start, screen.width()),
     })
 }
 

@@ -213,7 +213,7 @@ pub(crate) enum RowSource<'a> {
 }
 
 impl RowSource<'_> {
-    pub(super) fn id(&self) -> RowId {
+    pub(crate) fn id(&self) -> RowId {
         match self {
             Self::Read(read) => read.id,
             Self::Painted(row) => row.id,

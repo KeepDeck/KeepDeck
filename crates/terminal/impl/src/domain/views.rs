@@ -117,6 +117,9 @@
 #[cfg(test)]
 mod tests;
 
+// Draws take a rectangle's bounds from it in the next change.
+#[allow(dead_code)]
+pub(crate) mod corners;
 pub(crate) mod jump;
 pub(crate) mod opening;
 pub(crate) mod over;
@@ -323,6 +326,9 @@ struct Row {
     preedit: Option<String>,
     /// Its selection: one with nothing in it still anchors a Shift+click.
     selection: Option<Selection>,
+    /// The corners found of its rectangle: neither a new target nor other
+    /// colours lose them.
+    corners: corners::Corners,
     /// What of its selection is still read.
     taking: Option<taking::Taking>,
     /// The click on it that waits for its link.
@@ -1248,6 +1254,7 @@ impl Row {
             glide: None,
             preedit: None,
             selection: None,
+            corners: corners::Corners::default(),
             taking: None,
             opening: None,
             press: None,

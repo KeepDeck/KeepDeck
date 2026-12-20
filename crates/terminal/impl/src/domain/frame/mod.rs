@@ -2,6 +2,7 @@
 //! makes one from, the rows a viewport shows ([`window()`]), and what a
 //! gliding Frame shows at a moment of its glide ([`glide_at()`]).
 
+pub(crate) mod area;
 mod build;
 mod contrast;
 mod glide;
