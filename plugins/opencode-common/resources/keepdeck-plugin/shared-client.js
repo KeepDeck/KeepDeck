@@ -41,15 +41,25 @@ export function visible(router) {
 }
 
 /** @param {string} path @param {Router} router @param {Messages} messages @param {Bus} bus
- * @param {(sessionID:string, afterTool:boolean)=>Promise<string>} [boundary] */
-export function connectPanel(path, router, messages, bus, boundary) {
+ * @param {(sessionID:string, afterTool:boolean)=>Promise<string>} [boundary]
+ * @param {(state:import("./shared-skills.js").Decision|"waiting")=>void} [admission] */
+export function connectPanel(path, router, messages, bus, boundary, admission) {
   const deck = decodeDeckSocket(process.env[DECK_SOCKET_ENV] ?? process.env.OPENCODE_KEEPDECK_DECK);
   const token = deck?.client ?? readBridge()?.token;
   if (!deck || !token) throw new Error("Missing KeepDeck client");
   const address = deck.path;
-  const staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS || "null");
-  const skills = isRecord(staged) && typeof staged.cwd === "string" && channelPath(staged.cwd) === path
-    ? staged.dir : null;
+  let staged;
+  try {
+    staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS ?? "null");
+  } catch {
+    staged = false;
+  }
+  if (staged !== null && (!isRecord(staged) || typeof staged.cwd !== "string" ||
+      channelPath(staged.cwd) !== path || typeof staged.dir !== "string" || !staged.dir.startsWith("/"))) {
+    admission?.("invalid");
+    return () => {};
+  }
+  const skills = staged?.dir ?? null;
   /** @type {Set<import("node:net").Socket>} */
   const open = new Set();
   /** @type {Map<number,AbortController>} */
@@ -64,6 +74,7 @@ export function connectPanel(path, router, messages, bus, boundary) {
   let names = new Set();
   /** @type {import("node:net").Socket | null} */
   let connection = null;
+  let admitted = false;
   let closed = false;
   /** @type {string|null|undefined} */
   let session;
@@ -73,6 +84,7 @@ export function connectPanel(path, router, messages, bus, boundary) {
     pending.clear();
   };
   const publish = () => {
+    if (!admitted) return;
     const current = visible(router);
     if (session === current) return;
     session = current;
@@ -82,7 +94,7 @@ export function connectPanel(path, router, messages, bus, boundary) {
   };
   async function catalog() {
     const socket = connection;
-    if (!socket) return;
+    if (!socket || !admitted) return;
     try {
       const reply = await request({ path: address, token, method: "tools/list", params: {}, open });
       if (socket !== connection) return;
@@ -134,15 +146,28 @@ export function connectPanel(path, router, messages, bus, boundary) {
   let retry;
   function start() {
     if (closed) return;
+    admission?.("waiting");
     const socket = connect(path);
     connection = socket;
     socket.on("connect", () => {
       send(socket, { kind: "skills", dir: skills });
-      session = undefined;
-      publish();
-      void catalog();
     });
     readFrames(socket, (frame) => {
+      if (closed || socket !== connection) return;
+      if (frame.kind === "skills") {
+        if (frame.state !== "ready") {
+          disconnect();
+          admission?.(frame.state === "conflict" ? "conflict" : "invalid");
+        } else if (!admitted) {
+          admitted = true;
+          session = undefined;
+          publish();
+          void catalog();
+          admission?.("ready");
+        }
+        return;
+      }
+      if (!admitted) return;
       const seq = frame.seq;
       if (typeof seq !== "number") return;
       if (frame.kind === "receipt" && typeof frame.sessionID === "string") {
@@ -165,9 +190,13 @@ export function connectPanel(path, router, messages, bus, boundary) {
     });
     socket.on("close", () => {
       connection = null;
+      admitted = false;
       cancel();
       for (const item of mail.values()) item.seq = undefined;
-      if (!closed) retry = setTimeout(start, 250);
+      if (!closed) {
+        admission?.("waiting");
+        retry = setTimeout(start, 250);
+      }
     });
   }
   const timer = setInterval(publish, 100);
@@ -175,14 +204,17 @@ export function connectPanel(path, router, messages, bus, boundary) {
     publish();
     if (session && event.data.sessionID === session) void catalog();
   });
-  start();
-  return () => {
+  function disconnect() {
+    if (closed) return;
     closed = true;
+    admitted = false;
     clearTimeout(retry);
     clearInterval(timer);
     off();
     cancel();
     connection?.destroy();
     for (const socket of open) socket.destroy();
-  };
+  }
+  start();
+  return disconnect;
 }

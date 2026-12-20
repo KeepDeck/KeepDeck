@@ -8,7 +8,7 @@ import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
- * skills?:string|null, tools: ReturnType<typeof toolsOf>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
+ * release?:()=>void, tools: ReturnType<typeof toolsOf>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
 /** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
  * @param {string} path */
@@ -16,7 +16,8 @@ export async function servePanels(context, path) {
   /** @type {Set<Peer>} */
   const peers = new Set();
   const skills = await locationSkills(context.skill);
-  const updateSkills = () => skills.update([...peers].flatMap((peer) => peer.skills === undefined ? [] : [peer.skills]));
+  /** @type {Set<import("node:net").Socket>} */
+  const sockets = new Set();
   let next = 0;
   let closed = false;
   let catalogReady = false;
@@ -78,12 +79,28 @@ export async function servePanels(context, path) {
   const listener = createServer((socket) => {
     /** @type {Peer} */
     const peer = { socket, session: null, revision: 0, tools: [], pending: new Map() };
-    peers.add(peer);
+    sockets.add(socket);
     readFrames(socket, (frame) => {
-      if (frame.kind === "skills" && peer.skills === undefined) {
-        peer.skills = typeof frame.dir === "string" && frame.dir.startsWith("/") ? frame.dir : null;
-        updateSkills();
-      } else if (frame.kind === "route" && typeof frame.revision === "number" && frame.revision > peer.revision) {
+      if (frame.kind === "skills" && !peer.release) {
+        if (frame.dir !== null && !(typeof frame.dir === "string" && frame.dir.startsWith("/"))) {
+          send(socket, { kind: "skills", state: "invalid" });
+          socket.end();
+          return;
+        }
+        peer.release = skills.claim(frame.dir, (state) => {
+          if (closed || socket.destroyed) return;
+          if (state === "ready") peers.add(peer);
+          else {
+            if (peers.delete(peer)) void reload();
+            for (const fail of peer.pending.values()) fail();
+          }
+          send(socket, { kind: "skills", state });
+          if (state !== "ready") socket.end();
+        });
+        return;
+      }
+      if (!peers.has(peer)) return;
+      if (frame.kind === "route" && typeof frame.revision === "number" && frame.revision > peer.revision) {
         peer.session = typeof frame.session === "string" ? frame.session : null;
         peer.revision = frame.revision;
         for (const fail of peer.pending.values()) fail();
@@ -95,13 +112,13 @@ export async function servePanels(context, path) {
       }
     });
     socket.on("close", () => {
-      peers.delete(peer);
-      if (!closed) updateSkills();
+      sockets.delete(socket);
+      if (!closed) peer.release?.();
       for (const fail of peer.pending.values()) fail();
-      void reload();
+      if (peers.delete(peer)) void reload();
     });
   });
-  listener.on("error", () => { for (const peer of peers) peer.socket.destroy(); });
+  listener.on("error", () => { for (const socket of sockets) socket.destroy(); });
   await registerTools(context, () => [...peers].find((peer) => peer.tools.length)?.tools ?? [],
     async (name, args, call) => {
       const peer = owner(call.sessionID);
@@ -134,7 +151,11 @@ export async function servePanels(context, path) {
       // The input box can be available a few milliseconds before the
       // terminal has registered its catalog. Gate the first prompt only.
       for (let n = 0; !afterTool && !catalogReady && !closed && n < 100; n++) await wait(20);
-      if (!afterTool) await skills.ready();
+      if (!afterTool) {
+        const sender = owner(id);
+        await skills.ready();
+        if (sender && !peers.has(sender)) throw new Error("KeepDeck skills changed for this directory");
+      }
       if (!afterTool && !owner(id)) {
         // An interrupted prompt may never reach a first step.
         if (deferred.size >= 512) deferred.delete(deferred.values().next().value ?? "");
@@ -148,6 +169,11 @@ export async function servePanels(context, path) {
       const id = event.sessionID;
       if (!id || !event.first || !Array.isArray(event.messages) || !deferred.delete(id)) return;
       await waitForRoute(id);
+      // A newly created session can outlive a rejected or disconnected
+      // terminal. Only expose staged skills after an admitted TUI shows it.
+      if (skills.hasSkills() && ![...peers].some((peer) => peer.session === id && !peer.socket.destroyed)) {
+        throw new Error("KeepDeck needs a terminal with matching skills for this directory");
+      }
       const text = await deliver(id, false);
       if (text) event.messages.push({ text, metadata: { keepdeck: "mail" } });
     });
@@ -155,7 +181,7 @@ export async function servePanels(context, path) {
   listener.listen(path);
   return () => {
     closed = true;
-    for (const peer of peers) peer.socket.destroy();
+    for (const socket of sockets) socket.destroy();
     listener.close();
   };
 }

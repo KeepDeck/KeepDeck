@@ -7,6 +7,49 @@ import { connectPanel, visible } from "./shared-client.js";
 import { paneSession } from "./pane-session.js";
 import { startReporting } from "./opencode-v2.js";
 
+/** @typedef {{keymap?: {mode?: {push:(name:string)=>()=>void},dispatch?:(command:string)=>void},
+ * ui?: {dialog?: {alert:(options:{title:string,message:string})=>Promise<void>},
+ * toast?: {show:(options:{title:string,message:string,variant:string})=>void}}}} PanelUI */
+
+/** Both OpenCode TUIs implement exclusive input modes. Hold the prompt
+ * until the server admits this terminal, including during reconnects.
+ * @param {PanelUI} context */
+export function skillGate(context) {
+  /** @type {(()=>void) | undefined} */
+  let release;
+  let stopped = false;
+  return {
+    /** @param {import("./shared-skills.js").Decision|"waiting"} state */
+    set(state) {
+      if (stopped) return;
+      if (state === "ready") {
+        release?.();
+        release = undefined;
+        return;
+      }
+      release ??= context.keymap?.mode?.push("keepdeck.skills");
+      if (state === "waiting") return;
+      const title = "KeepDeck skills";
+      const message = state === "conflict"
+        ? "This directory already uses different KeepDeck skills. Open another directory or worktree."
+        : "KeepDeck could not verify the skills for this directory. Check the workspace skills and reopen this pane.";
+      const alert = context.ui?.dialog?.alert({ title, message });
+      if (alert) {
+        void alert.then(() => {
+          if (!stopped) context.keymap?.dispatch?.("app.exit");
+        }).catch(() => {});
+      } else {
+        context.ui?.toast?.show({ title, message, variant: "error" });
+      }
+    },
+    stop() {
+      stopped = true;
+      release?.();
+      release = undefined;
+    },
+  };
+}
+
 /** Only events for the conversation on this screen enter this process's
  * reporter and courier. A server-wide session.created must never select it.
  * @param {string} path @param {unknown} context
@@ -19,15 +62,26 @@ export function startPanel(path, context, router, dir, hasDraft) {
   const bus = /** @type {import("./shared-client.js").Bus} */ (/** @type {unknown} */ (context.data));
   /** @type {((id:string, tool:boolean)=>Promise<string>) | undefined} */
   let collect;
+  const gate = skillGate(context);
+  /** @type {Array<()=>void>} */
+  const stops = [];
+  let closed = false;
+  let started = false;
   const disconnect = connectPanel(path, router, client.session.message, bus, async (id, tool) => {
     if (!collect || visible(router) !== id) return "";
     await follower().showing(id, !tool);
     return !closed && visible(router) === id ? collect(id, tool) : "";
+  }, (state) => {
+    gate.set(state);
+    if (state === "ready" && !started) {
+      started = true;
+      void startReporting(client, bridge).then(report).catch(() => {});
+    } else if (state === "conflict" || state === "invalid") {
+      stopReporting();
+    }
   });
-  /** @type {Array<()=>void>} */
-  const stops = [disconnect];
-  let closed = false;
-  void startReporting(client, bridge).then((components) => {
+  /** @param {Awaited<ReturnType<typeof startReporting>>} components */
+  function report(components) {
     const active = components.filter(isRecord);
     for (const component of active) {
       if (typeof component.boundary === "function") {
@@ -72,9 +126,14 @@ export function startPanel(path, context, router, dir, hasDraft) {
         }).catch(() => {});
       }));
     }
-  }).catch(() => {});
-  return () => {
+  }
+  function stopReporting() {
     closed = true;
-    for (const stop of stops) stop();
+    for (const stop of stops.splice(0)) stop();
+  }
+  return () => {
+    disconnect();
+    gate.stop();
+    stopReporting();
   };
 }

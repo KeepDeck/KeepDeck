@@ -1,7 +1,7 @@
 // @ts-check
 // OpenCode 2.6.4 registers skills in a location's registry, independently
 // of the process-wide config (core/src/config/plugin/skill{,-file}.ts).
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { snapshot } from "./shared-snapshot.js";
 import { join } from "node:path";
 
 /** @typedef {{id:string,name:string,description?:string,autoinvoke?:boolean,path:string,content:string}} Skill */
@@ -41,63 +41,100 @@ export function parseSkill(id, path, file) {
   };
 }
 
-/** KeepDeck stages a flat collection of real folders, one per skill.
- * @param {string} dir */
-async function readSkills(dir) {
-  const skills = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    const path = join(dir, entry.name, "SKILL.md");
-    try {
-      if (!(await lstat(path)).isFile()) continue;
-      skills.push(parseSkill(entry.name, path, await readFile(path, "utf8")));
-    } catch (error) {
-      // One unreadable manifest must not suppress all other skills.
-      console.warn("KeepDeck could not load skill", entry.name, error);
-    }
-  }
-  return skills;
-}
+/** @typedef {Awaited<ReturnType<typeof snapshot>>} View */
+/** @typedef {"ready" | "conflict" | "invalid"} Decision */
+/** @typedef {{dir:string|null, admitted:boolean, report:(result:Decision)=>void}} Member */
 
-/** @param {Domain | undefined} domain */
+/** All terminals on a canonical project path share one OpenCode location.
+ * Keep its current view until the last compatible terminal leaves. A second
+ * directory with identical bytes can then supply the same relative assets.
+ * @param {Domain | undefined} domain */
 export async function locationSkills(domain) {
+  /** @type {Set<Member>} */
+  const members = new Set();
   /** @type {Skill[]} */
   let skills = [];
-  /** @type {string | null} */
-  let root = null;
-  let version = "";
+  const empty = await snapshot(null);
+  /** @type {Pick<View, "dir" | "digest">} */
+  let active = empty;
   let pending = Promise.resolve();
+  let queued = false;
   await domain?.transform((editor) => {
     for (const skill of skills) editor.add(skill);
   });
-  // KeepDeck replaces the staged workspace directory atomically. Recheck
-  // the directory identity before a prompt without rereading unchanged files.
-  const refresh = async () => {
-    if (!domain) return;
-    const dir = root;
-    const info = dir ? await lstat(dir).catch(() => null) : null;
-    const next = info?.isDirectory() ? JSON.stringify([dir, info.dev, info.ino, info.mtimeMs]) : "";
-    if (version === next || dir !== root) return;
-    const loaded = dir && next ? await readSkills(dir) : [];
-    if (dir !== root) return;
-    skills = loaded;
-    await domain.reload();
-    version = next;
-  };
+
+  async function refresh() {
+    queued = false;
+    const checking = [...members];
+    /** @type {Map<string|null,View>} */
+    const views = new Map();
+    for (const dir of new Set(checking.map((m) => m.dir))) {
+      if (dir !== null && !domain) continue;
+      try {
+        views.set(dir, dir === null ? empty : await snapshot(dir));
+      } catch {
+        // Never admit a new terminal against a missing or unreadable view.
+        // Removal of the owner's staged directory clears its old skills.
+      }
+    }
+    const live = checking.filter((m) => members.has(m));
+    const existing = live.filter((m) => m.admitted);
+    const candidates = (existing.length ? existing : live).flatMap((m) => views.get(m.dir) ?? []);
+    const retained = existing.length ? candidates.find((v) => v.dir === active.dir && v.digest === active.digest)
+      ?? candidates.find((v) => v.digest === active.digest) : undefined;
+    const chosen = retained ?? candidates[0] ?? empty;
+    if (chosen.digest !== active.digest || chosen.dir !== active.dir) {
+      const loaded = [];
+      for (const [id, file] of chosen.manifests) {
+        try {
+          loaded.push(parseSkill(id, join(chosen.dir ?? "", id, "SKILL.md"), file));
+        } catch (error) {
+          console.warn("KeepDeck could not load skill", id, error);
+        }
+      }
+      const previous = skills;
+      skills = loaded;
+      try {
+        await domain?.reload();
+        active = { dir: chosen.dir, digest: chosen.digest };
+      } catch (error) {
+        skills = previous;
+        throw error;
+      }
+    }
+    for (const member of live) {
+      if (!members.has(member)) continue;
+      const view = views.get(member.dir);
+      if (!view || view.digest !== active.digest) {
+        members.delete(member);
+        member.report(view ? "conflict" : "invalid");
+      } else if (!member.admitted) {
+        member.admitted = true;
+        member.report("ready");
+      }
+    }
+  }
   const sync = () => {
+    // Coalesce arrivals before a scan starts. A change during a scan
+    // still gets its own fresh read after the current reload finishes.
+    if (queued) return pending;
+    queued = true;
     pending = pending.then(refresh, refresh);
     return pending;
   };
   return {
-    /** Each peer identifies the staged view for this location. Never
-     * combine different workspaces even if they opened the same realpath.
-     * @param {Iterable<string | null>} dirs */
-    update(dirs) {
-      if (!domain) return;
-      const views = new Set(dirs);
-      root = views.size === 1 ? views.values().next().value ?? null : null;
-      void sync().catch((error) => console.warn("KeepDeck could not reload skills", error));
+    /** @param {string|null} dir @param {(decision: Decision)=>void} report */
+    claim(dir, report) {
+      const member = { dir, admitted: false, report };
+      members.add(member);
+      void sync().catch(() => {
+        if (members.delete(member)) report("invalid");
+      });
+      return () => {
+        if (members.delete(member)) void sync().catch((error) => console.warn("KeepDeck could not reload skills", error));
+      };
     },
     ready: sync,
+    hasSkills: () => skills.length > 0,
   };
 }
