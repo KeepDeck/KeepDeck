@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { JsonValue, RpcAnswer, RpcServerDeclaration } from "@keepdeck/plugin-api";
+import type { JsonValue, RpcAnswer, RpcCall, RpcServerDeclaration } from "@keepdeck/plugin-api";
 
 /**
  * Call a method of a plugin's declared JSON-RPC server (mirrors the Rust
@@ -9,12 +9,13 @@ import type { JsonValue, RpcAnswer, RpcServerDeclaration } from "@keepdeck/plugi
  */
 export async function pluginRpcRequest(
   pluginId: string,
-  server: RpcServerDeclaration,
+  server: RpcServerDeclaration & { shared?: RpcCall["shared"] },
   method: string,
   params: JsonValue | undefined,
 ): Promise<RpcAnswer> {
   return await invoke<RpcAnswer>("plugin_rpc_request", {
     pluginId,
+    ...(server.shared && { service: { ...server.shared, plugin: pluginId, clientFlag: "" } }),
     server: {
       id: server.id,
       command: server.command,

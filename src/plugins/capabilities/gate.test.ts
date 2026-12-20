@@ -8,6 +8,7 @@ import type {
   PluginTerminalHandle,
 } from "@keepdeck/plugin-api";
 import { createCapabilityGate, type ServiceBackends } from "./gate";
+import { decodeRpcCall, decodeSpawnOptions } from "../external/rpc/decode";
 import { NO_PERMISSIONS, type ResolvedPermissions } from "./permissions";
 import { present, speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
 import { recordOf, stringOf } from "../../testing/values.test-support";
@@ -123,6 +124,69 @@ const downloadRequest = (id = "job-1"): DownloadRequest => ({
   id,
   source: { url: "https://files.example.com/model.bin" },
   target: { kind: "file", path: "models/model.bin" },
+});
+
+describe("managed plugin services", () => {
+  const server = { id: "app", command: "tool", args: ["serve"], methods: ["read"] };
+  const shared = {
+    key: "shared",
+    command: "tool",
+    args: ["serve", "--socket"],
+    env: [],
+    ready: { kind: "unixSocket" as const, prefix: "utility" },
+  };
+  const spawn = { ...spawnOpts("tool"), service: { ...shared, clientFlag: "--connect", handoff: "operation" } };
+  const call = { server: "app", method: "read", shared };
+  function setup(builtin: boolean, commands = ["tool"]) {
+    const { backend } = fakeBackend();
+    const gate = createCapabilityGate(
+      manifest([{ kind: "exec", commands, servers: [server] }]),
+      backend,
+      { diagnostics: "silent", builtin, log: fakeLog(), permissions: NO_PERMISSIONS },
+    );
+    return { gate, backend };
+  }
+
+  it("omits managed fields and owner IDs when decoding external requests", () => {
+    expect(decodeSpawnOptions({ ...spawn, plugin: "other" })).toEqual(spawnOpts("tool"));
+    expect(decodeRpcCall({ ...call, plugin: "other" })).toEqual({ server: "app", method: "read" });
+  });
+
+  it("keeps managed calls unavailable to external plugins even with exec grants", () => {
+    const { gate, backend } = setup(false);
+    expect(() => gate.sessions.spawn(spawn, vi.fn())).toThrow(/built-in/);
+    expect(() => gate.rpc.request(call)).toThrow(/built-in/);
+    expect(backend.sessions.spawn).not.toHaveBeenCalled();
+    expect(backend.rpc.request).not.toHaveBeenCalled();
+  });
+
+  it("passes built-in utility and RPC recipes with the declaring plugin ID", async () => {
+    const { gate, backend } = setup(true);
+    const onEvent = vi.fn();
+    await gate.sessions.spawn(spawn, onEvent);
+    await gate.rpc.request(call);
+    expect(backend.sessions.spawn).toHaveBeenCalledWith("p", spawn, onEvent);
+    expect(backend.rpc.request).toHaveBeenCalledWith("p", { ...server, shared }, "read", undefined);
+  });
+
+  it("requires a matching utility and grant and refuses managed plugin terminals", () => {
+    const { gate, backend } = setup(true, ["tool", "other"]);
+    const spawnTerminal = present(gate.sessions.spawnTerminal, "the terminal door");
+    expect(() => spawnTerminal(spawn, vi.fn())).toThrow(/built-in/);
+    expect(() => gate.sessions.spawn({ ...spawn, command: "other" }, vi.fn())).toThrow(/built-in/);
+    expect(() => setup(true, []).gate.sessions.spawn(spawn, vi.fn())).toThrow(/exec/);
+    expect(backend.sessions.spawn).not.toHaveBeenCalled();
+    expect(backend.sessions.spawnTerminal).not.toHaveBeenCalled();
+  });
+
+  it("checks the declared RPC command, argument prefix and method for built-ins", () => {
+    const { gate, backend } = setup(true, ["tool", "other"]);
+    for (const change of [{ command: "other" }, { args: [] }, { args: ["other"] }]) {
+      expect(() => gate.rpc.request({ ...call, shared: { ...shared, ...change } })).toThrow(/declared server/);
+    }
+    expect(() => gate.rpc.request({ ...call, method: "write" })).toThrow(/not a declared method/);
+    expect(backend.rpc.request).not.toHaveBeenCalled();
+  });
 });
 
 describe("createCapabilityGate — sessions.spawn", () => {

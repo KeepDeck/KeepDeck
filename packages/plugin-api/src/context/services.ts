@@ -1,3 +1,4 @@
+import type { SharedClientPlan } from "./agents.ts";
 import type { JsonValue } from "../json.ts";
 import type { WatchHandle } from "./disposable.ts";
 import type { PluginDownloads } from "./downloads.ts";
@@ -126,6 +127,9 @@ export interface PluginRpc {
 }
 
 export interface RpcCall {
+  /** Built-in only. Use this plugin's managed service for the declared
+   * method, including when a background read is its first consumer. */
+  shared?: Omit<SharedClientPlan["service"], "clientFlag" | "clientArgIndex" | "handoff">;
   /** A declared server's `id`. */
   server: string;
   /** One of that server's declared `methods`. */
@@ -194,6 +198,9 @@ export interface PluginSessions {
 }
 
 export interface PluginSpawnOptions {
+  /** Built-in byte-stream utilities may attach to their plugin's service
+   * without a pane identity. The host supplies the endpoint at spawn. */
+  service?: SharedClientPlan["service"];
   /** Program to run; omit for the user's shell. */
   command?: string | null;
   args?: string[];

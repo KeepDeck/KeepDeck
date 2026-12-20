@@ -20,6 +20,21 @@ function adapter(settled = false): LaunchAdapter & { fork: ReturnType<typeof vi.
 }
 
 describe("launchPlans", () => {
+  it("passes the staged launch and the pane to the fork operation exactly once", async () => {
+    const cli = adapter();
+    const stage = vi.fn(cli.stage);
+    const fork = vi.fn((request: ForkPlanInput, staged: Readonly<SpawnPlanOutput>) => {
+      expect(request.paneId).toBe("p");
+      expect(staged.args).toEqual(["--common"]);
+      return ["--fork", request.sessionId];
+    });
+    const plan = output();
+    await launchPlans({ ...cli, stage, fork })["fork.plan"](forkInput, plan);
+    expect(stage).toHaveBeenCalledOnce();
+    expect(fork).toHaveBeenCalledOnce();
+    expect(plan.args).toEqual(["--common", "--fork", "s1"]);
+  });
+
   it("carries the common part on every launch, then names the session", async () => {
     const plans = launchPlans(adapter());
     const spawn = output();

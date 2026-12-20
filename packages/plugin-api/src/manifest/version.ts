@@ -7,6 +7,11 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   91 — Built-ins declaring service.connect require an authenticated local
+ *        service. service.validate can reject before launch preparation.
+ *        LaunchAdapter.fork receives the staged output and a handoff ID
+ *        can link the operation's lease to its terminal. Built-in RPC
+ *        requests and byte-stream utilities can use the same service.
  *   90 — Built-in service.connect can attach an authenticated PTY to a
  *        managed local service after spawn, resume or fork planning.
  *   89 — AgentStatus.program opts a built-in agent into OSC 7501 lifecycle
@@ -33,7 +38,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 90;
+export const API_VERSION = 91;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

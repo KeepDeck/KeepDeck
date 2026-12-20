@@ -172,9 +172,15 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
-  /** Built-ins only. Called after the normal launch has prepared the
-   * terminal's tools and skills. Only a client that executes KeepDeck calls
-   * in its own PTY may connect. A null result keeps the prepared launch. */
+  /** Since API 91. For built-ins with service.connect, check local launch
+   * requirements before any spawn, resume or fork hook can change a store.
+   * Reject with the reason to show on the pane. */
+  "service.validate"?(input: SpawnPlanInput): Promise<void>;
+  /** Built-ins only. Declaring this hook requires a service for every
+   * local launch, including YOLO. Called after preparing the terminal's
+   * tools and skills. Only a client that executes KeepDeck calls in its
+   * own PTY may connect. A rejection or null stops the launch. Explicit
+   * remote targets bypass both service hooks. */
   "service.connect"?(
     input: SpawnPlanInput,
     direct: Readonly<SpawnPlanOutput>,
@@ -304,7 +310,7 @@ export interface SpawnPlanInput {
   target?: SpawnTarget;
   /** The version this agent's CLI prints for `--version` — the first dotted
    * number in its answer (`2.1.2` for `opencode v2.1.2`) — so a hook can
-   * pick the flags its RELEASE accepts (opencode 2.x needs `--standalone`).
+   * pick the flags its RELEASE accepts.
    * Asked anew for every launch, so a CLI swapped while the app runs is
    * launched as what it now is. Absent when it could not be asked or
    * answered, and on hosts older than API 62: a hook reads absence as "the
@@ -655,6 +661,9 @@ export interface SharedClientPlan {
     clientArgIndex?: number;
     /** Private directory shared by this generation and its clients only. */
     channelEnv?: string;
+    /** Operation ID linking a preparatory service lease to this terminal.
+     * Scoped to this plugin and launch, excluded from server identity. */
+    handoff?: string;
   };
   /** Additional variable in the terminal for clients that filter the
    * environment of their plugin workers. Never forwarded to the service. */
