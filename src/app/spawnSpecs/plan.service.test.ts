@@ -22,14 +22,14 @@ const client: SharedClientPlan = {
   envDefaults: [["TABS", "off"]],
 };
 
-function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"]) {
+function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"], minApiVersion?: number) {
   const shared = vi.fn(async (): Promise<SharedClientPlan | null> => client);
   const spawn = vi.fn();
   const entry = agentContribution({ id: "cli", hooks: { "service.connect": shared, "spawn.plan": spawn } });
   const pluginId = "test.agent";
   const { plugins, state } = spawnPluginsWith([entry], pluginId);
   state.versions.set(entry.id, "1.2.3");
-  state.installed.push(installedPlugin({ id: pluginId, source, capabilities: [{ kind: "exec", commands }] }));
+  state.installed.push(installedPlugin({ id: pluginId, source, minApiVersion, capabilities: [{ kind: "exec", commands }] }));
   const [workspace] = ws([{ id: "pane-1", agentType: entry.id }]);
   const mcpAccess = vi.fn(async () => ({ entries: [] }));
   const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { mcpAccess });
@@ -122,16 +122,23 @@ describe("shared server launch", () => {
     expect(plan.service).toBeDefined();
   });
 
-  it("connects continuations and passes a fork lease to the host", async () => {
-    const { plugins, agent, facts, shared } = setup();
+  it("preserves an API 93 plugin's own fork handoff alongside the host's preparation", async () => {
+    const { plugins, agent, facts, shared } = setup("builtin", undefined, 93);
     const resumed = await buildPlan(plugins, agent, facts, ctx, { kind: "resume", sessionId: "s", origin: "manual" });
     expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "resume", id: "s" } }), expect.anything());
     expect(resumed.plan.resumeOf).toBe("s");
     expect(resumed.plan.service).toBeDefined();
     shared.mockResolvedValue({ ...client, service: { ...client.service, handoff: "operation" } });
-    const forked = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    const onFinish = vi.fn<(release: () => Promise<void>) => void>();
+    const forked = await buildPlan(plugins, agent, facts, ctx, {
+      kind: "fork", sessionId: "s", sourceCwd: "/repo",
+      preparation: { handoff: "host", cancelled: () => false, onRollback: vi.fn(), onFinish },
+    });
     expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "fork", id: "s" } }), expect.anything());
     expect(forked.plan.service?.handoff).toBe("operation");
+    expect(prepare).toHaveBeenCalledWith(agent.pluginId, "host", true);
+    await onFinish.mock.calls[0][0]();
+    expect(prepare).toHaveBeenLastCalledWith(agent.pluginId, "host", false);
     expect(shared).toHaveBeenCalledTimes(2);
   });
 
