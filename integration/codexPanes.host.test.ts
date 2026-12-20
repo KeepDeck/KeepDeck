@@ -10,7 +10,7 @@ import { activateCodex } from "../plugins/codex/src/index.testSupport";
 import { CODEX_SERVICE } from "../plugins/codex/src/service";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { keys, startDeck } from "../src/testing/host/deck";
-import { useHost } from "../src/testing/host/host";
+import { type Host, useHost } from "../src/testing/host/host";
 import { memoryFixture } from "./memoryFixture";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
@@ -22,30 +22,76 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-// Inspect the saved decisions of this fixture's server. Separate input
-// flags alone would not demonstrate that the two policies stayed isolated.
-function savedPolicy(home: string, marker: string) {
+function savedPayload(home: string, marker: string, type: "turn_context" | "session_meta") {
   const sessions = join(home, "sessions");
   for (const file of readdirSync(sessions, { recursive: true, encoding: "utf8" })) {
     if (!file.endsWith(".jsonl")) continue;
     const raw = readFileSync(join(sessions, file), "utf8");
     if (!raw.includes(marker)) continue;
-    const context = raw.split("\n").find((line) => line.includes('"type":"turn_context"'));
+    const context = raw.split("\n").find((line) => line.includes(`"type":"${type}"`));
     if (context) {
       const event: unknown = JSON.parse(context);
-      if (isJsonRecord(event)) return event.payload;
+      if (isJsonRecord(event) && isJsonRecord(event.payload)) return event.payload;
     }
   }
   return undefined;
+}
+
+// Compare the actual persisted decisions, independently of CLI flags.
+const savedPolicy = (home: string, marker: string) => savedPayload(home, marker, "turn_context");
+
+const remoteTools = [
+  "list_archived_threads", "list_threads", "read_thread", "set_thread_archived", "set_thread_title", "wait_threads",
+];
+const directTools = [
+  ...remoteTools, "create_thread", "create_worktree", "fork_thread", "get_worktree_creation_status",
+  "list_worktrees", "open_in_codex", "send_message_to_thread",
+].sort();
+
+// Use only the schemas written by our control TUI in the disposable profile.
+function remoteSchemas(home: string) {
+  const tools = savedPayload(home, "fixture-native", "session_meta")?.dynamic_tools;
+  expect(tools).toMatchObject([{ type: "namespace", name: "codex_tui", tools: expect.any(Array) }]);
+  if (!Array.isArray(tools) || !isJsonRecord(tools[0]) || !Array.isArray(tools[0].tools)) {
+    throw new Error("Missing remote TUI tool schemas");
+  }
+  expect(tools[0].tools.filter(isJsonRecord).map((tool) => tool.name).sort()).toEqual(remoteTools);
+  return JSON.stringify(tools);
+}
+
+async function checkHooks(h: Host, pane: string, id: string, source: "startup" | "resume") {
+  const observed = new Set<string>();
+  let cursor = 0;
+  await h.until(pane + " binding and turn hooks", () => {
+    for (; cursor < h.tape.length; cursor++) {
+      const { line } = h.tape[cursor];
+      if (!line.startsWith('{"event":"deck://session/bound"') && !line.startsWith('{"event":"deck://agent/status"')) continue;
+      const message: unknown = JSON.parse(line);
+      if (!isJsonRecord(message) || !isJsonRecord(message.payload) || message.payload.paneId !== pane) continue;
+      const data = message.payload;
+      if (message.event === "deck://session/bound") {
+        expect(data).toMatchObject({ sessionId: id, source });
+        observed.add("bound");
+      } else if (isJsonRecord(data.payload) && isJsonRecord(data.payload.event)) {
+        const event = data.payload.event;
+        expect(event.session_id).toBe(id);
+        if (event.hook_event_name === "SessionStart") expect(event.source).toBe(source);
+        observed.add(String(event.hook_event_name));
+      }
+    }
+    return ["bound", "SessionStart", "UserPromptSubmit", "Stop"].every((key) => observed.has(key));
+  });
 }
 
 const recipeFor = (launcher: string) => ({
   ...CODEX_SERVICE, command: "node", args: [launcher, ...CODEX_SERVICE.args],
 });
 
-// Only direct panes use the plugin's staging hook. For T3 the test host
-// creates the thread and appends "resume" and its id to the client args.
-function fixture(launcher: string, base: string, trial: boolean): PluginInstall {
+type Launch = { mode: "start" | "native" } | { mode: "resume"; id: string } | { mode: "dynamic"; tools: string };
+
+// The trial host prepares the thread and appends "resume" and its id to
+// the client args, except for the stock remote control.
+function fixture(launcher: string, base: string, trial: boolean, next: () => Launch): PluginInstall {
   const agent = activateCodex(null);
   const spawn = agent.hooks["spawn.plan"];
   if (!spawn) throw new Error("Missing Codex launch plan");
@@ -71,9 +117,15 @@ function fixture(launcher: string, base: string, trial: boolean): PluginInstall 
             },
             async "service.connect"(input, direct) {
               if (!input.mcp?.servers.length) throw new Error("Missing trial MCP servers");
+              const launch = next();
+              const env: [string, string][] = launch.mode === "native" ? [["KD_TRIAL_NATIVE", "1"]] : [
+                ["KD_TRIAL_SERVERS", JSON.stringify(input.mcp.servers)], ["KD_TRIAL_AUTO", String(!!input.yolo)],
+              ];
+              if (launch.mode === "dynamic") env.push(["KD_TRIAL_NATIVE_TOOLS", launch.tools]);
+              if (launch.mode === "resume") env.push(["KD_TRIAL_RESUME", launch.id]);
               return {
                 command: "node", args: direct.args,
-                env: [["KD_TRIAL_SERVERS", JSON.stringify(input.mcp.servers)], ["KD_TRIAL_AUTO", String(!!input.yolo)]],
+                env,
                 service: { ...recipeFor(launcher), clientFlag: "--remote", clientArgIndex: 1 },
               };
             },
@@ -105,11 +157,16 @@ describe.each([
     mkdirSync(home);
     copyFileSync(binary, exe);
     const catalogs = new Map<string, string[]>();
+    const nativeTools = new Map<string, string[]>();
+    const deferred = new Set<string>();
+    let launch: Launch = { mode: "start" };
     const results = new Map<string, string>();
     const identities = new Map<string, string>();
     const prompts = new Map<string, string[]>();
     const leadMail = "private-note-for-first-pane";
     const memberMail = "private-note-for-second-pane";
+    const stopMail = "queued-while-replying";
+    let releaseWarmReply: (() => void) | undefined;
     const model = createServer((req, res) => {
       let raw = "";
       req.on("data", (chunk) => { raw += chunk; });
@@ -126,10 +183,21 @@ describe.each([
         const items = input.input.filter(isJsonRecord);
         const messages = items.flatMap((item) => item.role === "user" && Array.isArray(item.content)
           ? item.content.filter(isJsonRecord).map((part) => part.text) : []);
-        const key = ["alpha", "bravo"].find((name) => messages.includes("fixture-" + name));
+        // Resume sends earlier prompts too. Match the latest fixture turn.
+        const key = messages.filter((x): x is string =>
+          typeof x === "string" && /^fixture-(alpha|bravo|warm|cold|native|dynamic|retrieved|restarted)$/.test(x))
+          .pop()?.slice("fixture-".length);
+        if (key && !catalogs.has(key)) {
+          const names = (Array.isArray(input.tools) ? input.tools.filter(isJsonRecord) : [])
+            .filter((t) => t.name === "codex_tui" || t.name === "mcp__codex_tui")
+            .flatMap((t) => Array.isArray(t.tools) ? t.tools.filter(isJsonRecord).map((tool) => String(tool.name)) : []);
+          nativeTools.set(key, names.sort());
+          if (raw.includes("- codex_tui:")) deferred.add(key);
+        }
         const again = messages.includes("after-close");
+        const prefix = (again ? "after" : key) + "-";
         const answer = (id: string) => items.find((item) =>
-          item.type === "function_call_output" && item.call_id === id);
+          item.type === "function_call_output" && item.call_id === prefix + id);
         let name: string | undefined;
         if (key) {
           if (trial) {
@@ -142,7 +210,11 @@ describe.each([
           }
           if (!catalogs.has(key)) catalogs.set(key, Array.isArray(tools)
             ? tools.filter(isJsonRecord).map((tool) => String(tool.name)).sort() : []);
-          if (again) {
+          if (["native", "dynamic", "retrieved", "restarted"].includes(key)) {
+            if (!answer("list")) name = "list_threads";
+            else if (key !== "native" && !answer("workspace")) name = "workspace_list";
+            else results.set(key, JSON.stringify(answer("list")?.output));
+          } else if (again) {
             if (!answer("after")) name = "workspace_list";
             else results.set("after", JSON.stringify(answer("after")?.output));
           } else if (!answer("workspace")) name = "workspace_list";
@@ -154,25 +226,31 @@ describe.each([
             identities.set(key, text.match(/shared-\d+/)?.[0] ?? text);
           }
         }
+        const hold = key === "warm" && !name && !releaseWarmReply;
         const item = name ? {
-          type: "function_call", id: "fc_" + name, namespace: name === "read" ? "mcp__memory" : "mcp__keepdeck", name,
-          call_id: again ? "after" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace",
+          type: "function_call", id: "fc_" + prefix + name, name,
+          namespace: name === "list_threads" ? "codex_tui" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
+          call_id: prefix + (name === "list_threads" ? "list" : again ? "after" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"),
           arguments: name === "task_create" ? JSON.stringify({ title: "Test assignment", assignee: "lead" }) : "{}",
         } : {
-          type: "message", id: "msg_done", role: "assistant", status: "completed",
-          content: [{ type: "output_text", text: "fixture result", annotations: [] }],
+          type: "message", id: "msg_" + prefix + (hold ? "held" : "done"), role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: hold ? "before Stop" : "fixture result " + (again ? "after" : key), annotations: [] }],
         };
-        res.writeHead(200, { "Content-Type": "text/event-stream" });
-        for (const event of [
-          { type: "response.created", response: { id: "resp_fixture", status: "in_progress" } },
-          { type: "response.output_item.done", item, output_index: 0 },
-          { type: "response.completed", response: { id: "resp_fixture", status: "completed", output: [item],
-            usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } },
-        ]) res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
-        res.end();
+        const reply = () => {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          for (const event of [
+            { type: "response.created", response: { id: "resp_fixture", status: "in_progress" } },
+            { type: "response.output_item.done", item, output_index: 0 },
+            { type: "response.completed", response: { id: "resp_fixture", status: "completed", output: [item],
+              usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } } },
+          ]) res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+          res.end();
+        };
+        if (hold) releaseWarmReply = reply;
+        else reply();
       });
     });
-    const d = await startDeck(h, {}, { plugins: [fixture(launcher, base, trial)] });
+    const d = await startDeck(h, {}, { plugins: [fixture(launcher, base, trial, () => launch)] });
     try {
       await new Promise<void>((ready) => model.listen(0, "127.0.0.1", ready));
       const address = model.address();
@@ -206,7 +284,8 @@ describe.each([
         } else {
           if (!process.env.KEEPDECK_BRIDGE) process.exit(22);
           if (${trial}) {
-            if (args[0] !== "--remote" || args.includes("--no-daemon") || args.at(-2) !== "resume" || !args.at(-1)) process.exit(23);
+            if (args[0] !== "--remote" || args.includes("--no-daemon")) process.exit(23);
+            if (!process.env.KD_TRIAL_NATIVE && (args.at(-2) !== "resume" || !args.at(-1))) process.exit(25);
           } else if (!args.includes("--no-daemon")) process.exit(24);
           env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
         }
@@ -258,11 +337,14 @@ describe.each([
         await d.press(a, keys.enter);
       }
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
+      let original = "";
       if (trial) {
         const [left, right] = await Promise.all([d.upAndBound(a), d.upAndBound(b)]);
         expect(left).toBeTruthy();
         expect(right).toBeTruthy();
         expect(left).not.toBe(right);
+        original = right;
+        await Promise.all([checkHooks(h, a, left, "startup"), checkHooks(h, b, right, "startup")]);
         for (const [key, role, other, own, foreign] of [
           ["alpha", "lead", "impl-1", leadMail, memberMail],
           ["bravo", "impl-1", "lead", memberMail, leadMail],
@@ -274,8 +356,12 @@ describe.each([
           expect(requests.some((text) => text.includes(`as "${other}"`)), key + " foreign briefing").toBe(false);
         }
       }
-      expect(catalogs.get("alpha")).toEqual(offered);
-      expect(catalogs.get("bravo")).toEqual(offered);
+      for (const key of ["alpha", "bravo"]) {
+        expect(catalogs.get(key)).toEqual(offered);
+        // Codex 0.179.0 supplies no native tools on a bare pre-created thread.
+        expect(nativeTools.get(key)).toEqual(trial ? [] : directTools);
+        if (trial) expect(deferred.has(key)).toBe(false);
+      }
       const calls = d.journal().filter((entry) => entry.commandId === "workspace.list");
       expect(calls).toHaveLength(2);
       for (const pane of [a, b]) {
@@ -302,21 +388,123 @@ describe.each([
         expect(alive(pid)).toBe(true);
       }
       await d.closeAgent(b);
+      function checkWorkspaceCall(pane: string) {
+        expect(d.journal().filter((entry) => entry.commandId === "workspace.list").pop()).toMatchObject({
+          source: { pane: { id: pane } },
+        });
+      }
+      // Compare a native TUI-created thread with a prepared one using
+      // the same schemas. Resume the latter without sending schemas again.
+      let prepared = "";
+      async function checkNative(key: "native" | "dynamic" | "retrieved" | "restarted") {
+        if (key === "native") launch = { mode: "native" };
+        else if (key === "dynamic") launch = { mode: "dynamic", tools: remoteSchemas(home) };
+        else launch = { mode: "resume", id: prepared };
+        const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", yolo: key !== "native" });
+        await h.until(key + " ready", () => d.output(pane).includes("gpt-5.4"), 15000);
+        await d.type(pane, "fixture-" + key);
+        await h.until(key + " tools answered", () => results.has(key), 12000);
+        await h.until(key + " finished", () => d.output(pane).includes("fixture result " + key), 10000);
+        expect(deferred.has(key)).toBe(true);
+        expect(results.get(key)).toContain("schemaVersion");
+        expect(results.get(key)).toContain("navigationHint");
+        if (key !== "native") {
+          expect(catalogs.get(key)).toEqual(offered);
+          checkWorkspaceCall(pane);
+          const bound = await d.upAndBound(pane);
+          expect(bound).toBeTruthy();
+          if (key === "dynamic") prepared = bound;
+          else expect(bound).toBe(prepared);
+          await checkHooks(h, pane, bound, key === "dynamic" ? "startup" : "resume");
+        }
+        await d.closeAgent(pane);
+      }
+      async function reopen(mode: "warm" | "cold") {
+        launch = { mode: "resume", id: original };
+        const lead = mode === "warm";
+        const role = lead ? "lead" : "impl-1";
+        const pane = await d.addAgent({
+          agentType: "codex", asker: "user", role, yolo: true,
+          ...(!lead && { team: d.pane(baseline.paneId).team.teamId }),
+        });
+        await h.until(mode + " TUI ready", () => d.output(pane).includes("gpt-5.4"), 15000);
+        const team = d.pane(pane).team.teamId;
+        const body = "fresh-note-" + mode;
+        expect(await d.ask(baseline.paneId, "mail.send", { to: role + "@" + team, kind: "note", body }))
+          .toMatchObject({ ok: true });
+        await d.type(pane, "fixture-" + mode);
+        await h.until(mode + " tools answered", () => results.has(mode), 15000);
+        if (mode === "warm") {
+          // All MCP calls finished. Only Stop can inject this note into
+          // a continuation before the next user prompt.
+          if (!releaseWarmReply) throw new Error("Missing pending reply");
+          expect(await d.ask(baseline.paneId, "mail.send", { to: role + "@" + team, kind: "note", body: stopMail }))
+            .toMatchObject({ ok: true });
+          releaseWarmReply();
+          await h.until("Stop continues the turn with mail", () =>
+            !!prompts.get(mode)?.some((text) => text.includes(stopMail)), 10000);
+        }
+        // A saved transcript includes previous roles and mail. Inspect only
+        // the newly appended context for delivery to this pane.
+        const first = prompts.get(mode)?.[0] ?? "";
+        const marker = "fixture result " + (lead ? "bravo" : "warm");
+        expect(first).toContain("fixture-bravo");
+        expect(first).toContain(marker);
+        const fresh = first.slice(first.lastIndexOf(marker) + marker.length);
+        expect(fresh).toContain(`as "${role}"`);
+        expect(fresh).not.toContain(`as "${lead ? "impl-1" : "lead"}"`);
+        expect(fresh.split(body)).toHaveLength(2);
+        expect(fresh).not.toContain(memberMail);
+        expect(fresh).not.toContain(leadMail);
+        expect(fresh).not.toContain(stopMail);
+        if (!lead) expect(fresh).not.toContain("fresh-note-warm");
+        expect(await d.upAndBound(pane)).toBe(original);
+        await checkHooks(h, pane, original, "resume");
+        expect(catalogs.get(mode)).toEqual(offered);
+        expect(nativeTools.get(mode)).toEqual([]);
+        expect(deferred.has(mode)).toBe(false);
+        if (lead) expect(results.get(mode)).toMatch(/task-\d+/);
+        else expect(results.get(mode)).toContain("assignee is set by whoever runs");
+        expect(identities.get(mode)).toMatch(/shared-\d+/);
+        expect(identities.get(mode) === identities.get("bravo")).toBe(lead);
+        const server = Number(readFileSync(starts + ".pid", "utf8"));
+        expect(alive(server)).toBe(true);
+        expect(server === pid).toBe(mode === "warm");
+        checkWorkspaceCall(pane);
+        await h.until(mode + " turn complete", () => d.output(pane).includes("fixture result " + mode), 10000);
+        if (mode === "warm") {
+          const continued = prompts.get(mode)?.filter((text) => text.includes(stopMail)) ?? [];
+          expect(continued).toHaveLength(1);
+          expect(continued[0].split(stopMail)).toHaveLength(2);
+          expect(continued[0]).toContain("before Stop");
+        }
+        if (mode === "cold") await checkNative("restarted");
+        await d.closeAgent(pane);
+        if (mode === "cold") await h.until("restarted server released", () => !alive(server), 10000);
+      }
       if (trial) {
+        await reopen("warm");
+        await checkNative("native");
+        await checkNative("dynamic");
+        await checkNative("retrieved");
         await d.type(a, "after-close");
         await h.until("the remaining pane asks for its own approval", () =>
           d.output(a).includes('Allow the keepdeck MCP server to run tool "workspace_list"'), 10000);
         await d.press(a, keys.enter);
         await h.until("the remaining pane receives the result", () => results.has("after"), 10000);
-        expect(d.journal().filter((entry) => entry.commandId === "workspace.list")).toHaveLength(3);
+        expect(d.journal().filter((entry) => entry.commandId === "workspace.list")).toHaveLength(6);
         expect(alive(pid)).toBe(true);
       }
       await d.closeAgent(a);
-      if (trial) await h.until("last lease releases app-server", () => !alive(pid), 10000);
-      if (trial) await d.closeAgent(baseline.paneId);
+      if (trial) {
+        await h.until("last lease releases app-server", () => !alive(pid), 10000);
+        await reopen("cold");
+        expect(h.tape.some(({ line }) => line.includes("trial hook before terminal registration"))).toBe(false);
+        await d.closeAgent(baseline.paneId);
+      }
       await h.until("both terminals closed", () => d.settled(), 10_000);
       if (!trial) expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
-      expect(readFileSync(starts, "utf8")).toBe(trial ? "1" : "1111");
+      expect(readFileSync(starts, "utf8")).toBe(trial ? "11" : "1111");
     } finally {
       model.closeAllConnections();
       model.close();

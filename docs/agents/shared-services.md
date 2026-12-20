@@ -82,7 +82,28 @@ Only the test host runs the [Rust fixture](../../plugins/codex/tests/shared.rs).
 2. The stock TUI connects directly with `--remote … resume <id>`. The host associates the grant with the live PTY. Discovery can run during preparation. Calls and mail require an active session.
 3. The [subscription](../../plugins/codex/tests/subscription.rs) reads the server's own events. A call from a shim started by that server must match one outstanding MCP item by thread, turn, call ID, server, tool and arguments. The host consumes the match once. KeepDeck determines the current role through its normal command registry. Hooks have their own credential and must name the same conversation. Closing the terminal or losing the subscription revokes the grant.
 
-The test assumes one TUI per conversation. A server event identifies a conversation, while the originating terminal remains unverified if another client attaches to that conversation. The experiment also leaves open restoring a saved conversation, delivery of hooks before PTY registration, and the TUI's own dynamic tools on resume. The fixture uses a temporary hook credential file and its own test profile. The Rust adapter depends on the event schema of the tested Codex version.
+### Restoring a conversation
+
+The [isolated host test](../../integration/codexPanes.host.test.ts) finishes a turn and closes the old pane before calling `thread/resume` with the same ID and fresh credentials. It moves the conversation from a member to a lead on the same server, then back to a member after restarting the server. The KeepDeck catalog stays available. The journal records the new pane and only the lead can assign a task. Each new briefing and mail delivery follows the current role. **Previous briefings and mail remain visible in the conversation history.** Moving a conversation across roles transfers that history.
+
+The test checks the binding, `SessionStart`, `UserPromptSubmit` and `Stop` against the pane and conversation. A note queued while the model's final response is held reaches the next model request once through `Stop`. Before PTY registration the fixture allows discovery, rejects calls and drops hook reports without replay.
+
+In a separate timing experiment, delaying grant activation by six seconds while allowing the first prompt through caused four reports to be dropped. The next prompt after activation produced `UserPromptSubmit` and `Stop` only. Neither the binding nor `SessionStart` was retried. The normal run observed no early reports. A production integration needs to coordinate activation with the first turn.
+
+### Native Codex tools
+
+These are separate from KeepDeck's MCP catalog. The loopback Responses fixture observes the following behavior with Codex 0.179.0.
+
+| How the conversation starts | `codex_tui` tools |
+| --- | --- |
+| Direct TUI | 13 in the request |
+| Remote TUI creates the thread | 6 available on demand |
+| Host calls `thread/start` without `dynamicTools` | 0, including after resume |
+| Host supplies the remote TUI's schemas at creation | 6 available on demand, including after a server restart |
+
+The test copies those schemas from the control TUI's disposable session metadata. It calls `list_threads` alongside KeepDeck's `workspace_list` and repeats both after warm and cold restore without resending the schemas. The other five native tools are checked by declaration only. The experiment provides no production source for those schemas.
+
+The experiment assumes one TUI per conversation. A server event identifies a conversation, while the originating terminal remains unverified if another client attaches to that conversation. The fixture uses a temporary hook credential file and its own test profile. The Rust adapter depends on the event schema of the tested Codex version.
 
 To run both Codex paths on macOS with a native Codex 0.179.0 executable, use
 

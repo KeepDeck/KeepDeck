@@ -132,6 +132,13 @@ pub(crate) fn hook(
     thread: &str,
 ) -> Option<PaneId> {
     let grant = lookup(|g| &g.hook == token)?;
+    if grant.active.get().is_none() {
+        log::info!(
+            "trial hook before terminal registration pane={}",
+            grant.pane
+        );
+        return None;
+    }
     let peer = peer?;
     if !grant.live(sessions)
         || grant.thread.get()?.as_str() != thread
@@ -195,10 +202,17 @@ fn configure(
     let file = profile.join("hook");
     std::fs::write(&file, bridge.to_string()).map_err(|_| "fixture write failed")?;
     let mut trust = json!({});
-    for (event, key, script, ask) in [
-        ("SessionStart", "session_start", "session", ""),
-        ("UserPromptSubmit", "user_prompt_submit", "status", " --ask"),
-        ("Stop", "stop", "status", " --ask"),
+    for (event, key, script, ask, index) in [
+        ("SessionStart", "session_start", "session", "", 0),
+        ("SessionStart", "session_start", "status", " --ask", 1),
+        (
+            "UserPromptSubmit",
+            "user_prompt_submit",
+            "status",
+            " --ask",
+            0,
+        ),
+        ("Stop", "stop", "status", " --ask", 0),
     ] {
         let reporter = concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/codex/resources");
         let command = format!(
@@ -210,9 +224,16 @@ fn configure(
             "sha256:{:x}",
             Sha256::digest(serde_json::to_vec(&fingerprint).unwrap())
         );
-        trust[format!("/<session-flags>/config.toml:{key}:0:0")] = json!({"trusted_hash":hash});
-        config[format!("hooks.{event}")] =
-            json!([{"hooks":[{"type":"command","command":command}]}]);
+        trust[format!("/<session-flags>/config.toml:{key}:0:{index}")] =
+            json!({"trusted_hash":hash});
+        let group = &mut config[format!("hooks.{event}")];
+        if index == 0 {
+            *group = json!([{"hooks":[]}]);
+        }
+        group[0]["hooks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"command","command":command}));
     }
     config["hooks.state"] = trust;
     Ok(config)
@@ -290,24 +311,47 @@ pub(crate) async fn prepare(
             .iter()
             .any(|(key, value)| key == "KD_TRIAL_AUTO" && value == "true");
 
-        let result = rpc(
-            &mut socket,
-            2,
-            "thread/start",
-            json!({
-                "cwd":spec.cwd, "config":config,
-                "approvalPolicy": if auto {"never"} else {"on-request"},
-                "sandbox": if auto {"danger-full-access"} else {"workspace-write"}
-            }),
-        )?;
+        let mut params = json!({
+            "cwd":spec.cwd, "config":config,
+            "approvalPolicy": if auto {"never"} else {"on-request"},
+            "sandbox": if auto {"danger-full-access"} else {"workspace-write"}
+        });
+        let resume = spec
+            .env
+            .iter()
+            .position(|(key, _)| key == "KD_TRIAL_RESUME")
+            .map(|i| spec.env.remove(i).1);
+        let method = if let Some(id) = &resume {
+            if lookup(|g| g.thread.get() == Some(id)).is_some() {
+                return Err("conversation still in use".into());
+            }
+            params["threadId"] = json!(id);
+            "thread/resume"
+        } else {
+            if let Some(index) = spec
+                .env
+                .iter()
+                .position(|(key, _)| key == "KD_TRIAL_NATIVE_TOOLS")
+            {
+                params["dynamicTools"] = serde_json::from_str(&spec.env.remove(index).1)
+                    .map_err(|_| "invalid fixture dynamic tools")?;
+            }
+            "thread/start"
+        };
+        let result = rpc(&mut socket, 2, method, params)?;
         let id = result["thread"]["id"].as_str().ok_or("missing thread")?;
+        if resume.as_deref().is_some_and(|expected| expected != id) {
+            return Err("resumed a different conversation".into());
+        }
         let _ = trial.grant.thread.set(id.into());
-        rpc(
-            &mut socket,
-            3,
-            "thread/name/set",
-            json!({"threadId":id,"name":"KeepDeck test"}),
-        )?;
+        if resume.is_none() {
+            rpc(
+                &mut socket,
+                3,
+                "thread/name/set",
+                json!({"threadId":id,"name":"KeepDeck test"}),
+            )?;
+        }
         trial.subscription = Some(
             subscription::subscribe(trial.grant.clone(), socket).map_err(|_| "cannot subscribe")?,
         );
@@ -316,4 +360,49 @@ pub(crate) async fn prepare(
     })
     .await
     .map_err(|_| "preparation failed")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn early_report_has_no_authority_until_the_terminal_is_registered() {
+        let sessions = SessionMachine::start();
+        let peer = std::process::id();
+        let grant = Arc::new(Grant {
+            pane: PaneId(1),
+            pid: parent_of(peer).unwrap(),
+            client: Secret::new("client-early"),
+            hook: Secret::new("hook-early"),
+            library: Secret::new("library-early"),
+            active: OnceLock::new(),
+            thread: OnceLock::new(),
+            revoked: AtomicBool::new(false),
+            control: Control::default(),
+        });
+        let weak = Arc::downgrade(&grant);
+        REGISTRY.lock().unwrap().push(weak.clone());
+        let report = || hook(&sessions, Some(peer), None, &grant.hook, "conversation");
+        // Before the RPC response, then after the ID is known but before
+        // PTY admission. Discovery alone may run during preparation.
+        assert_eq!(report(), None);
+        grant.thread.set("conversation".to_owned()).unwrap();
+        assert_eq!(report(), None);
+        let request = |method| {
+            mcp(
+                &sessions,
+                Some(peer),
+                Some(&grant.client),
+                None,
+                &json!({"method":method}).to_string(),
+            )
+        };
+        assert!(request("tools/list").is_some());
+        assert!(request("tools/call").is_none());
+        grant.control.revoke(&grant);
+        assert!(request("tools/list").is_none());
+        assert_eq!(report(), None);
+        REGISTRY.lock().unwrap().retain(|g| !g.ptr_eq(&weak));
+    }
 }
