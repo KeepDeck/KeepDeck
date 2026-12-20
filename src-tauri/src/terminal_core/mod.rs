@@ -386,8 +386,8 @@ impl TerminalCore {
     /// before and once an update its program holds open is shown: answers
     /// what was handed to the clipboard, once it is — not whether the
     /// system's clipboard took it. Nothing for a session with no terminal,
-    /// a view that selects nothing or is gone, and when the app closes or
-    /// the terminal is released first.
+    /// a view that selects nothing or is gone, and when the app closes, the
+    /// terminal is released or a later text takes this one's place first.
     pub async fn copy(&self, session: SessionId, view: Option<ViewId>) -> Copied {
         let (answer, answered) = oneshot::channel();
         let done = move |copied| {

@@ -13,11 +13,12 @@
 //!
 //! Waiting requests are kept per exact `(Sender, Kind)`: one terminal
 //! opening may wait once for packing and once for reading at the same time.
-//! Packing is always background; a read uses the [`Priority`] from
-//! `domain::reads`. Each priority is a FIFO queue, and the selected next
-//! request is the front of the visible queue while it has anyone, otherwise
-//! the front of the background queue; lower entries in a class never
-//! overtake its head, and background never overtakes a waiting visible
+//! Packing, writing and copying are always background; a read uses the
+//! [`Priority`] from `domain::reads`. A copy's reservation is for the part
+//! being read, not for the text gathered, which has a limit of its own. Each
+//! priority is a FIFO queue, and the selected next request is the front of
+//! the visible queue while it has anyone, otherwise the front of the
+//! background queue; lower entries in a class never overtake its head, and background never overtakes a waiting visible
 //! request. A repeated request of the same kind updates its estimate and
 //! priority without adding a duplicate; changing priority moves it to the
 //! end of the new class, preserving whether it was already notified.
@@ -65,7 +66,7 @@ pub struct Sender {
     pub generation: u64,
 }
 
-/// The three kinds of history work sharing the budget.
+/// The kinds of history work sharing the budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// Packing a closed history block; always background.
@@ -74,14 +75,16 @@ pub enum Kind {
     Read,
     /// Writing one prepared history record; always background.
     Write,
+    /// Reading one part of a copy's lines; always background.
+    Copy,
 }
 
 impl Kind {
-    /// The effective waiting priority: packing and writing are always
-    /// background, a read uses the priority requested from it.
+    /// The effective waiting priority: packing, writing and copying are
+    /// always background, a read uses the priority requested from it.
     pub fn priority(self, requested: Priority) -> Priority {
         match self {
-            Kind::Packing | Kind::Write => Priority::Background,
+            Kind::Packing | Kind::Write | Kind::Copy => Priority::Background,
             Kind::Read => requested,
         }
     }
@@ -220,7 +223,7 @@ impl Packing {
 
     /// Whether `sender` has a waiting request of any kind.
     pub fn is_waiting(&self, sender: Sender) -> bool {
-        [Kind::Packing, Kind::Read, Kind::Write]
+        [Kind::Packing, Kind::Read, Kind::Write, Kind::Copy]
             .into_iter()
             .any(|kind| self.is_waiting_kind(sender, kind))
     }
@@ -270,7 +273,7 @@ impl Packing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// `sender` offers one request of `kind` with `estimate` bytes and a
-    /// requested priority (ignored as background for packing). A repeated
+    /// requested priority (only a read's is heeded). A repeated
     /// request of the same `(sender, kind)` updates estimate and priority
     /// without adding a second wait.
     Reserve {

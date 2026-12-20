@@ -8,9 +8,9 @@
 //! resize), what a terminal hands out of its program's reports, the
 //! scroll's arithmetic and the window's scroll gesture, each terminal's
 //! views (which show it, where each stands in its history, when each is
-//! drawn), what goes on the clipboard and its port, the port of the
-//! display its views are shown in, the attempts its machines' timers
-//! name, the shared history budget and its priority wait, the coalesced read
+//! drawn), what goes on the clipboard, in which order, and its port, the
+//! copy a terminal makes a part at a time, the port of the display its
+//! views are shown in, the attempts its machines' timers name, the shared history budget and its priority wait, the coalesced read
 //! needs and their one issued attempt, the thumb jumps that wait for the
 //! exact height, the history spill write and removal state, the history
 //! memory-window policy, the word, the line and the link under a pointer
@@ -21,6 +21,7 @@
 
 pub mod attempt;
 pub mod clipboard;
+pub mod copies;
 pub mod display;
 pub mod epochs;
 pub mod frame;

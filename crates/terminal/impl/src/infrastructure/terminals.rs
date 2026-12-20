@@ -45,6 +45,7 @@
 
 mod feeder;
 mod gesture;
+mod ordered_clipboard;
 mod ordered_write;
 mod shown;
 
@@ -62,6 +63,7 @@ pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
+use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
 use super::packer::Packer;
 use super::render_loop::lock;
@@ -174,7 +176,7 @@ struct Common {
     theme: TerminalTheme,
     packer: Arc<Packer>,
     out: Outs,
-    clipboard: Arc<dyn Clipboard>,
+    clipboard: Arc<OrderedClipboard>,
     shown: Arc<Shown>,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
@@ -318,7 +320,7 @@ impl Terminals {
                 theme,
                 packer: Arc::new(Packer::start_with_history(history_path)?),
                 out: Arc::new(out),
-                clipboard,
+                clipboard: Arc::new(OrderedClipboard::over(clipboard)),
                 shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },
@@ -574,12 +576,15 @@ impl Terminals {
         true
     }
 
-    /// `session`'s whole shown buffer copied to the clipboard by its
-    /// feeder, after everything given it before and once an update its
-    /// program holds open is shown; `done` hears what was handed to the
-    /// clipboard — a whole text, or nothing and why — on that feeder's
-    /// thread, [`Copied::Nothing`] at once for a session not open, and is
-    /// dropped unheard if the app closes or the terminal is released first.
+    /// `session`'s whole shown buffer copied to the clipboard, as it stands
+    /// after everything given the terminal before and once an update its
+    /// program holds open is shown; what comes while its text is made is not
+    /// in it. `done` hears what was handed to the clipboard — a whole text, or
+    /// nothing and why — on the feeder's thread: [`Copied::Nothing`] when
+    /// another copy of the terminal is asked for before it is done, or a text
+    /// of any terminal asked for after it is on the clipboard by then, and at
+    /// once for a session not open. It is dropped unheard if the app closes or
+    /// the terminal is released first.
     pub fn copy(&self, session: SessionId, done: impl FnOnce(Copied) + Send + 'static) {
         self.copying(session, Copying::Buffer, Box::new(done));
     }

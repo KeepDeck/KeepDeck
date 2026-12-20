@@ -13,8 +13,8 @@
 //!   been read inside it, as if it had closed. Whether an update is held is
 //!   a fact of the terminal's ([`Terminal::holds`]): its views draw nothing
 //!   meanwhile, and a copy of its screen waits for the update to be shown —
-//!   it reads the screen right after that Show; a terminal released first
-//!   copies nothing.
+//!   what it reads is taken after that Show, before anything more is fed; a
+//!   terminal released first copies nothing.
 //! - **The resize-end wait.** The screen and its program take a new size
 //!   together, after [`SETTLE`] with no other resize, so a drag costs the
 //!   program one redraw. A screen never stands at a size its program has not
@@ -232,7 +232,7 @@ pub enum Effect {
     PtySize(Grid),
     /// The screen and its history go; the terminal's feeder ends.
     Free,
-    /// Read the screen for every copy asked so far: it is shown whole now.
+    /// Take what the copy asked for reads: the screen is shown whole now.
     Copy,
     /// The program's first bytes came: it is launched.
     Spoke,

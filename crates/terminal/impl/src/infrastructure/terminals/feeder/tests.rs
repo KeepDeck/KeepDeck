@@ -19,6 +19,7 @@ use crate::domain::layout::ViewId;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
 use crate::infrastructure::packer::Packer;
+use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
     holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
@@ -67,7 +68,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
             theme: theme(),
             packer: Arc::new(Packer::start().expect("the packer's thread")),
             out: Arc::new(|_, _| ()),
-            clipboard: Arc::new(Pasteboard::default()),
+            clipboard: Arc::new(OrderedClipboard::over(Arc::new(Pasteboard::default()))),
             shown,
             closing: Arc::new(AtomicBool::new(false)),
         },

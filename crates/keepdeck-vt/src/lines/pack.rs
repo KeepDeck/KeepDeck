@@ -73,6 +73,13 @@ pub(super) fn unpack(bytes: &[u8]) -> Box<[u8]> {
         .into_boxed_slice()
 }
 
+/// How many bytes a packed body unpacks to.
+fn unpacked_len(bytes: &[u8]) -> usize {
+    let (len, _) = lz4_flex::block::uncompressed_size(bytes)
+        .expect("a packed body is one the store packed");
+    len
+}
+
 #[cfg(test)]
 pub(super) fn unpack_count() -> usize {
     counters::unpack_count()
@@ -92,6 +99,16 @@ impl<'a> Source<'a> {
             Source::Builder(builder) => Unpacked::Builder(builder),
             Source::Closed(bytes) => Unpacked::Bytes(bytes),
             Source::Packed(bytes) => Unpacked::Owned(unpack(bytes)),
+        }
+    }
+
+    /// The bytes in memory while it is read so: the body's, and those a
+    /// packed one is unpacked to.
+    pub(super) fn read_len(&self) -> usize {
+        match self {
+            Source::Builder(builder) => builder.body_len(),
+            Source::Closed(bytes) => bytes.len(),
+            Source::Packed(bytes) => bytes.len() + unpacked_len(bytes),
         }
     }
 }

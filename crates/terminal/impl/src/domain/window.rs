@@ -15,6 +15,9 @@
 //! accounted separately. A retained, reference-less or temporarily
 //! non-executable body is never offered for Write/Release repeatedly; a
 //! trim counts only bodies whose complete reference coverage is trimmable.
+//! A retained body outside the window is left out of the waiting allowance
+//! until it is let go: no trim could free its bytes, so counting them would
+//! only cut newer history in its place.
 //!
 //! One write body actually accepted into work may be temporarily above the
 //! waiting allowance. Its bytes remain accounted until released; while busy
@@ -75,9 +78,9 @@ pub struct Body {
     /// record. A reference is never lost when several fragments name `id`.
     pub refs: Vec<LineRef>,
     /// A live reference outside those line references keeps the body
-    /// resident. Its bytes still count, but trimming cannot free it and the
-    /// policy does not select it for writing or release until the reference
-    /// is gone.
+    /// resident. Its bytes still count in memory, but not against the waiting
+    /// allowance: trimming cannot free it, and the policy does not select it
+    /// for writing or release until the reference is gone.
     pub retained: bool,
     /// Whether the owner can execute the state-appropriate Write or Release
     /// on this body now. Temporary holds clear it. A temporarily
@@ -192,6 +195,9 @@ pub struct Memory {
     /// The portion of `beyond_window` belonging to the accepted in-flight
     /// body while the write slot is busy.
     pub in_flight: u64,
+    /// The portion of `beyond_window` of the other bodies a reference outside
+    /// the history keeps resident.
+    pub retained: u64,
     /// Resident compressed bytes of bodies touching the protected tail,
     /// including the whole crossing block.
     pub protected: u64,
@@ -201,10 +207,13 @@ pub struct Memory {
 
 impl Memory {
     /// Compressed bytes outside the window that must fit the waiting
-    /// allowance; the one accepted in-flight body is temporarily allowed
-    /// above it and still remains counted in `beyond_window`.
+    /// allowance; the one accepted in-flight body and the retained ones are
+    /// temporarily allowed above it and still remain counted in
+    /// `beyond_window`.
     pub fn waiting(&self) -> u64 {
-        self.beyond_window.saturating_sub(self.in_flight)
+        self.beyond_window
+            .saturating_sub(self.in_flight)
+            .saturating_sub(self.retained)
     }
 
     /// Whether the waiting allowance is exceeded.
@@ -310,12 +319,15 @@ impl Facts {
         };
         let mut beyond_window = 0u64;
         let mut in_flight = 0u64;
+        let mut retained = 0u64;
         let mut protected = 0u64;
         for body in self.bodies.iter() {
             if outside(body, first) {
                 beyond_window = beyond_window.saturating_add(body.bytes);
                 if busy == Some(body.id) {
                     in_flight = in_flight.saturating_add(body.bytes);
+                } else if body.retained {
+                    retained = retained.saturating_add(body.bytes);
                 }
             } else {
                 protected = protected.saturating_add(body.bytes);
@@ -324,6 +336,7 @@ impl Facts {
         Some(Memory {
             beyond_window,
             in_flight,
+            retained,
             protected,
             limit: MAX_BEYOND_WINDOW_BYTES,
         })
@@ -370,7 +383,8 @@ pub enum Decision {
 /// even when it alone is insufficient, otherwise Wait. A retained,
 /// reference-less or temporarily non-executable body is never offered; a
 /// trim counts only trimmable bodies once all their references lie inside
-/// the cut. A busy write body is excluded from the waiting allowance
+/// the cut. A retained body is excluded from the waiting allowance until it
+/// is let go. A busy write body is excluded from the waiting allowance
 /// only while it remains accepted; its bytes stay in `Memory::beyond_window`
 /// until released, and are waiting again as soon as the next facts no longer
 /// name it busy. The projection for a possible write changes only the

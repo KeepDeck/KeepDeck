@@ -214,16 +214,19 @@ impl Builder {
         }
     }
 
+    /// The bytes of the body it closes to.
+    pub(in crate::lines) fn body_len(&self) -> usize {
+        HEAD + self.offsets.len()
+            + self.palette.len()
+            + self.ends.len()
+            + self.text.len()
+            + self.runs.len()
+            + self.layout.len()
+    }
+
     /// The closed block's body.
     pub(in crate::lines) fn close(self) -> Arc<[u8]> {
-        let mut body = Vec::with_capacity(
-            HEAD + self.offsets.len()
-                + self.palette.len()
-                + self.ends.len()
-                + self.text.len()
-                + self.runs.len()
-                + self.layout.len(),
-        );
+        let mut body = Vec::with_capacity(self.body_len());
         for word in [
             self.lines(),
             self.offsets.len() / 4,

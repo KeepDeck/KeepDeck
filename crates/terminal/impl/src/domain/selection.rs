@@ -64,6 +64,36 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Adds to `text` what the stretch takes of `piece`, line `line`, the
+    /// lines given in order from its first one on. Breaks once no line after
+    /// is wanted: the stretch has ended, or the text is past its limit.
+    pub(super) fn copy(
+        &self,
+        text: &mut Text,
+        line: LineNo,
+        piece: &LineText<'_>,
+    ) -> ControlFlow<()> {
+        if line > self.end.line {
+            return ControlFlow::Break(());
+        }
+        let from = if line == self.start.line {
+            piece.byte_at(self.start.col)
+        } else {
+            0
+        };
+        let to = if line == self.end.line {
+            piece.byte_at(self.end.col)
+        } else {
+            piece.text().len()
+        };
+        text.push_part(piece, from..to.max(from))?;
+        if line == self.end.line {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
     /// The empty stretch at `point`: a boundary between cells.
     pub fn at(point: TextPoint) -> Unit {
         Unit {
@@ -280,26 +310,9 @@ pub fn copy(
         rect(screen, selection, width, &mut text)?;
     } else {
         let (start, end) = selection.range();
-        text.read(screen, start.line, Some(end.line), |text, line, piece| {
-            if line > end.line {
-                return ControlFlow::Break(());
-            }
-            let from = if line == start.line {
-                piece.byte_at(start.col)
-            } else {
-                0
-            };
-            let to = if line == end.line {
-                piece.byte_at(end.col)
-            } else {
-                piece.text().len()
-            };
-            text.push_part(piece, from..to.max(from))?;
-            if line == end.line {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
+        let stretch = Unit { start, end };
+        text.read(screen, start.line, end.line, |text, line, piece| {
+            stretch.copy(text, line, piece)
         })?;
     }
     text.done()
@@ -344,7 +357,7 @@ fn rect(
         return Ok(());
     };
     let mut pending = rows.iter().peekable();
-    text.read(screen, first, Some(last), |text, line, piece| {
+    text.read(screen, first, last, |text, line, piece| {
         while let Some(&(_, from, to)) = pending.next_if(|&&(at, ..)| at == line) {
             let from = piece.byte_at(from);
             text.push_row(&piece.text()[from..piece.byte_at(to).max(from)])?;

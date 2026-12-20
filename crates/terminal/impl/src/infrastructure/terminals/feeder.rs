@@ -34,12 +34,12 @@
 //! its selection, what the pointer shows over it, its search — is handed
 //! out while the view shows this terminal too; a view the page let go
 //! keeps none of the screen's rows from packing. A copy is
-//! asked of the terminal's machine in the inbox's order and waits, with
-//! any other, until the machine says to read the shown buffer to the
-//! clipboard. A new history limit is set on the screen at once and told to
-//! the terminal's machine, which says whether to show it. A view's search
-//! reads the screen's lines here as its views
-//! ask: a Find that offers the selection is given its text first; the
+//! asked of the terminal's machine in the inbox's order and waits until the
+//! machine says the screen is shown whole; what it reads is taken then, and
+//! its text made elsewhere a part at a time ([`copying`]). A new history
+//! limit is set on the screen at once and told to the terminal's machine,
+//! which says whether to show it. A view's search reads the screen's lines
+//! here as its views ask: a Find that offers the selection is given its text first; the
 //! live lines are read at once, what they hold told before anything else
 //! queued, so the change that asked draws it; a page that has to wait is kept
 //! here as far as it is read ([`Readings`]); a chunk of the history is
@@ -52,6 +52,7 @@
 //! ([`hovering`], [`taking`]). So is the link a click asks for, and whoever
 //! waits for it ([`opening`]). It decides nothing.
 
+mod copying;
 mod hovering;
 mod jumping;
 mod opening;
@@ -77,9 +78,11 @@ use keepdeck_vt::{
     MouseTracking, PackOutcome, Packed, SeekFrom, SeekResult, Setup, VtEmulator, Wheel,
 };
 
+use super::ordered_clipboard::OrderedClipboard;
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
-use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead};
+use crate::domain::clipboard::{self, Copied, PasteboardNext, PasteboardRead, Turn};
+use crate::domain::copies::{self, Copies};
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::{Caret, Thumb};
 use crate::domain::gesture::CssPoint;
@@ -92,7 +95,7 @@ use crate::domain::spilling::Spilling;
 use crate::domain::pointer::Pointer;
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, PageStop, Readings, Search};
-use crate::domain::selection::{self, Select};
+use crate::domain::selection::Select;
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::under::TextRead;
@@ -101,7 +104,7 @@ use crate::domain::views::published::Published;
 use crate::domain::views::taking::{Ask, Part};
 use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::{
-    Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
+    CopyOutcome, Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
 };
 
 /// Which frame of a view a pointer is read in: the one on screen for what
@@ -154,6 +157,8 @@ pub(super) enum Inbound {
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
     /// tell what was handed to it.
     Copy(Copying, Answer),
+    /// The packer's thread read a part of the copy asked for at this turn.
+    CopyRead(Turn, CopyOutcome),
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },
     /// The link a click at `point` of `view` opens, to `answer`.
@@ -200,6 +205,7 @@ enum Step {
     Terminal(Event),
     Views(views::Event),
     Jumps(jumps::Event),
+    Copies(copies::Event),
     /// Every block of the history the emulator has to pack sent to the
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
@@ -245,12 +251,14 @@ pub(super) struct Feeder {
     /// a closed inbox.
     inbox: Sender<Inbound>,
     out: Outs,
-    clipboard: Arc<dyn Clipboard>,
+    clipboard: Arc<OrderedClipboard>,
     /// Where its views are shown.
     shown: Arc<Shown>,
-    /// The copies asked and not read yet, in order: each hears once the
-    /// machine says to read. Dropped unheard as the feeder ends.
-    copies: VecDeque<(Copying, Answer)>,
+    /// How far the copy being made is.
+    copies: Copies,
+    /// What that copy holds, and who waits for it: dropped unheard as the
+    /// feeder ends.
+    copying: BTreeMap<Turn, copying::Pending>,
     /// The input for the program handed to the terminal's machine now:
     /// what it says to write or keep.
     handed: Option<Input>,
@@ -331,7 +339,8 @@ impl Feeder {
             out,
             clipboard,
             shown,
-            copies: VecDeque::new(),
+            copies: Copies::default(),
+            copying: BTreeMap::new(),
             handed: None,
             kept: VecDeque::new(),
             closing,
@@ -464,10 +473,12 @@ impl Feeder {
         }
     }
 
-    /// [`Out::Fell`]: the screen is gone, which the views are told first, in
-    /// a guard of its own, so nothing of theirs waits for it any more.
+    /// [`Out::Fell`]: the screen is gone, which the views and the copies are
+    /// told first, each in a guard of its own, so nothing of theirs waits for
+    /// it any more.
     fn fell(&mut self) {
         self.guarded(|feeder| feeder.steps(Step::Views(views::Event::Fell)));
+        self.guarded(|feeder| feeder.steps(Step::Copies(copies::Event::Fell)));
         self.say(Out::Fell);
     }
 
@@ -537,10 +548,8 @@ impl Feeder {
                 self.settle_window(&mut queue);
                 self.run_steps(queue)
             }
-            Inbound::Copy(copying, done) => {
-                self.copies.push_back((copying, done));
-                self.steps(Step::Terminal(Event::Copy))
-            }
+            Inbound::Copy(reads, answer) => self.ask_copy(reads, answer),
+            Inbound::CopyRead(turn, outcome) => self.copy_read(turn, outcome),
             Inbound::Select {
                 view,
                 select: Select::All,
@@ -681,31 +690,6 @@ impl Feeder {
         }
     }
 
-    /// What `copying` reads put on the clipboard, whole or not at all: the
-    /// text of the shown buffer ([`clipboard::buffer`]), or the text of a
-    /// view's selection, as the domain's selection reads it at the view's
-    /// width; nothing for no text, or a fallen screen.
-    fn copy(&mut self, copying: Copying) -> Copied {
-        let Some(screen) = &mut self.screen else {
-            return Copied::Nothing;
-        };
-        let clip = match copying {
-            Copying::Buffer => clipboard::buffer(screen),
-            Copying::Selection(view) => views::selection(&self.views, view)
-                .map_or(Ok(None), |(selection, width)| {
-                    selection::copy(screen, &selection, width)
-                }),
-        };
-        let clip = match clip {
-            Ok(Some(clip)) => clip,
-            Ok(None) => return Copied::Nothing,
-            Err(refused) => return refused.into(),
-        };
-        let copied = clip.copied();
-        self.clipboard.write(clip.text);
-        copied
-    }
-
     /// The program's bytes, read piece by piece: the emulator stops right
     /// after a sequence that opens or closes a synchronized update. After
     /// each piece its answers go to the PTY at once — an open update holds
@@ -731,7 +715,9 @@ impl Feeder {
             for report in reports::told(&mut self.title, screen.take_facts()) {
                 match report {
                     Report::Out(fact) => (self.out)(self.session, Out::Fact(fact)),
-                    Report::Clipboard(text) => self.clipboard.write(text),
+                    Report::Clipboard(text) => {
+                        self.clipboard.write(self.clipboard.turn(), text);
+                    }
                 }
             }
             let fed = Event::Fed {
@@ -765,6 +751,7 @@ impl Feeder {
                     Step::Terminal(event) => self.step(event, &mut queue),
                     Step::Views(event) => self.step_views(event, &mut queue),
                     Step::Jumps(event) => self.step_jumps(event, &mut queue),
+                    Step::Copies(event) => self.step_copies(event, &mut queue),
                     Step::Pack => self.pack(),
                     Step::Under { view, pointer } => {
                         self.hover(view, pointer, hovering::Asked::Still, &mut queue);
@@ -836,7 +823,7 @@ impl Feeder {
             Effect::PtySize(grid) => self.pty.resize(grid),
             // Its views are let go first, while their routes still name it.
             Effect::Free => queue.extend([Step::Views(views::Event::Free), Step::Gone]),
-            Effect::Copy => self.copied(),
+            Effect::Copy => queue.push_back(Step::Copies(copies::Event::Shown)),
             Effect::Spoke => (self.out)(self.session, Out::Launched),
             Effect::Write => {
                 if let Some(input) = self.handed.take() {
@@ -849,13 +836,6 @@ impl Feeder {
                     self.write(&input, queue);
                 }
             }
-        }
-    }
-
-    /// Every copy waiting told what it handed to the clipboard, in order.
-    fn copied(&mut self) {
-        for (copying, done) in std::mem::take(&mut self.copies) {
-            done(self.copy(copying));
         }
     }
 
@@ -891,7 +871,8 @@ impl Feeder {
     /// was already answered is ignored so it cannot reserve a second job.
     /// A packing wake retries with the candidate VT offers now; a read wake
     /// retries the current read need; a write wake resumes the explicit
-    /// spill issuance that was waiting for admission.
+    /// spill issuance that was waiting for admission; a copy's wake sends the
+    /// part that waits.
     fn wake(&mut self, kind: Kind) -> Flow {
         match kind {
             Kind::Packing => {
@@ -909,6 +890,7 @@ impl Feeder {
                     self.spill_wake()
                 }
             }
+            Kind::Copy => self.steps(Step::Copies(copies::Event::Room)),
         }
     }
 
@@ -1294,7 +1276,7 @@ impl Feeder {
 /// A paste of the pasteboard carried on by what `read` found, as the
 /// domain says: the next read through `clipboard`, or the person's paste
 /// sent to the terminal's `inbox` — after whatever came there meanwhile.
-fn paste(clipboard: Arc<dyn Clipboard>, inbox: Sender<Inbound>, read: PasteboardRead) {
+fn paste(clipboard: Arc<OrderedClipboard>, inbox: Sender<Inbound>, read: PasteboardRead) {
     match clipboard::pasteboard(read) {
         PasteboardNext::Paste(input) => {
             let _ = inbox.send(Inbound::Input(input));

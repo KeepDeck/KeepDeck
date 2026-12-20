@@ -165,6 +165,12 @@ impl HeldPart {
         }
     }
 
+    /// The bytes in memory during a [`visit`](Self::visit): the body's, and
+    /// those a packed one is unpacked to.
+    pub fn visit_bytes(&self) -> u64 {
+        self.body.source().read_len() as u64
+    }
+
     /// Visits the lines in order until `visit` breaks. A packed body is
     /// unpacked for this visit alone.
     pub fn visit(

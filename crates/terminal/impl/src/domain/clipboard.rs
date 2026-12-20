@@ -11,10 +11,14 @@
 //!   lines are joined by line breaks; empty lines at the end are no text;
 //!   a non-breaking space is a space. A selection's copy reads the part of
 //!   each line it spans, a rectangle's each row as a line of its own
-//!   ([`super::selection::copy`]). A copy of no text writes nothing, and so
+//!   ([`super::copies::gathering`]). A copy of no text writes nothing, and so
 //!   does one whose text is not whole: a line of it cannot be read, or it
 //!   takes more than [`LIMIT`] ([`Refused`]). Whoever asked hears what was
 //!   handed to the clipboard ([`Copied`]) — not whether it landed there.
+//! - **The order.** A copy's text may be ready long after it was asked for,
+//!   and the clipboard is one for every terminal: each text has the turn it
+//!   was asked at — a program's, when it is read — and one whose turn is
+//!   before that of a text already there goes nowhere ([`Turns`]).
 //! - **A paste of the pasteboard.** Its text, when it holds some; else the
 //!   path of a file its image is saved to — a PTY is a byte stream, and a
 //!   path is how a pasted image reaches a program; else nothing. Pasted as
@@ -49,6 +53,38 @@ pub trait Clipboard: Send + Sync {
     /// The pasteboard's image saved to a file of its own, its path to
     /// `reply`; none when it holds no image or it could not be saved.
     fn image_file(&self, reply: Reply);
+}
+
+/// When a text for the clipboard was asked for, among all of them. No two
+/// have the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn(u64);
+
+/// The turns of the texts for one clipboard.
+#[derive(Debug, Default)]
+pub struct Turns {
+    /// How many were given.
+    given: u64,
+    /// The turn of the text written last.
+    written: Option<Turn>,
+}
+
+impl Turns {
+    /// The turn of a text asked for now: after every one given before.
+    pub fn next(&mut self) -> Turn {
+        self.given += 1;
+        Turn(self.given)
+    }
+
+    /// Whether the text asked for at `turn` is to be written now: none asked
+    /// for after it was. It counts as written from here on.
+    pub fn write(&mut self, turn: Turn) -> bool {
+        let newest = self.written.is_none_or(|written| written < turn);
+        if newest {
+            self.written = Some(turn);
+        }
+        newest
+    }
 }
 
 /// What a paste of the pasteboard found, by the read that found it.
@@ -109,7 +145,7 @@ const PAD: [char; 2] = [' ', '\t'];
 /// Why a copy has no whole text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// A line of it is not in memory.
+    /// A line of it cannot be read.
     Unreadable,
     /// It takes more bytes than its limit.
     TooLarge,
@@ -145,15 +181,6 @@ pub struct Clip {
     pub lines: u32,
 }
 
-/// The text of `screen`'s whole shown buffer — the history and the screen, or
-/// the alternate screen alone; none when it holds none.
-pub fn buffer(screen: &mut VtEmulator) -> Result<Option<Clip>, Refused> {
-    let mut text = Text::default();
-    let first = screen.view().first();
-    text.read(screen, first, None, |text, _, line| text.push(line))?;
-    text.done()
-}
-
 impl Default for Text {
     fn default() -> Self {
         Self::within(LIMIT)
@@ -175,20 +202,18 @@ impl Text {
     }
 
     /// Have `take` add what it takes of each of `screen`'s lines from `from`
-    /// on, until it breaks. A line up to `last`, or any with none told, that
-    /// is not in memory refuses the copy.
+    /// on, until it breaks. A line up to `last` that is not in memory refuses
+    /// the copy.
     pub(super) fn read(
         &mut self,
         screen: &mut VtEmulator,
         from: LineNo,
-        last: Option<LineNo>,
+        last: LineNo,
         mut take: impl FnMut(&mut Self, LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> Result<(), Refused> {
         let end = screen.try_scan(from, Toward::Newer, |at, line| take(self, at, line));
         match end {
-            ControlFlow::Break(ScanStop::Need { from, .. })
-                if last.is_none_or(|last| from <= last) =>
-            {
+            ControlFlow::Break(ScanStop::Need { from, .. }) if from <= last => {
                 Err(Refused::Unreadable)
             }
             ControlFlow::Break(_) | ControlFlow::Continue(()) => Ok(()),
@@ -298,7 +323,8 @@ impl Text {
 pub enum Copied {
     /// A text of so many lines and so many bytes of UTF-8.
     Text { lines: u32, bytes: u32 },
-    /// Nothing: there was no text, or no screen to copy it from.
+    /// Nothing: there was no text, or no screen to copy it from, or another
+    /// text was asked for after it and took its place.
     Nothing,
     /// Nothing: a line of the text could not be read.
     Unreadable,

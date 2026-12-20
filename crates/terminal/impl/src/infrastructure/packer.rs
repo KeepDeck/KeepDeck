@@ -11,6 +11,8 @@
 //! so a job that panics loses its own reply alone and releases its
 //! reservation. Admitted jobs wait in the internal two-priority queue
 //! (visible ahead of background, FIFO within each); packing is background.
+//! The lines of a copy are read here too, a part a job, and whoever makes the
+//! copy hears of a job that panics as well.
 
 mod budget;
 mod queue;
@@ -26,12 +28,13 @@ use std::thread::{self, JoinHandle};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::{self, prepare_spill};
 use keepdeck_vt::{
-    pack, PackJob, Packed, ReadJob as VtReadJob, Receipt, Refusal, Reserve, SpillJob,
+    pack, HeldPart, PackJob, Packed, ReadJob as VtReadJob, Receipt, Refusal, Reserve, SpillJob,
 };
 
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
 use self::spill::SpillDirs;
+use crate::domain::copies::gathering::Gathering;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
 };
@@ -45,6 +48,14 @@ enum Job {
     Write(WriteWork),
     Remove(RemoveWork),
     Read(ReadRequest, ReadEvents),
+    Copy(CopyWork),
+}
+
+struct CopyWork {
+    part: HeldPart,
+    gathering: Gathering,
+    reservation: Reserved,
+    reply: Box<dyn FnOnce(CopyOutcome) + Send>,
 }
 
 struct WriteWork {
@@ -139,6 +150,17 @@ pub(crate) struct SpillReadResult {
     pub(crate) removal: Result<Removal, SpillError>,
 }
 
+/// What reading one part of a copy's lines came to. The part is let go of by
+/// then, and its reservation released.
+pub(crate) enum CopyOutcome {
+    /// The part is added to the text; the next one may be.
+    Added(Gathering),
+    /// Nothing after the part is wanted in the text.
+    Last(Gathering),
+    /// Reading it panicked: the text is lost.
+    Panicked,
+}
+
 fn queue_priority(priority: ReadPriority) -> Priority {
     match priority {
         ReadPriority::Visible => Priority::Visible,
@@ -151,6 +173,26 @@ fn sender_for(reserve: Reserve) -> PackingSender {
         session: SessionId(reserve.session),
         generation: reserve.generation,
     }
+}
+
+/// The part of a copy `work` carries added to its text, let go of, and then
+/// told of.
+fn read_copy(work: CopyWork) {
+    let CopyWork {
+        part,
+        mut gathering,
+        reservation,
+        reply,
+    } = work;
+    let outcome = panic::catch_unwind(AssertUnwindSafe(move || {
+        if gathering.add(&part).is_continue() {
+            CopyOutcome::Added(gathering)
+        } else {
+            CopyOutcome::Last(gathering)
+        }
+    }));
+    drop(reservation);
+    reply(outcome.unwrap_or(CopyOutcome::Panicked));
 }
 
 /// The one worker's state: the queue it draws from, the ready run path
@@ -180,6 +222,9 @@ impl Worker {
                 QueueEvent::Work(Job::Read(request, events)) => {
                     let _ =
                         panic::catch_unwind(AssertUnwindSafe(|| self.read(request, events)));
+                }
+                QueueEvent::Work(Job::Copy(work)) => {
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| read_copy(work)));
                 }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
@@ -542,6 +587,27 @@ impl Packer {
             }
             Err(_) => unreachable!("keyed read submission returns its own request"),
         }
+    }
+
+    /// Has `part`, the next of a copy's lines, added to `gathering` on the
+    /// worker thread, and `reply` told what that came to. `false`, and nothing
+    /// told, when the worker takes no more jobs.
+    pub(crate) fn read_copy(
+        &self,
+        part: HeldPart,
+        gathering: Gathering,
+        reservation: Reserved,
+        reply: impl FnOnce(CopyOutcome) + Send + 'static,
+    ) -> bool {
+        self.submit(
+            Priority::Background,
+            Job::Copy(CopyWork {
+                part,
+                gathering,
+                reservation,
+                reply: Box::new(reply),
+            }),
+        )
     }
 
     /// Raises a still-waiting read to the visible queue. A started read has
