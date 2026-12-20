@@ -242,7 +242,7 @@ export function McpEditor({
           </div>
         )}
         {!readOnly && (
-          <label className="settings__toggle">
+          <label className="settings__toggle library__toggle">
             <input
               id="mcp-share-connection"
               type="checkbox"
