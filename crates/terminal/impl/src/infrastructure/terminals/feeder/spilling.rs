@@ -13,7 +13,7 @@ use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
 use super::{Feeder, Flow, Inbound};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
-    self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, WriteFailure,
+    self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, Stop, WriteFailure,
 };
 use crate::infrastructure::packer::{
     Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
@@ -333,14 +333,14 @@ impl Feeder {
                 settlement.refusal = Some(refusal);
                 Event::Refused { attempt }
             }
-            SpillWriteOutcome::Failed(error) => Event::Failed {
+            SpillWriteOutcome::Failed { error, record_len } => Event::Failed {
                 attempt,
-                failure: io_failure(&error),
+                failure: io_failure(&error, record_len),
                 ready: self.packer.history_ready(),
             },
             SpillWriteOutcome::Panicked => Event::Failed {
                 attempt,
-                failure: WriteFailure::Panicked,
+                failure: WriteFailure::Stopped(Stop::Failed),
                 ready: self.packer.history_ready(),
             },
         };
@@ -431,9 +431,14 @@ fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
     }
 }
 
-/// Translates the worker's I/O error shape into domain facts; the domain
-/// decides whether those facts mean waiting, pause or a closed generation.
-fn io_failure(error: &WriteError) -> WriteFailure {
+/// Translates the worker's I/O error shape, met by a record of `record_len`
+/// bytes, into domain facts; the domain decides whether those facts mean
+/// waiting, pause or a closed generation. A disk that filled up during the
+/// write is out of space as one found full before it is.
+fn io_failure(error: &WriteError, record_len: u64) -> WriteFailure {
+    let no_space = WriteFailure::Stopped(Stop::NoSpace {
+        required: record_len,
+    });
     match error {
         WriteError::Closed => WriteFailure::Closed,
         WriteError::Refused(Error::Io(error))
@@ -441,8 +446,20 @@ fn io_failure(error: &WriteError) -> WriteFailure {
         {
             WriteFailure::NotOpen
         }
-        WriteError::NoSpace => WriteFailure::NoSpace,
-        WriteError::FreeSpace(_) => WriteFailure::FreeSpace,
-        _ => WriteFailure::Disk,
+        WriteError::Quota => WriteFailure::Stopped(Stop::Quota {
+            required: record_len,
+        }),
+        WriteError::NoSpace => no_space,
+        WriteError::Refused(Error::Io(error))
+        | WriteError::Cleaned(error)
+        | WriteError::Leftover { write: error, .. }
+            if error.kind() == io::ErrorKind::StorageFull =>
+        {
+            no_space
+        }
+        WriteError::FreeSpace(_)
+        | WriteError::Refused(_)
+        | WriteError::Cleaned(_)
+        | WriteError::Leftover { .. } => WriteFailure::Stopped(Stop::Failed),
     }
 }

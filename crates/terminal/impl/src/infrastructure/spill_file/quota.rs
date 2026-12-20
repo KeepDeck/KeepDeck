@@ -21,7 +21,10 @@ pub(crate) const INITIAL_FREE_AFTER_WRITE: u64 = 1024 * 1024 * 1024;
 /// Why a write reservation could not be granted.
 #[derive(Debug)]
 pub(crate) enum ReserveError {
-    /// The instance quota or the free-space floor cannot fit this record.
+    /// The instance quota cannot fit this record.
+    Quota,
+    /// The filesystem's free space cannot fit this record, the unfinished
+    /// reservations and the floor kept after them.
     NoSpace,
     /// Reading the filesystem's available space failed.
     FreeSpace(io::Error),
@@ -83,7 +86,7 @@ impl Quota {
         let reserved_before = {
             let state = self.lock();
             if !fits(&state, bytes, self.limit) {
-                return Err(ReserveError::NoSpace);
+                return Err(ReserveError::Quota);
             }
             state.reserved
         };
@@ -97,12 +100,12 @@ impl Quota {
         }
         let mut state = self.lock();
         if !fits(&state, bytes, self.limit) {
-            return Err(ReserveError::NoSpace);
+            return Err(ReserveError::Quota);
         }
         state.reserved = state
             .reserved
             .checked_add(bytes)
-            .ok_or(ReserveError::NoSpace)?;
+            .ok_or(ReserveError::Quota)?;
         Ok(Reservation {
             quota: Arc::clone(self),
             bytes,

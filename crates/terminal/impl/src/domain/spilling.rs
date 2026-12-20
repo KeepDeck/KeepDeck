@@ -5,14 +5,15 @@
 //! records keyed by their full VT [`Reserve`], and the one coalesced
 //! space-release fact deferred during an active write. It takes facts as
 //! events and returns effects for the feeder to execute. A write attempt is
-//! active until its I/O outcome arrives. A disk error or worker panic cancels
-//! the attempt's VT cell, preserving the source, and pauses the phase; a new
+//! active until its I/O outcome arrives. A lack of room, a disk error or a
+//! worker panic cancels the attempt's VT cell, preserving the source, and
+//! pauses the phase, which keeps the reason ([`Stop`]) until it goes on; a new
 //! readiness fact, confirmed space release, depth change or cleanup may start
 //! at most one new attempt per event. A repeated failure pauses again without
-//! another attempt. Output and timers are not events of this machine and
-//! never resume a pause. A closed generation is absorbing. A permanent
-//! preparation refusal is executed through `Refuse` and the machine continues
-//! with the next candidate.
+//! another attempt, for its own reason. Output and timers are not events of
+//! this machine and never resume a pause. A closed generation is absorbing. A
+//! permanent preparation refusal is executed through `Refuse` and the machine
+//! continues with the next candidate.
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
@@ -52,11 +53,26 @@ pub enum Phase {
     WaitingBudget { keep: usize },
     /// One spill job is out for this attempt.
     Active { keep: usize, attempt: AttemptId },
-    /// Writing is paused after a disk error or worker panic; the source is
+    /// Writing is paused, for the reason `stop` names; the source is
     /// preserved in VT and a new resume fact may try again.
-    Paused { keep: usize },
+    Paused { keep: usize, stop: Stop },
     /// The generation is closed and no fact revives it.
     Closed,
+}
+
+/// Why writing is paused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The quota shared by every terminal could not fit a record of
+    /// `required` bytes.
+    Quota { required: u64 },
+    /// The disk had no room for a record of `required` bytes: less was free
+    /// than it takes with what is kept free, or it filled up as it was
+    /// written.
+    NoSpace { required: u64 },
+    /// Anything else: a disk error, free space that could not be read, or a
+    /// worker panic.
+    Failed,
 }
 
 /// The I/O failure facts a worker reports before the phase decision.
@@ -66,14 +82,18 @@ pub enum WriteFailure {
     Closed,
     /// The directory was not open when the write was attempted.
     NotOpen,
-    /// The instance quota or the free-space floor could not fit the record.
-    NoSpace,
-    /// Reading the filesystem's available space failed.
-    FreeSpace,
-    /// Any other disk or write failure.
-    Disk,
-    /// The worker panicked while preparing or writing.
-    Panicked,
+    /// The record was not written, for this reason.
+    Stopped(Stop),
+}
+
+impl WriteFailure {
+    /// Why writing pauses, when it pauses for this.
+    fn stop(self) -> Stop {
+        match self {
+            WriteFailure::Stopped(stop) => stop,
+            WriteFailure::Closed | WriteFailure::NotOpen => Stop::Failed,
+        }
+    }
 }
 
 /// The removal result delivered by the worker for one full Reserve.
@@ -548,7 +568,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     next.phase = Phase::Idle;
                     next.target = None;
                 }
-            } else if let Phase::WaitingReady { keep } | Phase::Paused { keep } = next.phase {
+            } else if let Phase::WaitingReady { keep } | Phase::Paused { keep, .. } = next.phase {
                 begin(&mut next, keep, true, &mut effects);
             }
         }
@@ -674,7 +694,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                             }
                             _ => {
                                 next.space_released = false;
-                                next.phase = Phase::Paused { keep };
+                                next.phase = Phase::Paused {
+                                    keep,
+                                    stop: failure.stop(),
+                                };
                             }
                         }
                     } else {
@@ -692,7 +715,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                                     next.space_released = false;
                                     begin(&mut next, keep, true, &mut effects);
                                 } else {
-                                    next.phase = Phase::Paused { keep };
+                                    next.phase = Phase::Paused {
+                                        keep,
+                                        stop: failure.stop(),
+                                    };
                                 }
                             }
                         }
@@ -716,7 +742,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     next.phase = Phase::Idle;
                     next.target = None;
                 }
-            } else if let Phase::Paused { keep } = next.phase {
+            } else if let Phase::Paused { keep, .. } = next.phase {
                 next.space_released = false;
                 begin(&mut next, keep, true, &mut effects);
             }
@@ -792,7 +818,7 @@ fn emit_space_released(next: &mut Spilling, effects: &mut Vec<Effect>) {
         return;
     }
     match next.phase {
-        Phase::Paused { keep } => {
+        Phase::Paused { keep, .. } => {
             next.space_released = false;
             begin(next, keep, true, effects);
         }
@@ -833,7 +859,7 @@ fn depth(next: &mut Spilling, keep: usize, ready: bool, effects: &mut Vec<Effect
                 next.phase = Phase::Active { keep, attempt };
             }
         }
-        Phase::Paused { keep: old } => {
+        Phase::Paused { keep: old, .. } => {
             if keep != old {
                 begin(next, keep, ready, effects);
             }

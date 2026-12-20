@@ -347,6 +347,7 @@ impl SpillDir {
         let reservation: Option<Reservation> = match quota {
             Some(quota) => match quota.reserve(record_len, &self.path) {
                 Ok(reservation) => Some(reservation),
+                Err(ReserveError::Quota) => return Err(WriteError::Quota),
                 Err(ReserveError::NoSpace) => return Err(WriteError::NoSpace),
                 Err(ReserveError::FreeSpace(error)) => return Err(WriteError::FreeSpace(error)),
             },

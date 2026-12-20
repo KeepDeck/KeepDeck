@@ -28,8 +28,10 @@ pub(super) enum Attempt {
 /// A write failure returned through the owning directory.
 #[derive(Debug)]
 pub(crate) enum WriteError {
-    /// The instance quota or the required free-space floor cannot fit the
-    /// record before a file was opened.
+    /// The instance quota cannot fit the record; no file was opened.
+    Quota,
+    /// The free space, less what is kept of it, cannot fit the record; no
+    /// file was opened.
     NoSpace,
     /// The free-space query itself failed before a file was opened.
     FreeSpace(io::Error),
