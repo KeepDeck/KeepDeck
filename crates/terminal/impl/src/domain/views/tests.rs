@@ -1881,6 +1881,7 @@ fn counted(count: u32, current: Option<u32>, scanning: bool) -> Findings {
         count,
         current,
         scanning,
+        incomplete: false,
     }
 }
 
@@ -2144,6 +2145,7 @@ fn a_ready_buffer_reads_pages_while_held_but_no_scan() {
             count: 1,
             current: None,
             scanning: true,
+            incomplete: false,
         })
     );
     on(&mut views, Event::Held(false));
@@ -2179,6 +2181,7 @@ fn a_wipe_drops_an_old_deferred_scanned_response() {
             count: 0,
             current: None,
             scanning: true,
+            incomplete: false,
         })
     );
 }
@@ -2272,6 +2275,7 @@ fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(reference.rows[&V].reveal, Some(step_point(50)));
@@ -2290,6 +2294,7 @@ fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
                 count: 4,
                 current: Some(place),
                 scanning: false,
+                incomplete: false,
             })
         );
         assert_eq!(reference.rows[&V].reveal, Some(step_point(line)));
@@ -2309,6 +2314,7 @@ fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
             count: 4,
             current: Some(1),
             scanning: false,
+            incomplete: false,
         })
     );
     let current = queued.rows[&V]
@@ -2355,6 +2361,7 @@ fn a_queued_step_before_wrote_person_stays_follow_and_a_later_step_reveals() {
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, None, "the earlier step stays quiet");
@@ -2369,6 +2376,7 @@ fn a_queued_step_before_wrote_person_stays_follow_and_a_later_step_reveals() {
             count: 4,
             current: Some(3),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, Some(step_point(40)), "a later step reveals");
@@ -2396,6 +2404,7 @@ fn wrote_person_during_a_step_page_suppresses_its_reveal_and_a_later_step_reveal
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, None);
@@ -2409,6 +2418,7 @@ fn wrote_person_during_a_step_page_suppresses_its_reveal_and_a_later_step_reveal
             count: 4,
             current: Some(3),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, Some(step_point(40)));
@@ -2438,6 +2448,7 @@ fn a_step_after_wrote_queued_before_the_ready_buffer_reveals() {
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     let second = pages(&effects);
@@ -2454,6 +2465,7 @@ fn a_step_after_wrote_queued_before_the_ready_buffer_reveals() {
             count: 1,
             current: Some(1),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, Some(step_point(55)));
@@ -2571,6 +2583,7 @@ fn a_step_waits_for_deferred_scanned_pages_in_both_page_orders() {
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_same_search(&reverse, &forward);
@@ -2604,6 +2617,7 @@ fn a_step_page_that_asks_another_page_waits_for_it() {
             count: 4,
             current: Some(2),
             scanning: false,
+            incomplete: false,
         })
     );
     assert_eq!(views.rows[&V].reveal, Some(step_point(50)));

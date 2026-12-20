@@ -203,10 +203,10 @@ and a newer Find or the search's end drops it meanwhile. Then, on the feeder's t
   next hit round both ends and shows it, five rows inside the view, and
   the view stays there, output or not, until the person moves it.
 - **The page is told** what a search finds — its count, the hit it stands
-  on, whether it is still reading or capped at 100 000 hits, a query
-  refused with that query — as `Out::Found`, when that changes; a switch of
-  the screens ends the search, and its end, naming the Find it ended, is
-  told whether that Find was answered or not.
+  on, whether it is still reading, whether it lacks lines that could not be
+  read, a query refused with that query — as `Out::Found`, when that
+  changes; a switch of the screens ends the search, and its end, naming the
+  Find it ended, is told whether that Find was answered or not.
 
 ## The terminals in the app
 
@@ -255,8 +255,8 @@ the page's first claim, in the page's theme, each screen keeping
   title, each program status record, its fall, its release's last word, its launch and the input
   written to it; of a view, where its caret stands, whether it selects
   anything, what the pointer over it shows, what its search finds
-  (`Found`: its count, the hit it stands on, whether it still reads or is
-  capped, a query refused with that query, the end of the Find it names),
+  (`Found`: its count, the hit it stands on, whether it still reads or
+  lacks lines, a query refused with that query, the end of the Find it names),
   and whether the frame it is to show is late (`Late`, which names its
   session too) — told only while the view shows that terminal, so none once the page let
   it go; of the window's display, its cell, its scale, whether the page shows it

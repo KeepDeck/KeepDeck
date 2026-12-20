@@ -461,11 +461,8 @@ impl Finding {
                 query: self.query.to_string(),
                 count: wire_u32(self.found.count()),
                 current: self.found.place(),
-                // A count that lacks lines is no more final than one still
-                // read.
-                scanning: self.missed.is_some()
-                    || self.zone_missed
-                    || self.pass.as_ref().is_some_and(|pass| pass.first),
+                scanning: self.pass.as_ref().is_some_and(|pass| pass.first),
+                incomplete: self.missed.is_some() || self.zone_missed,
             },
         }
     }

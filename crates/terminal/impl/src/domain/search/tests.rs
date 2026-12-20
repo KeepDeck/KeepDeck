@@ -216,6 +216,7 @@ fn a_bad_or_too_big_pattern_is_refused_and_an_empty_query_is_no_needle() {
             count: 0,
             current: None,
             scanning: false,
+            incomplete: false,
         }
     );
 }

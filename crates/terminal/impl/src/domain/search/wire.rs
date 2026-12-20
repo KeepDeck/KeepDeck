@@ -43,7 +43,11 @@ pub enum Findings {
         query: String,
         count: u32,
         current: Option<u32>,
+        /// The history is still read: the count grows.
         scanning: bool,
+        /// The count lacks lines that could not be read, whether it still
+        /// grows or not.
+        incomplete: bool,
     },
     Refused {
         asked: u32,

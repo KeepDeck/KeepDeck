@@ -33,6 +33,7 @@ fn counted(query: &str, count: u32, current: Option<u32>, scanning: bool) -> Fin
         count,
         current,
         scanning,
+        incomplete: false,
     }
 }
 

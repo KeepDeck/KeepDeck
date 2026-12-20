@@ -4,7 +4,7 @@ import { closed, FIND_BAR, findBarKey, findBarView, givesBack, heard, opened, pr
 
 /** The `asked`th Find counted: `count` hits, `current` the one it stands on. */
 function counted(asked: number, count: number, over: Partial<Extract<Findings, { kind: "counted" }>> = {}): Findings {
-  return { kind: "counted", asked, query: "", count, current: count > 0 ? 1 : null, scanning: false, ...over };
+  return { kind: "counted", asked, query: "", count, current: count > 0 ? 1 : null, scanning: false, incomplete: false, ...over };
 }
 
 /** A bar open on `query`, typed, its Find answered with `count` hits. */

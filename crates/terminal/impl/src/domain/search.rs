@@ -26,14 +26,14 @@
 //!   in chunks, each from where the one before stopped. A line whose record
 //!   is not in memory waits for it, and while a frame is open nothing is
 //!   read. The lines of a record that cannot be read are passed over, those
-//!   between its parts are not; the count is told as not final for as long
-//!   as any line it lacks is held.
+//!   between its parts are not; the count is told as incomplete for as long
+//!   as any line it lacks is held, apart from whether the reading goes on.
 //! - **The pages** are read from their oldest line on, a portion at a time,
 //!   each line once: a record that is not in memory is waited for, and the
 //!   reading goes on from there ([`Readings`]). What is read of the history
 //!   stands while output comes in; the screen's lines are read last, as the
 //!   page is answered. A page that passed over a record that cannot be read
-//!   says so, and the count is not final.
+//!   says so, and the count is incomplete.
 //! - **The current hit** is held as itself: output grows the count and
 //!   leaves it where it is. With hits and none current, the newest is; the
 //!   first one the Find's own reading brings is revealed. A step goes one

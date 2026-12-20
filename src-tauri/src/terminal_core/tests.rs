@@ -1446,7 +1446,7 @@ fn counted(view: ViewId, asked: u32, query: &str, count: u32, current: u32) -> T
             count,
             current: Some(current),
             scanning: false,
-            capped: false,
+            incomplete: false,
         },
     }
 }
