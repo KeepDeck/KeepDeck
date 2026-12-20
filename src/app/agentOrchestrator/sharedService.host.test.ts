@@ -13,6 +13,29 @@ describe("shared services through the host", () => {
     deck = null;
   });
 
+  it("shows a failed local shared plan without launching a bare process", async () => {
+    const why = "Install a compatible CLI to connect to the shared service.";
+    const d = deck = await startDeck(host(), {
+      spawnPlanFails: why,
+      shared: {
+        service: {
+          command: "node",
+          args: ["--version"],
+          key: "no-spawn",
+          clientFlag: "--title",
+          ready: { kind: "jsonLine", field: "url", passwordEnv: "FIXTURE_PASSWORD" },
+          env: [],
+        },
+      },
+    });
+    const pane = await d.addAgent({ role: "lead", asker: "user" });
+    const failure = () => d.runtime.orchestrator.getView().planFailed[pane];
+    await host().until("the plan failed", () => !!failure() && d.settled(), 15_000);
+    expect(failure()?.why).toContain(why);
+    expect(d.holdsPlan(pane)).toBe(false);
+    expect(d.launches(pane)).toEqual([]);
+  });
+
   it("retires both terminals on service loss and waits for an explicit new launch", async () => {
     const d = deck = await startDeck(host(), {
       shared: {

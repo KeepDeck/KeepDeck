@@ -465,6 +465,7 @@ export function DeckStage({
               unconnected={spec?.unconnected}
               cwd={paneExecutionCwd(ws, pane)}
               body={body}
+              planError={retry?.why}
               onRetryPlan={retry === undefined ? undefined : () => onRetryPlanBuild(pane.id, retry)}
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}

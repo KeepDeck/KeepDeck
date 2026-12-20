@@ -660,12 +660,14 @@ describe("AgentPane — plan-error tile", () => {
         createElement(PaneUnderTest,{
           ...baseProps,
           body: "plan-failed" as PaneBody,
+          planError: "Enable the shared service.",
           onRetryPlan,
         }),
       ),
     );
 
     expect(document.body.textContent).toContain("Couldn't start this agent");
+    expect(document.body.textContent).toContain("Enable the shared service.");
     // Not the waiting tile, and no terminal mounted.
     expect(document.body.textContent).not.toContain("Waking up");
     expect(AgentTerminal).not.toHaveBeenCalled();

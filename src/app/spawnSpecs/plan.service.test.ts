@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 import type { SharedClientPlan } from "@keepdeck/plugin-api";
-import { paneSpawnFacts } from ".";
+import { buildStartPlan, paneSpawnFacts, peekPaneSpawnSpec } from ".";
 import { buildPlan } from "./plan";
 import { planReports } from "./plans";
 import { agentContribution, ctx, installedPlugin, spawnPluginsWith, ws } from "./planTestSupport";
@@ -70,24 +70,87 @@ describe("shared server launch", () => {
     await expect(buildPlan(plugins, agent, facts, ctx)).rejects.toThrow("exec grants");
   });
 
-  it("keeps the normal plan for an external owner, an opt-out or an ineligible launch", async () => {
+  it("leaves external agents and explicit remote targets outside the service hooks", async () => {
     const external = setup("external");
+    const validate = vi.fn();
+    external.agent.entry.hooks["service.validate"] = validate;
     const result = await buildPlan(external.plugins, external.agent, external.facts, ctx);
     expect(external.shared).not.toHaveBeenCalled();
     expect(planReports(result.plan)).toBe(true);
-    const { plugins, agent, facts, shared, spawn } = setup();
-    await buildPlan(plugins, agent, { ...facts, yolo: true }, ctx);
-    await buildPlan(plugins, agent, { ...facts, target: { kind: "nativeServer", endpoint: "https://example.test" } }, ctx);
+    const { plugins, agent, facts, shared } = setup();
+    agent.entry.hooks["service.validate"] = validate;
+    const remote = await buildPlan(plugins, agent, { ...facts, target: { kind: "nativeServer", endpoint: "https://example.test" } }, ctx);
+    expect(remote.plan.service).toBeUndefined();
+    expect(validate).not.toHaveBeenCalled();
     expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("does not start a direct CLI if the service plugin has gone away", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    await expect(buildPlan({ ...plugins, installed: () => undefined }, agent, facts, ctx)).rejects.toThrow("no longer available");
+    expect(spawn).not.toHaveBeenCalled();
+    expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("lets a plugin validate YOLO and keeps an accepted launch on the service", async () => {
+    const { plugins, agent, facts, shared } = setup();
+    const validate = agent.entry.hooks["service.validate"] = vi.fn();
+    const { plan } = await buildPlan(plugins, agent, { ...facts, yolo: true }, ctx);
+    expect(validate).toHaveBeenCalledWith(expect.objectContaining({ yolo: true, paneId: facts.paneId }));
+    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ yolo: true }), expect.anything());
+    expect(plan.service).toBeDefined();
+  });
+
+  it("connects continuations and passes a fork lease to the host", async () => {
+    const { plugins, agent, facts, shared } = setup();
     const resumed = await buildPlan(plugins, agent, facts, ctx, { kind: "resume", sessionId: "s", origin: "manual" });
     expect(resumed.plan.resumeOf).toBe("s");
     expect(resumed.plan.service).toBeDefined();
-    await buildPlan(plugins, agent, facts, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    shared.mockResolvedValue({ ...client, service: { ...client.service, handoff: "operation" } });
+    const forked = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    expect(forked.plan.service?.handoff).toBe("operation");
     expect(shared).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { kind: "spawn" },
+    { kind: "resume", sessionId: "s", origin: "manual" },
+    { kind: "fork", sessionId: "s", sourceCwd: "/repo" },
+  ] as const)("refuses incompatible $kind before any launch hook", async (variant) => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    agent.entry.hooks["resume.plan"] = spawn;
+    agent.entry.hooks["fork.plan"] = spawn;
+    agent.entry.hooks["bare.plan"] = spawn;
+    agent.entry.hooks["service.validate"] = async () => { throw new Error("Disable YOLO."); };
+    await expect(buildPlan(plugins, agent, { ...facts, yolo: true }, ctx, variant)).rejects.toThrow("Disable YOLO.");
+    expect(spawn).not.toHaveBeenCalled();
+    expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("checks the bridge before a fork can change the store", async () => {
+    const { plugins, agent, facts, shared } = setup();
+    const fork = agent.entry.hooks["fork.plan"] = vi.fn();
+    const variant = { kind: "fork", sessionId: "s", sourceCwd: "/repo" } as const;
+    for (const broken of [{ bridgeDir: "" }, { bridgeSocket: "" }, { paneBridgeDir: async () => "" }]) {
+      await expect(buildPlan(plugins, agent, facts, { ...ctx, ...broken }, variant)).rejects.toThrow("bridge");
+    }
+    const paneBridgeDir = async () => { throw new Error("disk full"); };
+    await expect(buildPlan(plugins, agent, facts, { ...ctx, paneBridgeDir }, variant)).rejects.toThrow("disk full");
+    expect(fork).not.toHaveBeenCalled();
+    expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("never installs a direct or bare plan on refusal or hook failure", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    const bare = agent.entry.hooks["bare.plan"] = vi.fn();
+    const start = () => buildStartPlan(plugins, agent.entry.id, facts, ctx, null, { op: 1, index: 0 }, () => true);
     shared.mockResolvedValue(null);
-    const normal = await buildPlan(plugins, agent, facts, ctx);
-    expect(spawn).toHaveBeenCalledTimes(3);
-    expect(normal.plan.service).toBeUndefined();
-    expect(planReports(normal.plan)).toBe(true);
+    expect(await start()).toEqual({ failed: expect.stringContaining("requires a shared server") });
+    shared.mockRejectedValue(new Error("unsupported service"));
+    expect(await start()).toEqual({ failed: "unsupported service" });
+    spawn.mockRejectedValue(new Error("cannot prepare"));
+    expect(await start()).toEqual({ failed: "cannot prepare" });
+    expect(bare).not.toHaveBeenCalled();
+    expect(peekPaneSpawnSpec(facts.paneId)).toBeUndefined();
   });
 });

@@ -181,6 +181,66 @@ function logLaunchYolo(paneId: string, agentId: string, kind: string, asked: boo
   );
 }
 
+async function paneBridge(paneId: string, ctx: SpawnPlanContext) {
+  // Bridge arming is host business: reporters read this var; hooks only
+  // make the CLI load a reporter. Armed whenever the bridge exists.
+  //
+  // The token is PER PANE, not per build: a rebuild while the pane's
+  // process is alive (observed: a double-revive rebuilding the resume
+  // plan) must keep the one that process was given. The door counts the
+  // secret its session was registered with whatever the plan says, but the
+  // plan would then name a secret no process holds, and the tail lane —
+  // which follows a pane while its plan's token stands — would re-arm for
+  // nothing. Every path that RETIRES a process drops the spec first
+  // (`dropPaneSpawnSpec` — restart, suspend, close), so a genuinely new
+  // process still gets a fresh token, and the dead one's dies with its
+  // session.
+  const token = ctx.bridgeDir
+    ? (peekPaneSpawnSpec(paneId)?.token ?? mintBridgeToken())
+    : null;
+  // The pane's OWN directory under this run's, created before the agent is,
+  // so a reporter watches where it was told and never has to know the layout.
+  // A failure here disarms the bridge for this spawn rather than arming it
+  // with a path that does not exist — an agent that cannot be reached is
+  // recoverable, one looking reachable and not being is not.
+  const paneDir: { dir: string } | { error: string } | null = token
+    ? await ctx.paneBridgeDir(paneId).then(
+        (dir) => ({ dir }),
+        (e: unknown) => ({ error: errorMessage(e) }),
+      )
+    : null;
+  // The address is REQUIRED, not additive. It was additive at protocol 1,
+  // when a reporter that had never heard of `url` fell back to writing a file
+  // — that lane is gone, so a pane armed without an address would run its
+  // whole life reporting into nowhere and looking alive doing it. Arming
+  // nothing says so instead.
+  //
+  // The door's socket, whole: the deck's own path for it, which a reporter
+  // carries byte for byte rather than assembles.
+  const bridge: [string, string][] =
+    token && paneDir && "dir" in paneDir && paneDir.dir && ctx.bridgeSocket
+      ? [
+          [
+            BRIDGE_ENV,
+            JSON.stringify({
+              v: BRIDGE_PROTOCOL_VERSION,
+              dir: paneDir.dir,
+              pane: paneId,
+              token,
+              socket: ctx.bridgeSocket,
+            }),
+          ],
+        ]
+      : [];
+  let failure: UnconnectedLaunch | undefined;
+  if (!bridge.length) {
+    failure = paneDir && "error" in paneDir && ctx.bridgeSocket
+      ? { cause: "pane-dir-failed", error: paneDir.error }
+      : { cause: "bridge-down" };
+  }
+  return { token, bridge, failure };
+}
+
 /** What a plan is FOR — fresh spawn, resume, or fork. Resume/fork carry
  * their session facts; the hook that runs is the variant's. */
 type PlanVariant =
@@ -193,11 +253,9 @@ type PlanVariant =
     }
   | { kind: "fork"; sessionId: string; sourceCwd: string; transcriptPath?: string };
 
-/** Build one plan through the agent's hook. A throwing SPAWN hook degrades
- * to a bare spawn (no identity, only the plugin's declared floor) rather
- * than a dead pane; a throwing resume
- * or fork hook REJECTS — degrading a requested continuation (or a fork whose
- * surgery failed) into a fresh conversation would be silent data loss. */
+/** Only an ordinary fresh local launch may fall back to bare. Continuing a
+ * session, targeting a remote or requiring a managed service must preserve
+ * the requested mode even when the hook fails. */
 export async function buildPlan(
   plugins: SpawnPluginAccess,
   agent: { entry: AgentContribution; pluginId: string },
@@ -208,6 +266,10 @@ export async function buildPlan(
   const { entry, pluginId } = agent;
   const { paneId } = facts;
   const owner = plugins.installed(pluginId);
+  if (!facts.target && !owner && entry.hooks["service.connect"]) {
+    throw new Error(`${pluginId} is no longer available to start its shared server.`);
+  }
+  const connect = !facts.target && owner?.source === "builtin" ? entry.hooks["service.connect"] : undefined;
   const cliVersion = await plugins.cliVersion(entry.id);
   const output: SpawnPlanOutput = {
     // Prefilled with the detected command; a hook may override (null = the
@@ -299,6 +361,17 @@ export async function buildPlan(
       `${entry.id}: remote target requires a spawn.plan implementation`,
     );
   }
+  // A fork can modify the session store. Check the plugin's prerequisites
+  // and the host's identity channel before allowing any such hook to run.
+  if (connect) await entry.hooks["service.validate"]?.(base);
+  const requiredBridge = connect ? await paneBridge(paneId, ctx) : undefined;
+  if (requiredBridge?.failure) {
+    const failure = requiredBridge.failure;
+    const why = failure.cause === "pane-dir-failed"
+      ? `Could not prepare the pane directory. ${failure.error}`
+      : "The KeepDeck bridge is unavailable. Wait for KeepDeck to finish starting and retry.";
+    throw new Error(`${entry.id} cannot start a connected terminal. ${why}`);
+  }
   try {
     if (variant.kind === "resume") {
       await entry.hooks["resume.plan"]?.(
@@ -319,11 +392,7 @@ export async function buildPlan(
       await entry.hooks["spawn.plan"]?.(base, output);
     }
   } catch (e) {
-    // Resume/fork already propagate; a spawn degrades to bare so the pane
-    // lives — UNLESS the pane is remote: a bare spawn would run the agent
-    // LOCALLY (silently dropping the endpoint), a wrong-target execution the
-    // user couldn't tell apart from a working remote pane. Surface it instead.
-    if (variant.kind !== "spawn" || facts.target) throw e;
+    if (variant.kind !== "spawn" || facts.target || connect) throw e;
     const error = errorMessage(e);
     log.warn("web:agents", `${entry.id} spawn.plan failed — bare spawn: ${error}`);
     // A bare spawn still RUNS the CLI, so the file-fed half is still owed:
@@ -373,99 +442,41 @@ export async function buildPlan(
       output.envDefaults = [];
     }
   }
-  // Bridge arming is host business: reporters read this var; hooks only
-  // make the CLI load a reporter. Armed whenever the bridge exists.
-  //
-  // The token is PER PANE, not per build: a rebuild while the pane's
-  // process is alive (observed: a double-revive rebuilding the resume
-  // plan) must keep the one that process was given. The door counts the
-  // secret its session was registered with whatever the plan says, but the
-  // plan would then name a secret no process holds, and the tail lane —
-  // which follows a pane while its plan's token stands — would re-arm for
-  // nothing. Every path that RETIRES a process drops the spec first
-  // (`dropPaneSpawnSpec` — restart, suspend, close), so a genuinely new
-  // process still gets a fresh token, and the dead one's dies with its
-  // session.
-  const token = ctx.bridgeDir
-    ? (peekPaneSpawnSpec(paneId)?.token ?? mintBridgeToken())
-    : null;
-  // The pane's OWN directory under this run's, created before the agent is,
-  // so a reporter watches where it was told and never has to know the layout.
-  // A failure here disarms the bridge for this spawn rather than arming it
-  // with a path that does not exist — an agent that cannot be reached is
-  // recoverable, one looking reachable and not being is not.
-  const paneDir: { dir: string } | { error: string } | null = token
-    ? await ctx.paneBridgeDir(paneId).then(
-        (dir) => ({ dir }),
-        (e: unknown) => ({ error: errorMessage(e) }),
-      )
-    : null;
-  // The address is REQUIRED, not additive. It was additive at protocol 1,
-  // when a reporter that had never heard of `url` fell back to writing a file
-  // — that lane is gone, so a pane armed without an address would run its
-  // whole life reporting into nowhere and looking alive doing it. Arming
-  // nothing says so instead.
-  //
-  // The door's socket, whole: the deck's own path for it, which a reporter
-  // carries byte for byte rather than assembles.
-  const bridge: [string, string][] =
-    token && paneDir && "dir" in paneDir && ctx.bridgeSocket
-      ? [
-          [
-            BRIDGE_ENV,
-            JSON.stringify({
-              v: BRIDGE_PROTOCOL_VERSION,
-              dir: paneDir.dir,
-              pane: paneId,
-              token,
-              socket: ctx.bridgeSocket,
-            }),
-          ],
-        ]
-      : [];
-  // A launch given no bridge runs with its setup and is heard by nobody:
-  // said on the plan, which the pane's dot and the bell read — the same way
-  // a launch without its setup is.
-  if (!unconnected && bridge.length === 0) {
-    unconnected =
-      paneDir && "error" in paneDir && ctx.bridgeSocket
-        ? { cause: "pane-dir-failed", error: paneDir.error }
-        : { cause: "bridge-down" };
-  }
+  const { token, bridge, failure } = requiredBridge ?? await paneBridge(paneId, ctx);
+  unconnected ??= failure;
   // The client is a normal authenticated terminal. Neither the host
   // bridge nor the client's MCP environment is inherited by the service.
   let service: SpawnPlan["service"];
-  const connect = entry.hooks["service.connect"];
-  if (!facts.target && !facts.yolo && !unconnected &&
-      owner?.source === "builtin" && connect) {
+  if (connect && owner) {
     // A continuation may have persisted the original list of tools. Give
     // the adapter the same catalog as tools/list before it gives up the
     // prepared plan. The live transport still authorizes each command.
     const client = variant.kind === "resume" || variant.kind === "fork"
       ? await connect(base, output, projectTools(commands.list()).tools)
       : await connect(base, output);
-    if (client) {
-      const grants = owner.manifest.capabilities;
-      const command = client.command ?? output.command;
-      if (!command || !execCovers(grants, command) || !execCovers(grants, client.service.command)) {
-        throw new Error(`${pluginId}: shared launch requires exec grants for both commands`);
-      }
-      if (client.clientBridgeEnv) {
-        const name = client.clientBridgeEnv;
-        if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !name.endsWith("_BRIDGE") || name === BRIDGE_ENV) {
-          throw new Error(`${pluginId}: invalid client bridge variable`);
-        }
-        bridge.push([name, bridge[0][1]]);
-      }
-      service = {
-        ...client.service,
-        plugin: pluginId,
-      };
-      output.command = command;
-      output.args = client.args ?? output.args;
-      output.env = client.env ?? output.env;
-      output.envDefaults = client.envDefaults ?? output.envDefaults;
+    if (!client) {
+      throw new Error(`${entry.id} requires a shared server. Check the CLI version and plugin settings.`);
     }
+    const grants = owner.manifest.capabilities;
+    const command = client.command ?? output.command;
+    if (!command || !execCovers(grants, command) || !execCovers(grants, client.service.command)) {
+      throw new Error(`${pluginId}: shared launch requires exec grants for both commands`);
+    }
+    if (client.clientBridgeEnv) {
+      const name = client.clientBridgeEnv;
+      if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !name.endsWith("_BRIDGE") || name === BRIDGE_ENV) {
+        throw new Error(`${pluginId}: invalid client bridge variable`);
+      }
+      bridge.push([name, bridge[0][1]]);
+    }
+    service = {
+      ...client.service,
+      plugin: pluginId,
+    };
+    output.command = command;
+    output.args = client.args ?? output.args;
+    output.env = client.env ?? output.env;
+    output.envDefaults = client.envDefaults ?? output.envDefaults;
   }
   const env = paneEnv(entry.id, mcpEnv, output.env, bridge);
   // Only a fork's surgery leaves scaffolding: a spawn or resume that declared

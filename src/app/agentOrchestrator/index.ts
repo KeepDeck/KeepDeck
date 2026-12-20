@@ -122,6 +122,8 @@ export interface AgentOrchestrator {
 export interface FailedPlan {
   run: RunId;
   build: CommandId | null;
+  /** The launch hook's reason for this attempt, when available. */
+  why?: string;
 }
 
 export interface AgentRunView {

@@ -98,12 +98,13 @@ export function createRunViewStore(deck: DeckStore, starts: () => StartProjectio
         if (start?.missingDir) blocked[pane.id] = start.missingDir;
         // None offered before the machine says it would take one.
         if (!start?.canWake) wakeRefused.add(pane.id);
-        // Offered by the attempt held for it: what a retry names.
-        if (start?.cause === "planFailed" && start.run != null) planFailed[pane.id] = { run: start.run, build: start.failedBuild };
-        if (start?.wakeFailed) {
-          const failure = failures.get(pane.id);
-          wakeFailed[pane.id] = wakeFailedText(start.wakeFailed, failure?.run === start.run ? failure.why : null);
+        const failure = failures.get(pane.id);
+        const why = failure && failure.run === start?.run ? failure.why : null;
+        // A retry and its explanation both name the held attempt.
+        if (start?.cause === "planFailed" && start.run != null) {
+          planFailed[pane.id] = { run: start.run, build: start.failedBuild, ...(why && { why }) };
         }
+        if (start?.wakeFailed) wakeFailed[pane.id] = wakeFailedText(start.wakeFailed, why);
         // Held only for a conversation the registry did not call free.
         if (start?.run != null && (start.occupied === "live" || start.occupied === "unknown")) {
           occupied[pane.id] = { registry: start.occupied, name: null, run: start.run };
