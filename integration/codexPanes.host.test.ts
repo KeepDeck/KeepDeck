@@ -12,14 +12,11 @@ import type { PluginInstall } from "../src/plugins/host/host";
 import { keys, startDeck } from "../src/testing/host/deck";
 import { type Host, useHost } from "../src/testing/host/host";
 import { memoryFixture } from "./memoryFixture";
+import { alive } from "./serviceProcess";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.177.0 or later).
 // Only the copied executable and a loopback Responses fixture are used.
 const binary = process.env.KEEPDECK_TEST_CODEX;
-
-function alive(pid: number) {
-  try { process.kill(pid, 0); return true; } catch { return false; }
-}
 
 function savedPayload(home: string, marker: string, type: "turn_context" | "session_meta") {
   const sessions = join(home, "sessions");

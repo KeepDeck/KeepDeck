@@ -111,6 +111,7 @@ const argv = (entry: { hooks: { command: string; args?: string[] }[] }) => [
 describe("claude plugin hooks", () => {
   it("arms the SessionStart reporter — identity is reporter-based", async () => {
     const agent = activate(SESSION_HOOK);
+    expect(agent.hooks["service.connect"]).toBeUndefined();
     const out = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, out);
 

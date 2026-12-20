@@ -111,6 +111,7 @@ describe("Kimi CLI plugin", () => {
 
   it("registers the Kimi identity and an inert fresh PTY plan", async () => {
     const { agent } = await activate();
+    expect(agent.hooks["service.connect"]).toBeUndefined();
     const out = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, out);
 

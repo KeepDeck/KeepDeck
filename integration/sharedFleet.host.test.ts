@@ -11,6 +11,7 @@ import { opencodeBinding } from "../plugins/opencode-common/src/binding";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
 import { memoryFixture } from "./memoryFixture";
+import { alive } from "./serviceProcess";
 import { seedFork } from "./openCodeForkFixture";
 import { openCodeModel } from "./openCodeModel";
 import type { PluginInstall } from "../src/plugins/host/host";
@@ -165,10 +166,6 @@ function startRecord(line: string): [string, number] {
     throw new Error("Invalid service start");
   }
   return [row[0], row[1]];
-}
-
-function alive(pid: number) {
-  try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
 describe("service pool with synthetic adapters", () => {

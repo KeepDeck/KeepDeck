@@ -967,10 +967,13 @@ describe("opencode plugin hooks", () => {
     expect(Object.fromEntries(spawn.env).OPENCODE_CONFIG_CONTENT).toBeDefined();
   });
 
-  it("on 2.x, a nativeServer target becomes `--server <ep>` — 2.x has no `attach` — never `--standalone`", async () => {
-    const agent = activate("/App/resources");
+  it.each([
+    ["opencode", "opencode v2.5.1", "--dangerously-skip-permissions"],
+    ["opencode-native", "0.1.0-preview.6", "--auto"],
+  ] as const)("%s uses the supplied --server endpoint even with local sharing disabled", async (client, cliVersion, auto) => {
+    const agent = activate("/App/resources", {}, { sharedServer: false }, client);
     const target = { kind: "nativeServer" as const, endpoint: "http://vps:4096" };
-    const v2 = { ...input, target, cliVersion: "opencode v2.5.1" };
+    const v2 = { ...input, target, cliVersion };
 
     const spawn = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(v2, spawn);
@@ -990,7 +993,7 @@ describe("opencode plugin hooks", () => {
     // The TUI answers the server's asks itself, so YOLO holds remotely.
     const yolo = output();
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...v2, yolo: true }, yolo);
-    expect(yolo.args).toEqual(["--server", "http://vps:4096", "--dangerously-skip-permissions"]);
+    expect(yolo.args).toEqual(["--server", "http://vps:4096", auto]);
     expect(yolo.yolo).toBe(true);
   });
 

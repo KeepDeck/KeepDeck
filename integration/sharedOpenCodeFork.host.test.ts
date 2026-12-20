@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { seedFork } from "./openCodeForkFixture";
+import { alive } from "./serviceProcess";
 import { forkService } from "../plugins/opencode-common/src/forkService.test-support";
 import { servicePreparation } from "../src/ipc/session";
 import { STUB_PLUGIN_ID } from "../src/testing/host/stubPlugin";
@@ -70,9 +71,7 @@ describe("OpenCode relocating fork", () => {
       await servicePreparation(STUB_PLUGIN_ID, service.handoff, false);
       const pid = Number(readFileSync(starts, "utf8"));
       await deck.closeAgent(pane);
-      await h.until("last lease released", () => {
-        try { process.kill(pid, 0); return false; } catch { return true; }
-      }, 15000);
+      await h.until("last lease released", () => !alive(pid), 15000);
       expect(readFileSync(starts, "utf8").trim()).toBe(String(pid));
       console.info("opencode fork: cancelled before and after import, opened, reaped", pid);
     } finally {
