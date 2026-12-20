@@ -47,7 +47,9 @@ pub struct Finding {
     wipes: u64,
     revealed: bool,
     pending: Vec<Pending>,
-    waiting_evicted: Option<u64>,
+    /// A choice of the current hit that goes on once the counts it goes by
+    /// are read ([`Finding::counting`]).
+    waiting: Option<Choice>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,7 +75,18 @@ enum Op {
     Fold { from: u64, to: u64, fills_aside: bool },
     /// Recount one bucket without changing the current hit.
     Count,
-    Evicted,
+}
+
+/// A choice of the current hit still to be made, kept apart from the page it
+/// was asked by: output that changes the page's lines has it begun anew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Choice {
+    /// One hit on from the current one.
+    Step(Toward),
+    /// The newest hit; `reveal` says whether it reveals.
+    Newest { reveal: bool },
+    /// This hit if it still stands, else the next newer one, else the newest.
+    Gone(Hit),
 }
 
 enum PassEnd {
@@ -328,7 +341,7 @@ impl Finding {
             wipes: history.wipes,
             revealed: false,
             pending: Vec::new(),
-            waiting_evicted: None,
+            waiting: None,
         };
         let mut pages = Vec::new();
         if searches {
@@ -351,11 +364,34 @@ impl Finding {
         &self.found
     }
 
-    /// Whether a step is waiting for a page before it can land.
+    /// Whether a step is waiting for a page before it can land. Until it
+    /// lands the current hit is the place it goes from, standing or not.
     pub fn stepping(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|pending| matches!(pending.op, Op::Step(_)))
+        matches!(self.waiting, Some(Choice::Step(_)))
+            || self
+                .pending
+                .iter()
+                .any(|pending| matches!(pending.op, Op::Step(_)))
+    }
+
+    /// Whether the current hit is being chosen or checked already.
+    fn choosing(&self) -> bool {
+        self.waiting.is_some()
+            || self.pending.iter().any(|pending| {
+                matches!(
+                    pending.op,
+                    Op::Step(_) | Op::Select { .. } | Op::Validate
+                )
+            })
+    }
+
+    /// Whether the counts that lead from one band to the next are still read:
+    /// the zone's, or those of lines that left it.
+    fn counting(&self) -> bool {
+        self.pending.iter().any(|pending| {
+            matches!(pending.op, Op::Fold { .. })
+                || matches!(pending.page.band, Band::Zone { .. })
+        })
     }
 
     pub fn awaiting_pages(&self) -> bool {
@@ -560,6 +596,28 @@ impl Finding {
         self.ask_page(band, select, Op::Validate)
     }
 
+    /// Counts buckets `from..to` into the past summary, those of them still
+    /// held below the edge.
+    fn ask_fold(&mut self, from: u64, to: u64, fills_aside: bool) -> Option<Page> {
+        let from = from.max(bucket_of(self.first));
+        let to = to.min(bucket_of(self.found.edge));
+        if from >= to {
+            return None;
+        }
+        self.ask_page(
+            Band::Range {
+                from: LineNo(from * BUCKET),
+                to: LineNo(to * BUCKET - 1),
+            },
+            Select::Count,
+            Op::Fold {
+                from,
+                to,
+                fills_aside,
+            },
+        )
+    }
+
     fn finish_pass(&mut self, empty_past: bool) -> PassEnd {
         let Some(pass) = self.pass.take() else {
             return PassEnd::Done;
@@ -617,7 +675,6 @@ impl Finding {
                 pass.next = line;
             }
         }
-        let mut reveal = None;
         let mut pages = Vec::new();
         if over {
             let validating = match next.finish_pass(false) {
@@ -630,9 +687,7 @@ impl Finding {
                 }
             };
             if !validating {
-                let (r, p) = next.settle_after_counts();
-                reveal = r;
-                pages = p;
+                pages = next.settle_after_counts(false);
             }
             next.revealed = true;
         } else if next.found.current.is_some() {
@@ -640,105 +695,92 @@ impl Finding {
         }
         Some(Change {
             finding: next,
-            reveal,
+            reveal: None,
             pages,
         })
     }
 
     fn choose_newest(&mut self, reveal: bool) -> Vec<Page> {
-        if self.found.zone_total > 0 {
-            let band = Band::Zone { from: self.found.edge };
-            if self
-                .pending
-                .iter()
-                .any(|p| p.page.band() == band && matches!(p.op, Op::Select { .. } | Op::Zone))
-            {
-                return Vec::new();
-            }
-            return self
-                .ask_page(band, Select::Newest, Op::Select { reveal })
-                .into_iter()
-                .collect();
+        if self.counting() {
+            self.waiting = Some(Choice::Newest { reveal });
+            return Vec::new();
         }
-        if let Some(bucket) = self.found.past.newest_nonempty() {
-            let band = Band::Bucket(bucket);
-            if self
-                .pending
-                .iter()
-                .any(|p| matches!(p.op, Op::Select { .. }) && p.page.band() == band)
-            {
-                return Vec::new();
-            }
-            return self
-                .ask_page(band, Select::Newest, Op::Select { reveal })
-                .into_iter()
-                .collect();
-        }
-        Vec::new()
+        let band = if self.found.zone_total > 0 {
+            Band::Zone { from: self.found.edge }
+        } else if let Some(bucket) = self.found.past.newest_nonempty() {
+            Band::Bucket(bucket)
+        } else {
+            return Vec::new();
+        };
+        self.ask_page(band, Select::Newest, Op::Select { reveal })
+            .into_iter()
+            .collect()
     }
 
-    fn settle_after_counts(&mut self) -> (Option<Hit>, Vec<Page>) {
-        if let Some(current) = self.found.current {
-            if !self.found.has_current() {
-                self.found.clear_current();
-                return self.settle_gone(current);
+    /// Goes on with `choice`, as far as what is read allows.
+    fn choose(&mut self, choice: Choice) -> (Option<Hit>, Vec<Page>) {
+        match (choice, self.found.current) {
+            (Choice::Step(toward), Some(current)) => self.step_after_window(toward, current),
+            (Choice::Step(_), None) => (None, self.choose_newest(true)),
+            // Chosen meanwhile: what is left is to show it.
+            (Choice::Newest { reveal }, Some(current)) => {
+                (Some(current).filter(|_| reveal), Vec::new())
             }
+            (Choice::Newest { reveal }, None) => (None, self.choose_newest(reveal)),
+            (Choice::Gone(gone), _) => (None, self.settle_gone(gone)),
+        }
+    }
+
+    /// Once the counts are read: the current hit kept if it stands, replaced
+    /// if not, and with none, the newest chosen, shown when `reveal` or when
+    /// the search showed none yet.
+    fn settle_after_counts(&mut self, reveal: bool) -> Vec<Page> {
+        if self.found.has_current() {
             self.found.refresh_newer();
-            return (None, Vec::new());
+            return Vec::new();
+        }
+        if self.choosing() {
+            return Vec::new();
+        }
+        if let Some(current) = self.found.current {
+            self.found.clear_current();
+            return self.settle_gone(current);
         }
         if self.pass.is_some() {
-            return (None, Vec::new());
+            return Vec::new();
         }
-        let reveal = !self.revealed;
-        if self.found.zone_total > 0 {
-            return (None, self.choose_newest(reveal));
+        let pages = self.choose_newest(reveal || !self.revealed);
+        if pages.is_empty() && self.waiting.is_none() {
+            self.revealed = true;
         }
-        if self.found.past.total > 0 {
-            return (None, self.choose_newest(reveal));
-        }
-        self.revealed = true;
-        (None, Vec::new())
+        pages
     }
 
-    fn settle_gone(&mut self, current: Hit) -> (Option<Hit>, Vec<Page>) {
-        let band = if current.line >= self.found.edge {
+    /// Makes `gone` current again if it stands, else the next newer hit, else
+    /// the newest.
+    fn settle_gone(&mut self, gone: Hit) -> Vec<Page> {
+        match self.found.band_of(gone.line) {
+            Band::Bucket(bucket) if !self.found.past.in_range(bucket) => {
+                self.settle_past_bucket(bucket, gone)
+            }
+            band => self.ask_validate(band, gone).into_iter().collect(),
+        }
+    }
+
+    /// [`settle_gone`](Self::settle_gone), with nothing newer in `bucket`.
+    fn settle_past_bucket(&mut self, bucket: u64, gone: Hit) -> Vec<Page> {
+        if self.counting() {
+            self.waiting = Some(Choice::Gone(gone));
+            return Vec::new();
+        }
+        let band = if let Some(next) = self.found.past.nonempty_after(bucket) {
+            Band::Bucket(next)
+        } else if self.found.zone_total > 0 {
             Band::Zone { from: self.found.edge }
         } else {
-            Band::Bucket(bucket_of(current.line))
+            return self.choose_newest(false);
         };
-        match band {
-            Band::Bucket(bucket) if !self.found.past.in_range(bucket) => {
-                if let Some(next) = self.found.past.nonempty_after(bucket) {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(next),
-                            Select::Oldest,
-                            Op::Select { reveal: false },
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if self.found.zone_total > 0 {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Zone { from: self.found.edge },
-                            Select::Oldest,
-                            Op::Select { reveal: false },
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                return (None, self.choose_newest(false));
-            }
-            _ => {}
-        }
-        let page = self.ask_page(band, Select::AtOrAfter(current), Op::Validate);
-        let pages = page.into_iter().collect();
-        (None, pages)
+        self.ask_validate(band, gone).into_iter().collect()
     }
 
     pub fn page_scanned(&self, page: &Page, scanned: &PageScanned) -> Option<Change> {
@@ -807,11 +849,6 @@ impl Finding {
                 if next.found.current.is_some() {
                     next.found.refresh_newer();
                 }
-                if let Some(bucket) = next.waiting_evicted.take() {
-                    if let Some(page) = next.continue_eviction(bucket) {
-                        pages.push(page);
-                    }
-                }
             }
             Op::Count => {
                 if next.found.current.is_some() {
@@ -857,6 +894,8 @@ impl Finding {
                     let (r, p) = next.step_exit(toward, current);
                     reveal = r;
                     pages = p;
+                } else {
+                    pages = next.choose_newest(true);
                 }
             }
             Op::Validate => {
@@ -864,10 +903,12 @@ impl Finding {
                 reveal = r;
                 pages = p;
             }
-            Op::Evicted => {
-                let (r, p) = next.evict_oldest(band, scanned);
-                reveal = r;
-                pages = p;
+        }
+        if !next.counting() {
+            if let Some(choice) = next.waiting.take() {
+                let (r, p) = next.choose(choice);
+                reveal = r.or(reveal);
+                pages.extend(p);
             }
         }
         Some(Change {
@@ -875,47 +916,6 @@ impl Finding {
             reveal,
             pages,
         })
-    }
-
-    fn evict_oldest(&mut self, band: Band, scanned: &PageScanned) -> (Option<Hit>, Vec<Page>) {
-        if let Some(hit) = scanned.target(Select::Oldest) {
-            let window = scanned.window(band);
-            self.found.set_current_window(hit, window);
-            return (None, Vec::new());
-        }
-        match band {
-            Band::Bucket(bucket) => {
-                if self.pending.iter().any(|p| matches!(p.op, Op::Fold { .. })) {
-                    self.waiting_evicted = Some(bucket);
-                    return (None, Vec::new());
-                }
-                (None, self.continue_eviction(bucket).into_iter().collect())
-            }
-            Band::Zone { .. } => {
-                self.found.clear_current();
-                (None, Vec::new())
-            }
-            Band::Range { .. } => (None, Vec::new()),
-        }
-    }
-
-    fn continue_eviction(&mut self, after: u64) -> Option<Page> {
-        let edge_bucket = bucket_of(self.found.edge);
-        let next = self
-            .found
-            .past
-            .nonempty_after(after)
-            .filter(|&next| next < edge_bucket);
-        match next {
-            Some(next) => self.ask_page(Band::Bucket(next), Select::Oldest, Op::Evicted),
-            None => self.ask_page(
-                Band::Zone {
-                    from: self.found.edge,
-                },
-                Select::Oldest,
-                Op::Evicted,
-            ),
-        }
     }
 
     fn apply_select(
@@ -934,7 +934,7 @@ impl Finding {
             }
             return (None, Vec::new());
         }
-        self.settle_after_counts()
+        (None, self.settle_after_counts(reveal_it))
     }
 
     fn apply_validate(
@@ -950,10 +950,20 @@ impl Finding {
                 None => return (None, Vec::new()),
             },
         };
+        if self.found.current.is_some_and(|current| current != anchor) {
+            // Another hit was chosen meanwhile: the page counts only.
+            self.found.refresh_newer();
+            return (None, Vec::new());
+        }
         if scanned.contains(anchor) {
             let window = scanned.window(band);
             self.found.set_current_window(anchor, window);
             self.found.refresh_newer();
+            return (None, Vec::new());
+        }
+        if self.stepping() {
+            // The step goes on from its place, and chooses what takes it.
+            self.found.window = None;
             return (None, Vec::new());
         }
         self.found.clear_current();
@@ -973,48 +983,11 @@ impl Finding {
                         return (None, Vec::new());
                     }
                 }
-                if self.found.past.total > 0 {
-                    return (None, self.choose_newest(false));
-                }
+                (None, self.choose_newest(false))
             }
-            Band::Bucket(bucket) => {
-                if let Some(next_bucket) = self.found.past.nonempty_after(bucket) {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(next_bucket),
-                            Select::Oldest,
-                            Op::Select { reveal: false },
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if self.found.zone_total > 0 {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Zone { from: self.found.edge },
-                            Select::Oldest,
-                            Op::Select { reveal: false },
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if self.found.past.total > 0 {
-                    return (None, self.choose_newest(false));
-                }
-                if scanned.total > 0 {
-                    if let Some(&hit) = scanned.hits.last() {
-                        let window = scanned.window(band);
-                        self.found.set_current_window(hit, window);
-                    }
-                }
-            }
-            Band::Range { .. } => {}
+            Band::Bucket(bucket) => (None, self.settle_past_bucket(bucket, anchor)),
+            Band::Range { .. } => (None, Vec::new()),
         }
-        (None, Vec::new())
     }
 
     fn ask_step_page(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
@@ -1023,7 +996,7 @@ impl Finding {
             Toward::Newer => Select::After(current),
         };
         let page = self.ask_page(
-            Band::Bucket(bucket_of(current.line)),
+            self.found.band_of(current.line),
             select,
             Op::Step(toward),
         );
@@ -1046,7 +1019,17 @@ impl Finding {
         }
     }
 
+    /// The step from `current` into the next band, with no hit further on in
+    /// its own.
     fn step_exit(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
+        if self.counting() {
+            self.waiting = Some(Choice::Step(toward));
+            return (None, Vec::new());
+        }
+        if self.found.count() == 0 {
+            self.found.clear_current();
+            return (None, Vec::new());
+        }
         if current.line >= self.found.edge {
             return match toward {
                 Toward::Older => {
@@ -1186,18 +1169,10 @@ impl Finding {
     fn step_after_window(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
         let band = self.found.band_of(current.line);
         let Some(window) = self.found.window.as_ref().filter(|w| w.band == band).cloned() else {
-            return if matches!(band, Band::Bucket(_)) {
-                self.ask_step_page(toward, current)
-            } else {
-                self.step_exit(toward, current)
-            };
+            return self.ask_step_page(toward, current);
         };
         let Ok(index) = window.hits.binary_search(&current) else {
-            return if matches!(band, Band::Bucket(_)) {
-                self.ask_step_page(toward, current)
-            } else {
-                self.step_exit(toward, current)
-            };
+            return self.ask_step_page(toward, current);
         };
         match toward {
             Toward::Older if index > 0 => {
@@ -1208,15 +1183,7 @@ impl Finding {
             }
             Toward::Older => {
                 if window.skip > 0 {
-                    if matches!(band, Band::Bucket(_)) {
-                        return self.ask_step_page(Toward::Older, current);
-                    }
-                    let page = self.ask_page(
-                        band,
-                        Select::Before(current),
-                        Op::Step(Toward::Older),
-                    );
-                    return (None, page.into_iter().collect());
+                    return self.ask_step_page(Toward::Older, current);
                 }
                 self.step_exit(Toward::Older, current)
             }
@@ -1232,12 +1199,7 @@ impl Finding {
                     .saturating_add(window.hits.len() as u64)
                     < window.total
                 {
-                    let page = self.ask_page(
-                        band,
-                        Select::After(current),
-                        Op::Step(Toward::Newer),
-                    );
-                    return (None, page.into_iter().collect());
+                    return self.ask_step_page(Toward::Newer, current);
                 }
                 self.step_exit(Toward::Newer, current)
             }
@@ -1256,10 +1218,10 @@ impl Finding {
                 };
             }
             next.found.clear_current();
-            let (reveal, pages) = next.settle_gone(current);
+            let pages = next.settle_gone(current);
             return Change {
                 finding: next,
-                reveal,
+                reveal: None,
                 pages,
             };
         }
@@ -1271,6 +1233,11 @@ impl Finding {
         }
     }
 
+    /// The screen changed, and holds `history` now. The pages over lines that
+    /// stay as they were are still waited for; of the others the answers come
+    /// late, and what they were asked for is asked again: the zone's counts,
+    /// the ranges folded as far as they are held, and the current hit's
+    /// choice begun anew. After a wipe no answer asked before it stands.
     pub fn moved(&self, history: History, attempt: Attempt) -> Change {
         let mut next = self.clone();
         let old_edge = next.found.edge;
@@ -1279,13 +1246,47 @@ impl Finding {
         next.live = history.live;
         next.first = history.first;
         next.found.edge = new_edge;
-        next.pending.clear();
-        next.waiting_evicted = None;
         let mut pages = Vec::new();
-        let mut evicted = None;
         let mut moved_to_past = None;
         let need_zone = matches!(next.needle, Some(Ok(_)));
         let wiped = history.wipes > self.wipes;
+        let trimmed = history.first > old_first;
+        let cut = !history.first.0.is_multiple_of(BUCKET);
+        let first_bucket = bucket_of(history.first);
+        // Buckets below the edge that lost no line.
+        let whole = |bucket: u64| {
+            bucket < bucket_of(new_edge)
+                && (!trimmed || bucket > first_bucket || (bucket == first_bucket && !cut))
+        };
+        let mut again = next.waiting.take();
+        for pending in std::mem::take(&mut next.pending) {
+            let stands = !wiped
+                && match pending.page.band {
+                    Band::Zone { .. } => false,
+                    Band::Bucket(bucket) => whole(bucket),
+                    Band::Range { from, to } => whole(bucket_of(from)) && whole(bucket_of(to)),
+                };
+            if stands {
+                next.pending.push(pending);
+                continue;
+            }
+            match pending.op {
+                Op::Step(toward) => again = Some(Choice::Step(toward)),
+                Op::Select { reveal } => again = Some(Choice::Newest { reveal }),
+                Op::Validate => {
+                    if let (None, Select::AtOrAfter(hit)) = (again, pending.page.select) {
+                        again = Some(Choice::Gone(hit));
+                    }
+                }
+                Op::Fold {
+                    from,
+                    to,
+                    fills_aside,
+                } if !wiped => pages.extend(next.ask_fold(from, to, fills_aside)),
+                // Asked anew below, where they are still needed.
+                Op::Zone | Op::Count | Op::Fold { .. } => {}
+            }
+        }
         let held = |line: &LineNo| *line >= history.first;
         next.missed = next.missed.filter(held);
         if let Some(pass) = next.pass.as_mut() {
@@ -1335,22 +1336,7 @@ impl Finding {
                     moved_to_past = Some(current);
                 }
             }
-            if need_zone {
-                if let Some(page) = next.ask_page(
-                    Band::Range {
-                        from: old_edge,
-                        to: LineNo(new_edge.0.saturating_sub(1)),
-                    },
-                    Select::Count,
-                    Op::Fold {
-                        from: fold_from,
-                        to: fold_to,
-                        fills_aside: !wiped,
-                    },
-                ) {
-                    pages.push(page);
-                }
-            }
+            pages.extend(next.ask_fold(fold_from, fold_to, !wiped));
         } else if new_edge < old_edge {
             let split_to = bucket_of(new_edge);
             let old_split = bucket_of(old_edge);
@@ -1384,31 +1370,19 @@ impl Finding {
             }
         }
 
-        if history.first > old_first {
-            let bucket = bucket_of(history.first);
-            let partial = !history.first.0.is_multiple_of(BUCKET);
-            {
-                let past = Arc::make_mut(&mut next.found.past);
-                past.trim_before_bucket(bucket);
-            }
+        if trimmed {
+            Arc::make_mut(&mut next.found.past).trim_before_bucket(first_bucket);
             if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
-                aside.buckets.trim_before_bucket(bucket);
+                aside.buckets.trim_before_bucket(first_bucket);
             }
-            if let Some(current) = next.found.current {
-                if current.line < history.first {
-                    evicted = Some(current);
+            if let Some(current) = next.found.current.filter(|hit| !held(&hit.line)) {
+                if next.stepping() || matches!(again, Some(Choice::Step(_))) {
+                    next.found.window = None;
+                } else {
                     next.found.clear_current();
-                }
-            }
-            if evicted.is_none() && partial && need_zone && next.found.past.in_range(bucket) {
-                let page = match next.found.current {
-                    Some(current) if bucket_of(current.line) == bucket => {
-                        next.ask_validate(Band::Bucket(bucket), current)
+                    if again.is_none() {
+                        again = Some(Choice::Gone(current));
                     }
-                    _ => next.ask_page(Band::Bucket(bucket), Select::Count, Op::Count),
-                };
-                if let Some(page) = page {
-                    pages.push(page);
                 }
             }
         }
@@ -1466,41 +1440,42 @@ impl Finding {
             }
         }
 
+        let mut reveal = None;
         if need_zone {
-            let current = next.found.current;
-            let (select, op) = match current {
+            let (select, op) = match next.found.current {
                 Some(cur) if cur.line >= new_edge => (Select::AtOrAfter(cur), Op::Validate),
                 Some(_) => (Select::Count, Op::Zone),
-                None if evicted.is_some() => (Select::Count, Op::Zone),
+                None if again.is_some() || next.choosing() => (Select::Count, Op::Zone),
                 None => (Select::Newest, Op::Zone),
             };
-            if !next
-                .pending
-                .iter()
-                .any(|p| p.page.band() == Band::Zone { from: new_edge } && p.page.select() == select)
+            pages.extend(next.ask_page(Band::Zone { from: new_edge }, select, op));
+            if let Some(current) = moved_to_past.filter(|hit| held(&hit.line)) {
+                pages.extend(next.ask_validate(Band::Bucket(bucket_of(current.line)), current));
+            }
+            if let Some(choice) = again {
+                if matches!(choice, Choice::Step(_))
+                    && (wiped || next.found.current.is_some_and(|hit| hit.line >= new_edge))
+                {
+                    // Its lines may read otherwise now.
+                    next.found.window = None;
+                }
+                let (r, p) = next.choose(choice);
+                reveal = r;
+                pages.extend(p);
+            }
+            // The bucket that lost lines is counted again, by one page.
+            let band = Band::Bucket(first_bucket);
+            if trimmed
+                && cut
+                && next.found.past.in_range(first_bucket)
+                && next.pending.iter().all(|pending| pending.page.band != band)
             {
-                if let Some(page) = next.ask_page(Band::Zone { from: new_edge }, select, op) {
-                    pages.push(page);
-                }
-            }
-            if evicted.is_none() {
-                if let Some(current) = moved_to_past {
-                    if let Some(page) =
-                        next.ask_validate(Band::Bucket(bucket_of(current.line)), current)
-                    {
-                        pages.push(page);
+                pages.extend(match next.found.current {
+                    Some(current) if bucket_of(current.line) == first_bucket => {
+                        next.ask_validate(band, current)
                     }
-                }
-            }
-            if evicted.is_some() {
-                let band = if next.first < new_edge {
-                    Band::Bucket(bucket_of(next.first))
-                } else {
-                    Band::Zone { from: new_edge }
-                };
-                if let Some(page) = next.ask_page(band, Select::Oldest, Op::Evicted) {
-                    pages.push(page);
-                }
+                    _ => next.ask_page(band, Select::Count, Op::Count),
+                });
             }
         }
         if next.found.current.is_some() && next.found.has_current() {
@@ -1508,7 +1483,7 @@ impl Finding {
         }
         Change {
             finding: next,
-            reveal: None,
+            reveal,
             pages,
         }
     }

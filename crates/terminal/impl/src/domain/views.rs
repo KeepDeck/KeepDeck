@@ -113,9 +113,11 @@
 //!   is withdrawn once its search, or its reading, is over. A
 //!   scanned response that arrives while the frame is unfinished waits in its
 //!   view until the next ready frame, and steps wait behind those pages and
-//!   each other in order. Before every change of the screen its search is told what the
-//!   history holds now, and its pages are read again, in time for the change
-//!   to draw them. A switch of the screens ends it. Its
+//!   each other, kept as what they come to ([`steps`]). Before every change
+//!   of the screen its search is told what the history holds now, and its
+//!   pages over lines that may read otherwise are asked again, in time for
+//!   the change to draw them; the others, and a step on its way, go on. A
+//!   switch of the screens ends it. Its
 //!   hits are drawn under the selection and the link; a hit it moves to is
 //!   shown where the view is next drawn ([`seat`]), and the view stays
 //!   there, at the bottom too, until the person moves it. What it tells the
@@ -141,11 +143,12 @@ mod press;
 pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
+mod steps;
 pub(crate) mod taking;
 
 pub(crate) use press::{over_text, reads_text, takes, takes_link};
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -431,10 +434,8 @@ struct Row {
     answering: bool,
     /// Where the hit its search moved to starts: shown once drawn.
     reveal: Option<TextPoint>,
-    /// Steps asked while a page-awaiting step is in flight: runs of one
-    /// direction, applied in order once it lands.
-    steps: VecDeque<(Toward, usize)>,
-    silent_steps: usize,
+    /// Steps asked while its search could take none, applied once it can.
+    steps: steps::Steps,
     step_active: bool,
     step_quiet: bool,
     deferred: Option<(Attempt, Scanned)>,
@@ -1340,7 +1341,7 @@ impl Views {
             let Some((toward, reveal)) = self
                 .rows
                 .get_mut(&view)
-                .and_then(Row::next_step)
+                .and_then(|row| row.steps.next())
             else {
                 return;
             };
@@ -1460,8 +1461,7 @@ impl Row {
             finding: None,
             answering: false,
             reveal: None,
-            steps: VecDeque::new(),
-            silent_steps: 0,
+            steps: steps::Steps::default(),
             step_active: false,
             step_quiet: false,
             deferred: None,
@@ -1492,46 +1492,23 @@ impl Row {
             && self.glide == before.glide
     }
 
-    fn queue_step(&mut self, toward: Toward) {
-        if let Some((last, count)) = self.steps.back_mut() {
-            if *last == toward {
-                *count += 1;
-                return;
-            }
-        }
-        self.steps.push_back((toward, 1));
-    }
-
-    fn next_step(&mut self) -> Option<(Toward, bool)> {
-        let (toward, count) = self.steps.front_mut()?;
-        let toward = *toward;
-        if *count > 1 {
-            *count -= 1;
-        } else {
-            self.steps.pop_front();
-        }
-        let reveal = if self.silent_steps > 0 {
-            self.silent_steps -= 1;
-            false
-        } else {
-            true
-        };
-        Some((toward, reveal))
-    }
-
     fn clear_steps(&mut self) {
-        self.steps.clear();
-        self.silent_steps = 0;
+        self.steps = steps::Steps::default();
         self.step_active = false;
         self.step_quiet = false;
     }
 
     fn quiet_pending_steps(&mut self) {
-        self.silent_steps = self.steps.iter().map(|(_, count)| *count).sum();
+        self.steps.quiet();
         if self.step_active || self.finding.as_ref().is_some_and(Finding::stepping) {
             self.step_active = true;
             self.step_quiet = true;
         }
+    }
+
+    /// The step on its way shows no hit: the person typed since it was asked.
+    fn steps_quietly(&self) -> bool {
+        self.step_active && self.step_quiet
     }
 
     /// The readings of its text dropped once it stands as `now`, or is gone.
@@ -2379,11 +2356,16 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let mut asked = Vec::new();
             for &view in &searching {
                 let attempt = next.attempt();
-                let Some(finding) = next.rows.get(&view).and_then(|row| row.finding.as_ref())
-                else {
+                let Some(row) = next.rows.get(&view) else {
                     continue;
                 };
-                let change = finding.moved(history, attempt);
+                let Some(finding) = &row.finding else {
+                    continue;
+                };
+                let mut change = finding.moved(history, attempt);
+                if row.steps_quietly() {
+                    change.reveal = None;
+                }
                 next.search(view, change, &mut asked);
             }
             for view in searching {
@@ -2441,7 +2423,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let quiet = state
                 .rows
                 .get(&view)
-                .is_some_and(|row| row.step_active && row.step_quiet);
+                .is_some_and(Row::steps_quietly);
             if quiet {
                 change.reveal = None;
             }
@@ -2687,7 +2669,7 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
                 || finding.stepping();
             if queued {
                 if let Some(row) = next.rows.get_mut(&view) {
-                    row.queue_step(toward);
+                    row.steps.push(toward);
                 }
                 return to(next);
             }
