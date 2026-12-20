@@ -51,6 +51,16 @@ pub(super) fn open_door<R: Runtime>(app: AppHandle<R>, waiters: Arc<Waiters>, so
     let judge = move |peer, inbound: &Inbound| {
         let reporter = inbound.reporter();
         let secret = Secret::new(inbound.token());
+        #[cfg(feature = "host-harness")]
+        {
+            let thread = match inbound {
+                Inbound::SessionBound {bound, ..} => Some(bound.session_id.as_str()),
+                Inbound::Opaque {report, ..} => report.payload["event"]["session_id"].as_str(),
+            };
+            if let Some(pane) = thread.and_then(|id| crate::harness::trial::hook(&sessions, peer, reporter.as_deref(), &secret, id)) {
+                return origin::admitted(Ok(pane), inbound.pane());
+            }
+        }
         let caller = sessions.caller(peer, Some(&secret), origin::named(reporter.as_deref()), Door::Bridge);
         origin::admitted(tauri::async_runtime::block_on(caller), inbound.pane())
     };

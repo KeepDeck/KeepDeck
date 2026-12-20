@@ -261,8 +261,14 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             return None;
         }
         let sessions = app.state::<SessionMachine>().inner().clone();
-        let pane = match tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp)) {
-            Ok(pane) => pane.to_string(),
+        let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
+            .map(|pane| (pane, client.as_ref()));
+        #[cfg(feature = "host-harness")]
+        let trial = crate::harness::trial::mcp(&sessions, peer, client.as_ref(), library.as_deref(), line);
+        #[cfg(feature = "host-harness")]
+        let caller = || trial.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))));
+        let (pane, authorized) = match caller() {
+            Ok((pane, token)) => (pane.to_string(), token),
             Err(refusal) => {
                 if refused.insert(refusal) {
                     log_refusal(peer, refusal);
@@ -271,7 +277,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }
         };
         let bridge = app.state::<McpBridge>();
-        if let (Some(server), Some(token)) = (&library, &client) {
+        if let (Some(server), Some(token)) = (&library, authorized) {
             return tauri::async_runtime::block_on(library_reply(&bridge, token, server, line));
         }
         if is_notification(line) {

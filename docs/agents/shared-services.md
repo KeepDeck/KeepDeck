@@ -74,6 +74,25 @@ The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definit
 
 The managed path supports MCP tool discovery and calls over stdio and Streamable HTTP. It does not expose prompts, resources or interactive OAuth. A shared connection has shared server-side state. Keep sharing disabled on servers that identify the user or conversation by connection.
 
+## Codex shared conversation experiment
+
+Only the test host runs the [Rust fixture](../../plugins/codex/tests/shared.rs). It borrows the idea of a separate MCP credential per conversation from [T3 Code](https://github.com/pingdotgg/t3code/blob/b7f15cc54440cc5314ce184dc3586d6ae0ea9942/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L1835-L1879). The shipped Codex plugin still uses direct terminals.
+
+1. The fixture acquires the normal service lease and opens a control WebSocket on its private Unix socket. It prepares each conversation with `thread/start`, including separate MCP and hook credentials, the working directory and the approval policy. On Codex 0.179.0, `thread/name/set` makes the empty conversation resumable. This creates a named entry in the disposable history.
+2. The stock TUI connects directly with `--remote … resume <id>`. The host associates the grant with the live PTY. Discovery can run during preparation. Calls and mail require an active session.
+3. The [subscription](../../plugins/codex/tests/subscription.rs) reads the server's own events. A call from a shim started by that server must match one outstanding MCP item by thread, turn, call ID, server, tool and arguments. The host consumes the match once. KeepDeck determines the current role through its normal command registry. Hooks have their own credential and must name the same conversation. Closing the terminal or losing the subscription revokes the grant.
+
+The test assumes one TUI per conversation. A server event identifies a conversation, while the originating terminal remains unverified if another client attaches to that conversation. The experiment also leaves open restoring a saved conversation, delivery of hooks before PTY registration, and the TUI's own dynamic tools on resume. The fixture uses a temporary hook credential file and its own test profile. The Rust adapter depends on the event schema of the tested Codex version.
+
+To run both Codex paths on macOS with a native Codex 0.179.0 executable, use
+
+```sh
+cargo build --locked -p keepdeck --features host-harness --bin kd-host
+KEEPDECK_TEST_CODEX="$(command -v codex)" KEEPDECK_TEST_CODEX_TRIAL=1 \
+  KEEPDECK_HOST_BINARY="$PWD/target/debug/kd-host" \
+  pnpm test:host integration/codexPanes.host.test.ts
+```
+
 ## Verification
 
 [Host lifecycle tests](../../src/app/agentOrchestrator/sharedService.host.test.ts) exercise launch failure and process loss. The [six-terminal fixture](../../integration/sharedFleet.host.test.ts) exercises the pool with synthetic adapters and real CLIs across two workspaces. Its remote Codex clients exercise the transport independently of the built-in plugin. The [Codex pane test](../../integration/codexPanes.host.test.ts) checks direct launches, tool catalogs, CLI approvals and role enforcement. [OpenCode](../../integration/sharedOpenCode.host.test.ts), [Native](../../integration/sharedOpenCodeNative.host.test.ts), [fork](../../integration/sharedOpenCodeFork.host.test.ts) and [skills](../../integration/sharedSkills.host.test.ts) cover protocol behavior on synthetic data. On macOS, point `KEEPDECK_HOST_BINARY` at a host-harness build of `kd-host` and set `KEEPDECK_TEST_CODEX`, `KEEPDECK_TEST_OPENCODE` and `KEEPDECK_TEST_OPENCODE_NATIVE` to the corresponding executables. Run the integration fixtures with `vitest.host.config.ts`.

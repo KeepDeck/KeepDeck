@@ -182,6 +182,24 @@ async fn launch(
         )));
     }
     let pane = owner.pane();
+    #[cfg(feature = "host-harness")]
+    let (spec, on_event, activate) = {
+        let (spec, mut trial) = crate::harness::trial::prepare(sessions, pane, spec)
+            .await
+            .map_err(|why| {
+                lifecycle.send(LifecycleEvent::NotStarted { attempt });
+                OpenError::NotStarted(NotStarted::Failed(why))
+            })?;
+        let activate = trial.as_ref().map(|t| t.activation());
+        let mut on_event = on_event;
+        let deliver = move |event| {
+            if matches!(event, SessionEvent::Exit { .. }) {
+                trial.take();
+            }
+            on_event(event)
+        };
+        (spec, deliver, activate)
+    };
     match sessions
         .open(
             attempt,
@@ -197,7 +215,13 @@ async fn launch(
         )
         .await
     {
-        Ok(session) => Ok(session),
+        Ok(session) => {
+            #[cfg(feature = "host-harness")]
+            if let Some(grant) = activate.and_then(|g| g.upgrade()) {
+                grant.activate(session);
+            }
+            Ok(session)
+        }
         Err(why) => {
             lifecycle.send(LifecycleEvent::NotStarted { attempt });
             Err(OpenError::NotStarted(why))
