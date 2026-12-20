@@ -768,6 +768,13 @@ impl Screen {
         Ok(found.map(|(id, start)| RowStart { id, start }))
     }
 
+    /// The record missing a little past line `line`, `toward` older or newer
+    /// lines (`LineStore::missing_ahead`); none past the store's newest line,
+    /// as the ring is always in memory.
+    pub(crate) fn missing_ahead(&self, line: LineNo, toward: Toward, near: usize) -> Option<Need> {
+        self.store.as_ref()?.missing_ahead(line, toward, near)
+    }
+
     /// Held rows `range` of a view `width` wide, each with its id and the
     /// offsets in its line of its first cell and of the next row: the stored
     /// ones laid out at `width`, the ring's cut to it (`cut`) with the ids

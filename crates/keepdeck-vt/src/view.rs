@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::screen::Screen;
 use crate::{
     Colors, ExactHeight, ExactStep, ExactTarget, LineNo, Need, NoHeight, ProtectedTail, Row, RowId,
-    Seek, SeekFrom, SeekResult, TargetRow,
+    Seek, SeekFrom, SeekResult, TargetRow, Toward,
 };
 
 /// A view of the shown screen at a width (`width`): the held rows (history
@@ -259,6 +259,16 @@ impl<'a> RenderView<'a> {
     /// but this one is read.
     pub fn row_holding(&self, line: LineNo, cell: u32) -> Result<Option<RowStart>, Need> {
         self.screen.row_holding(line, cell, self.width)
+    }
+
+    /// The one record to load before a view going `toward` older or newer
+    /// lines comes to it, `line` being the first line past the rows shown
+    /// that way: the one holding `line`, or for a line not held the nearest
+    /// that way; with that one in memory and at most `near` lines of it left,
+    /// the next one. None when those can be read, and nothing is looked for
+    /// beyond them. It reads, unpacks and counts nothing.
+    pub fn missing_ahead(&self, line: LineNo, toward: Toward, near: usize) -> Option<Need> {
+        self.screen.missing_ahead(line, toward, near)
     }
 
     /// The index of held row `id`: its line's last row past its rows, the

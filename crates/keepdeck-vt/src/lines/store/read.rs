@@ -505,6 +505,45 @@ impl LineStore {
         Ok(Some((RowId { line, sub }, start)))
     }
 
+    /// The record with the first body that cannot be read from line `line` on
+    /// `toward` older or newer lines. Only two blocks are looked at: the one
+    /// holding `line`, or for a line not held the nearest that way, and, with
+    /// at most `near` lines left in it that way, `line` among them, the one
+    /// after it. Nothing is read, unpacked or counted, and the cache keeps
+    /// its order.
+    pub(crate) fn missing_ahead(&self, line: LineNo, toward: Toward, near: usize) -> Option<Need> {
+        let (at, left) = match toward {
+            Toward::Older => {
+                let past = self
+                    .blocks
+                    .partition_point(|block| block.number(block.front) <= line.0);
+                let at = past.checked_sub(1)?;
+                let block = &self.blocks[at];
+                let end = block.end_number().min(line.0.saturating_add(1));
+                (at, end - block.number(block.front))
+            }
+            Toward::Newer => {
+                let at = self
+                    .blocks
+                    .partition_point(|block| block.end_number() <= line.0);
+                let block = self.blocks.get(at)?;
+                let from = block.number(block.front).max(line.0);
+                (at, block.end_number() - from)
+            }
+        };
+        if let Some(need) = body::missing(&self.cache, &self.blocks[at]) {
+            return Some(need);
+        }
+        if left > near as u64 {
+            return None;
+        }
+        let next = match toward {
+            Toward::Older => at.checked_sub(1)?,
+            Toward::Newer => at + 1,
+        };
+        body::missing(&self.cache, self.blocks.get(next)?)
+    }
+
     /// The same within line `index` of `block`.
     fn holding_in(
         &self,
