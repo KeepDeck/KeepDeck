@@ -27,7 +27,9 @@
 //!   is not in memory waits for it, and while a frame is open nothing is
 //!   read. The lines of a record that cannot be read are passed over, those
 //!   between its parts are not; the count is told as incomplete for as long
-//!   as any line it lacks is held, apart from whether the reading goes on.
+//!   as any line it lacks is held, apart from whether the reading goes on,
+//!   and once the history lost lines for want of room ([`History::lost`]),
+//!   until it is wiped.
 //! - **The pages** are read from their oldest line on, a portion at a time,
 //!   each line once: a record that is not in memory is waited for, and the
 //!   reading goes on from there ([`Readings`]). What is read of the history

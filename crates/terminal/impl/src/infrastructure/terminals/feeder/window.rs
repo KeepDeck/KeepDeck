@@ -473,13 +473,16 @@ impl Feeder {
                     }
                     _ => None,
                 };
-                match outcome {
-                    Some(WindowOutcome::Applied) => self.window_progress(),
-                    Some(WindowOutcome::AppliedNeed(need)) => {
-                        self.request_geometry(need.reserve, queue);
-                        self.window_progress();
+                if let Some(WindowOutcome::AppliedNeed(need)) = outcome {
+                    self.request_geometry(need.reserve, queue);
+                }
+                if let Some(WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)) = outcome {
+                    if !self.lost {
+                        // The first lines lost: told now, as no output may
+                        // come to show the screen.
+                        queue.push_back(Step::Terminal(terminal::Event::Limited));
                     }
-                    _ => {}
+                    self.window_progress();
                 }
             }
             Decision::MakeRoom { through } => {

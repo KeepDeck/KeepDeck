@@ -114,6 +114,18 @@ pub enum TerminalFact {
         view: ViewId,
         late: bool,
     },
+    /// The frame `view` is to show, as `session`'s terminal shows through
+    /// it, could not be read from the history, and the last one stays; or it
+    /// shows one again: told as it changes.
+    Unreadable {
+        session: SessionId,
+        view: ViewId,
+        unreadable: bool,
+    },
+    /// The terminal's history lost lines for want of memory or of room on
+    /// the disk, or was wiped since and lacks none: told as it changes. Lines
+    /// past its limit are not lost.
+    HistoryLost { session: SessionId, lost: bool },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -462,9 +474,10 @@ impl TerminalCore {
 }
 
 /// What the window's terminals hand out, routed: a title, a fall, a
-/// terminal's last word, its launch, the person's entry, and what its views
-/// say — where the caret stands, whether one selects, what the pointer
-/// shows over one, what its search finds, whether its frame is late — go to the page, from the
+/// terminal's last word, its launch, the person's entry, whether its history
+/// lost lines, and what its views say — where the caret stands, whether one
+/// selects, what the pointer shows over one, what its search finds, whether
+/// its frame is late or cannot be read — go to the page, from the
 /// terminal's feeder thread. The clipboard is the Clipboard
 /// port's, and no request for it comes out; the directory, a prompt's marks
 /// and the icon name have no reader yet.
@@ -501,6 +514,12 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 view,
                 late,
             },
+            Out::Unreadable { view, unreadable } => TerminalFact::Unreadable {
+                session,
+                view,
+                unreadable,
+            },
+            Out::HistoryLost { lost } => TerminalFact::HistoryLost { session, lost },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,

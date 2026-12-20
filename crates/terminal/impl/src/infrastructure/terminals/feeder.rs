@@ -242,6 +242,8 @@ pub(super) struct Feeder {
     pty: Box<dyn PtyWriter>,
     /// The title it handed out last.
     title: Option<String>,
+    /// Whether it said last that its history lost lines.
+    lost: bool,
     /// Its output in flight: each piece leaves it once handled, and the
     /// feeder's end closes it.
     credit: Arc<Credit>,
@@ -334,6 +336,7 @@ impl Feeder {
             view_timers: Timers::default(),
             pty,
             title: None,
+            lost: false,
             credit,
             theme,
             packer,
@@ -848,7 +851,8 @@ impl Feeder {
         }
     }
 
-    /// The frame of output closed, the views told which buffer the screen
+    /// The frame of output closed, the page told whether the history lost
+    /// lines when that changed, the views told which buffer the screen
     /// shows and what its history holds, and whether the program asks the
     /// cursor to blink, then that the screen changed now; a count that waited
     /// for the close begun, and the history packed once they drew.
@@ -857,6 +861,11 @@ impl Feeder {
             return;
         };
         screen.close_frame();
+        let lost = screen.history_lost();
+        if lost != self.lost {
+            self.lost = lost;
+            (self.out)(self.session, Out::HistoryLost { lost });
+        }
         self.views.observe(seating::facts(screen));
         let at = crate::infrastructure::now();
         let buffer = views::Event::Buffer {
@@ -1082,6 +1091,9 @@ impl Feeder {
                 }
             }
             views::Effect::Late { view, late } => self.tell(view, Out::Late { view, late }),
+            views::Effect::Unreadable { view, unreadable } => {
+                self.tell(view, Out::Unreadable { view, unreadable });
+            }
             views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
                 self.pages.remove(&view);

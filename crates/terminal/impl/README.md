@@ -252,13 +252,16 @@ the page's first claim, in the page's theme, each screen keeping
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
 - **Facts for the page** go out on the facts channel: of a terminal, its
-  title, each program status record, its fall, its release's last word, its launch and the input
-  written to it; of a view, where its caret stands, whether it selects
+  title, each program status record, its fall, its release's last word, its
+  launch, the input written to it and whether its history lost lines for want
+  of memory or disk room (`HistoryLost`; not those past its limit or wiped);
+  of a view, where its caret stands, whether it selects
   anything, what the pointer over it shows, what its search finds
   (`Found`: its count, the hit it stands on, whether it still reads or
   lacks lines, a query refused with that query, the end of the Find it names),
-  and whether the frame it is to show is late (`Late`, which names its
-  session too) — told only while the view shows that terminal, so none once the page let
+  and whether the frame it is to show is late (`Late`) or could not be read,
+  the last one left on screen (`Unreadable`), which name its session too —
+  told only while the view shows that terminal, so none once the page let
   it go; of the window's display, its cell, its scale, whether the page shows it
   through, and how the system shows scrollbars. A terminal's directory,
   its prompts' marks and its icon name have no reader yet.

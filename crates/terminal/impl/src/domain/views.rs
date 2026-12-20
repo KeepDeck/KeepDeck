@@ -137,6 +137,11 @@
 //!   for a view's frame to that frame, or until none is to come, it is one
 //!   wait, whatever is read and wherever the view is moved meanwhile. One
 //!   that lasts is told ([`Effect::Late`]), and so is its end.
+//! - **A frame that cannot be read** leaves the last one on screen, and the
+//!   view is told so ([`Effect::Unreadable`]) until it shows a frame again or
+//!   is hidden, wherever it is moved meanwhile. Nothing is told when no read
+//!   failed ([`Event::Dropped`]), nor when only what is laid over the frame,
+//!   or a hit to go to, could not be read: the view is drawn without it.
 
 #[cfg(test)]
 mod tests;
@@ -340,6 +345,7 @@ const UNTOLD: History = History {
     first: LineNo(0),
     live: LineNo(0),
     wipes: 0,
+    lost: false,
 };
 
 /// The cursor's blink, as the program asks.
@@ -387,6 +393,9 @@ struct Row {
     ahead: Option<ahead::Ahead>,
     /// Its wait for a frame, as long as it lasts.
     awaited: Option<awaited::Awaited>,
+    /// The frame it was to show could not be read, and it has shown none
+    /// since.
+    unreadable: bool,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -642,6 +651,13 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
     },
+    /// The same, but no read failed: the record left the history, or the read
+    /// was cancelled.
+    Dropped {
+        view: ViewId,
+        attempt: Attempt,
+        request: RequestId,
+    },
     /// `view` was drawn standing at `position`, `used` points of what it
     /// owed seated, the text input at `caret` in it, its thumb at `thumb`:
     /// the answer to its [`Effect::Draw`], before its next one.
@@ -866,6 +882,9 @@ pub enum Effect {
     /// `view` has gone without its frame for [`LATE`], or does so no more:
     /// told as it changes.
     Late { view: ViewId, late: bool },
+    /// The frame `view` is to show could not be read, and the last one stays
+    /// on screen; or it shows one again: told as it changes.
+    Unreadable { view: ViewId, unreadable: bool },
     /// The terminal takes this size; once it has, its screen changed.
     Size(Grid),
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
@@ -1546,6 +1565,7 @@ impl Row {
             wheel_up: None,
             ahead: None,
             awaited: None,
+            unreadable: false,
             grid,
             input,
             position: Position::Follow,
@@ -1878,6 +1898,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             Event::Changed { .. }
                 | Event::Loaded { .. }
                 | Event::Failed { .. }
+                | Event::Dropped { .. }
                 | Event::Jumped { .. }
         );
     let wheel = match &event {
@@ -1925,6 +1946,9 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             if hidden || scaled || before.is_some_and(|old| old.grid != row.grid) {
                 row.published = None;
                 row.ahead = None;
+            }
+            if hidden {
+                row.unreadable = false;
             }
             row.keep_ahead(revision);
             if renewed {
@@ -2013,6 +2037,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 view,
                 hover: row.hover,
             });
+            let unread = before.is_some_and(|before| before.unreadable);
+            let unreadable = (row.unreadable != unread).then_some(Effect::Unreadable {
+                view,
+                unreadable: row.unreadable,
+            });
             let told = before
                 .filter(|before| !before.answering)
                 .and_then(|before| before.finding.as_ref());
@@ -2029,6 +2058,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             selected
                 .into_iter()
                 .chain(hovered)
+                .chain(unreadable)
                 .chain(found)
                 .chain(dropped)
                 .chain(offer)
@@ -2094,6 +2124,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     before_draw.extend(row.drops_count(*view, None, None));
                     before_draw.extend(row.turns_page_read(*view, None, None));
                     before_draw.extend(row.late_over(*view));
+                    before_draw.extend(row.unreadable.then_some(Effect::Unreadable {
+                        view: *view,
+                        unreadable: false,
+                    }));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
                     let ended = row.settles(None, None);
@@ -2396,6 +2430,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             view,
             attempt,
             request,
+        }
+        | Event::Dropped {
+            view,
+            attempt,
+            request,
         } => {
             let Some(target) = state.rows.get(&view) else {
                 return stay();
@@ -2442,6 +2481,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete.
                 row.read = FrameRead::Failed(need);
+                row.unreadable |= matches!(event, Event::Failed { .. });
                 row.tail = None;
                 row.gathering = None;
                 row.tinting.drop_begun();
@@ -2470,6 +2510,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 return stay();
             };
             row.position = position;
+            row.unreadable = false;
             row.tail = None;
             row.reseated = false;
             row.gathering = None;
@@ -2525,6 +2566,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             };
             for row in next.rows.values_mut() {
                 row.taking = None;
+                row.unreadable = false;
             }
             to(next)
         }

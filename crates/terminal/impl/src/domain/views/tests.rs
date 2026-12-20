@@ -1736,6 +1736,7 @@ fn main_screen(first: u64, live: u64) -> Event {
             first: LineNo(first),
             live: LineNo(live),
             wipes: 0,
+            lost: false,
         },
         at: Duration::ZERO,
     }
@@ -2165,6 +2166,7 @@ fn a_wipe_drops_an_old_deferred_scanned_response() {
             first: LineNo(0),
             live: LineNo(100),
             wipes: 1,
+            lost: false,
         },
         at: Duration::ZERO,
     };
@@ -2666,6 +2668,7 @@ fn alternate() -> Event {
             first: LineNo(100),
             live: LineNo(100),
             wipes: 0,
+            lost: false,
         },
         at: Duration::ZERO,
     }

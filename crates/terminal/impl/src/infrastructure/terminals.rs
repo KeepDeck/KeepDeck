@@ -126,6 +126,13 @@ pub enum Out {
     /// `view` has gone without the frame it is to show for a while, or does
     /// so no more ([`views::LATE`]).
     Late { view: ViewId, late: bool },
+    /// The frame `view` is to show could not be read, and the last one stays;
+    /// or it shows one again.
+    Unreadable { view: ViewId, unreadable: bool },
+    /// Its history lost lines for want of memory or of room on the disk, or
+    /// was wiped since and lacks none: told as it changes. Lines past its
+    /// limit are not lost.
+    HistoryLost { lost: bool },
 }
 
 /// What became of an input: a terminal took it — written, or kept to be

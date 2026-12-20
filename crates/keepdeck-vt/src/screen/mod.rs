@@ -66,6 +66,8 @@ pub(crate) struct Screen {
     /// How many times ED3 or RIS wiped the history: the main buffer's
     /// count; the alternate buffer keeps no history to wipe.
     wipes: u64,
+    /// The memory window dropped lines of the history since its last wipe.
+    lost: bool,
     /// The main buffer's rows that left the ring's start.
     departed: Departed,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
@@ -116,6 +118,7 @@ impl Screen {
             restructured: false,
             renumbered: false,
             wipes: 0,
+            lost: false,
             departed: Departed::new(),
             scratch: String::new(),
         };

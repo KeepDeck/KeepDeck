@@ -192,6 +192,7 @@ impl Screen {
             return;
         }
         self.wipes += 1;
+        self.lost = false;
         if self.has_pending() {
             self.close_frame();
         }
@@ -582,7 +583,22 @@ impl Screen {
         if cols != store.width() {
             return WindowOutcome::Deferred;
         }
-        store.apply_window(action, rows, expected)
+        let outcome = store.apply_window(action, rows, expected);
+        let trims = matches!(
+            action,
+            WindowAction::Trim { .. } | WindowAction::TrimShown { .. }
+        );
+        self.lost |= trims
+            && matches!(
+                outcome,
+                WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)
+            );
+        outcome
+    }
+
+    /// Whether [`Screen::apply_window`] dropped lines since the last wipe.
+    pub(crate) fn lost(&self) -> bool {
+        self.lost
     }
 
     /// Builds the window policy's facts at the store's agreed width.

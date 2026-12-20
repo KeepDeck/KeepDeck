@@ -34,7 +34,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   lines a program printed again after ED3 or RIS take back their numbers,
   and every window `show` kept goes);
   `wipes` to count the times ED3 or RIS wiped the history, which tells a
-  line they took from one the limit evicted;
+  line they took from one the limit evicted, and `history_lost` to tell
+  whether a trim the app chose dropped lines since;
   `scan` the history's lines as text, from a line toward older or newer
   ones; `snapshot` a range of the lines as they stand, to read apart from
   the emulator; `show` the rows a view of a width shows, so the history

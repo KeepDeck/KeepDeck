@@ -369,6 +369,14 @@ impl VtEmulator {
         self.state.buffers.main().wipes()
     }
 
+    /// Whether a trim the owner chose ([`WindowAction::Trim`],
+    /// [`WindowAction::TrimShown`]) dropped lines of the main screen's
+    /// history since ED3 or RIS last wiped it. Lines past the limit, and
+    /// those a wipe took, are not lost.
+    pub fn history_lost(&self) -> bool {
+        self.state.buffers.main().lost()
+    }
+
     /// How many rows of history the main screen keeps, counted at the width
     /// each line arrived at. A lower limit evicts the oldest lines at once;
     /// a higher one keeps everything.

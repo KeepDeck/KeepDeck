@@ -44,6 +44,8 @@ pub struct Finding {
     missed: Option<LineNo>,
     /// The zone as last read lacks a line too.
     zone_missed: bool,
+    /// The history lost lines ([`History::lost`]).
+    lost: bool,
     live: LineNo,
     first: LineNo,
     wipes: u64,
@@ -334,6 +336,7 @@ impl Finding {
             pass,
             missed: None,
             zone_missed: false,
+            lost: history.lost,
             live: history.live,
             first: history.first,
             wipes: history.wipes,
@@ -462,7 +465,7 @@ impl Finding {
                 count: wire_u32(self.found.count()),
                 current: self.found.place(),
                 scanning: self.pass.as_ref().is_some_and(|pass| pass.first),
-                incomplete: self.missed.is_some() || self.zone_missed,
+                incomplete: self.missed.is_some() || self.zone_missed || self.lost,
             },
         }
     }
@@ -1393,6 +1396,7 @@ impl Finding {
         let old_edge = next.found.edge;
         let new_edge = bucket_base(history.live);
         let old_first = next.first;
+        next.lost = history.lost;
         next.live = history.live;
         next.first = history.first;
         next.found.edge = new_edge;

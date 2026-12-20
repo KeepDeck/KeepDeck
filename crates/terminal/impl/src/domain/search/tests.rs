@@ -197,6 +197,7 @@ fn a_bad_or_too_big_pattern_is_refused_and_an_empty_query_is_no_needle() {
         first: LineNo(0),
         live: LineNo(0),
         wipes: 0,
+        lost: false,
     };
     let refused = Finding::find(3, "a(", REGEX, Attempt::default(), history);
     assert_eq!(

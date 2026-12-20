@@ -5,6 +5,7 @@
 //! started read is always finished once by its worker or its owner.
 
 use std::collections::VecDeque;
+use std::io;
 
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
@@ -24,6 +25,7 @@ use crate::domain::views::tinting::Laid;
 use crate::infrastructure::packer::{
     ReadRequest, SpillReadData, SpillReadFailure, SpillReadResult,
 };
+use crate::infrastructure::spill_file::Error;
 
 /// What one attempt to join a chosen read need to VT produced.
 enum IssueStep {
@@ -34,9 +36,12 @@ enum IssueStep {
     /// VT temporarily could not issue a cell; Keep the needs for Ready, Wake
     /// or a frame close to retry.
     Temporary,
-    /// VT reported the record missing or invalid; fail its needs without
+    /// VT holds the record and cannot have it read; fail its needs without
     /// waiting.
     Unavailable,
+    /// VT holds the record no more, or the screen is down; end its needs
+    /// without waiting.
+    Vanished,
     /// The issued attempt ended before the worker took it.
     Cancelled(AttemptId),
 }
@@ -190,6 +195,9 @@ impl Feeder {
             IssueStep::Unavailable => Event::Unavailable {
                 reserve: choice.reserve,
             },
+            IssueStep::Vanished => Event::Vanished {
+                reserve: choice.reserve,
+            },
         };
         self.queue_read(event, queue);
     }
@@ -226,7 +234,9 @@ impl Feeder {
                 // A started job cannot be cancelled by the queue; its worker
                 // result will finish this attempt exactly once.
             }
-            Effect::Loaded { source, request } | Effect::Failed { source, request } => match source {
+            Effect::Loaded { source, request }
+            | Effect::Failed { source, request }
+            | Effect::Dropped { source, request } => match source {
                 Source::Window => self.window_read_done(request),
                 Source::Frame(view) => {
                     let Some(attempt) = self.views.frame_attempt(view, request) else {
@@ -234,6 +244,7 @@ impl Feeder {
                     };
                     let event = match effect {
                         Effect::Loaded { .. } => views::Event::Loaded { view, attempt, request },
+                        Effect::Dropped { .. } => views::Event::Dropped { view, attempt, request },
                         _ => views::Event::Failed { view, attempt, request },
                     };
                     deliveries.push_back(Step::Views(event));
@@ -307,7 +318,7 @@ impl Feeder {
     fn try_issue_read(&mut self, choice: Choice) -> IssueStep {
         if self.screen.is_none() {
             self.withdraw_read_wait();
-            return IssueStep::Unavailable;
+            return IssueStep::Vanished;
         }
         let vt_kind = match choice.kind {
             ReadKind::Geometry => VtReadKind::Geometry,
@@ -336,9 +347,8 @@ impl Feeder {
                     ReadAvailability::FramePending | ReadAvailability::Busy => {
                         IssueStep::Temporary
                     }
-                    ReadAvailability::Missing
-                    | ReadAvailability::Invalid
-                    | ReadAvailability::Ready => IssueStep::Unavailable,
+                    ReadAvailability::Missing => IssueStep::Vanished,
+                    ReadAvailability::Invalid | ReadAvailability::Ready => IssueStep::Unavailable,
                 }
             }
             VtReadOutcome::Issued { job, token } => {
@@ -416,8 +426,27 @@ impl Feeder {
             VtReadFinish::Pending => None,
             VtReadFinish::Stale => {
                 self.cancel_obtained_read(job);
-                Some(Outcome::Failed)
+                Some(Outcome::Cancelled)
             }
+        }
+    }
+
+    /// What a read of `job` that came to `failure` ends as: a failure only
+    /// while the session is open and the history holds the record.
+    fn read_failed(&self, job: ReadJob, failure: &SpillReadFailure) -> Outcome {
+        let closed = matches!(
+            failure,
+            SpillReadFailure::Error(Error::Io(error))
+                if error.kind() == io::ErrorKind::NotConnected
+        );
+        let held = self.screen.as_ref().is_some_and(|screen| {
+            screen.read_availability(job.reserve(), VtReadKind::Geometry)
+                != ReadAvailability::Missing
+        });
+        if held && !closed {
+            Outcome::Failed
+        } else {
+            Outcome::Cancelled
         }
     }
 
@@ -463,9 +492,9 @@ impl Feeder {
                 self.cancel_obtained_read(job);
                 Some(Outcome::Failed)
             }
-            (Err(SpillReadFailure::Error(_)), _) | (Err(SpillReadFailure::Panicked), _) => {
+            (Err(failure), _) => {
                 self.cancel_obtained_read(job);
-                Some(Outcome::Failed)
+                Some(self.read_failed(job, &failure))
             }
         };
         match outcome {

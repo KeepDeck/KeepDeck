@@ -192,10 +192,13 @@ pub enum Event {
     /// The attempt with this exact identity ended. Only a matching issued
     /// attempt changes state; a late result of an older attempt is ignored.
     Finished { attempt: AttemptId, outcome: Outcome },
-    /// `reserve` vanished or is invalid before an attempt was issued. Every
+    /// `reserve` cannot be read, as found before an attempt was issued. Every
     /// current waiting need for that reserve fails once without waiting or
     /// retrying, emitting `Failed` for each.
     Unavailable { reserve: Reserve },
+    /// `reserve` left the history before an attempt was issued: the same,
+    /// emitting `Dropped` for each.
+    Vanished { reserve: Reserve },
     /// The attempt stopped on a temporary obstacle and is released back to
     /// waiting: the issued attempt is cleared only when its id matches, all
     /// current needs stay as they are, and no Loaded/Failed is emitted.
@@ -210,8 +213,9 @@ pub enum Outcome {
     /// Reading failed (I/O or verification); attached consumers are told
     /// once and their failed needs are dropped.
     Failed,
-    /// The attempt ended without data; attached consumers, if any, are told
-    /// once and queued cancellation frees the slot without notifying needs
+    /// The attempt ended without data, though no reading failed: it was
+    /// cancelled, its answer came for a record no longer held, or the session
+    /// closed. Attached consumers, if any, are told once and queued cancellation frees the slot without notifying needs
     /// that arrived after cancellation was requested.
     Cancelled,
 }
@@ -235,6 +239,9 @@ pub enum Effect {
     Loaded { source: Source, request: RequestId },
     /// Tell the consumer that this exact current request failed once.
     Failed { source: Source, request: RequestId },
+    /// Tell the consumer once that this exact current request brings
+    /// nothing, though no reading failed.
+    Dropped { source: Source, request: RequestId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -483,9 +490,8 @@ impl Reads {
             self.needs.remove(&source);
             match outcome {
                 Outcome::Loaded => effects.push(Effect::Loaded { source, request }),
-                Outcome::Failed | Outcome::Cancelled => {
-                    effects.push(Effect::Failed { source, request });
-                }
+                Outcome::Failed => effects.push(Effect::Failed { source, request }),
+                Outcome::Cancelled => effects.push(Effect::Dropped { source, request }),
             }
         }
         self.attempt = None;
@@ -497,7 +503,13 @@ impl Reads {
         }
     }
 
-    fn unavailable(&mut self, reserve: Reserve, effects: &mut Vec<Effect>) {
+    /// Ends every waiting need for `reserve`, each told by `tell`.
+    fn give_up(
+        &mut self,
+        reserve: Reserve,
+        tell: fn(Source, RequestId) -> Effect,
+        effects: &mut Vec<Effect>,
+    ) {
         let affected: Vec<(Source, RequestId)> = self
             .needs
             .values()
@@ -506,7 +518,7 @@ impl Reads {
             .collect();
         for (source, request) in affected {
             self.needs.remove(&source);
-            effects.push(Effect::Failed { source, request });
+            effects.push(tell(source, request));
         }
     }
 
@@ -558,7 +570,16 @@ pub fn update(state: &Reads, event: Event) -> Next<Reads, Effect> {
         Event::Issue => next.issue(&mut effects),
         Event::Started { attempt } => next.started(attempt),
         Event::Finished { attempt, outcome } => next.finished(attempt, outcome, &mut effects),
-        Event::Unavailable { reserve } => next.unavailable(reserve, &mut effects),
+        Event::Unavailable { reserve } => next.give_up(
+            reserve,
+            |source, request| Effect::Failed { source, request },
+            &mut effects,
+        ),
+        Event::Vanished { reserve } => next.give_up(
+            reserve,
+            |source, request| Effect::Dropped { source, request },
+            &mut effects,
+        ),
         Event::Release { attempt } => next.release(attempt),
     }
     let mut done: Next<Reads, Effect> = if next == *state {

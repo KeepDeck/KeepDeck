@@ -489,6 +489,7 @@ fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
             first: LineNo(first),
             live: LineNo(first),
             wipes: 0,
+            lost: false,
         },
         at: Duration::ZERO,
     };

@@ -45,8 +45,8 @@ pub enum Findings {
         current: Option<u32>,
         /// The history is still read: the count grows.
         scanning: bool,
-        /// The count lacks lines that could not be read, whether it still
-        /// grows or not.
+        /// The count lacks lines that could not be read, or that the history
+        /// lost for want of room, whether it still grows or not.
         incomplete: bool,
     },
     Refused {
@@ -65,6 +65,9 @@ pub struct History {
     pub first: LineNo,
     pub live: LineNo,
     pub wipes: u64,
+    /// Lines were dropped for want of room since the last wipe. Those past
+    /// the history's limit are not lost, and the alternate screen loses none.
+    pub lost: bool,
 }
 
 impl History {
@@ -74,6 +77,7 @@ impl History {
             first: view.first(),
             live: view.live(),
             wipes: screen.wipes(),
+            lost: screen.history_lost() && !screen.modes().alt_screen,
         }
     }
 }
