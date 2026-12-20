@@ -814,12 +814,14 @@ describe("opencode plugin hooks", () => {
     const resume = output();
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...v2, sessionId: "ses_x" }, resume);
     const fork = output();
-    await present(agent.hooks["fork.plan"], "the fork.plan hook")({ ...v2, sessionId: SRC, sourceCwd: "/repo" }, fork);
+    const preparation = { handoff: "operation-from-host", cancelled: () => false, onRollback: vi.fn() };
+    await present(agent.hooks["fork.plan"], "the fork.plan hook")({ ...v2, sessionId: SRC, sourceCwd: "/repo", preparation }, fork);
+    expect(preparation.onRollback).toHaveBeenCalledOnce();
     for (const plan of [spawn, resume, fork]) {
       expect(plan.args).not.toContain("--standalone");
       const client = present(await connect(v2, plan), "shared client");
       expect(client.service.key).toBe("opencode-2.6.4");
-      expect(!!client.service.handoff).toBe(plan === fork);
+      expect(client.service.handoff).toBe(plan === fork ? preparation.handoff : undefined);
       expect(plan.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
     }
 

@@ -26,7 +26,7 @@ import {
   type PluginFsWrite,
   type PluginLogger,
 } from "@keepdeck/plugin-api";
-import { runOpencode, StillRunning, tail, type ExecPorts } from "./exec";
+import { runOpencode, StillRunning, tail, type CommandRun, type ExecPorts } from "./exec";
 import type { ForkRecipe } from "./forkRecipe";
 
 /** OS-temp scratch for the one import file. `/tmp` is auto-reaped and, unlike
@@ -51,7 +51,7 @@ export interface ForkPorts extends ExecPorts {
 
 /** What a fork is told to do, and the words for a session the pane's
  * opencode does not have. */
-export type ForkRequest = Pick<ForkPlanInput, "paneId" | "cwd" | "sessionId"> & {
+export type ForkRequest = Pick<ForkPlanInput, "paneId" | "cwd" | "sessionId" | "preparation"> & {
   missing: string;
 };
 
@@ -90,10 +90,15 @@ export async function forkInto<Document>(
     }
   };
 
+  const checkActive = () => {
+    if (request.preparation?.cancelled()) refuse("The fork was cancelled.");
+  };
+  checkActive();
   // The host provisions a fork's target before this runs (a new worktree
   // too), so a missing one is a fault — never a reason to fork elsewhere.
   if (!(await targetExists(ports, cwd))) return refuse(`The fork target ${cwd} does not exist.`);
 
+  checkActive();
   const exported = recipe.readExport(await run(recipe.exportArgs(sessionId)));
   if (exported.kind === "missing") return refuse(request.missing);
   if (exported.kind === "failed") return failedCopy(exported.detail);
@@ -108,17 +113,23 @@ export async function forkInto<Document>(
   // source's own id moved the source). So the minted id must be free before
   // the import. A shared server can still report a concurrent collision.
   if (clone.newSessionId === sessionId) return failedCopy("the clone kept the source's id");
+  checkActive();
   const taken = recipe.readExport(await run(recipe.exportArgs(clone.newSessionId)));
   if (taken.kind !== "missing") return failedCopy(`the clone's id ${clone.newSessionId} is not free`);
 
+  const confirms = await recipe.shared?.confirmation(clone, cwd);
+  checkActive();
   // One file per pane (overwritten on re-fork), not a pile of uuid files.
   const file = `${SCRATCH_DIR}/fork-${request.paneId}.json`;
   await ports.services.fsWrite.writeFile(file, JSON.stringify(clone.document));
+  let submitted = false;
   let collision = false;
   /** An import whose end could not be confirmed may still be writing: its
    * clone and the scratch it reads stay. */
   let running = false;
   try {
+    checkActive();
+    submitted = true;
     const imported = recipe.readImport(
       await run(recipe.importArgs(file, cwd)),
       clone.newSessionId,
@@ -141,24 +152,22 @@ export async function forkInto<Document>(
       }
       if (!check.ok) return failedCopy(check.detail);
     }
-    return clone.newSessionId;
   } catch (refusal) {
     running = refusal instanceof StillRunning;
-    if (!collision && !running) {
-      if (recipe.shared) {
-        // A shared server can commit an import after the CLI lost its reply.
-        // Check the minted id once. Never repeat the import, or delete an id
-        // that another client might have claimed since the initial export.
-        const back = await run(recipe.exportArgs(clone.newSessionId)).catch(() => undefined);
-        if (back && recipe.shared.confirms(back, clone, cwd)) return clone.newSessionId;
+    if (!submitted || collision || running) throw refusal;
+    if (confirms) {
+      // A shared server can commit an import after the CLI lost its reply.
+      // Reconcile exactly once and never repeat the write.
+      const back = await run(recipe.exportArgs(clone.newSessionId)).catch(() => undefined);
+      if (!back || !(await confirms(back))) {
         ports.log.warn(`could not confirm the fork import of ${clone.newSessionId}; no deletion attempted`);
-      } else {
-        // 1.x can report success for a partial copy. Its read-back above
-        // refused the clone, so remove only that clone from the local store.
-        await dropClone(ports, recipe, clone.newSessionId, cwd);
+        throw refusal;
       }
+    } else {
+      // 1.x can report success for a partial copy.
+      await dropClone(ports, recipe, clone.newSessionId, cwd);
+      throw refusal;
     }
-    throw refusal;
   } finally {
     if (running) {
       ports.log.warn(`the import may still be running: the fork scratch ${file} and its clone ${clone.newSessionId} are kept`);
@@ -172,6 +181,28 @@ export async function forkInto<Document>(
         );
     }
   }
+  const id = clone.newSessionId;
+  if (confirms && request.preparation) {
+    request.preparation.onRollback((unbound) => undoImport(ports, recipe, id, confirms, unbound));
+  }
+  return id;
+}
+
+// The destination worktree may already be retiring. Both commands address a
+// global session ID on the same server and need no files from that checkout.
+async function undoImport<Document>(
+  ports: ForkPorts,
+  recipe: ForkRecipe<Document>,
+  id: string,
+  confirms: (run: CommandRun) => Promise<boolean>,
+  unbound: () => boolean,
+): Promise<void> {
+  const back = await runOpencode(ports, recipe.exportArgs(id), "/").catch(() => undefined);
+  if (!back || !(await confirms(back))) {
+    ports.log.warn(`the cancelled fork's clone ${id} could not be verified and was kept`);
+    return;
+  }
+  if (unbound()) await dropClone(ports, recipe, id, "/");
 }
 
 /** Delete a refused fork's clone; best effort, and said in the log either way. */

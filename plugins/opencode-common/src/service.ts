@@ -1,4 +1,4 @@
-import type { AgentHooks, PluginSettings, SettingsField, SharedClientPlan, SpawnPlanInput } from "@keepdeck/plugin-api";
+import type { AgentHooks, ForkPlanInput, PluginSettings, SettingsField, SharedClientPlan, SpawnPlanInput } from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
 import { DECK_SOCKET_ENV, LIBRARY_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import { isLibraryReference } from "./mcp";
@@ -130,10 +130,10 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
   };
   return {
     connect,
-    async prepareFork(input: SpawnPlanInput, output: Parameters<typeof connect>[1]) {
+    async prepareFork(input: ForkPlanInput, output: Parameters<typeof connect>[1]) {
       const plan = await connect(input, output);
       if (!plan) throw new Error("Fork requires a local OpenCode server.");
-      const service = { ...plan.service, handoff: crypto.randomUUID() };
+      const service = { ...plan.service, handoff: input.preparation?.handoff ?? crypto.randomUUID() };
       prepared.set(output, service);
       return service;
     },

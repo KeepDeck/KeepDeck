@@ -13,6 +13,10 @@ import type { McpServerBody } from "../domain/mcp";
 
 export type { SpawnSecrets, Stopped };
 
+export function servicePreparation(plugin: string, handoff: string, begin: boolean): Promise<void> {
+  return invoke("pty_service_preparation", { plugin, handoff, begin });
+}
+
 /** An event of a live session, as the page uses it. */
 export type SessionEvent =
   | { type: "output"; bytes: Uint8Array }

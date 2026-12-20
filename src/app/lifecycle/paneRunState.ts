@@ -17,19 +17,20 @@
  * - Whether a fork's launch is bound is the binding lane's verdict: the
  *   first binding it accepts for the pane, before or after the question.
  */
+import { log } from "../../ipc/log";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Discard } from "../../ipc/generated/lifecycle/Discard";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import { ownerRefused, sameCommand, type CommandOwner } from "../lifecycleSnapshot";
-import type { Built } from "./continuationPlans";
+import type { Built, ContinuationPlans } from "./continuationPlans";
 import type { StartSteps } from "./startSteps";
 
 export interface RunStatePorts {
   /** Build the fork plan of `pane` from `source`, into `cwd`, as its own
    * ask's `draft` says, through the plugin's fork hook — the scaffolding it
    * declared, under its plugin; or why it was not built. */
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId }): Promise<Built<Discard>>;
+  buildFork: ContinuationPlans["buildFork"];
   /** Build the plan that resumes `source` in `pane`, as its own ask's
    * `draft` says; or why it was not built. */
   buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
@@ -71,10 +72,29 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
   const attempts = new Map<number, string>();
   /** Attempts the machine dropped. */
   const dropped = new Set<number>();
+  /** A fork may have created a copy before its pane is bound. */
+  type Preparation = {
+    op: number;
+    undo?: (unbound: () => boolean) => Promise<void>;
+    release?: () => Promise<void>;
+  };
+  const preparations = new Map<string, Preparation>();
+  async function release(fork: Preparation) {
+    try {
+      await fork.release?.();
+    } catch {
+      log.warn("web:agents", "Could not release the fork service");
+    }
+  }
   /** Panes the binding lane bound, and the questions waiting on one. */
   const bound = new Set<string>();
   const waiting = new Map<string, (() => void)[]>();
   ports.bindings.subscribe(({ paneId }) => {
+    const fork = preparations.get(paneId);
+    if (fork) {
+      preparations.delete(paneId);
+      void release(fork);
+    }
     bound.add(paneId);
     for (const answer of waiting.get(paneId) ?? []) answer();
     waiting.delete(paneId);
@@ -113,6 +133,17 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
           const other = notOwn(cmd.pane, cmd.expectedOpen);
           if (other) return other;
           ports.dropPlan(cmd.pane);
+          // The lifecycle retires a failed fork under the same operation,
+          // after the hook and its PTY have settled. A later stop owns no copy.
+          const rollback = preparations.get(cmd.pane);
+          if (rollback?.op === id.op) {
+            preparations.delete(cmd.pane);
+            try {
+              await rollback.undo?.(() => !bound.has(cmd.pane));
+            } finally {
+              await release(rollback);
+            }
+          }
           return DONE;
         }
         case "release": {
@@ -146,9 +177,30 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
       // What the hook made, even for a dropped attempt, is still there: the
       // machine's rollback takes it back from these lists.
       let built: Built<Discard>;
+      let accepting = true;
       try {
-        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, cwd: cmd.cwd, draft: cmd.draft, plan: id }));
+        const pending: Preparation = { op: id.op };
+        built = await buildFor(id.op, cmd.pane, () => ports.buildFork({
+          workspace: cmd.workspace, pane: cmd.pane, source: cmd.source,
+          cwd: cmd.cwd, draft: cmd.draft, plan: id,
+          preparation: {
+            handoff: crypto.randomUUID(),
+            cancelled: () => dropped.has(id.op),
+            onFinish(releaseService) {
+              pending.release = releaseService;
+              if (!accepting || bound.has(cmd.pane)) void release(pending);
+              else preparations.set(cmd.pane, pending);
+            },
+            onRollback(undo) {
+              if (!accepting || bound.has(cmd.pane)) return;
+              if (pending.undo) throw new Error("Fork rollback already registered");
+              pending.undo = undo;
+              preparations.set(cmd.pane, pending);
+            },
+          },
+        }));
       } finally {
+        accepting = false;
         ports.hookEnded(id.op);
       }
       return built.kind === "refused" ? ownerRefused(built.why) : { kind: "forked", discard: built.value };

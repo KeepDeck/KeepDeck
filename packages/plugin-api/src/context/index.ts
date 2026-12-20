@@ -18,6 +18,7 @@ export type {
   CompanionCover,
   ForkDiscard,
   ForkPlanInput,
+  ForkPreparation,
   PluginAgents,
   ResumePlanInput,
   Shortfall,

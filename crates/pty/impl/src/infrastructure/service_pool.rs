@@ -48,6 +48,7 @@ pub(super) struct Pool {
     closing: AtomicBool,
     next: AtomicU64,
     groups: Mutex<Groups>,
+    preparations: Mutex<HashMap<(String, String), Option<Lease>>>,
 }
 
 struct Group {
@@ -340,6 +341,41 @@ impl Drop for Lease {
 }
 
 impl Pool {
+    // Registration alone cannot start a server. Only a granted helper can
+    // pin its generation. The page releases it at binding or after rollback.
+    pub(super) async fn preparation(
+        &self,
+        plugin: String,
+        key: String,
+        begin: bool,
+    ) -> Result<(), String> {
+        if plugin.is_empty() || key.is_empty() {
+            return Err("invalid service preparation".into());
+        }
+        let held = {
+            let mut active = self.preparations.lock().expect("service preparations");
+            if begin {
+                if self.closing.load(Ordering::Acquire) {
+                    return Err("the app is exiting".into());
+                }
+                active.entry((plugin, key)).or_default();
+                return Ok(());
+            }
+            active.remove(&(plugin, key)).flatten()
+        };
+        if let Some(lease) = held {
+            lease.release().await;
+        }
+        Ok(())
+    }
+
+    pub(super) fn drop_preparations(&self) {
+        self.preparations
+            .lock()
+            .expect("service preparations")
+            .clear();
+    }
+
     pub(super) async fn attach(
         &self,
         plan: &SharedService,
@@ -353,9 +389,33 @@ impl Pool {
             .and_then(|path| path.to_str())
             .filter(|cwd| !cwd.is_empty())
             .ok_or("shared terminal requires a directory")?;
+        if let Some(key) = &plan.handoff {
+            let id = (plan.plugin.clone(), key.clone());
+            let pin = {
+                let active = self.preparations.lock().expect("service preparations");
+                match active.get(&id) {
+                    Some(Some(lease)) => {
+                        lease.address()?;
+                        false
+                    }
+                    Some(None) => true,
+                    None => false,
+                }
+            };
+            if pin {
+                let held = self.acquire(plan, &cancelled).await?;
+                let mut active = self.preparations.lock().expect("service preparations");
+                let slot = active.get_mut(&id).ok_or("service preparation ended")?;
+                slot.get_or_insert(held);
+            }
+        }
         let mut lease = self.acquire(plan, cancelled).await?;
         if let Some(key) = &plan.handoff {
-            lease.transfer(key, helper);
+            let active = self.preparations.lock().expect("service preparations");
+            if !active.contains_key(&(plan.plugin.clone(), key.clone())) {
+                // Older clients hand off between successive helpers only.
+                lease.transfer(key, helper);
+            }
         }
         Ok(lease)
     }
@@ -464,6 +524,7 @@ impl Pool {
 
     pub(super) fn shutdown(&self) {
         self.closing.store(true, Ordering::Release);
+        self.drop_preparations();
         let groups = std::mem::take(&mut *self.groups.lock().expect("service registry"));
         thread::scope(|scope| {
             for group in groups.into_values() {

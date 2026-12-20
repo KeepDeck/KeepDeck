@@ -1,3 +1,4 @@
+import { isJsonRecord, sha256Hex } from "@keepdeck/plugin-api";
 import { extractJson, linesOf, tail, type CommandRun } from "./exec";
 import {
   isV1Export,
@@ -36,7 +37,7 @@ export interface ForkRecipe<Document> {
   deleteArgs(sessionId: string): readonly string[];
   /** Shared server imports can commit after the client disconnects. */
   shared?: {
-    confirms(run: CommandRun, clone: Rekeyed<Document>, directory: string): boolean;
+    confirmation(clone: Rekeyed<Document>, directory: string): Promise<(run: CommandRun) => Promise<boolean>>;
   };
   /** How a generation whose import only CLAIMS reads its clone back. */
   verify?: {
@@ -164,6 +165,16 @@ export const recipeV1: ForkRecipe<V1Export> = {
   },
 };
 
+// The server may reorder fields when storing JSON. Message and content
+// order are significant. Object property order is not.
+function messageDigest(messages: V2Export["messages"]) {
+  const json = JSON.stringify(messages, (_key, value: unknown) =>
+    isJsonRecord(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value);
+  return sha256Hex(json);
+}
+
 export const recipeV2: ForkRecipe<V2Export> = {
   exportArgs: (sessionId) => ["session", "export", sessionId],
   readExport: (run) => exported(run, isV2Export, "2.x"),
@@ -186,16 +197,21 @@ export const recipeV2: ForkRecipe<V2Export> = {
     return failed(`opencode session import did not import ${newSessionId}: ${tail(run.text)}`);
   },
   shared: {
-    confirms(run, clone, directory) {
-      const reading = exported(run, isV2Export, "2.x");
-      if (reading.kind !== "document" || !isV2Export(reading.document)) return false;
-      const { info, messages } = reading.document;
-      const destination = info.location.directory;
-      return info.id === clone.newSessionId &&
-        typeof destination === "string" && sameDirectory(destination, directory) &&
-        info.title === clone.document.info.title &&
-        messages.length === clone.document.messages.length &&
-        messages.every((msg, index) => msg.id === clone.document.messages[index]?.id);
+    async confirmation(clone, directory) {
+      // Keep just the identity while the host waits for binding. Retaining
+      // the full export here would pin the entire transcript in the pane.
+      const id = clone.newSessionId;
+      const title = clone.document.info.title;
+      const fingerprint = await messageDigest(clone.document.messages);
+      return async (run) => {
+        const reading = exported(run, isV2Export, "2.x");
+        if (reading.kind !== "document" || !isV2Export(reading.document)) return false;
+        const { info, messages } = reading.document;
+        const destination = info.location.directory;
+        return info.id === id && typeof destination === "string" &&
+          sameDirectory(destination, directory) && info.title === title &&
+          await messageDigest(messages) === fingerprint;
+      };
     },
   },
   deleteArgs: (sessionId) => ["session", "delete", sessionId],

@@ -469,6 +469,7 @@ fn compose<R: tauri::Runtime>(
             lifecycle::lifecycle_claims,
             lifecycle::lifecycle_location,
             session_machine::pty_open,
+            session_machine::pty_service_preparation,
             session_machine::pty_write,
             session_machine::pty_resize,
             session_machine::pty_stop,

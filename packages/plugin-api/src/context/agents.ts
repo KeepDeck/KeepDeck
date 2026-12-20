@@ -622,7 +622,21 @@ export interface AgentCompanion {
  */
 export type CompanionCover = "status-records";
 
+/** Live only while the host owns an unbound local fork. A store operation
+ * that has started must finish or reconcile its result before returning.
+ * File scaffolding still belongs in ForkDiscard for restart recovery. */
+export interface ForkPreparation {
+  /** Use for every helper and the terminal so the service outlives the last helper. */
+  readonly handoff: string;
+  cancelled(): boolean;
+  /** Register once, during fork.plan. The host awaits this on rollback of
+   * this attempt only. Never remove an unverified or subsequently used copy. */
+  onRollback(undo: (unbound: () => boolean) => Promise<void>): void;
+}
+
 export interface ForkPlanInput extends SpawnPlanInput {
+  /** Available to built-in local service clients. Never sent over IPC. */
+  preparation?: ForkPreparation;
   /** The source session being forked. */
   sessionId: string;
   /** The directory the session was recorded in. It may no longer exist —

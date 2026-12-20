@@ -22,6 +22,7 @@ import {
   buildResumeSpec,
   type CwdArmAsk,
   type DeclaredDiscard,
+  type ForkScope,
   type McpAccessAsk,
   type SpawnPluginAccess,
 } from "../spawnSpecs";
@@ -55,7 +56,7 @@ export interface ContinuationPlans {
   /** `draft`: the member the command's own ask carried. */
   /** `plan`: the machine's command the plan is built for. */
   buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId }): Promise<Built<null>>;
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId }): Promise<Built<DeclaredDiscard>>;
+  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId; preparation?: ForkScope }): Promise<Built<DeclaredDiscard>>;
 }
 
 const keyOf = (workspace: string, source: SessionKey) => `${workspace}\u0000${source.agent}\u0000${source.session}`;
@@ -126,7 +127,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
       if (!built) throw new Error("the agent could not prepare a resume plan");
       return { kind: "built", value: null };
     },
-    async buildFork({ workspace, pane, source, cwd, draft, plan }) {
+    async buildFork({ workspace, pane, source, cwd, draft, plan, preparation }) {
       const inputs = inputsOf(workspace, source, draft);
       if ("kind" in inputs) return { kind: "refused", why: inputs };
       const { facts, yolo } = inputs;
@@ -143,7 +144,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
           armCwd: deps.armCwd,
         },
         context(),
-        { sessionId: source.session, sourceCwd: facts.cwd, ...(facts.transcriptPath !== undefined && { transcriptPath: facts.transcriptPath }) },
+        { sessionId: source.session, sourceCwd: facts.cwd, ...(preparation && { preparation }), ...(facts.transcriptPath !== undefined && { transcriptPath: facts.transcriptPath }) },
         plan,
       );
       return { kind: "built", value: discard };
