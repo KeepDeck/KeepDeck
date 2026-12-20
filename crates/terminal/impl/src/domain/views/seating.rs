@@ -10,7 +10,8 @@ use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
 use super::corners::Missing;
 use super::jump::Landed;
 use super::published::Published;
-use super::relative::{self, Outcome, Progress, Tail};
+use super::relative::{self, Tail, Walked};
+use super::revealing;
 use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views};
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::area::Area;
@@ -41,6 +42,49 @@ pub(super) struct Geometry {
 pub(super) struct Anchor {
     buffer: u64,
     tail: Tail,
+}
+
+/// Where a view stands, as far as a pass over the rows in memory tells.
+pub(crate) enum Outcome {
+    /// Only the indexed seat tells, on the alternate screen: it has no
+    /// history to count.
+    Absolute,
+    Ready(Seated),
+    Need { need: Need, progress: Progress },
+}
+
+impl<P: Into<Progress>> From<Walked<P>> for Outcome {
+    fn from(walked: Walked<P>) -> Self {
+        match walked {
+            Walked::Ready(seated) => Self::Ready(seated),
+            Walked::Need { need, progress } => Self::Need {
+                need,
+                progress: progress.into(),
+            },
+        }
+    }
+}
+
+/// Where the search for a view's place goes on once the record it misses is
+/// in memory.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Progress {
+    /// For what it owes, or where its thumb takes it.
+    Move(relative::Progress),
+    /// For the hit it shows, or where it stays, revealed.
+    Reveal(revealing::Progress),
+}
+
+impl From<relative::Progress> for Progress {
+    fn from(progress: relative::Progress) -> Self {
+        Self::Move(progress)
+    }
+}
+
+impl From<revealing::Progress> for Progress {
+    fn from(progress: revealing::Progress) -> Self {
+        Self::Reveal(progress)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -212,11 +256,14 @@ impl Views {
             FrameRead::Continuing(walk) => (walk, None),
             _ => return None,
         };
-        let progress = self.geometry.resume(walk)?.retarget(
+        let Progress::Move(progress) = self.geometry.resume(walk)? else {
+            return None;
+        };
+        let progress = progress.retarget(
             &self.seat_draw(view, row),
             row.tail.map(|anchor| anchor.tail),
         )?;
-        row.read = FrameRead::Continuing(Arc::new(self.geometry.walk(progress)));
+        row.read = FrameRead::Continuing(Arc::new(self.geometry.walk(progress.into())));
         // A normal Draw can check the cursor immediately and register the
         // record it actually needs before cancellation. While held only
         // an unchanged outstanding cursor can be rebound without a draw.
@@ -227,7 +274,7 @@ impl Views {
             view,
             attempt: row.attempt,
             need: need?,
-            progress,
+            progress: progress.into(),
         })
     }
 
@@ -350,8 +397,9 @@ impl Views {
     /// seating it anew could ask again for records it no longer needs. Only
     /// a successful Seated spends the movement owed by this attempt. A jump
     /// seats its view where it takes it once that is known; until its height
-    /// is counted the frame on screen stays. The alternate screen has no
-    /// history to count, and the indexed seat serves it.
+    /// is counted the frame on screen stays. A search's hit is placed from
+    /// where all that takes the view. The alternate screen has no history to
+    /// count, and the indexed seat serves it.
     pub(crate) fn seat_frame(
         &mut self,
         screen: &RenderView<'_>,
@@ -359,6 +407,9 @@ impl Views {
         stamp: Stamp,
         wipes: u64,
     ) -> Option<Outcome> {
+        let tail = self.tail(draw);
+        let alt = self.geometry.screen.is_some_and(|screen| screen.alt);
+        let revision = self.geometry.revision;
         let row = self.rows.get_mut(&draw.view)?;
         // Let go even by a draw that shows nothing in its place.
         row.published = row
@@ -369,8 +420,9 @@ impl Views {
             return None;
         }
         // A frame begun at a row of the live screen is of that row only
-        // until output comes: where the jump takes it is asked anew.
-        let shifts = row.jump.is_some_and(|intent| intent.shifts());
+        // until output comes: where the jump takes it is asked anew. One
+        // begun for a hit stays there.
+        let shifts = draw.reveal.is_none() && row.jump.is_some_and(|intent| intent.shifts());
         row.gathering = row
             .gathering
             .take()
@@ -379,37 +431,60 @@ impl Views {
             begun.seat.stamp = stamp;
             return Some(Outcome::Ready(begun.seat.seated));
         }
-        let progress = match &row.read {
+        let (moved, revealed) = match &row.read {
             FrameRead::Continuing(walk)
             | FrameRead::Loaded {
                 walk: Some(walk), ..
-            } => self.geometry.resume(walk),
-            _ => None,
+            } => match self.geometry.resume(walk) {
+                Some(Progress::Move(progress)) => (Some(progress), None),
+                Some(Progress::Reveal(progress)) => (None, Some(progress)),
+                None => (None, None),
+            },
+            _ => (None, None),
         };
-        // A search's hit is placed by where the jump takes the view, which
-        // the indexed seat tells.
         if let Some(intent) = row.jump.as_mut().filter(|_| draw.reveal.is_none()) {
-            let revision = self.geometry.revision;
-            match intent.seat(screen, draw, wipes, revision, progress) {
-                Landed::Seat(outcome) => return Some(outcome),
-                Landed::Unanswered => {
-                    if !self.geometry.screen.is_some_and(|screen| screen.alt) {
-                        return None;
-                    }
-                }
+            match intent.seat(screen, draw, wipes, revision, moved) {
+                Landed::Seat(walked) => return Some(walked.into()),
+                Landed::Unanswered if alt => {}
+                Landed::Unanswered => return None,
                 Landed::Refused => {
                     self.refuse(draw.view);
                     return None;
                 }
             }
         }
+        let reveals = draw.reveal.is_some() || draw.stays_revealed();
+        if alt && (reveals || draw.jump.is_some()) {
+            return Some(Outcome::Absolute);
+        }
         // The frame on screen spares reading the record of its top row again.
-        let at_hand = draw.position.anchor().and_then(|point| {
-            let published = row.published.as_ref()?;
-            published.row_holding(point)
-        });
-        let tail = self.tail(draw);
-        Some(relative::seat(screen, draw, wipes, tail, progress, at_hand))
+        let shown = row.published.as_deref();
+        let at_hand = draw
+            .position
+            .anchor()
+            .and_then(|point| shown?.row_holding(point));
+        if !reveals {
+            let walked = relative::seat(screen, draw, wipes, tail, moved, at_hand);
+            return Some(walked.into());
+        }
+        let jump = &mut row.jump;
+        let stand = |progress: Option<relative::Progress>| {
+            let landed = jump
+                .as_mut()
+                .map(|intent| intent.seat(screen, draw, wipes, revision, progress));
+            let progress = match landed {
+                Some(Landed::Seat(walked)) => return Some(walked),
+                Some(Landed::Unanswered) => return None,
+                Some(Landed::Refused) => {
+                    // The hit is shown from where the view stands instead.
+                    *jump = None;
+                    None
+                }
+                None => progress,
+            };
+            Some(relative::stand(screen, draw, wipes, tail, progress, at_hand))
+        };
+        revealing::seat(screen, draw, wipes, shown, revealed, stand).map(Outcome::from)
     }
 
     pub(crate) fn stamp(&self, screen: &RenderView<'_>, wipes: u64) -> Stamp {

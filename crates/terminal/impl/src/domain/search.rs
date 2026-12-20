@@ -334,15 +334,33 @@ pub fn offer(
     }
 }
 
+/// The rows below a view's top a hit may stand on for the view to stay: from
+/// `near` to `far`. One above them is put `far` rows below the new top, one
+/// below them `near` rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Inset {
+    pub near: usize,
+    pub far: usize,
+}
+
+/// Where a hit stands well inside a view `rows` high.
+pub(crate) fn inset(rows: usize) -> Inset {
+    let last = rows.max(1) - 1;
+    let near = MARGIN.min(last / 2);
+    Inset {
+        near,
+        far: last - near,
+    }
+}
+
 /// The top row a view `rows` high standing at `top` stands at to reveal
-/// row `row`; see the old search rules.
+/// row `row`, all of them counted from the same one ([`inset`]).
 pub fn reveal(row: usize, top: usize, rows: usize) -> usize {
-    let rows = rows.max(1);
-    let margin = MARGIN.min((rows - 1) / 2);
-    if row < top + margin {
-        row.saturating_sub(rows - 1 - margin)
-    } else if row + margin > top + rows - 1 {
-        row - margin
+    let Inset { near, far } = inset(rows);
+    if row < top + near {
+        row.saturating_sub(far)
+    } else if row > top + far {
+        row - near
     } else {
         top
     }

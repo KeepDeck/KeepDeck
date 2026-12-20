@@ -373,6 +373,7 @@ fn handle(
                 0.0
             };
             if row.jump.map(|intent| intent.down()) != Some(down) {
+                row.leave_hit();
                 row.jump = Some(Intent::to(down));
                 row.owed = 0.0;
                 row.glide = None;

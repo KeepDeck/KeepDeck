@@ -12,8 +12,7 @@ use crate::domain::frame::{self, Overlay, Prepared};
 use crate::domain::search::{live_text, Hit, Tints};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::published::{Origin, Published};
-use crate::domain::views::relative::Outcome;
-use crate::domain::views::seating::{Miss, Screen, Seat};
+use crate::domain::views::seating::{Miss, Outcome, Screen, Seat};
 use crate::domain::views::tinting::Laid;
 use crate::domain::views::{self, Draw, Seated, Views};
 

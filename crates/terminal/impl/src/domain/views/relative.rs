@@ -22,12 +22,11 @@ impl Tail {
     }
 }
 
-pub(crate) enum Outcome {
-    /// A search placement still needs the indexed seat, and so does a thumb's
-    /// jump where no exact height is waited for.
-    Absolute,
+/// What a pass over the rows came to: the seat, or the record missing to go
+/// on with, from `progress`.
+pub(crate) enum Walked<P> {
     Ready(Seated),
-    Need { need: Need, progress: Progress },
+    Need { need: Need, progress: P },
 }
 
 /// Keep the original move separate from the distance left in a suspended
@@ -52,6 +51,8 @@ struct Movement {
     owed: f64,
     by: i64,
     into: f64,
+    /// Whether it stays where its search put it: lost with its line.
+    revealed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +84,7 @@ impl Movement {
             owed,
             by,
             into,
+            revealed: false,
         })
     }
 
@@ -101,6 +103,7 @@ impl Movement {
             } => {
                 let mut movement = Self::start(draw, draw.by, SeekFrom::Row(top), into, wipes)?;
                 movement.anchor = draw.position.anchor();
+                movement.revealed = draw.stays_revealed();
                 Some(movement)
             }
         }
@@ -136,6 +139,17 @@ impl Movement {
         }
     }
 
+    /// Where `draw`'s view stands at row `top`, `moved` rows from its start.
+    fn seated(self, draw: &Draw, top: RowId, moved: i64, wipes: u64) -> Seated {
+        draw.seated(Position::Pinned {
+            top,
+            cell: self.cell(moved),
+            into: self.offset(moved),
+            wipes,
+            revealed: self.revealed,
+        })
+    }
+
     fn probe(self, moved: i64, draw: &Draw) -> i64 {
         let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
         let extra = row_pt.map_or(0, |height| {
@@ -146,6 +160,17 @@ impl Movement {
 }
 
 impl Progress {
+    /// Nothing walked yet of what `draw` owes; none when it follows for it.
+    fn start(draw: &Draw, wipes: u64, tail: Option<Tail>, at_hand: Option<RowId>) -> Option<Self> {
+        let mut movement = Movement::for_draw(draw, wipes, tail)?;
+        movement.row = at_hand;
+        Some(Self {
+            movement,
+            phase: Phase::Move,
+            resume: None,
+        })
+    }
+
     /// Nothing walked yet of a view that stands at the top of `from`
     /// itself, whatever it owes.
     pub(super) fn landing(from: SeekFrom, wipes: u64) -> Self {
@@ -158,6 +183,7 @@ impl Progress {
                 owed: 0.0,
                 by: 0,
                 into: 0.0,
+                revealed: false,
             },
             phase: Phase::Move,
             resume: None,
@@ -227,26 +253,37 @@ pub(crate) fn seat(
     tail: Option<Tail>,
     progress: Option<Progress>,
     at_hand: Option<RowId>,
-) -> Outcome {
-    if draw.jump.is_some() || draw.reveal.is_some() || draw.stays_revealed() {
-        return Outcome::Absolute;
+) -> Walked<Progress> {
+    match progress.or_else(|| Progress::start(draw, wipes, tail, at_hand)) {
+        Some(progress) => walk(screen, draw, wipes, progress, End::Bottom),
+        None => Walked::Ready(draw.seated(Position::Follow)),
     }
+}
 
-    let progress = match progress {
-        Some(progress) => progress,
-        None => {
-            let Some(mut movement) = Movement::for_draw(draw, wipes, tail) else {
-                return Outcome::Ready(draw.seated(Position::Follow));
-            };
-            movement.row = at_hand;
-            Progress {
-                movement,
-                phase: Phase::Move,
-                resume: None,
-            }
-        }
+/// Where what the view owes takes it, as [`seat`], for a caller that knows
+/// the bottom's top: the rows below are not looked at, and the top may be
+/// lower than that. A view that owes nothing reads nothing when its row is
+/// `at_hand`.
+pub(super) fn stand(
+    screen: &RenderView<'_>,
+    draw: &Draw,
+    wipes: u64,
+    tail: Option<Tail>,
+    progress: Option<Progress>,
+    at_hand: Option<RowId>,
+) -> Walked<Progress> {
+    let Some(progress) = progress.or_else(|| Progress::start(draw, wipes, tail, at_hand)) else {
+        return Walked::Ready(draw.seated(Position::Follow));
     };
-    walk(screen, draw, wipes, progress)
+    let Progress {
+        movement, phase, ..
+    } = progress;
+    match movement.row.filter(|row| row.line >= screen.first()) {
+        Some(top) if movement.by == 0 && phase == Phase::Move => {
+            Walked::Ready(movement.seated(draw, top, 0, wipes))
+        }
+        _ => walk(screen, draw, wipes, progress, End::Top),
+    }
 }
 
 /// Stand the view at the top of row `from` itself, spending none of what
@@ -259,16 +296,31 @@ pub(super) fn land(
     wipes: u64,
     from: SeekFrom,
     progress: Option<Progress>,
-) -> Outcome {
+) -> Walked<Progress> {
     let landing = Progress::landing(from, wipes);
     let progress = progress
         .filter(|progress| progress.movement == landing.movement)
         .unwrap_or(landing);
-    walk(screen, draw, wipes, progress)
+    walk(screen, draw, wipes, progress, End::Bottom)
 }
 
-fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) -> Outcome {
-    let follow = || Outcome::Ready(draw.seated(Position::Follow));
+/// What a walk looks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The row the view moves to.
+    Top,
+    /// Whether it follows from there too: fewer rows are below than it shows.
+    Bottom,
+}
+
+fn walk(
+    screen: &RenderView<'_>,
+    draw: &Draw,
+    wipes: u64,
+    progress: Progress,
+    end: End,
+) -> Walked<Progress> {
+    let follow = || Walked::Ready(draw.seated(Position::Follow));
     let Progress {
         mut movement,
         mut phase,
@@ -280,7 +332,7 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
             Phase::Move => match movement.origin(screen) {
                 Ok(from) => (from, movement.by),
                 Err(need) => {
-                    return Outcome::Need {
+                    return Walked::Need {
                         need,
                         progress: Progress {
                             movement,
@@ -322,7 +374,7 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
                         movement.from = SeekFrom::Row(tail.position);
                     }
                 }
-                return Outcome::Need {
+                return Walked::Need {
                     need,
                     progress: Progress {
                         movement,
@@ -354,22 +406,20 @@ fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) ->
                 position, moved, ..
             } => match phase {
                 Phase::Move | Phase::From { .. } => {
+                    let moved = phase.crossed() + moved;
+                    if end == End::Top {
+                        return Walked::Ready(movement.seated(draw, position, moved, wipes));
+                    }
                     phase = Phase::Bottom {
                         top: position,
-                        moved: phase.crossed() + moved,
+                        moved,
                     };
                 }
                 Phase::Bottom { top, moved: crossed } => {
                     if moved < by {
                         return follow();
                     }
-                    return Outcome::Ready(draw.seated(Position::Pinned {
-                        top,
-                        cell: movement.cell(crossed),
-                        into: movement.offset(crossed),
-                        wipes,
-                        revealed: false,
-                    }));
+                    return Walked::Ready(movement.seated(draw, top, crossed, wipes));
                 }
             },
         }

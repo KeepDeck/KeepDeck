@@ -60,9 +60,10 @@ fn by(toward: Toward) -> i64 {
     }
 }
 
-/// The steps that wait: first those that show nothing, as the person typed
-/// since, then those that show the hit they come to. A shown run keeps its
-/// first step whatever the others come to, so its hit is always shown.
+/// The steps that wait: first those that show nothing, as the person typed or
+/// moved the view since, then those that show the hit they come to. A shown
+/// run keeps its first step whatever the others come to, so its hit is always
+/// shown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Steps {
     quiet: Run,

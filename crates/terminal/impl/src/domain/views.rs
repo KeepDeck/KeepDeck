@@ -125,7 +125,8 @@
 //!   switch of the screens ends it. Its
 //!   hits are drawn under the selection and the link, found as the frame is
 //!   read ([`tinting`]); a hit it moves to is
-//!   shown where the view is next drawn ([`seat`]), and the view stays
+//!   shown where the view is next drawn ([`revealing`]), once its records
+//!   are read, unless the person moved the view meanwhile, and the view stays
 //!   there, at the bottom too, until the person moves it. What it tells the
 //!   page is told when it changes ([`Effect::Found`]).
 //! - **The way ahead** ([`ahead`]). A view that moved, or glides, has the
@@ -148,6 +149,7 @@ pub(crate) mod over;
 mod press;
 pub(crate) mod published;
 pub(crate) mod relative;
+mod revealing;
 pub(crate) mod seating;
 mod steps;
 pub(crate) mod taking;
@@ -618,7 +620,7 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
         need: Need,
-        progress: Option<relative::Progress>,
+        progress: Option<seating::Progress>,
         laid: Option<tinting::Laid>,
     },
     /// Go on with this target once its exact request has loaded.
@@ -629,7 +631,8 @@ pub enum Event {
     },
     /// Leave the last frame in place and stop requesting reads for this
     /// target; for what is laid over the frame, draw it without: without its
-    /// rectangle ([`corners`]) or that record's hits ([`tinting`]).
+    /// rectangle ([`corners`]) or that record's hits ([`tinting`]). A hit not
+    /// shown yet is given up instead, and the view drawn where it stands.
     Failed {
         view: ViewId,
         attempt: Attempt,
@@ -808,7 +811,7 @@ pub enum Effect {
         view: ViewId,
         attempt: Attempt,
         need: Need,
-        progress: relative::Progress,
+        progress: seating::Progress,
     },
     /// Submit only the wait accepted by this view's current target.
     RequestRead {
@@ -1187,13 +1190,17 @@ impl Views {
     /// `view` scrolled by `by` points, positive toward older output, at
     /// `at`, as the screen says a turn scrolls it: what it glided by then
     /// owed, and a glide may follow. A jump not shown yet gives way to a turn
-    /// that moves it, which goes on from where the view stands.
+    /// that moves it, which goes on from where the view stands, and so does a
+    /// hit not shown yet.
     fn scrolled_by(&self, view: ViewId, by: f64, at: Duration) -> Next<Views, Effect> {
         self.scrolled(view, |row| {
             row.fold(at);
-            if by.is_finite() && by != 0.0 && row.jump.take().is_some() {
-                // What it owed the jump would have spent.
-                row.owed = 0.0;
+            if by.is_finite() && by != 0.0 {
+                row.leave_hit();
+                if row.jump.take().is_some() {
+                    // What it owed the jump would have spent.
+                    row.owed = 0.0;
+                }
             }
             row.owed -= by;
             row.scrolled = true;
@@ -1603,7 +1610,16 @@ impl Row {
         }
     }
 
-    /// The step on its way shows no hit: the person typed since it was asked.
+    /// The person moves it elsewhere: a hit its search moved to before that,
+    /// not shown yet, takes it no more, and neither does one a step asked
+    /// before that comes to. Its record may take a while to read.
+    fn leave_hit(&mut self) {
+        self.reveal = None;
+        self.quiet_pending_steps();
+    }
+
+    /// The step on its way shows no hit: the person typed, or moved the view,
+    /// since it was asked.
     fn steps_quietly(&self) -> bool {
         self.step_active && self.step_quiet
     }
@@ -2224,6 +2240,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 Page::Down => -by,
             };
             state.scrolled(view, |row| {
+                row.leave_hit();
                 row.fold(at);
                 row.owed -= by;
             })
@@ -2366,6 +2383,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     tinting::Laid::Corner(point) => row.corners.refuse(*point, need),
                     tinting::Laid::Tints(needle) => row.tinting.refuse(needle.clone(), need),
                 }
+                next.drawn([view])
+            } else if row.reveal.take().is_some() {
+                // The hit cannot be shown: the view stays where it stands,
+                // drawn there as output comes, and asks for that place anew.
+                row.read = FrameRead::Idle;
                 next.drawn([view])
             } else {
                 // This transition also drops the walk, its input anchor and
@@ -2983,6 +3005,10 @@ pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
 /// row stays there, output or not — at the bottom too, no lower than its
 /// top, where any other view follows — until the person moves it: by what
 /// it owes, a glide or its thumb.
+///
+/// It counts every row held. A view of the main screen is seated the same by
+/// steps from the row it stands on ([`relative`], [`revealing`]); this is for
+/// the alternate one, which has no history.
 pub fn seat(screen: &RenderView<'_>, draw: &Draw, wipes: u64) -> Seated {
     let rows = usize::from(draw.rows).max(1);
     let bottom = jump::bottom(screen.held() as u64, draw.rows) as usize;

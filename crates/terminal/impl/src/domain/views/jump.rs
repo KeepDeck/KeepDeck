@@ -11,7 +11,7 @@
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{ExactRows, ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
 
-use super::relative::{self, Outcome, Progress};
+use super::relative::{self, Progress, Walked};
 use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
 use crate::domain::jumps;
 
@@ -95,7 +95,7 @@ struct Found {
 
 /// Where an intent seats its view.
 pub(super) enum Landed {
-    Seat(Outcome),
+    Seat(Walked<Progress>),
     /// Its height is not counted yet.
     Unanswered,
     /// Its row cannot be told.
@@ -150,7 +150,7 @@ impl Intent {
         };
         let from = match place {
             Place::Follow => {
-                return Landed::Seat(Outcome::Ready(draw.seated(Position::Follow)));
+                return Landed::Seat(Walked::Ready(draw.seated(Position::Follow)));
             }
             Place::Oldest => SeekFrom::First,
             Place::Row(_) => match self.row(screen) {
@@ -158,7 +158,7 @@ impl Intent {
                 TargetRow::Lost => SeekFrom::First,
                 TargetRow::Unknown => return Landed::Refused,
                 TargetRow::Need(need) => {
-                    return Landed::Seat(Outcome::Need {
+                    return Landed::Seat(Walked::Need {
                         need,
                         progress: Progress::landing(SeekFrom::First, wipes),
                     });
@@ -283,7 +283,8 @@ impl Views {
 /// The exact height's `answer` to `wanted`: a place is kept with the intent,
 /// for the same attempt, and the view drawn there — by the screen's change
 /// that ends it while an update is held. A refusal ends the intent alone,
-/// with nothing drawn and what the view owes still owed.
+/// with nothing drawn and what the view owes still owed, but for a hit that
+/// waited to be shown from there: it is shown from where the view stands.
 pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
     if state.wanted(wanted.view) != Some(wanted) {
         // Of another share, width, attempt or screen, or of no wait at all.
@@ -295,7 +296,11 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     };
     let Answer::Placed(place) = answer else {
         row.jump = None;
-        return to(next);
+        return if row.reveal.is_some() {
+            next.drawn([wanted.view])
+        } else {
+            to(next)
+        };
     };
     row.jump = Some(Intent {
         down: wanted.down,

@@ -128,6 +128,18 @@ impl Published {
         row_holding(&rows, point).map(|row| row.id)
     }
 
+    /// The row `by` rows below `row` as far as its history rows tell: the
+    /// last of them on the way there, and the rows left to go from it. `row`
+    /// itself, with all of them left, when it is not one of those.
+    pub(super) fn below(&self, row: RowId, by: i64) -> (RowId, i64) {
+        let history = &self.frame.rows[..self.origin.history];
+        let Ok(at) = history.binary_search_by_key(&row, |row| row.id) else {
+            return (row, by);
+        };
+        let shown = by.clamp(0, (history.len() - 1 - at) as i64);
+        (history[at + shown as usize].id, by - shown)
+    }
+
     /// What it shows at `at`, as a draw of it then tells it.
     pub(super) fn shown_at(&self, at: Duration) -> Drawn {
         Drawn {
