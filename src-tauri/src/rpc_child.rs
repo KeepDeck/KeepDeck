@@ -17,6 +17,8 @@
 //! gate.ts) — this module keeps no manifest store, exactly as `downloads`
 //! takes its allowed domains and `fsWrite` its roots as arguments.
 
+#[cfg(all(test, unix))]
+mod managed_tests;
 #[cfg(unix)]
 mod socket;
 
@@ -33,6 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tauri::State;
+use tokio::sync::watch;
 
 use crate::exec_once::refuse_command;
 use crate::session_machine::SessionMachine;
@@ -118,6 +121,10 @@ pub struct RpcChildPool {
     /// after that.
     children: Arc<Mutex<Option<Children>>>,
     configure: Arc<dyn Fn(&RpcServerSpec) -> WorkerConfig + Send + Sync>,
+    /// One per plugin that asked a service it shares with its panes. The
+    /// service is not the pool's to stop, only the requests are: each holds a
+    /// receiver, and [`RpcChildPool::stop`] drops the sender.
+    managed: Arc<Mutex<HashMap<String, watch::Sender<()>>>>,
 }
 
 #[derive(Default)]
@@ -147,7 +154,20 @@ impl RpcChildPool {
         Self {
             children: Arc::new(Mutex::new(Some(Children::default()))),
             configure,
+            managed: Arc::default(),
         }
+    }
+
+    /// Closes at this plugin's next [`Self::stop`], and not at an earlier
+    /// one: a plugin enabled again asks afresh.
+    #[cfg(unix)]
+    fn until_stopped(&self, plugin: &str) -> watch::Receiver<()> {
+        self.managed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(plugin.to_string())
+            .or_default()
+            .subscribe()
     }
 
     fn request(
@@ -212,9 +232,14 @@ impl RpcChildPool {
         Ok(child)
     }
 
-    /// Stop every child this plugin has — it was deactivated, disabled or
-    /// uninstalled.
+    /// Stop every child this plugin has, and cancel what it asks of a service
+    /// shared with its panes — it was deactivated, disabled or uninstalled.
     fn stop(&self, plugin: &str) {
+        // First: a child's stop below may wait out its grace.
+        self.managed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(plugin);
         let stopped: Vec<PoolEntry> = match self.children.lock() {
             Ok(mut pool) => match pool.as_mut() {
                 Some(children) => {
@@ -293,7 +318,15 @@ pub async fn plugin_rpc_request(
             return Err("refused: the service does not match the RPC declaration".into());
         }
         #[cfg(unix)]
-        return managed_request(&sessions, plan, server, method, params).await;
+        {
+            let mut stopped = pool.until_stopped(&plugin_id);
+            // Dropping the request closes its socket and releases its lease.
+            return tokio::select! {
+                biased;
+                _ = stopped.changed() => Err("service RPC cancelled: its plugin stopped".into()),
+                answer = managed_request(&sessions, plan, server, method, params, REQUEST_TIMEOUT) => answer,
+            };
+        }
         #[cfg(not(unix))]
         return Err("this platform does not support private service RPC".into());
     }
@@ -303,8 +336,9 @@ pub async fn plugin_rpc_request(
         .map_err(|error| format!("rpc request task failed: {error}"))?
 }
 
-/// Use the same lease as a terminal. The RPC operation owns it through the
-/// final read, including when the page awaiting this answer has gone away.
+/// The request owns its own lease through the final read. Closing a pane
+/// leaves it intact. Cancelling the future releases it even if a blocking
+/// socket worker has yet to exit.
 #[cfg(unix)]
 async fn managed_request(
     sessions: &SessionMachine,
@@ -312,6 +346,7 @@ async fn managed_request(
     server: RpcServerSpec,
     method: String,
     params: Option<Value>,
+    timeout: Duration,
 ) -> Result<RpcAnswer, String> {
     use keepdeck_pty_sessions::domain::wire::Readiness;
     let Readiness::UnixSocket {
@@ -327,17 +362,7 @@ async fn managed_request(
         .strip_prefix(prefix)
         .ok_or("invalid managed RPC address")?
         .to_owned();
-    let (lease, response) = tauri::async_runtime::spawn_blocking(move || {
-        let init = server.handshake.as_ref().map(|init| socket::Handshake {
-            method: &init.method,
-            params: init.params.as_ref(),
-            then: init.then.as_deref(),
-        });
-        let result = socket::request(&path, init, &method, params, REQUEST_TIMEOUT);
-        (lease, result)
-    })
-    .await
-    .map_err(|error| format!("service RPC task failed: {error}"))?;
+    let response = socket::request(path, server.handshake, method, params, timeout).await;
     // A reply from a retired generation cannot complete a current request.
     let active = lease.address();
     lease.release().await;
@@ -352,7 +377,8 @@ async fn managed_request(
     })
 }
 
-/// Stop every child of a plugin that went away.
+/// Stop every child of a plugin that went away, and cancel its requests to
+/// a shared service.
 #[tauri::command(async)]
 pub async fn plugin_rpc_stop(pool: State<'_, RpcChildPool>, plugin_id: String) -> Result<(), String> {
     let pool = pool.inner().clone();
@@ -2023,7 +2049,7 @@ exec /bin/sleep 60
 
     /// Whether a process has `pid`: a zombie, not yet reaped, has it too.
     #[cfg(unix)]
-    fn exists(pid: libc::pid_t) -> bool {
+    pub(super) fn exists(pid: libc::pid_t) -> bool {
         // SAFETY: kill(2) with no signal sends nothing; it only asks.
         let asked = unsafe { libc::kill(pid, 0) };
         asked == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
