@@ -117,6 +117,11 @@
 //!   of the screen its search is told what the history holds now, and its
 //!   pages over lines that may read otherwise are asked again, in time for
 //!   the change to draw them; the others, and a step on its way, go on. A
+//!   page that comes to a record not in memory has it read
+//!   ([`Effect::ReadPage`]), one record at a time, and goes on from there
+//!   ([`search::Readings`]): while a frame is unfinished the history only,
+//!   its answer waiting for the next ready one. The record is read as soon
+//!   as what is shown, when the person waits for the hit. A
 //!   switch of the screens ends it. Its
 //!   hits are drawn under the selection and the link; a hit it moves to is
 //!   shown where the view is next drawn ([`seat`]), and the view stays
@@ -171,7 +176,7 @@ use super::reads::{Priority, RequestId, Reserve};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
     self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
-    Scanned, Search,
+    PageStop, Scanned, Search,
 };
 use super::selection::Selection;
 use super::terminal::Grid;
@@ -315,6 +320,8 @@ pub struct Views {
     /// The next request for a record a search's count waits for, the same
     /// way.
     counts: u64,
+    /// The next request for a record a search's pages wait for, the same way.
+    pages: u64,
     /// The mark of the next wait for a frame, the same way.
     waits: u64,
     /// The terminal's screen fell: no frame comes any more.
@@ -659,6 +666,18 @@ pub enum Event {
     CountLoaded { view: ViewId, request: RequestId },
     /// It cannot be read.
     CountFailed { view: ViewId, request: RequestId },
+    /// The record asked for by `request` ([`Effect::ReadPage`]) is loaded.
+    PageLoaded { view: ViewId, request: RequestId },
+    /// It cannot be read.
+    PageFailed { view: ViewId, request: RequestId },
+    /// [`Effect::Page`] stopped before its answer.
+    PageStopped {
+        view: ViewId,
+        page: SearchPage,
+        stop: PageStop,
+    },
+    /// What waited when `page` had read enough at once is done.
+    PageOn { view: ViewId, page: SearchPage },
     /// `view`'s frame on screen was drawn again ([`Effect::Refresh`]), its
     /// text input at `caret` and its thumb at `thumb`: the view stands, and
     /// owes, as it did.
@@ -823,6 +842,16 @@ pub enum Effect {
     },
     /// The count of `view`'s search does not wait for `request` any more.
     CancelCount { view: ViewId, request: RequestId },
+    /// Read the record `need` names for the pages of `view`'s search: it
+    /// takes the place of the one asked for before, or of its own priority.
+    ReadPage {
+        view: ViewId,
+        request: RequestId,
+        need: Need,
+        priority: Priority,
+    },
+    /// No page of `view`'s search waits for `request` any more.
+    CancelPage { view: ViewId, request: RequestId },
     /// `view` has gone without its frame for [`LATE`], or does so no more:
     /// told as it changes.
     Late { view: ViewId, late: bool },
@@ -911,9 +940,21 @@ pub enum Effect {
     /// Read `chunk` of `view`'s search's reading of the history, and tell
     /// what it found ([`Event::Scanned`]) after whatever waits.
     Scan { view: ViewId, chunk: Chunk },
-    /// Read `view`'s search page, at once, and tell what it found
-    /// ([`Event::Paged`]) before anything else.
-    Page { view: ViewId, page: SearchPage },
+    /// Read `view`'s search page at once, from where its reading stopped if
+    /// it did, and tell what it found ([`Event::Paged`]), or why it stopped
+    /// again ([`Event::PageStopped`]), before anything else: the screen does
+    /// not change in between. A page that has read enough at once is told so
+    /// after whatever waits too ([`Event::PageOn`]). The lines of `refused`
+    /// are passed over; a page is answered only while the frame is `ready`.
+    Page {
+        view: ViewId,
+        page: SearchPage,
+        refused: Option<Reserve>,
+        ready: bool,
+    },
+    /// Of what is read for the pages of `view`'s search only that for `left`
+    /// is of use.
+    KeepPages { view: ViewId, left: Vec<SearchPage> },
     /// What `view`'s search tells the page changed.
     Found { view: ViewId, findings: Findings },
 }
@@ -1016,6 +1057,7 @@ impl Views {
             texts: 0,
             aheads: 0,
             counts: 0,
+            pages: 0,
             waits: 0,
             fallen: false,
         }
@@ -1359,9 +1401,10 @@ impl Views {
     /// `view`'s search changed to `change`: kept in its row with the hit it
     /// moved to, to show once drawn, its rescan asked onto `asked`, and the
     /// next chunk of its reading — none while an update is held — or the
-    /// record that chunk waits for. Whether what the view draws of it changed.
+    /// record that chunk, or a page, waits for. Whether what the view draws of
+    /// it changed.
     fn search(&mut self, view: ViewId, change: Change, asked: &mut Vec<Effect>) -> bool {
-        let held = self.held;
+        let (held, ready) = (self.held, self.pages_ready());
         let Some(row) = self.rows.get_mut(&view) else {
             return false;
         };
@@ -1370,7 +1413,7 @@ impl Views {
             reveal,
             pages,
         } = change;
-        asked.extend(pages.into_iter().map(|page| Effect::Page { view, page }));
+        asked.extend(read_pages(view, &finding, pages, ready));
         if !held {
             if let Some((out, chunk)) = finding.chunk() {
                 finding = out;
@@ -1385,6 +1428,9 @@ impl Views {
                 request,
                 need,
             });
+        }
+        if finding.ask_page_record(RequestId(self.pages)) {
+            self.pages += 1;
         }
         let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
         if let Some(hit) = reveal {
@@ -1412,6 +1458,29 @@ impl Views {
         to(next).run(Effect::Scan { view, chunk })
     }
 
+    /// `view`'s search stands as `going` leaves it, its pages read on, or the
+    /// record they wait for asked for: an update held or not, while a record
+    /// just loaded is there.
+    fn pages_on(
+        &self,
+        view: ViewId,
+        going: impl FnOnce(&Finding) -> Option<(Finding, Vec<SearchPage>)>,
+    ) -> Next<Views, Effect> {
+        let finding = self.rows.get(&view).and_then(|row| row.finding.as_ref());
+        let Some((mut finding, pages)) = finding.and_then(going) else {
+            return stay();
+        };
+        let mut next = self.clone();
+        let asked = read_pages(view, &finding, pages, self.pages_ready());
+        if finding.ask_page_record(RequestId(next.pages)) {
+            next.pages += 1;
+        }
+        if let Some(row) = next.rows.get_mut(&view) {
+            row.finding = Some(finding);
+        }
+        asked.into_iter().fold(to(next), Next::run)
+    }
+
     /// `asked`, in order, then `view` drawn when `redraw`.
     fn asking(self, asked: Vec<Effect>, view: ViewId, redraw: bool) -> Next<Views, Effect> {
         let Next { state, effects } = if redraw { self.drawn([view]) } else { to(self) };
@@ -1420,6 +1489,24 @@ impl Views {
             effects: asked.into_iter().chain(effects).collect(),
         }
     }
+}
+
+/// `pages` of `view`'s search, which stands as `finding`, to be read.
+fn read_pages(
+    view: ViewId,
+    finding: &Finding,
+    pages: Vec<SearchPage>,
+    ready: bool,
+) -> Vec<Effect> {
+    pages
+        .into_iter()
+        .map(|page| Effect::Page {
+            view,
+            refused: finding.refused(&page),
+            page,
+            ready,
+        })
+        .collect()
 }
 
 impl Row {
@@ -1538,6 +1625,53 @@ impl Row {
         now.and_then(waited)
             .is_none()
             .then_some(Effect::CancelCount { view, request })
+    }
+
+    /// The record its search's pages wait for, the request it was asked by,
+    /// and how soon: the person waits for a page that shows a hit, and for
+    /// any their next steps wait for.
+    fn page_read(&self) -> Option<(RequestId, Need, Priority)> {
+        let finding = self.finding.as_ref()?;
+        let (request, need) = finding.page_read()?;
+        let priority = if finding.awaited() || !self.steps.is_empty() {
+            Priority::Visible
+        } else {
+            Priority::Background
+        };
+        Some((request, need, priority))
+    }
+
+    /// What changed of it once it stands as `now`, or is gone, unless the
+    /// request was `answered`.
+    fn turns_page_read(
+        &self,
+        view: ViewId,
+        now: Option<&Row>,
+        answered: Option<RequestId>,
+    ) -> Option<Effect> {
+        let before = self.page_read();
+        match now.and_then(Row::page_read) {
+            Some(now) if before == Some(now) => None,
+            Some((request, need, priority)) => Some(Effect::ReadPage {
+                view,
+                request,
+                need,
+                priority,
+            }),
+            None => before
+                .map(|(request, ..)| request)
+                .filter(|request| answered != Some(*request))
+                .map(|request| Effect::CancelPage { view, request }),
+        }
+    }
+
+    /// What is read for its search's pages let go of, as far as it is of no
+    /// use once it stands as `now`.
+    fn keeps_pages(&self, view: ViewId, now: &Row) -> Option<Effect> {
+        self.finding
+            .as_ref()?
+            .pages_left(now.finding.as_ref())
+            .map(|left| Effect::KeepPages { view, left })
     }
 
     /// Its click that is over once it stands as `now`, or is gone.
@@ -1671,6 +1805,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::CountLoaded { request, .. } | Event::CountFailed { request, .. } => Some(request),
         _ => None,
     };
+    let paged = match event {
+        Event::PageLoaded { request, .. } | Event::PageFailed { request, .. } => Some(request),
+        _ => None,
+    };
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     // A glide folded or stopped goes where it went.
     let settles = seated || matches!(event, Event::Changed { .. } | Event::Stopped { .. });
@@ -1789,6 +1927,9 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             before_draw.extend(before.and_then(|old| old.unopened(Some(row), opened)));
             before_draw.extend(before.and_then(|old| old.drops(view, Some(row))));
             after_draw.extend(before.and_then(|old| old.drops_count(view, Some(row), counted)));
+            after_draw.extend(before.and_then(|old| old.turns_page_read(view, Some(row), paged)));
+            // Before the pages that are read now.
+            before_draw.extend(before.and_then(|old| old.keeps_pages(view, row)));
             if before.is_some_and(Row::claimed) && !row.claimed() {
                 // No link was looked for meanwhile.
                 freed.extend(row.hovering.map(|pointer| Effect::Under { view, pointer }));
@@ -1852,6 +1993,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     before_draw.extend(row.read.cancel(*view));
                     before_draw.extend(row.drops_ahead(*view, None));
                     before_draw.extend(row.drops_count(*view, None, None));
+                    before_draw.extend(row.turns_page_read(*view, None, None));
                     before_draw.extend(row.late_over(*view));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
@@ -2275,6 +2417,16 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::AheadAnswered { view, request } => ahead::answered(state, view, request),
         Event::CountLoaded { view, request } => state.count_on(view, request, true),
         Event::CountFailed { view, request } => state.count_on(view, request, false),
+        Event::PageLoaded { view, request } => {
+            state.pages_on(view, |finding| finding.page_recorded(request, true))
+        }
+        Event::PageFailed { view, request } => {
+            state.pages_on(view, |finding| finding.page_recorded(request, false))
+        }
+        Event::PageStopped { view, page, stop } => {
+            state.pages_on(view, |finding| finding.page_stopped(&page, stop))
+        }
+        Event::PageOn { view, page } => state.pages_on(view, |finding| finding.page_on(&page)),
         Event::Refreshed { view, caret, thumb } => {
             let mut next = state.clone();
             let Some(row) = next.rows.get_mut(&view) else {

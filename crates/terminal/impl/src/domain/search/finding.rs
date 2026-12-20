@@ -11,6 +11,7 @@ use super::buckets::Buckets;
 use super::page::{
     bucket_base, bucket_of, zone_buckets, Band, Page, PageScanned, Select, Window, BUCKET,
 };
+use super::reading::PageStop;
 use super::scan::{Chunk, Scanned, Wait};
 use super::wire::{Findings, History};
 use super::{Hit, Needle, Refusal, SearchOptions};
@@ -42,11 +43,16 @@ pub struct Finding {
     /// The newest line its summary lacks, as its record cannot be read: while
     /// that line is held, the count is of the others only.
     missed: Option<LineNo>,
+    /// The zone as last read lacks a line too.
+    zone_missed: bool,
     live: LineNo,
     first: LineNo,
     wipes: u64,
     revealed: bool,
     pending: Vec<Pending>,
+    /// The record its pages wait for, one at a time, by the request it was
+    /// asked by.
+    page_read: Option<(RequestId, Need)>,
     /// A choice of the current hit that goes on once the counts it goes by
     /// are read ([`Finding::counting`]).
     waiting: Option<Choice>,
@@ -56,6 +62,20 @@ pub struct Finding {
 struct Pending {
     page: Page,
     op: Op,
+    /// Why it is not answered yet; none while it is read.
+    stop: Option<PageStop>,
+    /// The record just loaded for it, and the line that waited for that.
+    /// Missing again before the line is read, it is not asked for anew.
+    loaded: Option<(Reserve, LineNo)>,
+    /// The record last found unreadable: its lines are passed over.
+    refused: Option<Reserve>,
+}
+
+impl Pending {
+    /// Whether `page` is this very request.
+    fn is(&self, page: &Page) -> bool {
+        self.page.attempt == page.attempt && self.page.reads_as(page)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +95,13 @@ enum Op {
     Fold { from: u64, to: u64, fills_aside: bool },
     /// Recount one bucket without changing the current hit.
     Count,
+}
+
+impl Op {
+    /// Whether it chooses the current hit, or checks it.
+    fn chooses(&self) -> bool {
+        matches!(self, Op::Step(_) | Op::Select { .. } | Op::Validate)
+    }
 }
 
 /// A choice of the current hit still to be made, kept apart from the page it
@@ -336,11 +363,13 @@ impl Finding {
             zone_counts: Buckets::new(edge_bucket, edge_bucket),
             pass,
             missed: None,
+            zone_missed: false,
             live: history.live,
             first: history.first,
             wipes: history.wipes,
             revealed: false,
             pending: Vec::new(),
+            page_read: None,
             waiting: None,
         };
         let mut pages = Vec::new();
@@ -377,12 +406,7 @@ impl Finding {
     /// Whether the current hit is being chosen or checked already.
     fn choosing(&self) -> bool {
         self.waiting.is_some()
-            || self.pending.iter().any(|pending| {
-                matches!(
-                    pending.op,
-                    Op::Step(_) | Op::Select { .. } | Op::Validate
-                )
-            })
+            || self.pending.iter().any(|pending| pending.op.chooses())
     }
 
     /// Whether the counts that lead from one band to the next are still read:
@@ -470,6 +494,7 @@ impl Finding {
                 // A count that lacks lines is no more final than one still
                 // read.
                 scanning: self.missed.is_some()
+                    || self.zone_missed
                     || self.pass.as_ref().is_some_and(|pass| pass.first),
             },
         }
@@ -499,8 +524,143 @@ impl Finding {
         self.pending.push(Pending {
             page: page.clone(),
             op,
+            stop: None,
+            loaded: None,
+            refused: None,
         });
         Some(page)
+    }
+
+    /// Whether the person waits for a page: the hit to be shown is not chosen
+    /// yet.
+    pub fn awaited(&self) -> bool {
+        self.stepping()
+            || matches!(self.waiting, Some(Choice::Newest { reveal: true }))
+            || self.pending.iter().any(|pending| match pending.op {
+                Op::Select { reveal } => reveal,
+                Op::Zone => pending.page.select == Select::Newest && !self.revealed,
+                _ => false,
+            })
+    }
+
+    /// The record whose lines `page` passes over.
+    pub fn refused(&self, page: &Page) -> Option<Reserve> {
+        self.pending
+            .iter()
+            .find(|pending| pending.is(page))
+            .and_then(|pending| pending.refused)
+    }
+
+    /// `page` stopped before its answer; none when it is not waited for. With
+    /// it the pages to read on now.
+    pub fn page_stopped(&self, page: &Page, stop: PageStop) -> Option<(Finding, Vec<Page>)> {
+        let mut next = self.clone();
+        let pending = next.pending.iter_mut().find(|pending| pending.is(page))?;
+        let loaded = pending.loaded.take();
+        if let PageStop::Record { need, from } = stop {
+            if loaded == Some((need.reserve, from)) {
+                pending.refused = Some(need.reserve);
+                pending.stop = None;
+                return Some((next, vec![page.clone()]));
+            }
+        }
+        pending.stop = Some(stop);
+        Some((next, Vec::new()))
+    }
+
+    /// `page`, which had read enough at once, is read on.
+    pub fn page_on(&self, page: &Page) -> Option<(Finding, Vec<Page>)> {
+        let mut next = self.clone();
+        let pending = next
+            .pending
+            .iter_mut()
+            .find(|pending| pending.is(page) && pending.stop == Some(PageStop::More))?;
+        pending.stop = None;
+        Some((next, vec![page.clone()]))
+    }
+
+    /// The record its pages wait for by `request` is `loaded`, or cannot be
+    /// read: all those that wait for it are read on.
+    pub fn page_recorded(&self, request: RequestId, loaded: bool) -> Option<(Finding, Vec<Page>)> {
+        let (asked, need) = self.page_read?;
+        if asked != request {
+            return None;
+        }
+        let mut next = self.clone();
+        next.page_read = None;
+        let mut pages = Vec::new();
+        for pending in &mut next.pending {
+            let Some(PageStop::Record { need: own, from }) = pending.stop else {
+                continue;
+            };
+            if own.reserve != need.reserve {
+                continue;
+            }
+            pending.stop = None;
+            if loaded {
+                pending.loaded = Some((own.reserve, from));
+            } else {
+                pending.refused = Some(own.reserve);
+            }
+            pages.push(pending.page.clone());
+        }
+        Some((next, pages))
+    }
+
+    /// Asks by `request` for the record a page waits for, unless one that a
+    /// page still waits for is asked for already: a page that chooses the
+    /// current hit goes first. Whether it asked.
+    pub fn ask_page_record(&mut self, request: RequestId) -> bool {
+        let wait = |pending: &Pending| match pending.stop {
+            Some(PageStop::Record { need, .. }) => Some(need),
+            _ => None,
+        };
+        if let Some((_, asked)) = self.page_read {
+            if self
+                .pending
+                .iter()
+                .filter_map(wait)
+                .any(|need| need.reserve == asked.reserve)
+            {
+                return false;
+            }
+        }
+        let first = |chooses: bool| {
+            self.pending
+                .iter()
+                .filter(|pending| pending.op.chooses() == chooses)
+                .find_map(wait)
+        };
+        self.page_read = first(true).or_else(|| first(false)).map(|need| (request, need));
+        self.page_read.is_some()
+    }
+
+    /// The record its pages wait for, and the request it was asked by.
+    pub fn page_read(&self) -> Option<(RequestId, Need)> {
+        self.page_read
+    }
+
+    /// The pages it still waits for, if what was read for the others is of no
+    /// use once it stands as `now`: one that stopped is waited for no more,
+    /// or it is over.
+    pub fn pages_left(&self, now: Option<&Finding>) -> Option<Vec<Page>> {
+        let same = now.filter(|now| now.attempt == self.attempt);
+        let dropped = match same {
+            Some(now) => self.pending.iter().any(|pending| {
+                pending.stop.is_some()
+                    && !now
+                        .pending
+                        .iter()
+                        .any(|left| left.page.reads_as(&pending.page))
+            }),
+            None => matches!(self.needle, Some(Ok(_))),
+        };
+        dropped.then(|| {
+            same.into_iter()
+                .flat_map(|now| &now.pending)
+                .map(|pending| pending.page.clone())
+                .collect()
+        })
     }
 
     pub fn chunk(&self) -> Option<(Finding, Chunk)> {
@@ -558,6 +718,24 @@ impl Finding {
             None => &mut self.missed,
         };
         *missed = (*missed).max(Some(line));
+    }
+
+    /// Keeps that a page counted its buckets without `line` and maybe older
+    /// ones; in the summary read to take the shown one's place too, when
+    /// `aside`.
+    fn lacks(&mut self, line: LineNo, aside: bool) {
+        if line < self.first {
+            return;
+        }
+        self.missed = self.missed.max(Some(line));
+        if let Some(aside) = self
+            .pass
+            .as_mut()
+            .and_then(|pass| pass.aside.as_mut())
+            .filter(|_| aside)
+        {
+            aside.missed = aside.missed.max(Some(line));
+        }
     }
 
     fn set_past_bucket(next: &mut Finding, bucket: u64, total: u64) {
@@ -787,12 +965,7 @@ impl Finding {
         if page.search != self.attempt {
             return None;
         }
-        let index = self.pending.iter().position(|pending| {
-            pending.page.search == page.search
-                && pending.page.attempt == page.attempt
-                && pending.page.band == page.band
-                && pending.page.select == page.select
-        })?;
+        let index = self.pending.iter().position(|pending| pending.is(page))?;
         let pending = self.pending[index].clone();
         let mut next = self.clone();
         next.pending.remove(index);
@@ -805,6 +978,7 @@ impl Finding {
                 }
                 next.zone_counts = zone_buckets(bucket_of(from), scanned);
                 next.found.zone_total = scanned.total;
+                next.zone_missed = scanned.missed.is_some();
             }
             Band::Bucket(bucket) => {
                 let tracked = next.found.past.in_range(bucket)
@@ -815,7 +989,12 @@ impl Finding {
                         .is_some_and(|aside| aside.buckets.in_range(bucket));
                 if tracked {
                     Self::set_bucket(&mut next, bucket, scanned.total);
+                    // Counted here, the lines passed over too: the pass would
+                    // count the others twice.
                     Self::mark_exact(&mut next, bucket);
+                    if let Some(line) = scanned.missed {
+                        next.lacks(line, true);
+                    }
                 }
             }
             Band::Range { .. } => {}
@@ -845,6 +1024,9 @@ impl Finding {
                     } else {
                         Self::set_past_bucket(&mut next, bucket, count);
                     }
+                }
+                if let Some(line) = scanned.missed {
+                    next.lacks(line, fills_aside);
                 }
                 if next.found.current.is_some() {
                     next.found.refresh_newer();
@@ -1233,11 +1415,12 @@ impl Finding {
         }
     }
 
-    /// The screen changed, and holds `history` now. The pages over lines that
-    /// stay as they were are still waited for; of the others the answers come
-    /// late, and what they were asked for is asked again: the zone's counts,
-    /// the ranges folded as far as they are held, and the current hit's
-    /// choice begun anew. After a wipe no answer asked before it stands.
+    /// The screen changed, and holds `history` now. The pages below the edge
+    /// are still waited for, those that lost lines too: the answer leaves
+    /// these out. The zone's go on under a new attempt, as an answer from
+    /// before the change comes late. What the others were asked for is asked
+    /// again: the ranges folded as far as they are held, and the current
+    /// hit's choice begun anew. After a wipe no page goes on.
     pub fn moved(&self, history: History, attempt: Attempt) -> Change {
         let mut next = self.clone();
         let old_edge = next.found.edge;
@@ -1253,20 +1436,32 @@ impl Finding {
         let trimmed = history.first > old_first;
         let cut = !history.first.0.is_multiple_of(BUCKET);
         let first_bucket = bucket_of(history.first);
-        // Buckets below the edge that lost no line.
-        let whole = |bucket: u64| {
-            bucket < bucket_of(new_edge)
-                && (!trimmed || bucket > first_bucket || (bucket == first_bucket && !cut))
-        };
+        let below = |bucket: u64| bucket >= first_bucket && bucket < bucket_of(new_edge);
         let mut again = next.waiting.take();
-        for pending in std::mem::take(&mut next.pending) {
+        for mut pending in std::mem::take(&mut next.pending) {
             let stands = !wiped
                 && match pending.page.band {
-                    Band::Zone { .. } => false,
-                    Band::Bucket(bucket) => whole(bucket),
-                    Band::Range { from, to } => whole(bucket_of(from)) && whole(bucket_of(to)),
+                    Band::Zone { from } => from == new_edge,
+                    Band::Bucket(bucket) => below(bucket),
+                    Band::Range { to, .. } => below(bucket_of(to)),
                 };
             if stands {
+                let zone = matches!(pending.page.band, Band::Zone { .. });
+                if zone {
+                    pending.page.attempt = next.next_attempt();
+                }
+                let goes_on = match pending.stop {
+                    Some(PageStop::Record { .. }) => false,
+                    // The frame is ready now.
+                    Some(PageStop::Frame) => true,
+                    // The zone's was never read, or goes on under its new
+                    // attempt; another is read on already.
+                    Some(PageStop::More) | None => zone,
+                };
+                if goes_on {
+                    pending.stop = None;
+                    pages.push(pending.page.clone());
+                }
                 next.pending.push(pending);
                 continue;
             }
@@ -1442,13 +1637,22 @@ impl Finding {
 
         let mut reveal = None;
         if need_zone {
-            let (select, op) = match next.found.current {
-                Some(cur) if cur.line >= new_edge => (Select::AtOrAfter(cur), Op::Validate),
-                Some(_) => (Select::Count, Op::Zone),
-                None if again.is_some() || next.choosing() => (Select::Count, Op::Zone),
-                None => (Select::Newest, Op::Zone),
-            };
-            pages.extend(next.ask_page(Band::Zone { from: new_edge }, select, op));
+            // The zone is read again, unless a page that goes on does it.
+            let zone = Band::Zone { from: new_edge };
+            let asked: Vec<Select> = next
+                .pending
+                .iter()
+                .filter(|pending| pending.page.band == zone)
+                .map(|pending| pending.page.select)
+                .collect();
+            pages.extend(match next.found.current {
+                Some(current) if current.line >= new_edge => next.ask_validate(zone, current),
+                None if again.is_none() && !next.choosing() => (!asked.contains(&Select::Newest))
+                    .then(|| next.ask_page(zone, Select::Newest, Op::Zone))
+                    .flatten(),
+                _ if asked.is_empty() => next.ask_page(zone, Select::Count, Op::Zone),
+                _ => None,
+            });
             if let Some(current) = moved_to_past.filter(|hit| held(&hit.line)) {
                 pages.extend(next.ask_validate(Band::Bucket(bucket_of(current.line)), current));
             }
@@ -1463,17 +1667,16 @@ impl Finding {
                 reveal = r;
                 pages.extend(p);
             }
-            // The bucket that lost lines is counted again, by one page.
+            // The bucket that lost lines is counted again, and the current hit
+            // in it stands on a page without them.
             let band = Band::Bucket(first_bucket);
-            if trimmed
-                && cut
-                && next.found.past.in_range(first_bucket)
-                && next.pending.iter().all(|pending| pending.page.band != band)
-            {
+            if trimmed && cut && next.found.past.in_range(first_bucket) {
+                let asked = next.pending.iter().any(|pending| pending.page.band == band);
                 pages.extend(match next.found.current {
                     Some(current) if bucket_of(current.line) == first_bucket => {
                         next.ask_validate(band, current)
                     }
+                    _ if asked => None,
                     _ => next.ask_page(band, Select::Count, Op::Count),
                 });
             }

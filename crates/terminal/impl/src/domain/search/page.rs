@@ -1,12 +1,11 @@
 //! A bounded exact page over one search band: a bucket of 64 line numbers,
 //! the live zone from the edge to newest, or a range counted for folding.
-//! Hits stream through the needle; only `WINDOW` positions are kept.
+//! Hits stream through the needle ([`super::reading`]); only `WINDOW`
+//! positions are kept.
 
-use std::collections::VecDeque;
-use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Toward, VtEmulator};
+use keepdeck_vt::LineNo;
 
 use super::buckets::Buckets;
 use super::{Hit, Needle};
@@ -39,7 +38,7 @@ pub(crate) enum Band {
 }
 
 impl Band {
-    fn lower(self) -> LineNo {
+    pub(super) fn lower(self) -> LineNo {
         match self {
             Band::Zone { from } => from,
             Band::Bucket(bucket) => LineNo(bucket.saturating_mul(BUCKET)),
@@ -47,7 +46,7 @@ impl Band {
         }
     }
 
-    fn upper(self) -> Option<LineNo> {
+    pub(super) fn upper(self) -> Option<LineNo> {
         match self {
             Band::Zone { .. } => None,
             Band::Bucket(bucket) => Some(LineNo(
@@ -88,132 +87,9 @@ pub struct PageScanned {
     pub fallback: bool,
     /// Non-zero hit counts by bucket inside the scanned band.
     pub buckets: Vec<(u64, u32)>,
-}
-
-struct Selection {
-    select: Select,
-    total: u64,
-    ring: VecDeque<Hit>,
-    chosen: Vec<Hit>,
-    count: u64,
-    saw_ge: bool,
-}
-
-impl Selection {
-    fn new(select: Select) -> Selection {
-        Selection {
-            select,
-            total: 0,
-            ring: VecDeque::new(),
-            chosen: Vec::new(),
-            count: 0,
-            saw_ge: false,
-        }
-    }
-
-    fn ring_push(&mut self, hit: Hit) {
-        if self.ring.len() == WINDOW {
-            self.ring.pop_front();
-        }
-        self.ring.push_back(hit);
-    }
-
-    fn push(&mut self, hit: Hit) {
-        self.total = self.total.saturating_add(1);
-        match self.select {
-            Select::Count => {}
-            Select::Newest => self.ring_push(hit),
-            Select::Oldest => {
-                if self.chosen.len() < WINDOW {
-                    self.chosen.push(hit);
-                }
-            }
-            Select::Before(anchor) => {
-                if hit < anchor {
-                    self.count = self.count.saturating_add(1);
-                    self.ring_push(hit);
-                }
-            }
-            Select::After(anchor) => {
-                if hit <= anchor {
-                    self.count = self.count.saturating_add(1);
-                } else if self.chosen.len() < WINDOW {
-                    self.chosen.push(hit);
-                }
-            }
-            Select::AtOrAfter(anchor) => {
-                if hit < anchor {
-                    self.count = self.count.saturating_add(1);
-                } else {
-                    self.saw_ge = true;
-                    if self.chosen.len() < WINDOW {
-                        self.chosen.push(hit);
-                    }
-                }
-                self.ring_push(hit);
-            }
-        }
-    }
-
-    fn finish(self) -> (u64, Vec<Hit>, u64, bool) {
-        let total = self.total;
-        match self.select {
-            Select::Count => (total, Vec::new(), 0, false),
-            Select::Newest => {
-                let len = self.ring.len() as u64;
-                (total, self.ring.into_iter().collect(), total.saturating_sub(len), false)
-            }
-            Select::Oldest => (total, self.chosen, 0, false),
-            Select::Before(_) => {
-                let len = self.ring.len() as u64;
-                (
-                    total,
-                    self.ring.into_iter().collect(),
-                    self.count.saturating_sub(len),
-                    false,
-                )
-            }
-            Select::After(_) => (total, self.chosen, self.count, false),
-            Select::AtOrAfter(_) => {
-                if self.saw_ge {
-                    (total, self.chosen, self.count, false)
-                } else if total > 0 {
-                    let len = self.ring.len() as u64;
-                    (
-                        total,
-                        self.ring.into_iter().collect(),
-                        total.saturating_sub(len),
-                        true,
-                    )
-                } else {
-                    (total, Vec::new(), 0, false)
-                }
-            }
-        }
-    }
-}
-
-struct Tally {
-    buckets: Vec<(u64, u32)>,
-}
-
-impl Tally {
-    fn new() -> Tally {
-        Tally {
-            buckets: Vec::new(),
-        }
-    }
-
-    fn add(&mut self, line: LineNo, hits: u32) {
-        if hits == 0 {
-            return;
-        }
-        let bucket = bucket_of(line);
-        match self.buckets.last_mut() {
-            Some((at, count)) if *at == bucket => *count = count.saturating_add(hits),
-            _ => self.buckets.push((bucket, hits)),
-        }
-    }
+    /// The newest line passed over, as its record cannot be read: what the
+    /// page says is then of the others only.
+    pub missed: Option<LineNo>,
 }
 
 impl Page {
@@ -225,31 +101,10 @@ impl Page {
         self.select
     }
 
-    pub fn read(&self, screen: &mut VtEmulator) -> PageScanned {
-        let (low, high) = (self.band.lower(), self.band.upper());
-        let mut selection = Selection::new(self.select);
-        let mut tally = Tally::new();
-        let mut clusters = Vec::new();
-        screen.scan(low, Toward::Newer, |line, read| {
-            if high.is_some_and(|high| line > high) {
-                return ControlFlow::Break(());
-            }
-            let mut line_hits = 0u32;
-            self.needle.walk(line, read, &mut clusters, |hit| {
-                line_hits = line_hits.saturating_add(1);
-                selection.push(hit);
-            });
-            tally.add(line, line_hits);
-            ControlFlow::Continue(())
-        });
-        let (total, hits, skip, fallback) = selection.finish();
-        PageScanned {
-            total,
-            skip,
-            hits,
-            fallback,
-            buckets: tally.buckets,
-        }
+    /// Whether it reads what `other` does: the same lines for the same hits,
+    /// whichever request each is.
+    pub(super) fn reads_as(&self, other: &Page) -> bool {
+        self.search == other.search && self.band == other.band && self.select == other.select
     }
 }
 

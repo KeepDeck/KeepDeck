@@ -1,5 +1,5 @@
 //! Scanning requests for a search: a chunk of the history read for per-line
-//! counts, and the live zone read for positions (through a page).
+//! counts; and how much a search reads at once, a chunk or a page.
 
 use std::ops::ControlFlow;
 
@@ -8,15 +8,38 @@ use keepdeck_vt::{LineNo, Need, RenderView, Reserve, ScanStop, Toward, VtEmulato
 use super::Needle;
 use crate::domain::attempt::Attempt;
 
-/// The lines a chunk of a pass reads at most.
+/// The lines a search reads at once at most.
 pub const CHUNK: usize = 4096;
 
-/// The bytes of text a chunk of a pass reads at most — 4096 lines of 128
+/// The bytes of text a search reads at once at most — 4096 lines of 128
 /// columns — a match tried counting `TRY` bytes.
 const CHUNK_TEXT: usize = 512 * 1024;
 
-/// What a match tried costs a chunk, in bytes of text.
+/// What a match tried costs, in bytes of text.
 const TRY: usize = 16;
+
+/// What a chunk, or a page, has read at once so far.
+#[derive(Debug, Default)]
+pub(super) struct Budget {
+    lines: usize,
+    text: usize,
+}
+
+impl Budget {
+    /// A line of `text` bytes was read, and `tried` matches tried on it.
+    pub(super) fn spend(&mut self, text: usize, tried: usize) {
+        self.lines += 1;
+        self.text = self
+            .text
+            .saturating_add(text)
+            .saturating_add(tried.saturating_mul(TRY));
+    }
+
+    /// No line more is to be read at once.
+    pub(super) fn spent(&self) -> bool {
+        self.lines >= CHUNK || self.text >= CHUNK_TEXT
+    }
+}
 
 /// What a chunk found, and how the reading goes on from it.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +86,7 @@ impl Chunk {
         }
         let mut counts = Vec::new();
         let mut clusters = Vec::new();
-        let (mut lines, mut text) = (0_usize, 0_usize);
+        let mut budget = Budget::default();
         let (mut next, mut wait, mut missed) = (Some(self.from), None, None);
         while let Some(from) = next {
             let mut stopped = None;
@@ -72,15 +95,12 @@ impl Chunk {
                 if found > 0 {
                     counts.push((line, found));
                 }
-                lines += 1;
-                text = text
-                    .saturating_add(read.text().len())
-                    .saturating_add(tried.saturating_mul(TRY));
-                if lines < CHUNK && text < CHUNK_TEXT {
-                    ControlFlow::Continue(())
-                } else {
+                budget.spend(read.text().len(), tried);
+                if budget.spent() {
                     stopped = Some(line);
                     ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
                 }
             });
             next = match end {
@@ -91,7 +111,7 @@ impl Chunk {
                 ControlFlow::Break(ScanStop::Need { need, from, .. }) => {
                     if self.refused == Some(need.reserve) {
                         missed = missed.max(Some(from));
-                        past(&screen.view(), need.reserve, from)
+                        past(&screen.view(), need.reserve, from, Toward::Older)
                     } else {
                         wait = Some(Wait::Record(need));
                         Some(from)
@@ -112,12 +132,25 @@ impl Chunk {
     }
 }
 
-/// The newest line older than `from`, a line of `record`, that does not wait
-/// for that record too: lines printed again may stand between two parts of
-/// it, and are read. A part holds no more lines than a block does.
-fn past(view: &RenderView<'_>, record: Reserve, from: LineNo) -> Option<LineNo> {
-    (view.first().0..from.0).rev().map(LineNo).find(|&line| {
-        view.missing_ahead(line, Toward::Older, 0)
+/// The nearest line past `from`, a line of `record`, `toward` older or newer
+/// lines, that does not wait for that record too: lines printed again may
+/// stand between two parts of it, and are read. A part holds no more lines
+/// than a block does.
+pub(super) fn past(
+    view: &RenderView<'_>,
+    record: Reserve,
+    from: LineNo,
+    toward: Toward,
+) -> Option<LineNo> {
+    let other = |line: &LineNo| {
+        view.missing_ahead(*line, toward, 0)
             .is_none_or(|need| need.reserve != record)
-    })
+    };
+    match toward {
+        Toward::Older => (view.first().0..from.0).rev().map(LineNo).find(other),
+        // The screen's lines wait for no record.
+        Toward::Newer => (from.0.saturating_add(1)..=view.live().0)
+            .map(LineNo)
+            .find(other),
+    }
 }

@@ -77,6 +77,10 @@ pub enum Source {
     /// The record this view's search comes to as it counts the history:
     /// [`Priority::Background`], and after every awaited source's too.
     Count(ViewId),
+    /// The record a page of this view's search waits for, one at a time:
+    /// [`Priority::Visible`] when the person waits for the hit it brings,
+    /// else [`Priority::Background`].
+    Page(ViewId),
 }
 
 impl Source {

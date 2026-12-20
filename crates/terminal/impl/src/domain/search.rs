@@ -28,6 +28,12 @@
 //!   read. The lines of a record that cannot be read are passed over, those
 //!   between its parts are not; the count is told as not final for as long
 //!   as any line it lacks is held.
+//! - **The pages** are read from their oldest line on, a portion at a time,
+//!   each line once: a record that is not in memory is waited for, and the
+//!   reading goes on from there ([`Readings`]). What is read of the history
+//!   stands while output comes in; the screen's lines are read last, as the
+//!   page is answered. A page that passed over a record that cannot be read
+//!   says so, and the count is not final.
 //! - **The current hit** is held as itself: output grows the count and
 //!   leaves it where it is. With hits and none current, the newest is; the
 //!   first one the Find's own reading brings is revealed. A step goes one
@@ -40,6 +46,7 @@ mod tests;
 mod buckets;
 mod finding;
 mod page;
+mod reading;
 mod scan;
 mod wire;
 
@@ -57,6 +64,7 @@ pub use finding::{Change, Finding, Found};
 #[cfg(test)]
 pub(crate) use page::{Band, Select};
 pub use page::{bucket_base, bucket_of, Page, PageScanned, BUCKET, WINDOW};
+pub use reading::{PageStop, Readings};
 pub use scan::{Chunk, Scanned, Wait};
 pub use wire::{Findings, History, Search};
 

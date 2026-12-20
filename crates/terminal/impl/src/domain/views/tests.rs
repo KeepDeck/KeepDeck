@@ -1822,6 +1822,7 @@ fn paged(page: &SearchPage, hits: &[search::Hit]) -> Event {
             hits: sorted,
             fallback: false,
             buckets,
+            missed: None,
         },
     }
 }
@@ -1844,6 +1845,7 @@ fn paged_as(page: &SearchPage, total: u64, skip: u64, hits: &[search::Hit]) -> E
             hits: sorted,
             fallback: false,
             buckets,
+            missed: None,
         },
     }
 }

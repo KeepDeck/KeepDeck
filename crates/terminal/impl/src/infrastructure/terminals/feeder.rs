@@ -41,7 +41,8 @@
 //! reads the screen's lines here as its views
 //! ask: a Find that offers the selection is given its text first; the
 //! live lines are read at once, what they hold told before anything else
-//! queued, so the change that asked draws it; a chunk of the history is
+//! queued, so the change that asked draws it; a page that has to wait is kept
+//! here as far as it is read ([`Readings`]); a chunk of the history is
 //! read and what it found posted to this inbox, behind whatever waits
 //! there. The exact height a thumb's jump takes is counted here a portion at
 //! a time, as the queue of jumps ([`crate::domain::jumps`]) says, each next
@@ -91,7 +92,7 @@ use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::spilling::Spilling;
 use crate::domain::pointer::Pointer;
 use crate::domain::reports::{self, Report};
-use crate::domain::search::{self, History, Search};
+use crate::domain::search::{self, History, PageStop, Readings, Search};
 use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
@@ -270,6 +271,8 @@ pub(super) struct Feeder {
     jumps: Jumps,
     /// What their current pass counts.
     counted: Option<jumping::Counted>,
+    /// What is read so far for the pages of the views' searches.
+    pages: BTreeMap<ViewId, Readings>,
     /// The readings of the links under the views' pointers that wait for a
     /// record, one a view at most.
     texts: BTreeMap<ViewId, hovering::Parked>,
@@ -338,6 +341,7 @@ impl Feeder {
             next_frame_request: Some(0),
             jumps: Jumps::default(),
             counted: None,
+            pages: BTreeMap::new(),
             texts: BTreeMap::new(),
             takings: BTreeMap::new(),
             clicks: BTreeMap::new(),
@@ -828,6 +832,8 @@ impl Feeder {
             Effect::Resize(grid) => {
                 if let Some(screen) = &mut self.screen {
                     screen.resize(grid.cols.into(), grid.rows.into());
+                    // Lines read for a page may have other numbers now.
+                    self.pages.values_mut().for_each(Readings::clear);
                     self.views.observe(seating::facts(screen));
                     queue.push_back(Step::Reads);
                 }
@@ -1054,6 +1060,24 @@ impl Feeder {
                     queue,
                 );
             }
+            views::Effect::ReadPage {
+                view,
+                request,
+                need,
+                priority,
+            } => self.queue_read(
+                reading::needed(reads::Source::Page(view), request, need, priority),
+                queue,
+            ),
+            views::Effect::CancelPage { view, request } => {
+                self.queue_read(
+                    reads::Event::Cancel {
+                        source: reads::Source::Page(view),
+                        request,
+                    },
+                    queue,
+                );
+            }
             views::Effect::Turn {
                 view,
                 event,
@@ -1075,6 +1099,7 @@ impl Feeder {
             views::Effect::Late { view, late } => self.tell(view, Out::Late { view, late }),
             views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
+                self.pages.remove(&view);
                 if let Some(screen) = &mut self.screen {
                     screen.forget_view(view.0);
                 }
@@ -1154,18 +1179,41 @@ impl Feeder {
                 // chunks.
                 let _ = self.inbox.send(Inbound::View(scanned));
             }
-            views::Effect::Page { view, page } => {
+            views::Effect::Page {
+                view,
+                page,
+                refused,
+                ready,
+            } => {
                 let Some(screen) = &mut self.screen else {
                     return;
                 };
-                let scanned = page.read(screen);
-                let event = views::Event::Paged {
-                    view,
-                    page,
-                    scanned,
+                let readings = self.pages.entry(view).or_default();
+                let event = match readings.read(&page, refused, ready, screen) {
+                    Ok(scanned) => views::Event::Paged {
+                        view,
+                        page,
+                        scanned,
+                    },
+                    Err(stop) => {
+                        if stop == PageStop::More {
+                            // Behind what waits, as a chunk is.
+                            let on = views::Event::PageOn {
+                                view,
+                                page: page.clone(),
+                            };
+                            let _ = self.inbox.send(Inbound::View(on));
+                        }
+                        views::Event::PageStopped { view, page, stop }
+                    }
                 };
                 // Before the screen's change that asked it draws.
                 queue.push_front(Step::Views(event));
+            }
+            views::Effect::KeepPages { view, left } => {
+                if let Some(readings) = self.pages.get_mut(&view) {
+                    readings.keep(&left);
+                }
             }
             views::Effect::Found { view, findings } => {
                 self.tell(view, Out::Found { view, findings })
