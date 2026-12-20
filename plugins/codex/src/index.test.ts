@@ -38,7 +38,9 @@ describe("codex account limits", () => {
     const read = await present(limits.read, "a limits read")();
 
     expect(read).toEqual({ body: '{"rateLimits":{}}', sourceAt: 4_242 });
-    expect(calls).toEqual([{ server: "app-server", method: "account/rateLimits/read" }]);
+    expect(calls).toMatchObject([{ server: "app-server", method: "account/rateLimits/read",
+      shared: { command: "codex", args: ["app-server", "--listen"], ready: { kind: "unixSocket" } },
+    }]);
     // The server and the method the plugin calls are the ones it declared —
     // the gate refuses anything else.
     const parsed = readManifest(manifestJson);

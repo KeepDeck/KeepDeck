@@ -1,3 +1,4 @@
+import { CODEX_SERVICE } from "./service";
 import {
   allowanceWindow,
   asCount,
@@ -180,10 +181,10 @@ function planAllowanceWindow(value: unknown): WindowReading {
 
 /** One read of the account's limits from codex's own app-server — the
  * server and method this plugin's manifest declares (`exec.servers`). The
- * host keeps the child and its handshake; codex reads its own credentials,
- * and KeepDeck never touches them. */
+ * host leases the same server as the terminals for this request. Codex
+ * reads its own credentials. */
 export async function readCodexLimits(rpc: PluginRpc): Promise<LimitsRead> {
-  const answer = await rpc.request({ server: "app-server", method: "account/rateLimits/read" });
+  const answer = await rpc.request({ server: "app-server", method: "account/rateLimits/read", shared: CODEX_SERVICE });
   return { body: answer.result, sourceAt: answer.sentAt };
 }
 

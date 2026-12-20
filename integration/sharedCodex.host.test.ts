@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { tmpdir } from "node:os";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { pluginRpcRequest } from "../src/ipc/rpc";
+import { STUB_PLUGIN_ID } from "../src/testing/host/stubPlugin";
 import { execRunOnce } from "../src/ipc/exec";
 import { mcpConnectionCommand } from "../src/ipc/mcp";
 import { connectCodex } from "../plugins/codex/src/service";
@@ -14,6 +16,24 @@ import { useHost } from "../src/testing/host/host";
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
 // Only the copied executable and a loopback Responses fixture are used.
 const binary = process.env.KEEPDECK_TEST_CODEX;
+
+// Inspect the saved decisions of this fixture's server. Separate input
+// flags alone would not demonstrate that the two policies stayed isolated.
+function savedPolicy(home: string, marker: string) {
+  const sessions = join(home, "sessions");
+  for (const file of readdirSync(sessions, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".jsonl")) continue;
+    const raw = readFileSync(join(sessions, file), "utf8");
+    if (!raw.includes(marker)) continue;
+    const context = raw.split("\n").find((line) => line.includes('"type":"turn_context"'));
+    if (context) {
+      const event: unknown = JSON.parse(context);
+      if (isJsonRecord(event)) return event.payload;
+    }
+  }
+  return undefined;
+}
+
 describe("Codex service", () => {
   beforeEach(() => {
     if (!binary) return;
@@ -109,12 +129,16 @@ describe("Codex service", () => {
       });
       const socket = d.runtime.mcp.status().socket;
       if (!socket) throw new Error("MCP unavailable");
-      const plan = await connect({
+      const connection = (yolo: boolean) => connect({
+        ...(yolo && { yolo: true }),
         cwd: base, cliVersion: "0.179.0", workspace: { id: "fixture", instance: "fixture" }, paneId: "fixture",
         mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: worker, args: [],
           deckSocket: { path: socket, client: "per-terminal" } }] },
-      }, { command: "codex", args: ["--version"], env: [] });
-      if (!plan) throw new Error("missing Codex service recipe");
+      }, { command: "codex", args: [], env: [], ...(yolo && { yolo: true }) });
+      const plan = await connection(false);
+      const alternate = await connection(true);
+      if (!plan || !alternate) throw new Error("missing Codex service recipe");
+      expect(alternate.service).toEqual(plan.service);
       const launcher = join(base, "fixture.cjs");
       const starts = join(base, "starts");
       // The stub grants node. Replace it in place, keeping the controlling
@@ -141,10 +165,28 @@ describe("Codex service", () => {
         service: { ...plan.service, command: "node", args: [launcher, ...plan.service.args],
           clientArgIndex: (plan.service.clientArgIndex ?? 0) + 1 },
       };
+      const recipe = d.stub.shared.service;
+      // An account read must use the existing server even when its client
+      // has no PTY and uses a different transport from the two terminals.
+      const account = () => pluginRpcRequest(STUB_PLUGIN_ID, {
+        id: "app-server", command: "node", args: [launcher, "app-server"],
+        methods: ["account/read"],
+        handshake: {
+          method: "initialize", then: "initialized",
+          params: { clientInfo: { name: "keepdeck", version: "0.1.0", title: "KeepDeck" } },
+        },
+        shared: recipe,
+      }, "account/read", { refreshToken: false });
+      const cold = await Promise.all([account(), account()]);
+      for (const result of cold) expect(JSON.parse(result.result)).toMatchObject({ account: null });
+      expect(readFileSync(starts, "utf8")).toBe("1");
       const a = await d.addAgent({ role: "lead", asker: "user" });
+      await h.until("first Codex TUI ready", () => d.output(a).includes("gpt-5.4"), 15000);
+      d.stub.shared = { ...d.stub.shared, env: alternate.env };
       const b = await d.addAgent({ role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
       await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
-      expect(readFileSync(starts, "utf8")).toBe("1");
+      expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
+      expect(readFileSync(starts, "utf8")).toBe("11");
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       expect(catalogs.get("alpha")).toEqual(offered);
@@ -158,12 +200,23 @@ describe("Codex service", () => {
       }
       expect(results.get("alpha")).toContain("task-1");
       expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      await h.until("two independent turn contexts", () =>
+        !!savedPolicy(home, "fixture-alpha") && !!savedPolicy(home, "fixture-bravo"), 5000);
+      expect(savedPolicy(home, "fixture-alpha")).toMatchObject({
+        approval_policy: "on-request", sandbox_policy: { type: "workspace-write" },
+      });
+      expect(savedPolicy(home, "fixture-bravo")).toMatchObject({
+        approval_policy: "never", sandbox_policy: { type: "danger-full-access" },
+      });
       await d.closeAgent(a);
       await d.closeAgent(b);
+      await h.until("both terminals closed", () => d.settled(), 10_000);
+      expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
+      expect(readFileSync(starts, "utf8")).toBe("111");
     } finally {
       model.closeAllConnections();
       model.close();
       d.dispose();
     }
-  }, 55000);
+  }, 90000);
 });

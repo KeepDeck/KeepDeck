@@ -3,6 +3,7 @@ import type { SpawnPlanInput, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import manifest from "../manifest.json";
 import { activateCodex } from "./index.testSupport";
+import { CODEX_SERVICE, validateCodex } from "./service";
 
 const cwd = "/fixture/project with spaces";
 const deckSocket = { path: "/fixture/deck.sock", client: "fixture-private" };
@@ -28,34 +29,60 @@ function setup(ok = true, resource: string | null = "/fixture folder/hook") {
 }
 
 describe("shared Codex app-server", () => {
-  it("keeps the normal plan on opt-out or an incompatible probe", async () => {
+  it("stops incompatible local launches with an actionable explanation", async () => {
     const { connect, stored, runOnce } = setup();
+    const validate = validateCodex({ settings: { read: async () => stored } });
     stored.sharedServer = false;
-    expect(await connect(input, direct)).toBeNull();
+    await expect(validate(input)).rejects.toThrow("Enable Share a local server");
+    await expect(connect(input, direct)).rejects.toThrow("Enable Share a local server");
+    const remote = { ...input, target: { kind: "nativeServer" as const, endpoint: "wss://server" } };
+    await expect(validate(remote)).resolves.toBeUndefined();
+    expect(await connect(remote, direct)).toBeNull();
     stored.sharedServer = true;
     for (const cliVersion of [undefined, "unknown", "0.179invalid", "0.156.0", "0.178.0", "1.0.0"]) {
-      expect(await connect({ ...input, cliVersion }, direct)).toBeNull();
+      await expect(connect({ ...input, cliVersion }, direct)).rejects.toThrow("native Codex 0.179.0");
     }
     for (const override of [
-      { yolo: true }, { mcp: undefined },
+      { mcp: undefined },
       { mcp: { servers: [{ ...server, deckSocket: { path: deckSocket.path } }] } },
-      { mcp: { servers: [server, { ...server, name: "library" }] } },
+      { mcp: { servers: [{ ...server, command: "keepdeck" }] } },
     ]) {
-      expect(await connect({ ...input, ...override }, direct)).toBeNull();
+      await expect(connect({ ...input, ...override }, direct)).rejects.toThrow("tool socket");
     }
+    const extra = { ...input, mcp: { servers: [server, { ...server, name: "library" }] } };
+    await expect(validate(extra)).rejects.toThrow("additional MCP");
+    await expect(connect(extra, direct)).rejects.toThrow("additional MCP");
+    await expect(connect(input, { ...direct, command: "wrapper" })).rejects.toThrow("incompatible");
     expect(runOnce).not.toHaveBeenCalled();
-    expect(await setup(false).connect(input, direct)).toBeNull();
+    await expect(setup(false).connect(input, direct)).rejects.toThrow("native Codex executable");
     expect(await setup(true, null).connect(input, direct)).not.toBeNull();
     runOnce.mockRejectedValueOnce(new Error("worker unavailable"));
-    expect(await connect(input, direct)).toBeNull();
+    await expect(connect(input, direct)).rejects.toThrow("worker unavailable");
   });
 
-  it("preserves the original continuation when the saved tool interface is incompatible", async () => {
+  it("keeps explicit YOLO on the requesting terminal and refuses unsupported remote resume", async () => {
+    const { connect, runOnce } = setup();
+    const requested = { ...input, yolo: true };
+    const prepared = { ...direct, yolo: true };
+    await expect(connect(requested, direct)).rejects.toThrow("incompatible");
+    await expect(connect(input, prepared)).rejects.toThrow("incompatible");
+    await expect(connect(requested, { ...prepared, args: ["resume", "old"] })).rejects.toThrow("Turn off YOLO");
+    expect(runOnce).not.toHaveBeenCalled();
+    const ordinary = present(await connect(input, direct), "ordinary");
+    for (const args of [[], ["fork", "source"]]) {
+      const plan = present(await connect(requested, { ...prepared, args }, [{ name: "tool" }]), "YOLO");
+      expect(plan.service).toEqual(ordinary.service);
+      expect(plan.env).toContainEqual(["KEEPDECK_CODEX_PANE", JSON.stringify({ deck: deckSocket, yolo: true })]);
+    }
+    expect(await connect(input, direct)).toEqual(ordinary);
+  });
+
+  it("refuses an incompatible saved tool interface before trying to start Codex", async () => {
     const { connect, runOnce } = setup(false);
     const prepared = { ...direct, args: [...direct.args, "resume", "old"] };
-    expect(await connect(input, prepared)).toBeNull();
+    await expect(connect(input, prepared)).rejects.toThrow("catalog to load");
     expect(runOnce).not.toHaveBeenCalled();
-    expect(await connect(input, prepared, [{ name: "new" }])).toBeNull();
+    await expect(connect(input, prepared, [{ name: "new" }])).rejects.toThrow("saved KeepDeck tool catalog");
     expect(runOnce).toHaveBeenCalledOnce();
     expect(prepared.args).toEqual([...direct.args, "resume", "old"]);
   });
@@ -66,6 +93,8 @@ describe("shared Codex app-server", () => {
     const a = present(await connect(input, direct), "plan");
     const b = present(await connect({ ...input, cwd: "/different" }, direct), "plan");
     expect(a.service).toEqual(b.service);
+    expect(a.service).toEqual({ ...CODEX_SERVICE, clientFlag: "--remote", clientArgIndex: 2 });
+    expect(CODEX_SERVICE).not.toHaveProperty("clientFlag");
     expect(b.args).toContain("/different");
   });
 
