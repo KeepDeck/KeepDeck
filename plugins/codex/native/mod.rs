@@ -11,6 +11,7 @@ use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use serde_json::{json, Value};
 mod subscription;
+use semver::Version;
 use serde::Deserialize;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -21,18 +22,21 @@ use uuid::Uuid;
 
 type Socket = WebSocket<UnixStream>;
 
-// Remote TUI protocol snapshot. The integration test checks the entire
-// declaration against the matching stock client, including input schemas.
-fn remote_tools(initialized: &Value) -> Result<Value, String> {
+fn server_version(initialized: &Value) -> Result<Version, String> {
     let version = initialized["userAgent"]
         .as_str()
         .and_then(|s| s.split_whitespace().next())
         .and_then(|s| s.rsplit_once('/'))
-        .and_then(|(_, version)| semver::Version::parse(version).ok())
+        .and_then(|(_, version)| Version::parse(version).ok())
         .ok_or("Cannot determine the Codex app-server version")?;
-    if version < semver::Version::new(0, 179, 0) {
-        return Err("Shared Codex requires CLI 0.179.0 or later.".into());
+    if version < Version::new(0, 177, 0) {
+        return Err("Shared Codex requires CLI 0.177.0 or later.".into());
     }
+    Ok(version)
+}
+
+// The host test compares these schemas with the stock remote client.
+fn remote_tools() -> Result<Value, String> {
     serde_json::from_str(include_str!("remote-tools-0.179.0.json"))
         .map_err(|_| "invalid Codex TUI schemas".into())
 }
@@ -198,24 +202,44 @@ mod config;
 // Ask the same server to resolve a fresh project's effective defaults (including
 // trust and managed restrictions). config/read only reports explicit settings.
 // No history, MCP clients, model turn or KeepDeck credentials for this probe.
-fn fresh_permissions(socket: &mut Socket, params: &mut Value) -> Result<Value, String> {
-    let fresh = rpc(
-        socket,
-        4,
-        "thread/start",
-        json!({
-            "cwd": params["cwd"], "ephemeral": true, "isolatedDynamicTools": true,
-            "baseInstructions": "", "developerInstructions": "", "environments": [],
-            "config": {"thread_unload_delay_secs":0}
-        }),
-    )?;
+fn fresh_permissions(
+    socket: &mut Socket,
+    params: &mut Value,
+    version: &Version,
+) -> Result<Value, String> {
+    let isolated = *version >= Version::new(0, 179, 0);
+    let mut probe = json!({
+        "cwd": params["cwd"], "ephemeral": true,
+        "baseInstructions": "", "developerInstructions": "", "environments": [],
+        "config": {"thread_unload_delay_secs":0}
+    });
+    if isolated {
+        probe["isolatedDynamicTools"] = json!(true);
+    } else {
+        // 0.177 and 0.178 ignore isolatedDynamicTools. An empty table
+        // merges with user config, so disable each server by name. Never
+        // copy transports, environment variables or headers into the probe.
+        let current = rpc(socket, 6, "config/read", json!({"cwd":params["cwd"]}))?;
+        let servers = current["config"]["mcp_servers"]
+            .as_object()
+            .ok_or("Cannot enumerate configured Codex MCP servers")?;
+        let disabled = servers
+            .keys()
+            .map(|name| (name.clone(), json!({"enabled":false})))
+            .collect();
+        probe["config"]["mcp_servers"] = Value::Object(disabled);
+        probe["config"]["features.plugins"] = json!(false);
+        probe["config"]["features.apps"] = json!(false);
+    }
+    let fresh = rpc(socket, 4, "thread/start", probe)?;
     rpc(
         socket,
         5,
         "thread/unsubscribe",
         json!({"threadId":fresh["thread"]["id"]}),
     )?;
-    if fresh["isolatedDynamicTools"] != true
+    if fresh["thread"]["ephemeral"] != true
+        || (isolated && fresh["isolatedDynamicTools"] != true)
         || fresh["approvalPolicy"].is_null()
         || fresh["approvalsReviewer"].is_null()
     {
@@ -267,7 +291,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             "capabilities":{"experimentalApi":true}
         }),
     )?;
-    let tools = remote_tools(&initialized)?;
+    let version = server_version(&initialized)?;
     socket
         .send(Message::text(r#"{"method":"initialized"}"#))
         .map_err(|_| "init failed")?;
@@ -308,11 +332,11 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         params["approvalPolicy"] = json!("never");
         params["sandbox"] = json!("danger-full-access");
     } else if !matches!(settings.operation, Operation::Start) {
-        defaults = Some(fresh_permissions(&mut socket, &mut params)?);
+        defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
     let method = match &settings.operation {
         Operation::Start => {
-            params["dynamicTools"] = tools;
+            params["dynamicTools"] = remote_tools()?;
             "thread/start"
         }
         Operation::Resume { id } => {
@@ -374,23 +398,31 @@ mod tests {
 
     #[test]
     fn remote_tools_accept_upgrades_and_check_the_server_version() {
-        let schemas = remote_tools(&json!({"userAgent":"keepdeck/0.179.0 (macOS)"})).unwrap();
+        let schemas = remote_tools().unwrap();
         assert_eq!(schemas[0]["name"], "codex_tui");
         assert_eq!(schemas[0]["tools"].as_array().unwrap().len(), 6);
-        for version in ["0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0"] {
+        for version in [
+            "0.177.0",
+            "0.178.0",
+            "0.179.0",
+            "0.179.1",
+            "0.180.0-alpha.8",
+            "0.180.0",
+            "1.0.0",
+        ] {
             let init = json!({"userAgent": format!("keepdeck/{version} (macOS)")});
-            assert_eq!(remote_tools(&init).unwrap(), schemas);
+            assert_eq!(server_version(&init).unwrap().to_string(), version);
         }
         for agent in [
             "",
             "keepdeck/invalid",
             "keepdeck/0.99.0",
-            "keepdeck/0.179.0-beta",
-            "other/0.178.0 keepdeck/0.179.0",
+            "keepdeck/0.177.0-beta",
+            "other/0.176.1 keepdeck/0.179.0",
         ] {
-            assert!(remote_tools(&json!({"userAgent":agent})).is_err());
+            assert!(server_version(&json!({"userAgent":agent})).is_err());
         }
-        assert!(remote_tools(&Value::Null).is_err());
+        assert!(server_version(&Value::Null).is_err());
     }
 
     #[tokio::test]

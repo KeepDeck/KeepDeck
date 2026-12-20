@@ -24,8 +24,8 @@ export const CODEX_SERVICE = {
 
 function clientSettings(input: SpawnPlanInput) {
   if (!input.serviceOperation) throw new Error("Missing Codex service operation.");
-  if (releasedSince(input.cliVersion, [0, 179, 0]) === false) {
-    throw new Error("Shared Codex requires CLI 0.179.0 or later.");
+  if (releasedSince(input.cliVersion, [0, 177, 0]) === false) {
+    throw new Error("Shared Codex requires CLI 0.177.0 or later.");
   }
   const library: string[] = [];
   let socket: string | undefined;

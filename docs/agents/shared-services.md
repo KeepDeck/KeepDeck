@@ -58,13 +58,13 @@ flowchart TB
 
 OpenCode keeps a skill registry per canonical project path. Staged skills travel from the terminal to the matching location. The plugin compares content fingerprints so equal skills staged under different directories can share that location. Conflicting sets block the new client before its first turn. Use a separate directory or worktree for different skills.
 
-Codex requires CLI 0.179.0 or later, the KeepDeck MCP socket and the hook bridge. The plugin checks the detected CLI version when available and verifies the server handshake before creating a conversation. A failed check stops the pane.
+Codex requires CLI 0.177.0 or later, the KeepDeck MCP socket and the hook bridge. The plugin checks the detected CLI version when available and verifies the server handshake before creating a conversation. A failed check stops the pane.
 
 Codex 0.179.0 retains saved dynamic tool definitions when resuming or forking a conversation created by the former relay. In these conversations the model can see both `keepdeck` and `mcp__keepdeck`. Use `mcp__keepdeck` for tool calls. The old `keepdeck` namespace returns an error. Fresh conversations expose only the MCP namespace. KeepDeck leaves the stored history intact.
 
 | Local plugin | Prerequisite | Permission overrides |
 | --- | --- | --- |
-| Codex | Codex CLI 0.179.0 or later | The plugin sets permissions per thread. KeepDeck checks the current role on every call. |
+| Codex | Codex CLI 0.177.0 or later | The plugin sets permissions per thread. KeepDeck checks the current role on every call. |
 | OpenCode | OpenCode 2.x from 2.6.4 | The TUI answers prompts for its own session with `--dangerously-skip-permissions`. |
 | OpenCode Native | Native and a separate supported OpenCode CLI on PATH. If prompted, approve KeepDeck in `/plugins`. | The TUI uses `--auto`. Both clients retain the server's explicit deny rules. |
 
@@ -91,7 +91,9 @@ API 93 supplies `serviceOperation` on managed launches. A built-in plugin can re
 
 ### Restoring a conversation
 
-Codex can restore permissions from history, including a previous YOLO choice. For an ordinary resume or fork the adapter first resolves current project defaults on the same server with a short-lived isolated thread. It has no history, MCP clients, model turn or KeepDeck credentials. The adapter unsubscribes immediately, supplies the resolved permissions to the real conversation and rejects a mismatch. Only an explicit YOLO launch asks for full access.
+Codex can restore permissions from history, including a previous YOLO choice. For an ordinary resume or fork the adapter first resolves current project defaults on the same server with an ephemeral thread. It has no saved history, model turn or KeepDeck credentials. The adapter unsubscribes immediately, supplies the resolved permissions to the real conversation and rejects a mismatch. Only an explicit YOLO launch asks for full access.
+
+Codex 0.179.0 and later isolate the temporary thread with `isolatedDynamicTools`. The 0.177 and 0.178 releases ignore that flag. For these versions the adapter reads the project’s MCP server names via `config/read` and disables each entry, apps and plugins for that temporary thread only. Codex merges an empty table with its existing settings, so clearing the table would still start configured servers. The cold restore test adds a required stdio server to the disposable profile and checks for exactly one launch by the restored conversation.
 
 The [isolated host test](../../integration/codexPanes.host.test.ts) finishes a turn and closes the old pane before calling `thread/resume` with the same ID and fresh credentials. It moves the conversation from a member to a lead on the same server, then back to a member after restarting the server. The KeepDeck catalog stays available. The journal records the new pane and only the lead can assign a task. Each new briefing and mail delivery follows the current role. **Previous briefings and mail remain visible in the conversation history.** Moving a conversation across roles transfers that history.
 
@@ -112,13 +114,13 @@ These are separate from KeepDeck's MCP catalog. The loopback Responses fixture o
 | Earlier control without `dynamicTools` | 0, including after resume |
 | KeepDeck supplies the remote TUI's schemas at creation | 6 available on demand, including after a server restart |
 
-The adapter checks the minimum version in the server’s `initialize` response. Newer releases use the same [remote tool declarations](../../plugins/codex/native/remote-tools-0.179.0.json). A missing or malformed server version stops the launch. The adapter sends `dynamicTools` only at creation. The shared pane scenario passed on 0.179.0 and 0.180.0-alpha.8. The integration test independently compares the entire snapshot with a stock remote TUI's declaration in a disposable profile. It exercises `list_threads` and KeepDeck's `workspace_list` across warm and cold restore. After restart it also reads, polls, renames, archives, lists and restores the closed control thread.
+The adapter checks the minimum version in the server’s `initialize` response. All supported releases use the same [remote tool declarations](../../plugins/codex/native/remote-tools-0.179.0.json). A missing or malformed server version stops the launch. The adapter sends `dynamicTools` only at creation. The shared pane scenario passed on 0.177.0, 0.177.1, 0.177.3, 0.177.4, 0.178.0, 0.179.0 and 0.180.0-alpha.8. The integration test independently compares the entire snapshot with a stock remote TUI's declaration in a disposable profile. It exercises `list_threads` and KeepDeck's `workspace_list` across warm and cold restore. After restart it also reads, polls, renames, archives, lists and restores the closed control thread.
 
 The snapshot contains the declarations emitted by [OpenAI Codex 0.179.0](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/tui/src/dynamic_tools.rs#L158-L286), copyright 2025 OpenAI, under the [Apache License 2.0](../../LICENSE). To validate another version, capture only `session_meta.payload.dynamic_tools` from its clean remote control, review the differences and run the complete fixture before changing the snapshot. The TUI itself executes these calls. Its [remote transport](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/tui/src/dynamic_tools_mcp.rs#L80-L98) does not offer the full direct-mode catalog.
 
 KeepDeck reserves each resumed ID before sending the RPC and rejects overlapping resumes. Keep one TUI per conversation. Other clients attaching independently to the socket cannot be distinguished by thread ID. The adapter stays bound to its original conversation if the user switches inside the TUI with `/new` or `/fork`. Use the KeepDeck pane commands to create or fork a managed conversation.
 
-To run both Codex paths on macOS with a native Codex executable (0.179.0 or later), use
+To run both Codex paths on macOS with a native Codex executable (0.177.0 or later), use
 
 ```sh
 cargo build --locked -p keepdeck --features host-harness --bin kd-host

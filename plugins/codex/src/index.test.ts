@@ -91,12 +91,12 @@ describe("codex plugin hooks", () => {
         operation, socket: "/deck.sock", library: ["memory"], auto: true,
       });
     }
-    for (const cliVersion of ["0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0", undefined]) {
+    for (const cliVersion of ["0.177.0", "0.177.4", "0.178.0", "0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0", undefined]) {
       const updated = { ...local, cliVersion };
       await validate(updated);
       expect(await connect(updated, output())).toMatchObject({ service: { clientFlag: "--remote" } });
     }
-    await expect(validate({ ...local, cliVersion: "0.178.0" })).rejects.toThrow("0.179.0");
+    await expect(validate({ ...local, cliVersion: "0.176.1" })).rejects.toThrow("0.177.0");
     await expect(validate({ ...local, mcp: { servers: [] } })).rejects.toThrow("MCP socket");
     expect(manifestJson.capabilities.find((cap) => cap.kind === "exec")?.commands).toEqual(["codex"]);
   });

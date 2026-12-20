@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { API_VERSION, isJsonRecord } from "@keepdeck/plugin-api";
@@ -13,7 +13,7 @@ import { keys, startDeck } from "../src/testing/host/deck";
 import { type Host, useHost } from "../src/testing/host/host";
 import { memoryFixture } from "./memoryFixture";
 
-// Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0 or later).
+// Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.177.0 or later).
 // Only the copied executable and a loopback Responses fixture are used.
 const binary = process.env.KEEPDECK_TEST_CODEX;
 
@@ -303,6 +303,8 @@ describe.each([
         TERM: "xterm-256color", LANG: "en_US.UTF-8",
       };
       const starts = join(base, "starts");
+      const tracker = join(base, "tracker.cjs");
+      const trackerStarts = join(base, "tracker-starts");
       const clients = join(base, "clients");
       writeFileSync(launcher, `
         const args = process.argv.slice(2);
@@ -377,14 +379,15 @@ describe.each([
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
       // Only the normal pane should ask for confirmation. The other pane's
       // CLI permission mode has no effect on its KeepDeck team role.
+      async function approveTool(pane: string, server: string, tool: string) {
+        await h.until("Codex asks to run " + tool, () =>
+          d.output(pane).includes(`Allow the ${server} MCP server to run tool "${tool}"`), 15000);
+        await d.press(pane, keys.enter);
+      }
       async function approveTools(pane: string) {
         const tools = [["keepdeck", "workspace_list"], ["keepdeck", "task_create"], ["memory", "read"]];
         if (shared) tools.push(["personal", "read"]);
-        for (const [server, tool] of tools) {
-          await h.until("Codex asks to run " + tool, () =>
-            d.output(pane).includes(`Allow the ${server} MCP server to run tool "${tool}"`), 15000);
-          await d.press(pane, keys.enter);
-        }
+        for (const [server, tool] of tools) await approveTool(pane, server, tool);
       }
       await approveTools(a);
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
@@ -455,9 +458,11 @@ describe.each([
         if (key === "native") launch = { mode: "native" };
         else if (key === "dynamic") launch = { mode: "start" };
         else launch = { mode: key === "forked" ? "fork" : "resume", id: prepared };
-        const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", yolo: key !== "native" });
+        const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", yolo: key !== "native" && key !== "forked" });
         await h.until(key + " ready", () => d.output(pane).includes("gpt-5.4"), 15000);
         await d.type(pane, "fixture-" + key);
+        // A regular fork must not inherit the source pane's YOLO policy.
+        if (key === "forked") await approveTool(pane, "keepdeck", "workspace_list");
         await h.until(key + " tools answered", () => results.has(key), 12000);
         await h.until(key + " finished", () => d.output(pane).includes("fixture result " + key), 10000);
         expect(deferred.has(key)).toBe(true);
@@ -550,6 +555,8 @@ describe.each([
           expect(continued[0]).toContain("before Stop");
         }
         if (mode === "cold") {
+          // The ephemeral permission probe must not launch profile MCP servers.
+          expect(readFileSync(trackerStarts, "utf8")).toBe("1");
           expect(savedPolicy(home, "fixture-cold")).toMatchObject({
             approval_policy: "on-request", sandbox_policy: { type: "workspace-write" },
           });
@@ -576,6 +583,12 @@ describe.each([
       await d.closeAgent(a);
       if (shared) {
         await h.until("last lease releases app-server", () => !alive(pid), 10000);
+        // Add an ordinary Codex profile server for the new generation.
+        writeFileSync(tracker, `require("node:fs").appendFileSync(${JSON.stringify(trackerStarts)}, "1"); require("./memory.cjs");`);
+        appendFileSync(join(home, "config.toml"), [
+          "", "[mcp_servers.tracker]", "command = " + JSON.stringify(process.execPath),
+          "args = " + JSON.stringify([tracker]), "required = true", "",
+        ].join("\n"));
         await reopen("cold");
         expect(h.tape.some(({ line }) => line.includes("Codex hook before terminal registration"))).toBe(false);
         await d.closeAgent(baseline.paneId);
