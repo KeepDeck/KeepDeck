@@ -37,7 +37,9 @@ pub(super) struct Made {
 /// the rows `published` has, and find its search's hits. The rows are
 /// painted before VT is told to keep them: what it keeps is what was read,
 /// not a range counted again. The history's rows on screen already are
-/// neither read nor searched again.
+/// neither read nor searched again. The whole history is counted only for
+/// an overlay that needs it, and a record missing for that is a miss as one
+/// of the rows is.
 fn make(
     screen: &mut VtEmulator,
     theme: &TerminalTheme,
@@ -55,7 +57,12 @@ fn make(
     };
     let painted = published.map_or_else(Painted::default, Published::painted);
     let (prepared, origin, fresh) = {
-        let view = screen.view_at(usize::from(draw.cols));
+        let cols = usize::from(draw.cols);
+        let view = if overlay.needs_count() {
+            screen.try_view_at(cols).map_err(Miss::Need)?
+        } else {
+            screen.view_for_step(cols)
+        };
         let whole = take(&view, &painted)?;
         let origin = Origin {
             seat,

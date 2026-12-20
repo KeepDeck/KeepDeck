@@ -48,9 +48,13 @@ pub fn build(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Built {
-    let shown = Indexed::of(&screen, viewport, rows);
+    let Indexed {
+        start,
+        end,
+        standing,
+    } = Indexed::of(&screen, viewport, rows);
     let display: Vec<_> = screen
-        .rows(shown.start..shown.end)
+        .rows(start..end)
         .map(|row| {
             RowSource::Read(DisplayRow {
                 id: row.id,
@@ -59,7 +63,7 @@ pub fn build(
             })
         })
         .collect();
-    prepare_range(&screen, shown, rows, &display, theme, overlay)
+    prepare_range(&screen, standing, rows, &display, theme, overlay)
         .finish(&[], theme)
         .0
 }
@@ -68,7 +72,6 @@ pub fn build(
 /// before any highlights are applied.
 pub(crate) struct Prepared {
     built: Built,
-    first: usize,
     starts: Vec<u32>,
     marks: Vec<Mark>,
 }
@@ -97,7 +100,6 @@ impl Prepared {
             hits.iter().map(Mark::linear).chain(self.marks),
             &frame.rows,
             &self.starts,
-            self.first,
             theme,
             block_cursor(frame.cursor),
         );
@@ -116,7 +118,9 @@ pub(crate) fn text_of(rows: &[FrameRow], starts: &[u32]) -> Option<Range<TextPoi
     Some(point(first, *starts.first()?)..point(last, end))
 }
 
-/// Paint the display rows of a whole frame, standing at `placement`.
+/// Paint the display rows of a whole frame, standing at `placement`. The
+/// history is counted for nothing but an overlay that needs it
+/// ([`Overlay::needs_count`]).
 pub(crate) fn prepare(
     screen: &RenderView<'_>,
     placement: Placement,
@@ -125,30 +129,27 @@ pub(crate) fn prepare(
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
-    let shown = Indexed::read(screen, display, placement, rows.max(1));
-    prepare_range(screen, shown, rows, display, theme, overlay)
+    let standing = Standing::read(screen, display, placement, rows.max(1));
+    prepare_range(screen, standing, rows, display, theme, overlay)
 }
 
 fn prepare_range(
     screen: &RenderView<'_>,
-    shown: Indexed,
+    standing: Standing,
     rows: usize,
     display: &[RowSource<'_>],
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Prepared {
     let marks = overlay
-        .found
-        .unwrap_or_default()
-        .iter()
-        .chain(overlay.highlights)
-        .filter_map(|highlight| Mark::resolve(screen, highlight))
+        .runs()
+        .filter_map(|highlight| Mark::resolve(screen, display, highlight))
         .collect();
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
         thumb: thumb_at(
-            shown.extent,
-            shown.down(),
+            standing.extent,
+            standing.down(),
             rows.max(1),
             &overlay.bar,
             theme.scrollbar,
@@ -159,13 +160,12 @@ fn prepare_range(
         cursor: Cursor::of(screen),
         width: screen.width(),
         bar,
-        offset_px: shown.offset_px,
-        glide: shown.glide,
+        offset_px: standing.offset_px,
+        glide: standing.glide,
     };
     let (built, starts) = paint_rows(display, paint, theme, overlay);
     Prepared {
         built,
-        first: shown.start,
         starts,
         marks,
     }
@@ -286,7 +286,7 @@ pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
 /// stands as it starts.
 pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usize, f64) {
     let shown = Indexed::of(screen, viewport, rows);
-    match shown.glide {
+    match shown.standing.glide {
         Some(glide) => {
             let down = (glide.segment.o0 / glide.row_px).floor();
             let down = if down > 0.0 { down as usize } else { 0 };
@@ -295,7 +295,7 @@ pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usiz
                 glide.segment.o0 - down as f64 * glide.row_px,
             )
         }
-        None => (shown.start, f64::from(shown.offset_px)),
+        None => (shown.start, f64::from(shown.standing.offset_px)),
     }
 }
 
@@ -312,12 +312,18 @@ pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowI
     (top, shown.end - shown.start)
 }
 
-/// The screen's rows a Frame shows, `rows[start..end]`, how far the first
-/// is drawn above the pane's top edge, and the glide they are held for.
-/// `extent` is where the first stands for the scrollbar alone.
+/// The screen's rows a Frame shows, `rows[start..end]`, counted from the
+/// first held one, and how they stand.
 struct Indexed {
     start: usize,
     end: usize,
+    standing: Standing,
+}
+
+/// How far the first row of a Frame is drawn above the pane's top edge, and
+/// the glide its rows are held for. `extent` is where the first stands for
+/// the scrollbar alone, and may be an estimate: no row is found by it.
+struct Standing {
     extent: ScrollExtent,
     offset_px: f32,
     glide: Option<FrameGlide>,
@@ -340,12 +346,19 @@ impl Indexed {
         let start = top.saturating_sub(plan.above);
         let end = top.saturating_add(plan.from_top).min(held);
         let extent = ScrollExtent { above: start, held };
-        Self::placed(start..end, extent, plan.place(top - start, end - start))
+        let placement = plan.place(top - start, end - start);
+        Self {
+            start,
+            end,
+            standing: Standing::placed(extent, placement),
+        }
     }
+}
 
-    /// Rows already read, in a view of `rows`. Only a rectangle's corners
-    /// still count them from the first held row: the scrollbar takes an
-    /// estimate, held to the track's end while the view is at the bottom.
+impl Standing {
+    /// Rows already read, in a view of `rows`, with none counted: the
+    /// scrollbar takes an estimate, held to the track's end while the view
+    /// is at the bottom.
     fn read(
         screen: &RenderView<'_>,
         display: &[RowSource<'_>],
@@ -353,20 +366,17 @@ impl Indexed {
         rows: usize,
     ) -> Self {
         let Some(first) = display.first().map(RowSource::id) else {
-            return Self::placed(0..0, ScrollExtent { above: 0, held: 0 }, placement);
+            return Self::placed(ScrollExtent { above: 0, held: 0 }, placement);
         };
-        let start = screen.index_of(first);
         let mut extent = screen.scroll_extent(first);
         if placement.bottom {
             extent.above = extent.held.saturating_sub(rows);
         }
-        Self::placed(start..start + display.len(), extent, placement)
+        Self::placed(extent, placement)
     }
 
-    fn placed(rows: Range<usize>, extent: ScrollExtent, placement: Placement) -> Self {
+    fn placed(extent: ScrollExtent, placement: Placement) -> Self {
         Self {
-            start: rows.start,
-            end: rows.end,
             extent,
             offset_px: placement.offset_px,
             glide: placement.glide.map(|glide| glide.standing(extent)),
@@ -740,7 +750,9 @@ struct Mark {
 
 enum Bounds {
     Linear(TextPoint, TextPoint),
-    Rect(Located, Located),
+    /// The same columns of these rows, counted from the Frame's first; they
+    /// may go on past its last.
+    Rect { rows: Range<usize>, cols: Range<u32> },
 }
 
 impl Mark {
@@ -754,17 +766,36 @@ impl Mark {
         }
     }
 
-    fn resolve(screen: &RenderView<'_>, highlight: &Highlight) -> Option<Self> {
-        match highlight.shape {
-            Shape::Linear => Some(Self::linear(highlight)),
-            Shape::Rect => Some(Self {
-                kind: highlight.kind,
-                bounds: Bounds::Rect(
-                    locate(screen, highlight.start)?,
-                    locate(screen, highlight.end)?,
-                ),
-            }),
-        }
+    fn resolve(
+        screen: &RenderView<'_>,
+        display: &[RowSource<'_>],
+        highlight: &Highlight,
+    ) -> Option<Self> {
+        let bounds = match highlight.shape {
+            Shape::Linear => return Some(Self::linear(highlight)),
+            Shape::Rect => Self::rect(screen, display, highlight)?,
+        };
+        Some(Self {
+            kind: highlight.kind,
+            bounds,
+        })
+    }
+
+    /// The one highlight laid by counting the rows held: its corners and the
+    /// Frame's first row from the first held one.
+    fn rect(
+        screen: &RenderView<'_>,
+        display: &[RowSource<'_>],
+        highlight: &Highlight,
+    ) -> Option<Bounds> {
+        let first = screen.index_of(display.first()?.id());
+        let a = locate(screen, highlight.start)?;
+        let b = locate(screen, highlight.end)?;
+        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
+        Some(Bounds::Rect {
+            rows: top.saturating_sub(first)..(bottom + 1).saturating_sub(first),
+            cols: a.col.min(b.col)..a.col.max(b.col),
+        })
     }
 }
 
@@ -779,12 +810,11 @@ impl Mark {
 /// - **Rect:** each point stands on the row of its line that holds its cell
 ///   at the view's width ([`locate`]); every row from the upper one to the
 ///   lower one spans the same columns, from the left point's to the right
-///   one's. The Frame's first row is held row `first`.
+///   one's.
 fn spans(
     highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
     starts: &[u32],
-    first: usize,
     theme: &TerminalTheme,
     block: Option<FrameCursor>,
 ) -> Vec<FrameSpan> {
@@ -828,15 +858,18 @@ fn spans(
                     span(index, clip(from), clip(to))
                 }));
             }
-            Bounds::Rect(a, b) => {
-                let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
-                let (left, right) = (a.col.min(b.col), a.col.max(b.col));
-                spans.extend(rows.iter().enumerate().filter_map(|(index, row)| {
-                    let cols = row.cells.len() as u32;
-                    (top..=bottom)
-                        .contains(&(first + index))
-                        .then(|| span(index, left.min(cols), right.min(cols)))
-                        .flatten()
+            Bounds::Rect {
+                rows: covered,
+                cols,
+            } => {
+                let covered = rows
+                    .iter()
+                    .enumerate()
+                    .take(covered.end)
+                    .skip(covered.start);
+                spans.extend(covered.filter_map(|(index, row)| {
+                    let width = row.cells.len() as u32;
+                    span(index, cols.start.min(width), cols.end.min(width))
                 }));
             }
         }

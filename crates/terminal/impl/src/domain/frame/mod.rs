@@ -237,6 +237,23 @@ pub struct Overlay<'a> {
     pub bar: Bar,
 }
 
+impl<'a> Overlay<'a> {
+    /// Its highlighted runs, the search's hits first.
+    fn runs(&self) -> impl Iterator<Item = &'a Highlight> {
+        self.found
+            .unwrap_or_default()
+            .iter()
+            .chain(self.highlights)
+    }
+
+    /// Whether it is laid by where rows stand among all those held, which
+    /// takes the whole history counted: a rectangle's corners may be far
+    /// from the rows shown. All else is laid by the rows' own ids.
+    pub(crate) fn needs_count(&self) -> bool {
+        self.runs().any(|run| run.shape == Shape::Rect)
+    }
+}
+
 /// How a view draws its scrollbar: its track's width, physical px; whether
 /// its thumb shows now; and the least part of the grid's height the thumb
 /// takes, so a long history leaves it something to grab.
