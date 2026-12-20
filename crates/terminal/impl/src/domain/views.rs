@@ -116,11 +116,15 @@
 //! - **The way ahead** ([`ahead`]). A view that moved, or glides, has the
 //!   record it comes to next read before its frame needs it, one at a time;
 //!   nothing it shows waits for that.
+//! - **The wait for a frame** ([`awaited`]). From the first thing missing
+//!   for a view's frame to that frame, or until none is to come, it is one
+//!   wait, whatever is read and wherever the view is moved meanwhile.
 
 #[cfg(test)]
 mod tests;
 
 mod ahead;
+mod awaited;
 pub(crate) mod corners;
 pub(crate) mod jump;
 pub(crate) mod opening;
@@ -261,6 +265,8 @@ pub struct Views {
     texts: u64,
     /// The next request for a record ahead of a view, the same way.
     aheads: u64,
+    /// The mark of the next wait for a frame, the same way.
+    waits: u64,
 }
 
 /// The lines of a screen no change of which was told yet: none above its
@@ -314,6 +320,8 @@ struct Row {
     wheel_up: Option<bool>,
     /// What was asked for ahead of it, the way it moves.
     ahead: Option<ahead::Ahead>,
+    /// Its wait for a frame, as long as it lasts.
+    awaited: Option<awaited::Wait>,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -568,6 +576,9 @@ pub enum Event {
         caret: Option<Caret>,
         thumb: Option<Thumb>,
     },
+    /// [`Effect::Draw`] showed nothing in `view`: what it misses is asked
+    /// for by now, or the frame on screen stays.
+    Undrawn { view: ViewId },
     /// What [`Effect::LookAhead`] found: the `record` missing first that
     /// way, or none near.
     Ahead {
@@ -919,6 +930,7 @@ impl Views {
             last: Attempt::default(),
             texts: 0,
             aheads: 0,
+            waits: 0,
         }
     }
 
@@ -1302,6 +1314,7 @@ impl Row {
             published: None,
             wheel_up: None,
             ahead: None,
+            awaited: None,
             grid,
             input,
             position: Position::Follow,
@@ -1515,6 +1528,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // The pointer's own events read what lies under it themselves.
     let reads = !matches!(event, Event::Pointer { .. } | Event::Under { .. });
     let seated = matches!(event, Event::Seated { .. });
+    let answered = match event {
+        Event::Seated { view, .. } | Event::Undrawn { view } => Some(view),
+        _ => None,
+    };
     let refresh = matches!(event, Event::Changed { .. } | Event::Blinked(_));
     // A glide folded or stopped goes where it went.
     let settles = seated || matches!(event, Event::Changed { .. } | Event::Stopped { .. });
@@ -1706,6 +1723,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         next.effects.splice(..0, before_draw);
     }
     next.effects.extend(after_draw);
+    after.settle_waits(state, answered, &next.effects);
     told.into_iter().chain(again).fold(next, Next::run)
 }
 
@@ -2095,6 +2113,10 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let next = next.caret_at(view, caret);
             under.into_iter().chain(look).fold(next, Next::run)
         }
+        // Nothing but its wait changes, ended by the update itself unless the
+        // view is found to lack something after all.
+        Event::Undrawn { view } if state.awaits_draw(view) => to(state.clone()),
+        Event::Undrawn { .. } => stay(),
         Event::Ahead {
             view,
             attempt,
@@ -2152,8 +2174,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             for row in next.rows.values_mut() {
                 if switched {
                     // Another buffer's lines: none of it is selected,
-                    // searched or read ahead.
+                    // searched, read ahead or waited for.
                     row.ahead = None;
+                    row.awaited = None;
                     row.selection = None;
                     row.taking = None;
                     row.opening = None;

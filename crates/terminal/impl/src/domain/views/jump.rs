@@ -258,7 +258,8 @@ impl Views {
         }
     }
 
-    fn placed(&self, view: ViewId) -> bool {
+    /// Whether where the exact height puts `view` is known.
+    pub(super) fn placed(&self, view: ViewId) -> bool {
         self.rows
             .get(&view)
             .and_then(|row| row.jump)

@@ -1159,9 +1159,10 @@ impl Feeder {
     /// stands, before anything else queued, so no later draw of the view
     /// starts from where it stood before. A fallen screen draws nothing,
     /// and neither does a frame that did not come out whole: the last one
-    /// stays.
+    /// stays, and the view is told so at once.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
         let Some((seated, made)) = self.whole_frame(draw, queue) else {
+            self.step_views(views::Event::Undrawn { view: draw.view }, queue);
             return;
         };
         let (caret, thumb) = self.put(draw, made);
