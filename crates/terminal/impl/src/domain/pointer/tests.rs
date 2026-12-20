@@ -14,6 +14,7 @@ use crate::domain::metrics::CellMetrics;
 use crate::domain::screen_for_tests::screen;
 use crate::domain::selection::LINE_END;
 use crate::domain::theme::{Rgba, TerminalTheme};
+use crate::domain::under::{LineRead, LinkRead, Moment, WordRead};
 use crate::domain::views::Metrics;
 
 /// 8 × 10 px cells at 2×: a cell 4 points wide, a row 5 tall.
@@ -91,7 +92,8 @@ fn drawn(
     }
 }
 
-/// What lies under `at` in that frame, the screen as it was drawn.
+/// What lies under `at` in that frame, all of it read, the screen as it was
+/// drawn.
 fn hit(
     em: &mut VtEmulator,
     cols: u16,
@@ -101,7 +103,26 @@ fn hit(
     at: CssPoint,
 ) -> Hit {
     let drawn = drawn(em, cols, rows, viewport, metrics);
-    super::hit(em, &drawn, at, true)
+    let Some(place) = Place::of(&drawn, at) else {
+        return Hit::default();
+    };
+    let now = Moment {
+        buffer: drawn.source.buffer,
+        revision: drawn.source.revision,
+    };
+    let word = WordRead::of(&drawn, &place).step(em, now);
+    let line = LineRead::of(&drawn, &place).step(em, now);
+    let link = place
+        .cell
+        .and_then(|_| LinkRead::over(&drawn, &place).step(em, now).expect("read"));
+    Hit {
+        text: Some(TextHit {
+            word: word.expect("read"),
+            line: Some(line.expect("read")),
+            ..TextHit::of(&place)
+        }),
+        link: link.map(|told| told.found),
+    }
 }
 
 /// The link a click at `at` in that frame opens.
@@ -180,15 +201,24 @@ fn the_word_and_the_line_under_the_pointer() {
     let hit = text_at(&mut em, 5.0, 6.0);
     assert_eq!(hit.row.start, point(0, 4));
     assert_eq!(hit.row.end, point(0, LINE_END));
-    let word = hit.word().expect("a word");
+    let word = hit.word.expect("a word");
     assert_eq!((word.unit.start, word.unit.end), (point(0, 3), point(0, 8)));
-    let line = hit.line().expect("the line as it was drawn");
+    let line = hit.line.expect("the line as it was drawn");
     assert_eq!(
         (line.start, line.end),
         (point(0, 0), point(0, LINE_END))
     );
     // The first row ends where the second starts.
     assert_eq!(text_at(&mut em, 1.0, 1.0).row.end, point(0, 4));
+}
+
+#[test]
+fn a_line_is_every_piece_of_it() {
+    let mut em = screen(4, 3, b"one\r\nabcdefgh\r\nx");
+    // `one` is above the view: its first row is `abcd`.
+    let line = text_at(&mut em, 1.0, 1.0).line.expect("the line");
+    assert_eq!(line.start, point(1, 0));
+    assert_eq!(line.end, point(1, LINE_END));
 }
 
 fn text_at(em: &mut VtEmulator, x: f64, y: f64) -> TextHit {

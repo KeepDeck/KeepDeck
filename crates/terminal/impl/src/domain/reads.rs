@@ -58,7 +58,9 @@ pub enum Source {
     /// source, as its view may have a frame prepared meanwhile. Its needs are
     /// of [`Priority::Background`], never ahead of a frame's.
     Jump(PassId),
-    /// The reading of the text under this view's pointer.
+    /// The reading of the text under this view's pointer, one at a time: for
+    /// its selection, [`Priority::Visible`], or else for the link there,
+    /// [`Priority::Background`].
     Text(ViewId),
 }
 

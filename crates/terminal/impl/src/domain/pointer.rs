@@ -1,15 +1,16 @@
 //! The pointer over a view: what the page tells of it, what lies under it
 //! in the view's text, and the cursor it shows there.
 //!
-//! - **Under the pointer** ([`hit`]) is the row of the view it is over —
+//! - **Under the pointer** ([`Hit`]) is the row of the view it is over —
 //!   the first or the last row shown when it is above or below the view —
 //!   and in it the cell under it, the boundary between cells nearest to
 //!   it (xterm's half-cell rounding; a wide character's tail is its
 //!   head's, so a boundary on it moves past it), the word and the line
 //!   there, and the link on that cell.
 //!   Where it is, the frame drawn tells alone ([`Place`]). The word, the
-//!   line and the link are read on the screen, and only while the row there
-//!   reads as it was drawn ([`Reading`]).
+//!   line and the link are read on the screen ([`super::under`]), each only
+//!   when it is taken, and only while the rows there read as they were
+//!   drawn.
 //! - **A drag past the view** scrolls it by xterm's amount: one line, and
 //!   up to fourteen more as the pointer goes up to 50 points past its
 //!   edge ([`drag_scroll`]).
@@ -24,10 +25,9 @@ mod tests;
 
 pub use place::Place;
 
-use std::ops::ControlFlow;
 use std::time::Duration;
 
-use keepdeck_vt::{Mods, Need, ShownRow, Toward, VtEmulator};
+use keepdeck_vt::{Mods, Need, ShownRow, VtEmulator};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,7 +35,7 @@ use super::display::Drawn;
 use super::frame::TextPoint;
 use super::gesture::CssPoint;
 use super::links::{self, Found, Link};
-use super::selection::{self, Unit, Word};
+use super::selection::{Unit, Word};
 
 /// The buttons a pointer event names: the one pressed or released, or the
 /// one held as it moves.
@@ -144,41 +144,28 @@ pub struct Hit {
 }
 
 /// The text under a pointer, where the frame drawn has it: the boundary
-/// nearest to it, its row, how far a drag scrolls the view (0 over it;
-/// positive below it), and what the row reads now.
+/// nearest to it, its row, and how far a drag there scrolls the view (0 over
+/// it; positive below it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextHit {
     pub point: TextPoint,
     pub row: Unit,
     pub beyond: i32,
-    pub reading: Reading,
-}
-
-/// What a row of the frame drawn reads on the screen now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reading {
-    /// What was drawn: the word under the pointer (none past the view's last
-    /// column), and the whole line.
-    Same { word: Option<Word>, line: Unit },
-    /// Something else, or it is gone: no more of it is known than where its
-    /// cells were drawn.
-    Changed,
-    /// Not told: this record of it is not in memory.
-    Need(Need),
+    /// The word there, if it was read: none past the view's last column.
+    pub word: Option<Word>,
+    /// The whole line there, if it was read.
+    pub line: Option<Unit>,
 }
 
 impl TextHit {
-    pub fn word(&self) -> Option<Word> {
-        match self.reading {
-            Reading::Same { word, .. } => word,
-            Reading::Changed | Reading::Need(_) => None,
-        }
-    }
-
-    pub fn line(&self) -> Option<Unit> {
-        match self.reading {
-            Reading::Same { line, .. } => Some(line),
-            Reading::Changed | Reading::Need(_) => None,
+    /// The text at `place`, with nothing of it read.
+    pub fn of(place: &Place) -> TextHit {
+        TextHit {
+            point: place.point,
+            row: place.row,
+            beyond: place.beyond,
+            word: None,
+            line: None,
         }
     }
 }
@@ -228,52 +215,10 @@ pub fn cursor(bar: bool, link: bool, crosshair: bool, tracking: bool) -> CursorK
     }
 }
 
-/// What lies under `at` in the view `drawn` shows, a frame of `screen`;
-/// `stands` while the screen is of the revision the frame was made from.
-pub fn hit(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -> Hit {
-    let Some(place) = Place::of(drawn, at) else {
-        return Hit::default();
-    };
-    let text = |reading| TextHit {
-        point: place.point,
-        row: place.row,
-        beyond: place.beyond,
-        reading,
-    };
-    let links = match links_of(screen, drawn, &place, stands) {
-        Ok(Some(links)) => links,
-        Ok(None) => {
-            return Hit {
-                text: Some(text(Reading::Changed)),
-                link: None,
-            }
-        }
-        Err(need) => {
-            return Hit {
-                text: Some(text(Reading::Need(need))),
-                link: None,
-            }
-        }
-    };
-    let line = place.row.start.line;
-    let cols = u32::from(drawn.source.cols);
-    let cell = place.word_cell(cols);
-    let mut word = None;
-    screen.scan(line, Toward::Newer, |_, text| {
-        word = selection::word_at(text, line, cell, place.row, cols);
-        ControlFlow::Break(())
-    });
-    let line = selection::line_of(screen, line);
-    let link = place.cell.and_then(|cell| links::link_at(&links, cell, 0));
-    Hit {
-        text: Some(text(Reading::Same { word, line })),
-        link: link.cloned(),
-    }
-}
-
-/// The link a click at `at` in the view [`hit`] reads opens: one on the
-/// cell under it, else one a cell from it along its row ([`links::PAD`]).
-/// None over a row that does not read as it was drawn.
+/// The link a click at `at` opens in the view `drawn` shows, a frame of
+/// `screen`; `stands` while the screen is of the revision the frame was made
+/// from. One on the cell under it, else one a cell from it along its row
+/// ([`links::PAD`]); none over a row that does not read as it was drawn.
 pub fn link(screen: &mut VtEmulator, drawn: &Drawn, at: CssPoint, stands: bool) -> Option<Link> {
     let place = Place::of(drawn, at)?;
     let spot = place.spot?;

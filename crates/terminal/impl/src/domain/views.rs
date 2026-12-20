@@ -88,10 +88,11 @@
 //!   an Option+click and shows the link under it underlined — read again
 //!   each time the view is drawn anew while the pointer stays still over
 //!   it, as its text may have moved, and once for each cell it moves to
-//!   ([`over`]). Each view keeps its selection, which a person's input, a
-//!   switch of the screens and the history's eviction clear, and tells
-//!   whether it has one and what the pointer shows over it when that
-//!   changes.
+//!   ([`over`]). A word or a line it selects that is not in memory is taken
+//!   once it is read ([`taking`]). Each view keeps its selection, which a
+//!   person's input, a switch of the screens and the history's eviction
+//!   clear, and tells whether it has one and what the pointer shows over it
+//!   when that changes.
 //! - **The scrollbar** follows the display's style: beside the grid,
 //!   always shown, or over it, shown while the view scrolls and a second
 //!   after, and while the pointer is over it. Its thumb stands where the
@@ -121,8 +122,9 @@ mod press;
 pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
+pub(crate) mod taking;
 
-pub(crate) use press::{over_text, reads_text, takes_link};
+pub(crate) use press::{over_text, reads_text, takes, takes_link};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -143,7 +145,7 @@ use super::layout::{Listed, ViewId};
 use super::links;
 use super::metrics::CellMetrics;
 use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
-use super::reads::{RequestId, Reserve};
+use super::reads::{Priority, RequestId, Reserve};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
     self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
@@ -319,6 +321,8 @@ struct Row {
     preedit: Option<String>,
     /// Its selection: one with nothing in it still anchors a Shift+click.
     selection: Option<Selection>,
+    /// What of its selection is still read.
+    taking: Option<taking::Taking>,
     /// What the pointer pressed in it and holds.
     press: Option<Press>,
     /// The buttons the program heard pressed in it, until it hears them
@@ -581,6 +585,17 @@ pub enum Event {
         pointer: Pointer,
         came: over::Came,
     },
+    /// The reading for `ask` of `view`'s selection came to `came`: told
+    /// right after the pointer, unless what it takes came with it, and as the
+    /// reading goes on ([`Effect::Take`]).
+    Took {
+        view: ViewId,
+        ask: taking::Ask,
+        came: taking::Came,
+    },
+    /// The pointer just told needs no more read for the end of `view`'s
+    /// selection.
+    Settled { view: ViewId },
     /// The record asked for by `request` ([`Effect::ReadText`]) is loaded.
     TextLoaded { view: ViewId, request: RequestId },
     /// It cannot be read.
@@ -690,16 +705,23 @@ pub enum Effect {
     /// Tell `view` what lies under its still `pointer`, in the frame last
     /// shown ([`Event::Under`]).
     Under { view: ViewId, pointer: Pointer },
-    /// Read this record whole for the link under `view`'s pointer, behind
-    /// what the views show: it takes the place of the one asked for before.
+    /// Read this record whole for the text under `view`'s pointer: it takes
+    /// the place of the one asked for before.
     ReadText {
         view: ViewId,
         request: RequestId,
         reserve: Reserve,
+        priority: Priority,
     },
-    /// Nothing waits for this request of `view`'s any more: drop it, and the
-    /// reading that did.
-    DropText { view: ViewId, request: RequestId },
+    /// No reading of `view`'s text is waited for any more: drop them, and
+    /// the request they wait for.
+    DropText {
+        view: ViewId,
+        request: Option<RequestId>,
+    },
+    /// Go on with the reading for `ask` of `view`'s selection, and tell what
+    /// it comes to ([`Event::Took`]).
+    Take { view: ViewId, ask: taking::Ask },
     /// Go on with the reading that waited for `request` and tell `view` what
     /// lies under its still `pointer` ([`Event::Under`]).
     GoOn {
@@ -1194,6 +1216,7 @@ impl Row {
             glide: None,
             preedit: None,
             selection: None,
+            taking: None,
             press: None,
             heard: press::Heard::default(),
             hover: Hover::default(),
@@ -1279,6 +1302,17 @@ impl Row {
             self.step_active = true;
             self.step_quiet = true;
         }
+    }
+
+    /// The readings of its text dropped once it stands as `now`, or is gone.
+    fn drops(&self, view: ViewId, now: Option<&Row>) -> Option<Effect> {
+        let over = now.map_or(over::Over::Idle, |row| row.over);
+        let taking = now.and_then(|row| row.taking);
+        let request = match self.taking.filter(|_| taking.is_none()) {
+            Some(taking) => taking.request(),
+            None => Some(self.over.dropped(&over)?),
+        };
+        Some(Effect::DropText { view, request })
     }
 
     /// Whether it has a selection with something in it.
@@ -1381,6 +1415,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let mut before_draw = Vec::new();
     let mut after_draw = Vec::new();
     let mut moved = Vec::new();
+    let mut freed = Vec::new();
     let told: Vec<Effect> = after
         .rows
         .iter_mut()
@@ -1431,11 +1466,11 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     });
                 }
             }
-            before_draw.extend(
-                before
-                    .and_then(|old| old.over.dropped(&row.over))
-                    .map(|request| Effect::DropText { view, request }),
-            );
+            before_draw.extend(before.and_then(|old| old.drops(view, Some(row))));
+            if before.is_some_and(|old| old.taking.is_some()) && row.taking.is_none() {
+                // No link was looked for meanwhile.
+                freed.extend(row.hovering.map(|pointer| Effect::Under { view, pointer }));
+            }
             let had = before.is_some_and(Row::selects);
             let hover = before.map_or(Hover::default(), |before| before.hover);
             let selected = (row.selects() != had).then_some(Effect::Selected {
@@ -1493,15 +1528,15 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             Effect::Gone(view) | Effect::Release(view) if !after.rows.contains_key(view) => {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
-                    let dropped = row.over.dropped(&over::Over::Idle);
-                    let view = *view;
-                    before_draw.extend(dropped.map(|request| Effect::DropText { view, request }));
+                    before_draw.extend(row.drops(*view, None));
                 }
             }
             _ => {}
         }
         true
     });
+    freed.retain(|under| !again.contains(under));
+    again.extend(freed);
     if !before_draw.is_empty() {
         next.effects.splice(..0, before_draw);
     }
@@ -1528,8 +1563,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             for row in next.rows.values_mut() {
                 row.rebase(at);
             }
+            let going = taking::closed(&mut next);
             let shown = next.listed.clone();
-            next.drawn_now(shown)
+            going.into_iter().fold(next.drawn_now(shown), Next::run)
         }
         Event::Held(held) if held == state.held => stay(),
         Event::Held(held) => to(Views {
@@ -1653,6 +1689,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.jump = None;
                 row.reveal = None;
                 row.selection = None;
+                row.taking = None;
                 row.quiet_pending_steps();
             }
             let order: Vec<ViewId> = next
@@ -1897,10 +1934,13 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             pointer,
             came,
         } => over::sought(state, view, pointer, came),
-        Event::TextLoaded { view, request } => over::recorded(state, view, request, true),
-        Event::TextFailed { view, request } => over::recorded(state, view, request, false),
+        Event::Took { view, ask, came } => taking::took(state, view, ask, came),
+        Event::Settled { view } => taking::settled(state, view),
+        Event::TextLoaded { view, request } => recorded(state, view, request, true),
+        Event::TextFailed { view, request } => recorded(state, view, request, false),
         Event::SelectAll { view, first, last } => state.changed(view, |row| {
             row.selection = Some(Selection::all(first, last));
+            row.taking = None;
         }),
         Event::Buffer { alt, history } => {
             let switched = state.buffer.is_some_and(|(was, _)| was != alt);
@@ -1916,6 +1956,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     // Another buffer's lines: none of it is selected or
                     // searched.
                     row.selection = None;
+                    row.taking = None;
                     row.link = None;
                     row.over = over::Over::Idle;
                     row.finding = None;
@@ -1924,7 +1965,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.clear_steps();
                     row.deferred = None;
                 } else {
+                    let had = row.selection.is_some();
                     row.selection = row.selection.and_then(|selection| selection.clamp(first));
+                    if had && row.selection.is_none() {
+                        row.taking = None;
+                    }
                     row.link = row.link.take().filter(|link| link.start.line >= first);
                 }
             }
@@ -2068,6 +2113,18 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
     }
 }
 
+/// The record `request` named for the text under `view`'s pointer is
+/// `loaded`, or cannot be read: told to whichever reading waits for it.
+fn recorded(
+    state: &Views,
+    view: ViewId,
+    request: RequestId,
+    loaded: bool,
+) -> Next<Views, Effect> {
+    taking::recorded(state, view, request, loaded)
+        .unwrap_or_else(|| over::recorded(state, view, request, loaded))
+}
+
 /// The views `listed` laid out on `next` — `state` with the facts it is
 /// counted with as they are now — as the routes lay them out, none twice:
 /// each counted in cells from what it is measured by, with the display's
@@ -2108,6 +2165,7 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
             row.hovering = None;
             row.link = None;
             row.over = over::Over::Idle;
+            row.taking = None;
             row.hover = Hover::default();
         }
     }

@@ -46,14 +46,16 @@
 //! there. The exact height a thumb's jump takes is counted here a portion at
 //! a time, as the queue of jumps ([`crate::domain::jumps`]) says, each next
 //! one behind whatever waits in this inbox. The link under a pointer is read
-//! here too; a reading that misses a record is kept until its view says it
-//! goes on ([`hovering`]). It decides nothing.
+//! here too, and so are the word and the line a selection takes; a reading
+//! that cannot be told yet is kept until its view says it goes on
+//! ([`hovering`], [`taking`]). It decides nothing.
 
 mod hovering;
 mod jumping;
 mod reading;
 mod seating;
 mod spilling;
+mod taking;
 mod window;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -82,13 +84,15 @@ use crate::domain::links::Link;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::spilling::Spilling;
-use crate::domain::pointer::{self, Hit, Pointer};
+use crate::domain::pointer::{self, Pointer};
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
 use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::under::TextRead;
 use crate::domain::views::published::Published;
+use crate::domain::views::taking::{Ask, Part};
 use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
@@ -200,6 +204,10 @@ enum Step {
     /// What lies under a view's still pointer read again, once the frame
     /// just shown is told.
     Under { view: ViewId, pointer: Pointer },
+    /// A drag's pointer read again there.
+    Hit { view: ViewId, pointer: Pointer },
+    /// The reading for a part of a view's selection gone on with.
+    Take { view: ViewId, ask: Ask },
     /// Retry the coalesced read needs after a frame close or ready signal.
     Reads,
     /// The terminal is freed and its views let go: the screen goes, its
@@ -257,9 +265,12 @@ pub(super) struct Feeder {
     jumps: Jumps,
     /// What their current pass counts.
     counted: Option<jumping::Counted>,
-    /// The readings of the text under the views' pointers that wait for a
+    /// The readings of the links under the views' pointers that wait for a
     /// record, one a view at most.
     texts: BTreeMap<ViewId, hovering::Parked>,
+    /// The readings for the views' selections that are not over, each by the
+    /// part it is for.
+    takings: BTreeMap<(ViewId, Part), TextRead>,
     /// Whether the budget holds a waiting request for this sender's reads.
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
@@ -319,6 +330,7 @@ impl Feeder {
             jumps: Jumps::default(),
             counted: None,
             texts: BTreeMap::new(),
+            takings: BTreeMap::new(),
             read_waiting: false,
             spilling: Spilling::new(),
             window: window::WindowDriver::new(),
@@ -554,29 +566,6 @@ impl Feeder {
         }
     }
 
-    /// The pointer over `view` that presses, holds or lets go, as its views
-    /// hear it: with what lies under it in the frame `shows` gives —
-    /// nothing, when the views do without it ([`views::reads_text`]) or no
-    /// frame can tell: the pointer is heard all the same — whether the
-    /// program hears the mouse and, for a press, what the view shows on
-    /// screen. One that holds nothing is told by [`Feeder::hover`]. None for
-    /// a fallen screen.
-    fn hit(&mut self, view: ViewId, pointer: Pointer, shows: Shows) -> Option<views::Event> {
-        let tracking = self.tracking()?;
-        let hit = self.under(view, pointer, tracking, shows);
-        let seen = match pointer.action {
-            pointer::Action::Down => self.seen(view),
-            pointer::Action::Move | pointer::Action::Up => None,
-        };
-        Some(views::Event::Pointer {
-            view,
-            pointer,
-            hit,
-            tracking,
-            seen,
-        })
-    }
-
     /// What `view` shows on screen, while the screen and the view are still
     /// as it was drawn of them.
     fn seen(&mut self, view: ViewId) -> Option<views::Seen> {
@@ -590,25 +579,6 @@ impl Feeder {
     fn tracking(&self) -> Option<bool> {
         let mouse = self.screen.as_ref()?.modes().mouse;
         Some(mouse.reported() != MouseTracking::Off)
-    }
-
-    /// What lies under `pointer` over `view` in the frame `shows` gives;
-    /// nothing when the views do without it or the frame cannot tell.
-    fn under(
-        &mut self,
-        view: ViewId,
-        pointer: Pointer,
-        tracking: bool,
-        shows: Shows,
-    ) -> Box<Hit> {
-        if !views::reads_text(&self.views, view, pointer, tracking) {
-            return Box::default();
-        }
-        let hit = shows(self, view).and_then(|drawn| {
-            let (screen, stands) = self.reads(view, &drawn)?;
-            Some(pointer::hit(screen, &drawn, pointer.at, stands))
-        });
-        Box::new(hit.unwrap_or_default())
     }
 
     /// The link a click at `point` of `view` opens, in the frame on screen;
@@ -678,15 +648,15 @@ impl Feeder {
                 }));
                 Flow::On
             }
-            Route::Pointer { view, pointer } if pointer.free() => {
+            Route::Pointer { view, pointer } => {
                 let mut queue = VecDeque::new();
-                self.hover(view, pointer, hovering::Asked::Moved, &mut queue);
+                if pointer.free() {
+                    self.hover(view, pointer, hovering::Asked::Moved, &mut queue);
+                } else {
+                    self.touch(view, pointer, Self::on_screen, &mut queue);
+                }
                 self.run_steps(queue)
             }
-            Route::Pointer { view, pointer } => match self.hit(view, pointer, Self::on_screen) {
-                Some(event) => self.steps(Step::Views(event)),
-                None => Flow::On,
-            },
         }
     }
 
@@ -805,6 +775,10 @@ impl Feeder {
                     Step::Under { view, pointer } => {
                         self.hover(view, pointer, hovering::Asked::Still, &mut queue);
                     }
+                    Step::Hit { view, pointer } => {
+                        self.touch(view, pointer, Self::just_shown, &mut queue);
+                    }
+                    Step::Take { view, ask } => self.take(view, ask, &mut queue),
                     Step::Reads => reads_due = true,
                     Step::Gone => {
                         self.shown.forget(self.session);
@@ -1095,9 +1069,7 @@ impl Feeder {
                 }
             }
             views::Effect::Hit { view, pointer } => {
-                if let Some(event) = self.hit(view, pointer, Self::just_shown) {
-                    queue.push_back(Step::Views(event));
-                }
+                queue.push_back(Step::Hit { view, pointer });
             }
             views::Effect::Under { view, pointer } => {
                 queue.push_back(Step::Under { view, pointer });
@@ -1106,17 +1078,19 @@ impl Feeder {
                 view,
                 request,
                 reserve,
+                priority,
             } => self.queue_read(
                 reads::Event::Need {
                     source: reads::Source::Text(view),
                     request,
                     reserve,
                     kind: reads::ReadKind::Full,
-                    priority: reads::Priority::Background,
+                    priority,
                 },
                 queue,
             ),
             views::Effect::DropText { view, request } => self.drop_text(view, request, queue),
+            views::Effect::Take { view, ask } => queue.push_back(Step::Take { view, ask }),
             views::Effect::GoOn {
                 view,
                 request,

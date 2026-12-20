@@ -8,7 +8,7 @@ use super::super::*;
 use crate::domain::frame::TextPoint;
 use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
-use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, Reading, TextHit};
+use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
 use crate::domain::selection::{Kind, Unit, Word, LINE_END};
 use crate::domain::theme::Rgba;
 
@@ -135,13 +135,11 @@ fn text(line: u64, col: u32, beyond: i32) -> TextHit {
         point: point(line, col),
         row: unit(line, 0, LINE_END),
         beyond,
-        reading: Reading::Same {
-            word: Some(Word {
-                unit: unit(line, col, col + 3),
-                blank: false,
-            }),
-            line: unit(line, 0, LINE_END),
-        },
+        word: Some(Word {
+            unit: unit(line, col, col + 3),
+            blank: false,
+        }),
+        line: Some(unit(line, 0, LINE_END)),
     }
 }
 
@@ -386,13 +384,10 @@ fn the_right_button_takes_the_word_unless_the_selection_holds_it_or_it_is_spaces
     );
     // Spaces: nothing.
     let mut blank = text(9, 0, 0);
-    blank.reading = Reading::Same {
-        word: Some(Word {
-            unit: unit(9, 0, 4),
-            blank: true,
-        }),
-        line: unit(9, 0, LINE_END),
-    };
+    blank.word = Some(Word {
+        unit: unit(9, 0, 4),
+        blank: true,
+    });
     on(&mut views, right(blank, false));
     assert_eq!(selection_of(&views).map(|s| s.range().0), Some(point(3, 5)));
     // The program hearing the mouse: it hears it instead.

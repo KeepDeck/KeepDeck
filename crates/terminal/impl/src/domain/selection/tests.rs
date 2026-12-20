@@ -102,13 +102,6 @@ fn a_wide_character_is_one_cluster_of_two_cells() {
     assert_eq!(word(&mut em, 0, 4, WHOLE, 40), Some((3, 9, false)));
 }
 
-#[test]
-fn a_line_is_every_piece_of_it() {
-    let mut em = screen(4, 3, b"one\r\nabcdefgh\r\nx");
-    assert_eq!(line_of(&mut em, LineNo(1)).start, point(1, 0));
-    assert_eq!(line_of(&mut em, LineNo(1)).end, point(1, LINE_END));
-}
-
 // ---- the model ----
 
 #[test]

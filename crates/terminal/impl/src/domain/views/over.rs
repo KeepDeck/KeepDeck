@@ -15,6 +15,9 @@
 //!   is missing right after it was loaded, leaves the cell with no link, and
 //!   is not asked for again until a reading does without it or the pointer
 //!   leaves the text.
+//! - **A selection goes first.** While a word or a line of it is read
+//!   ([`super::taking`]) no link is looked for; once it is not, what lies
+//!   under the pointer is asked again.
 //! - **An open frame** is not waited for: nothing of it is drawn, and the
 //!   screen's change that closes it draws the view anew. The terminal's
 //!   machine says how long that may take at most.
@@ -25,7 +28,7 @@ use super::{Effect, ViewId, Views};
 use crate::domain::frame::TextPoint;
 use crate::domain::links::Found;
 use crate::domain::pointer::Pointer;
-use crate::domain::reads::{RequestId, Reserve};
+use crate::domain::reads::{Priority, RequestId, Reserve};
 
 /// How the reading of the link under a view's pointer stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -137,6 +140,7 @@ pub(super) fn sought(
                     view,
                     request,
                     reserve,
+                    priority: Priority::Background,
                 });
                 Over::Waiting {
                     cell,

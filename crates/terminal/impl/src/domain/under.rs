@@ -10,7 +10,8 @@
 //!   as they were drawn.
 //! - **A line** stands on its rows being where they were; only the one under
 //!   the pointer has to read the same, as a program may be writing on the
-//!   rest.
+//!   rest. Once the screen is of another revision than the frame, all of them
+//!   drawn have to: a history printed again may have another text there.
 //! - **A link** stands on every row the text it was found in reaches
 //!   ([`link`]).
 //! - **Between the parts** are kept how far the reading came and which rows
@@ -32,7 +33,7 @@ use keepdeck_vt::{LineNo, LineText, Need, RowId, ScanStop, Toward, VtEmulator};
 use super::display::Drawn;
 use super::frame::{RowPrint, TextPoint};
 use super::pointer::Place;
-use super::selection::{word_at, Unit, Word, LINE_END};
+use super::selection::{word_at, Kind, Unit, Word, LINE_END};
 
 /// Why a reading has no answer. The first two wait: the same reading goes on
 /// when asked again. The others are its end.
@@ -265,6 +266,64 @@ impl Lines {
     }
 }
 
+/// What a selection takes whole where the pointer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grain {
+    Word,
+    Line,
+}
+
+impl Grain {
+    /// What a selection of `kind` takes; none by cells.
+    pub fn of(kind: Kind) -> Option<Grain> {
+        match kind {
+            Kind::Cells => None,
+            Kind::Words => Some(Grain::Word),
+            Kind::Lines => Some(Grain::Line),
+        }
+    }
+
+    /// The kind of a selection that takes it.
+    pub fn kind(self) -> Kind {
+        match self {
+            Grain::Word => Kind::Words,
+            Grain::Line => Kind::Lines,
+        }
+    }
+}
+
+/// What was read for a selection: the word, none past the view's last
+/// column, or the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Word(Option<Word>),
+    Line(Unit),
+}
+
+/// A reading of what a selection takes under a pointer.
+#[derive(Clone, Debug)]
+pub enum TextRead {
+    Word(WordRead),
+    Line(LineRead),
+}
+
+impl TextRead {
+    pub fn of(grain: Grain, drawn: &Drawn, place: &Place) -> TextRead {
+        match grain {
+            Grain::Word => TextRead::Word(WordRead::of(drawn, place)),
+            Grain::Line => TextRead::Line(LineRead::of(drawn, place)),
+        }
+    }
+
+    /// What it takes, read on `screen` as it is `now`.
+    pub fn step(&mut self, screen: &mut VtEmulator, now: Moment) -> Result<Taken, Untold> {
+        match self {
+            TextRead::Word(read) => read.step(screen, now).map(Taken::Word),
+            TextRead::Line(read) => read.step(screen, now).map(Taken::Line),
+        }
+    }
+}
+
 /// A reading of the word under a pointer. Its line is of one record, so it
 /// is read whole each time.
 #[derive(Clone, Debug)]
@@ -319,6 +378,8 @@ impl WordRead {
 #[derive(Clone, Debug)]
 pub struct LineRead {
     seen: Seen,
+    /// The revision the frame was made at.
+    drawn: u64,
     line: LineNo,
     older: Walk,
     newer: Walk,
@@ -330,6 +391,7 @@ impl LineRead {
         let line = place.row.start.line;
         LineRead {
             seen: Seen::of(drawn, place, |_| true),
+            drawn: drawn.source.revision,
             line,
             older: Walk::older(line),
             newer: Walk::newer(line),
@@ -351,8 +413,12 @@ impl LineRead {
         let first = self.older.go(screen, &mut self.lines)?;
         let last = self.newer.go(screen, &mut self.lines)?;
         let pieces = first..=last;
-        self.seen
-            .check(screen, |_, row| pieces.contains(&row.id.line), own)?;
+        let revised = now.revision != self.drawn;
+        self.seen.check(
+            screen,
+            |_, row| pieces.contains(&row.id.line),
+            |index| revised || own(index),
+        )?;
         self.rejoin(screen)?;
         Ok(Unit {
             start: TextPoint {

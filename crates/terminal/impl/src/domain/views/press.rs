@@ -26,6 +26,8 @@
 //! - **The right button** takes the word under it, unless the selection
 //!   holds the pointer or the word is spaces — not while the program hears
 //!   the mouse.
+//! - **A word or a line not in memory** is taken once it is read: until then
+//!   the selection goes by cells ([`super::taking`]).
 //! - **A move with no button** underlines the link under it — none while
 //!   the view glides, or until a record of the history it takes is read
 //!   ([`over`]) — and the cursor it shows follows
@@ -42,6 +44,7 @@ use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
 
 use super::jump::Intent;
+use super::taking::{Ask, Part};
 use super::{
     cell_at, css_px, over, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
 };
@@ -51,6 +54,7 @@ use crate::domain::links::Found;
 use crate::domain::pointer::{self, Action, Button, Hit, Hover, Pointer, TextHit};
 use crate::domain::selection::{Kind, Selection, Unit};
 use crate::domain::terminal::Grid;
+use crate::domain::under::Grain;
 
 /// What a pointer event over a view is read against.
 struct Context {
@@ -136,8 +140,52 @@ pub(crate) fn reads_text(state: &Views, view: ViewId, pointer: Pointer, tracking
     }
 }
 
+/// What `pointer` over `view` takes whole at `text`, for which part of the
+/// selection; none when the cells there are enough.
+pub(crate) fn takes(
+    state: &Views,
+    view: ViewId,
+    pointer: Pointer,
+    tracking: bool,
+    text: &TextHit,
+) -> Option<Ask> {
+    let cx = context(state, view, tracking)?;
+    let row = state.rows.get(&view)?;
+    let ask = |part, grain| Ask {
+        part,
+        grain,
+        behind: false,
+    };
+    match (pointer.action, pointer.button) {
+        (Action::Down, _) if reports(&cx, pointer) => None,
+        (Action::Down, Button::Left) => match (extended(row, &cx, pointer), pointer.clicks) {
+            (Some(selection), _) => ending(selection.kind, text).map(|grain| ask(Part::End, grain)),
+            (None, 0 | 1) => None,
+            (None, 2) => Some(ask(Part::Start, Grain::Word)),
+            (None, _) => Some(ask(Part::Start, Grain::Line)),
+        },
+        (Action::Down, Button::Right) => {
+            (!cx.tracking && !held(row, text)).then(|| ask(Part::Whole, Grain::Word))
+        }
+        // What the program hears moves no selection.
+        (Action::Move, button) if !row.heard.holds(button) => {
+            let start = row.taking.and_then(|taking| taking.start());
+            let kind = match start {
+                Some(grain) => grain.kind(),
+                None => row.selection?.kind,
+            };
+            ending(kind, text).map(|grain| Ask {
+                behind: start.is_some(),
+                ..ask(Part::End, grain)
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Whether `pointer` over `view` shows the link under it: it holds nothing
-/// and is over the text, which does not glide under it.
+/// and is over the text, which does not glide under it, and no word or line
+/// is still read for the selection.
 pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking: bool) -> bool {
     context(state, view, tracking)
         .zip(state.rows.get(&view))
@@ -146,6 +194,7 @@ pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking
                 && !over_bar(&cx, row, pointer.at)
                 && within(&cx, row.grid, pointer)
                 && row.glide.is_none()
+                && row.taking.is_none()
         })
 }
 
@@ -288,6 +337,7 @@ fn handle(
     match (pointer.action, row.press) {
         (Action::Down, _) => {
             row.press = None;
+            row.taking = None;
             // Whatever press of it was heard before is over.
             row.heard.set(pointer.button, false);
             down(row, &mut attempt, cx, pointer, &hit, seen, &mut done);
@@ -424,11 +474,9 @@ fn down(
     };
     match pointer.button {
         Button::Left => {
-            row.selection = match row.selection {
-                Some(selection) if pointer.mods.shift && !cx.tracking => {
-                    Some(selection.to(head(&selection, &text)))
-                }
-                _ => match pointer.clicks {
+            row.selection = match extended(row, cx, pointer) {
+                Some(selection) => Some(selection.to(head(&selection, &text))),
+                None => match pointer.clicks {
                     0 | 1 => Some(Selection::new(
                         Unit::at(text.point),
                         Kind::Cells,
@@ -436,8 +484,8 @@ fn down(
                     )),
                     clicks => {
                         let taken = match clicks {
-                            2 => text.word().map(|word| (word.unit, Kind::Words)),
-                            _ => text.line().map(|line| (line, Kind::Lines)),
+                            2 => text.word.map(|word| (word.unit, Kind::Words)),
+                            _ => text.line.map(|line| (line, Kind::Lines)),
                         };
                         let (unit, kind) = taken.unwrap_or((Unit::at(text.point), Kind::Cells));
                         Some(Selection::new(unit, kind, false))
@@ -455,10 +503,8 @@ fn down(
             });
         }
         Button::Right if !cx.tracking => {
-            let held = row
-                .selection
-                .is_some_and(|selection| selection.has() && selection.holds(text.point));
-            if let Some(word) = text.word().filter(|word| !word.blank && !held) {
+            let held = held(row, &text);
+            if let Some(word) = text.word.filter(|word| !word.blank && !held) {
                 row.selection = Some(Selection::new(word.unit, Kind::Words, false));
             }
         }
@@ -483,7 +529,9 @@ fn drag(
     };
     if pointer.action == Action::Up {
         row.press = None;
-        let small = row.selection.is_none_or(|selection| selection.small());
+        // A word or a line still read is more than a cell.
+        let small =
+            row.taking.is_none() && row.selection.is_none_or(|selection| selection.small());
         if alt.is_some() && pointer.mods.alt && small && row.at_bottom() {
             done.effects
                 .push(Effect::Cursor(cell_at(pointer.at, cx.metrics, cx.size)));
@@ -507,11 +555,30 @@ fn drag(
     });
 }
 
+/// The selection a press of the left button moves the end of: with Shift,
+/// the one there is.
+fn extended(row: &Row, cx: &Context, pointer: Pointer) -> Option<Selection> {
+    row.selection
+        .filter(|_| pointer.mods.shift && !cx.tracking)
+}
+
+/// Whether `row`'s selection holds the pointer at `text`.
+fn held(row: &Row, text: &TextHit) -> bool {
+    row.selection
+        .is_some_and(|selection| selection.has() && selection.holds(text.point))
+}
+
+/// What the end of a selection of `kind` takes whole at `text`: past the
+/// view's edge no word, as the edge row's own end is taken ([`head`]).
+fn ending(kind: Kind, text: &TextHit) -> Option<Grain> {
+    Grain::of(kind).filter(|grain| *grain == Grain::Line || text.beyond == 0)
+}
+
 /// What `selection`'s end takes under `text`: by its kind; past the view's
 /// edge, the edge row's end or start — a rectangle keeps the column. A row
 /// that cannot be read as it is seen gives its cells alone.
 fn head(selection: &Selection, text: &TextHit) -> Unit {
-    if let Some(line) = text.line().filter(|_| selection.kind == Kind::Lines) {
+    if let Some(line) = text.line.filter(|_| selection.kind == Kind::Lines) {
         return line;
     }
     let edge = match text.beyond {
@@ -522,7 +589,7 @@ fn head(selection: &Selection, text: &TextHit) -> Unit {
     };
     match (edge, selection.kind) {
         (Some(edge), _) => Unit::at(edge),
-        (None, Kind::Words) => text.word().map_or(Unit::at(text.point), |word| word.unit),
+        (None, Kind::Words) => text.word.map_or(Unit::at(text.point), |word| word.unit),
         (None, _) => Unit::at(text.point),
     }
 }

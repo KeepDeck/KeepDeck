@@ -271,38 +271,6 @@ pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u3
     })
 }
 
-/// The whole logical line `line` is a piece of: from the start of its
-/// first piece to the end of its last.
-pub fn line_of(screen: &mut VtEmulator, line: LineNo) -> Unit {
-    let mut first = line;
-    screen.scan(line, Toward::Older, |at, text| {
-        first = at;
-        if text.continues() {
-            ControlFlow::Continue(())
-        } else {
-            ControlFlow::Break(())
-        }
-    });
-    let mut last = line;
-    screen.scan(line, Toward::Newer, |at, text| {
-        if at != line && !text.continues() {
-            return ControlFlow::Break(());
-        }
-        last = at;
-        ControlFlow::Continue(())
-    });
-    Unit {
-        start: TextPoint {
-            line: first,
-            col: 0,
-        },
-        end: TextPoint {
-            line: last,
-            col: LINE_END,
-        },
-    }
-}
-
 /// The text `selection` copies from `screen`, read at `width` for a
 /// rectangle; none when it holds none.
 pub fn copy(screen: &mut VtEmulator, selection: &Selection, width: usize) -> Option<Clip> {

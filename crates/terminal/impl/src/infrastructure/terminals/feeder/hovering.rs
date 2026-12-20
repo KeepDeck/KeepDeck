@@ -99,16 +99,20 @@ impl Feeder {
         self.tell_over(view, pointer, tracking, Asked::Still, told, queue);
     }
 
-    /// `request` of `view`'s withdrawn, with the reading that waited for it.
+    /// Every reading of `view`'s text let go, its selection's too, and the
+    /// `request` one waited for withdrawn.
     pub(super) fn drop_text(
         &mut self,
         view: ViewId,
-        request: RequestId,
+        request: Option<RequestId>,
         queue: &mut VecDeque<Step>,
     ) {
         self.texts.remove(&view);
-        let source = Source::Text(view);
-        self.queue_read(reads::Event::Cancel { source, request }, queue);
+        self.takings.retain(|&(of, _), _| of != view);
+        if let Some(request) = request {
+            let source = Source::Text(view);
+            self.queue_read(reads::Event::Cancel { source, request }, queue);
+        }
     }
 
     /// The link under `pointer` over `view`'s text, read anew unless the
