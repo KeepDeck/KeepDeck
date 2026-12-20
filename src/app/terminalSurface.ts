@@ -39,12 +39,15 @@ export interface TerminalSurface {
 /** What a hole calls on: its terminal's links, each at the point clicked
  * (CSS px from the hole's top-left) — opens the one a Cmd-click found
  * there, and tells a plain click on one how to open it — the find the
- * hole's Cmd+F asks for, and what its view tells of its search. */
+ * hole's Cmd+F asks for, what its view tells of its search, and whether
+ * the frame it is to show is late: told as that changes, and no more once
+ * the hole is hidden or let go, or its terminal fell or is freed. */
 export interface HoleCalls {
   open(link: Link, at: CssPoint): void;
   hint(at: CssPoint): void;
   find(): void;
   found(findings: Findings): void;
+  late(late: boolean): void;
 }
 
 /** A hole as its view's: `search` in it, whether the person's input
@@ -105,9 +108,11 @@ function measureScrims(): MeasuredScrim[] {
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
  * text input, if it has one, whether the person's input through it reaches
- * the program, its form when it is a tile's, what it calls on, and whether
+ * the program, its form when it is a tile's, what it calls on, whether
  * its view selects anything and has a link under the pointer, as the view
- * last said. */
+ * last said, whether the last frame showed it, whether its terminal is over
+ * — fallen or freed — and whether its view's frame is late, as `calls` was
+ * last told. */
 interface HeldHole {
   element: HTMLElement;
   session: SessionId;
@@ -117,6 +122,9 @@ interface HeldHole {
   calls: HoleCalls;
   selects: boolean;
   link: boolean;
+  shown: boolean;
+  over: boolean;
+  late: boolean;
 }
 
 /**
@@ -158,7 +166,10 @@ interface HeldHole {
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
  * its searches go to its view in the order of its input, and what its view
- * says its search finds goes to its `found`. Each key it sends its agent,
+ * says its search finds goes to its `found`. Whether its view's frame is
+ * late goes to its `late`, heard of its own terminal alone and only while
+ * the hole is shown and that terminal lasts: the surface ends it by itself
+ * with any of them, whether or not the terminal says so. Each key it sends its agent,
  * each text it types and each composition begun is told `person` as it
  * goes; a copy, a select all, a find and a paste give the agent no key, and
  * are not.
@@ -240,6 +251,11 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     }
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
     if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
+    const shown = new Set(layout.shown.map((placed) => placed.view));
+    for (const [view, hole] of holes) {
+      hole.shown = shown.has(view);
+      if (!hole.shown) tellLate(hole, false);
+    }
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
@@ -267,6 +283,13 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     input.style.height = `${box.height}px`;
   }
 
+  /** Tell `hole` whether its view's frame is late, when that changes. */
+  function tellLate(hole: HeldHole, late: boolean): void {
+    if (hole.late === late) return;
+    hole.late = late;
+    hole.calls.late(late);
+  }
+
   function hear(fact: TerminalFact): void {
     showThrough(terminals.facts());
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
@@ -275,6 +298,17 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       if (hole) hole.selects = fact.has;
     }
     if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
+    if (fact.kind === "late") {
+      const hole = holes.get(fact.view);
+      if (hole?.session === fact.session && hole.shown && !hole.over) tellLate(hole, fact.late);
+    }
+    if (fact.kind === "fell" || fact.kind === "freed") {
+      for (const hole of holes.values()) {
+        if (hole.session !== fact.session) continue;
+        hole.over = true;
+        tellLate(hole, false);
+      }
+    }
     if (fact.kind === "hover") {
       const hole = holes.get(fact.view);
       if (!hole) return;
@@ -320,7 +354,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     hole(element, session, calls) {
       const view = nextView++;
       const textarea = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
+      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false, shown: false, over: false, late: false };
       holes.set(view, hole);
       resized.observe(element);
       const letInputGo = textarea ? takeInput(textarea, view, hole, person) : () => {};
@@ -345,6 +379,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
         release() {
           if (!holes.delete(view)) return;
           if (claimed !== null) gone.push(view);
+          tellLate(hole, false);
           letInputGo();
           letPointerGo();
           resized.unobserve(element);

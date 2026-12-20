@@ -239,10 +239,11 @@ the page's first claim, in the page's theme, each screen keeping
 - **Facts for the page** go out on the facts channel: of a terminal, its
   title, each program status record, its fall, its release's last word, its launch and the input
   written to it; of a view, where its caret stands, whether it selects
-  anything, what the pointer over it shows, and what its search finds
+  anything, what the pointer over it shows, what its search finds
   (`Found`: its count, the hit it stands on, whether it still reads or is
-  capped, a query refused with that query, the end of the Find it names)
-  — told only while the view shows that terminal, so none once the page let
+  capped, a query refused with that query, the end of the Find it names),
+  and whether the frame it is to show is late (`Late`, which names its
+  session too) — told only while the view shows that terminal, so none once the page let
   it go; of the window's display, its cell, its scale, whether the page shows it
   through, and how the system shows scrollbars. A terminal's directory,
   its prompts' marks and its icon name have no reader yet.

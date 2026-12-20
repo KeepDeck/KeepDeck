@@ -45,8 +45,8 @@ export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null,
  * — and one told before any scale is no cell. A terminal's last word,
  * `freed`, forgets its title: nothing of a released terminal outlives it on
  * the page. A terminal that fell says so for whoever words it; nothing on
- * the page keeps it yet, nor a launch, an entry, a caret or what a view's
- * search finds, which their own readers hear. */
+ * the page keeps it yet, nor a launch, an entry, a caret, what a view's
+ * search finds or whether its frame is late, which their own readers hear. */
 export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
   switch (fact.kind) {
     case "cellMetrics":
@@ -78,6 +78,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "selected":
     case "hover":
     case "found":
+    case "late":
       return facts;
   }
 }

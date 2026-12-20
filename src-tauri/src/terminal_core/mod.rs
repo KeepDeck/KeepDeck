@@ -105,6 +105,15 @@ pub enum TerminalFact {
     /// What `view`'s search tells changed: its count and the hit it stands
     /// on, its query refused, or its end.
     Found { view: ViewId, findings: Findings },
+    /// `view`, as `session`'s terminal shows through it, has gone without
+    /// the frame it is to show for a while, or does so no more: told as it
+    /// changes. It names the session, as a new page life counts its views
+    /// from the first again.
+    Late {
+        session: SessionId,
+        view: ViewId,
+        late: bool,
+    },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -455,7 +464,7 @@ impl TerminalCore {
 /// What the window's terminals hand out, routed: a title, a fall, a
 /// terminal's last word, its launch, the person's entry, and what its views
 /// say — where the caret stands, whether one selects, what the pointer
-/// shows over one, what its search finds — go to the page, from the
+/// shows over one, what its search finds, whether its frame is late — go to the page, from the
 /// terminal's feeder thread. The clipboard is the Clipboard
 /// port's, and no request for it comes out; the directory, a prompt's marks
 /// and the icon name have no reader yet.
@@ -487,6 +496,11 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 link: hover.link,
             },
             Out::Found { view, findings } => TerminalFact::Found { view, findings },
+            Out::Late { view, late } => TerminalFact::Late {
+                session,
+                view,
+                late,
+            },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,

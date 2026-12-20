@@ -41,6 +41,7 @@ export function useTerminalHole(
         hint: (at) => latest.current.hint(at),
         find: () => latest.current.find(),
         found: (findings) => latest.current.found(findings),
+        late: (late) => latest.current.late(late),
       });
       hole.input(takes.current);
       hole.form(formed.current);

@@ -120,6 +120,9 @@ pub enum Out {
     /// What `view`'s search tells the page changed: its count and the hit
     /// it stands on, its query refused, or its end.
     Found { view: ViewId, findings: Findings },
+    /// `view` has gone without the frame it is to show for a while, or does
+    /// so no more ([`views::LATE`]).
+    Late { view: ViewId, late: bool },
 }
 
 /// What became of an input: a terminal took it — written, or kept to be

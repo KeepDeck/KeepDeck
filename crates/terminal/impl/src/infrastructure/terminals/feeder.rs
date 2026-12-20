@@ -1048,8 +1048,7 @@ impl Feeder {
                     Wheel::Nothing => {}
                 }
             }
-            // The page does not hear of it yet.
-            views::Effect::Late { .. } => {}
+            views::Effect::Late { view, late } => self.tell(view, Out::Late { view, late }),
             views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
                 if let Some(screen) = &mut self.screen {
