@@ -24,6 +24,7 @@
 //! the rows after it. Read back from such rows, those cells are the unit's
 //! padding again: a line holds the same cells and text at every width.
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use super::numbers::read_u32;
@@ -576,9 +577,9 @@ pub(super) fn layout(
     let _ = layout_until(line, prefix, palette, Links::Full, width, skip, None, rows, starts);
 }
 
-/// Lays out at most `limit` rows of `line` from `skip` on. Returns whether
-/// the line was laid out to its end; `false` means `limit` rows were built
-/// before the line's end.
+/// Lays out at most `limit` rows of `line` from `skip` on. Returns the
+/// line's cell offset of the row after them when `limit` rows were built
+/// before the line's end; none when it was laid out to its end.
 pub(super) fn layout_until(
     line: Encoded<'_>,
     prefix: LinePrefix,
@@ -586,13 +587,10 @@ pub(super) fn layout_until(
     links: Links,
     width: usize,
     skip: u32,
-    limit: Option<usize>,
+    limit: Option<NonZeroUsize>,
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
-) -> bool {
-    if limit == Some(0) {
-        return false;
-    }
+) -> Option<u32> {
     let width = width.max(1);
     let mut runs = None;
     let start_rows = rows.len();
@@ -619,8 +617,8 @@ pub(super) fn layout_until(
                 rows.push(Row::of(std::mem::take(&mut cells), wrapped));
                 starts.push(start);
                 if let Some(limit) = limit {
-                    if rows.len() - start_rows >= limit {
-                        return false;
+                    if rows.len() - start_rows >= limit.get() {
+                        return Some(item.at);
                     }
                 }
             }
@@ -657,7 +655,7 @@ pub(super) fn layout_until(
         rows.push(Row::of(cells, wrapped));
         starts.push(start);
     }
-    true
+    None
 }
 
 /// How many rows `prefix`'s line takes at `width` (at least 1), read from its

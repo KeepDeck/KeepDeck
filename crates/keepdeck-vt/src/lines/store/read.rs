@@ -1,5 +1,6 @@
 //! Exact row reads, counts and view windows over the held blocks.
 
+use std::num::NonZeroUsize;
 use std::ops::{Range, RangeInclusive};
 
 use super::super::block::{count_line, Block, Counted};
@@ -575,13 +576,26 @@ pub(crate) struct StoredRows<'a> {
     read: Option<body::BlockRead<'a>>,
 }
 
+/// What was laid out of one line.
+pub(crate) struct LineRows {
+    /// The line's number.
+    line: u64,
+    /// The first of its rows laid out.
+    sub: u32,
+    /// The line's cell offset of the row after them; none when they reach
+    /// its end.
+    next: Option<u32>,
+}
+
 impl StoredRows<'_> {
-    /// Emit only the requested rows. A limit or a miss leaves the cursor
-    /// on the first unconsumed row, including across gaps in line numbers.
+    /// Emit only the requested rows, each with the line's cell offsets of
+    /// its first cell and of the row after it in the same line, whether that
+    /// one is requested or not. A limit or a miss leaves the cursor on the
+    /// first unconsumed row, including across gaps in line numbers.
     pub(crate) fn visit_within(
         &mut self,
         mut limit: usize,
-        mut emit: impl FnMut(RowId, u32, Row),
+        mut emit: impl FnMut(RowId, u32, Option<u32>, Row),
     ) -> Result<Option<RowId>, (Need, RowId)> {
         let (mut rows, mut starts) = (Vec::new(), Vec::new());
         while let Some(block) = self.store.blocks.get(self.at) {
@@ -589,23 +603,26 @@ impl StoredRows<'_> {
                 line: LineNo(block.number(self.index)),
                 sub: self.skip,
             };
-            if limit == 0 {
+            let Some(most) = NonZeroUsize::new(limit) else {
                 return Ok(Some(next));
-            }
-            let Some((line, skip)) = self
-                .next_line_within(&mut rows, &mut starts, limit)
+            };
+            let Some(laid) = self
+                .next_line_within(&mut rows, &mut starts, most)
                 .map_err(|need| (need, next))?
             else {
                 break;
             };
             limit -= rows.len();
-            for (sub, (row, start)) in (skip..).zip(rows.drain(..).zip(starts.drain(..))) {
+            let ends = starts.iter().skip(1).copied().map(Some);
+            let ends = starts.iter().copied().zip(ends.chain([laid.next]));
+            for (sub, (row, (start, end))) in (laid.sub..).zip(rows.drain(..).zip(ends)) {
                 let id = RowId {
-                    line: LineNo(line),
+                    line: LineNo(laid.line),
                     sub,
                 };
-                emit(id, start, row);
+                emit(id, start, end, row);
             }
+            starts.clear();
         }
         Ok(None)
     }
@@ -618,7 +635,8 @@ impl StoredRows<'_> {
         rows: &mut Vec<Row>,
         starts: &mut Vec<u32>,
     ) -> Result<Option<(u64, u32)>, Need> {
-        self.next_line_within(rows, starts, usize::MAX)
+        let laid = self.next_line_within(rows, starts, NonZeroUsize::MAX)?;
+        Ok(laid.map(|laid| (laid.line, laid.sub)))
     }
 
     /// Reads at most `limit` rows of the next line, so a range read does not
@@ -629,8 +647,8 @@ impl StoredRows<'_> {
         &mut self,
         rows: &mut Vec<Row>,
         starts: &mut Vec<u32>,
-        limit: usize,
-    ) -> Result<Option<(u64, u32)>, Need> {
+        limit: NonZeroUsize,
+    ) -> Result<Option<LineRows>, Need> {
         let store = self.store;
         let Some(block) = store.blocks.get(self.at) else {
             return Ok(None);
@@ -650,7 +668,7 @@ impl StoredRows<'_> {
             self.skip
         };
         let before = rows.len();
-        let complete = layout_until(
+        let next = layout_until(
             line,
             prefix,
             view.palette(),
@@ -661,7 +679,7 @@ impl StoredRows<'_> {
             rows,
             starts,
         );
-        if complete {
+        if next.is_none() {
             self.skip = 0;
             self.index += 1;
             if self.index >= block.end {
@@ -679,6 +697,10 @@ impl StoredRows<'_> {
                 .checked_add(u32::try_from(produced).expect("a line's rows fit in u32"))
                 .expect("the next row fits in u32");
         }
-        Ok(Some((block.number(index), skip)))
+        Ok(Some(LineRows {
+            line: block.number(index),
+            sub: skip,
+            next,
+        }))
     }
 }

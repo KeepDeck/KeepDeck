@@ -400,6 +400,17 @@ impl Screen {
         })
     }
 
+    /// Each ring row with its id, the offset of its first cell in its line,
+    /// and that of the next row when it continues the line.
+    fn ring_rows(&self) -> impl Iterator<Item = (RowId, u32, Option<u32>, &Row)> {
+        let mut ids = self.ring_ids().peekable();
+        self.ring.lines.iter().map_while(move |row| {
+            let (id, start) = ids.next()?;
+            let next = ids.peek().filter(|(next, _)| next.line == id.line);
+            Some((id, start, next.map(|&(_, start)| start), row))
+        })
+    }
+
     /// The rows the store holds at `width`.
     fn stored_at(&self, width: usize) -> usize {
         exact_store(self.try_stored_at(width))
@@ -636,10 +647,11 @@ impl Screen {
                     stop: DisplayStop::Lost,
                 };
             };
-            let stop = walk.visit_within(limit, |id, start, row| {
+            let stop = walk.visit_within(limit, |id, start, end, row| {
                 rows.push(DisplayRow {
                     id,
                     start,
+                    end,
                     row: Cow::Owned(row),
                 });
             });
@@ -675,16 +687,17 @@ impl Screen {
             };
             (at, 0)
         };
-        let mut ring = self.ring_ids().zip(&self.ring.lines).skip(start);
-        for ((id, start), row) in ring.by_ref().take(limit - history_rows) {
+        let mut ring = self.ring_rows().skip(start);
+        for (id, start, end, row) in ring.by_ref().take(limit - history_rows) {
             rows.push(DisplayRow {
                 id,
                 start,
+                end,
                 row: self.cut(row, width),
             });
         }
         let stop = match ring.next() {
-            Some(((next, _), _)) => DisplayStop::Limit { next },
+            Some((next, ..)) => DisplayStop::Limit { next },
             None => DisplayStop::End,
         };
         DisplayRows {
@@ -694,10 +707,10 @@ impl Screen {
         }
     }
 
-    /// Held rows `range` of a view `width` wide, each with its id and its
-    /// first cell's offset in its line: the stored ones laid out at
-    /// `width`, the ring's cut to it (`cut`) with the ids and offsets they
-    /// have on the screen.
+    /// Held rows `range` of a view `width` wide, each with its id and the
+    /// offsets in its line of its first cell and of the next row: the stored
+    /// ones laid out at `width`, the ring's cut to it (`cut`) with the ids
+    /// and offsets they have on the screen.
     pub(crate) fn held_rows_at(
         &self,
         range: Range<usize>,
@@ -708,10 +721,11 @@ impl Screen {
         if let (Some(store), true) = (&self.store, range.start < stored) {
             let want = range.end.min(stored) - range.start;
             let mut walk = exact_store(store.rows_from(range.start as u64, width));
-            let result = walk.visit_within(want, |id, start, row| {
+            let result = walk.visit_within(want, |id, start, end, row| {
                 laid.push(ShownRow {
                     id,
                     start,
+                    end,
                     row: Cow::Owned(row),
                 });
             });
@@ -719,13 +733,13 @@ impl Screen {
         }
         let ring = range.start.saturating_sub(stored)..range.end.saturating_sub(stored);
         laid.into_iter().chain(
-            self.ring_ids()
-                .zip(&self.ring.lines)
+            self.ring_rows()
                 .skip(ring.start)
                 .take(ring.len())
-                .map(move |((id, start), row)| ShownRow {
+                .map(move |(id, start, end, row)| ShownRow {
                     id,
                     start,
+                    end,
                     row: self.cut(row, width),
                 }),
         )

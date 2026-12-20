@@ -68,6 +68,7 @@ mod support {
                         sub: 0,
                     },
                     start: 0,
+                    end: None,
                     cells: vec![cell.clone(); columns],
                 })
                 .collect(),

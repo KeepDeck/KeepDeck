@@ -59,6 +59,7 @@ pub fn build(
             RowSource::Read(DisplayRow {
                 id: row.id,
                 start: row.start,
+                end: row.end,
                 row: row.row,
             })
         })
@@ -99,14 +100,16 @@ impl Prepared {
     }
 }
 
-/// The text `rows` show.
+/// The text `rows` show: to the last one's end in its line, as far as its
+/// cells go.
 pub(crate) fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
     let point = |row: &FrameRow, col| TextPoint {
         line: row.id.line,
         col,
     };
     let (first, last) = (rows.first()?, rows.last()?);
-    let end = last.start.saturating_add(last.cells.len() as u32);
+    let cells = last.start.saturating_add(last.cells.len() as u32);
+    let end = last.end.map_or(cells, |end| end.min(cells));
     Some(point(first, first.start)..point(last, end))
 }
 
@@ -215,6 +218,7 @@ fn paint_rows(
             FrameRow {
                 id: shown.id(),
                 start: shown.start(),
+                end: shown.end(),
                 cells,
             }
         })

@@ -97,12 +97,16 @@ impl FrameGlide {
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
 /// and keeps a row's instances only while its `cells` are equal: the same row
 /// may have changed. Two rows are equal when they draw equal pixels: `start`
-/// takes no part in it.
+/// and `end` take no part in it.
 #[derive(Clone, Debug)]
 pub struct FrameRow {
     pub id: RowId,
     /// Where it starts in its line, in cells.
     pub start: u32,
+    /// Where the next row of its line starts, shown or not; none when it is
+    /// the line's last. Its cells may be more than it has of the line, or
+    /// fewer.
+    pub end: Option<u32>,
     pub cells: Vec<FrameCell>,
 }
 

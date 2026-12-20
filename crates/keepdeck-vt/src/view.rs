@@ -28,20 +28,26 @@ pub struct RenderView<'a> {
 
 /// A held row: its id, the offset of its first cell in its line, and its
 /// cells — the screen's borrowed (cut at another width), the history's laid
-/// out at the view's width.
+/// out at the view's width. `end` is the offset of the next row of the same
+/// line, none when it is the line's last. The cells do not tell it: a wide
+/// character that did not fit leaves empty ones before it, and a cut takes
+/// some away.
 #[derive(Debug, Clone)]
 pub struct ShownRow<'a> {
     pub id: RowId,
     pub start: u32,
+    pub end: Option<u32>,
     pub row: Cow<'a, Row>,
 }
 
 /// A row for painting only. Stored cells retain OSC 8 decoration without
-/// the URI. Use the full rows for link targets and copying.
+/// the URI. Use the full rows for link targets and copying. Its `end` is
+/// [`ShownRow`]'s, known for the last row read too, with none read after it.
 #[derive(Debug)]
 pub struct DisplayRow<'a> {
     pub id: RowId,
     pub start: u32,
+    pub end: Option<u32>,
     pub row: Cow<'a, Row>,
 }
 

@@ -132,6 +132,7 @@ impl Plan {
 struct StoredRow {
     id: RowId,
     start: u32,
+    end: Option<u32>,
     row: Row,
 }
 
@@ -140,6 +141,7 @@ impl From<DisplayRow<'_>> for StoredRow {
         Self {
             id: row.id,
             start: row.start,
+            end: row.end,
             row: row.row.into_owned(),
         }
     }
@@ -150,6 +152,7 @@ impl From<StoredRow> for DisplayRow<'_> {
         Self {
             id: row.id,
             start: row.start,
+            end: row.end,
             row: Cow::Owned(row.row),
         }
     }
@@ -221,6 +224,13 @@ impl RowSource<'_> {
         match self {
             Self::Read(read) => read.start,
             Self::Painted(row) => row.start,
+        }
+    }
+
+    pub(super) fn end(&self) -> Option<u32> {
+        match self {
+            Self::Read(read) => read.end,
+            Self::Painted(row) => row.end,
         }
     }
 
