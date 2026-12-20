@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
+use super::jump::Landed;
 use super::relative::{self, Outcome, Progress, Tail};
 use super::{Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views};
 use crate::domain::display::DrawnThumb;
@@ -261,7 +262,9 @@ impl Views {
     /// Where `draw`'s view stands, or the record missing to tell. A frame
     /// already begun keeps its seat, taken over to the screen of `stamp`:
     /// seating it anew could ask again for records it no longer needs. Only
-    /// a successful Seated spends the movement owed by this attempt.
+    /// a successful Seated spends the movement owed by this attempt. A jump
+    /// seats its view where it takes it once that is known; until its height
+    /// is counted, the indexed seat does.
     pub(crate) fn seat_frame(
         &mut self,
         screen: &RenderView<'_>,
@@ -273,7 +276,13 @@ impl Views {
         if row.attempt != draw.attempt || row.read.waiting().is_some() {
             return None;
         }
-        row.gathering = row.gathering.take().filter(|begun| begun.lasts(&stamp));
+        // A frame begun at a row of the live screen is of that row only
+        // until output comes: where the jump takes it is asked anew.
+        let shifts = row.jump.is_some_and(|intent| intent.shifts());
+        row.gathering = row
+            .gathering
+            .take()
+            .filter(|begun| begun.lasts(&stamp) && (!shifts || begun.seat.stamp == stamp));
         if let Some(begun) = &mut row.gathering {
             begun.seat.stamp = stamp;
             return Some(Outcome::Ready(begun.seat.seated));
@@ -285,6 +294,19 @@ impl Views {
             } => self.geometry.resume(walk),
             _ => None,
         };
+        // A search's hit is placed by where the jump takes the view, which
+        // the indexed seat tells.
+        if let Some(intent) = row.jump.as_mut().filter(|_| draw.reveal.is_none()) {
+            let revision = self.geometry.revision;
+            match intent.seat(screen, draw, wipes, revision, progress) {
+                Landed::Seat(outcome) => return Some(outcome),
+                Landed::Unanswered => {}
+                Landed::Refused => {
+                    self.refuse(draw.view);
+                    return None;
+                }
+            }
+        }
         Some(relative::seat(screen, draw, wipes, self.tail(draw), progress))
     }
 

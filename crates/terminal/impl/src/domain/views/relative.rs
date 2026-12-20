@@ -41,6 +41,8 @@ pub(crate) struct Progress {
 struct Movement {
     from: SeekFrom,
     wipes: u64,
+    /// The points it is counted from: it starts over with them.
+    owed: f64,
     by: i64,
     into: f64,
 }
@@ -54,9 +56,9 @@ enum Phase {
 }
 
 impl Movement {
-    fn start(draw: &Draw, from: SeekFrom, into: f64, wipes: u64) -> Option<Self> {
+    fn start(draw: &Draw, owed: f64, from: SeekFrom, into: f64, wipes: u64) -> Option<Self> {
         let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
-        let (by, into) = row_shift(into, draw.by, row_pt);
+        let (by, into) = row_shift(into, owed, row_pt);
         let by = if from == SeekFrom::Last {
             // The last row is rows - 1 below the top of the newest window.
             if by >= 0 {
@@ -69,6 +71,7 @@ impl Movement {
         Some(Self {
             from,
             wipes,
+            owed,
             by,
             into,
         })
@@ -77,7 +80,7 @@ impl Movement {
     fn for_draw(draw: &Draw, wipes: u64, tail: Option<Tail>) -> Option<Self> {
         match draw.position {
             Position::Follow => {
-                let mut movement = Self::start(draw, SeekFrom::Last, 0.0, wipes)?;
+                let mut movement = Self::start(draw, draw.by, SeekFrom::Last, 0.0, wipes)?;
                 if let Some(tail) = tail {
                     movement.from = SeekFrom::Row(tail.position);
                     movement.wipes = tail.wipes;
@@ -86,7 +89,7 @@ impl Movement {
             }
             Position::Pinned {
                 top, into, wipes, ..
-            } => Self::start(draw, SeekFrom::Row(top), into, wipes),
+            } => Self::start(draw, draw.by, SeekFrom::Row(top), into, wipes),
         }
     }
 
@@ -109,6 +112,22 @@ impl Movement {
 }
 
 impl Progress {
+    /// Nothing walked yet of a view that stands at the top of `from`
+    /// itself, whatever it owes.
+    pub(super) fn landing(from: SeekFrom, wipes: u64) -> Self {
+        Self {
+            movement: Movement {
+                from,
+                wipes,
+                owed: 0.0,
+                by: 0,
+                into: 0.0,
+            },
+            phase: Phase::Move,
+            resume: None,
+        }
+    }
+
     /// The caller has matched the wheel gesture, target and screen. Keep a
     /// seek only if it still visits the same record on the same leg.
     pub(super) fn retarget(mut self, draw: &Draw, tail: Option<Tail>) -> Option<Self> {
@@ -171,16 +190,47 @@ pub(crate) fn seat(
         return Outcome::Absolute;
     }
 
-    let follow = || Outcome::Ready(draw.seated(Position::Follow));
-    let (mut movement, mut phase, mut resume) = match progress {
-        Some(progress) => (progress.movement, progress.phase, progress.resume),
+    let progress = match progress {
+        Some(progress) => progress,
         None => {
             let Some(movement) = Movement::for_draw(draw, wipes, tail) else {
-                return follow();
+                return Outcome::Ready(draw.seated(Position::Follow));
             };
-            (movement, Phase::Move, None)
+            Progress {
+                movement,
+                phase: Phase::Move,
+                resume: None,
+            }
         }
     };
+    walk(screen, draw, wipes, progress)
+}
+
+/// Stand the view at the top of row `from` itself, spending none of what
+/// `draw` owes: at the bottom, or with no more rows than it shows, it
+/// follows; at the oldest row held when `from` left. `progress` goes on
+/// only if it is of the same row.
+pub(super) fn land(
+    screen: &RenderView<'_>,
+    draw: &Draw,
+    wipes: u64,
+    from: SeekFrom,
+    progress: Option<Progress>,
+) -> Outcome {
+    let landing = Progress::landing(from, wipes);
+    let progress = progress
+        .filter(|progress| progress.movement == landing.movement)
+        .unwrap_or(landing);
+    walk(screen, draw, wipes, progress)
+}
+
+fn walk(screen: &RenderView<'_>, draw: &Draw, wipes: u64, progress: Progress) -> Outcome {
+    let follow = || Outcome::Ready(draw.seated(Position::Follow));
+    let Progress {
+        mut movement,
+        mut phase,
+        mut resume,
+    } = progress;
 
     loop {
         let (from, by) = match phase {
@@ -236,7 +286,8 @@ pub(crate) fn seat(
                 } else {
                     SeekFrom::First
                 };
-                let Some(restarted) = Movement::start(draw, from, 0.0, wipes) else {
+                let Some(restarted) = Movement::start(draw, movement.owed, from, 0.0, wipes)
+                else {
                     return follow();
                 };
                 movement = restarted;

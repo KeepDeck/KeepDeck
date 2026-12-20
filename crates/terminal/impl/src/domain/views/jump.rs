@@ -9,17 +9,18 @@
 //! told to the queue of counts ([`told`]).
 
 use keepdeck_fsm::{stay, to, Next};
-use keepdeck_vt::ExactTarget;
+use keepdeck_vt::{ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
 
-use super::{Attempt, Effect, ViewId, Views};
+use super::relative::{self, Outcome, Progress};
+use super::{Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
 use crate::domain::jumps;
 
 /// How much of the history's height the share takes to be placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Jump {
     /// The oldest row held. Only whether the view has any way to go is
-    /// needed: `land` tells it from the rows held, counted no further than
-    /// one more than the view shows.
+    /// needed: seating there steps no further than one row more than the
+    /// view shows.
     Start,
     /// The bottom, whatever is held: the view follows.
     Follow,
@@ -78,13 +79,32 @@ pub(super) fn index(down: f64, bottom: u64) -> u64 {
 pub(super) struct Intent {
     /// How far down the rows above the bottom's, as a share of them.
     down: f64,
-    /// What the exact height said of it, at this revision of the screen.
-    place: Option<(u64, Place)>,
+    /// What the exact height said of it.
+    found: Option<Found>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Found {
+    /// The screen's revision it was said at, and holds at.
+    revision: u64,
+    place: Place,
+    /// The row the place came to, once its line has left the live screen:
+    /// output moves it no more, and it is not looked for again.
+    top: Option<RowId>,
+}
+
+/// Where an intent seats its view.
+pub(super) enum Landed {
+    Seat(Outcome),
+    /// Its height is not counted yet.
+    Unanswered,
+    /// Its row cannot be told.
+    Refused,
 }
 
 impl Intent {
     pub(super) fn to(down: f64) -> Self {
-        Self { down, place: None }
+        Self { down, found: None }
     }
 
     pub(super) fn down(&self) -> f64 {
@@ -94,7 +114,89 @@ impl Intent {
     /// Drops the place found for another attempt, or at another revision
     /// than `revision`.
     pub(super) fn refresh(&mut self, renewed: bool, revision: u64) {
-        self.place = self.place.filter(|(at, _)| !renewed && *at == revision);
+        self.found = self
+            .found
+            .filter(|found| !renewed && found.revision == revision);
+    }
+
+    /// Whether output may still move the row it found.
+    pub(super) fn shifts(&self) -> bool {
+        self.found
+            .is_some_and(|found| matches!(found.place, Place::Row(_)) && found.top.is_none())
+    }
+
+    /// Seats `draw`'s view at `revision` of the screen, a whole row at its
+    /// top, whatever it owes. The ends of the track take no count. A missing
+    /// record leaves the same row to look for.
+    pub(super) fn seat(
+        &mut self,
+        screen: &RenderView<'_>,
+        draw: &Draw,
+        wipes: u64,
+        revision: u64,
+        progress: Option<Progress>,
+    ) -> Landed {
+        let place = match Jump::to(self.down) {
+            Jump::Start => Place::Oldest,
+            Jump::Follow => Place::Follow,
+            Jump::Counted => {
+                // The screen may have been observed anew since the last
+                // update dropped what no longer holds.
+                match self.found.filter(|found| found.revision == revision) {
+                    Some(found) => found.place,
+                    None => return Landed::Unanswered,
+                }
+            }
+        };
+        let from = match place {
+            Place::Follow => {
+                return Landed::Seat(Outcome::Ready(draw.seated(Position::Follow)));
+            }
+            Place::Oldest => SeekFrom::First,
+            Place::Row(_) => match self.row(screen) {
+                TargetRow::Found(top) => SeekFrom::Row(top),
+                TargetRow::Lost => SeekFrom::First,
+                TargetRow::Unknown => return Landed::Refused,
+                TargetRow::Need(need) => {
+                    return Landed::Seat(Outcome::Need {
+                        need,
+                        progress: Progress::landing(SeekFrom::First, wipes),
+                    });
+                }
+            },
+        };
+        Landed::Seat(relative::land(screen, draw, wipes, from, progress))
+    }
+
+    /// Where the chosen row is now.
+    fn row(&mut self, screen: &RenderView<'_>) -> TargetRow {
+        let Some(found) = &mut self.found else {
+            return TargetRow::Unknown;
+        };
+        if let Some(top) = found.top {
+            return if top.line < screen.first() {
+                TargetRow::Lost
+            } else {
+                TargetRow::Found(top)
+            };
+        }
+        let Place::Row(target) = &mut found.place else {
+            return TargetRow::Unknown;
+        };
+        let row = screen.target_row(target);
+        if let TargetRow::Found(top) = row {
+            found.top = Some(top).filter(|&top| stored(screen, top));
+        }
+        row
+    }
+}
+
+/// Whether no part of `row`'s line is on the live screen.
+fn stored(screen: &RenderView<'_>, row: RowId) -> bool {
+    let back = i64::try_from(screen.visible_rows()).map_or(i64::MIN, |rows| 1 - rows);
+    match screen.step(SeekFrom::Last, back) {
+        SeekResult::Reached { position, .. } => row.line < position.line,
+        SeekResult::Need { .. } | SeekResult::Lost | SeekResult::Empty => false,
     }
 }
 
@@ -150,7 +252,18 @@ impl Views {
         self.rows
             .get(&view)
             .and_then(|row| row.jump)
-            .is_some_and(|intent| intent.place.is_some())
+            .is_some_and(|intent| intent.found.is_some())
+    }
+
+    /// Ends `view`'s jump as its row cannot be told, outside an update: the
+    /// view has another target then, which nothing draws yet.
+    pub(super) fn refuse(&mut self, view: ViewId) {
+        let attempt = self.attempt();
+        if let Some(row) = self.rows.get_mut(&view) {
+            row.jump = None;
+            row.renew(attempt);
+            row.read = FrameRead::Idle;
+        }
     }
 }
 
@@ -169,7 +282,11 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     row.jump = match answer {
         Answer::Placed(place) => Some(Intent {
             down: wanted.down,
-            place: Some((wanted.revision, place)),
+            found: Some(Found {
+                revision: wanted.revision,
+                place,
+                top: None,
+            }),
         }),
         Answer::Refused => None,
     };

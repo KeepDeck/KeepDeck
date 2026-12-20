@@ -862,10 +862,15 @@ impl Views {
 
     /// `view` scrolled by `by` points, positive toward older output, at
     /// `at`, as the screen says a turn scrolls it: what it glided by then
-    /// owed, and a glide may follow.
+    /// owed, and a glide may follow. A jump not shown yet gives way to a turn
+    /// that moves it, which goes on from where the view stands.
     fn scrolled_by(&self, view: ViewId, by: f64, at: Duration) -> Next<Views, Effect> {
         self.scrolled(view, |row| {
             row.fold(at);
+            if by.is_finite() && by != 0.0 && row.jump.take().is_some() {
+                // What it owed the jump would have spent.
+                row.owed = 0.0;
+            }
             row.owed -= by;
             row.scrolled = true;
         })
@@ -1128,6 +1133,16 @@ impl Row {
         }
     }
 
+    /// It has another target, seated under `attempt`: nothing found for the
+    /// one before is kept but its read, which the caller settles.
+    fn renew(&mut self, attempt: Attempt) {
+        self.attempt = attempt;
+        self.tail = None;
+        self.reseated = false;
+        self.gathering = None;
+        self.wheel_up = None;
+    }
+
     /// The row-local inputs to seating. Decoration and timers such as
     /// cursor blink and thumb fade do not move the view.
     fn same_target(&self, before: &Row) -> bool {
@@ -1296,16 +1311,13 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 } else {
                     before_draw.extend(row.read.cancel(view));
                 }
-                row.tail = None;
-                row.reseated = false;
-                row.gathering = None;
+                *last = last.next();
+                row.renew(*last);
                 row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
                 if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
                     row.read = FrameRead::Idle;
                 }
-                *last = last.next();
-                row.attempt = *last;
                 if let (Some(up), Some(old)) = (turn, before) {
                     before_draw.extend(state.continue_wheel(view, old, row, up));
                 }
