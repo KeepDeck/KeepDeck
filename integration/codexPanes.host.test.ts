@@ -90,7 +90,7 @@ const recipeFor = (launcher: string) => ({
   ...CODEX_SERVICE, command: "node", args: [launcher, ...CODEX_SERVICE.args],
 });
 
-type Launch = { mode: "start" | "native" } | { mode: "resume"; id: string };
+type Launch = { mode: "start" | "delayed" | "native" } | { mode: "resume"; id: string };
 
 // The trial host prepares the thread and appends "resume" and its id to
 // the client args, except for the stock remote control.
@@ -124,6 +124,7 @@ function fixture(launcher: string, base: string, trial: boolean, next: () => Lau
               const env: [string, string][] = launch.mode === "native" ? [["KD_TRIAL_NATIVE", "1"]] : [
                 ["KD_TRIAL_SERVERS", JSON.stringify(input.mcp.servers)], ["KD_TRIAL_AUTO", String(!!input.yolo)],
               ];
+              if (launch.mode === "delayed") env.push(["KD_TRIAL_DELAY", "1"]);
               if (launch.mode === "resume") env.push(["KD_TRIAL_RESUME", launch.id]);
               return {
                 command: "node", args: direct.args,
@@ -289,6 +290,7 @@ describe.each([
         TERM: "xterm-256color", LANG: "en_US.UTF-8",
       };
       const starts = join(base, "starts");
+      const clients = join(base, "clients");
       writeFileSync(launcher, `
         const args = process.argv.slice(2);
         const env = ${JSON.stringify(env)};
@@ -301,6 +303,7 @@ describe.each([
           if (${trial}) {
             if (args[0] !== "--remote" || args.includes("--no-daemon")) process.exit(23);
             if (!process.env.KD_TRIAL_NATIVE && (args.at(-2) !== "resume" || !args.at(-1))) process.exit(25);
+            require("node:fs").appendFileSync(${JSON.stringify(clients)}, "1");
           } else if (!args.includes("--no-daemon")) process.exit(24);
           env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
         }
@@ -325,8 +328,23 @@ describe.each([
       }
       const a = await d.addAgent({ agentType: "codex", role: "lead", asker: "user" });
       await h.until("first Codex TUI ready", () => d.output(a).includes("gpt-5.4"), 15000);
+      const waiting = (pane: string) => h.until("PTY waits for activation", () =>
+        h.tape.some(({ line }) => line.endsWith("trial client waiting for activation pane=" + pane)), 10000);
+      if (trial) {
+        launch = { mode: "delayed" };
+        const cancelled = await d.addAgent({ agentType: "codex", role: "lead", asker: "user" });
+        await waiting(cancelled);
+        await d.closeAgent(cancelled);
+      }
       const b = await d.addAgent({ agentType: "codex", yolo: true, role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
+      if (trial) {
+        await waiting(b);
+        expect(readFileSync(clients, "utf8")).toBe("1");
+        expect(d.output(b)).not.toContain("gpt-5.4");
+        expect(alive(Number(readFileSync(starts + ".pid", "utf8")))).toBe(true);
+      }
       await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
+      if (trial) expect(readFileSync(clients, "utf8")).toBe("11");
       if (!trial) {
         expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
         // The isolated profile has no account. A rejected limits request

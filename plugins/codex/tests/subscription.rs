@@ -97,6 +97,7 @@ impl Control {
 
     pub(super) fn revoke(&self, grant: &Grant) {
         grant.revoked.store(true, Ordering::Release);
+        grant.ready.notify_one();
         let mut pending = self.pending.lock().unwrap();
         *pending = Pending::default();
         self.changed.notify_all();
@@ -151,6 +152,8 @@ mod tests {
 
     #[tokio::test]
     async fn losing_the_subscription_revokes_the_grant_without_waiting_for_a_tool_call() {
+        use super::super::{launch, SessionMachine};
+        use tokio::io::AsyncReadExt;
         let grant = Arc::new(Grant {
             pane: PaneId(1),
             pid: std::process::id(),
@@ -158,6 +161,8 @@ mod tests {
             hook: Secret::new("hook"),
             library: Secret::new("library"),
             active: Default::default(),
+            ready: Default::default(),
+            delay_activation: false,
             thread: String::from("a").into(),
             revoked: false.into(),
             control: Control::default(),
@@ -167,12 +172,30 @@ mod tests {
         let task = subscribe(grant.clone(), socket).unwrap();
         tokio::task::yield_now().await;
         assert!(!grant.revoked.load(Ordering::Acquire));
+        let sessions = SessionMachine::start();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("waiting");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let mut waiting = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut admission = std::pin::pin!(launch::admit(listener, &sessions, &grant));
+        tokio::select! {
+            biased;
+            _ = &mut admission => panic!("released before registration"),
+            _ = tokio::task::yield_now() => {}
+        }
         drop(server);
         tokio::time::timeout(Duration::from_secs(2), task)
             .await
             .unwrap()
             .unwrap();
         assert!(grant.revoked.load(Ordering::Acquire));
+        tokio::time::timeout(Duration::from_secs(2), &mut admission)
+            .await
+            .unwrap()
+            .unwrap();
+        // The socket closes without a ready byte, even if activation arrives late.
+        grant.activate(keepdeck_lifecycle_api::SessionId(1));
+        assert_eq!(waiting.read(&mut [0]).await.unwrap(), 0);
     }
 
     fn start() -> (Pending, Value, Value) {

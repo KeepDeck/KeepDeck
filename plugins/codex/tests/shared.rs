@@ -8,6 +8,8 @@ use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[path = "launch.rs"]
+mod launch;
 #[path = "subscription.rs"]
 mod subscription;
 use std::os::unix::net::UnixStream;
@@ -38,6 +40,7 @@ static REGISTRY: Mutex<Vec<Weak<Grant>>> = Mutex::new(Vec::new());
 static HARNESS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn enable() {
+    launch::run_if_waiting();
     HARNESS.store(true, Ordering::Release);
 }
 
@@ -48,6 +51,8 @@ pub(crate) struct Grant {
     hook: Secret,
     library: Secret,
     active: OnceLock<SessionId>,
+    ready: tokio::sync::Notify,
+    delay_activation: bool,
     revoked: AtomicBool,
     thread: OnceLock<String>,
     control: Control,
@@ -55,8 +60,8 @@ pub(crate) struct Grant {
 
 pub(crate) struct Trial {
     grant: Arc<Grant>,
-    subscription: Option<tokio::task::JoinHandle<()>>,
-    _profile: tempfile::TempDir,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    profile: tempfile::TempDir,
     _lease: keepdeck_pty_sessions::infrastructure::ServiceLease,
 }
 
@@ -69,7 +74,7 @@ impl Trial {
 impl Drop for Trial {
     fn drop(&mut self) {
         self.grant.control.revoke(&self.grant);
-        if let Some(task) = self.subscription.take() {
+        for task in self.tasks.drain(..) {
             task.abort();
         }
         REGISTRY
@@ -80,8 +85,24 @@ impl Drop for Trial {
 }
 
 impl Grant {
-    pub fn activate(&self, id: SessionId) {
-        let _ = self.active.set(id);
+    pub fn activate(self: &Arc<Self>, id: SessionId) {
+        if self.delay_activation {
+            let grant = Arc::downgrade(self);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                if let Some(grant) = grant.upgrade() {
+                    grant.register(id);
+                }
+            });
+        } else {
+            self.register(id);
+        }
+    }
+
+    fn register(&self, id: SessionId) {
+        if self.active.set(id).is_ok() {
+            self.ready.notify_one();
+        }
     }
 
     fn live(&self, sessions: &SessionMachine) -> bool {
@@ -276,6 +297,7 @@ pub(crate) async fn prepare(
         return Err("expected isolated fixture".into());
     }
     let lease = sessions.acquire_service(plan).await?;
+    let sessions = sessions.clone();
     tokio::task::spawn_blocking(move || {
         let address = lease.address()?;
         let stream = UnixStream::connect(address.strip_prefix("unix://").ok_or("invalid socket")?)
@@ -302,6 +324,11 @@ pub(crate) async fn prepare(
         socket
             .send(Message::text(r#"{"method":"initialized"}"#))
             .map_err(|_| "init failed")?;
+        let delay_activation = spec
+            .env
+            .iter()
+            .position(|(key, _)| key == "KD_TRIAL_DELAY")
+            .is_some_and(|i| spec.env.remove(i).1 == "1");
         let grant = Arc::new(Grant {
             pane: pane.ok_or("no pane")?,
             pid,
@@ -309,6 +336,8 @@ pub(crate) async fn prepare(
             hook: Secret::new(Uuid::new_v4().to_string()),
             library: Secret::new(spec.secrets.mcp.as_deref().ok_or("no library")?),
             active: OnceLock::new(),
+            ready: Default::default(),
+            delay_activation,
             thread: OnceLock::new(),
             revoked: AtomicBool::new(false),
             control: Control::default(),
@@ -316,9 +345,9 @@ pub(crate) async fn prepare(
         let profile = tempfile::tempdir_in("/tmp").map_err(|_| "cannot prepare fixture")?;
         let config = configure(&spec, servers, &grant, profile.path())?;
         let mut trial = Trial {
-            subscription: None,
+            tasks: Vec::new(),
             grant,
-            _profile: profile,
+            profile,
             _lease: lease,
         };
         REGISTRY.lock().unwrap().push(trial.activation());
@@ -361,10 +390,16 @@ pub(crate) async fn prepare(
                 json!({"threadId":id,"name":"KeepDeck test"}),
             )?;
         }
-        trial.subscription = Some(
+        trial.tasks.push(
             subscription::subscribe(trial.grant.clone(), socket).map_err(|_| "cannot subscribe")?,
         );
         spec.args.extend(["resume".to_owned(), id.to_owned()]);
+        trial.tasks.push(launch::stage(
+            &mut spec,
+            trial.profile.path(),
+            sessions,
+            trial.grant.clone(),
+        )?);
         Ok((spec, Some(trial)))
     })
     .await
@@ -401,6 +436,8 @@ mod tests {
             hook: Secret::new("hook-early"),
             library: Secret::new("library-early"),
             active: OnceLock::new(),
+            ready: Default::default(),
+            delay_activation: false,
             thread: OnceLock::new(),
             revoked: AtomicBool::new(false),
             control: Control::default(),

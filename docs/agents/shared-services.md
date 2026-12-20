@@ -79,7 +79,7 @@ The managed path supports MCP tool discovery and calls over stdio and Streamable
 Only the test host runs the [Rust fixture](../../plugins/codex/tests/shared.rs). It borrows the idea of a separate MCP credential per conversation from [T3 Code](https://github.com/pingdotgg/t3code/blob/b7f15cc54440cc5314ce184dc3586d6ae0ea9942/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L1835-L1879). The shipped Codex plugin still uses direct terminals.
 
 1. The fixture acquires the normal service lease and opens a control WebSocket on its private Unix socket. It prepares each conversation with `thread/start`, including separate MCP and hook credentials, the working directory and the approval policy. On Codex 0.179.0, `thread/name/set` makes the empty conversation resumable. This creates a named entry in the disposable history.
-2. The stock TUI connects directly with `--remote … resume <id>`. The host associates the grant with the live PTY. Discovery can run during preparation. Calls and mail require an active session.
+2. The host opens the PTY and associates the grant with its live session. A [one-shot launch step](../../plugins/codex/tests/launch.rs) in that PTY waits for activation, then replaces itself with the original client via Unix `exec`. The stock TUI connects directly with `--remote … resume <id>`. Discovery can run during preparation. Calls and mail require an active session.
 3. The [subscription](../../plugins/codex/tests/subscription.rs) reads the server's own events. A call from a shim started by that server must match one outstanding MCP item by thread, turn, call ID, server, tool and arguments. The host consumes the match once. KeepDeck determines the current role through its normal command registry. Hooks have their own credential and must name the same conversation. Closing the terminal or losing the subscription revokes the grant.
 
 ### Restoring a conversation
@@ -88,7 +88,9 @@ The [isolated host test](../../integration/codexPanes.host.test.ts) finishes a t
 
 The test checks the binding, `SessionStart`, `UserPromptSubmit` and `Stop` against the pane and conversation. A note queued while the model's final response is held reaches the next model request once through `Stop`. Before PTY registration the fixture allows discovery, rejects calls and drops hook reports without replay.
 
-In a separate timing experiment, delaying grant activation by six seconds while allowing the first prompt through caused four reports to be dropped. The next prompt after activation produced `UserPromptSubmit` and `Stop` only. Neither the binding nor `SessionStart` was retried. The normal run observed no early reports. A production integration needs to coordinate activation with the first turn.
+[T3 prepares the mapping and loads the MCP session](https://github.com/pingdotgg/t3code/blob/b7f15cc54440cc5314ce184dc3586d6ae0ea9942/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L9076-L9090) before [issuing `turn/start`](https://github.com/pingdotgg/t3code/blob/b7f15cc54440cc5314ce184dc3586d6ae0ea9942/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L9221-L9235). In KeepDeck the stock TUI owns the first turn. Letting it start six seconds before activation lost four reports, including the binding. The next prompt did not replay them.
+
+The test host now releases the client only after activation and a live pane check. A private Unix socket in the disposable profile carries a single ready byte and closes before `exec`. The launch fails on disconnect or a 15-second timeout. Closing a pane cancels its pending launch. The integration test cancels one pending pane and delays another by six seconds, checking actual client starts, binding and mail. The subscription test covers losing the server while waiting. This step neither forwards protocol traffic nor keeps a process running alongside the TUI.
 
 ### Native Codex tools
 
