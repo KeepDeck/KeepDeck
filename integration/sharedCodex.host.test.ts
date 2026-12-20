@@ -168,15 +168,16 @@ describe("Codex service", () => {
       const recipe = d.stub.shared.service;
       // An account read must use the existing server even when its client
       // has no PTY and uses a different transport from the two terminals.
-      const account = () => pluginRpcRequest(STUB_PLUGIN_ID, {
+      const request = (method: string) => pluginRpcRequest(STUB_PLUGIN_ID, {
         id: "app-server", command: "node", args: [launcher, "app-server"],
-        methods: ["account/read"],
+        methods: ["account/read", "account/rateLimits/read"],
         handshake: {
           method: "initialize", then: "initialized",
           params: { clientInfo: { name: "keepdeck", version: "0.1.0", title: "KeepDeck" } },
         },
         shared: recipe,
-      }, "account/read", { refreshToken: false });
+      }, method, method === "account/read" ? { refreshToken: false } : undefined);
+      const account = () => request("account/read");
       const cold = await Promise.all([account(), account()]);
       for (const result of cold) expect(JSON.parse(result.result)).toMatchObject({ account: null });
       expect(readFileSync(starts, "utf8")).toBe("1");
@@ -186,6 +187,9 @@ describe("Codex service", () => {
       const b = await d.addAgent({ role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
       await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
       expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
+      // The isolated profile has no account. A rejected limits request
+      // must release only its own lease and leave both clients usable.
+      await expect(request("account/rateLimits/read")).rejects.toContain("service rejected the RPC request");
       expect(readFileSync(starts, "utf8")).toBe("11");
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
