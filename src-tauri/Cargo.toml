@@ -119,7 +119,7 @@ sha2 = "0.10"
 base64 = "0.22"
 minisign-verify = "0.2"
 # rt: the lifecycle machine's blocking work (spawn_blocking).
-tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "macros", "net", "io-util"] }
 # Not only for tests: the `--version` probe sends a child's output to a temp
 # FILE rather than a pipe, because a pipe blocks its writer at 64 KB and its
 # reader until every inherited write end closes (src/agents.rs).

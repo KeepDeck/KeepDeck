@@ -14,6 +14,7 @@ mod subscription;
 use semver::Version;
 use serde::Deserialize;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use subscription::Control;
@@ -64,6 +65,7 @@ struct Grant {
 struct Connection {
     grant: Arc<Grant>,
     subscription: Option<tokio::task::JoinHandle<()>>,
+    _relay: Option<trust_relay::Relay>,
 }
 
 impl Drop for Connection {
@@ -207,6 +209,22 @@ enum Operation {
 }
 
 mod config;
+mod trust_relay;
+
+/// The TUI of a pane in a linked worktree, or deeper in a repository, goes
+/// through the trust relay (see `trust_relay`). Without one, it connects to
+/// the server directly, as before.
+fn relay(spec: &mut SpawnSpec, server: &str, profile: &Path) -> Option<trust_relay::Relay> {
+    let cwd = Path::new(spec.cwd.as_deref()?);
+    let root = trust_relay::inherited_root(cwd)?;
+    let path = profile.join("codex.sock");
+    let started = trust_relay::start(&path, Path::new(server), cwd, root);
+    let relay = started
+        .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
+        .ok()?;
+    spec.service.as_mut()?.client_endpoint = Some(format!("unix://{}", path.display()));
+    Some(relay)
+}
 
 // Codex restores persisted approval and sandbox settings on resume and fork.
 // Ask the same server to resolve a fresh project's effective defaults (including
@@ -302,8 +320,8 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let settings: Settings =
         serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
     let auto = settings.auto;
-    let stream = UnixStream::connect(address.strip_prefix("unix://").ok_or("invalid socket")?)
-        .map_err(|_| "connection failed")?;
+    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+    let stream = UnixStream::connect(server).map_err(|_| "connection failed")?;
     let pid = peer_pid(&stream).ok_or("no pid")?;
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
@@ -340,6 +358,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let mut connection = Connection {
         subscription: None,
         grant,
+        _relay: relay(spec, server, profile),
     };
     // Reserve a resumed ID before the RPC. Two overlapping resumes must
     // never both reconfigure a running thread. Drop releases the reservation.
