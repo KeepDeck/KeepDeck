@@ -1009,10 +1009,25 @@ impl Feeder {
                     queue,
                 );
             }
-            // Nothing is read ahead yet.
-            views::Effect::LookAhead { .. }
-            | views::Effect::ReadAhead { .. }
-            | views::Effect::CancelAhead { .. } => {}
+            views::Effect::LookAhead {
+                view,
+                attempt,
+                toward,
+            } => self.look_ahead(view, attempt, toward, queue),
+            views::Effect::ReadAhead {
+                view,
+                request,
+                record,
+            } => self.read_ahead(view, request, record, queue),
+            views::Effect::CancelAhead { view, request } => {
+                self.queue_read(
+                    reads::Event::Cancel {
+                        source: reads::Source::Ahead(view),
+                        request,
+                    },
+                    queue,
+                );
+            }
             views::Effect::Turn {
                 view,
                 event,

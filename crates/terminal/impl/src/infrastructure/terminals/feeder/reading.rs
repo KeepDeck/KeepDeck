@@ -9,10 +9,10 @@ use std::collections::VecDeque;
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
     Need, ReadAvailability, ReadFinish as VtReadFinish, ReadJob, ReadKind as VtReadKind,
-    ReadOutcome as VtReadOutcome,
+    ReadOutcome as VtReadOutcome, Reserve, Toward,
 };
 
-use super::{Feeder, Flow, Inbound, Step};
+use super::{seating, Feeder, Flow, Inbound, Step};
 use crate::domain::frame::TextPoint;
 use crate::domain::jumps;
 use crate::domain::layout::ViewId;
@@ -98,6 +98,43 @@ impl Feeder {
         self.next_frame_request = request.0.checked_add(1);
         self.queue_read(
             needed(Source::Frame(view), request, need, Priority::Visible),
+            queue,
+        );
+    }
+
+    /// Tell the views what is missing past the frame just shown in `view`,
+    /// after whatever else is to be done.
+    pub(super) fn look_ahead(
+        &mut self,
+        view: ViewId,
+        attempt: views::Attempt,
+        toward: Toward,
+        queue: &mut VecDeque<Step>,
+    ) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        self.views.observe(seating::facts(screen));
+        let found = self.views.look_ahead(&screen.view(), view, attempt, toward);
+        queue.extend(found.map(Step::Views));
+    }
+
+    /// Ask for `record` whole, which `view` comes to next.
+    pub(super) fn read_ahead(
+        &mut self,
+        view: ViewId,
+        request: RequestId,
+        record: Reserve,
+        queue: &mut VecDeque<Step>,
+    ) {
+        self.queue_read(
+            Event::Need {
+                source: Source::Ahead(view),
+                request,
+                reserve: record,
+                kind: ReadKind::Full,
+                priority: Priority::Background,
+            },
             queue,
         );
     }
@@ -215,9 +252,12 @@ impl Feeder {
                     };
                     deliveries.push_back(Step::Views(event));
                 }
-                // No frame waits for it: one that did has its own need for
-                // the record, and is answered by that.
-                Source::Ahead(_) => {}
+                // Loaded or not, no frame waits for it: one that did has its
+                // own need for the record, and is answered by that.
+                Source::Ahead(view) => {
+                    let event = views::Event::AheadAnswered { view, request };
+                    deliveries.push_back(Step::Views(event));
+                }
             },
         }
     }

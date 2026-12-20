@@ -4,7 +4,10 @@
 //! - **After a frame, the way it went.** A view just seated looks on the way
 //!   it moved to stand there, or else the way it glides
 //!   ([`Effect::LookAhead`]). One at the bottom, one its thumb or its search
-//!   took somewhere, and one drawn again where it stood look nowhere.
+//!   took somewhere, and one drawn again where it stood look nowhere. It
+//!   looks from the edge of the very frame it was seated for, and no further
+//!   than the record there and, close to its end, the one after it
+//!   ([`Views::look_ahead`]).
 //! - **One request a view**, for one record whole. While the view moves on
 //!   the same way it stays, the next frame not shown yet. It is withdrawn
 //!   once the view turns back, is taken elsewhere or comes to the bottom,
@@ -20,10 +23,14 @@
 //!   frame's read as it is; an answer to a request withdrawn is for no one.
 
 use keepdeck_fsm::{stay, to, Next};
-use keepdeck_vt::{Need, ReadKind, Toward};
+use keepdeck_vt::{Need, ReadKind, RenderView, Toward};
 
-use super::{Attempt, Effect, Position, Row, ViewId, Views};
+use super::{Attempt, Effect, Event, Position, Row, ViewId, Views};
 use crate::domain::reads::{RequestId, Reserve};
+
+/// How many heights of a view, a line taken for a row, the record at its
+/// frame's edge has left at most when the one after it is looked at too.
+const NEAR: usize = 2;
 
 /// The record last asked for ahead of a view.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,6 +114,35 @@ impl Row {
     }
 }
 
+impl Views {
+    /// What a view finds past its frame `toward` older or newer lines of the
+    /// `screen` last observed: the answer to [`Effect::LookAhead`]. None when
+    /// the frame seated under `attempt` is not the one on screen.
+    pub(crate) fn look_ahead(
+        &self,
+        screen: &RenderView<'_>,
+        view: ViewId,
+        attempt: Attempt,
+        toward: Toward,
+    ) -> Option<Event> {
+        let row = self.rows.get(&view)?;
+        let published = row.published.as_ref()?;
+        if !published.is_of(attempt, self.geometry.revision) {
+            return None;
+        }
+        let near = NEAR * usize::from(row.grid.rows);
+        let need = published
+            .beyond(toward)
+            .and_then(|line| screen.missing_ahead(line, toward, near));
+        Some(Event::Ahead {
+            view,
+            attempt,
+            toward,
+            record: need.map(|need| need.reserve),
+        })
+    }
+}
+
 /// Past the frame `view` was seated for under `attempt`, `record` is the
 /// first one missing `toward` where it looked, or none is.
 pub(super) fn looked(
@@ -120,12 +156,10 @@ pub(super) fn looked(
     let Some(row) = row.filter(|_| state.shown(view)) else {
         return stay();
     };
-    let mut next = state.clone();
     let (ahead, effect) = match (record, row.ahead) {
         (Some(record), Some(ahead)) if ahead.record == record => return stay(),
         (Some(record), _) => {
-            let request = RequestId(next.aheads);
-            next.aheads += 1;
+            let request = RequestId(state.aheads);
             let ahead = Ahead {
                 toward,
                 record,
@@ -152,6 +186,10 @@ pub(super) fn looked(
         }
         (None, None) => return stay(),
     };
+    let mut next = state.clone();
+    if record.is_some() {
+        next.aheads += 1;
+    }
     if let Some(row) = next.rows.get_mut(&view) {
         row.ahead = Some(ahead);
     }

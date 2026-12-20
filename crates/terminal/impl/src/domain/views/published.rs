@@ -6,9 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_vt::{Colors, LineNo, VtEmulator};
+use keepdeck_vt::{Colors, LineNo, Toward, VtEmulator};
 
 use super::seating::{Seat, Stamp};
+use super::Attempt;
 use crate::domain::display::{Drawn, FrameSource};
 use crate::domain::frame::shown::{Measured, Painted};
 use crate::domain::frame::{shown_at, text_of, Frame, TextPoint};
@@ -76,6 +77,36 @@ impl Published {
 
     pub(crate) fn origin(&self) -> &Origin {
         &self.origin
+    }
+
+    /// Whether it was seated under `attempt`, on the screen of `revision`.
+    pub(super) fn is_of(&self, attempt: Attempt, revision: u64) -> bool {
+        self.origin.seat.seated.attempt == attempt && self.source.revision == revision
+    }
+
+    /// The first line past it `toward` older or newer ones: the one it
+    /// shows last that way when it does not show all of it, else the next,
+    /// held or not. None past the live screen, which it shows some of.
+    pub(super) fn beyond(&self, toward: Toward) -> Option<LineNo> {
+        let rows = &self.frame.rows;
+        match toward {
+            Toward::Older => {
+                let top = rows.first()?;
+                if top.start > 0 {
+                    Some(top.id.line)
+                } else {
+                    top.id.line.0.checked_sub(1).map(LineNo)
+                }
+            }
+            Toward::Newer => {
+                let last = rows.last().filter(|_| rows.len() == self.origin.history)?;
+                if last.end.is_some() {
+                    Some(last.id.line)
+                } else {
+                    last.id.line.0.checked_add(1).map(LineNo)
+                }
+            }
+        }
     }
 
     /// What it shows at `at`, as a draw of it then tells it.
