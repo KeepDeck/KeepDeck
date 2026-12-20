@@ -7,12 +7,13 @@
  * conversions are pure and live in this one object so the editor renders
  * strings and the machine saves drafts, and neither knows the other's shape.
  */
-import type { McpServerDraft } from "../../domain/mcp";
+import { mcpConnectionOptions, type McpServerDraft } from "../../domain/mcp";
 import type { McpRow } from "./mcpRows";
 
 export interface McpForm {
   name: string;
   transport: "stdio" | "http";
+  shareConnection: "on" | "off";
   command: string;
   /** One argument per line. */
   args: string;
@@ -27,6 +28,7 @@ export interface McpForm {
 export const EMPTY_MCP_FORM: McpForm = {
   name: "",
   transport: "stdio",
+  shareConnection: "off",
   command: "",
   args: "",
   env: "",
@@ -46,20 +48,22 @@ const linesOf = (map: Record<string, string>, sep: string): string =>
  * the other side rather than inheriting a stale value. */
 export function formOfDraft(draft: McpServerDraft): McpForm {
   const { body } = draft;
+  const form: McpForm = {
+    ...EMPTY_MCP_FORM,
+    name: draft.name,
+    transport: body.transport,
+    shareConnection: body.shareConnection ? "on" : "off",
+  };
   if (body.transport === "stdio") {
     return {
-      ...EMPTY_MCP_FORM,
-      name: draft.name,
-      transport: "stdio",
+      ...form,
       command: body.command,
       args: body.args.join("\n"),
       env: linesOf(body.env, "="),
     };
   }
   return {
-    ...EMPTY_MCP_FORM,
-    name: draft.name,
-    transport: "http",
+    ...form,
     url: body.url,
     headers: linesOf(body.headers, ": "),
     bearerToken: body.bearerToken ?? "",
@@ -108,11 +112,13 @@ const lines = (text: string): string[] =>
  * malformed key/value line is dropped here, which is why the verdict refuses
  * the save first. */
 export function draftOfForm(form: McpForm): McpServerDraft {
+  const connection = mcpConnectionOptions(form.shareConnection === "on");
   if (form.transport === "stdio") {
     return {
       name: form.name,
       body: {
         transport: "stdio",
+        ...connection,
         command: form.command.trim(),
         args: lines(form.args),
         env: keyValues(form.env, "="),
@@ -124,6 +130,7 @@ export function draftOfForm(form: McpForm): McpServerDraft {
     name: form.name,
     body: {
       transport: "http",
+      ...connection,
       url: form.url.trim(),
       headers: keyValues(form.headers, ":"),
       ...(token !== "" ? { bearerToken: token } : {}),

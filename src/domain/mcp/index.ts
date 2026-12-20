@@ -27,6 +27,7 @@ export {
   MCP_SPEC_SHAPE,
   composeMcpServerFile,
   isValidMcpServerName,
+  mcpConnectionOptions,
   mcpScopeKey,
   mcpScopeOf,
   mcpServerBodyProblem,

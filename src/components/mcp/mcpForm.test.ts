@@ -28,6 +28,14 @@ const remote: McpServerDraft = {
 };
 
 describe("the server form", () => {
+  it.each([local, remote])("round-trips sharing and omits it when cleared for $body.transport", (draft) => {
+    const shared = { ...draft, body: { ...draft.body, shareConnection: true } };
+    const form = formOfDraft(shared);
+    expect(draftOfForm(form)).toStrictEqual(shared);
+    expect(draftOfForm({ ...form, shareConnection: "off" })).toStrictEqual(draft);
+    expect(formOfDraft(draft).shareConnection).toBe("off");
+  });
+
   it("round-trips both transports through text and back", () => {
     expect(draftOfForm(formOfDraft(local))).toEqual(local);
     expect(draftOfForm(formOfDraft(remote))).toEqual(remote);

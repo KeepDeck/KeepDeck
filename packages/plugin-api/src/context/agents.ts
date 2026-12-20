@@ -364,6 +364,8 @@ export interface McpStdioServerSpec {
    * (`mcp__<name>__…`); constrained to `[A-Za-z0-9_-]`. */
   name: string;
   transport: "stdio";
+  /** Opt in to sharing this server connection across panes. */
+  shareConnection?: boolean;
   command: string;
   args: string[];
   /** Names of variables the server process must receive from the PANE's
@@ -398,6 +400,8 @@ export interface McpDeckSocket {
 export interface McpHttpServerSpec {
   name: string;
   transport: "http";
+  /** Opt in to sharing this server connection across panes. */
+  shareConnection?: boolean;
   url: string;
   /** Literal request headers. Not for secrets, for the reason `env` is not. */
   headers?: Record<string, string>;

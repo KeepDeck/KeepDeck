@@ -124,7 +124,37 @@ describe("McpDialog", () => {
     // Nothing that names the pane's secret is typed into: no environment
     // block is offered for a read-only row.
     expect(document.querySelector("#mcp-env")).toBeNull();
+    expect(document.querySelector("#mcp-share-connection")).toBeNull();
   });
+
+  it.each<McpScope>([{ kind: "global" }, { kind: "workspace", wsId: "ws-1" }])(
+    "keeps sharing independent of transport and the $kind scope",
+    async (scope) => {
+      const body: McpServerDraft["body"] = { transport: "stdio", command: "local", args: [], env: {} };
+      lib.servers = [landed(scope, { name: "demo", body })];
+      render();
+      act(() => present(row("demo"), "demo").click());
+      const toggle = () => input("mcp-share-connection");
+      expect(toggle().checked).toBe(false);
+      expect(toggle().closest("label")?.textContent).toContain("Share connection");
+      act(() => toggle().click());
+      await act(async () => present(button("Save"), "save sharing").click());
+      expect(lib.save).toHaveBeenLastCalledWith(
+        scope, { name: "demo", body: { ...body, shareConnection: true } }, "update",
+      );
+      act(() => present(row("keepdeck"), "bundled server").click());
+      act(() => present(row("demo"), "demo").click());
+      expect(toggle().checked).toBe(true);
+      act(() => present(button("Remote endpoint"), "remote transport").click());
+      expect(toggle().checked).toBe(true);
+      act(() => toggle().click());
+      type(input("mcp-url"), "https://example.test");
+      await act(async () => present(button("Save"), "clear sharing").click());
+      expect(lib.save).toHaveBeenLastCalledWith(
+        scope, { name: "demo", body: { transport: "http", url: "https://example.test", headers: {} } }, "update",
+      );
+    },
+  );
 
   it("creates a local server from the typed lines, through the library", async () => {
     render();

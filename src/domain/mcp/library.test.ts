@@ -100,7 +100,7 @@ describe("the body rule", () => {
 describe("the spec shape in words", () => {
   it("names every key the codec accepts, per transport", () => {
     expect(MCP_SPEC_SHAPE).toBe(
-      '{"transport":"stdio","command":…,"args":…,"env":…} or {"transport":"http","url":…,"headers":…,"bearerToken":…}',
+      '{"transport":"stdio","command":…,"args":…,"env":…,"shareConnection":…} or {"transport":"http","url":…,"headers":…,"bearerToken":…,"shareConnection":…}',
     );
   });
 });
@@ -129,6 +129,25 @@ describe("the summary a door may hand out", () => {
 });
 
 describe("the stored file", () => {
+  it.each([stdio, http])("stores only an explicit sharing opt-in for $transport", (body) => {
+    const shared = { ...body, shareConnection: true };
+    const off = { ...body, shareConnection: false };
+    expect(parseMcpServerFile(composeMcpServerFile(shared))).toStrictEqual({ kind: "ok", body: shared });
+    expect(mcpServerSummary(shared)).toHaveProperty("shareConnection", true);
+    expect(parseMcpServerFile(JSON.stringify(off))).toStrictEqual({ kind: "ok", body });
+    expect(composeMcpServerFile(off)).toBe(composeMcpServerFile(body));
+    expect(mcpServerSummary(off)).not.toHaveProperty("shareConnection");
+  });
+
+  it.each([stdio, http])("rejects non-boolean shareConnection for $transport", (body) => {
+    for (const shareConnection of [null, 1, "false", [], {}]) {
+      expect(parseMcpServerFile(JSON.stringify({ ...body, shareConnection }))).toEqual({
+        kind: "malformed",
+        reason: '"shareConnection" must be a boolean',
+      });
+    }
+  });
+
   it("round-trips both transports through compose and parse", () => {
     expect(parseMcpServerFile(composeMcpServerFile(stdio))).toEqual({ kind: "ok", body: stdio });
     expect(parseMcpServerFile(composeMcpServerFile(http))).toEqual({ kind: "ok", body: http });
