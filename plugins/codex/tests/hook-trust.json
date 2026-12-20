@@ -1,0 +1,30 @@
+[
+  {
+    "rule": {
+      "event": "SessionStart",
+      "command": "KEEPDECK_BRIDGE=$(cat '/fixture/hook') exec /bin/sh '/fixture/session' codex"
+    },
+    "index": 0,
+    "key": "/<session-flags>/config.toml:session_start:0:0",
+    "hash": "sha256:ac4fae7cec039d624dfccbcb9d867f68f2d312552c910e81b5de3cbe11ab06e7"
+  },
+  {
+    "rule": {
+      "event": "SessionStart",
+      "command": "KEEPDECK_BRIDGE=$(cat '/fixture/hook') exec /bin/sh '/fixture/status' codex --ask",
+      "additionalContextLimit": 0
+    },
+    "index": 1,
+    "key": "/<session-flags>/config.toml:session_start:0:1",
+    "hash": "sha256:619d3657aa436b15df83d4e2b86f5c46f255ca788d56f3802aaa83039098b353"
+  },
+  {
+    "rule": {
+      "event": "Interrupt",
+      "command": "KEEPDECK_BRIDGE=$(cat '/fixture/hook') exec /bin/sh '/fixture/status' codex"
+    },
+    "index": 0,
+    "key": "/<session-flags>/config.toml:interrupt:0:0",
+    "hash": "sha256:9b6b62961a343b58b971a32df90d2938dea0340258ef7ab5a9603775867e63ce"
+  }
+]

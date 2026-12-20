@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import protocol from "./protocol.json";
+import sharedHooks from "../tests/hook-trust.json";
 import { createHash } from "node:crypto";
 import {
   cliArgs,
@@ -17,6 +18,13 @@ const fingerprint = (identity: unknown) =>
 const sessionStart = (command: string) => ({ event: "SessionStart", command });
 
 describe("codex trust fingerprint (TS port of the host's Rust module)", () => {
+  it("matches the native adapter's handler indices and normalized fingerprints", async () => {
+    for (const { rule, index, key, hash } of sharedHooks) {
+      expect(sessionFlagsStateKey(rule.event, index)).toBe(key);
+      expect(await trustedHash(rule)).toBe(hash);
+    }
+  });
+
   it("defines one status handler for every mail channel and a normalized key for every handler", () => {
     expect(protocol.statusHooks.SessionStart).toBe("session_start");
     for (const { event } of protocol.mailChannels) expect(Object.keys(protocol.statusHooks)).toContain(event);

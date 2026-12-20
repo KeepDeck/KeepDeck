@@ -133,3 +133,32 @@ fn arm_hooks(config: &mut Value, profile: &Path) {
     }
     config["hooks.state"] = trust;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_hooks_match_the_direct_client_contract() {
+        // trust.test.ts reads the same commands, handler indices and fingerprints.
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/hook-trust.json")).unwrap();
+        let mut config = json!({});
+        arm_hooks(&mut config, Path::new("/fixture"));
+        for case in cases {
+            let rule = &case["rule"];
+            let event = rule["event"].as_str().unwrap();
+            let index = case["index"].as_u64().unwrap() as usize;
+            let hook = &config[format!("hooks.{event}")][0]["hooks"][index];
+            assert_eq!(hook["command"], rule["command"]);
+            assert_eq!(
+                hook.get("additionalContextLimit"),
+                rule.get("additionalContextLimit")
+            );
+            assert_eq!(
+                config["hooks.state"][case["key"].as_str().unwrap()]["trusted_hash"],
+                case["hash"]
+            );
+        }
+    }
+}
