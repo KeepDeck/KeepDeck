@@ -6,7 +6,11 @@
 //!   [`links::MAPPED`] of where its cells are. Of the history it stays
 //!   between the steps; the live screen's is read anew.
 //! - **An address is whole or none.** Past those bounds, or where the line
-//!   goes on from one that is not held any more, there is none.
+//!   goes on from one that is not held any more, there is none. A program's
+//!   own wrap leaves no mark of it: where the line before may have been one
+//!   and is not held, what the text starts with may be the rest of an
+//!   address, and is none either. The alternate screen's first row starts
+//!   what it shows: no line was before it.
 //! - **It stands on every row that text reaches**, the row past either end
 //!   too when it may go on there: a row rewritten may have made the address
 //!   shorter. All of them read as they were drawn.
@@ -175,16 +179,18 @@ impl LinkRead {
         let Some(bottom) = stretch.reach(screen, &mut self.lines, Toward::Newer)? else {
             return Ok(None);
         };
-        let (from, to) = stretch.stands(top, bottom);
+        let (from, to) = stretch.stands(&top, &bottom);
         let under = self.seen.under;
         self.seen.check(
             screen,
             |index, row| index == under || row.touches(from, to),
             |_| true,
         )?;
-        let parts = stretch.parts.range(top..=bottom);
+        let parts = stretch.parts.range(top.line..=bottom.line);
         let found = find(parts.map(|(&line, read)| (line, &read.part)), cell);
-        Ok(found.map(|found| LinkTold {
+        // Nothing tells that it starts there.
+        let rest = |found: &Found| top.past == Past::Unheld && found.start == stretch.start(&top);
+        Ok(found.filter(|found| !rest(found)).map(|found| LinkTold {
             found,
             whole: self.seen.covers(from, to),
         }))
@@ -206,6 +212,25 @@ struct Read {
     part: Part,
     /// It is of the history, which keeps it so.
     kept: bool,
+}
+
+/// How far the text goes one way.
+#[derive(Clone, Copy, Debug)]
+struct End {
+    /// The last line it reaches.
+    line: LineNo,
+    past: Past,
+}
+
+/// What tells that the text goes no further than a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Past {
+    /// That line, or the one beside it.
+    Told,
+    /// Nothing: there may have been a line beside it, and it is not held.
+    Unheld,
+    /// There is no line beside it.
+    Nothing,
 }
 
 impl Stretch {
@@ -252,23 +277,27 @@ impl Stretch {
     }
 
     /// Goes on from the own line, whose part is read, across the seams toward
-    /// `toward`: the last line the text reaches. None when it is more than is
-    /// read, or its start is not held any more.
+    /// `toward`, to where the text ends. None when it is more than is read, or
+    /// its start is not held any more.
     fn reach(
         &mut self,
         screen: &mut VtEmulator,
         lines: &mut Lines,
         toward: Toward,
-    ) -> Result<Option<LineNo>, Untold> {
+    ) -> Result<Option<End>, Untold> {
         let (cols, live) = around(screen);
         let (mut bytes, mut mapped) = self.parts.values().fold((0, 0), |(bytes, mapped), read| {
             (bytes + read.part.bytes(), mapped + taken(&read.part))
         });
+        let told = |line| {
+            let past = Past::Told;
+            Ok(Some(End { line, past }))
+        };
         let mut edge = self.cell.line;
         loop {
             let part = &self.parts[&edge].part;
             if !open(part, toward) {
-                return Ok(Some(edge));
+                return told(edge);
             }
             let mut near = part.edges;
             let Some(next) = beside(edge, toward) else {
@@ -276,14 +305,14 @@ impl Stretch {
             };
             if let Some(read) = self.parts.get(&next) {
                 if !joined(near, read.part.edges, toward) {
-                    return Ok(Some(edge));
+                    return told(edge);
                 }
                 edge = next;
                 continue;
             }
             let end = self.ends.iter().find(|(line, _)| *line == next);
             if end.is_some_and(|&(_, edges)| !joined(near, edges, toward)) {
-                return Ok(Some(edge));
+                return told(edge);
             }
             let (mut end, mut long) = (None, false);
             let parts = &mut self.parts;
@@ -325,39 +354,53 @@ impl Stretch {
                 if line < live && self.parts[&edge].kept {
                     self.ends.push((line, edges));
                 }
-                return Ok(Some(edge));
+                return told(edge);
             }
             if !held {
                 break;
             }
         }
-        // The line beside `edge` is not held.
-        let lost = toward == Toward::Older && self.parts[&edge].part.edges.continues();
-        Ok((!lost).then_some(edge))
+        // The line beside `edge` is not held, or there is none.
+        if toward == Toward::Older && self.parts[&edge].part.edges.continues() {
+            return Ok(None);
+        }
+        // The alternate screen's numbers go on from the main one's, but its
+        // rows are all there is of it.
+        let alone = screen.modes().alt_screen || beside(edge, toward).is_none();
+        let past = if alone { Past::Nothing } else { Past::Unheld };
+        Ok(Some(End { line: edge, past }))
     }
 
-    /// From where to where the text from line `top` to line `bottom` is, with
-    /// the edge of the line beside it where what that one reads tells whether
-    /// the text goes on.
-    fn stands(&self, top: LineNo, bottom: LineNo) -> (TextPoint, TextPoint) {
-        let part = &self.parts[&top].part;
-        let before = beside(top, Toward::Older).filter(|_| part.first);
-        let from = match before {
+    /// Where the text that goes up to `top` starts.
+    fn start(&self, top: &End) -> TextPoint {
+        TextPoint {
+            line: top.line,
+            col: self.parts[&top.line].part.cells.start,
+        }
+    }
+
+    /// From where to where the text from `top` to `bottom` is, with the edge
+    /// of the line beside it where what that one reads tells whether the text
+    /// goes on.
+    fn stands(&self, top: &End, bottom: &End) -> (TextPoint, TextPoint) {
+        let next = |end: &End, toward| {
+            let next = beside(end.line, toward);
+            next.filter(|_| end.past != Past::Nothing)
+        };
+        let part = &self.parts[&top.line].part;
+        let from = match next(top, Toward::Older).filter(|_| part.first) {
             Some(line) => TextPoint {
                 line,
                 col: LINE_END,
             },
-            None => TextPoint {
-                line: top,
-                col: part.cells.start,
-            },
+            None => self.start(top),
         };
-        let part = &self.parts[&bottom].part;
-        let after = beside(bottom, Toward::Newer).filter(|_| part.last && part.edges.brims());
-        let to = match after {
+        let part = &self.parts[&bottom.line].part;
+        let goes_on = part.last && part.edges.brims();
+        let to = match next(bottom, Toward::Newer).filter(|_| goes_on) {
             Some(line) => TextPoint { line, col: 0 },
             None => TextPoint {
-                line: bottom,
+                line: bottom.line,
                 col: part.cells.end,
             },
         };
