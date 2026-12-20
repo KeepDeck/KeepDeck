@@ -259,6 +259,19 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     and model. The 2.x server plugin cannot navigate, so the courier writes
     `show.json` (`show-request.js`) and `tui.js` shows it, only while the
     home screen is up.
+- **Approval (OpenCode Native).** The Rust client asks before it runs the
+  TUI part of a plugin the user's configuration does not name, and
+  `OPENCODE_CONFIG_CONTENT` does not count as the user's (read and measured
+  at `cli-rs-v0.1.0-preview.6`). The answer holds for one build of the
+  plugin's files, so each KeepDeck update would ask again. A local Native
+  pane therefore also names the plugin in `OPENCODE_CLI_CONFIG_CONTENT`,
+  laid over `cli.json` (`src/screenPlugin.ts`), and nothing is asked. That
+  list REPLACES the file's own, so it carries the user's plugins as they
+  stand at launch. Limits: `plugin add` or `plugin remove` run inside the
+  pane can write KeepDeck's entry into the user's `cli.json` (measured); it
+  does nothing outside a pane. OpenCode asks after all when the user sets
+  that variable themselves or `cli.json` cannot be read. The TypeScript
+  client never asks (2.6.4), so it is given no such list.
 - **Config dir.** `OPENCODE_CONFIG_DIR` REPLACES the user's global config
   on 2.x instead of adding to it (live), so KeepDeck does not set it there.
   Skills go through the `skills` config key, and 2.x lists them under its

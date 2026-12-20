@@ -5,7 +5,6 @@ import { registerOpencode } from "@keepdeck-plugins/opencode-common";
 // would disable both clients on a machine that has only one.
 const plugin: KeepDeckPlugin = {
   activate(ctx) {
-    let hinted = false;
     registerOpencode(ctx, {
       client: "opencode-native",
       label: "OpenCode Native (Preview)",
@@ -15,14 +14,6 @@ const plugin: KeepDeckPlugin = {
         const root = await ctx.workspaces.dir(input.workspace);
         const dir = `${root}/screen-${encodeURIComponent(input.paneId)}`;
         output.env.push(["OPENCODE_KEEPDECK_SCREEN_DIR", dir]);
-        if (hinted) return;
-        hinted = true;
-        ctx.notify({
-          title: "OpenCode Native (Preview)",
-          body: "If OpenCode asks for approval, open /plugins and approve KeepDeck to follow the active chat and receive team mail.",
-          tag: "native-plugin-approval",
-          workspace: input.workspace,
-        });
       },
     });
   },

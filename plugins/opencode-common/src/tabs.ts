@@ -1,5 +1,5 @@
 import type { PluginSettings, SettingsField } from "@keepdeck/plugin-api";
-import type { OpencodeLaunch } from "./launch";
+import type { CliSettings } from "./cliConfig";
 
 export const SESSION_TABS = {
   kind: "boolean",
@@ -9,12 +9,7 @@ export const SESSION_TABS = {
   default: false,
 } satisfies SettingsField;
 
-// OpenCode merges CLI settings over cli.json separately from the server
-// config. Preserve a whole inline config supplied by the user's shell.
-export const sessionTabs = (settings: Pick<PluginSettings, "read">): OpencodeLaunch => ({
-  async prepare(_input, draft) {
-    const values = await settings.read();
-    const mode = values[SESSION_TABS.key] === true ? "on" : "off";
-    draft.envDefaults.push(["OPENCODE_CLI_CONFIG_CONTENT", JSON.stringify({ tabs: { mode } })]);
-  },
-});
+export const sessionTabs = (settings: Pick<PluginSettings, "read">): CliSettings => async () => {
+  const values = await settings.read();
+  return { tabs: { mode: values[SESSION_TABS.key] === true ? "on" : "off" } };
+};

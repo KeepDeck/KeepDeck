@@ -25,9 +25,11 @@ import {
   type SpawnPlanInput,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
+import { cliConfig, type CliSettings } from "./cliConfig";
 import { DECK_SOCKET_ENV, encodeDeckSocket } from "../resources/keepdeck-plugin/deck-socket.js";
 import type { SkillsConfigDirs } from "./layout";
 import { mcpConfigFragment } from "./mcp";
+import { screenPlugin, type ScreenPluginPorts } from "./screenPlugin";
 import { generationOf, type Client } from "./version";
 import { warmConfigDir, type WarmPorts } from "./warm";
 
@@ -35,10 +37,11 @@ import { warmConfigDir, type WarmPorts } from "./warm";
  * dir takes, and the builder of the skills config dirs (one per plugin, so
  * its builds are ordered across launches). */
 export interface LaunchPorts extends WarmPorts {
+  services: WarmPorts["services"] & ScreenPluginPorts["services"];
   client?: Client;
   resources: PluginResources;
   configDirs: SkillsConfigDirs;
-  tabs: OpencodeLaunch;
+  tabs: CliSettings;
 }
 
 /** What a launch is decided from. */
@@ -328,12 +331,16 @@ export function launchFor(
   const v2 = generationOf(input.cliVersion, ctx.client) === 2;
   if (input.target?.kind === "nativeServer") {
     const remote = v2
-      ? composed(ctx.tabs, remoteServer(input.target.endpoint, ctx.client))
+      ? composed(cliConfig(ctx.tabs), remoteServer(input.target.endpoint, ctx.client))
       : remoteAttach(input.target.endpoint);
     return { launch: composed(...shared, remote, permissionMode), settles: true };
   }
   if (v2) {
-    return { launch: composed(ctx.tabs, keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode), settles: false };
+    const settings = ctx.client === "opencode-native" ? [ctx.tabs, screenPlugin(ctx, () => pluginDir(ctx))] : [ctx.tabs];
+    return {
+      launch: composed(cliConfig(...settings), keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode),
+      settles: false,
+    };
   }
   return {
     launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),

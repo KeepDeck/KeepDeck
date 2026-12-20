@@ -4,13 +4,13 @@
   "version": "0.2.0",
   "minApiVersion": 86,
   "category": "cli",
-  "description": "Official Rust terminal client for OpenCode. If prompted, open /plugins and approve the KeepDeck plugin to follow the active chat and receive team mail.",
+  "description": "Official Rust terminal client for OpenCode.",
   "capabilities": [
     { "kind": "exec", "commands": ["opencode-native"] },
     { "kind": "sqliteReadonly", "paths": ["~/.local/share/opencode"] },
     { "kind": "fs", "scope": "everywhere" },
     { "kind": "fsWrite", "paths": ["/tmp/keepdeck-opencode", "/private/tmp/keepdeck-opencode"] },
-    { "kind": "notifications" }
+    { "kind": "env", "names": ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"] }
   ],
   "contributes": {
     "settings": true,
