@@ -8,6 +8,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 import { describe, expect, it } from "vitest";
 import { keys, startDeck, type Deck } from "../src/testing/host/deck";
 import { useHost, type Host } from "../src/testing/host/host";
+import { memoryFixture } from "./memoryFixture";
 import { opencodeBinding } from "../plugins/opencode-common/src/binding";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
@@ -86,6 +87,7 @@ function provider() {
   const gate = new Promise<void>((ready) => { release = ready; });
   const first = new Map<string, string>();
   const results = new Map<string, string>();
+  const identities = new Map<string, string>();
   const requests: string[] = [];
   const server = createServer((req, res) => {
     let raw = "";
@@ -105,21 +107,31 @@ function provider() {
       if (call) first.set(key, text);
       const id = "call_" + key;
       const answer = messages.find((m) => m.role === "tool" && m.tool_call_id === id);
+      const readId = "read_" + key;
+      const value = messages.find((m) => m.role === "tool" && m.tool_call_id === readId);
+      if (key && value) {
+        const output = JSON.stringify(value.content);
+        identities.set(key, output.match(/session-\d+/)?.[0] ?? output);
+      }
+      const read = key && key !== "late" && answer && !value && !identities.has(key);
       if (key && answer) results.set(key, JSON.stringify(answer.content));
       if (call && key === "late") await gate;
-      const delta = call ? { role: "assistant", tool_calls: [{
+      const delta = read ? { role: "assistant", tool_calls: [{
+        id: readId, index: 0, type: "function", function: { name: "keepdeck_library_call",
+          arguments: JSON.stringify({ server: "memory", tool: "read", arguments: {} }) },
+      }] } : call ? { role: "assistant", tool_calls: [{
         id, index: 0, type: "function", function: { name: "keepdeck_task_create",
           arguments: JSON.stringify({ title: "Test assignment", assignee: "lead" }) },
       }] } : { role: "assistant", content: "fixture result" };
       const entry = { id: "chatcmpl-demo", created: 1, model: "synthetic", object: "chat.completion.chunk" };
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      for (const [part, finish] of [[delta, null], [{}, call ? "tool_calls" : "stop"]]) {
+      for (const [part, finish] of [[delta, null], [{}, call || read ? "tool_calls" : "stop"]]) {
         res.write("data: " + JSON.stringify({ ...entry, choices: [{ index: 0, delta: part, finish_reason: finish }] }) + "\n\n");
       }
       res.end("data: [DONE]\n\n");
     });
   });
-  return { server, first, results, requests, release: () => release?.() };
+  return { server, first, results, identities, requests, release: () => release?.() };
 }
 
 describe.each([
@@ -182,6 +194,7 @@ describe.each([
           } else {
             if (process.cwd() !== root) process.exit(22);
             const bridge = JSON.parse(process.env.KEEPDECK_BRIDGE);
+            env.OPENCODE_KEEPDECK_LIBRARY = '["memory"]';
             const deck = JSON.stringify({path:${JSON.stringify(d.runtime.mcp.status().socket)}});
             if (${isNative}) {
               env.OPENCODE_KEEPDECK_SCREEN_DIR = root + "/screen-" + bridge.pane;
@@ -207,6 +220,7 @@ describe.each([
           },
         };
         const team = await d.teamUp("pair", { kind: "root" });
+        await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(root, auto)("session"), null);
         const foreground = (pane: string) => join(root, "screen-" + pane, "foreground.json");
         const a = await open(d, team, "lead", client);
         if (isNative) await approve(h, d, a, plugin);
@@ -249,6 +263,9 @@ describe.each([
           await d.type(b, "");
         }
         await h.until("both roles receive a tool result", () => model.results.size === 2, waitForClient);
+        await h.until("both memory results", () => model.identities.size === 2, waitForClient);
+        for (const value of model.identities.values()) expect(value).toMatch(/session-\d+/);
+        expect(new Set(model.identities.values()).size).toBe(auto ? 1 : 2);
         expect(model.results.get("alpha")).toContain("task-1");
         expect(model.results.get("bravo")).toContain("assignee is set by whoever runs");
         expect(model.first.get("alpha")).toContain('as \\"lead\\"');

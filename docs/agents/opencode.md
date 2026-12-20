@@ -40,7 +40,7 @@ nothing is installed on the user's side.
 - `pane-session.js` is shared by both. It owns which session is the pane's
   root, and the ancestry used to tell a subagent's session from the main
   one.
-- MCP servers travel in the same `OPENCODE_CONFIG_CONTENT`.
+- Local managed clients use [the terminal's library connections](shared-services.md#library-mcp-connections).
 - Skills come through `OPENCODE_CONFIG_DIR` as an env default on 1.x. The
   plugin builds that directory itself in its own workspace directory
   (`src/layout.ts`: `config/skills/`, a copy of the host's staged skills
@@ -77,9 +77,9 @@ whole launch per case composed from parts:
   as the plan's word on YOLO;
 - 1.x: the MCP servers, the plugin-built config dir (skills, warm-up) and
   its flags;
-- 2.x: the MCP servers except KeepDeck's own, whose socket and secret go to
-  the plugin instead (`KEEPDECK_OPENCODE_DECK`, read by `deck-tools.js`),
-  the `skills` config key and `--standalone`;
+- local 2.x launches use `--server`. The client receives the KeepDeck
+  socket, the library server names and the skills directory. The host
+  retains each library entry's connection settings.
 - remote: the MCP servers, `attach <endpoint>` (1.x) or `--server
   <endpoint>` (2.x) and nothing local.
 
@@ -296,21 +296,10 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     import folds it into that row;
   - limit: a 1.x rename or archive of an imported session does not show.
     1.x does not timestamp either.
-- **Server.** One shared background server unless `--standalone` is given,
-  so per-pane env and plugins need `--standalone`. KeepDeck now adds it
-  when the CLI's `--version` names 2.x. Plugin API 62 hands the version to
-  launch plans, asked anew for every launch, so a CLI swapped while the
-  app runs is launched as what it now is. 1.19.3 exits on the flag, so an
-  unknown version gets none.
-  Verified live 2026-10-22:
-  - 15 concurrent `--standalone` starts on an initialized db, no failure
-    (upstream #53879 is a NEW db only);
-  - the MCP server's parent is the `serve` process, in its own session, so
-    the pane-identity rule of task-424 does not admit it. Since task-1059
-    KeepDeck's own server is not given to opencode on 2.x: the plugin's
-    `deck-tools.js` registers KeepDeck's commands as opencode tools and
-    calls the MCP socket from `serve` itself, which the rule admits through
-    its parent, the TUI (measured on 2.4.1, task-1063).
+- **Server.** KeepDeck owns one local `opencode serve` per plugin ID.
+  The service runs outside the terminal. The plugin registers the tools
+  in the service, then routes requests by session to the connected TUI.
+  Only the terminal calls KeepDeck's MCP socket.
 - **Remote.** `attach` is gone; it is now `--server <url>` with
   `OPENCODE_PASSWORD`.
 - **Fork.** `--fork` is gone; KeepDeck forks by `session export`/`import`

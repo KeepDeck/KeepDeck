@@ -11,6 +11,7 @@ import { CODEX_SERVICE } from "../plugins/codex/src/service";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { keys, startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
+import { memoryFixture } from "./memoryFixture";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
 // Only the copied executable and a loopback Responses fixture are used.
@@ -78,6 +79,7 @@ describe("Codex panes", () => {
     copyFileSync(binary, exe);
     const catalogs = new Map<string, string[]>();
     const results = new Map<string, string>();
+    const identities = new Map<string, string>();
     const model = createServer((req, res) => {
       let raw = "";
       req.on("data", (chunk) => { raw += chunk; });
@@ -100,11 +102,16 @@ describe("Codex panes", () => {
           catalogs.set(key, tools.filter(isJsonRecord).map((tool) => String(tool.name)).sort());
           if (!answer("workspace")) name = "workspace_list";
           else if (!answer("assign")) name = "task_create";
-          else results.set(key, JSON.stringify(answer("assign")?.output));
+          else if (!answer("memory")) name = "read";
+          else {
+            results.set(key, JSON.stringify(answer("assign")?.output));
+            const text = JSON.stringify(answer("memory")?.output);
+            identities.set(key, text.match(/shared-\d+/)?.[0] ?? text);
+          }
         }
         const item = name ? {
-          type: "function_call", id: "fc_" + name, namespace: "mcp__keepdeck", name,
-          call_id: name === "task_create" ? "assign" : "workspace",
+          type: "function_call", id: "fc_" + name, namespace: name === "read" ? "mcp__memory" : "mcp__keepdeck", name,
+          call_id: name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace",
           arguments: name === "task_create" ? JSON.stringify({ title: "Test assignment", assignee: "lead" }) : "{}",
         } : {
           type: "message", id: "msg_done", role: "assistant", status: "completed",
@@ -138,6 +145,7 @@ describe("Codex panes", () => {
       const baseline = await d.agentUp();
       const offered = (await d.tools(baseline.paneId)).sort();
       await d.closeAgent(baseline.paneId);
+      await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(base, true)("shared"), null);
       const env = {
         PATH: base + ":/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home,
         TERM: "xterm-256color", LANG: "en_US.UTF-8",
@@ -182,9 +190,9 @@ describe("Codex panes", () => {
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
       // Only the normal pane should ask for confirmation. The other pane's
       // CLI permission mode has no effect on its KeepDeck team role.
-      for (const tool of ["workspace_list", "task_create"]) {
+      for (const [server, tool] of [["keepdeck", "workspace_list"], ["keepdeck", "task_create"], ["memory", "read"]]) {
         await h.until("Codex asks to run " + tool, () =>
-          d.output(a).includes(`Allow the keepdeck MCP server to run tool "${tool}"`), 15000);
+          d.output(a).includes(`Allow the ${server} MCP server to run tool "${tool}"`), 15000);
         await d.press(a, keys.enter);
       }
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
@@ -198,6 +206,8 @@ describe("Codex panes", () => {
         }));
       }
       expect(results.get("alpha")).toContain("task-1");
+      expect(identities.get("alpha")).toMatch(/shared-\d+/);
+      expect(identities.get("bravo")).toBe(identities.get("alpha"));
       expect(results.get("bravo")).toContain("assignee is set by whoever runs");
       await h.until("two independent turn contexts", () =>
         !!savedPolicy(home, "fixture-alpha") && !!savedPolicy(home, "fixture-bravo"), 5000);

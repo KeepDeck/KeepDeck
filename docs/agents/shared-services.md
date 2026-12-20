@@ -30,6 +30,8 @@ flowchart TB
     T --> M
     N --> M
     M --> J["Resolve pane and apply command policy"]
+    M -->|authenticated library selector| K["Rust · connections owned by live terminals"]
+    K -->|stdio or Streamable HTTP| E["Library MCP servers"]
 ```
 
 ## Boundary and lifetime
@@ -60,7 +62,17 @@ Codex 0.179.0 retains saved dynamic tool definitions when resuming or forking a 
 | OpenCode | OpenCode 2.x from 2.6.4 | The TUI answers prompts for its own session with `--dangerously-skip-permissions`. |
 | OpenCode Native | Native and a separate supported OpenCode CLI on PATH. If prompted, approve KeepDeck in `/plugins`. | The TUI uses `--auto`. Both clients retain the server's explicit deny rules. |
 
-For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck connection, unsupported client, or additional injected MCP servers prevent a local launch. The pane reports the reason. No local failure starts another server. Explicit external targets retain their existing connection. KeepDeck tools are provided by the terminal. The shared process cannot safely inherit extra MCP credentials from a particular pane.
+For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck connection, unsupported client, or unprepared MCP definition prevents a local launch. The pane reports the reason. No local failure starts another server. Explicit external targets retain their existing connection.
+
+## Library MCP connections
+
+The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definitions by name when a pane starts. A workspace replacement has its own identity, including when its settings match the global entry. **Share connection** is off by default. Change it on the library entry and relaunch the affected panes to apply it.
+
+- A local CLI using its own MCP client keeps its native transport for private entries. For shared entries it starts the existing KeepDeck shim with a library selector. Each pane has its own shim, but compatible shims use one upstream connection.
+- OpenCode and Native reach both private and shared entries from their TUI plugin. The location-wide registry exposes `keepdeck_library_list` and `keepdeck_library_call`. The TUI resolves schemas and executes calls for its own pane after checking the active conversation and running tool part. The shared server never receives library credentials. KeepDeck commands retain their existing names and role checks.
+- [The Rust host](../../src-tauri/src/mcp/connections/mod.rs) keeps the resolved definitions for the terminal's lifetime. Each socket request must pass the existing terminal and secret checks. A library selector can only select an entry in that terminal's set. The host opens connections on demand and shares only matching names, scopes and complete transport configurations. Stdio additionally requires the same working directory. Closing a pane cancels its pending requests. The last lease releases the client.
+
+The managed path supports MCP tool discovery and calls over stdio and Streamable HTTP. It does not expose prompts, resources or interactive OAuth. A shared connection has shared server-side state. Keep sharing disabled on servers that identify the user or conversation by connection.
 
 ## Verification
 
