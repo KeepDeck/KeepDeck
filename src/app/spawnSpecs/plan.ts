@@ -363,7 +363,11 @@ export async function buildPlan(
   // A fork can modify the session store. Check the plugin's prerequisites
   // and the host's identity channel before allowing any such hook to run.
   if (connect) await entry.hooks["service.validate"]?.(base);
-  const requiredBridge = connect ? await paneBridge(paneId, ctx) : undefined;
+  // A shim in a shared cwd file must obtain the pane's identity from
+  // KEEPDECK_BRIDGE. Only a pane-specific command can carry --client.
+  const libraryNeedsBridge = library.length > 0 &&
+    !mcpServers.some((server) => server.transport === "stdio" && server.deckSocket?.client);
+  const requiredBridge = connect || libraryNeedsBridge ? await paneBridge(paneId, ctx) : undefined;
   if (requiredBridge?.failure) {
     const failure = requiredBridge.failure;
     const why = failure.cause === "pane-dir-failed"
@@ -400,7 +404,7 @@ export async function buildPlan(
     // secret rides along for the same reason — the planted config names it,
     // and dropping it would resolve that pane's every call to nobody.
     const floor = await bareFloor(entry, base);
-    if (library.length && !mcpServers.some((server) => server.transport === "stdio" && server.deckSocket?.client)) {
+    if (libraryNeedsBridge) {
       throw new Error("Cannot start the MCP library without the pane's bridge.");
     }
     // Whether it starts its CLI in YOLO is the plan's own word.

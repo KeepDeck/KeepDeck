@@ -180,6 +180,26 @@ describe("MCP servers through the plan", () => {
     expect(h.seen["pane-1"].env).toContainEqual(["GH_TOKEN", "ghp_secret"]);
   });
 
+  it("requires a bridge before preparing a shared cwd shim without --client", async () => {
+    mcpState.entries = [
+      { spec: { name: "keepdeck", transport: "stdio", command: "/bin/keepdeck",
+        args: ["--mcp-shim", "/sock"], deckSocket: { path: "/sock" } }, env: [] },
+      { ...github, spec: { ...github.spec, shareConnection: true } },
+    ];
+    const resume = vi.fn();
+    h.register({ ...adopting, hooks: { "resume.plan": resume } });
+    const build = (bridgeSocket: string) => buildResumeSpec(
+      plugins, "claude",
+      { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess },
+      { ...ctx, bridgeSocket }, "old-id", "restore",
+    );
+    await expect(build("")).rejects.toThrow("bridge is unavailable");
+    expect(resume).not.toHaveBeenCalled();
+    await expect(build("/bridge")).resolves.toBe(true);
+    expect(resume).toHaveBeenCalledOnce();
+    dropPaneSpawnSpec("pane-9");
+  });
+
   it("keeps a file-based library reference usable after a failed launch hook", async () => {
     mcpState.entries = [
       { spec: { transport: "stdio", name: "keepdeck", command: "deck", args: ["--mcp-shim", "/sock", "--client", "pane"],

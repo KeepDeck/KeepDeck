@@ -205,6 +205,24 @@ async fn launch(
     }
 }
 
+/// The delivery thread may retain the callback while it waits for the
+/// last service to stop. Revoke before telling the page the child exited.
+pub(crate) fn with_library(
+    mut lease: Option<crate::mcp::connections::Lease>,
+    mut send: impl FnMut(SessionEvent) -> bool,
+) -> impl FnMut(SessionEvent) -> bool {
+    move |event| {
+        if matches!(event, SessionEvent::Exit { .. }) {
+            lease.take();
+        }
+        let delivered = send(event);
+        if !delivered {
+            lease.take();
+        }
+        delivered
+    }
+}
+
 /// The spawn door for the page. A Pane session's screen is the app's
 /// terminal engine's.
 #[tauri::command]
@@ -220,8 +238,7 @@ pub async fn pty_open<R: tauri::Runtime>(
     let sessions = app.state::<SessionMachine>();
     let lifecycle = app.state::<crate::lifecycle::Lifecycle>();
     let core = app.state::<TerminalCore>();
-    // The delivery callback lives exactly as long as this spawn, including
-    // failed admission, failed exec, a closed channel and normal PTY exit.
+    // Dropping the callback also covers failed admission and failed exec.
     let lease = match library {
         Some(entries) if !entries.is_empty() => {
             let mcp = app.state::<crate::mcp::bridge::McpBridge>();
@@ -243,10 +260,7 @@ pub async fn pty_open<R: tauri::Runtime>(
         permit,
         owner,
         spec,
-        move |event| {
-            let _keep_alive = &lease;
-            on_event.send(event).is_ok()
-        },
+        with_library(lease, move |event| on_event.send(event).is_ok()),
         Arc::new(core.inner().clone()),
     )
     .await

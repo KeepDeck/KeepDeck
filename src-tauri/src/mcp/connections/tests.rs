@@ -137,7 +137,18 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
     assert!(timeout(Duration::from_millis(50), &mut pending)
         .await
         .is_err());
-    drop(b);
+    // Hold on to the callback through the simulated service shutdown.
+    // A replacement may claim the identity as soon as the page sees Exit.
+    let mut deliver = crate::session_machine::with_library(Some(b), |_| {
+        let _replacement = pool.attach("b", Some("bridge"), cwd, vec![]).unwrap();
+        true
+    });
+    assert!(deliver(
+        keepdeck_pty_sessions::domain::wire::SessionEvent::Exit {
+            success: true,
+            code: Some(0),
+        }
+    ));
     assert_eq!(
         timeout(Duration::from_secs(1), pending).await.unwrap(),
         Err("MCP terminal closed")
@@ -148,4 +159,5 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         std::fs::read_to_string(dir.path().join("calls")).unwrap(),
         "called\n"
     );
+    drop(deliver);
 }
