@@ -120,6 +120,8 @@ pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
 
+pub(crate) use press::reads_text;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -307,6 +309,9 @@ struct Row {
     selection: Option<Selection>,
     /// What the pointer pressed in it and holds.
     press: Option<Press>,
+    /// The buttons the program heard pressed in it, until it hears them
+    /// released.
+    heard: press::Heard,
     /// What the pointer over it shows, as last told.
     hover: Hover,
     /// The link under the pointer, underlined.
@@ -1145,6 +1150,7 @@ impl Row {
             preedit: None,
             selection: None,
             press: None,
+            heard: press::Heard::default(),
             hover: Hover::default(),
             link: None,
             hovering: None,

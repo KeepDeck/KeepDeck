@@ -541,11 +541,19 @@ impl Feeder {
     }
 
     /// The pointer over `view` at `at`, as its views hear it: with what
-    /// lies under it where the view stands then, whether the program hears
-    /// the mouse and, for a press, what the view shows on screen. None for
-    /// a view with no row, or a fallen screen.
+    /// lies under it where the view stands then — nothing, when the views
+    /// do without it ([`views::reads_text`]) or it cannot be told yet: the
+    /// pointer is heard all the same — whether the program hears the mouse
+    /// and, for a press, what the view shows on screen. None for a fallen
+    /// screen.
     fn hit(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<views::Event> {
-        let (hit, tracking) = self.under(view, pointer, at)?;
+        let tracking = self.tracking()?;
+        let hit = if views::reads_text(&self.views, view, pointer, tracking) {
+            self.under(view, pointer, at)
+        } else {
+            None
+        };
+        let hit = hit.unwrap_or_default();
         let seen = match pointer.action {
             pointer::Action::Down => self.seen(view),
             pointer::Action::Move | pointer::Action::Up => None,
@@ -568,10 +576,16 @@ impl Feeder {
         self.views.seen(view, drawn, screen.view().first())
     }
 
-    /// What lies under `pointer` over `view` where the view stands at `at`,
-    /// and whether the program hears the mouse. None for a view with no
-    /// row, or a fallen screen.
-    fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<(Box<Hit>, bool)> {
+    /// Whether the program hears the mouse; none for a fallen screen.
+    fn tracking(&self) -> Option<bool> {
+        let mouse = self.screen.as_ref()?.modes().mouse;
+        Some(mouse.reported() != MouseTracking::Off)
+    }
+
+    /// What lies under `pointer` over `view` where the view stands at `at`.
+    /// None for a view with no row, one whose place misses a record, or a
+    /// fallen screen.
+    fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<Box<Hit>> {
         let (screen, draw, viewport) = self.stood(view, at)?;
         let hit = match draw.metrics.zip(viewport) {
             Some((metrics, viewport)) => pointer::hit(
@@ -582,13 +596,9 @@ impl Feeder {
                 metrics,
                 pointer.at,
             ),
-            None => Hit {
-                text: None,
-                link: None,
-            },
+            None => Hit::default(),
         };
-        let tracking = screen.modes().mouse.reported() != MouseTracking::Off;
-        Some((Box::new(hit), tracking))
+        Some(Box::new(hit))
     }
 
     /// The link a click at `point` of `view` opens, where the view stands
@@ -1081,7 +1091,7 @@ impl Feeder {
             }
             views::Effect::Under { view, pointer } => {
                 let at = crate::infrastructure::now();
-                if let Some((hit, tracking)) = self.under(view, pointer, at) {
+                if let Some((hit, tracking)) = self.under(view, pointer, at).zip(self.tracking()) {
                     let under = views::Event::Under {
                         view,
                         pointer,

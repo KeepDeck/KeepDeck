@@ -122,8 +122,8 @@ pub struct Hover {
 }
 
 /// What lies under a pointer in a view's text: none when the view shows
-/// no row.
-#[derive(Clone, Debug, PartialEq)]
+/// no row, or when it was not read.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hit {
     pub text: Option<TextHit>,
     /// The link on the cell under it: a link exactly there.
@@ -200,10 +200,7 @@ pub fn hit(
     at: CssPoint,
 ) -> Hit {
     let Some(under) = under(screen, width, rows, viewport, metrics, at) else {
-        return Hit {
-            text: None,
-            link: None,
-        };
+        return Hit::default();
     };
     let Under {
         row,
