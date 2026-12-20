@@ -44,6 +44,7 @@ use keepdeck_fsm::{stay, to, Next};
 
 pub use keepdeck_vt::Reserve;
 
+use super::jumps::PassId;
 use super::layout::ViewId;
 
 /// A consumer of read data within one terminal.
@@ -53,6 +54,10 @@ pub enum Source {
     Window,
     /// The frame being prepared for this view.
     Frame(ViewId),
+    /// The pass that counts the exact height for a thumb's jump: its own
+    /// source, as its view may have a frame prepared meanwhile. Its needs are
+    /// of [`Priority::Background`], never ahead of a frame's.
+    Jump(PassId),
 }
 
 /// One source's current request identity. A newer request replaces an older

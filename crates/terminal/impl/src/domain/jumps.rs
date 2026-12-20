@@ -35,7 +35,7 @@ use super::layout::ViewId;
 use super::reads::RequestId;
 
 /// One pass over the history; the machine never gives the same one twice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PassId(u64);
 
 /// A view that waits for the height at its width.
@@ -123,7 +123,11 @@ pub enum Effect {
     /// Give the pass its next turn after the terminal's other work.
     Yield(PassId),
     /// Read this record for the pass.
-    Read { request: RequestId, need: Need },
+    Read {
+        pass: PassId,
+        request: RequestId,
+        need: Need,
+    },
     /// Drop the pass's count, and the read it waits for.
     Cancel {
         pass: PassId,
@@ -199,7 +203,11 @@ impl Jumps {
         };
         current.phase = Phase::Reading(request);
         self.next_request += 1;
-        effects.push(Effect::Read { request, need });
+        effects.push(Effect::Read {
+            pass,
+            request,
+            need,
+        });
     }
 
     /// The pass ends with no height.

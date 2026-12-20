@@ -187,6 +187,9 @@ impl Feeder {
                     };
                     deliveries.push_back(Step::Views(event));
                 }
+                // Nothing asks for a pass yet: the queue of jumps is not
+                // connected. Once it is, Loaded and Failed both go to it here.
+                Source::Jump(_) => {}
             },
         }
     }
