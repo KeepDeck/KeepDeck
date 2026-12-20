@@ -73,6 +73,8 @@ pub struct FrameSource {
     pub revision: u64,
     /// The width of the view it was made for, in cells.
     pub cols: u16,
+    /// That view's height, in rows: the Frame has fewer when fewer are held.
+    pub rows: u16,
     /// The cell and the scale it was made at.
     pub metrics: Option<Metrics>,
 }

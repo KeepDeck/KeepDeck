@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{empty_atlas, fill_atlas, painter, Target, TEXT};
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameBar, FrameCell, FrameCursor, FrameRow,
-    FrameSpan, SpanLook, Thumb, Underline, UnderlineStyle,
+    FrameSpan, RowPrint, SpanLook, Thumb, Underline, UnderlineStyle,
 };
 use crate::domain::metrics::{CellMetrics, TextSize};
 use crate::domain::theme::Rgba;
@@ -69,6 +69,8 @@ fn frame() -> Frame {
                 },
                 start: 0,
                 end: None,
+                print: RowPrint::default(),
+                own_widths: None,
                 cells: vec![blank(); COLS],
             })
             .collect(),
@@ -623,6 +625,8 @@ fn rows_move_up_by_the_sub_row_offset() {
         },
         start: 0,
         end: None,
+        print: RowPrint::default(),
+        own_widths: None,
         cells: vec![blank(); COLS],
     });
     for cell in &mut frame.rows[1].cells {
@@ -650,6 +654,8 @@ fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
         },
         start: 0,
         end: None,
+        print: RowPrint::default(),
+        own_widths: None,
         cells: vec![blank(); COLS],
     });
     frame.rows[1].cells[0] = text('M', FOREGROUND);

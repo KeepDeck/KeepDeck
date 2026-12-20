@@ -219,13 +219,15 @@ fn paint_rows(
                 id: shown.id(),
                 start: shown.start(),
                 end: shown.end(),
+                print: shown.print(),
+                own_widths: None,
                 cells,
             }
         })
         .collect();
     for (row, col, cell) in composed.into_iter().flat_map(|composed| composed.cells) {
-        if let Some(slot) = rows.get_mut(row).and_then(|row| row.cells.get_mut(col)) {
-            *slot = cell;
+        if let Some(row) = rows.get_mut(row) {
+            row.lay(col, cell);
         }
     }
     Built {

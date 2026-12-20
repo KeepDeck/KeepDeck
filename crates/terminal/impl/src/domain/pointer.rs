@@ -7,6 +7,8 @@
 //!   it (xterm's half-cell rounding; a wide character's tail is its
 //!   head's, so a boundary on it moves past it), the word and the line
 //!   there, and the link on that cell.
+//! - **In the frame drawn** ([`Place`]) the same cell and boundary are told
+//!   by the frame alone, with nothing of the history read.
 //! - **A drag past the view** scrolls it by xterm's amount: one line, and
 //!   up to fourteen more as the pointer goes up to 50 points past its
 //!   edge ([`drag_scroll`]).
@@ -15,8 +17,11 @@
 //!   with the focus (a rectangle's); the default one while the program
 //!   hears the mouse; else the text's.
 
+mod place;
 #[cfg(test)]
 mod tests;
+
+pub use place::Place;
 
 use std::ops::ControlFlow;
 use std::time::Duration;

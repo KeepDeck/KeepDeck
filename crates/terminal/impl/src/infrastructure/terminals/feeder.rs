@@ -1191,6 +1191,7 @@ impl Feeder {
             session: self.session,
             revision: self.views.revision(),
             cols: draw.cols,
+            rows: draw.rows,
             metrics: draw.metrics,
         };
         let frame = Arc::new(built.frame);

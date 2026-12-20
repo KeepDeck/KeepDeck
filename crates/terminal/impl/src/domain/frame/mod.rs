@@ -6,11 +6,13 @@
 mod build;
 mod contrast;
 mod glide;
+mod print;
 pub(crate) mod shown;
 
 pub use build::{build, locate, origin, window, Built, Located};
 pub(crate) use build::{prepare, text_of, Prepared};
 pub use glide::glide_at;
+pub use print::RowPrint;
 
 use std::time::Duration;
 
@@ -96,8 +98,8 @@ impl FrameGlide {
 
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
 /// and keeps a row's instances only while its `cells` are equal: the same row
-/// may have changed. Two rows are equal when they draw equal pixels: `start`
-/// and `end` take no part in it.
+/// may have changed. Two rows are equal when they draw equal pixels: only
+/// `id` and `cells` are compared.
 #[derive(Clone, Debug)]
 pub struct FrameRow {
     pub id: RowId,
@@ -107,7 +109,32 @@ pub struct FrameRow {
     /// the line's last. Its cells may be more than it has of the line, or
     /// fewer.
     pub end: Option<u32>,
+    /// What it read as it was painted.
+    pub print: RowPrint,
+    /// The widths of its own cells, when composed text is laid over some of
+    /// them; else its cells tell them.
+    pub own_widths: Option<Box<[CellWidth]>>,
     pub cells: Vec<FrameCell>,
+}
+
+impl FrameRow {
+    /// `cell` of a text composed laid over its own at `col`, if it has one.
+    fn lay(&mut self, col: usize, cell: FrameCell) {
+        if col < self.cells.len() {
+            self.own_widths
+                .get_or_insert_with(|| self.cells.iter().map(|own| own.width).collect());
+            self.cells[col] = cell;
+        }
+    }
+
+    /// Whether its own cell at `col` is a wide character's tail.
+    pub(crate) fn tail_at(&self, col: usize) -> bool {
+        let width = match &self.own_widths {
+            Some(widths) => widths.get(col).copied(),
+            None => self.cells.get(col).map(|cell| cell.width),
+        };
+        width == Some(CellWidth::WideTail)
+    }
 }
 
 impl PartialEq for FrameRow {

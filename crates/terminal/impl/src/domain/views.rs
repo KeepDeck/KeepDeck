@@ -164,6 +164,12 @@ impl Metrics {
         let row_pt = f64::from(self.cell.height) / self.scale;
         (row_pt > 0.0 && row_pt.is_finite()).then_some(row_pt)
     }
+
+    /// A cell's width in points, none as for [`Metrics::row_pt`].
+    pub fn cell_pt(&self) -> Option<f64> {
+        let cell_pt = f64::from(self.cell.width) / self.scale;
+        (cell_pt > 0.0 && cell_pt.is_finite()).then_some(cell_pt)
+    }
 }
 
 /// Where a view stands.

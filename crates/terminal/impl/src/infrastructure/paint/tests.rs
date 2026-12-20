@@ -28,7 +28,9 @@ mod support {
     use keepdeck_vt::{LineNo, RowId};
 
     use super::*;
-    use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameBar, FrameCell, FrameRow};
+    use crate::domain::frame::{
+        CellStyle, CellText, CellWidth, FrameBar, FrameCell, FrameRow, RowPrint,
+    };
     use crate::domain::theme::Rgba;
     use crate::infrastructure::macos::fonts::sf_mono;
     use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
@@ -69,6 +71,8 @@ mod support {
                     },
                     start: 0,
                     end: None,
+                    print: RowPrint::default(),
+                    own_widths: None,
                     cells: vec![cell.clone(); columns],
                 })
                 .collect(),

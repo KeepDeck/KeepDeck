@@ -10,7 +10,7 @@ use keepdeck_vt::{
     SeekResult,
 };
 
-use super::{CellWidth, FrameGlide, FrameRow, Viewport};
+use super::{CellWidth, FrameGlide, FrameRow, RowPrint, Viewport};
 use crate::domain::scroll::{offset_at, Segment};
 
 /// A glide measured in pixels from the first row of the batch.
@@ -231,6 +231,13 @@ impl RowSource<'_> {
         match self {
             Self::Read(read) => read.end,
             Self::Painted(row) => row.end,
+        }
+    }
+
+    pub(super) fn print(&self) -> RowPrint {
+        match self {
+            Self::Read(read) => RowPrint::of(&read.row),
+            Self::Painted(row) => row.print,
         }
     }
 

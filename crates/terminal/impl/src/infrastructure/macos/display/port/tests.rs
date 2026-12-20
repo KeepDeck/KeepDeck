@@ -14,6 +14,7 @@ const SOURCE: FrameSource = FrameSource {
     session: SessionId(1),
     revision: 0,
     cols: 4,
+    rows: 2,
     metrics: None,
 };
 
