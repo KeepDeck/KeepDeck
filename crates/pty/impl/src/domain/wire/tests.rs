@@ -2,6 +2,22 @@
 
 use super::*;
 
+#[test]
+fn native_clients_require_both_identities_and_no_handoff() {
+    let mut keys = SpawnSecrets::default();
+    assert!(!keys.admits_client(None));
+    keys.mcp = Some("m".into());
+    keys.bridge = Some(String::new());
+    assert!(!keys.admits_client(None));
+    keys.bridge = Some("b".into());
+    assert!(!keys.admits_client(Some("operation")));
+    assert!(keys.admits_client(None));
+    keys.mcp = Some(String::new());
+    assert!(!keys.admits_client(None));
+    keys.mcp = None;
+    assert!(!keys.admits_client(None));
+}
+
 /// The webview sends camelCase keys; the FIELD names are raw serde (no
 /// Tauri conversion) — this pins the wire shape end to end, especially
 /// the multi-word `envDefaults`. The sending side's wrapper must pin the

@@ -144,17 +144,17 @@ pub(super) fn subscribe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keepdeck_lifecycle::domain::ids::PaneId;
+    use keepdeck_lifecycle_api::PaneId;
     use keepdeck_pty_sessions::domain::sessions::Secret;
     use serde_json::json;
 
     #[tokio::test]
     async fn losing_the_subscription_revokes_the_grant_without_waiting_for_a_tool_call() {
-        use super::super::SessionMachine;
-        use crate::service_client::{launch, Activation};
+        use crate::service_client::launch;
+        use keepdeck_pty_sessions::infrastructure::client::Activation;
         use tokio::io::AsyncReadExt;
         let grant = Arc::new(Grant {
-            activation: Arc::new(Activation::new(PaneId(1))),
+            activation: Arc::new(Activation::new(PaneId(1), |_| Some(PaneId(1)))),
             pid: std::process::id(),
             client: Secret::new("client"),
             hook: Secret::new("hook"),
@@ -167,12 +167,11 @@ mod tests {
         let task = subscribe(grant.clone(), socket).unwrap();
         tokio::task::yield_now().await;
         assert!(!grant.activation.revoked());
-        let sessions = SessionMachine::start();
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let path = dir.path().join("waiting");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
         let mut waiting = tokio::net::UnixStream::connect(&path).await.unwrap();
-        let mut admission = std::pin::pin!(launch::admit(listener, &sessions, &grant.activation));
+        let mut admission = std::pin::pin!(launch::admit(listener, &grant.activation));
         tokio::select! {
             biased;
             _ = &mut admission => panic!("released before registration"),

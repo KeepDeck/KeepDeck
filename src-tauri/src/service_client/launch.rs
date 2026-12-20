@@ -1,7 +1,7 @@
 //! The client can emit hooks immediately. Release its PTY only after the pane has
 //! a live session. The child replaces itself with the original client.
 //! The private socket carries one byte, never agent traffic.
-use super::{Activation, SessionMachine, SpawnSpec};
+use super::{Activation, SpawnSpec};
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -46,7 +46,6 @@ fn wait(path: &Path) -> io::Result<()> {
 pub(super) fn stage(
     spec: &mut SpawnSpec,
     profile: &Path,
-    sessions: SessionMachine,
     grant: Arc<Activation>,
 ) -> Result<tokio::task::JoinHandle<()>, String> {
     let path = profile.join("ready.sock");
@@ -66,25 +65,20 @@ pub(super) fn stage(
     spec.args.splice(..0, prefix);
 
     Ok(tokio::spawn(async move {
-        let release = admit(listener, &sessions, &grant);
+        let release = admit(listener, &grant);
         if !matches!(tokio::time::timeout(TIMEOUT, release).await, Ok(Ok(()))) {
             grant.revoke();
         }
     }))
 }
 
-pub(crate) async fn admit(
-    listener: UnixListener,
-    sessions: &SessionMachine,
-    grant: &Activation,
-) -> io::Result<()> {
+pub(crate) async fn admit(listener: UnixListener, grant: &Activation) -> io::Result<()> {
     let (mut child, _) = listener.accept().await?;
     drop(listener);
-    if grant.active.get().is_none() {
+    if grant.pending() {
         log::info!("service client waiting for activation pane={}", grant.pane);
     }
-    grant.ready.notified().await;
-    if grant.live(sessions) {
+    if grant.admitted().await {
         child.write_all(&[1]).await?;
     }
     Ok(())

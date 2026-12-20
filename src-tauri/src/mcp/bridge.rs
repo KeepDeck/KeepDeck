@@ -264,7 +264,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
             .map(|pane| (pane, client.as_ref()));
         let service =
-            crate::service_client::mcp(&sessions, peer, client.as_ref(), library.as_deref(), line);
+            crate::service_client::mcp(peer, client.as_ref(), library.as_deref(), line);
         let caller = || {
             service.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))))
         };

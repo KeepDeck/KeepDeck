@@ -8,6 +8,7 @@
 //! what the machine and its rules decide, and report.
 
 pub mod boundary;
+pub mod client;
 pub mod delivery;
 pub mod output;
 pub mod reader;

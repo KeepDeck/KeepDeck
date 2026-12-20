@@ -115,13 +115,25 @@ pub struct SpawnSecrets {
 }
 
 impl SpawnSecrets {
+    fn present(secret: &str) -> bool {
+        !secret.is_empty()
+    }
+
+    /// A native client binds both authenticated doors to one pane. A
+    /// short-lived service handoff carries no such authority.
+    pub fn admits_client(&self, handoff: Option<&str>) -> bool {
+        handoff.is_none()
+            && self.mcp.as_deref().is_some_and(Self::present)
+            && self.bridge.as_deref().is_some_and(Self::present)
+    }
+
     /// The secrets a session started with them holds: an empty one is none,
     /// so no door counts it and a caller naming the empty string speaks for
     /// nobody. Decided here alone — the page hands its plan's secrets over
     /// as it holds them.
     pub fn held(self) -> PaneSecrets {
         let given =
-            |secret: Option<String>| secret.filter(|secret| !secret.is_empty()).map(Secret::new);
+            |secret: Option<String>| secret.filter(|s| Self::present(s)).map(Secret::new);
         PaneSecrets {
             mcp: given(self.mcp),
             bridge: given(self.bridge),

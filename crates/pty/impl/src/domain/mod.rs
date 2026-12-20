@@ -7,6 +7,7 @@
 //! threads, nothing of the infrastructure; `tests/domain_is_pure.rs` reads
 //! the source and holds it to that.
 
+pub(crate) mod client;
 pub mod mode;
 pub mod screens;
 pub(crate) mod service;

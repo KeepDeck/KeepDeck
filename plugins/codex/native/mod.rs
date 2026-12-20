@@ -1,14 +1,14 @@
 //! Built-in adapter for the stock Codex TUI. A control connection creates
 //! the thread, then stays subscribed while the TUI resumes it. It never
 //! relays TUI messages or answers an approval.
-use crate::session_machine::SessionMachine;
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
-    service_client::{Activation, Adapter, Request},
+    service_client::{Adapter, Request},
 };
-use keepdeck_lifecycle::domain::ids::PaneId;
+use keepdeck_lifecycle_api::PaneId;
 use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
+use keepdeck_pty_sessions::infrastructure::client::Activation;
 use serde_json::{json, Value};
 mod subscription;
 use semver::Version;
@@ -87,7 +87,6 @@ fn lookup(matches: impl Fn(&Grant) -> bool) -> Option<Arc<Grant>> {
 }
 
 fn mcp(
-    sessions: &SessionMachine,
     peer: Option<u32>,
     token: &Secret,
     library: Option<&str>,
@@ -101,23 +100,22 @@ fn mcp(
     // Codex enumerates tools before thread/start returns.
     match request["method"].as_str()? {
         "initialize" | "notifications/initialized" | "tools/list" | "server/discover"
-            if grant.activation.pending() || grant.activation.live(sessions) => {}
+            if grant.activation.pending() || grant.activation.live() => {}
         "tools/call"
-            if grant.activation.live(sessions)
+            if grant.activation.live()
                 && grant.control.verify(
                     &grant,
                     grant.thread.get()?,
                     library.unwrap_or("keepdeck"),
                     &request["params"],
                 )
-                && grant.activation.live(sessions) => {}
+                && grant.activation.live() => {}
         _ => return None,
     }
     (!grant.activation.revoked()).then(|| (grant.activation.pane, grant.library.clone()))
 }
 
 fn report(
-    sessions: &SessionMachine,
     peer: Option<u32>,
     reporter: Option<&str>,
     token: &Secret,
@@ -132,11 +130,10 @@ fn report(
         }
         _ => return None,
     };
-    hook(sessions, peer, reporter, token, thread)
+    hook(peer, reporter, token, thread)
 }
 
 fn hook(
-    sessions: &SessionMachine,
     peer: Option<u32>,
     reporter: Option<&str>,
     token: &Secret,
@@ -151,7 +148,7 @@ fn hook(
         return None;
     }
     let peer = peer?;
-    if !grant.activation.live(sessions)
+    if !grant.activation.live()
         || grant.thread.get()?.as_str() != thread
         || reporter.is_some_and(|sender| sender.parse::<u32>().ok() != Some(grant.pid))
     {
@@ -429,10 +426,9 @@ mod tests {
 
     #[tokio::test]
     async fn early_report_has_no_authority_until_the_terminal_is_registered() {
-        let sessions = SessionMachine::start();
         let peer = std::process::id();
         let grant = Arc::new(Grant {
-            activation: Arc::new(Activation::new(PaneId(1))),
+            activation: Arc::new(Activation::new(PaneId(1), |_| None)),
             pid: parent_of(peer).unwrap(),
             client: Secret::new("client-early"),
             hook: Secret::new("hook-early"),
@@ -442,7 +438,7 @@ mod tests {
         });
         let weak = Arc::downgrade(&grant);
         REGISTRY.lock().unwrap().push(weak.clone());
-        let report = || hook(&sessions, Some(peer), None, &grant.hook, "conversation");
+        let report = || hook(Some(peer), None, &grant.hook, "conversation");
         // Before the RPC response, then after the ID is known but before
         // PTY admission. Discovery alone may run during preparation.
         assert_eq!(report(), None);
@@ -450,7 +446,6 @@ mod tests {
         assert_eq!(report(), None);
         let request = |method| {
             mcp(
-                &sessions,
                 Some(peer),
                 &grant.client,
                 None,

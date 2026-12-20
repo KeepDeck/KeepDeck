@@ -189,7 +189,7 @@ async fn launch(
                 lifecycle.send(LifecycleEvent::NotStarted { attempt });
                 OpenError::NotStarted(NotStarted::Failed(why))
             })?;
-        let activate = client.as_ref().map(|t| t.activation());
+        let activate = client.as_ref().map(|t| t.registration());
         let mut on_event = on_event;
         let deliver = move |event| {
             if matches!(event, SessionEvent::Exit { .. }) {
@@ -215,8 +215,8 @@ async fn launch(
         .await
     {
         Ok(session) => {
-            if let Some(grant) = activate.and_then(|g| g.upgrade()) {
-                grant.activate(session);
+            if let Some(register) = activate {
+                register(session);
             }
             Ok(session)
         }

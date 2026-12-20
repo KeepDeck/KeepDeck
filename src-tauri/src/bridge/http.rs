@@ -52,7 +52,7 @@ pub(super) fn open_door<R: Runtime>(app: AppHandle<R>, waiters: Arc<Waiters>, so
         let reporter = inbound.reporter();
         let secret = Secret::new(inbound.token());
         if let Some(pane) =
-            crate::service_client::report(&sessions, peer, reporter.as_deref(), &secret, inbound)
+            crate::service_client::report(peer, reporter.as_deref(), &secret, inbound)
         {
             return origin::admitted(Ok(pane), inbound.pane());
         }
