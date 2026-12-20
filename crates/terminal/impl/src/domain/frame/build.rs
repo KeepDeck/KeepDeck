@@ -57,7 +57,9 @@ pub fn build(
             row: row.row,
         })
         .collect();
-    prepare_range(&screen, shown, rows, &display, theme, overlay).finish(&[], theme)
+    prepare_range(&screen, shown, rows, &display, theme, overlay)
+        .finish(&[], theme)
+        .0
 }
 
 /// Owned painting data. The screen may be borrowed again to find hits
@@ -82,7 +84,12 @@ impl Prepared {
 
     /// Search produces linear hits. Lay them under the existing overlays,
     /// with the original cell offsets even where preedit replaced cells.
-    pub(crate) fn finish(mut self, hits: &[Highlight], theme: &TerminalTheme) -> Built {
+    /// The offsets, each row's start in its line, come with the frame.
+    pub(crate) fn finish(
+        mut self,
+        hits: &[Highlight],
+        theme: &TerminalTheme,
+    ) -> (Built, Vec<u32>) {
         let frame = &mut self.built.frame;
         frame.highlights = spans(
             hits.iter().map(Mark::linear).chain(self.marks),
@@ -92,7 +99,7 @@ impl Prepared {
             theme,
             block_cursor(frame.cursor),
         );
-        self.built
+        (self.built, self.starts)
     }
 }
 

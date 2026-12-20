@@ -7,6 +7,7 @@ use keepdeck_vt::VtEmulator;
 
 use super::{Feeder, Step};
 use crate::domain::frame::{self, Overlay, Prepared};
+use crate::domain::views::published::Origin;
 use crate::domain::views::relative::Outcome;
 use crate::domain::views::seating::{Miss, Screen, Seat};
 use crate::domain::views::{self, Draw, Seated};
@@ -30,7 +31,7 @@ impl Feeder {
         &mut self,
         draw: &Draw,
         queue: &mut VecDeque<Step>,
-    ) -> Option<(Seated, Prepared)> {
+    ) -> Option<(Seated, (Prepared, Origin))> {
         self.assemble(draw, queue, Self::prepare_frame)
     }
 
@@ -74,7 +75,7 @@ impl Feeder {
 
     /// The rows are painted before VT is told to keep them: what it keeps
     /// is what was read, not a range counted again.
-    fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<Prepared, Miss> {
+    fn prepare_frame(&mut self, draw: &Draw, seat: &Seat) -> Result<(Prepared, Origin), Miss> {
         let Some(screen) = &mut self.screen else {
             return Err(Miss::Stale);
         };
@@ -87,20 +88,27 @@ impl Feeder {
             preedit: draw.preedit.as_deref(),
             bar: draw.bar,
         };
-        let prepared = {
+        let (prepared, origin) = {
             let view = screen.view_at(usize::from(draw.cols));
             let whole = self.views.gather(&view, draw, seat, wipes)?;
-            frame::prepare(
+            let origin = Origin {
+                seat: *seat,
+                measured: whole.measured,
+                history: whole.history,
+                colors: view.colors().clone(),
+            };
+            let prepared = frame::prepare(
                 &view,
                 whole.placement,
                 usize::from(draw.rows),
                 &whole.rows,
                 &self.theme,
                 &overlay,
-            )
+            );
+            (prepared, origin)
         };
         screen.show_prepared(draw.view.0, prepared.ids())?;
-        Ok(prepared)
+        Ok((prepared, origin))
     }
 
     fn seat_frame(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) -> Option<Seat> {

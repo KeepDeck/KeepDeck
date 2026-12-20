@@ -1868,10 +1868,10 @@ fn shown_tints_the_visible_lines_and_marks_the_current_hit() {
     let em = screen(20, 4, &lines(&["alpha 1", "alpha 2", "alpha 3"]));
     let mut search = Driven::find(em, "alpha", PLAIN);
     search.step(Toward::Older);
-    let kinds: Vec<(u64, HighlightKind)> = search
-        .finding
-        .found()
-        .shown(&mut search.em, LineNo(1)..=LineNo(2))
+    let found = search.finding.found();
+    let hits = found.shown(&mut search.em, LineNo(1)..=LineNo(2));
+    let kinds: Vec<(u64, HighlightKind)> = found
+        .tinted(&hits)
         .into_iter()
         .map(|highlight| (highlight.start.line.0, highlight.kind))
         .collect();

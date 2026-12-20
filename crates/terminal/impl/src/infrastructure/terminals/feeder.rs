@@ -85,6 +85,7 @@ use crate::domain::search::{self, History, Search};
 use crate::domain::selection::{self, Select};
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::views::published::Published;
 use crate::domain::views::{self, Draw, Views};
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadResult, SpillRemoveResult, SpillWriteResult,
@@ -1138,17 +1139,19 @@ impl Feeder {
     /// and neither does a frame that did not come out whole: the last one
     /// stays.
     fn draw(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
-        let Some((seated, prepared)) = self.whole_frame(draw, queue) else {
+        let Some((seated, (prepared, origin))) = self.whole_frame(draw, queue) else {
             return;
         };
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let hits = match (draw.found.as_deref(), prepared.lines()) {
+        let found = draw.found.as_deref();
+        let hits = match (found, prepared.lines()) {
             (Some(found), Some(lines)) => found.shown(screen, lines),
             _ => Vec::new(),
         };
-        let built = prepared.finish(&hits, &self.theme);
+        let tints = found.map_or_else(Vec::new, |found| found.tinted(&hits));
+        let (built, starts) = prepared.finish(&tints, &self.theme);
         let thumb = built.frame.bar.thumb;
         // Nothing was observed since the rows were read.
         let source = FrameSource {
@@ -1157,7 +1160,13 @@ impl Feeder {
             cols: draw.cols,
             metrics: draw.metrics,
         };
-        self.shown.show(draw.view, Arc::new(built.frame), source);
+        let frame = Arc::new(built.frame);
+        if self.shown.show(draw.view, Arc::clone(&frame), source) {
+            let found = found.and_then(search::Found::needle).cloned();
+            let found = found.map(|needle| (needle, hits));
+            let published = Published::new(frame, starts, origin, found);
+            self.views.publish(draw.view, published);
+        }
         queue.push_front(Step::Views(views::Event::Seated {
             view: draw.view,
             attempt: seated.attempt,

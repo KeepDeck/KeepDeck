@@ -167,12 +167,17 @@ impl Found {
         true
     }
 
-    /// The hits to tint on `lines`: exact over the visible lines, current marked.
+    /// What its hits are the matches of; none while it finds nothing.
+    pub(crate) fn needle(&self) -> Option<&Needle> {
+        self.needle.as_ref()
+    }
+
+    /// The hits on `lines`: exact over the visible lines.
     pub fn shown(
         &self,
         screen: &mut VtEmulator,
         lines: std::ops::RangeInclusive<LineNo>,
-    ) -> Vec<Highlight> {
+    ) -> Vec<Hit> {
         let Some(needle) = &self.needle else {
             return Vec::new();
         };
@@ -186,17 +191,22 @@ impl Found {
             if line > end {
                 return std::ops::ControlFlow::Break(());
             }
-            needle.walk(line, read, &mut clusters, |hit| {
-                let kind = if Some(hit) == self.current {
-                    HighlightKind::FoundCurrent
-                } else {
-                    HighlightKind::Found
-                };
-                out.push(hit.highlight(kind));
-            });
+            needle.walk(line, read, &mut clusters, |hit| out.push(hit));
             std::ops::ControlFlow::Continue(())
         });
         out
+    }
+
+    /// How `hits` are tinted, the current one marked.
+    pub fn tinted(&self, hits: &[Hit]) -> Vec<Highlight> {
+        let kind = |hit: &Hit| {
+            if Some(*hit) == self.current {
+                HighlightKind::FoundCurrent
+            } else {
+                HighlightKind::Found
+            }
+        };
+        hits.iter().map(|hit| hit.highlight(kind(hit))).collect()
     }
 }
 

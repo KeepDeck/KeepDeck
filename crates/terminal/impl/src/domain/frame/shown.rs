@@ -154,12 +154,28 @@ impl From<StoredRow> for DisplayRow<'_> {
     }
 }
 
+/// The range a viewport shows, measured: at most `limit` rows from `first`
+/// on, `above` of them over its top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Measured {
+    plan: Plan,
+    first: RowId,
+    above: usize,
+    limit: usize,
+}
+
+impl Measured {
+    /// The line its first row is of.
+    pub(crate) fn oldest(&self) -> LineNo {
+        self.first.line
+    }
+}
+
 /// A measured range and how far it is read: the history's rows already
 /// there, then at most `remaining` more from `next`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
-    above: usize,
-    plan: Plan,
+    measured: Measured,
     rows: Vec<StoredRow>,
     next: RowId,
     remaining: usize,
@@ -169,6 +185,10 @@ pub(crate) struct Shown {
 #[derive(Debug)]
 pub(crate) struct Whole<'a> {
     pub rows: Vec<DisplayRow<'a>>,
+    /// How many of the first rows are the history's: the live screen's come
+    /// after them.
+    pub history: usize,
+    pub measured: Measured,
     pub placement: Placement,
 }
 
@@ -187,11 +207,11 @@ impl Shown {
     /// None when the newest rows set either end of it: it has no top of its
     /// own, or the history ended before the motion did.
     pub(crate) fn pinned_from(&self) -> Option<LineNo> {
-        let measured = self.rows.len().saturating_add(self.remaining);
-        if self.plan.top.is_none() || measured < self.above.saturating_add(self.plan.from_top) {
-            return None;
-        }
-        Some(self.rows.first().map_or(self.next, |row| row.id).line)
+        let Measured {
+            plan, above, limit, ..
+        } = self.measured;
+        (plan.top.is_some() && limit >= above.saturating_add(plan.from_top))
+            .then(|| self.measured.oldest())
     }
 
     /// Take over the history's rows from where the range stopped, and
@@ -234,21 +254,28 @@ impl Shown {
     /// is placed.
     pub(crate) fn read<'a>(&mut self, screen: &RenderView<'a>) -> Result<Whole<'a>, Halt> {
         let live = self.stock(screen)?;
+        let history = self.rows.len();
+        let Measured { plan, above, .. } = self.measured;
         let rows: Vec<_> = std::mem::take(&mut self.rows)
             .into_iter()
             .map(DisplayRow::from)
             .chain(live)
             .collect();
-        if let Some(top) = self.plan.top {
-            if rows.get(self.above).map(|row| row.id) != Some(top) {
+        if let Some(top) = plan.top {
+            if rows.get(above).map(|row| row.id) != Some(top) {
                 return Err(Halt::Lost);
             }
-            if rows.len() - self.above < self.plan.rows {
+            if rows.len() - above < plan.rows {
                 return Err(Halt::Short);
             }
         }
-        let placement = self.plan.place(self.above, rows.len());
-        Ok(Whole { rows, placement })
+        let placement = plan.place(above, rows.len());
+        Ok(Whole {
+            rows,
+            history,
+            measured: self.measured,
+            placement,
+        })
     }
 }
 
@@ -341,8 +368,12 @@ fn advance(
         };
         let ready = |first, above, limit| {
             Outcome::Ready(Shown {
-                above,
-                plan,
+                measured: Measured {
+                    plan,
+                    first,
+                    above,
+                    limit,
+                },
                 rows: Vec::new(),
                 next: first,
                 remaining: limit,

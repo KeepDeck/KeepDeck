@@ -134,16 +134,18 @@ impl Shown {
     }
 
     /// `frame` is `view`'s latest, if `view` shows the terminal of its
-    /// `source` and a display is attached.
-    pub fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
+    /// `source` and a display is attached: whether it was handed over.
+    pub fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) -> bool {
         let gate = lock(&self.0);
-        if let Some(display) = gate
+        let Some(display) = gate
             .display
             .as_ref()
             .filter(|_| gate.routes.routes(view, source.session))
-        {
-            display.show(view, frame, source);
-        }
+        else {
+            return false;
+        };
+        display.show(view, frame, source);
+        true
     }
 
     /// The thumb `view` was last drawn with, while `view` shows `session`'s

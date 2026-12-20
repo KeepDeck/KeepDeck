@@ -116,6 +116,7 @@ mod tests;
 
 pub(crate) mod jump;
 mod press;
+pub(crate) mod published;
 pub(crate) mod relative;
 pub(crate) mod seating;
 
@@ -280,6 +281,9 @@ struct Row {
     /// The frame this target has begun to read: it misses a record, or waits
     /// for a held update to be shown.
     gathering: Option<seating::Gathering>,
+    /// The frame it last put on screen, while its history rows still read
+    /// the same. Shared, as the views' state is cloned at every step.
+    published: Option<Arc<published::Published>>,
     /// Direction of the last unseated wheel turn, independent of the
     /// cumulative distance still owed (which can have the opposite sign).
     wheel_up: Option<bool>,
@@ -1102,6 +1106,7 @@ impl Row {
             tail: None,
             reseated: false,
             gathering: None,
+            published: None,
             wheel_up: None,
             grid,
             input,
@@ -1281,7 +1286,8 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     };
     // A person's write supersedes even an outstanding Follow. Seating
     // consumes the current target without asking for another one.
-    let reset = wrote || state.metrics != after.metrics;
+    let scaled = state.metrics != after.metrics;
+    let reset = wrote || scaled;
     let last = &mut after.last;
     let listed = &after.listed;
     let revision = after.geometry.revision;
@@ -1297,6 +1303,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old)));
             if let Some(intent) = &mut row.jump {
                 intent.refresh(renewed, revision);
+            }
+            // A new target alone leaves the frame on screen as it was.
+            if hidden || scaled || before.is_some_and(|old| old.grid != row.grid) {
+                row.published = None;
             }
             if renewed {
                 let turn = wheel

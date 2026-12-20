@@ -6,6 +6,7 @@ use std::sync::Arc;
 use keepdeck_vt::{LineNo, Need, RenderView, ShowError};
 
 use super::jump::Landed;
+use super::published::Published;
 use super::relative::{self, Outcome, Progress, Tail};
 use super::{
     viewport, Attempt, Draw, Effect, FrameRead, Position, Row, Seated, Seen, ViewId, Views,
@@ -55,6 +56,15 @@ pub(crate) struct Stamp {
     last: Option<Tail>,
 }
 
+impl Stamp {
+    /// Whether the history's rows from line `oldest` on, read on this
+    /// screen, are the same on the one stamped `now`: output below them and
+    /// eviction above leave them as they were.
+    pub(super) fn keeps(&self, now: &Stamp, oldest: LineNo) -> bool {
+        self.revision == now.revision && self.width == now.width && now.first <= oldest
+    }
+}
+
 /// Where a frame is to stand, and the screen that was decided on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Seat {
@@ -71,9 +81,9 @@ pub(super) struct Gathering {
 }
 
 impl Gathering {
-    /// Whether a later pass can go on with it on a screen stamped `now`.
-    /// Output below a pinned range and eviction above it leave its rows as
-    /// they were; one measured from the newest rows moves with them.
+    /// Whether a later pass can go on with it on a screen stamped `now`: a
+    /// pinned range does while its rows are kept, and one measured from the
+    /// newest rows moves with them.
     fn lasts(&self, now: &Stamp) -> bool {
         let then = &self.seat.stamp;
         if then == now {
@@ -83,9 +93,7 @@ impl Gathering {
             Suspended::Range(progress) => progress.pinned_from(),
             Suspended::Rows(range) => range.pinned_from(),
         };
-        then.revision == now.revision
-            && then.width == now.width
-            && oldest.is_some_and(|line| now.first <= line)
+        oldest.is_some_and(|line| then.keeps(now, line))
     }
 }
 
@@ -235,6 +243,13 @@ impl Views {
         })
     }
 
+    /// `published` is on screen in `view` from now on.
+    pub(crate) fn publish(&mut self, view: ViewId, published: Published) {
+        if let Some(row) = self.rows.get_mut(&view) {
+            row.published = Some(Arc::new(published));
+        }
+    }
+
     /// The revision of the screen last observed.
     pub(crate) fn revision(&self) -> u64 {
         self.geometry.revision
@@ -295,6 +310,11 @@ impl Views {
         wipes: u64,
     ) -> Option<Outcome> {
         let row = self.rows.get_mut(&draw.view)?;
+        // Let go even by a draw that shows nothing in its place.
+        row.published = row
+            .published
+            .take()
+            .filter(|published| published.stands(&stamp, screen.colors()));
         if row.attempt != draw.attempt || row.read.waiting().is_some() {
             return None;
         }
