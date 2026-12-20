@@ -19,6 +19,21 @@ use tungstenite::{Message, WebSocket};
 use uuid::Uuid;
 
 type Socket = WebSocket<UnixStream>;
+
+// Remote TUI protocol snapshot. The integration test checks the entire
+// declaration against the matching stock client, including input schemas.
+fn remote_tools(initialized: &Value) -> Result<Value, String> {
+    let version = initialized["userAgent"]
+        .as_str()
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.rsplit_once('/'))
+        .map(|(_, version)| version);
+    match version {
+        Some("0.179.0") => serde_json::from_str(include_str!("remote-tools-0.179.0.json"))
+            .map_err(|_| "invalid Codex TUI schemas".into()),
+        _ => Err("unsupported Codex version for the shared TUI trial".into()),
+    }
+}
 static REGISTRY: Mutex<Vec<Weak<Grant>>> = Mutex::new(Vec::new());
 static HARNESS: AtomicBool = AtomicBool::new(false);
 
@@ -274,7 +289,7 @@ pub(crate) async fn prepare(
             .map_err(|_| "no timeout")?;
         let (mut socket, _) =
             tungstenite::client("ws://localhost/", stream).map_err(|_| "bad handshake")?;
-        rpc(
+        let initialized = rpc(
             &mut socket,
             1,
             "initialize",
@@ -283,6 +298,7 @@ pub(crate) async fn prepare(
                 "capabilities":{"experimentalApi":true}
             }),
         )?;
+        let tools = remote_tools(&initialized)?;
         socket
             .send(Message::text(r#"{"method":"initialized"}"#))
             .map_err(|_| "init failed")?;
@@ -328,14 +344,7 @@ pub(crate) async fn prepare(
             params["threadId"] = json!(id);
             "thread/resume"
         } else {
-            if let Some(index) = spec
-                .env
-                .iter()
-                .position(|(key, _)| key == "KD_TRIAL_NATIVE_TOOLS")
-            {
-                params["dynamicTools"] = serde_json::from_str(&spec.env.remove(index).1)
-                    .map_err(|_| "invalid fixture dynamic tools")?;
-            }
+            params["dynamicTools"] = tools;
             "thread/start"
         };
         let result = rpc(&mut socket, 2, method, params)?;
@@ -365,6 +374,21 @@ pub(crate) async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_verified_server_version_gets_remote_tool_schemas() {
+        let schemas = remote_tools(&json!({"userAgent":"keepdeck/0.179.0 (macOS)"})).unwrap();
+        assert_eq!(schemas[0]["name"], "codex_tui");
+        assert_eq!(schemas[0]["tools"].as_array().unwrap().len(), 6);
+        for agent in [
+            "",
+            "keepdeck/0.179.0-beta",
+            "other/0.180.0 keepdeck/0.179.0",
+        ] {
+            assert!(remote_tools(&json!({"userAgent":agent})).is_err());
+        }
+        assert!(remote_tools(&Value::Null).is_err());
+    }
 
     #[tokio::test]
     async fn early_report_has_no_authority_until_the_terminal_is_registered() {

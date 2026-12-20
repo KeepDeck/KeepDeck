@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { pluginRpcRequest } from "../src/ipc/rpc";
 import { STUB_PLUGIN_ID } from "../src/testing/host/stubPlugin";
 import { activateCodex } from "../plugins/codex/src/index.testSupport";
+import remoteSchemas from "../plugins/codex/tests/remote-tools-0.179.0.json";
 import { CODEX_SERVICE } from "../plugins/codex/src/service";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { keys, startDeck } from "../src/testing/host/deck";
@@ -48,15 +49,17 @@ const directTools = [
   "list_worktrees", "open_in_codex", "send_message_to_thread",
 ].sort();
 
-// Use only the schemas written by our control TUI in the disposable profile.
-function remoteSchemas(home: string) {
-  const tools = savedPayload(home, "fixture-native", "session_meta")?.dynamic_tools;
-  expect(tools).toMatchObject([{ type: "namespace", name: "codex_tui", tools: expect.any(Array) }]);
-  if (!Array.isArray(tools) || !isJsonRecord(tools[0]) || !Array.isArray(tools[0].tools)) {
-    throw new Error("Missing remote TUI tool schemas");
-  }
-  expect(tools[0].tools.filter(isJsonRecord).map((tool) => tool.name).sort()).toEqual(remoteTools);
-  return JSON.stringify(tools);
+// Exercise the remaining remote tools only against the closed, disposable
+// control thread. Give the two archive calls distinct IDs.
+function nativeCalls(threadId: string) {
+  return [
+    { id: "read", name: "read_thread", args: { threadId } },
+    { id: "wait", name: "wait_threads", args: { targets: [{ threadId }], timeoutMs: 0 } },
+    { id: "title", name: "set_thread_title", args: { threadId, title: "Test control" } },
+    { id: "archive", name: "set_thread_archived", args: { threadId, archived: true } },
+    { id: "archived", name: "list_archived_threads", args: {} },
+    { id: "restore", name: "set_thread_archived", args: { threadId, archived: false } },
+  ];
 }
 
 async function checkHooks(h: Host, pane: string, id: string, source: "startup" | "resume") {
@@ -87,7 +90,7 @@ const recipeFor = (launcher: string) => ({
   ...CODEX_SERVICE, command: "node", args: [launcher, ...CODEX_SERVICE.args],
 });
 
-type Launch = { mode: "start" | "native" } | { mode: "resume"; id: string } | { mode: "dynamic"; tools: string };
+type Launch = { mode: "start" | "native" } | { mode: "resume"; id: string };
 
 // The trial host prepares the thread and appends "resume" and its id to
 // the client args, except for the stock remote control.
@@ -121,7 +124,6 @@ function fixture(launcher: string, base: string, trial: boolean, next: () => Lau
               const env: [string, string][] = launch.mode === "native" ? [["KD_TRIAL_NATIVE", "1"]] : [
                 ["KD_TRIAL_SERVERS", JSON.stringify(input.mcp.servers)], ["KD_TRIAL_AUTO", String(!!input.yolo)],
               ];
-              if (launch.mode === "dynamic") env.push(["KD_TRIAL_NATIVE_TOOLS", launch.tools]);
               if (launch.mode === "resume") env.push(["KD_TRIAL_RESUME", launch.id]);
               return {
                 command: "node", args: direct.args,
@@ -161,6 +163,8 @@ describe.each([
     const deferred = new Set<string>();
     let launch: Launch = { mode: "start" };
     const results = new Map<string, string>();
+    let controlId = "";
+    const nativeResults = new Map<string, string>();
     const identities = new Map<string, string>();
     const prompts = new Map<string, string[]>();
     const leadMail = "private-note-for-first-pane";
@@ -199,6 +203,7 @@ describe.each([
         const answer = (id: string) => items.find((item) =>
           item.type === "function_call_output" && item.call_id === prefix + id);
         let name: string | undefined;
+        let nativeCall: ReturnType<typeof nativeCalls>[number] | undefined;
         if (key) {
           if (trial) {
             const requests = prompts.get(key) ?? [];
@@ -211,7 +216,15 @@ describe.each([
           if (!catalogs.has(key)) catalogs.set(key, Array.isArray(tools)
             ? tools.filter(isJsonRecord).map((tool) => String(tool.name)).sort() : []);
           if (["native", "dynamic", "retrieved", "restarted"].includes(key)) {
+            if (key === "restarted") {
+              nativeCall = nativeCalls(controlId).find(({ id }) => {
+                const result = answer(id);
+                if (result) nativeResults.set(id, String(result.output));
+                return !result;
+              });
+            }
             if (!answer("list")) name = "list_threads";
+            else if (nativeCall) name = nativeCall.name;
             else if (key !== "native" && !answer("workspace")) name = "workspace_list";
             else results.set(key, JSON.stringify(answer("list")?.output));
           } else if (again) {
@@ -227,11 +240,13 @@ describe.each([
           }
         }
         const hold = key === "warm" && !name && !releaseWarmReply;
+        const call = name === "list_threads" ? { id: "list", args: {} } : nativeCall;
+        const callId = prefix + (call?.id ?? (again ? "after" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"));
         const item = name ? {
-          type: "function_call", id: "fc_" + prefix + name, name,
-          namespace: name === "list_threads" ? "codex_tui" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
-          call_id: prefix + (name === "list_threads" ? "list" : again ? "after" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"),
-          arguments: name === "task_create" ? JSON.stringify({ title: "Test assignment", assignee: "lead" }) : "{}",
+          type: "function_call", id: "fc_" + callId, name,
+          namespace: call ? "codex_tui" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
+          call_id: callId,
+          arguments: JSON.stringify(call?.args ?? (name === "task_create" ? { title: "Test assignment", assignee: "lead" } : {})),
         } : {
           type: "message", id: "msg_" + prefix + (hold ? "held" : "done"), role: "assistant", status: "completed",
           content: [{ type: "output_text", text: hold ? "before Stop" : "fixture result " + (again ? "after" : key), annotations: [] }],
@@ -358,9 +373,8 @@ describe.each([
       }
       for (const key of ["alpha", "bravo"]) {
         expect(catalogs.get(key)).toEqual(offered);
-        // Codex 0.179.0 supplies no native tools on a bare pre-created thread.
         expect(nativeTools.get(key)).toEqual(trial ? [] : directTools);
-        if (trial) expect(deferred.has(key)).toBe(false);
+        if (trial) expect(deferred.has(key)).toBe(true);
       }
       const calls = d.journal().filter((entry) => entry.commandId === "workspace.list");
       expect(calls).toHaveLength(2);
@@ -398,7 +412,7 @@ describe.each([
       let prepared = "";
       async function checkNative(key: "native" | "dynamic" | "retrieved" | "restarted") {
         if (key === "native") launch = { mode: "native" };
-        else if (key === "dynamic") launch = { mode: "dynamic", tools: remoteSchemas(home) };
+        else if (key === "dynamic") launch = { mode: "start" };
         else launch = { mode: "resume", id: prepared };
         const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", yolo: key !== "native" });
         await h.until(key + " ready", () => d.output(pane).includes("gpt-5.4"), 15000);
@@ -408,6 +422,20 @@ describe.each([
         expect(deferred.has(key)).toBe(true);
         expect(results.get(key)).toContain("schemaVersion");
         expect(results.get(key)).toContain("navigationHint");
+        if (key === "native" || key === "dynamic") {
+          const meta = savedPayload(home, "fixture-" + key, "session_meta");
+          expect(meta?.dynamic_tools).toEqual(remoteSchemas);
+          if (key === "native" && typeof meta?.id === "string") controlId = meta.id;
+        }
+        if (key === "restarted") {
+          expect(nativeResults.get("read")).toContain(controlId);
+          expect(nativeResults.get("wait")).toContain(controlId);
+          expect(nativeResults.get("wait")).not.toContain('"errors"');
+          expect(nativeResults.get("title")).toContain("Test control");
+          expect(nativeResults.get("archive")).toContain('"archived":true');
+          expect(nativeResults.get("archived")).toContain(controlId);
+          expect(nativeResults.get("restore")).toContain('"archived":false');
+        }
         if (key !== "native") {
           expect(catalogs.get(key)).toEqual(offered);
           checkWorkspaceCall(pane);
@@ -462,7 +490,7 @@ describe.each([
         await checkHooks(h, pane, original, "resume");
         expect(catalogs.get(mode)).toEqual(offered);
         expect(nativeTools.get(mode)).toEqual([]);
-        expect(deferred.has(mode)).toBe(false);
+        expect(deferred.has(mode)).toBe(true);
         if (lead) expect(results.get(mode)).toMatch(/task-\d+/);
         else expect(results.get(mode)).toContain("assignee is set by whoever runs");
         expect(identities.get(mode)).toMatch(/shared-\d+/);
@@ -478,15 +506,18 @@ describe.each([
           expect(continued[0].split(stopMail)).toHaveLength(2);
           expect(continued[0]).toContain("before Stop");
         }
-        if (mode === "cold") await checkNative("restarted");
+        if (mode === "cold") {
+          expect(controlId).toBeTruthy();
+          await checkNative("restarted");
+        }
         await d.closeAgent(pane);
         if (mode === "cold") await h.until("restarted server released", () => !alive(server), 10000);
       }
       if (trial) {
         await reopen("warm");
-        await checkNative("native");
         await checkNative("dynamic");
         await checkNative("retrieved");
+        await checkNative("native");
         await d.type(a, "after-close");
         await h.until("the remaining pane asks for its own approval", () =>
           d.output(a).includes('Allow the keepdeck MCP server to run tool "workspace_list"'), 10000);

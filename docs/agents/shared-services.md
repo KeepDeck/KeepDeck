@@ -98,10 +98,12 @@ These are separate from KeepDeck's MCP catalog. The loopback Responses fixture o
 | --- | --- |
 | Direct TUI | 13 in the request |
 | Remote TUI creates the thread | 6 available on demand |
-| Host calls `thread/start` without `dynamicTools` | 0, including after resume |
-| Host supplies the remote TUI's schemas at creation | 6 available on demand, including after a server restart |
+| Earlier control without `dynamicTools` | 0, including after resume |
+| Test host supplies the remote TUI's schemas at creation | 6 available on demand, including after a server restart |
 
-The test copies those schemas from the control TUI's disposable session metadata. It calls `list_threads` alongside KeepDeck's `workspace_list` and repeats both after warm and cold restore without resending the schemas. The other five native tools are checked by declaration only. The experiment provides no production source for those schemas.
+The adapter selects a [versioned snapshot](../../plugins/codex/tests/remote-tools-0.179.0.json) using the server's `initialize` response. Unknown versions stop the trial before creating a thread. The adapter sends `dynamicTools` only at creation. Startup needs no helper conversation or access to saved history. The integration test independently compares the entire snapshot with a stock remote TUI's declaration in a disposable profile. It exercises `list_threads` and KeepDeck's `workspace_list` across warm and cold restore. After restart it also reads, polls, renames, archives, lists and restores the closed control thread.
+
+The snapshot contains the declarations emitted by [OpenAI Codex 0.179.0](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/tui/src/dynamic_tools.rs#L158-L286), copyright 2025 OpenAI, under the [Apache License 2.0](../../LICENSE). To validate another version, capture only `session_meta.payload.dynamic_tools` from its clean remote control, review the differences and run the complete fixture before adding that version. The TUI itself executes these calls. Its [remote transport](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/tui/src/dynamic_tools_mcp.rs#L80-L98) does not offer the full direct-mode catalog.
 
 The experiment assumes one TUI per conversation. A server event identifies a conversation, while the originating terminal remains unverified if another client attaches to that conversation. The fixture uses a temporary hook credential file and its own test profile. The Rust adapter depends on the event schema of the tested Codex version.
 
