@@ -123,12 +123,12 @@ html[data-terminals="below"] .pane__body {
   pointer-events: none;
 }
 
-/* What the hole says while its terminal's history loads: in the bottom left,
+/* What the hole says of its terminal's history and copies: in the bottom left,
    away from the find bar at the top and the scrollbar at the right, whose
    strip it leaves free however narrow the hole is. Out of the hole's flow
    and no target of the pointer, so the terminal keeps its size and hears
    every press and turn of the wheel there. */
-.terminal-hole__late {
+.terminal-hole__status {
   position: absolute;
   bottom: 10px;
   left: 10px;

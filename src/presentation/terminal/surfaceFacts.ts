@@ -16,8 +16,9 @@ export interface MeasuredCell {
  * channel told it: the display's cell, with the scale it was measured at,
  * which places a view's text input at its caret; whether the page shows
  * the display through; how the system shows scrollbars, which a view's
- * scrollbar follows, and the track it takes beside a view's grid; and each
- * terminal's title, until the terminal is freed.
+ * scrollbar follows, and the track it takes beside a view's grid; each
+ * terminal's title, until the terminal is freed; and the terminals whose
+ * history lost lines.
  */
 export interface SurfaceFacts {
   /** The display's last cell, with the scale it came under: none until the
@@ -35,19 +36,30 @@ export interface SurfaceFacts {
   /** Whether the display shows through the page. */
   transparent: boolean;
   titles: ReadonlyMap<SessionId, string>;
+  /** The terminals whose history lost lines for want of memory or disk
+   * room, until it is wiped or the terminal falls or is freed. */
+  lost: ReadonlySet<SessionId>;
 }
 
 /** Before the first fact: nothing known, the page opaque. */
-export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, track: 0, transparent: false, titles: new Map() };
+export const NO_FACTS: SurfaceFacts = { cell: null, scale: null, scroller: null, track: 0, transparent: false, titles: new Map(), lost: new Set() };
+
+/** `facts` with no history of `session`'s lost: the same when none was. */
+function unlost(facts: SurfaceFacts, session: SessionId): SurfaceFacts {
+  if (!facts.lost.has(session)) return facts;
+  const lost = new Set(facts.lost);
+  lost.delete(session);
+  return { ...facts, lost };
+}
 
 /** What the page knows once it hears `fact`. A cell is kept with the scale
  * last told — the display says a new scale, then the cell it measures at it
  * — and one told before any scale is no cell. A terminal's last word,
- * `freed`, forgets its title: nothing of a released terminal outlives it on
- * the page. A terminal that fell says so for whoever words it; nothing on
- * the page keeps it yet, nor that a history lost lines or that a view's frame
- * cannot be read, which nobody hears yet, nor a launch, an entry, a caret,
- * what a view's search finds or whether its frame is late, which their own
+ * `freed`, forgets its title and that its history lost lines: nothing of a
+ * released terminal outlives it on the page. One that fell has no history to
+ * have lost lines, and says so for whoever words it; nothing on the page
+ * keeps that yet, nor a launch, an entry, a caret, what a view's search
+ * finds or whether its frame is late or cannot be read, which their own
  * readers hear. */
 export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
   switch (fact.kind) {
@@ -62,19 +74,20 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "title":
       return { ...facts, titles: new Map(facts.titles).set(fact.session, fact.title) };
     case "freed": {
-      if (!facts.titles.has(fact.session)) return facts;
-      const titles = new Map(facts.titles);
+      const kept = unlost(facts, fact.session);
+      if (!kept.titles.has(fact.session)) return kept;
+      const titles = new Map(kept.titles);
       titles.delete(fact.session);
-      return { ...facts, titles };
+      return { ...kept, titles };
     }
     case "fell":
+      return unlost(facts, fact.session);
     case "historyLost":
-    case "unreadable":
-      return facts;
+      return fact.lost ? { ...facts, lost: new Set(facts.lost).add(fact.session) } : unlost(facts, fact.session);
     // Facts other readers hear as they come: a launch, the person's entry,
     // and what a view says — where its text input stands, whether it
-    // selects, what the pointer shows over it, what its search finds.
-    // Nothing of them is kept here.
+    // selects, what the pointer shows over it, what its search finds,
+    // whether its frame is late or cannot be read. Nothing of them is kept here.
     case "launched":
     case "programStatus":
     case "entered":
@@ -83,6 +96,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "hover":
     case "found":
     case "late":
+    case "unreadable":
       return facts;
   }
 }

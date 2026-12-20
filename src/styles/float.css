@@ -27,7 +27,7 @@
 .pane-hint,
 .hint-host__hint,
 .find-bar,
-.terminal-hole__late,
+.terminal-hole__status,
 .deck__move-chip,
 .pane-drag-ghost {
   border: 1px solid var(--kd-seam);
