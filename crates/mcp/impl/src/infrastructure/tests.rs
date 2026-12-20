@@ -40,7 +40,7 @@ async fn identity(pool: &Connections, token: &str) -> String {
 async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuration() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_str().unwrap();
-    let pool = Connections::default();
+    let pool = Connections::new("test-host");
     let a = pool
         .attach("a", None, cwd, vec![entry(true, "one")])
         .unwrap();
@@ -77,7 +77,15 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
         .request("b", "unknown", "tools/list", json!({}))
         .await
         .is_err());
+    // A replacement always gets a fresh ID. Check the original slot
+    // directly so a leaked client cannot hide behind that fresh ID.
+    let original = {
+        let pool = pool.pool.lock().unwrap();
+        let (_, binding) = pool.state.resolve("a", "memory").unwrap();
+        Arc::downgrade(&pool.clients[&binding.id])
+    };
     drop(a);
+    assert!(original.upgrade().is_some());
     assert!(pool
         .request("a", "memory", "tools/list", json!({}))
         .await
@@ -90,6 +98,7 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
         "identity"
     );
     drop(b);
+    assert!(original.upgrade().is_none());
     let _next = pool
         .attach("next", None, cwd, vec![entry(true, "one")])
         .unwrap();
@@ -100,7 +109,7 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
 async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_str().unwrap();
-    let pool = Connections::default();
+    let pool = Connections::new("test-host");
     let delayed = || {
         let mut def = entry(true, "active");
         if let Target::Stdio { args, .. } = &mut def.target {
@@ -137,21 +146,11 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
     assert!(timeout(Duration::from_millis(50), &mut pending)
         .await
         .is_err());
-    // Hold on to the callback through the simulated service shutdown.
-    // A replacement may claim the identity as soon as the page sees Exit.
-    let mut deliver = crate::session_machine::with_library(Some(b), |_| {
-        let _replacement = pool.attach("b", Some("bridge"), cwd, vec![]).unwrap();
-        true
-    });
-    assert!(deliver(
-        keepdeck_pty_sessions::domain::wire::SessionEvent::Exit {
-            success: true,
-            code: Some(0),
-        }
-    ));
+    drop(b);
+    let _replacement = pool.attach("b", Some("bridge"), cwd, vec![]).unwrap();
     assert_eq!(
         timeout(Duration::from_secs(1), pending).await.unwrap(),
-        Err("MCP terminal closed")
+        Err(Failure::Closed)
     );
     std::fs::write(dir.path().join("ready"), "").unwrap();
     assert!(first.await.unwrap().starts_with("active-"));
@@ -159,5 +158,4 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         std::fs::read_to_string(dir.path().join("calls")).unwrap(),
         "called\n"
     );
-    drop(deliver);
 }

@@ -1,0 +1,21 @@
+[package]
+name = "keepdeck-mcp-connections"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal leases and transports for user-configured MCP servers"
+
+[dependencies]
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+serde = { version = "1", features = ["derive"] }
+
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+keepdeck-env = { path = "../../keepdeck-env" }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+tempfile = "3"
+keepdeck-purity = { path = "../../keepdeck-purity" }

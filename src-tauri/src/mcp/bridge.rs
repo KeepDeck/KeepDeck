@@ -106,11 +106,20 @@ fn log_refusal(peer: Option<u32>, refusal: CallerRefusal) {
 }
 
 /// Managed state: replies in flight, keyed by correlation id.
-#[derive(Default)]
 pub struct McpBridge {
     pub(crate) connections: super::connections::Connections,
     next: AtomicU64,
     pending: Mutex<HashMap<u64, SyncSender<String>>>,
+}
+
+impl Default for McpBridge {
+    fn default() -> Self {
+        Self {
+            connections: super::connections::Connections::new(env!("CARGO_PKG_VERSION")),
+            next: AtomicU64::default(),
+            pending: Mutex::default(),
+        }
+    }
 }
 
 impl McpBridge {
@@ -225,12 +234,15 @@ fn echoable_id(id: serde_json::Value) -> Option<serde_json::Value> {
 /// server the user wired up by hand included.
 const CLIENT_PREAMBLE: &str = "deck/client";
 
-fn client_token(line: &str) -> Option<String> {
+fn client_preamble(line: &str) -> Option<(String, Option<String>)> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
     if value.get("method")?.as_str()? != CLIENT_PREAMBLE {
         return None;
     }
-    Some(value.get("params")?.get("token")?.as_str()?.to_string())
+    let params = value.get("params")?;
+    let token = params.get("token")?.as_str()?.to_owned();
+    let library = params.get("library").and_then(|v| v.as_str()).map(str::to_owned);
+    Some((token, library))
 }
 
 /// The [`LineHandler`] `mcp_enable` wires: one socket line in, one webview
@@ -254,9 +266,8 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         let mut library = None;
         let mut refused: HashSet<CallerRefusal> = HashSet::new();
         Box::new(move |line: &str| {
-        if let Some(token) = client_token(line) {
-            library = serde_json::from_str::<serde_json::Value>(line).ok()
-                .and_then(|v| v["params"]["library"].as_str().map(str::to_owned));
+        if let Some((token, server)) = client_preamble(line) {
+            library = server;
             client = Some(Secret::new(token));
             return None;
         }
@@ -331,12 +342,15 @@ async fn library_reply(bridge: &McpBridge, token: &Secret, server: &str, line: &
     };
     let params = request.get_mut("params").map(serde_json::Value::take).unwrap_or_default();
     let method = request["method"].as_str().unwrap_or_default();
-    if !matches!(method, "initialize" | "ping" | "tools/list" | "tools/call") {
-        return Some(error_reply(line, -32601, "Method not found"));
-    }
     Some(match bridge.connections.request(token.expose(), server, method, params).await {
         Ok(result) => serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result}).to_string(),
-        Err(message) => error_reply(line, -32603, message),
+        Err(failure) => {
+            let code = match failure {
+                super::connections::Failure::Unsupported => -32601,
+                _ => -32603,
+            };
+            error_reply(line, code, super::connections::message(failure))
+        }
     })
 }
 
@@ -344,14 +358,39 @@ async fn library_reply(bridge: &McpBridge, token: &Secret, server: &str, line: &
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn library_replies_preserve_the_host_version_and_rpc_errors() {
+        let bridge = McpBridge::default();
+        let token = Secret::new("terminal");
+        let entry = serde_json::from_str(
+            r#"{"name":"test","transport":"stdio","command":"unused","args":[],"env":{}}"#
+        ).unwrap();
+        let lease = bridge.connections.attach(token.expose(), None, "/", vec![entry]).unwrap();
+        let reply = |request| library_reply(&bridge, &token, "test", request);
+        let init = r#"{"id":1,"method":"initialize","params":{"protocolVersion":"client"}}"#;
+        let result: serde_json::Value = serde_json::from_str(&reply(init).await.unwrap()).unwrap();
+        assert_eq!(result["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(result["result"]["protocolVersion"], "client");
+        let unknown = r#"{"id":2,"method":"unknown"}"#;
+        let error: serde_json::Value = serde_json::from_str(&reply(unknown).await.unwrap()).unwrap();
+        assert_eq!(error["error"]["code"], -32601);
+        drop(lease);
+        let closed: serde_json::Value = serde_json::from_str(&reply(init).await.unwrap()).unwrap();
+        assert_eq!(closed["error"]["code"], -32603);
+        assert_eq!(closed["error"]["message"], "MCP terminal closed");
+    }
+
     #[test]
     fn the_client_preamble_is_recognised_and_nothing_else_is() {
         assert_eq!(
-            client_token(
+            client_preamble(
                 r#"{"jsonrpc":"2.0","method":"deck/client","params":{"token":"5f3c"}}"#
-            )
-            .as_deref(),
-            Some("5f3c"),
+            ),
+            Some(("5f3c".into(), None)),
+        );
+        assert_eq!(
+            client_preamble(r#"{"method":"deck/client","params":{"token":"t","library":"memory"}}"#),
+            Some(("t".into(), Some("memory".into()))),
         );
         // Everything else is ordinary traffic and must reach the projection:
         // a request that named itself `deck/client` without a token, another
@@ -362,7 +401,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
             "not json",
         ] {
-            assert_eq!(client_token(line), None, "{line}");
+            assert_eq!(client_preamble(line), None, "{line}");
         }
     }
 
@@ -407,7 +446,7 @@ mod tests {
         let shared: serde_json::Value = serde_json::from_str(include_str!("client-greeting.json"))
             .expect("the shared greeting parses");
         assert_eq!(
-            client_token(shared["line"].as_str().expect("a line")).as_deref(),
+            client_preamble(shared["line"].as_str().expect("a line")).map(|(token, _)| token).as_deref(),
             shared["token"].as_str(),
         );
     }

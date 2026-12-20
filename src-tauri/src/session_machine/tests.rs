@@ -267,3 +267,26 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
     assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
 }
+
+#[test]
+fn the_library_releases_both_identities_before_exit_is_delivered() {
+    let pool = crate::mcp::connections::Connections::new("host");
+    let attach = || pool.attach("terminal", Some("bridge"), "/", vec![]);
+    let mut deliver = super::with_library(Some(attach().unwrap()), |_| {
+        let _replacement = attach().unwrap();
+        true
+    });
+    assert!(attach().is_err());
+    assert!(deliver(SessionEvent::Exit { success: true, code: Some(0) }));
+}
+
+#[test]
+fn failed_admission_or_delivery_releases_the_library() {
+    let pool = crate::mcp::connections::Connections::new("host");
+    let attach = || pool.attach("terminal", Some("bridge"), "/", vec![]).unwrap();
+    // A refused launch drops its delivery callback without emitting Exit.
+    drop(super::with_library(Some(attach()), |_| true));
+    let mut deliver = super::with_library(Some(attach()), |_| false);
+    assert!(!deliver(SessionEvent::Output { data: String::new() }));
+    let _replacement = attach();
+}

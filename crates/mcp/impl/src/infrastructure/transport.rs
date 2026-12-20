@@ -11,6 +11,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use super::{Recipe, Target};
+use crate::domain::{Failure, Operation};
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -21,15 +22,15 @@ impl Connection {
     pub(super) async fn invoke(
         &self,
         recipe: &Recipe,
-        method: &str,
+        operation: Operation,
         params: Value,
         closed: &tokio_util::sync::CancellationToken,
-    ) -> Result<Value, &'static str> {
+    ) -> Result<Value, Failure> {
         // Serialize opening only. The SDK correlates concurrent calls.
         let client = {
             let mut slot = self.0.lock().await;
             if closed.is_cancelled() {
-                return Err("MCP terminal closed");
+                return Err(Failure::Closed);
             }
             if let Some(client) = slot.as_ref().filter(|c| !c.is_closed()) {
                 client.clone()
@@ -37,33 +38,27 @@ impl Connection {
                 let client = Arc::new(
                     tokio::time::timeout(Duration::from_secs(15), connect(recipe))
                         .await
-                        .map_err(|_| "MCP startup timed out")??,
+                        .map_err(|_| Failure::StartupTimeout)??,
                 );
                 *slot = Some(client.clone());
                 client
             }
         };
         if closed.is_cancelled() {
-            return Err("MCP terminal closed");
+            return Err(Failure::Closed);
         }
         // Do not retry a call. A disconnected peer may have run it.
-        if method == "tools/list" {
-            let tools = client
-                .list_all_tools()
-                .await
-                .map_err(|_| "Cannot list MCP tools")?;
+        if matches!(operation, Operation::List) {
+            let tools = client.list_all_tools().await.map_err(|_| Failure::List)?;
             return Ok(json!({ "tools": tools }));
         }
-        let params = serde_json::from_value(params).map_err(|_| "Invalid MCP tool request")?;
-        let result = client
-            .call_tool(params)
-            .await
-            .map_err(|_| "MCP tool request failed")?;
-        serde_json::to_value(result).map_err(|_| "Invalid MCP tool result")
+        let params = serde_json::from_value(params).map_err(|_| Failure::InvalidRequest)?;
+        let result = client.call_tool(params).await.map_err(|_| Failure::Call)?;
+        serde_json::to_value(result).map_err(|_| Failure::InvalidResult)
     }
 }
 
-async fn connect(recipe: &Recipe) -> Result<Client, &'static str> {
+async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
     match &recipe.target {
         Target::Stdio { command, args, env } => {
             let path = keepdeck_env::augmented_path();
@@ -85,16 +80,14 @@ async fn connect(recipe: &Recipe) -> Result<Client, &'static str> {
                 }
             }
             child
-                .current_dir(recipe.cwd.as_deref().ok_or("Missing MCP directory")?)
+                .current_dir(recipe.cwd.as_deref().ok_or(Failure::Directory)?)
                 .args(args)
                 .envs(env);
             let (transport, _) = TokioChildProcess::builder(child)
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|_| "Cannot launch MCP server")?;
-            ().serve(transport)
-                .await
-                .map_err(|_| "MCP server did not initialize")
+                .map_err(|_| Failure::Launch)?;
+            ().serve(transport).await.map_err(|_| Failure::Initialize)
         }
         Target::Http {
             url,
@@ -104,7 +97,7 @@ async fn connect(recipe: &Recipe) -> Result<Client, &'static str> {
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
-                .map_err(|_| "Cannot create MCP HTTP client")?;
+                .map_err(|_| Failure::HttpClient)?;
             let mut config = StreamableHttpClientTransportConfig::with_uri(url.clone());
             if let Some(token) = bearer_token {
                 config = config.auth_header(token.clone());
@@ -112,16 +105,16 @@ async fn connect(recipe: &Recipe) -> Result<Client, &'static str> {
             let headers = headers
                 .iter()
                 .map(|(key, value)| {
-                    let key = key.parse().map_err(|_| "Invalid MCP header name")?;
-                    let value = value.parse().map_err(|_| "Invalid MCP header value")?;
+                    let key = key.parse().map_err(|_| Failure::HeaderName)?;
+                    let value = value.parse().map_err(|_| Failure::HeaderValue)?;
                     Ok((key, value))
                 })
-                .collect::<Result<_, &'static str>>()?;
+                .collect::<Result<_, Failure>>()?;
             let transport =
                 StreamableHttpClientTransport::with_client(client, config.custom_headers(headers));
             ().serve(transport)
                 .await
-                .map_err(|_| "MCP HTTP server did not initialize")
+                .map_err(|_| Failure::HttpInitialize)
         }
     }
 }

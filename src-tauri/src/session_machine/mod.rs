@@ -263,6 +263,7 @@ pub async fn pty_open<R: tauri::Runtime>(
     // Dropping the callback also covers failed admission and failed exec.
     let lease = match library {
         Some(entries) if !entries.is_empty() => {
+            use crate::mcp::connections::{message, Failure};
             let mcp = app.state::<crate::mcp::bridge::McpBridge>();
             if !matches!(owner, LaunchOwner::Pane { .. }) {
                 return Err("MCP library requires a local terminal".into());
@@ -270,9 +271,9 @@ pub async fn pty_open<R: tauri::Runtime>(
             Some(mcp.connections.attach(
                 spec.secrets.mcp.as_deref().ok_or("Missing MCP identity")?,
                 spec.secrets.bridge.as_deref(),
-                spec.cwd.as_deref().ok_or("Missing MCP directory")?,
+                spec.cwd.as_deref().ok_or_else(|| message(Failure::Directory))?,
                 entries,
-            )?)
+            ).map_err(message)?)
         }
         _ => None,
     };

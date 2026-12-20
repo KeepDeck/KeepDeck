@@ -44,6 +44,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # (TS_RS_EXPORT_DIR, .cargo/config.toml), never by hand.
 ts-rs = "12"
 keepdeck-pty = { path = "../crates/keepdeck-pty" }
+keepdeck-mcp-connections = { path = "../crates/mcp/impl" }
 keepdeck-pty-sessions = { path = "../crates/pty/impl" }
 # The terminal engine: the window's terminals, which a Pane session's output
 # is read into, and the facts its programs report (keepdeck-vt's), which the
@@ -110,8 +111,6 @@ tauri-plugin-macos-permissions = "2"
 # Shared downloads (plugins and app updates), streaming to disk with progress;
 # rustls avoids system TLS surprises across macOS versions.
 ureq = "2"
-rmcp = { version = "3.16", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 url = "2"
 # Generic archive extraction and integrity policies supported by the engine.
 flate2 = "1"
@@ -121,7 +120,6 @@ base64 = "0.22"
 minisign-verify = "0.2"
 # rt: the lifecycle machine's blocking work (spawn_blocking).
 tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
-tokio-util = "0.7"
 # Not only for tests: the `--version` probe sends a child's output to a temp
 # FILE rather than a pipe, because a pipe blocks its writer at 64 KB and its
 # reader until every inherited write end closes (src/agents.rs).

@@ -12,6 +12,7 @@ members = [
     "crates/terminal/impl",
     "crates/keepdeck-pty",
     "crates/pty/impl",
+    "crates/mcp/impl",
     "crates/keepdeck-git",
     "crates/keepdeck-proc",
     "crates/keepdeck-index",

@@ -3059,6 +3059,7 @@ dependencies = [
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
+ "keepdeck-mcp-connections",
  "keepdeck-proc",
  "keepdeck-pty",
  "keepdeck-pty-sessions",
@@ -3077,9 +3078,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "reqwest",
  "rfd",
- "rmcp",
  "semver",
  "serde",
  "serde_json",
@@ -3098,7 +3097,6 @@ dependencies = [
  "tauri-utils",
  "tempfile",
  "tokio",
- "tokio-util",
  "ts-rs",
  "tungstenite",
  "unicode-normalization",
@@ -3199,6 +3197,23 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-mcp-connections"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-env",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
