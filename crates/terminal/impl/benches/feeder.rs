@@ -45,7 +45,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::display::{DrawnThumb, FrameSource, TerminalDisplay};
+    use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::CellMetrics;
@@ -98,7 +98,7 @@ mod measure {
 
         fn forget(&self, _: ViewId) {}
 
-        fn drawn(&self, _: ViewId) -> Option<DrawnThumb> {
+        fn drawn(&self, _: ViewId) -> Option<Drawn> {
             None
         }
     }

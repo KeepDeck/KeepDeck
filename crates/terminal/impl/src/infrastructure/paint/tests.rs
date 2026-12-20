@@ -67,6 +67,7 @@ mod support {
                         line: LineNo(line),
                         sub: 0,
                     },
+                    start: 0,
                     cells: vec![cell.clone(); columns],
                 })
                 .collect(),

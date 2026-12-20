@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::domain::display::{DrawnThumb, FrameSource, FrameTick};
+use crate::domain::display::{Drawn, FrameSource, FrameTick};
 use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::paint::{
@@ -48,8 +48,8 @@ pub(crate) struct Shared {
 struct Beside {
     /// What the Frame was made from.
     source: FrameSource,
-    /// The thumb the view's hole was last drawn with.
-    drawn: Arc<Mutex<Option<DrawnThumb>>>,
+    /// What the view's hole was last drawn with.
+    drawn: Arc<Mutex<Option<Drawn>>>,
 }
 
 /// The painter, and which one it is. Held only around the painter's own
@@ -110,11 +110,11 @@ impl Shared {
         lock(&self.beside).clear();
     }
 
-    /// The thumb `view`'s hole was last drawn with, if it shows one.
-    pub(crate) fn drawn(&self, view: ViewId) -> Option<DrawnThumb> {
-        let drawn = Arc::clone(&lock(&self.beside).get(&view)?.drawn);
-        let thumb = *lock(&drawn);
-        thumb
+    /// What `view`'s hole was last drawn with, while it shows it.
+    pub(crate) fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        let told = Arc::clone(&lock(&self.beside).get(&view)?.drawn);
+        let drawn = lock(&told).clone();
+        drawn
     }
 
     /// `slot` has no pane that shows a draw any more.
@@ -212,10 +212,14 @@ struct Wanted {
 }
 
 impl Wanted {
-    /// `slot`'s pane shows it: a hole tells its thumb.
+    /// `slot`'s pane shows it: a hole tells it, the very Frame with the
+    /// source it was made from.
     fn shown_in(&self, slot: Slot) {
         if let (Slot::Hole(_), Some(beside)) = (slot, &self.beside) {
-            *lock(&beside.drawn) = DrawnThumb::of(&self.frame, beside.source);
+            *lock(&beside.drawn) = Some(Drawn {
+                frame: Arc::clone(&self.frame),
+                source: beside.source,
+            });
         }
     }
 }
@@ -405,7 +409,7 @@ impl RenderLoop {
     }
 
     /// Draw `wanted` into `slot`'s pane, resized to its grid first, and tell
-    /// the thumb a hole was drawn with. A hidden window or a late drawable
+    /// what a hole was drawn with. A hidden window or a late drawable
     /// leaves it to the next tick, and what was told before stands.
     fn draw(&mut self, slot: Slot, wanted: &Wanted) -> Result<(), PaintError> {
         let frame = &wanted.frame;

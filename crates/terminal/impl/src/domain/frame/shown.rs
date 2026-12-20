@@ -178,8 +178,6 @@ impl Measured {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Painted<'a> {
     pub rows: &'a [FrameRow],
-    /// Where each row starts in its line, in cells.
-    pub starts: &'a [u32],
     pub history: usize,
 }
 
@@ -199,11 +197,7 @@ impl<'a> Painted<'a> {
     }
 
     fn sources(&self, rows: Range<usize>) -> impl Iterator<Item = RowSource<'a>> {
-        let starts = &self.starts[rows.clone()];
-        let rows = &self.rows[rows];
-        rows.iter()
-            .zip(starts)
-            .map(|(row, &start)| RowSource::Painted { row, start })
+        self.rows[rows].iter().map(RowSource::Painted)
     }
 }
 
@@ -212,28 +206,28 @@ impl<'a> Painted<'a> {
 pub(crate) enum RowSource<'a> {
     Read(DisplayRow<'a>),
     /// A row of the history, its cells as the frame on screen has them.
-    Painted { row: &'a FrameRow, start: u32 },
+    Painted(&'a FrameRow),
 }
 
 impl RowSource<'_> {
     pub(super) fn id(&self) -> RowId {
         match self {
             Self::Read(read) => read.id,
-            Self::Painted { row, .. } => row.id,
+            Self::Painted(row) => row.id,
         }
     }
 
     pub(super) fn start(&self) -> u32 {
         match self {
             Self::Read(read) => read.start,
-            Self::Painted { start, .. } => *start,
+            Self::Painted(row) => row.start,
         }
     }
 
     pub(super) fn cols(&self) -> usize {
         match self {
             Self::Read(read) => read.row.cells().len(),
-            Self::Painted { row, .. } => row.cells.len(),
+            Self::Painted(row) => row.cells.len(),
         }
     }
 
@@ -241,7 +235,7 @@ impl RowSource<'_> {
     pub(super) fn wide(&self, col: usize) -> Option<bool> {
         match self {
             Self::Read(read) => Some(read.row.cells().get(col)?.flags().wide_char()),
-            Self::Painted { row, .. } => Some(row.cells.get(col)?.width == CellWidth::Wide),
+            Self::Painted(row) => Some(row.cells.get(col)?.width == CellWidth::Wide),
         }
     }
 }

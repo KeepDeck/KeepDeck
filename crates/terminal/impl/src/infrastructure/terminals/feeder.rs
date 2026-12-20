@@ -69,7 +69,7 @@ use keepdeck_vt::{MouseTracking, PackOutcome, Packed, Setup, Toward, VtEmulator,
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
-use crate::domain::display::FrameSource;
+use crate::domain::display::{DrawnThumb, FrameSource};
 use crate::domain::frame::{Caret, Thumb, Viewport};
 use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Jumps};
@@ -571,7 +571,7 @@ impl Feeder {
     /// as it was drawn of them.
     fn seen(&mut self, view: ViewId) -> Option<views::Seen> {
         let screen = self.screen.as_ref()?;
-        let drawn = self.shown.drawn(self.session, view)?;
+        let drawn = DrawnThumb::of(&self.shown.drawn(self.session, view)?)?;
         self.views.observe(seating::facts(screen));
         self.views.seen(view, drawn, screen.view().first())
     }
@@ -1184,7 +1184,7 @@ impl Feeder {
     fn put(&mut self, draw: &Draw, made: seating::Made) -> (Option<Caret>, Option<Thumb>) {
         let found = draw.found.as_deref();
         let tints = found.map_or_else(Vec::new, |found| found.tinted(&made.hits));
-        let (built, starts) = made.prepared.finish(&tints, &self.theme);
+        let built = made.prepared.finish(&tints, &self.theme);
         let thumb = built.frame.bar.thumb;
         // Nothing was observed since the rows were read.
         let source = FrameSource {
@@ -1197,7 +1197,7 @@ impl Feeder {
         if self.shown.show(draw.view, Arc::clone(&frame), source) {
             let found = found.and_then(search::Found::needle).cloned();
             let found = found.map(|needle| (needle, made.hits));
-            let published = Published::new(frame, starts, made.origin, found);
+            let published = Published::new(frame, made.origin, found);
             self.views.publish(draw.view, published);
         }
         (built.caret, thumb)

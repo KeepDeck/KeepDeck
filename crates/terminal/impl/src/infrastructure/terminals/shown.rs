@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use keepdeck_fsm::Next;
 use keepdeck_lifecycle_api::SessionId;
 
-use crate::domain::display::{DrawnThumb, FrameSource, TerminalDisplay};
+use crate::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Listed, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
@@ -148,10 +148,10 @@ impl Shown {
         true
     }
 
-    /// The thumb `view` was last drawn with, while `view` shows `session`'s
+    /// What `view` was last drawn with, while `view` shows `session`'s
     /// terminal and what was drawn is that terminal's too: a view a layout
     /// moved keeps the Frame of the one before until its next is drawn.
-    pub fn drawn(&self, session: SessionId, view: ViewId) -> Option<DrawnThumb> {
+    pub fn drawn(&self, session: SessionId, view: ViewId) -> Option<Drawn> {
         let gate = lock(&self.0);
         let display = gate
             .display

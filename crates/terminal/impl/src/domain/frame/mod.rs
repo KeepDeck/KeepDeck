@@ -96,12 +96,23 @@ impl FrameGlide {
 
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
 /// and keeps a row's instances only while its `cells` are equal: the same row
-/// may have changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// may have changed. Two rows are equal when they draw equal pixels: `start`
+/// takes no part in it.
+#[derive(Clone, Debug)]
 pub struct FrameRow {
     pub id: RowId,
+    /// Where it starts in its line, in cells.
+    pub start: u32,
     pub cells: Vec<FrameCell>,
 }
+
+impl PartialEq for FrameRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.cells == other.cells
+    }
+}
+
+impl Eq for FrameRow {}
 
 /// One column of a row, every colour resolved.
 #[derive(Clone, Debug, PartialEq, Eq)]

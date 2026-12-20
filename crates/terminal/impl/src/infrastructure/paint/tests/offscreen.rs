@@ -67,6 +67,7 @@ fn frame() -> Frame {
                     line: LineNo(row as u64),
                     sub: 0,
                 },
+                start: 0,
                 cells: vec![blank(); COLS],
             })
             .collect(),
@@ -619,6 +620,7 @@ fn rows_move_up_by_the_sub_row_offset() {
             line: LineNo(ROWS as u64),
             sub: 0,
         },
+        start: 0,
         cells: vec![blank(); COLS],
     });
     for cell in &mut frame.rows[1].cells {
@@ -644,6 +646,7 @@ fn a_sub_pixel_offset_is_drawn_on_whole_pixels() {
             line: LineNo(ROWS as u64),
             sub: 0,
         },
+        start: 0,
         cells: vec![blank(); COLS],
     });
     frame.rows[1].cells[0] = text('M', FOREGROUND);

@@ -47,12 +47,20 @@ pub trait TerminalDisplay: Send + Sync {
     /// is never shown empty while the page still shows it.
     fn forget(&self, view: ViewId);
 
-    /// The thumb `view`'s hole was last drawn with: none before its first
-    /// draw, after one without a thumb, and once the hole has no pane or
-    /// the view's Frame is forgotten. A Frame shown and not drawn yet
-    /// changes nothing here, unless it equals what the hole shows: then its
-    /// source is told. It answers at once, from what the render thread left.
-    fn drawn(&self, view: ViewId) -> Option<DrawnThumb>;
+    /// What `view`'s hole was last drawn with: none before its first draw,
+    /// and once the hole has no pane or the view's Frame is forgotten. A
+    /// Frame shown and not drawn yet changes nothing here, unless it equals
+    /// what the hole shows: then it is told, with its source. It answers at
+    /// once, from what the render thread left.
+    fn drawn(&self, view: ViewId) -> Option<Drawn>;
+}
+
+/// A Frame as it was drawn — a gliding one, its cut then — and what it was
+/// made from. The two always go together.
+#[derive(Clone, Debug)]
+pub struct Drawn {
+    pub frame: Arc<Frame>,
+    pub source: FrameSource,
 }
 
 /// What a Frame was made from, told beside it: two equal Frames are drawn
@@ -69,8 +77,7 @@ pub struct FrameSource {
     pub metrics: Option<Metrics>,
 }
 
-/// The thumb of a Frame as it was drawn, with where the Frame stood then: a
-/// gliding one, at its cut.
+/// The thumb of a Frame as it was drawn, with where the Frame stood then.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawnThumb {
     /// Its place as fractions of the height of `rows` rows; drawn only if it
@@ -86,16 +93,17 @@ pub struct DrawnThumb {
 }
 
 impl DrawnThumb {
-    /// The thumb of `frame`, drawn as it is and made from `source`; none
-    /// without a thumb, or without a row to say where the Frame stands.
-    pub fn of(frame: &Frame, source: FrameSource) -> Option<DrawnThumb> {
+    /// The thumb `drawn` has; none without one, or without a row to say
+    /// where the Frame stands.
+    pub fn of(drawn: &Drawn) -> Option<DrawnThumb> {
+        let Drawn { frame, source } = drawn;
         let top = frame.rows.first()?.id;
         frame.bar.thumb.map(|thumb| DrawnThumb {
             thumb,
             rows: frame.grid().rows,
             top,
             offset_px: frame.offset_px,
-            source,
+            source: *source,
         })
     }
 }

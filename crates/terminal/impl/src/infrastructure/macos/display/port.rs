@@ -26,7 +26,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use super::wake_main;
-use crate::domain::display::{DrawnThumb, FrameSource, TerminalDisplay};
+use crate::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
 use crate::infrastructure::render_loop::{lock, Input, Shared};
@@ -108,7 +108,7 @@ impl TerminalDisplay for Port {
         self.shared.forget(view);
     }
 
-    fn drawn(&self, view: ViewId) -> Option<DrawnThumb> {
+    fn drawn(&self, view: ViewId) -> Option<Drawn> {
         self.shared.drawn(view)
     }
 }

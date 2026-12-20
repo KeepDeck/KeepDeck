@@ -65,14 +65,12 @@ pub fn build(
         .collect();
     prepare_range(&screen, standing, rows, &display, theme, overlay)
         .finish(&[], theme)
-        .0
 }
 
 /// Owned painting data. The screen may be borrowed again to find hits
 /// before any highlights are applied.
 pub(crate) struct Prepared {
     built: Built,
-    starts: Vec<u32>,
     marks: Vec<Mark>,
 }
 
@@ -84,38 +82,32 @@ impl Prepared {
 
     /// The text its rows show.
     pub(crate) fn text(&self) -> Option<Range<TextPoint>> {
-        text_of(&self.built.frame.rows, &self.starts)
+        text_of(&self.built.frame.rows)
     }
 
     /// Search produces linear hits. Lay them under the existing overlays,
     /// with the original cell offsets even where preedit replaced cells.
-    /// The offsets, each row's start in its line, come with the frame.
-    pub(crate) fn finish(
-        mut self,
-        hits: &[Highlight],
-        theme: &TerminalTheme,
-    ) -> (Built, Vec<u32>) {
+    pub(crate) fn finish(mut self, hits: &[Highlight], theme: &TerminalTheme) -> Built {
         let frame = &mut self.built.frame;
         frame.highlights = spans(
             hits.iter().map(Mark::linear).chain(self.marks),
             &frame.rows,
-            &self.starts,
             theme,
             block_cursor(frame.cursor),
         );
-        (self.built, self.starts)
+        self.built
     }
 }
 
-/// The text `rows` show, each from its place of `starts` in its line.
-pub(crate) fn text_of(rows: &[FrameRow], starts: &[u32]) -> Option<Range<TextPoint>> {
+/// The text `rows` show.
+pub(crate) fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
     let point = |row: &FrameRow, col| TextPoint {
         line: row.id.line,
         col,
     };
     let (first, last) = (rows.first()?, rows.last()?);
-    let end = starts.last()?.saturating_add(last.cells.len() as u32);
-    Some(point(first, *starts.first()?)..point(last, end))
+    let end = last.start.saturating_add(last.cells.len() as u32);
+    Some(point(first, first.start)..point(last, end))
 }
 
 /// Paint the display rows of a whole frame, standing at `placement`. The
@@ -163,10 +155,8 @@ fn prepare_range(
         offset_px: standing.offset_px,
         glide: standing.glide,
     };
-    let (built, starts) = paint_rows(display, paint, theme, overlay);
     Prepared {
-        built,
-        starts,
+        built: paint_rows(display, paint, theme, overlay),
         marks,
     }
 }
@@ -185,7 +175,7 @@ fn paint_rows(
     paint: Paint<'_>,
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
-) -> (Built, Vec<u32>) {
+) -> Built {
     let colors = paint.colors;
     let background = rgba(colors.background());
     let at = paint.cursor.and_then(|cursor| cursor.at(display));
@@ -205,16 +195,14 @@ fn paint_rows(
         .filter(|cursor| cursor.visible)
         .and_then(|state| cursor(display, after?, overlay.cursor, state.shape, colors));
     let block = block_cursor(cursor);
-    let mut starts = Vec::with_capacity(display.len());
     let mut rows: Vec<FrameRow> = display
         .iter()
         .enumerate()
         .map(|(index, shown)| {
-            starts.push(shown.start());
             let cells = match shown {
                 // The cursor and the text composed at it stand on the live
                 // screen alone: nothing is laid over the history's cells.
-                RowSource::Painted { row, .. } => row.cells.clone(),
+                RowSource::Painted(row) => row.cells.clone(),
                 RowSource::Read(read) => {
                     let under_block = covered(block, to_u16(index));
                     let under_block = |col| under_block.contains(&to_u16(col));
@@ -226,6 +214,7 @@ fn paint_rows(
             };
             FrameRow {
                 id: shown.id(),
+                start: shown.start(),
                 cells,
             }
         })
@@ -235,7 +224,7 @@ fn paint_rows(
             *slot = cell;
         }
     }
-    let built = Built {
+    Built {
         frame: Frame {
             rows,
             offset_px: paint.offset_px,
@@ -246,8 +235,7 @@ fn paint_rows(
             bar: paint.bar,
         },
         caret,
-    };
-    (built, starts)
+    }
 }
 
 /// The thumb of a view `rows` rows tall whose top stands `down` rows below
@@ -805,8 +793,8 @@ impl Mark {
 ///
 /// - **Linear:** start and end put in reading order, each row clipped to its
 ///   columns. A point's column counts along its whole line: a row of the
-///   line shows the cells from its own start (`starts`, by row). The rows
-///   go in line order: the first the run covers is found by halving them.
+///   line shows the cells from its own start. The rows go in line order:
+///   the first the run covers is found by halving them.
 /// - **Rect:** each point stands on the row of its line that holds its cell
 ///   at the view's width ([`locate`]); every row from the upper one to the
 ///   lower one spans the same columns, from the left point's to the right
@@ -814,7 +802,6 @@ impl Mark {
 fn spans(
     highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
-    starts: &[u32],
     theme: &TerminalTheme,
     block: Option<FrameCursor>,
 ) -> Vec<FrameSpan> {
@@ -845,16 +832,15 @@ fn spans(
         match highlight.bounds {
             Bounds::Linear(start, end) => {
                 let at = rows.partition_point(|row| row.id.line < start.line);
-                let covered = rows[at..].iter().zip(&starts[at..]);
                 let covered = (at..)
-                    .zip(covered)
-                    .take_while(|(_, (row, _))| row.id.line <= end.line);
-                spans.extend(covered.filter_map(|(index, (row, &row_start))| {
+                    .zip(&rows[at..])
+                    .take_while(|(_, row)| row.id.line <= end.line);
+                spans.extend(covered.filter_map(|(index, row)| {
                     let line = row.id.line;
                     let cols = row.cells.len() as u32;
                     let from = if line == start.line { start.col } else { 0 };
                     let to = if line == end.line { end.col } else { u32::MAX };
-                    let clip = |col: u32| col.saturating_sub(row_start).min(cols);
+                    let clip = |col: u32| col.saturating_sub(row.start).min(cols);
                     span(index, clip(from), clip(to))
                 }));
             }

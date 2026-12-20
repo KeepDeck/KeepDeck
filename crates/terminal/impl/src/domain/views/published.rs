@@ -37,8 +37,6 @@ struct Matches {
 pub(crate) struct Published {
     /// The very frame on screen.
     frame: Arc<Frame>,
-    /// Where each of its rows starts in its line, in cells.
-    starts: Vec<u32>,
     origin: Origin,
     matches: Option<Matches>,
 }
@@ -49,19 +47,16 @@ impl Published {
     /// may read otherwise by the next frame.
     pub(crate) fn new(
         frame: Arc<Frame>,
-        starts: Vec<u32>,
         origin: Origin,
         found: Option<(Needle, Vec<Hit>)>,
     ) -> Self {
         let matches = found.map(|(needle, mut hits)| {
-            let history = ..origin.history;
-            let text = text_of(&frame.rows[history], &starts[history]);
+            let text = text_of(&frame.rows[..origin.history]);
             hits.retain(|hit| text.as_ref().is_some_and(|text| hit.crosses(text)));
             Matches { needle, hits }
         });
         Self {
             frame,
-            starts,
             origin,
             matches,
         }
@@ -82,7 +77,6 @@ impl Published {
     pub(crate) fn painted(&self) -> Painted<'_> {
         Painted {
             rows: &self.frame.rows,
-            starts: &self.starts,
             history: self.origin.history,
         }
     }

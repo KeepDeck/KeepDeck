@@ -53,6 +53,7 @@ fn row(line: u64, text: &str) -> FrameRow {
             line: LineNo(line),
             sub: 0,
         },
+        start: 0,
         cells,
     }
 }
