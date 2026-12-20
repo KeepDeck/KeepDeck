@@ -1,0 +1,426 @@
+//! Built-in adapter for the stock Codex TUI. A control connection creates
+//! the thread, then stays subscribed while the TUI resumes it. It never
+//! relays TUI messages or answers an approval.
+use crate::session_machine::SessionMachine;
+use crate::{
+    bridge::{Inbound, AGENT_STATUS_EVENT},
+    service_client::{Activation, Adapter, Request},
+};
+use keepdeck_lifecycle::domain::ids::PaneId;
+use keepdeck_pty::{parent_of, peer_pid, session_of};
+use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
+use serde_json::{json, Value};
+mod subscription;
+use serde::Deserialize;
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
+use subscription::Control;
+use tungstenite::{Message, WebSocket};
+use uuid::Uuid;
+
+type Socket = WebSocket<UnixStream>;
+
+// Remote TUI protocol snapshot. The integration test checks the entire
+// declaration against the matching stock client, including input schemas.
+fn remote_tools(initialized: &Value) -> Result<Value, String> {
+    let version = initialized["userAgent"]
+        .as_str()
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.rsplit_once('/'))
+        .map(|(_, version)| version);
+    match version {
+        Some("0.179.0") => serde_json::from_str(include_str!("remote-tools-0.179.0.json"))
+            .map_err(|_| "invalid Codex TUI schemas".into()),
+        _ => Err("Shared Codex requires CLI 0.179.0. Check the installed version.".into()),
+    }
+}
+static REGISTRY: Mutex<Vec<Weak<Grant>>> = Mutex::new(Vec::new());
+
+pub(crate) const ADAPTER: Adapter = Adapter {
+    plugin: "keepdeck.codex",
+    connect,
+    mcp,
+    report,
+};
+
+struct Grant {
+    activation: Arc<Activation>,
+    pid: u32,
+    client: Secret,
+    hook: Secret,
+    library: Secret,
+    thread: OnceLock<String>,
+    control: Control,
+}
+
+struct Connection {
+    grant: Arc<Grant>,
+    subscription: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.grant.control.revoke(&self.grant);
+        if let Some(task) = self.subscription.take() {
+            task.abort();
+        }
+        let weak = Arc::downgrade(&self.grant);
+        REGISTRY.lock().unwrap().retain(|g| !g.ptr_eq(&weak));
+    }
+}
+
+fn lookup(matches: impl Fn(&Grant) -> bool) -> Option<Arc<Grant>> {
+    REGISTRY
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .find(|g| matches(g))
+}
+
+fn mcp(
+    sessions: &SessionMachine,
+    peer: Option<u32>,
+    token: &Secret,
+    library: Option<&str>,
+    line: &str,
+) -> Option<(PaneId, Secret)> {
+    let grant = lookup(|g| &g.client == token)?;
+    if parent_of(peer?) != Some(grant.pid) {
+        return None;
+    }
+    let request: Value = serde_json::from_str(line).ok()?;
+    // Codex enumerates tools before thread/start returns.
+    match request["method"].as_str()? {
+        "initialize" | "notifications/initialized" | "tools/list" | "server/discover"
+            if grant.activation.pending() || grant.activation.live(sessions) => {}
+        "tools/call"
+            if grant.activation.live(sessions)
+                && grant.control.verify(
+                    &grant,
+                    grant.thread.get()?,
+                    library.unwrap_or("keepdeck"),
+                    &request["params"],
+                )
+                && grant.activation.live(sessions) => {}
+        _ => return None,
+    }
+    (!grant.activation.revoked()).then(|| (grant.activation.pane, grant.library.clone()))
+}
+
+fn report(
+    sessions: &SessionMachine,
+    peer: Option<u32>,
+    reporter: Option<&str>,
+    token: &Secret,
+    inbound: &Inbound,
+) -> Option<PaneId> {
+    let thread = match inbound {
+        Inbound::SessionBound { bound, .. } if bound.agent == "codex" => &bound.session_id,
+        Inbound::Opaque { event, report, .. }
+            if *event == AGENT_STATUS_EVENT && report.payload["agent"] == "codex" =>
+        {
+            report.payload["event"]["session_id"].as_str()?
+        }
+        _ => return None,
+    };
+    hook(sessions, peer, reporter, token, thread)
+}
+
+fn hook(
+    sessions: &SessionMachine,
+    peer: Option<u32>,
+    reporter: Option<&str>,
+    token: &Secret,
+    thread: &str,
+) -> Option<PaneId> {
+    let grant = lookup(|g| &g.hook == token)?;
+    if grant.activation.pending() {
+        log::info!(
+            "Codex hook before terminal registration pane={}",
+            grant.activation.pane
+        );
+        return None;
+    }
+    let peer = peer?;
+    if !grant.activation.live(sessions)
+        || grant.thread.get()?.as_str() != thread
+        || reporter.is_some_and(|sender| sender.parse::<u32>().ok() != Some(grant.pid))
+    {
+        return None;
+    }
+    (session_of(peer).and_then(parent_of) == Some(grant.pid) || parent_of(peer) == Some(grant.pid))
+        .then_some(grant.activation.pane)
+}
+
+fn rpc(socket: &mut Socket, id: u64, method: &str, params: Value) -> Result<Value, String> {
+    let end = Instant::now() + Duration::from_secs(15);
+    let request = json!({"method":method, "id":id, "params":params});
+    socket
+        .send(Message::text(request.to_string()))
+        .map_err(|_| "send failed")?;
+    while Instant::now() < end {
+        let frame = socket.read().map_err(|_| format!("no reply to {method}"))?;
+        let Message::Text(text) = frame else { continue };
+        let mut reply: Value = serde_json::from_str(&text).map_err(|_| "bad reply")?;
+        if reply.get("method").is_none() && reply["id"].as_u64() == Some(id) {
+            return reply
+                .get_mut("result")
+                .map(Value::take)
+                .ok_or_else(|| format!("{method} refused"));
+        }
+    }
+    Err(format!("{method} timed out"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Settings {
+    socket: String,
+    library: Vec<String>,
+    auto: bool,
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Operation {
+    Start,
+    Resume { id: String },
+    Fork { id: String },
+}
+
+mod config;
+
+// Codex restores persisted approval and sandbox settings on resume and fork.
+// Ask the same server to resolve a fresh project's effective defaults (including
+// trust and managed restrictions). config/read only reports explicit settings.
+// No history, MCP clients, model turn or KeepDeck credentials for this probe.
+fn fresh_permissions(socket: &mut Socket, params: &mut Value) -> Result<Value, String> {
+    let fresh = rpc(
+        socket,
+        4,
+        "thread/start",
+        json!({
+            "cwd": params["cwd"], "ephemeral": true, "isolatedDynamicTools": true,
+            "baseInstructions": "", "developerInstructions": "", "environments": [],
+            "config": {"thread_unload_delay_secs":0}
+        }),
+    )?;
+    rpc(
+        socket,
+        5,
+        "thread/unsubscribe",
+        json!({"threadId":fresh["thread"]["id"]}),
+    )?;
+    if fresh["isolatedDynamicTools"] != true
+        || fresh["approvalPolicy"].is_null()
+        || fresh["approvalsReviewer"].is_null()
+    {
+        return Err("Cannot determine Codex permission defaults".into());
+    }
+    params["approvalPolicy"] = fresh["approvalPolicy"].clone();
+    params["approvalsReviewer"] = fresh["approvalsReviewer"].clone();
+    if let Some(id) = fresh["activePermissionProfile"]["id"].as_str() {
+        params["permissions"] = json!(id);
+    } else {
+        params["sandbox"] = json!(match fresh["sandbox"]["type"].as_str() {
+            Some("readOnly") => "read-only",
+            Some("workspaceWrite") => "workspace-write",
+            Some("dangerFullAccess") => "danger-full-access",
+            _ => return Err("Unsupported Codex permission profile".into()),
+        });
+    }
+    Ok(fresh)
+}
+
+fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
+    let Request {
+        spec,
+        config,
+        address,
+        profile,
+        activation,
+    } = request;
+    let settings: Settings =
+        serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
+    let auto = settings.auto;
+    let stream = UnixStream::connect(address.strip_prefix("unix://").ok_or("invalid socket")?)
+        .map_err(|_| "connection failed")?;
+    let pid = peer_pid(&stream).ok_or("no pid")?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .map_err(|_| "no timeout")?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(15)))
+        .map_err(|_| "no timeout")?;
+    let (mut socket, _) =
+        tungstenite::client("ws://localhost/", stream).map_err(|_| "bad handshake")?;
+    let initialized = rpc(
+        &mut socket,
+        1,
+        "initialize",
+        json!({
+            "clientInfo":{"name":"keepdeck","version":"0.1.0","title":"KeepDeck"},
+            "capabilities":{"experimentalApi":true}
+        }),
+    )?;
+    let tools = remote_tools(&initialized)?;
+    socket
+        .send(Message::text(r#"{"method":"initialized"}"#))
+        .map_err(|_| "init failed")?;
+
+    let grant = Arc::new(Grant {
+        activation,
+        pid,
+        client: Secret::new(Uuid::new_v4().to_string()),
+        hook: Secret::new(Uuid::new_v4().to_string()),
+        library: Secret::new(spec.secrets.mcp.as_deref().ok_or("missing MCP identity")?),
+        thread: OnceLock::new(),
+        control: Control::default(),
+    });
+    let config = config::configure(spec, &settings, &grant, profile)?;
+    let mut connection = Connection {
+        subscription: None,
+        grant,
+    };
+    // Reserve a resumed ID before the RPC. Two overlapping resumes must
+    // never both reconfigure a running thread. Drop releases the reservation.
+    {
+        let mut registry = REGISTRY.lock().unwrap();
+        if let Operation::Resume { id } = &settings.operation {
+            if registry
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|g| g.thread.get() == Some(id))
+            {
+                return Err("Close the other pane using this Codex conversation first.".into());
+            }
+            let _ = connection.grant.thread.set(id.clone());
+        }
+        registry.push(Arc::downgrade(&connection.grant));
+    }
+    let mut params = json!({"cwd":spec.cwd, "config":config});
+    let mut defaults = None;
+    if auto {
+        params["approvalPolicy"] = json!("never");
+        params["sandbox"] = json!("danger-full-access");
+    } else if !matches!(settings.operation, Operation::Start) {
+        defaults = Some(fresh_permissions(&mut socket, &mut params)?);
+    }
+    let method = match &settings.operation {
+        Operation::Start => {
+            params["dynamicTools"] = tools;
+            "thread/start"
+        }
+        Operation::Resume { id } => {
+            params["threadId"] = json!(id);
+            "thread/resume"
+        }
+        Operation::Fork { id } => {
+            params["threadId"] = json!(id);
+            "thread/fork"
+        }
+    };
+    let result = rpc(&mut socket, 2, method, params)?;
+    if defaults.is_some_and(|fresh| {
+        [
+            "approvalPolicy",
+            "approvalsReviewer",
+            "sandbox",
+            "activePermissionProfile",
+        ]
+        .iter()
+        .any(|key| result[*key] != fresh[*key])
+    }) {
+        return Err("Codex did not restore the current project's permissions".into());
+    }
+    let id = result["thread"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("missing Codex thread")?;
+    match &settings.operation {
+        Operation::Resume { id: expected } if expected != id => {
+            return Err("resumed a different conversation".into())
+        }
+        Operation::Fork { id: source } if source == id => {
+            return Err("Codex did not create a fork".into())
+        }
+        _ => {}
+    }
+    let _ = connection.grant.thread.set(id.into());
+    if matches!(settings.operation, Operation::Start) {
+        // An empty thread has no rollout until it has a name or a first turn.
+        rpc(
+            &mut socket,
+            3,
+            "thread/name/set",
+            json!({"threadId":id,"name":format!("KeepDeck · {}", id.rsplit('-').next().unwrap_or(id))}),
+        )?;
+    }
+    connection.subscription = Some(
+        subscription::subscribe(connection.grant.clone(), socket)
+            .map_err(|_| "cannot subscribe to Codex")?,
+    );
+    spec.args.extend(["resume".to_owned(), id.to_owned()]);
+    Ok(Box::new(connection))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_verified_server_version_gets_remote_tool_schemas() {
+        let schemas = remote_tools(&json!({"userAgent":"keepdeck/0.179.0 (macOS)"})).unwrap();
+        assert_eq!(schemas[0]["name"], "codex_tui");
+        assert_eq!(schemas[0]["tools"].as_array().unwrap().len(), 6);
+        for agent in [
+            "",
+            "keepdeck/0.179.0-beta",
+            "other/0.180.0 keepdeck/0.179.0",
+        ] {
+            assert!(remote_tools(&json!({"userAgent":agent})).is_err());
+        }
+        assert!(remote_tools(&Value::Null).is_err());
+    }
+
+    #[tokio::test]
+    async fn early_report_has_no_authority_until_the_terminal_is_registered() {
+        let sessions = SessionMachine::start();
+        let peer = std::process::id();
+        let grant = Arc::new(Grant {
+            activation: Arc::new(Activation::new(PaneId(1))),
+            pid: parent_of(peer).unwrap(),
+            client: Secret::new("client-early"),
+            hook: Secret::new("hook-early"),
+            library: Secret::new("library-early"),
+            thread: OnceLock::new(),
+            control: Control::default(),
+        });
+        let weak = Arc::downgrade(&grant);
+        REGISTRY.lock().unwrap().push(weak.clone());
+        let report = || hook(&sessions, Some(peer), None, &grant.hook, "conversation");
+        // Before the RPC response, then after the ID is known but before
+        // PTY admission. Discovery alone may run during preparation.
+        assert_eq!(report(), None);
+        grant.thread.set("conversation".to_owned()).unwrap();
+        assert_eq!(report(), None);
+        let request = |method| {
+            mcp(
+                &sessions,
+                Some(peer),
+                &grant.client,
+                None,
+                &json!({"method":method}).to_string(),
+            )
+        };
+        assert!(request("tools/list").is_some());
+        assert!(request("tools/call").is_none());
+        grant.control.revoke(&grant);
+        assert!(request("tools/list").is_none());
+        assert_eq!(report(), None);
+        REGISTRY.lock().unwrap().retain(|g| !g.ptr_eq(&weak));
+    }
+}

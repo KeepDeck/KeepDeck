@@ -313,6 +313,9 @@ export async function buildPlan(
    * rejected resume or fork must plant nothing. */
   const deliver = (stands?: () => boolean) => armCwd(stands);
   const base: SpawnPlanInput = {
+    ...(connect && { serviceOperation: variant.kind === "spawn"
+      ? { kind: "start" as const }
+      : { kind: variant.kind, id: variant.sessionId } }),
     paneId,
     workspace: facts.workspace,
     cwd: facts.cwd,

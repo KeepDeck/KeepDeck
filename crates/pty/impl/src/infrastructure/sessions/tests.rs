@@ -854,6 +854,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
         .env
         .push(("KEEPDECK_CLIENT_FIXTURE".into(), "ok".into()));
     launch.service = Some(SharedService {
+        client_config: None,
         client_arg_index: None,
         channel_env: None,
         handoff: None,

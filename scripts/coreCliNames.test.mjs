@@ -11,7 +11,7 @@ import { rustWords } from "./lint/rustTokens.mjs";
  * half and the exemption list itself, judged by the same module.
  */
 
-/** Where the core's Rust lives; plugins have none. */
+/** Only core Rust is subject to the rule. Bundled adapters live under plugins/. */
 const RUST_ROOTS = ["src-tauri/src", "src-tauri/build.rs", ...readdirSync(join(REPO, "crates")).map((crate) => `crates/${crate}/src`)];
 /** A test file: its CLI names are fixture ids. Test items inside a
  * production file are dropped by the lexer (`#[cfg(test)]`). */

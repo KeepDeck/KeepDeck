@@ -22,6 +22,7 @@ import { codexHistory, type HistoryPorts } from "./history";
 import { icon } from "./icon";
 import { codexPresentation } from "./presentation";
 import { mcpArgs } from "./mcp";
+import { connectCodex, validateCodex } from "./service";
 import { processArgs } from "./process";
 import { cliArgs } from "./trust";
 import {
@@ -218,10 +219,19 @@ export function registerCodex(ctx: CodexPorts): void {
     binding: codexBinding,
     history: codexHistory(ctx),
     hooks: {
+      "service.validate": validateCodex,
+      "service.connect": connectCodex,
       ...launchPlans({
         // Every `-c` flag, the process flag and the yolo switch are GLOBAL:
         // they precede the `resume`/`fork` subcommand the tail adds.
         stage: async (input, output) => {
+          if (input.serviceOperation) {
+            // The adapter applies this pane's policy and opens its thread.
+            // Only the remote TUI flags belong on the client command line.
+            yoloSwitch(input, output, []);
+            output.args.push("--cd", input.cwd, ...disablePasteBurstArgs);
+            return true;
+          }
           output.args.push(
             ...processArgs(input),
             ...(await hookArgs(ctx.resources)),

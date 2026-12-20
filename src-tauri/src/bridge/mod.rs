@@ -44,7 +44,9 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::unix_door::UnixDoor;
 
-use wire::{printable, Inbound, SESSION_BOUND_EVENT};
+// Bundled service adapters verify the parsed report before dispatch.
+pub(crate) use wire::Inbound;
+use wire::{printable, SESSION_BOUND_EVENT};
 // Only what the rest of the crate actually consumes: the session tailer emits
 // `Report` on these two event names. `SessionBound` and its event name never
 // leave the bridge — a binding is built from an envelope and emitted in the

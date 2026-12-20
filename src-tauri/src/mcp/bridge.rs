@@ -263,10 +263,11 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         let sessions = app.state::<SessionMachine>().inner().clone();
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
             .map(|pane| (pane, client.as_ref()));
-        #[cfg(feature = "host-harness")]
-        let trial = crate::harness::trial::mcp(&sessions, peer, client.as_ref(), library.as_deref(), line);
-        #[cfg(feature = "host-harness")]
-        let caller = || trial.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))));
+        let service =
+            crate::service_client::mcp(&sessions, peer, client.as_ref(), library.as_deref(), line);
+        let caller = || {
+            service.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))))
+        };
         let (pane, authorized) = match caller() {
             Ok((pane, token)) => (pane.to_string(), token),
             Err(refusal) => {

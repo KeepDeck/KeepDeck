@@ -4,7 +4,6 @@
 use super::{Grant, Socket};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
@@ -86,7 +85,7 @@ impl Control {
         let result = self
             .changed
             .wait_timeout_while(pending, Duration::from_secs(2), |p| {
-                if grant.revoked.load(Ordering::Acquire) {
+                if grant.activation.revoked() {
                     return false;
                 }
                 matched = p.take(thread, server, params);
@@ -96,8 +95,7 @@ impl Control {
     }
 
     pub(super) fn revoke(&self, grant: &Grant) {
-        grant.revoked.store(true, Ordering::Release);
-        grant.ready.notify_one();
+        grant.activation.revoke();
         let mut pending = self.pending.lock().unwrap();
         *pending = Pending::default();
         self.changed.notify_all();
@@ -152,32 +150,29 @@ mod tests {
 
     #[tokio::test]
     async fn losing_the_subscription_revokes_the_grant_without_waiting_for_a_tool_call() {
-        use super::super::{launch, SessionMachine};
+        use super::super::SessionMachine;
+        use crate::service_client::{launch, Activation};
         use tokio::io::AsyncReadExt;
         let grant = Arc::new(Grant {
-            pane: PaneId(1),
+            activation: Arc::new(Activation::new(PaneId(1))),
             pid: std::process::id(),
             client: Secret::new("client"),
             hook: Secret::new("hook"),
             library: Secret::new("library"),
-            active: Default::default(),
-            ready: Default::default(),
-            delay_activation: false,
             thread: String::from("a").into(),
-            revoked: false.into(),
             control: Control::default(),
         });
         let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let socket = Socket::from_raw_socket(client, tungstenite::protocol::Role::Client, None);
         let task = subscribe(grant.clone(), socket).unwrap();
         tokio::task::yield_now().await;
-        assert!(!grant.revoked.load(Ordering::Acquire));
+        assert!(!grant.activation.revoked());
         let sessions = SessionMachine::start();
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let path = dir.path().join("waiting");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
         let mut waiting = tokio::net::UnixStream::connect(&path).await.unwrap();
-        let mut admission = std::pin::pin!(launch::admit(listener, &sessions, &grant));
+        let mut admission = std::pin::pin!(launch::admit(listener, &sessions, &grant.activation));
         tokio::select! {
             biased;
             _ = &mut admission => panic!("released before registration"),
@@ -188,13 +183,15 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(grant.revoked.load(Ordering::Acquire));
+        assert!(grant.activation.revoked());
         tokio::time::timeout(Duration::from_secs(2), &mut admission)
             .await
             .unwrap()
             .unwrap();
         // The socket closes without a ready byte, even if activation arrives late.
-        grant.activate(keepdeck_lifecycle_api::SessionId(1));
+        grant
+            .activation
+            .activate(keepdeck_lifecycle_api::SessionId(1));
         assert_eq!(waiting.read(&mut [0]).await.unwrap(), 0);
     }
 

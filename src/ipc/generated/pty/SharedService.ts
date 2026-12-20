@@ -9,4 +9,8 @@ export type SharedService = { plugin: string, key: string, command: string, args
 /**
  * Profile variable names. Only the host resolves their values.
  */
-inheritEnv?: Array<string>, ready: Readiness, clientFlag: string, clientArgIndex?: number, channelEnv?: string, handoff?: string, };
+inheritEnv?: Array<string>, ready: Readiness, clientFlag: string, 
+/**
+ * Per-pane adapter input, consumed before acquiring a PTY.
+ */
+clientConfig?: string, clientArgIndex?: number, channelEnv?: string, handoff?: string, };

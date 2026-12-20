@@ -3,14 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_VERSION, type KeepDeckPlugin, type SharedClientPlan } from "@keepdeck/plugin-api";
 import { describe, expect, it } from "vitest";
-import { CODEX_SERVICE } from "../plugins/codex/src/service";
+import { CODEX_SERVICE, connectCodex, validateCodex } from "../plugins/codex/src/service";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
 
-// Transport fixture only. Six CLIs exercise the host pool via synthetic
-// adapters. The built-in Codex plugin uses its own direct launch plan,
-// covered separately in codexPanes.host.test.ts.
+// The launcher replaces process paths and profiles. Codex uses the shipped
+// client adapter. OpenCode and Native exercise their respective transports.
 const clients = {
   codex: process.env.KEEPDECK_TEST_CODEX,
   opencode: process.env.KEEPDECK_TEST_OPENCODE,
@@ -53,7 +52,7 @@ function adapter(id: keyof typeof clients, work: string, other: string, log: str
       if (process.env.KEEPDECK_BRIDGE) process.exit(21);
       require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify([${JSON.stringify(id)},process.pid])+"\\n");
     } else if (args[0] !== ${JSON.stringify(codex ? "--remote" : "--server")}) process.exit(22);
-    if (args[0] === "--remote") args.push("--cd", process.cwd());
+    if (args[0] === "--remote" && args.at(-2) !== "resume") process.exit(23);
     const exe = serving ? ${JSON.stringify(codex ? clients.codex : clients.opencode)} : ${JSON.stringify(clients[id])};
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
     process.execve("/usr/bin/sandbox-exec", ["sandbox-exec","-p",policy,exe,...args], env);
@@ -71,7 +70,23 @@ function adapter(id: keyof typeof clients, work: string, other: string, log: str
     activate(ctx) {
       ctx.agents.register({
         id, label: id, detect: { bin: "node" },
-        hooks: { "spawn.plan": async () => {}, "service.connect": async () => plan },
+        hooks: {
+          "spawn.plan": async () => {},
+          // Detection sees the Node launcher. The native adapter verifies the server version.
+          "service.validate": async (input) => {
+            if (codex) await validateCodex({ ...input, cliVersion: undefined });
+          },
+          "service.connect": async (input, direct) => {
+            if (!codex) return plan;
+            const connected = await connectCodex({ ...input, cliVersion: undefined }, direct);
+            if (!connected) throw new Error("Missing Codex service");
+            return {
+              ...plan,
+              args: [launcher, "--cd", input.cwd],
+              service: { ...connected.service, command: "node", args: plan.service.args, clientArgIndex: 1 },
+            };
+          },
+        },
       });
     },
   };
@@ -79,7 +94,7 @@ function adapter(id: keyof typeof clients, work: string, other: string, log: str
     manifest: {
       id: "keepdeck." + id, name: id, version: "1.0.0", minApiVersion: API_VERSION, category: "cli",
       description: "Isolated process fixture", capabilities: [{ kind: "exec", commands: ["node"] }],
-      contributes: { agents: [{ id, label: id, bin: "node", features: [{ id: "session.new", label: "New", group: "sessions" }] }] },
+      contributes: { agents: [{ id, label: id, bin: "node", features: [{ id: "session.new", label: "New", group: "sessions" }, { id: "integration.mcp", label: "MCP servers", group: "integration" }] }] },
     },
     load: async () => plugin,
   };
@@ -100,6 +115,7 @@ describe("service pool with synthetic adapters", () => {
       });
       try {
         const first = await d.workspaceUp();
+        await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         const second = await d.anotherWorkspace("two", h.trees);
         const groups = [];
         for (const workspace of [first, second]) {

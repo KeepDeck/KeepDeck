@@ -7,6 +7,7 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   93 — Per-pane clientConfig for built-in native service adapters.
  *   92 — MCP entries can opt into shareConnection. The host identifies
  *        managed stdio references with libraryToolServer so built-ins can
  *        route library tools through the terminal's authenticated socket.
@@ -41,7 +42,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 92;
+export const API_VERSION = 93;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

@@ -2,12 +2,11 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { API_VERSION, isJsonRecord, yoloSwitch } from "@keepdeck/plugin-api";
+import { API_VERSION, isJsonRecord } from "@keepdeck/plugin-api";
 import { describe, expect, it } from "vitest";
 import { pluginRpcRequest } from "../src/ipc/rpc";
-import { STUB_PLUGIN_ID } from "../src/testing/host/stubPlugin";
 import { activateCodex } from "../plugins/codex/src/index.testSupport";
-import remoteSchemas from "../plugins/codex/tests/remote-tools-0.179.0.json";
+import remoteSchemas from "../plugins/codex/native/remote-tools-0.179.0.json";
 import { CODEX_SERVICE } from "../plugins/codex/src/service";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { keys, startDeck } from "../src/testing/host/deck";
@@ -15,7 +14,6 @@ import { type Host, useHost } from "../src/testing/host/host";
 import { memoryFixture } from "./memoryFixture";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
-// Also set KEEPDECK_TEST_CODEX_TRIAL=1 to run T3 with the trial host.
 // Only the copied executable and a loopback Responses fixture are used.
 const binary = process.env.KEEPDECK_TEST_CODEX;
 
@@ -29,7 +27,7 @@ function savedPayload(home: string, marker: string, type: "turn_context" | "sess
     if (!file.endsWith(".jsonl")) continue;
     const raw = readFileSync(join(sessions, file), "utf8");
     if (!raw.includes(marker)) continue;
-    const context = raw.split("\n").find((line) => line.includes(`"type":"${type}"`));
+    const context = raw.split("\n").reverse().find((line) => line.includes(`"type":"${type}"`));
     if (context) {
       const event: unknown = JSON.parse(context);
       if (isJsonRecord(event) && isJsonRecord(event.payload)) return event.payload;
@@ -62,7 +60,7 @@ function nativeCalls(threadId: string) {
   ];
 }
 
-async function checkHooks(h: Host, pane: string, id: string, source: "startup" | "resume") {
+async function checkHooks(h: Host, pane: string, id: string, source: "startup" | "resume" | "fork") {
   const observed = new Set<string>();
   let cursor = 0;
   await h.until(pane + " binding and turn hooks", () => {
@@ -90,14 +88,17 @@ const recipeFor = (launcher: string) => ({
   ...CODEX_SERVICE, command: "node", args: [launcher, ...CODEX_SERVICE.args],
 });
 
-type Launch = { mode: "start" | "delayed" | "native" } | { mode: "resume"; id: string };
+type Launch = { mode: "start" | "delayed" | "native" } | { mode: "resume" | "fork"; id: string };
 
-// The trial host prepares the thread and appends "resume" and its id to
-// the client args, except for the stock remote control.
-function fixture(launcher: string, base: string, trial: boolean, next: () => Launch): PluginInstall {
+// Exercise the installed hooks. Substitute only the isolated launcher and
+// the saved ID supplied by the test's pane recreation. Node version
+// detection is suppressed so the adapter checks the actual CLI handshake.
+function fixture(launcher: string, shared: boolean, next: () => Launch): PluginInstall {
   const agent = activateCodex(null);
   const spawn = agent.hooks["spawn.plan"];
-  if (!spawn) throw new Error("Missing Codex launch plan");
+  const validate = agent.hooks["service.validate"];
+  const connect = agent.hooks["service.connect"];
+  if (!spawn || !validate || !connect) throw new Error("Missing Codex launch plan");
   return {
     manifest: {
       id: "keepdeck.codex", name: "Codex", version: "1.0.0", minApiVersion: API_VERSION, category: "cli",
@@ -112,24 +113,28 @@ function fixture(launcher: string, base: string, trial: boolean, next: () => Lau
       activate(ctx) {
         ctx.agents.register({
           id: "codex", label: "Codex", detect: { bin: "node" },
-          ...(trial && { binding: agent.binding, status: agent.status }),
-          hooks: trial ? {
-            "spawn.plan"(input, output) {
-              output.args.push(launcher, "--cd", base, "-c", "disable_paste_burst=true");
-              yoloSwitch(input, output, []);
+          ...(shared && { binding: agent.binding, status: agent.status }),
+          hooks: shared ? {
+            "spawn.plan": spawn,
+            async "service.validate"(input) {
+              await validate({ ...input, cliVersion: undefined });
             },
             async "service.connect"(input, direct) {
-              if (!input.mcp?.servers.length) throw new Error("Missing trial MCP servers");
               const launch = next();
-              const env: [string, string][] = launch.mode === "native" ? [["KD_TRIAL_NATIVE", "1"]] : [
-                ["KD_TRIAL_SERVERS", JSON.stringify(input.mcp.servers)], ["KD_TRIAL_AUTO", String(!!input.yolo)],
-              ];
-              if (launch.mode === "delayed") env.push(["KD_TRIAL_DELAY", "1"]);
-              if (launch.mode === "resume") env.push(["KD_TRIAL_RESUME", launch.id]);
+              const native = launch.mode === "native";
+              const plan = native ? { service: { ...CODEX_SERVICE, clientFlag: "--remote" } } :
+                await connect({
+                  ...input, cliVersion: undefined,
+                  serviceOperation: "id" in launch ? { kind: launch.mode, id: launch.id } : input.serviceOperation,
+                }, direct);
+              if (!plan) throw new Error("Missing shared client");
+              const { service } = plan;
+              const env: [string, string][] = [];
+              if (native) env.push(["KD_CONTROL_NATIVE", "1"]);
+              if (launch.mode === "delayed") env.push(["KD_TEST_DELAY_ACTIVATION", "1"]);
               return {
-                command: "node", args: direct.args,
-                env,
-                service: { ...recipeFor(launcher), clientFlag: "--remote", clientArgIndex: 1 },
+                command: "node", args: [launcher, ...direct.args], env,
+                service: { ...service, command: "node", args: [launcher, ...service.args], clientArgIndex: 1 },
               };
             },
           } : {
@@ -145,11 +150,11 @@ function fixture(launcher: string, base: string, trial: boolean, next: () => Lau
 }
 
 describe.each([
-  { mode: "direct", trial: false },
-  { mode: "T3", trial: true },
-])("Codex panes ($mode)", ({ trial }) => {
+  { mode: "direct", shared: false },
+  { mode: "shared", shared: true },
+])("Codex panes ($mode)", ({ shared }) => {
   const host = useHost();
-  const enabled = binary && process.platform === "darwin" && (!trial || process.env.KEEPDECK_TEST_CODEX_TRIAL === "1");
+  const enabled = binary && process.platform === "darwin";
   it.skipIf(!enabled)("preserves each PTY's identity, tools and role through the standard MCP shim", async () => {
     if (!binary) return;
     const h = host();
@@ -166,6 +171,7 @@ describe.each([
     const results = new Map<string, string>();
     let controlId = "";
     const nativeResults = new Map<string, string>();
+    const privateIds = new Map<string, string>();
     const identities = new Map<string, string>();
     const prompts = new Map<string, string[]>();
     const leadMail = "private-note-for-first-pane";
@@ -190,7 +196,7 @@ describe.each([
           ? item.content.filter(isJsonRecord).map((part) => part.text) : []);
         // Resume sends earlier prompts too. Match the latest fixture turn.
         const key = messages.filter((x): x is string =>
-          typeof x === "string" && /^fixture-(alpha|bravo|warm|cold|native|dynamic|retrieved|restarted)$/.test(x))
+          typeof x === "string" && /^fixture-(alpha|bravo|warm|cold|native|dynamic|retrieved|forked|restarted)$/.test(x))
           .pop()?.slice("fixture-".length);
         if (key && !catalogs.has(key)) {
           const names = (Array.isArray(input.tools) ? input.tools.filter(isJsonRecord) : [])
@@ -206,7 +212,7 @@ describe.each([
         let name: string | undefined;
         let nativeCall: ReturnType<typeof nativeCalls>[number] | undefined;
         if (key) {
-          if (trial) {
+          if (shared) {
             const requests = prompts.get(key) ?? [];
             const text = items.flatMap((item) => Array.isArray(item.content)
               ? item.content.filter(isJsonRecord).map((part) => part.text)
@@ -216,7 +222,7 @@ describe.each([
           }
           if (!catalogs.has(key)) catalogs.set(key, Array.isArray(tools)
             ? tools.filter(isJsonRecord).map((tool) => String(tool.name)).sort() : []);
-          if (["native", "dynamic", "retrieved", "restarted"].includes(key)) {
+          if (["native", "dynamic", "retrieved", "forked", "restarted"].includes(key)) {
             if (key === "restarted") {
               nativeCall = nativeCalls(controlId).find(({ id }) => {
                 const result = answer(id);
@@ -234,18 +240,21 @@ describe.each([
           } else if (!answer("workspace")) name = "workspace_list";
           else if (!answer("assign")) name = "task_create";
           else if (!answer("memory")) name = "read";
+          else if (shared && !answer("private")) name = "read";
           else {
             results.set(key, JSON.stringify(answer("assign")?.output));
             const text = JSON.stringify(answer("memory")?.output);
+            if (shared) privateIds.set(key, JSON.stringify(answer("private")?.output));
             identities.set(key, text.match(/shared-\d+/)?.[0] ?? text);
           }
         }
         const hold = key === "warm" && !name && !releaseWarmReply;
         const call = name === "list_threads" ? { id: "list", args: {} } : nativeCall;
-        const callId = prefix + (call?.id ?? (again ? "after" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"));
+        const privateRead = name === "read" && !!answer("memory");
+        const callId = prefix + (call?.id ?? (again ? "after" : privateRead ? "private" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"));
         const item = name ? {
           type: "function_call", id: "fc_" + callId, name,
-          namespace: call ? "codex_tui" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
+          namespace: call ? "codex_tui" : privateRead ? "mcp__personal" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
           call_id: callId,
           arguments: JSON.stringify(call?.args ?? (name === "task_create" ? { title: "Test assignment", assignee: "lead" } : {})),
         } : {
@@ -266,7 +275,7 @@ describe.each([
         else reply();
       });
     });
-    const d = await startDeck(h, {}, { plugins: [fixture(launcher, base, trial, () => launch)] });
+    const d = await startDeck(h, {}, { plugins: [fixture(launcher, shared, () => launch)] });
     try {
       await new Promise<void>((ready) => model.listen(0, "127.0.0.1", ready));
       const address = model.address();
@@ -283,8 +292,12 @@ describe.each([
       await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
       const baseline = await d.agentUp();
       const offered = (await d.tools(baseline.paneId)).sort();
-      if (!trial) await d.closeAgent(baseline.paneId);
+      if (!shared) await d.closeAgent(baseline.paneId);
       await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(base, true)("shared"), null);
+      if (shared) await d.runtime.mcpLibrary.create(
+        { kind: "workspace", wsId: (await d.workspaceUp()).id },
+        { ...memoryFixture(base)("private"), name: "personal" }, null,
+      );
       const env = {
         PATH: base + ":/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home,
         TERM: "xterm-256color", LANG: "en_US.UTF-8",
@@ -300,9 +313,9 @@ describe.each([
           require("node:fs").writeFileSync(${JSON.stringify(starts + ".pid")}, String(process.pid));
         } else {
           if (!process.env.KEEPDECK_BRIDGE) process.exit(22);
-          if (${trial}) {
+          if (${shared}) {
             if (args[0] !== "--remote" || args.includes("--no-daemon")) process.exit(23);
-            if (!process.env.KD_TRIAL_NATIVE && (args.at(-2) !== "resume" || !args.at(-1))) process.exit(25);
+            if (!process.env.KD_CONTROL_NATIVE && (args.at(-2) !== "resume" || !args.at(-1))) process.exit(25);
             require("node:fs").appendFileSync(${JSON.stringify(clients)}, "1");
           } else if (!args.includes("--no-daemon")) process.exit(24);
           env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
@@ -311,7 +324,7 @@ describe.each([
         process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-p", sandbox, ${JSON.stringify(exe)}, ...args], env);
       `);
       const recipe = recipeFor(launcher);
-      const request = (method: string) => pluginRpcRequest(STUB_PLUGIN_ID, {
+      const request = (method: string) => pluginRpcRequest("keepdeck.codex", {
         id: "app-server", command: "node", args: [launcher, "app-server"],
         methods: ["account/read", "account/rateLimits/read"],
         handshake: {
@@ -321,7 +334,7 @@ describe.each([
         shared: recipe,
       }, method, method === "account/read" ? { refreshToken: false } : undefined);
       const account = () => request("account/read");
-      if (!trial) {
+      {
         const cold = await Promise.all([account(), account()]);
         for (const result of cold) expect(JSON.parse(result.result)).toMatchObject({ account: null });
         expect(readFileSync(starts, "utf8")).toBe("1");
@@ -329,30 +342,30 @@ describe.each([
       const a = await d.addAgent({ agentType: "codex", role: "lead", asker: "user" });
       await h.until("first Codex TUI ready", () => d.output(a).includes("gpt-5.4"), 15000);
       const waiting = (pane: string) => h.until("PTY waits for activation", () =>
-        h.tape.some(({ line }) => line.endsWith("trial client waiting for activation pane=" + pane)), 10000);
-      if (trial) {
+        h.tape.some(({ line }) => line.endsWith("service client waiting for activation pane=" + pane)), 10000);
+      if (shared) {
         launch = { mode: "delayed" };
         const cancelled = await d.addAgent({ agentType: "codex", role: "lead", asker: "user" });
         await waiting(cancelled);
         await d.closeAgent(cancelled);
       }
       const b = await d.addAgent({ agentType: "codex", yolo: true, role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
-      if (trial) {
+      if (shared) {
         await waiting(b);
         expect(readFileSync(clients, "utf8")).toBe("1");
         expect(d.output(b)).not.toContain("gpt-5.4");
         expect(alive(Number(readFileSync(starts + ".pid", "utf8")))).toBe(true);
       }
       await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
-      if (trial) expect(readFileSync(clients, "utf8")).toBe("11");
-      if (!trial) {
+      if (shared) expect(readFileSync(clients, "utf8")).toBe("11");
+      {
         expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
         // The isolated profile has no account. A rejected limits request
         // must release only its own lease and leave both clients usable.
         await expect(request("account/rateLimits/read")).rejects.toContain("service rejected the RPC request");
       }
-      expect(readFileSync(starts, "utf8")).toBe(trial ? "1" : "111");
-      if (trial) {
+      expect(readFileSync(starts, "utf8")).toBe(shared ? "11" : "111");
+      if (shared) {
         // Queue after startup but before either prompt. The first model
         // request must already include mail, before a tool or Stop can run.
         const team = d.pane(a).team.teamId;
@@ -364,14 +377,19 @@ describe.each([
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
       // Only the normal pane should ask for confirmation. The other pane's
       // CLI permission mode has no effect on its KeepDeck team role.
-      for (const [server, tool] of [["keepdeck", "workspace_list"], ["keepdeck", "task_create"], ["memory", "read"]]) {
-        await h.until("Codex asks to run " + tool, () =>
-          d.output(a).includes(`Allow the ${server} MCP server to run tool "${tool}"`), 15000);
-        await d.press(a, keys.enter);
+      async function approveTools(pane: string) {
+        const tools = [["keepdeck", "workspace_list"], ["keepdeck", "task_create"], ["memory", "read"]];
+        if (shared) tools.push(["personal", "read"]);
+        for (const [server, tool] of tools) {
+          await h.until("Codex asks to run " + tool, () =>
+            d.output(pane).includes(`Allow the ${server} MCP server to run tool "${tool}"`), 15000);
+          await d.press(pane, keys.enter);
+        }
       }
+      await approveTools(a);
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       let original = "";
-      if (trial) {
+      if (shared) {
         const [left, right] = await Promise.all([d.upAndBound(a), d.upAndBound(b)]);
         expect(left).toBeTruthy();
         expect(right).toBeTruthy();
@@ -391,8 +409,8 @@ describe.each([
       }
       for (const key of ["alpha", "bravo"]) {
         expect(catalogs.get(key)).toEqual(offered);
-        expect(nativeTools.get(key)).toEqual(trial ? [] : directTools);
-        if (trial) expect(deferred.has(key)).toBe(true);
+        expect(nativeTools.get(key)).toEqual(shared ? [] : directTools);
+        if (shared) expect(deferred.has(key)).toBe(true);
       }
       const calls = d.journal().filter((entry) => entry.commandId === "workspace.list");
       expect(calls).toHaveLength(2);
@@ -404,6 +422,11 @@ describe.each([
       expect(results.get("alpha")).toContain("task-1");
       expect(identities.get("alpha")).toMatch(/shared-\d+/);
       expect(identities.get("bravo")).toBe(identities.get("alpha"));
+      if (shared) {
+        expect(privateIds.get("alpha")).toMatch(/private-\d+/);
+        expect(privateIds.get("bravo")).toMatch(/private-\d+/);
+        expect(privateIds.get("alpha")).not.toBe(privateIds.get("bravo"));
+      }
       expect(results.get("bravo")).toContain("assignee is set by whoever runs");
       await h.until("two independent turn contexts", () =>
         !!savedPolicy(home, "fixture-alpha") && !!savedPolicy(home, "fixture-bravo"), 5000);
@@ -413,8 +436,8 @@ describe.each([
       expect(savedPolicy(home, "fixture-bravo")).toMatchObject({
         approval_policy: "never", sandbox_policy: { type: "danger-full-access" },
       });
-      const pid = trial ? Number(readFileSync(starts + ".pid", "utf8")) : 0;
-      if (trial) {
+      const pid = shared ? Number(readFileSync(starts + ".pid", "utf8")) : 0;
+      if (shared) {
         await h.until("both responses complete", () =>
           [a, b].every((id) => d.output(id).includes("fixture result")), 10000);
         expect(alive(pid)).toBe(true);
@@ -428,10 +451,10 @@ describe.each([
       // Compare a native TUI-created thread with a prepared one using
       // the same schemas. Resume the latter without sending schemas again.
       let prepared = "";
-      async function checkNative(key: "native" | "dynamic" | "retrieved" | "restarted") {
+      async function checkNative(key: "native" | "dynamic" | "retrieved" | "forked" | "restarted") {
         if (key === "native") launch = { mode: "native" };
         else if (key === "dynamic") launch = { mode: "start" };
-        else launch = { mode: "resume", id: prepared };
+        else launch = { mode: key === "forked" ? "fork" : "resume", id: prepared };
         const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", yolo: key !== "native" });
         await h.until(key + " ready", () => d.output(pane).includes("gpt-5.4"), 15000);
         await d.type(pane, "fixture-" + key);
@@ -460,8 +483,9 @@ describe.each([
           const bound = await d.upAndBound(pane);
           expect(bound).toBeTruthy();
           if (key === "dynamic") prepared = bound;
+          else if (key === "forked") expect(bound).not.toBe(prepared);
           else expect(bound).toBe(prepared);
-          await checkHooks(h, pane, bound, key === "dynamic" ? "startup" : "resume");
+          await checkHooks(h, pane, bound, key === "dynamic" ? "startup" : key === "forked" ? "fork" : "resume");
         }
         await d.closeAgent(pane);
       }
@@ -470,7 +494,7 @@ describe.each([
         const lead = mode === "warm";
         const role = lead ? "lead" : "impl-1";
         const pane = await d.addAgent({
-          agentType: "codex", asker: "user", role, yolo: true,
+          agentType: "codex", asker: "user", role, yolo: lead,
           ...(!lead && { team: d.pane(baseline.paneId).team.teamId }),
         });
         await h.until(mode + " TUI ready", () => d.output(pane).includes("gpt-5.4"), 15000);
@@ -479,6 +503,7 @@ describe.each([
         expect(await d.ask(baseline.paneId, "mail.send", { to: role + "@" + team, kind: "note", body }))
           .toMatchObject({ ok: true });
         await d.type(pane, "fixture-" + mode);
+        if (!lead) await approveTools(pane);
         await h.until(mode + " tools answered", () => results.has(mode), 15000);
         if (mode === "warm") {
           // All MCP calls finished. Only Stop can inject this note into
@@ -525,35 +550,39 @@ describe.each([
           expect(continued[0]).toContain("before Stop");
         }
         if (mode === "cold") {
+          expect(savedPolicy(home, "fixture-cold")).toMatchObject({
+            approval_policy: "on-request", sandbox_policy: { type: "workspace-write" },
+          });
           expect(controlId).toBeTruthy();
           await checkNative("restarted");
         }
         await d.closeAgent(pane);
         if (mode === "cold") await h.until("restarted server released", () => !alive(server), 10000);
       }
-      if (trial) {
+      if (shared) {
         await reopen("warm");
         await checkNative("dynamic");
         await checkNative("retrieved");
+        await checkNative("forked");
         await checkNative("native");
         await d.type(a, "after-close");
         await h.until("the remaining pane asks for its own approval", () =>
           d.output(a).includes('Allow the keepdeck MCP server to run tool "workspace_list"'), 10000);
         await d.press(a, keys.enter);
         await h.until("the remaining pane receives the result", () => results.has("after"), 10000);
-        expect(d.journal().filter((entry) => entry.commandId === "workspace.list")).toHaveLength(6);
+        expect(d.journal().filter((entry) => entry.commandId === "workspace.list")).toHaveLength(7);
         expect(alive(pid)).toBe(true);
       }
       await d.closeAgent(a);
-      if (trial) {
+      if (shared) {
         await h.until("last lease releases app-server", () => !alive(pid), 10000);
         await reopen("cold");
-        expect(h.tape.some(({ line }) => line.includes("trial hook before terminal registration"))).toBe(false);
+        expect(h.tape.some(({ line }) => line.includes("Codex hook before terminal registration"))).toBe(false);
         await d.closeAgent(baseline.paneId);
       }
       await h.until("both terminals closed", () => d.settled(), 10_000);
-      if (!trial) expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
-      expect(readFileSync(starts, "utf8")).toBe(trial ? "11" : "1111");
+      expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
+      expect(readFileSync(starts, "utf8")).toBe("1111");
     } finally {
       model.closeAllConnections();
       model.close();

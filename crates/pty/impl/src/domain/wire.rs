@@ -25,6 +25,9 @@ pub struct SharedService {
     pub inherit_env: Option<Vec<String>>,
     pub ready: Readiness,
     pub client_flag: String,
+    /// Per-pane adapter input, consumed before acquiring a PTY.
+    #[ts(optional)]
+    pub client_config: Option<String>,
     #[ts(optional)]
     pub client_arg_index: Option<usize>,
     #[ts(optional)]

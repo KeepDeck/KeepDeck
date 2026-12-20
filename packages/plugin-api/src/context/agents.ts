@@ -178,8 +178,8 @@ export interface AgentHooks {
   "service.validate"?(input: SpawnPlanInput): Promise<void>;
   /** Built-ins only. Declaring this hook requires a service for every
    * local launch, including YOLO. Called after preparing the terminal's
-   * tools and skills. Only a client that executes KeepDeck calls in its
-   * own PTY may connect. A rejection or null stops the launch. Explicit
+   * tools and skills. KeepDeck calls must originate in the client PTY
+   * or be verified by the built-in’s native adapter. A rejection or null stops the launch. Explicit
    * remote targets bypass both service hooks. */
   "service.connect"?(
     input: SpawnPlanInput,
@@ -286,6 +286,9 @@ export function fitsArmCaps(output: SpawnArmOutput): boolean {
 }
 
 export interface SpawnPlanInput {
+  /** API 93. Present for a managed local launch only. The native adapter
+   * can open the conversation before the client enters its PTY. */
+  serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
   paneId: string;
   workspace: WorkspaceRef;
   cwd: string;
@@ -662,6 +665,9 @@ export interface SharedClientPlan {
         };
     /** Prepended to the client's arguments, followed by the ready endpoint. */
     clientFlag: string;
+    /** API 93. JSON for this built-in’s native client adapter. Excluded
+     * from the service identity and environment. Never include secrets. */
+    clientConfig?: string;
     /** Insert before this argument. Defaults to zero. */
     clientArgIndex?: number;
     /** Private directory shared by this generation and its clients only. */

@@ -1,7 +1,7 @@
-//! The stock TUI owns turn/start. Release its PTY only after the pane has
+//! The client can emit hooks immediately. Release its PTY only after the pane has
 //! a live session. The child replaces itself with the original client.
-//! The private socket carries one byte, never Codex traffic.
-use super::{Grant, SessionMachine, SpawnSpec};
+//! The private socket carries one byte, never agent traffic.
+use super::{Activation, SessionMachine, SpawnSpec};
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -12,10 +12,10 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
 
-const MODE: &str = "--trial-await-pane";
+const MODE: &str = "--await-service-client";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(super) fn run_if_waiting() {
+pub(crate) fn run_if_waiting() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(MODE.as_ref()) {
         return;
@@ -24,11 +24,11 @@ pub(super) fn run_if_waiting() {
         std::process::exit(2);
     };
     if wait(Path::new(&socket)).is_err() {
-        eprintln!("Codex trial pane was not activated");
+        eprintln!("Service pane was not activated");
         std::process::exit(1);
     }
     let error = Command::new(command).args(args).exec();
-    eprintln!("Codex trial client failed to start: {error}");
+    eprintln!("Service client failed to start: {error}");
     std::process::exit(1);
 }
 
@@ -47,11 +47,11 @@ pub(super) fn stage(
     spec: &mut SpawnSpec,
     profile: &Path,
     sessions: SessionMachine,
-    grant: Arc<Grant>,
+    grant: Arc<Activation>,
 ) -> Result<tokio::task::JoinHandle<()>, String> {
     let path = profile.join("ready.sock");
     let listener = UnixListener::bind(&path).map_err(|_| "cannot bind activation socket")?;
-    let host = std::env::current_exe().map_err(|_| "missing test host")?;
+    let host = std::env::current_exe().map_err(|_| "missing host executable")?;
     let command = spec
         .command
         .replace(host.display().to_string())
@@ -68,20 +68,20 @@ pub(super) fn stage(
     Ok(tokio::spawn(async move {
         let release = admit(listener, &sessions, &grant);
         if !matches!(tokio::time::timeout(TIMEOUT, release).await, Ok(Ok(()))) {
-            grant.control.revoke(&grant);
+            grant.revoke();
         }
     }))
 }
 
-pub(super) async fn admit(
+pub(crate) async fn admit(
     listener: UnixListener,
     sessions: &SessionMachine,
-    grant: &Grant,
+    grant: &Activation,
 ) -> io::Result<()> {
     let (mut child, _) = listener.accept().await?;
     drop(listener);
     if grant.active.get().is_none() {
-        log::info!("trial client waiting for activation pane={}", grant.pane);
+        log::info!("service client waiting for activation pane={}", grant.pane);
     }
     grant.ready.notified().await;
     if grant.live(sessions) {

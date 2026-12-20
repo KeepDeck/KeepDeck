@@ -39,7 +39,7 @@ describe("shared server launch", () => {
     const paneBridgeDir = vi.fn(ctx.paneBridgeDir);
     const { plan, deliver } = await buildPlan(plugins, agent, facts, { ...ctx, paneBridgeDir });
     await deliver();
-    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo", cliVersion: "1.2.3" }), expect.anything());
+    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo", cliVersion: "1.2.3", serviceOperation: { kind: "start" } }), expect.anything());
     expect(plan).toMatchObject({
       ...client,
       command: "cli",
@@ -104,10 +104,12 @@ describe("shared server launch", () => {
   it("connects continuations and passes a fork lease to the host", async () => {
     const { plugins, agent, facts, shared } = setup();
     const resumed = await buildPlan(plugins, agent, facts, ctx, { kind: "resume", sessionId: "s", origin: "manual" });
+    expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "resume", id: "s" } }), expect.anything());
     expect(resumed.plan.resumeOf).toBe("s");
     expect(resumed.plan.service).toBeDefined();
     shared.mockResolvedValue({ ...client, service: { ...client.service, handoff: "operation" } });
     const forked = await buildPlan(plugins, agent, facts, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "fork", id: "s" } }), expect.anything());
     expect(forked.plan.service?.handoff).toBe("operation");
     expect(shared).toHaveBeenCalledTimes(2);
   });

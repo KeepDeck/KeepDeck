@@ -64,10 +64,35 @@ describe("codex account limits", () => {
 });
 
 describe("codex plugin hooks", () => {
-  it("uses the CLI directly for panes and reserves the shared service for account reads", () => {
+  it("shares the account server across launches without putting pane credentials in the recipe", async () => {
     const { hooks } = activate("/kd/hook.sh");
-    expect(hooks["service.validate"]).toBeUndefined();
-    expect(hooks["service.connect"]).toBeUndefined();
+    const validate = present(hooks["service.validate"], "service.validate");
+    const connect = present(hooks["service.connect"], "service.connect");
+    const local: SpawnPlanInput = {
+      ...input, serviceOperation: { kind: "start" }, cliVersion: "0.179.0", yolo: true,
+      mcp: { servers: [
+        { name: "keepdeck", transport: "stdio", command: "/app", args: ["--client", "pane-secret"],
+          deckSocket: { path: "/deck.sock", client: "pane-secret" } },
+        { name: "memory", transport: "stdio", command: "/app", args: [], libraryToolServer: true },
+      ] },
+    };
+    await validate(local);
+    for (const kind of ["start", "resume", "fork"] as const) {
+      const operation = kind === "start" ? { kind } : { kind, id: "saved" };
+      const staged = output();
+      const plan = { ...local, serviceOperation: operation, sessionId: "saved", sourceCwd: "/source" };
+      await present(hooks[kind === "start" ? "spawn.plan" : kind === "resume" ? "resume.plan" : "fork.plan"], kind)(plan, staged);
+      const client = present(await connect(plan, staged), "client");
+      expect(staged.yolo).toBe(true);
+      expect(staged.args).toEqual(["--cd", "/repo", "-c", "disable_paste_burst=true"]);
+      expect(JSON.stringify(client)).not.toContain("pane-secret");
+      expect(client.service).toMatchObject({ command: "codex", args: ["app-server", "--listen"], clientFlag: "--remote" });
+      expect(JSON.parse(client.service.clientConfig ?? "null")).toEqual({
+        operation, socket: "/deck.sock", library: ["memory"], auto: true,
+      });
+    }
+    await expect(validate({ ...local, cliVersion: "0.178.0" })).rejects.toThrow("0.179.0");
+    await expect(validate({ ...local, mcp: { servers: [] } })).rejects.toThrow("MCP socket");
     expect(manifestJson.capabilities.find((cap) => cap.kind === "exec")?.commands).toEqual(["codex"]);
   });
 

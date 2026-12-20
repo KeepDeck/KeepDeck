@@ -288,6 +288,7 @@ pub async fn plugin_rpc_request(
             || plan.command != server.command
             || !plan.args.starts_with(&server.args)
             || plan.handoff.is_some()
+            || plan.client_config.is_some()
         {
             return Err("refused: the service does not match the RPC declaration".into());
         }

@@ -40,9 +40,6 @@ use tauri::test::{mock_builder, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::Listener;
 
-#[path = "../../plugins/codex/tests/shared.rs"]
-pub(crate) mod trial;
-
 /// The host's own log, to stderr — where a test's tape picks it up.
 struct Stderr;
 
@@ -142,7 +139,6 @@ fn displayed(told: Told) {
 
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
-    trial::enable();
     // The app's home must be the test's: a host on a real one would read and
     // write the person's own deck, journal and stores.
     let Some(home) = std::env::var_os("KEEPDECK_HOME") else {
