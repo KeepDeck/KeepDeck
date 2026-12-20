@@ -118,7 +118,8 @@
 //!   nothing it shows waits for that.
 //! - **The wait for a frame** ([`awaited`]). From the first thing missing
 //!   for a view's frame to that frame, or until none is to come, it is one
-//!   wait, whatever is read and wherever the view is moved meanwhile.
+//!   wait, whatever is read and wherever the view is moved meanwhile. One
+//!   that lasts is told ([`Effect::Late`]), and so is its end.
 
 #[cfg(test)]
 mod tests;
@@ -209,6 +210,8 @@ pub enum Position {
 /// A glide's or a blink's attempt: what its timer names.
 pub use super::attempt::Attempt;
 
+pub use awaited::{Wait, LATE};
+
 /// How long the cursor of the view with the focus stays shown, and then
 /// hidden, as it blinks (xterm's blink interval).
 pub const BLINK: Duration = Duration::from_millis(600);
@@ -267,6 +270,8 @@ pub struct Views {
     aheads: u64,
     /// The mark of the next wait for a frame, the same way.
     waits: u64,
+    /// The terminal's screen fell: no frame comes any more.
+    fallen: bool,
 }
 
 /// The lines of a screen no change of which was told yet: none above its
@@ -321,7 +326,7 @@ struct Row {
     /// What was asked for ahead of it, the way it moves.
     ahead: Option<ahead::Ahead>,
     /// Its wait for a frame, as long as it lasts.
-    awaited: Option<awaited::Wait>,
+    awaited: Option<awaited::Awaited>,
     /// Its size in cells.
     grid: Grid,
     /// The person's input through it reaches the program, as last laid.
@@ -579,6 +584,10 @@ pub enum Event {
     /// [`Effect::Draw`] showed nothing in `view`: what it misses is asked
     /// for by now, or the frame on screen stays.
     Undrawn { view: ViewId },
+    /// `view` has waited [`LATE`] for its frame, as `wait` goes on.
+    Late { view: ViewId, wait: Wait },
+    /// The terminal's screen fell, for good.
+    Fell,
     /// What [`Effect::LookAhead`] found: the `record` missing first that
     /// way, or none near.
     Ahead {
@@ -741,6 +750,9 @@ pub enum Effect {
     },
     /// Withdraw this exact request of [`Effect::ReadAhead`].
     CancelAhead { view: ViewId, request: RequestId },
+    /// `view` has gone without its frame for [`LATE`], or does so no more:
+    /// told as it changes.
+    Late { view: ViewId, late: bool },
     /// The terminal takes this size; once it has, its screen changed.
     Size(Grid),
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
@@ -931,6 +943,7 @@ impl Views {
             texts: 0,
             aheads: 0,
             waits: 0,
+            fallen: false,
         }
     }
 
@@ -1709,6 +1722,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 if let Some(row) = state.rows.get(view) {
                     before_draw.extend(row.read.cancel(*view));
                     before_draw.extend(row.drops_ahead(*view, None));
+                    before_draw.extend(row.late_over(*view));
                     before_draw.extend(row.unopened(None, opened));
                     before_draw.extend(row.drops(*view, None));
                 }
@@ -1723,8 +1737,8 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         next.effects.splice(..0, before_draw);
     }
     next.effects.extend(after_draw);
-    after.settle_waits(state, answered, &next.effects);
-    told.into_iter().chain(again).fold(next, Next::run)
+    let late = after.settle_waits(state, answered, &next.effects);
+    told.into_iter().chain(late).chain(again).fold(next, Next::run)
 }
 
 fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
@@ -2117,6 +2131,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         // view is found to lack something after all.
         Event::Undrawn { view } if state.awaits_draw(view) => to(state.clone()),
         Event::Undrawn { .. } => stay(),
+        Event::Late { view, wait } => awaited::lasted(state, view, wait),
+        Event::Fell => to(Views {
+            fallen: true,
+            ..state.clone()
+        }),
         Event::Ahead {
             view,
             attempt,
@@ -2539,8 +2558,9 @@ fn searched(state: &Views, view: ViewId, search: Search) -> Next<Views, Effect> 
 /// The timers the views need: each gliding view's stop, the blink of the
 /// view with the focus while it is shown and its cursor blinks, each drag
 /// past a view's tick, the end of each Option+click's time, the end of a
-/// click's wait for open frames, and each scrollbar's fade; each named by its
-/// attempt or its click, so a late one changes nothing.
+/// click's wait for open frames, each scrollbar's fade, and each wait for a
+/// frame turning late; each named by its attempt, its click or its wait, so
+/// a late one changes nothing.
 pub fn work(state: &Views) -> Owed<Effect, Event> {
     let owed = state
         .rows
@@ -2565,6 +2585,9 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
             }
             if let Some(attempt) = row.fade {
                 owed = owed.after(FADE, Event::Faded { view, attempt });
+            }
+            if let Some(late) = row.turns_late(view) {
+                owed = owed.after(LATE, late);
             }
             if let Some(opening) = row.opening.as_ref().filter(|opening| opening.runs_out()) {
                 let click = opening.click();

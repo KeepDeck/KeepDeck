@@ -459,8 +459,10 @@ impl Feeder {
         }
     }
 
-    /// [`Out::Fell`]: the screen is gone.
-    fn fell(&self) {
+    /// [`Out::Fell`]: the screen is gone, which the views are told first, in
+    /// a guard of its own, so nothing of theirs waits for it any more.
+    fn fell(&mut self) {
+        self.guarded(|feeder| feeder.steps(Step::Views(views::Event::Fell)));
         self.say(Out::Fell);
     }
 
@@ -1046,6 +1048,8 @@ impl Feeder {
                     Wheel::Nothing => {}
                 }
             }
+            // The page does not hear of it yet.
+            views::Effect::Late { .. } => {}
             views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
                 if let Some(screen) = &mut self.screen {
