@@ -62,6 +62,7 @@ function activate(
       },
       sqlite: { query: absent("sqlite"), ...services.sqlite },
       exec: { runOnce: absent("exec"), ...services.exec },
+      env: { get: absent("env"), ...services.env },
     },
   };
   registerOpencode(ports, { client: "opencode", label: "OpenCode" });

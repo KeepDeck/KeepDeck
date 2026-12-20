@@ -5,7 +5,8 @@
   "description": "Shared integration for KeepDeck\u2019s OpenCode clients.",
   "type": "module",
   "dependencies": {
-    "@keepdeck/plugin-api": "workspace:*"
+    "@keepdeck/plugin-api": "workspace:*",
+    "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
     "typescript": "~5.8.3"

@@ -106,16 +106,25 @@ describe("the two OpenCode clients", () => {
     const sessionId = "ses_0db9e24cbffej1WlbsRKynAHf3";
     const { services } = fakeOpencode({ generation: 2, sessions: { [sessionId]: v2Session(sessionId, "/src") } }).ports;
     const spawn = vi.spyOn(services.sessions, "spawn");
-    const notify = vi.fn();
     const agents: AgentContribution[] = [];
     await native.activate(fakePluginContext({
       settings: fakeOpencodeSettings(),
       agents: { register(agent) { agents.push(agent); return { dispose() {} }; } },
-      services,
+      services: {
+        ...services,
+        env: { get: async () => null },
+        fs: {
+          ...services.fs,
+          readDir: async (dir) => [{ name: "cli.json", path: `${dir}/cli.json`, kind: "file" }],
+          readFile: async (path) => {
+            const text = '{"plugins":["mine"]}';
+            return { path, text, isBinary: false, size: text.length, truncated: false, readBytes: text.length };
+          },
+        },
+      },
       log: { warn: vi.fn() },
       workspaces: { dir: async () => "/plugin/ws-1" },
       resources: { path: async (name) => `/resources/${name}` },
-      notify,
     }));
     const agent = present(agents[0], "the native agent");
     const plan = (): SpawnPlanOutput => ({ command: agent.detect.bin, args: [], env: [] });
@@ -129,7 +138,11 @@ describe("the two OpenCode clients", () => {
     await present(agent.hooks["fork.plan"], "fork")(input, fork);
     for (const out of [fresh, resume, fork]) {
       expect(out.command).toBe("opencode-native");
-      expect(out.envDefaults).toContainEqual(["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']);
+      // Named beside the user's own, or Native asks to approve it.
+      expect(JSON.parse(Object.fromEntries(out.envDefaults ?? []).OPENCODE_CLI_CONFIG_CONTENT)).toEqual({
+        tabs: { mode: "off" },
+        plugins: ["mine", "/resources/keepdeck-plugin"],
+      });
       expect(out.args.slice(0, 2)).toEqual(["--standalone", "--auto"]);
       expect(Object.fromEntries(out.env).OPENCODE_KEEPDECK_SCREEN_DIR).toBe("/plugin/ws-1/screen-pane-1");
     }
@@ -137,7 +150,13 @@ describe("the two OpenCode clients", () => {
     expect(fork.args.slice(2)).toEqual(["-s", expect.stringMatching(/^ses_/)]);
     expect(fork.args[3]).not.toBe(sessionId);
     expect(spawn.mock.calls.map(([spec]) => spec.command)).toEqual(Array(3).fill("opencode-native"));
-    expect(notify).toHaveBeenCalledOnce();
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("/plugins") }));
+
+    // The TUI beside a remote server observes no pane's screen.
+    const remote = plan();
+    await present(agent.hooks["spawn.plan"], "spawn")(
+      { ...input, target: { kind: "nativeServer", endpoint: "http://vps:4096" } },
+      remote,
+    );
+    expect(remote.envDefaults).toEqual([["OPENCODE_CLI_CONFIG_CONTENT", '{"tabs":{"mode":"off"}}']]);
   });
 });
