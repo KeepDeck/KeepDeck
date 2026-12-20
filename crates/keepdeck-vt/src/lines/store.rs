@@ -872,8 +872,9 @@ impl LineStore {
     /// A packing comes back: the block it was made from keeps the packed
     /// body, if the store still has it — held or set aside — unpacked and
     /// not shown. A block a window shows now is handed out again once none
-    /// does; a result for a block that is gone is dropped.
-    pub(crate) fn install(&mut self, packed: Packed) {
+    /// does; a result for a block that is gone is dropped. The last line of
+    /// the block that took it, if one did.
+    pub(crate) fn install(&mut self, packed: Packed) -> Option<LineNo> {
         self.pack_next = None;
         let Self {
             blocks,
@@ -882,15 +883,14 @@ impl LineStore {
             ..
         } = self;
         let pending = pending.iter_mut().flat_map(|pending| &mut pending.blocks);
-        let Some(block) = blocks
+        let block = blocks
             .iter_mut()
             .chain(pending)
-            .find(|block| block.made == packed.made)
-        else {
-            return;
-        };
+            .find(|block| block.made == packed.made)?;
         let visible = shown(block, windows);
-        block.install(packed, visible);
+        block
+            .install(packed, visible)
+            .then(|| LineNo(block.number(block.end - 1)))
     }
 
     // --- ED3, RIS and the frame's close ----------------------------------

@@ -1001,10 +1001,8 @@ impl Screen {
     }
 
     /// A packing comes back (`LineStore::install`).
-    pub(crate) fn install_packed(&mut self, packed: Packed) {
-        if let Some(store) = &mut self.store {
-            store.install(packed);
-        }
+    pub(crate) fn install_packed(&mut self, packed: Packed) -> Option<LineNo> {
+        self.store.as_mut()?.install(packed)
     }
 
     /// A packed block to spill (`LineStore::take_spill_job`).

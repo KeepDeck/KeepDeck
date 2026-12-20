@@ -12,17 +12,20 @@
 //! A trim for memory's sake takes no record on disk along: the waiting bodies
 //! stand past the history written before them, all of which would go for what
 //! may be a short delay. So they may grow over the allowance while the disk is
-//! slow or stopped, up to a second limit, the last one. Past that the oldest
-//! history goes, on disk or not, as little as brings them back to the
-//! allowance, and nothing is waited for ([`Decision::Evict`]): what is left is
-//! still the newest history, with no gap.
+//! slow or stopped, up to a second limit, the last one. Past that the packing
+//! and the writing still go on for a while, as long as they get anywhere
+//! ([`overload`]). Once they do not, or past a third limit whatever they do,
+//! the oldest history goes, on disk or not, as little as brings the bodies
+//! back to the allowance, and no read or write out is waited for
+//! ([`Decision::Evict`]): what is left is still the newest history, with no
+//! gap.
 //!
 //! Writing stopped for a known want of room has a rule of its own
 //! ([`NoRoom`]): the Pane drops its own oldest records, as few as free what is
 //! missing, and none when all it may drop frees less. For the quota it does so
 //! at once, as only its terminals free it; for the disk, which others fill and
 //! free as well, only once the waiting bodies exceed the allowance. One such
-//! cut is made at a time: nothing more is trimmed, short of the last limit,
+//! cut is made at a time: nothing more is trimmed, short of an eviction,
 //! until the records it dropped are off the disk. If only a copy still keeps
 //! them there, it is given up once the allowance is exceeded.
 //!
@@ -43,6 +46,8 @@
 //! in the next facts. The screen, fresh tail, crossing block, shared queue,
 //! read caches and index remain counted separately.
 
+pub mod overload;
+
 use std::collections::BTreeMap;
 
 use keepdeck_vt::{
@@ -55,9 +60,13 @@ use keepdeck_vt::{
 /// caches and index are counted separately.
 pub const MAX_BEYOND_WINDOW_BYTES: u64 = 16 * 1024 * 1024;
 
-/// What the same bodies may never stay over, whatever the disk does.
-/// Provisional until the measurements of stage 05 tune it.
+/// What the same bodies may stay over only while they make progress
+/// ([`overload`]). Provisional until the measurements of stage 05 tune it.
 pub const LAST_BEYOND_WINDOW_BYTES: u64 = 24 * 1024 * 1024;
+
+/// What the same bodies may not be over at all, whatever progress they make.
+/// Provisional as well.
+pub const MOST_BEYOND_WINDOW_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Stable identity of one body in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -228,8 +237,10 @@ pub struct Memory {
     pub protected: u64,
     /// The currently configured waiting allowance.
     pub limit: u64,
-    /// What the waiting bytes may never stay over.
+    /// What the waiting bytes may stay over only while they make progress.
     pub last: u64,
+    /// What the waiting bytes may not be over at all.
+    pub most: u64,
 }
 
 impl Memory {
@@ -251,6 +262,17 @@ impl Memory {
     /// Whether the last limit is exceeded.
     pub fn over_last(&self) -> bool {
         self.waiting() > self.last
+    }
+
+    /// Whether the third limit is exceeded, which no progress excuses.
+    pub fn over_most(&self) -> bool {
+        self.waiting() > self.most
+    }
+
+    /// Whether the last limit is exceeded with the body being written, which
+    /// waits again if that fails: a write tried in vain ends no overload.
+    pub fn overloaded(&self) -> bool {
+        self.waiting().saturating_add(self.in_flight) > self.last
     }
 
     /// Waiting bytes beyond the allowance, zero when within it.
@@ -304,6 +326,9 @@ pub struct Facts {
     /// Writing is stopped for this want of room; none when it is not, or
     /// when dropping history would not help.
     pub room: Option<NoRoom>,
+    /// The bodies were over the last limit long enough with no progress
+    /// ([`overload::Overload::overdue`]).
+    pub overdue: bool,
 }
 
 impl Facts {
@@ -316,6 +341,7 @@ impl Facts {
             trim_before: None,
             first_recorded: None,
             room: None,
+            overdue: false,
         }
     }
 
@@ -371,6 +397,7 @@ impl Facts {
             trim_before,
             first_recorded,
             room: None,
+            overdue: false,
         }
     }
 
@@ -408,6 +435,7 @@ impl Facts {
             protected,
             limit: MAX_BEYOND_WINDOW_BYTES,
             last: LAST_BEYOND_WINDOW_BYTES,
+            most: MOST_BEYOND_WINDOW_BYTES,
         })
     }
 }
@@ -447,17 +475,18 @@ pub enum Decision {
     /// There is no room to write, and only the copy being made keeps the
     /// records dropped for it on the disk: give the copy up.
     EndCopy,
-    /// The last limit is exceeded: drop the oldest contiguous history prefix
-    /// through `through` (inclusive), whatever holds it, records on disk
-    /// included, and mark the history incomplete.
+    /// The last limit is exceeded for too long, or the third one is: drop the
+    /// oldest contiguous history prefix through `through` (inclusive), whatever
+    /// holds it, records on disk included, and mark the history incomplete.
     Evict { through: LineNo },
 }
 
 /// Decides the next action from exact facts.
 ///
 /// Priority is: an executable release of a written old body; then, past the
-/// last limit, the eviction that brings the waiting bytes back to the
-/// allowance, unless one write accepted would bring them within that limit;
+/// last limit once it is overdue, or past the third one, the eviction that
+/// brings the waiting bytes back to the allowance, unless one write accepted
+/// would bring them within the last limit;
 /// then what [`make_room`] says while room is missing; then, when the slot is
 /// ready, one oldest executable write whose own bytes would leave the waiting
 /// allowance at or below the limit (also when the waiting bytes already fit);
@@ -505,7 +534,7 @@ pub fn decide(facts: &Facts) -> Decision {
     let enough = |most: u64| {
         writable.filter(|body| memory.waiting().saturating_sub(body.bytes) <= most)
     };
-    if memory.over_last() {
+    if memory.over_most() || (facts.overdue && memory.over_last()) {
         if let Some(body) = enough(memory.last) {
             return Decision::Write { body: body.id };
         }

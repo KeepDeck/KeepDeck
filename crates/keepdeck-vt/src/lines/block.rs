@@ -660,18 +660,20 @@ impl Block {
 
     /// Takes back a packing result for this block: only a closed block
     /// clears `out`, and installs the packed body when it is not shown.
-    pub(super) fn install(&mut self, packed: Packed, shown: bool) {
+    /// Whether it did.
+    pub(super) fn install(&mut self, packed: Packed, shown: bool) -> bool {
         let Self { content, out, .. } = self;
         let Content::Plain { body, .. } = content else {
-            return;
+            return false;
         };
         if !matches!(body, Body::Closed(_)) {
-            return;
+            return false;
         }
         *out = false;
         if !shown {
             *body = Body::Packed(Arc::new(packed));
         }
+        !shown
     }
 
     /// Drops the oldest held line, returning its rows and arrival.

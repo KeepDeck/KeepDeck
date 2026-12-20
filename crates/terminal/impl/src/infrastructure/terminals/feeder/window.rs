@@ -13,9 +13,11 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use keepdeck_fsm::Next;
+use keepdeck_fsm_runtime::Timers;
 use keepdeck_vt::{
-    ProtectedTail, ReadAvailability, ReadKind as VtReadKind, Reserve, WindowAction, WindowBoundary,
-    WindowOutcome, WindowSignal, WindowWriteState,
+    LineNo, ProtectedTail, ReadAvailability, ReadKind as VtReadKind, Reserve, WindowAction,
+    WindowBoundary, WindowOutcome, WindowSignal, WindowWriteState,
 };
 
 use super::{Feeder, Inbound, Step};
@@ -24,6 +26,7 @@ use crate::domain::reads;
 use crate::domain::spilling::{self, Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
+use crate::domain::window::overload::{self, Overload};
 use crate::domain::window::{Decision, Facts, NoRoom, Room};
 
 /// Displayed history rows protected from memory pressure by the Pane window.
@@ -72,6 +75,11 @@ pub(super) struct WindowDriver {
     current: Option<WriteChoice>,
     no_job: BTreeSet<u64>,
     next_request: Option<u64>,
+    /// The first protected line the last decision went by.
+    protected: Option<LineNo>,
+    /// How long the window is over its last limit.
+    overload: Overload,
+    pub(super) timers: Timers<overload::Event>,
 }
 
 impl WindowDriver {
@@ -90,6 +98,9 @@ impl WindowDriver {
             current: None,
             no_job: BTreeSet::new(),
             next_request: Some(0),
+            protected: None,
+            overload: Overload::default(),
+            timers: Timers::default(),
         }
     }
 
@@ -249,6 +260,7 @@ impl Feeder {
         }
         if self.screen.is_none() {
             self.window.output_due = None;
+            self.step_overload(overload::Event::Within);
             return;
         }
         let now = Instant::now();
@@ -297,6 +309,30 @@ impl Feeder {
         }
         if self.window.dirty {
             self.schedule_window_continue();
+        }
+    }
+
+    /// `event` told to the overload's machine, its timer armed, and what it
+    /// asks carried out.
+    pub(super) fn step_overload(&mut self, event: overload::Event) {
+        let Next { state, effects } = overload::update(&self.window.overload, event);
+        if let Some(state) = state {
+            self.window.overload = state;
+            self.window.timers.owe(overload::work(&state), Instant::now());
+        }
+        for effect in effects {
+            match effect {
+                overload::Effect::Look => self.window_facts_changed(),
+            }
+        }
+    }
+
+    /// The history's block whose last line is `last` keeps a packed body now:
+    /// progress on what waits if the block is outside the window. One inside
+    /// it waits for nothing yet.
+    pub(super) fn window_packed(&mut self, last: LineNo) {
+        if self.window.protected.is_some_and(|first| last < first) {
+            self.step_overload(overload::Event::Progress);
         }
     }
 
@@ -444,6 +480,15 @@ impl Feeder {
         };
         let mut facts = Facts::from_vt(raw);
         facts.room = self.no_room();
+        if let Some(memory) = facts.memory() {
+            self.window.protected = tail.and_then(|tail| tail.first());
+            self.step_overload(if memory.overloaded() {
+                overload::Event::Over
+            } else {
+                overload::Event::Within
+            });
+        }
+        facts.overdue = self.window.overload.overdue();
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
@@ -460,6 +505,7 @@ impl Feeder {
                     _ => None,
                 };
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
+                    self.step_overload(overload::Event::Progress);
                     self.window_progress();
                 }
             }

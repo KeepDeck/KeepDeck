@@ -515,9 +515,10 @@ impl VtEmulator {
     /// A packing comes back: the block it was made from keeps the packed
     /// body from now on, if the history still has it unpacked and no
     /// window shows it; a block a window shows is offered again once none
-    /// does, and a result for a block that is gone is dropped.
-    pub fn install_packed(&mut self, packed: Packed) {
-        self.state.buffers.main_mut().install_packed(packed);
+    /// does, and a result for a block that is gone is dropped. The last line
+    /// of the block that keeps it, if one does.
+    pub fn install_packed(&mut self, packed: Packed) -> Option<LineNo> {
+        self.state.buffers.main_mut().install_packed(packed)
     }
 
     /// One packed block of the main history to spill, if the spill cell is

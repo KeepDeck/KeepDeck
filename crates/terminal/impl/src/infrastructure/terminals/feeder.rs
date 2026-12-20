@@ -98,6 +98,7 @@ use crate::domain::search::{self, History, PageStop, Readings, Search};
 use crate::domain::selection::Select;
 use crate::domain::terminal::{self, Effect, Event, Grid, PtyWriter, Terminal};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::window::overload;
 use crate::domain::under::TextRead;
 use crate::domain::views::opening::ClickId;
 use crate::domain::views::published::Published;
@@ -210,6 +211,7 @@ enum Step {
     Jumps(jumps::Event),
     Copies(copies::Event),
     Spilling(spills::Event),
+    Overload(overload::Event),
     /// Every block of the history the emulator has to pack sent to the
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
@@ -396,6 +398,7 @@ impl Feeder {
                 self.timers.next(),
                 self.view_timers.next(),
                 self.spill_timers.next(),
+                self.window.timers.next(),
                 self.window_output_deadline(),
             ]
             .into_iter()
@@ -452,7 +455,10 @@ impl Feeder {
                     Some(event) => Step::Views(event),
                     None => match self.spill_timers.due(now) {
                         Some(event) => Step::Spilling(event),
-                        None => return Flow::On,
+                        None => match self.window.timers.due(now) {
+                            Some(event) => Step::Overload(event),
+                            None => return Flow::On,
+                        },
                     },
                 },
             };
@@ -530,10 +536,14 @@ impl Feeder {
                 } = reply;
                 // After a fall there is no history to keep it; the reservation
                 // is released after the install or drop either way.
-                if let Some(screen) = &mut self.screen {
-                    screen.install_packed(packed);
-                }
+                let kept = match &mut self.screen {
+                    Some(screen) => screen.install_packed(packed),
+                    None => None,
+                };
                 drop(reservation);
+                if let Some(last) = kept {
+                    self.window_packed(last);
+                }
                 self.window_delay_changed();
                 Flow::On
             }
@@ -768,6 +778,7 @@ impl Feeder {
                     Step::Spilling(event) => {
                         self.spill_event(event);
                     }
+                    Step::Overload(event) => self.step_overload(event),
                     Step::Pack => self.pack(),
                     Step::Under { view, pointer } => {
                         self.hover(view, pointer, hovering::Asked::Still, &mut queue);
