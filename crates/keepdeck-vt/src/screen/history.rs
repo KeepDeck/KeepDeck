@@ -19,7 +19,7 @@ use crate::lines::{
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
+    RowStart, ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -744,6 +744,28 @@ impl Screen {
         .map_err(|(need, _)| need)?;
         // A line with fewer rows than that gives its last.
         Ok(read.filter(|row| row.id == id))
+    }
+
+    /// The row of line `line` in a view `width` wide that holds its cell
+    /// `cell`, its last for a cell past its end; none for a line not held.
+    /// The ring's rows break where they do on the screen at every width.
+    pub(crate) fn row_holding(
+        &self,
+        line: LineNo,
+        cell: u32,
+        width: usize,
+    ) -> Result<Option<RowStart>, Need> {
+        let found = if line.0 >= self.base {
+            self.ring_ids()
+                .skip_while(|(id, _)| id.line < line)
+                .take_while(|&(id, start)| id.line == line && start <= cell)
+                .last()
+        } else if let Some(store) = &self.store {
+            store.row_holding(line, cell, width)?
+        } else {
+            None
+        };
+        Ok(found.map(|(id, start)| RowStart { id, start }))
     }
 
     /// Held rows `range` of a view `width` wide, each with its id and the

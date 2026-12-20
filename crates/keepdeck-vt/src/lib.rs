@@ -44,7 +44,7 @@ pub use lines::{
 pub use modes::{Modes, MouseEncoding, MouseProtocol, MouseTracking};
 pub use screen::{ExactHeight, ExactRows, ExactStep, ExactTarget, NoHeight, TargetRow};
 pub use view::{
-    CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, ScrollExtent,
-    ShowError, ShownRow,
+    CursorShape, CursorState, DisplayRow, DisplayRows, DisplayStop, RenderView, RowStart,
+    ScrollExtent, ShowError, ShownRow,
 };
 pub use width::clusters;

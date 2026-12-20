@@ -40,6 +40,14 @@ pub struct ShownRow<'a> {
     pub row: Cow<'a, Row>,
 }
 
+/// A held row known without its cells: its id and the offset of its first
+/// cell in its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowStart {
+    pub id: RowId,
+    pub start: u32,
+}
+
 /// A row for painting only. Stored cells retain OSC 8 decoration without
 /// the URI. Use the full rows for link targets and copying. Its `end` is
 /// [`ShownRow`]'s, known for the last row read too, with none read after it.
@@ -243,6 +251,14 @@ impl<'a> RenderView<'a> {
     /// counted for it.
     pub fn row_of(&self, id: RowId) -> Result<Option<ShownRow<'a>>, Need> {
         self.screen.held_row_of(id, self.width)
+    }
+
+    /// The row of line `line` that holds its cell `cell` at the view's width,
+    /// the line's last for a cell past its end, or the record missing to tell
+    /// it; none for a line not held. Nothing is counted for it, and no line
+    /// but this one is read.
+    pub fn row_holding(&self, line: LineNo, cell: u32) -> Result<Option<RowStart>, Need> {
+        self.screen.row_holding(line, cell, self.width)
     }
 
     /// The index of held row `id`: its line's last row past its rows, the

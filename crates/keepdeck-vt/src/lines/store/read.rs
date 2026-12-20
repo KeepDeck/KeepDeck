@@ -4,7 +4,9 @@ use std::num::NonZeroUsize;
 use std::ops::{Range, RangeInclusive};
 
 use super::super::block::{count_line, Block, Counted};
-use super::super::line::{layout_until, rows_at, LinePrefix, Links, Shape};
+use super::super::line::{
+    layout_until, row_holding, row_holding_simple, rows_at, LinePrefix, Links, Shape,
+};
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Seek, SeekFrom, SeekResult, Toward, Window};
 use crate::{LineNo, Row, RowId};
@@ -482,6 +484,68 @@ impl LineStore {
             by_id: true,
             read: None,
         })
+    }
+
+    /// The row of held line `line` at `width` that holds its cell `cell` —
+    /// its last for a cell past its end — and the offset of that row's first
+    /// cell; none for a line not held. Only that line is looked at, and its
+    /// record is needed only when what memory holds cannot tell the row.
+    pub(crate) fn row_holding(
+        &self,
+        line: LineNo,
+        cell: u32,
+        width: usize,
+    ) -> Result<Option<(RowId, u32)>, Need> {
+        let Some(at) = self.holding(line.0) else {
+            return Ok(None);
+        };
+        let block = &self.blocks[at];
+        let index = (line.0 - block.base) as usize;
+        let (sub, start) = self.holding_in(block, index, cell, width)?;
+        Ok(Some((RowId { line, sub }, start)))
+    }
+
+    /// The same within line `index` of `block`.
+    fn holding_in(
+        &self,
+        block: &Block,
+        index: usize,
+        cell: u32,
+        width: usize,
+    ) -> Result<(u32, u32), Need> {
+        const FIRST: (u32, u32) = (0, 0);
+        let on_first = cell == 0
+            || match block.simple_max_cells() {
+                // Without a unit, a row breaks only once it is full.
+                Some(max_cells) => (cell as usize) < width || max_cells as usize <= width,
+                None => width == self.width && block.rows(index) == 1,
+            };
+        if on_first {
+            return Ok(FIRST);
+        }
+        let prefix = self.prefix(block, index)?;
+        if prefix.fits(width) {
+            return Ok(FIRST);
+        }
+        if !prefix.has_unit() {
+            return Ok(row_holding_simple(prefix, cell, width));
+        }
+        let read = body::peek_block(&self.cache, block)?;
+        let line = read.bytes.view().line(index);
+        Ok(row_holding(line, prefix, cell, width))
+    }
+
+    /// Line `index` of `block` up to the boundary it is read to, or the
+    /// geometry missing to tell its shape.
+    pub(super) fn prefix(&self, block: &Block, index: usize) -> Result<LinePrefix, Need> {
+        let shape = if block.simple_max_cells().is_some() {
+            let shapes = self.cache.shapes(block.made);
+            shapes.ok_or_else(|| geometry_need(block))?[index]
+        } else {
+            block.shape(index)
+        };
+        let end = clipped_end(self.clip, &self.blocks, block, index).unwrap_or(shape.cells());
+        Ok(LinePrefix::new(shape, end))
     }
 
     /// The index among the held rows at `width` of row `sub` of line

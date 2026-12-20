@@ -129,6 +129,18 @@ impl LinePrefix {
     pub(super) fn new(shape: Shape, end: u32) -> Self {
         Self { shape, end }
     }
+
+    pub(super) fn has_unit(&self) -> bool {
+        self.shape.has_unit()
+    }
+
+    /// Whether its cells alone tell that it takes one row at `width`. At the
+    /// width it arrived at they do not for a line with a unit: the unit may
+    /// start a row again after the gap it left, though the row has room.
+    pub(super) fn fits(&self, width: usize) -> bool {
+        self.end as usize <= width
+            && !(self.has_unit() && width == usize::from(self.shape.width()))
+    }
 }
 
 impl LineHeader {
@@ -536,6 +548,29 @@ fn row_starts<'a>(
     std::iter::once(0).chain(breaks.map(|(item, _)| item.at))
 }
 
+/// The row of `line` at `width` that holds its cell `cell` — its last for a
+/// cell past its end — and the offset of that row's first cell.
+pub(super) fn row_holding(
+    line: Encoded<'_>,
+    prefix: LinePrefix,
+    cell: u32,
+    width: usize,
+) -> (u32, u32) {
+    (0..)
+        .zip(row_starts(line, prefix, width))
+        .take_while(|&(_, start)| start <= cell)
+        .last()
+        .expect("a line's first row starts at its cell 0")
+}
+
+/// The same for a line without a unit, whose rows but the last are full at
+/// every width: read from its shape alone.
+pub(super) fn row_holding_simple(prefix: LinePrefix, cell: u32, width: usize) -> (u32, u32) {
+    let width = u32::try_from(width.max(1)).unwrap_or(u32::MAX);
+    let row = cell.min(prefix.end.saturating_sub(1)) / width;
+    (row, row * width)
+}
+
 /// The row at `width` that holds the first cell of row `row` of `line` as it
 /// arrived; none when it arrived in fewer rows.
 pub(super) fn rearrived(
@@ -546,19 +581,18 @@ pub(super) fn rearrived(
 ) -> Option<u32> {
     let arrived = usize::from(prefix.shape.width());
     let first = row_starts(line, prefix, arrived).nth(row as usize)?;
-    let rows = row_starts(line, prefix, width).take_while(|&start| start <= first);
-    u32::try_from(rows.count() - 1).ok()
+    Some(row_holding(line, prefix, first, width).0)
 }
 
-/// The same for a line without a unit, whose rows but the last are full at
-/// every width: read from its shape alone.
+/// The same for a line without a unit, read from its shape alone.
 pub(super) fn rearrived_simple(prefix: LinePrefix, row: u32, width: usize) -> Option<u32> {
     let LinePrefix { shape, end } = prefix;
     let first = u64::from(row) * u64::from(shape.width());
     if row > 0 && first >= u64::from(end) {
         return None;
     }
-    u32::try_from(first / width.max(1) as u64).ok()
+    let first = u32::try_from(first).ok()?;
+    Some(row_holding_simple(prefix, first, width).0)
 }
 
 /// Lays `line` out at `width` columns (at least 1) up to `prefix`'s boundary:
