@@ -181,8 +181,8 @@ function planAllowanceWindow(value: unknown): WindowReading {
 
 /** One read of the account's limits from codex's own app-server — the
  * server and method this plugin's manifest declares (`exec.servers`). The
- * host leases the same server as the terminals for this request. Codex
- * reads its own credentials. */
+ * host releases the account service after the last read. Codex reads
+ * its own credentials. */
 export async function readCodexLimits(rpc: PluginRpc): Promise<LimitsRead> {
   const answer = await rpc.request({ server: "app-server", method: "account/rateLimits/read", shared: CODEX_SERVICE });
   return { body: answer.result, sourceAt: answer.sentAt };

@@ -8,8 +8,9 @@ import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
 
-// Exercise the host's cross-plugin ownership with six real terminals. The
-// adapter tests cover identity, approval and tool calls inside each pair.
+// Transport fixture only. Six CLIs exercise the host pool via synthetic
+// adapters. The built-in Codex plugin uses its own direct launch plan,
+// covered separately in codexPanes.host.test.ts.
 const clients = {
   codex: process.env.KEEPDECK_TEST_CODEX,
   opencode: process.env.KEEPDECK_TEST_OPENCODE,
@@ -88,7 +89,7 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-describe("mixed fleet", () => {
+describe("service pool with synthetic adapters", () => {
   const host = useHost();
   it.skipIf(process.platform !== "darwin" || ids.some((id) => !clients[id]))(
     "keeps exactly one process per plugin across two workspaces and releases all three", async () => {

@@ -22,8 +22,6 @@ import {
 import { log } from "../../ipc/log";
 import { execCovers } from "../../plugins/capabilities/execCovers";
 import { mintBridgeToken, mintMcpToken } from "../ids";
-import { projectTools } from "../../domain/mcp";
-import { commands } from "../commandRegistry";
 import { postbackCount } from "../postbacks";
 import { peekPaneSpawnSpec } from "./cache";
 import type { SpawnPluginAccess } from "./index";
@@ -448,12 +446,7 @@ export async function buildPlan(
   // bridge nor the client's MCP environment is inherited by the service.
   let service: SpawnPlan["service"];
   if (connect && owner) {
-    // A continuation may have persisted the original list of tools. Give
-    // the adapter the same catalog as tools/list before it gives up the
-    // prepared plan. The live transport still authorizes each command.
-    const client = variant.kind === "resume" || variant.kind === "fork"
-      ? await connect(base, output, projectTools(commands.list()).tools)
-      : await connect(base, output);
+    const client = await connect(base, output);
     if (!client) {
       throw new Error(`${entry.id} requires a shared server. Check the CLI version and plugin settings.`);
     }

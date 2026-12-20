@@ -7,8 +7,8 @@ import type { PluginExecOutcome, PluginExecRequest } from "@keepdeck/plugin-api"
  *
  * Authorisation is NOT here: the capability gate has already decided that
  * this plugin may run this command, by the same rule that gates spawning a
- * session with it. What the host still refuses on its own — caller-selected paths and
- * loader-controlling environment overrides — comes back as a
+ * session with it. What the host still refuses on its own — a path instead
+ * of a command name, and loader-controlling environment — comes back as a
  * rejection, and the caller treats it as "the run did not happen".
  */
 export async function execRunOnce(

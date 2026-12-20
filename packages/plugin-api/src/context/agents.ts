@@ -184,8 +184,6 @@ export interface AgentHooks {
   "service.connect"?(
     input: SpawnPlanInput,
     direct: Readonly<SpawnPlanOutput>,
-    /** Current tools/list for adapters restoring a saved tool interface. */
-    tools?: ReadonlyArray<Record<string, unknown>>,
   ): Promise<SharedClientPlan | null>;
   /** Fill in how THIS CLI spawns for a pane: args, env, config injection. */
   "spawn.plan"?(

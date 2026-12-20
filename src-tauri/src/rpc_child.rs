@@ -17,6 +17,9 @@
 //! gate.ts) — this module keeps no manifest store, exactly as `downloads`
 //! takes its allowed domains and `fsWrite` its roots as arguments.
 
+#[cfg(unix)]
+mod socket;
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -309,7 +312,6 @@ async fn managed_request(
     method: String,
     params: Option<Value>,
 ) -> Result<RpcAnswer, String> {
-    use keepdeck_plugin_workers::rpc;
     use keepdeck_pty_sessions::domain::wire::Readiness;
     let Readiness::UnixSocket {
         prefix,
@@ -325,12 +327,12 @@ async fn managed_request(
         .ok_or("invalid managed RPC address")?
         .to_owned();
     let (lease, response) = tauri::async_runtime::spawn_blocking(move || {
-        let init = server.handshake.as_ref().map(|init| rpc::Handshake {
+        let init = server.handshake.as_ref().map(|init| socket::Handshake {
             method: &init.method,
             params: init.params.as_ref(),
             then: init.then.as_deref(),
         });
-        let result = rpc::request(&path, init, &method, params, REQUEST_TIMEOUT);
+        let result = socket::request(&path, init, &method, params, REQUEST_TIMEOUT);
         (lease, result)
     })
     .await

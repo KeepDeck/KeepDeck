@@ -1,16 +1,15 @@
 // @vitest-environment happy-dom
-import { tmpdir } from "node:os";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { isJsonRecord } from "@keepdeck/plugin-api";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { API_VERSION, isJsonRecord } from "@keepdeck/plugin-api";
+import { describe, expect, it } from "vitest";
 import { pluginRpcRequest } from "../src/ipc/rpc";
 import { STUB_PLUGIN_ID } from "../src/testing/host/stubPlugin";
-import { execRunOnce } from "../src/ipc/exec";
-import { mcpConnectionCommand } from "../src/ipc/mcp";
-import { connectCodex } from "../plugins/codex/src/service";
-import { startDeck } from "../src/testing/host/deck";
+import { activateCodex } from "../plugins/codex/src/index.testSupport";
+import { CODEX_SERVICE } from "../plugins/codex/src/service";
+import type { PluginInstall } from "../src/plugins/host/host";
+import { keys, startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.179.0).
@@ -34,27 +33,47 @@ function savedPolicy(home: string, marker: string) {
   return undefined;
 }
 
-describe("Codex service", () => {
-  beforeEach(() => {
-    if (!binary) return;
-    // The host runs the plugin's preflight itself. Give it the same native
-    // executable as the PTY, including on machines with a wrapper on PATH.
-    const bin = mkdtempSync(join(tmpdir(), "kd-codex-bin-"));
-    copyFileSync(binary, join(bin, "codex"));
-    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
-    return () => {
-      vi.unstubAllEnvs();
-      rmSync(bin, { recursive: true, force: true });
-    };
-  });
+// Use the plugin's launch hook and the real host shim. The launcher only
+// isolates the CLI's filesystem and network from the developer's profile.
+function fixture(launcher: string): PluginInstall {
+  const agent = activateCodex(null);
+  const spawn = agent.hooks["spawn.plan"];
+  if (!spawn) throw new Error("Missing Codex launch plan");
+  return {
+    manifest: {
+      id: "keepdeck.codex", name: "Codex", version: "1.0.0", minApiVersion: API_VERSION, category: "cli",
+      description: "Isolated Codex", capabilities: [{ kind: "exec", commands: ["node"] }],
+      contributes: { agents: [{ id: "codex", label: "Codex", bin: "node", features: [
+        { id: "session.new", label: "New", group: "sessions" },
+        { id: "execution.yolo", label: "YOLO", group: "execution" },
+        { id: "integration.mcp", label: "MCP servers", group: "integration" },
+      ] }] },
+    },
+    load: async () => ({
+      activate(ctx) {
+        ctx.agents.register({
+          id: "codex", label: "Codex", detect: { bin: "node" },
+          hooks: {
+            async "spawn.plan"(input, output) {
+              await spawn({ ...input, cliVersion: "0.179.0" }, output);
+              output.args.unshift(launcher);
+            },
+          },
+        });
+      },
+    }),
+  };
+}
+
+describe("Codex panes", () => {
   const host = useHost();
-  it.skipIf(!binary || process.platform !== "darwin")("preserves each PTY's identity, tools and role on one server", async () => {
+  it.skipIf(!binary || process.platform !== "darwin")("preserves each PTY's identity, tools and role through the standard MCP shim", async () => {
     if (!binary) return;
     const h = host();
     const base = h.work;
     const home = join(base, "profile");
     const exe = join(base, "codex");
-    const { command: worker } = await mcpConnectionCommand();
+    const launcher = join(base, "fixture.cjs");
     mkdirSync(home);
     copyFileSync(binary, exe);
     const catalogs = new Map<string, string[]>();
@@ -70,7 +89,7 @@ describe("Codex service", () => {
         }
         // Codex also asks for a title in a separate background thread.
         const tools = Array.isArray(input.tools)
-          ? input.tools.filter(isJsonRecord).find((tool) => tool.name === "keepdeck")?.tools
+          ? input.tools.filter(isJsonRecord).find((tool) => tool.name === "mcp__keepdeck")?.tools
           : undefined;
         const key = Array.isArray(tools) && ["alpha", "bravo"].find((name) => raw.includes("fixture-" + name));
         const items = input.input.filter(isJsonRecord);
@@ -84,7 +103,7 @@ describe("Codex service", () => {
           else results.set(key, JSON.stringify(answer("assign")?.output));
         }
         const item = name ? {
-          type: "function_call", id: "fc_" + name, namespace: "keepdeck", name,
+          type: "function_call", id: "fc_" + name, namespace: "mcp__keepdeck", name,
           call_id: name === "task_create" ? "assign" : "workspace",
           arguments: name === "task_create" ? JSON.stringify({ title: "Test assignment", assignee: "lead" }) : "{}",
         } : {
@@ -101,7 +120,7 @@ describe("Codex service", () => {
         res.end();
       });
     });
-    const d = await startDeck(h);
+    const d = await startDeck(h, {}, { plugins: [fixture(launcher)] });
     try {
       await new Promise<void>((ready) => model.listen(0, "127.0.0.1", ready));
       const address = model.address();
@@ -123,51 +142,21 @@ describe("Codex service", () => {
         PATH: base + ":/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home,
         TERM: "xterm-256color", LANG: "en_US.UTF-8",
       };
-      const connect = connectCodex({
-        settings: { read: async () => ({ sharedServer: true }) },
-        services: { exec: { runOnce: execRunOnce } },
-      });
-      const socket = d.runtime.mcp.status().socket;
-      if (!socket) throw new Error("MCP unavailable");
-      const connection = (yolo: boolean) => connect({
-        ...(yolo && { yolo: true }),
-        cwd: base, cliVersion: "0.179.0", workspace: { id: "fixture", instance: "fixture" }, paneId: "fixture",
-        mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: worker, args: [],
-          deckSocket: { path: socket, client: "per-terminal" } }] },
-      }, { command: "codex", args: [], env: [], ...(yolo && { yolo: true }) });
-      const plan = await connection(false);
-      const alternate = await connection(true);
-      if (!plan || !alternate) throw new Error("missing Codex service recipe");
-      expect(alternate.service).toEqual(plan.service);
-      const launcher = join(base, "fixture.cjs");
       const starts = join(base, "starts");
-      // The stub grants node. Replace it in place, keeping the controlling
-      // terminal. Only the PTY knows its own bridge token, accepted by MCP.
       writeFileSync(launcher, `
         const args = process.argv.slice(2);
         const env = ${JSON.stringify(env)};
-        const serving = args[0] === "app-server";
-        if (serving) {
-          if (process.env.KEEPDECK_BRIDGE || process.env.KEEPDECK_CODEX_PANE) process.exit(21);
+        if (args[0] === "app-server") {
+          if (process.env.KEEPDECK_BRIDGE) process.exit(21);
           require("node:fs").appendFileSync(${JSON.stringify(starts)}, "1");
         } else {
+          if (!args.includes("--no-daemon") || !process.env.KEEPDECK_BRIDGE) process.exit(22);
           env.KEEPDECK_BRIDGE = process.env.KEEPDECK_BRIDGE;
-          const pane = JSON.parse(process.env.KEEPDECK_CODEX_PANE);
-          pane.deck.client = JSON.parse(env.KEEPDECK_BRIDGE).token;
-          env.KEEPDECK_CODEX_PANE = JSON.stringify(pane);
         }
         const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
-        const program = serving ? ${JSON.stringify(exe)} : ${JSON.stringify(worker)};
-        process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-p", sandbox, program, ...args], env);
+        process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", "-p", sandbox, ${JSON.stringify(exe)}, ...args], env);
       `);
-      d.stub.shared = {
-        ...plan, command: "node", args: [launcher, ...(plan.args ?? [])],
-        service: { ...plan.service, command: "node", args: [launcher, ...plan.service.args],
-          clientArgIndex: (plan.service.clientArgIndex ?? 0) + 1 },
-      };
-      const recipe = d.stub.shared.service;
-      // An account read must use the existing server even when its client
-      // has no PTY and uses a different transport from the two terminals.
+      const recipe = { ...CODEX_SERVICE, command: "node", args: [launcher, ...CODEX_SERVICE.args] };
       const request = (method: string) => pluginRpcRequest(STUB_PLUGIN_ID, {
         id: "app-server", command: "node", args: [launcher, "app-server"],
         methods: ["account/read", "account/rateLimits/read"],
@@ -181,17 +170,23 @@ describe("Codex service", () => {
       const cold = await Promise.all([account(), account()]);
       for (const result of cold) expect(JSON.parse(result.result)).toMatchObject({ account: null });
       expect(readFileSync(starts, "utf8")).toBe("1");
-      const a = await d.addAgent({ role: "lead", asker: "user" });
+      const a = await d.addAgent({ agentType: "codex", role: "lead", asker: "user" });
       await h.until("first Codex TUI ready", () => d.output(a).includes("gpt-5.4"), 15000);
-      d.stub.shared = { ...d.stub.shared, env: alternate.env };
-      const b = await d.addAgent({ role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
+      const b = await d.addAgent({ agentType: "codex", yolo: true, role: "impl-1", team: d.pane(a).team.teamId, asker: "user" });
       await h.until("both Codex TUIs ready", () => [a, b].every((id) => d.output(id).includes("gpt-5.4")), 15000);
       expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
       // The isolated profile has no account. A rejected limits request
       // must release only its own lease and leave both clients usable.
       await expect(request("account/rateLimits/read")).rejects.toContain("service rejected the RPC request");
-      expect(readFileSync(starts, "utf8")).toBe("11");
+      expect(readFileSync(starts, "utf8")).toBe("111");
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
+      // Only the normal pane should ask for confirmation. The other pane's
+      // CLI permission mode has no effect on its KeepDeck team role.
+      for (const tool of ["workspace_list", "task_create"]) {
+        await h.until("Codex asks to run " + tool, () =>
+          d.output(a).includes(`Allow the keepdeck MCP server to run tool "${tool}"`), 15000);
+        await d.press(a, keys.enter);
+      }
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       expect(catalogs.get("alpha")).toEqual(offered);
       expect(catalogs.get("bravo")).toEqual(offered);
@@ -216,7 +211,7 @@ describe("Codex service", () => {
       await d.closeAgent(b);
       await h.until("both terminals closed", () => d.settled(), 10_000);
       expect(JSON.parse((await account()).result)).toMatchObject({ account: null });
-      expect(readFileSync(starts, "utf8")).toBe("111");
+      expect(readFileSync(starts, "utf8")).toBe("1111");
     } finally {
       model.closeAllConnections();
       model.close();

@@ -64,6 +64,13 @@ describe("codex account limits", () => {
 });
 
 describe("codex plugin hooks", () => {
+  it("uses the CLI directly for panes and reserves the shared service for account reads", () => {
+    const { hooks } = activate("/kd/hook.sh");
+    expect(hooks["service.validate"]).toBeUndefined();
+    expect(hooks["service.connect"]).toBeUndefined();
+    expect(manifestJson.capabilities.find((cap) => cap.kind === "exec")?.commands).toEqual(["codex"]);
+  });
+
   it("injected MCP servers ride -c overrides on spawn AND resume", async () => {
     const mcp = {
       servers: [

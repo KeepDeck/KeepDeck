@@ -8,7 +8,7 @@
   "capabilities": [
     {
       "kind": "exec",
-      "commands": ["codex", "keepdeck", "KeepDeck", "kd-host"],
+      "commands": ["codex"],
       "servers": [
         {
           "id": "app-server",
@@ -26,7 +26,6 @@
     { "kind": "fs", "scope": "everywhere" }
   ],
   "contributes": {
-    "settings": true,
     "agents": [
       {
         "id": "codex",

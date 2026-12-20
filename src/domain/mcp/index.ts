@@ -13,7 +13,6 @@ export {
 export {
   MCP_PROTOCOL_VERSION,
   handleMcpLine,
-  projectTools,
   toolNameOf,
   type McpBound,
   type McpCaller,

@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "src-tauri",
-    "plugins/native",
     "crates/keepdeck-env",
     "crates/keepdeck-fs",
     "crates/keepdeck-fsm",
