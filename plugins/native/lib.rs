@@ -9,6 +9,8 @@ mod codex;
 mod deck;
 #[cfg(unix)]
 mod relay;
+#[cfg(unix)]
+pub mod rpc;
 
 pub fn dispatch() {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--plugin-worker")) {

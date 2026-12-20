@@ -771,6 +771,8 @@ mod tests {
         .expect("a server as a manifest declares it");
         let asked = rpc_child::plugin_rpc_request(
             handle.state(),
+            handle.state(),
+            None,
             "plugin".into(),
             server,
             "read".into(),
