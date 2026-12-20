@@ -91,7 +91,7 @@ use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::reads::{self, AttemptId, Reads};
-use crate::domain::spilling::Spilling;
+use crate::domain::spilling::{self as spills, Spilling};
 use crate::domain::pointer::Pointer;
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, PageStop, Readings, Search};
@@ -206,6 +206,7 @@ enum Step {
     Views(views::Event),
     Jumps(jumps::Event),
     Copies(copies::Event),
+    Spilling(spills::Event),
     /// Every block of the history the emulator has to pack sent to the
     /// packer, once the views drew what they show now: a block a view
     /// shows is not one to pack.
@@ -294,6 +295,7 @@ pub(super) struct Feeder {
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
     spilling: Spilling,
+    spill_timers: Timers<spills::Event>,
     /// Owner window policy, disabled until explicit isolated integration.
     window: window::WindowDriver,
 }
@@ -356,6 +358,7 @@ impl Feeder {
             next_click: 0,
             read_waiting: false,
             spilling: Spilling::new(),
+            spill_timers: Timers::default(),
             window: window::WindowDriver::new(),
         }
     }
@@ -386,6 +389,7 @@ impl Feeder {
             let next = [
                 self.timers.next(),
                 self.view_timers.next(),
+                self.spill_timers.next(),
                 self.window_output_deadline(),
             ]
             .into_iter()
@@ -431,7 +435,7 @@ impl Feeder {
         }
     }
 
-    /// Every timer due by now, of either machine, each stepped in its own
+    /// Every timer due by now, of whichever machine, each stepped in its own
     /// guard.
     fn timers_due(&mut self) -> Flow {
         loop {
@@ -440,7 +444,10 @@ impl Feeder {
                 Some(event) => Step::Terminal(event),
                 None => match self.view_timers.due(now) {
                     Some(event) => Step::Views(event),
-                    None => return Flow::On,
+                    None => match self.spill_timers.due(now) {
+                        Some(event) => Step::Spilling(event),
+                        None => return Flow::On,
+                    },
                 },
             };
             let flow = self.guarded(|feeder| {
@@ -745,6 +752,9 @@ impl Feeder {
                     Step::Views(event) => self.step_views(event, &mut queue),
                     Step::Jumps(event) => self.step_jumps(event, &mut queue),
                     Step::Copies(event) => self.step_copies(event, &mut queue),
+                    Step::Spilling(event) => {
+                        self.spill_event(event);
+                    }
                     Step::Pack => self.pack(),
                     Step::Under { view, pointer } => {
                         self.hover(view, pointer, hovering::Asked::Still, &mut queue);

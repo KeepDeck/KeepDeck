@@ -550,9 +550,14 @@ impl Feeder {
         if self.spilling.leaving() {
             return Some(FullQuota::Leaving);
         }
-        Some(FullQuota::Missing {
-            bytes: missing,
-            held: self.screen.as_ref()?.held_records(),
+        let held = self.screen.as_ref()?.held_records();
+        Some(if self.spilling.stuck() {
+            FullQuota::Stuck { held }
+        } else {
+            FullQuota::Missing {
+                bytes: missing,
+                held,
+            }
         })
     }
 

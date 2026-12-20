@@ -13,8 +13,9 @@
 //! ([`FullQuota`]): the Pane drops its own oldest records, as few as free what
 //! the quota lacks, and none when all it may drop frees less. One such cut is
 //! made at a time: nothing more is trimmed until the records it dropped are
-//! off the disk. Bodies over their allowance take no record along meanwhile:
-//! the first of them may stand past the whole history on disk.
+//! off the disk. Once one of them cannot be removed, none is made at all: the
+//! next could free as little. Bodies over their allowance take no record along
+//! meanwhile: the first of them may stand past the whole history on disk.
 //!
 //! A body is one identity with one cost and all held line ranges referencing
 //! it. Several fragments share that identity and count its bytes once; if
@@ -240,6 +241,9 @@ pub enum FullQuota {
     /// Records out of the history still take their space on the disk: what
     /// they free is not counted yet.
     Leaving,
+    /// Some out of the history could not be removed from the disk: dropping
+    /// more, of which these have lines held, may free nothing either.
+    Stuck { held: HeldRecords },
     /// The quota lacks `bytes`, and these records have lines held.
     Missing { bytes: u64, held: HeldRecords },
 }
@@ -478,21 +482,26 @@ pub fn decide(facts: &Facts) -> Decision {
 
 /// What to drop while the disk quota is full: nothing until the records
 /// dropped before are off the disk; then the fewest oldest records that free
-/// what the quota lacks; and when those that may go free less, at most what
-/// the bodies over their allowance take without a record.
+/// what the quota lacks; and when those that may go free less, or records
+/// cannot be removed, at most what the bodies over their allowance take
+/// without a record.
 fn make_room(
     facts: &Facts,
     quota: &FullQuota,
     first: Option<LineNo>,
     memory: &Memory,
 ) -> Decision {
-    let FullQuota::Missing { bytes, held } = quota else {
-        return Decision::Wait;
+    let held = match quota {
+        FullQuota::Leaving => return Decision::Wait,
+        FullQuota::Stuck { held } => held,
+        FullQuota::Missing { bytes, held } => {
+            let records = held.records.iter().map(|record| (record.last, record.bytes));
+            if let Some(through) = prefix_freeing(records, first, held.trim_before, *bytes) {
+                return Decision::MakeRoom { through };
+            }
+            held
+        }
     };
-    let records = held.records.iter().map(|record| (record.last, record.bytes));
-    if let Some(through) = prefix_freeing(records, first, held.trim_before, *bytes) {
-        return Decision::MakeRoom { through };
-    }
     if !memory.over_limit() {
         return Decision::Wait;
     }

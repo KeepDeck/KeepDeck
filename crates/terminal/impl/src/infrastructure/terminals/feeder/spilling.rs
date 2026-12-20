@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::time::Instant;
 
 use keepdeck_fsm::Next;
 use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
@@ -90,9 +91,10 @@ impl Feeder {
         );
     }
 
-    /// Applies one machine decision and executes its effects in order. Every
-    /// effect works only on the settlement of the active attempt, so a stale
-    /// or foreign result cannot touch the current VT cell or reservation.
+    /// Applies one machine decision, arms the timer its state owes now, and
+    /// executes its effects in order. Every effect works only on the
+    /// settlement of the active attempt, so a stale or foreign result cannot
+    /// touch the current VT cell or reservation.
     /// Synchronous take and finish outcomes are queued back into the same
     /// loop rather than recursing per skipped block or recorded result.
     fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) {
@@ -101,6 +103,8 @@ impl Feeder {
             let Next { state, effects } = spilling::update(&self.spilling, event);
             if let Some(state) = state {
                 self.spilling = state;
+                self.spill_timers
+                    .owe(spilling::work(&self.spilling), Instant::now());
             }
             for effect in effects {
                 match effect {
@@ -165,7 +169,15 @@ impl Feeder {
                         }
                     }
                     Effect::Withdraw => self.withdraw_spill_wait(),
-                    Effect::Remove { reserve } => self.send_removal(reserve),
+                    Effect::Remove { reserve } => {
+                        if !self.send_removal(reserve) {
+                            let refused = Event::RemovalResult {
+                                reserve,
+                                outcome: RemovalOutcome::Refused,
+                            };
+                            pending.push_back((refused, Settlement::default()));
+                        }
+                    }
                 }
             }
         }
@@ -419,19 +431,27 @@ impl Feeder {
         }
     }
 
-    fn send_removal(&mut self, reserve: Reserve) {
+    /// Whether the worker took the command: only then does a result come.
+    fn send_removal(&mut self, reserve: Reserve) -> bool {
         let inbox = self.inbox.clone();
-        let _ = self.packer.remove_spill(reserve, move |result| {
+        self.packer.remove_spill(reserve, move |result| {
             let _ = inbox.send(Inbound::SpillRemoved(result));
-        });
+        })
     }
 }
 
+/// The worker's removal result as a domain fact. Trying again may help after
+/// a disk error, or a panic, told as one; not once the directory is closed,
+/// nor for a record it does not have.
 fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
     match outcome {
         Ok(Removal::Removed) => RemovalOutcome::Removed,
         Ok(Removal::Deferred) => RemovalOutcome::Deferred,
-        Ok(Removal::NotRequested) | Err(_) => RemovalOutcome::Unconfirmed,
+        Ok(Removal::NotRequested) => RemovalOutcome::NotRequested,
+        Err(Error::Io(error)) if error.kind() != io::ErrorKind::NotConnected => {
+            RemovalOutcome::Failed
+        }
+        Err(_) => RemovalOutcome::Refused,
     }
 }
 

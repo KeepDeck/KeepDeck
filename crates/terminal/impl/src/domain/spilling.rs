@@ -10,34 +10,45 @@
 //! pauses the phase, which keeps the reason ([`Stop`]) until it goes on; a new
 //! readiness fact, confirmed space release, depth change or cleanup may start
 //! at most one new attempt per event. A repeated failure pauses again without
-//! another attempt, for its own reason. Output and timers are not events of
-//! this machine and never resume a pause. A closed generation is absorbing. A
-//! permanent preparation refusal is executed through `Refuse` and the machine
-//! continues with the next candidate.
+//! another attempt, for its own reason. Output is not an event of this machine,
+//! and its one timer, for removals, never resumes a pause. A closed generation
+//! is absorbing. A permanent preparation refusal is executed through `Refuse`
+//! and the machine continues with the next candidate.
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
 //! starts exactly one removal; a record a copy has still to read is kept until
 //! then. A record out of the history counts as leaving until its removal is
-//! confirmed, so no more is dropped for room meanwhile. A confirmed removal
-//! releases the record entry instead of keeping completed records. A read
-//! result's independent removal outcome is accounted once before any frame decision; its confirmation is
-//! the same confirmation path as a remove command result, and a confirmed
-//! read sends the one repeat command that consumes the worker's confirmation
-//! marker. With the current single worker, a remove command cannot run while
-//! a read hold exists, so `Deferred` cannot be reached through that worker;
-//! the record state therefore has no separate Deferred/Repeating states, and
-//! a Deferred outcome simply leaves the record removing until a later
-//! confirmation. Space is reported released only by a confirmed removal, once
-//! per tracked record, and coalesced into one deferred signal while a write is
-//! active. A retryable failure consumes that signal once; success or closing
-//! clears it.
+//! settled, so no more is dropped for room meanwhile. A confirmed removal
+//! releases the record entry instead of keeping completed records. One that
+//! failed is tried once more, after [`REMOVAL_RETRY`]; when that fails too, or
+//! trying again is no use, the record is stuck: its file still takes its
+//! space, nobody waits for it, and only a confirmation, however late, ends
+//! that. A closed generation tries nothing again: its directory's closing
+//! removes what is left.
+//!
+//! A read result's independent removal outcome is accounted once before any
+//! frame decision; its confirmation is the same confirmation path as a remove
+//! command result, and a confirmed read sends the one repeat command that
+//! consumes the worker's confirmation marker. With the current single worker,
+//! a remove command cannot run while a read hold exists, so `Deferred` cannot
+//! be reached through that worker; the record state therefore has no separate
+//! Deferred state. A Deferred outcome is neither a confirmation nor a failure:
+//! the record stays removing until the read tells how its removal went.
+//!
+//! Space is reported released only by a confirmed removal, once per tracked
+//! record, and coalesced into one deferred signal while a write is active. A
+//! retryable failure consumes that signal once; success or closing clears it.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
-use keepdeck_fsm::{stay, to, Next};
+use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::Reserve;
+
+/// How long after removals failed they are tried again.
+pub const REMOVAL_RETRY: Duration = Duration::from_secs(1);
 
 /// One spill-write attempt minted by this machine. The feeder forms the VT
 /// [`Reserve`] with this attempt's numeric id.
@@ -105,8 +116,12 @@ pub enum RemovalOutcome {
     Removed,
     /// A read still held the file; removal waits for that read's confirmation.
     Deferred,
-    /// No removal was performed or it failed; the record remains tracked.
-    Unconfirmed,
+    /// Nobody had asked for the removal: what most reads tell.
+    NotRequested,
+    /// The file could not be removed; another try may do it.
+    Failed,
+    /// Nothing was removed, and another try would do no better.
+    Refused,
 }
 
 /// Facts that can change the spill-write phase, record accounting or space
@@ -177,6 +192,8 @@ pub enum Event {
         reserve: Reserve,
         outcome: RemovalOutcome,
     },
+    /// The wait of this round of failed removals is over.
+    RemovalRetry { round: u64 },
 }
 
 /// What the feeder executes after a decision.
@@ -201,8 +218,9 @@ pub enum Effect {
     Cancel { attempt: AttemptId },
     /// Remove any waiting write-budget request.
     Withdraw,
-    /// Send one remove command for this tracked record. A second effect for
-    /// the same record is the protocol repeat after a read confirmation.
+    /// Send one remove command for this tracked record: its removal, the one
+    /// more try after it failed, or the protocol repeat after a read
+    /// confirmation.
     Remove { reserve: Reserve },
 }
 
@@ -214,6 +232,12 @@ enum Record {
     Kept,
     /// One removal has been initiated and not yet confirmed.
     Removing,
+    /// It failed, and is tried once more when the wait of `round` is over.
+    Failed { round: u64 },
+    /// Tried once more, not yet confirmed.
+    Retrying,
+    /// Not removed, and not tried again: its file still takes its space.
+    Stuck,
 }
 
 type Link = Option<Arc<Node>>;
@@ -507,8 +531,15 @@ pub struct Spilling {
     phase: Phase,
     /// The actual stored or removing records, keyed by their full Reserve.
     records: Records,
-    /// How many of them are out of the history, their space not free yet.
+    /// How many of them are out of the history, their removal not settled.
     leaving: usize,
+    /// How many of them are stuck.
+    stuck: usize,
+    /// The round of failed removals that waits, or waited last. One that
+    /// fails while a round waits is of the next, so each waits its full time.
+    round: u64,
+    /// Whether that round still waits.
+    retry_due: bool,
     /// At least one confirmed removal released space while a write attempt
     /// was active; coalesced until that attempt ends.
     space_released: bool,
@@ -533,6 +564,9 @@ impl Spilling {
             phase: Phase::Idle,
             records: Records::new(),
             leaving: 0,
+            stuck: 0,
+            round: 0,
+            retry_due: false,
             space_released: false,
             window: false,
             target: None,
@@ -544,10 +578,16 @@ impl Spilling {
         self.phase
     }
 
-    /// Whether a record that left the history still takes its space on the
-    /// disk: its removal is not confirmed, or waits for a copy.
+    /// Whether a record that left the history is still to free its space on
+    /// the disk: its removal is not settled, or waits for a copy.
     pub fn leaving(&self) -> bool {
         self.leaving > 0
+    }
+
+    /// Whether a record that left the history keeps its space on the disk: it
+    /// could not be removed, and is not tried again.
+    pub fn stuck(&self) -> bool {
+        self.stuck > 0
     }
 
     /// Whether the owner's window policy drives this write path.
@@ -561,11 +601,53 @@ impl Spilling {
         self.target
     }
 
+    /// `record` put at `reserve` — none takes it away — and counted; what was
+    /// there.
+    fn put(&mut self, reserve: Reserve, record: Option<Record>) -> Option<Record> {
+        let old = match record {
+            Some(record) => self.records.insert(reserve, record),
+            None => self.records.remove(&reserve),
+        };
+        if let Some(count) = old.and_then(|old| self.count(old)) {
+            *count -= 1;
+        }
+        if let Some(count) = record.and_then(|record| self.count(record)) {
+            *count += 1;
+        }
+        old
+    }
+
+    /// The count `record` is in, if any.
+    fn count(&mut self, record: Record) -> Option<&mut usize> {
+        match record {
+            Record::Stored => None,
+            Record::Kept | Record::Removing | Record::Failed { .. } | Record::Retrying => {
+                Some(&mut self.leaving)
+            }
+            Record::Stuck => Some(&mut self.stuck),
+        }
+    }
+
+    /// The next round of failed removals begins to wait.
+    fn begin_round(&mut self) {
+        self.round += 1;
+        self.retry_due = true;
+    }
+
     fn take_id(&mut self) -> Option<AttemptId> {
         let id = self.next_id?;
         self.next_id = id.checked_add(1);
         Some(AttemptId(id))
     }
+}
+
+/// The timer the state needs: the wait of the round of failed removals. A
+/// closed generation needs none.
+pub fn work(state: &Spilling) -> Owed<Effect, Event> {
+    if !state.retry_due || state.phase == Phase::Closed {
+        return Owed::nothing();
+    }
+    Owed::nothing().after(REMOVAL_RETRY, Event::RemovalRetry { round: state.round })
 }
 
 /// Applies one fact to the spill state and returns the effects the feeder
@@ -651,13 +733,8 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 if active == attempt {
                     next.space_released = false;
                     if accepted {
-                        next.records.insert(reserve, Record::Stored);
-                    } else if next
-                        .records
-                        .insert(reserve, Record::Removing)
-                        .is_none()
-                    {
-                        next.leaving += 1;
+                        next.put(reserve, Some(Record::Stored));
+                    } else if next.put(reserve, Some(Record::Removing)).is_none() {
                         effects.push(Effect::Remove { reserve });
                     }
                     if next.window {
@@ -766,19 +843,14 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
         }
         Event::LastFragmentGone { reserve } => {
-            let record = next.records.get(&reserve).copied();
-            if let Some(Record::Stored | Record::Kept) = record {
-                if record == Some(Record::Stored) {
-                    next.leaving += 1;
-                }
-                next.records.insert(reserve, Record::Removing);
+            if let Some(Record::Stored | Record::Kept) = next.records.get(&reserve) {
+                next.put(reserve, Some(Record::Removing));
                 effects.push(Effect::Remove { reserve });
             }
         }
         Event::LastFragmentKept { reserve } => {
             if next.records.get(&reserve) == Some(&Record::Stored) {
-                next.leaving += 1;
-                next.records.insert(reserve, Record::Kept);
+                next.put(reserve, Some(Record::Kept));
             }
         }
         Event::RemovalResult { reserve, outcome } => match outcome {
@@ -787,12 +859,26 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
             // With one serial worker no read hold overlaps a remove command,
             // so Deferred is not reachable here; if it is supplied anyway the
-            // record simply stays Removing until a confirmation arrives.
-            RemovalOutcome::Deferred | RemovalOutcome::Unconfirmed => {}
+            // record simply stays as it is until that read's outcome arrives.
+            RemovalOutcome::Deferred => {}
+            RemovalOutcome::Failed => not_removed(&mut next, reserve, true),
+            RemovalOutcome::NotRequested | RemovalOutcome::Refused => {
+                not_removed(&mut next, reserve, false);
+            }
         },
-        Event::ReadRemoval { reserve, outcome } => {
-            if outcome == RemovalOutcome::Removed {
+        Event::ReadRemoval { reserve, outcome } => match outcome {
+            RemovalOutcome::Removed => {
                 confirm_removed(&mut next, reserve, true, &mut effects);
+            }
+            // Another read holds the file, or the remove command is still to
+            // come and tells how it went itself.
+            RemovalOutcome::Deferred | RemovalOutcome::NotRequested => {}
+            RemovalOutcome::Failed => not_removed(&mut next, reserve, true),
+            RemovalOutcome::Refused => not_removed(&mut next, reserve, false),
+        },
+        Event::RemovalRetry { round } => {
+            if next.retry_due && round == next.round && next.phase != Phase::Closed {
+                retry_removals(&mut next, &mut effects);
             }
         }
     }
@@ -801,6 +887,8 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         || next.space_released != state.space_released
         || next.window != state.window
         || next.target != state.target
+        || next.round != state.round
+        || next.retry_due != state.retry_due
         || !next.records.same(&state.records);
     let mut done = if changed { to(next) } else { stay() };
     for effect in effects {
@@ -811,24 +899,64 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
 
 /// The one confirmation path for a remove-command result and a read result.
 /// A duplicate or unknown Reserve has no tracked record and does nothing.
-/// A read confirmation of a still-removing record sends the one protocol
-/// repeat; both paths then report the released space once.
+/// A read confirmation of a record asked to go sends the one protocol repeat;
+/// both paths then report the released space once.
 fn confirm_removed(
     next: &mut Spilling,
     reserve: Reserve,
     from_read: bool,
     effects: &mut Vec<Effect>,
 ) {
-    let Some(record) = next.records.remove(&reserve) else {
+    let Some(record) = next.put(reserve, None) else {
         return;
     };
-    if record != Record::Stored {
-        next.leaving -= 1;
-    }
-    if from_read && record == Record::Removing {
+    if from_read && !matches!(record, Record::Stored | Record::Kept) {
         effects.push(Effect::Remove { reserve });
     }
     emit_space_released(next, effects);
+}
+
+/// The one path of a removal that did nothing: tried once more when `again`
+/// may help and this was the first try, and stuck otherwise. No space is
+/// released. A record with no try out is left as it is.
+fn not_removed(next: &mut Spilling, reserve: Reserve, again: bool) {
+    let first = match next.records.get(&reserve) {
+        Some(Record::Removing) => true,
+        Some(Record::Retrying) => false,
+        _ => return,
+    };
+    if !(first && again) || next.phase == Phase::Closed {
+        next.put(reserve, Some(Record::Stuck));
+        return;
+    }
+    let round = if next.retry_due {
+        next.round + 1
+    } else {
+        next.begin_round();
+        next.round
+    };
+    next.put(reserve, Some(Record::Failed { round }));
+}
+
+/// The wait of the current round is over: its records are tried once more,
+/// and the next round waits if any failed meanwhile.
+fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    next.retry_due = false;
+    let mut later = false;
+    for (reserve, record) in next.records.entries() {
+        let Record::Failed { round } = record else {
+            continue;
+        };
+        if round > next.round {
+            later = true;
+            continue;
+        }
+        next.put(reserve, Some(Record::Retrying));
+        effects.push(Effect::Remove { reserve });
+    }
+    if later {
+        next.begin_round();
+    }
 }
 
 /// The only place a confirmed release reaches the write phase: a pause
