@@ -143,6 +143,11 @@ pub enum SpillOutcome<R> {
 /// of it does not free the cell. The reservation must stay unique among live
 /// owners until every late response from a closed owner is impossible; a
 /// late cancellation can only clear its own attempt.
+///
+/// One a snapshot's part gives ([`RecordedPart::read_job`]) takes no read
+/// cell, and need not be returned.
+///
+/// [`RecordedPart::read_job`]: crate::RecordedPart::read_job
 #[derive(Clone, Copy)]
 pub struct ReadJob {
     identity: Attempt,
@@ -150,6 +155,19 @@ pub struct ReadJob {
 }
 
 impl ReadJob {
+    /// A read of `recorded` apart from the history. It is on no attempt the
+    /// store counts, as those start from one: the store takes it for stale.
+    pub(in crate::lines) fn apart(recorded: Recorded) -> Self {
+        Self {
+            identity: Attempt {
+                made: 0,
+                attempt: 0,
+                reserve: recorded.reserve,
+            },
+            descriptor: recorded.descriptor,
+        }
+    }
+
     /// The reservation this read attempt was issued for.
     pub fn reserve(&self) -> Reserve {
         self.identity.reserve

@@ -13,8 +13,8 @@ use std::ops::{ControlFlow, Range};
 
 use super::block::{BlockView, Body, Builder, Recorded};
 use super::line::{row_starts, Encoded, LinePrefix, LineText, Shape};
-use super::{Descriptor, LineNo, Reserve};
-use crate::record::ReadDone;
+use super::{Descriptor, LineNo, ReadJob, Reserve};
+use crate::record::{Error, ReadDone};
 use crate::Row;
 
 /// The parts of the lines taken, the oldest first. A part given out leaves
@@ -220,24 +220,29 @@ impl RecordedPart {
         self.recorded.descriptor
     }
 
+    /// A read of the record, to load and verify it apart from the emulator:
+    /// it takes no read cell, and the emulator installs nothing it loads.
+    pub fn read_job(&self) -> ReadJob {
+        ReadJob::apart(self.recorded)
+    }
+
     /// Visits the lines in order in `record`, this part's own, until `visit`
-    /// breaks. It panics given another record.
+    /// breaks. Another record is refused, and nothing of it visited.
     pub fn visit(
         &self,
         record: &ReadDone,
         visit: impl FnMut(&SnapshotLine<'_>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
+    ) -> Result<ControlFlow<()>, Error> {
         let job = record.job();
-        assert!(
-            job.reserve() == self.reserve() && job.descriptor() == self.descriptor(),
-            "a part is read from its own record"
-        );
+        if job.reserve() != self.reserve() || job.descriptor() != self.descriptor() {
+            return Err(Error::WrongRecord);
+        }
         let geometry = record.geometry().lines();
-        self.lines.visit(
+        Ok(self.lines.visit(
             &BlockView::of(record.loaded().as_bytes()),
             |place| geometry[place].into(),
             |_| None,
             visit,
-        )
+        ))
     }
 }

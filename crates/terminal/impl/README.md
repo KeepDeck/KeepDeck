@@ -41,7 +41,10 @@ Through that port the feeder carries out:
   and answers `Copied::Text { lines, bytes }`, or `Copied::Nothing` for no
   text, a fallen screen or a terminal not open. The feeder only takes the
   lines as they stand (`VtEmulator::snapshot`); the history's packer reads
-  them, a part a job, while output goes on (`domain::copies`). A terminal
+  them, a part a job, while output goes on (`domain::copies`). A part in a
+  record on disk is read and verified there, past the history's own reads and
+  cache, and the record's file outlives its lines until the copy has read it;
+  a record that cannot be read refuses the copy. A terminal
   makes one copy at a time, and a newer one ends it. Every text for the
   clipboard, a program's too, has the turn it was asked at, and a late one
   never replaces a later one's (`Turns`). A rectangle is still read at once.

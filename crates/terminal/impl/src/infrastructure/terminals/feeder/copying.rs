@@ -1,17 +1,18 @@
 //! The feeder's side of a copy: what it reads is taken off the screen in one
-//! step and sent to the packer's thread a part at a time, each with the text
-//! so far, so the terminal goes on meanwhile. When, and which copy is still
-//! wanted, is the copies' ([`crate::domain::copies`]).
+//! step and sent to the packer's thread a portion at a time, each with the
+//! text so far, so the terminal goes on meanwhile. The files of the records
+//! it has still to read stay when the history lets go of them. When, and
+//! which copy is still wanted, is the copies' ([`crate::domain::copies`]).
 
 use std::collections::VecDeque;
-use std::iter::Peekable;
 
 use keepdeck_fsm::Next;
-use keepdeck_vt::{Snapshot, SnapshotPart};
+use keepdeck_vt::Reserve;
 
 use super::{Answer, Copying, Feeder, Flow, Inbound, Step};
 use crate::domain::clipboard::{Clip, Copied, Refused, Turn};
 use crate::domain::copies::gathering::{self, Gathering, Taken};
+use crate::domain::copies::portion::{Portion, Records};
 use crate::domain::copies::{self, Effect, Event};
 use crate::domain::packing::{Kind, Priority};
 use crate::domain::terminal;
@@ -22,9 +23,11 @@ use crate::infrastructure::packer::CopyOutcome;
 pub(super) struct Pending {
     reads: Copying,
     answer: Answer,
-    /// The parts of its lines not read yet, once it is taken.
-    parts: Option<Peekable<Snapshot>>,
-    /// Its text so far, while no part is out with it.
+    /// Its lines not sent to be read yet: none until it is taken.
+    portions: VecDeque<Portion>,
+    /// The records of those and of the portion out.
+    records: Records,
+    /// Its text so far, while no portion is out with it.
     gathering: Option<Gathering>,
     /// What it came to: nothing, until told otherwise.
     made: Result<Option<Clip>, Refused>,
@@ -37,7 +40,8 @@ impl Feeder {
         let copy = Pending {
             reads,
             answer,
-            parts: None,
+            portions: VecDeque::new(),
+            records: Records::default(),
             gathering: None,
             made: Ok(None),
         };
@@ -81,9 +85,10 @@ impl Feeder {
                 .map(|(selection, width)| gathering::selected(screen, &selection, width)),
         };
         match taken {
-            Some(Taken::Lines(gathering, lines)) => {
+            Some(Taken::Lines(gathering, portions)) => {
                 copy.gathering = Some(gathering);
-                copy.parts = Some(lines.peekable());
+                copy.records = Records::of(&portions);
+                copy.portions = portions;
                 Event::More(turn)
             }
             Some(Taken::Text(made)) => {
@@ -94,16 +99,14 @@ impl Feeder {
         }
     }
 
-    /// The next part of `turn`'s copy sent to be read with its text so far,
+    /// The next portion of `turn`'s copy sent to be read with its text so far,
     /// once the budget has room for it; what it came to when none was sent.
-    /// A part on disk is not read yet: it refuses the copy.
     fn send_part(&mut self, turn: Turn) -> Option<Event> {
         let copy = self.copying.get_mut(&turn)?;
-        let parts = copy.parts.as_mut()?;
-        let bytes = match parts.peek() {
-            Some(SnapshotPart::Held(part)) => part.visit_bytes(),
-            Some(SnapshotPart::Recorded(_)) => {
-                copy.made = Err(Refused::Unreadable);
+        let bytes = match copy.portions.front().map(Portion::bytes) {
+            Some(Ok(bytes)) => bytes,
+            Some(Err(refused)) => {
+                copy.made = Err(refused);
                 return Some(Event::Over(turn));
             }
             None => {
@@ -117,15 +120,16 @@ impl Feeder {
         let Some(reservation) = room else {
             return Some(Event::Full(turn));
         };
-        let (Some(SnapshotPart::Held(part)), Some(gathering)) =
-            (parts.next(), copy.gathering.take())
+        let (Some(portion), Some(gathering)) =
+            (copy.portions.pop_front(), copy.gathering.take())
         else {
-            unreachable!("the part looked at, and the text no other part is out with");
+            unreachable!("the portion looked at, and the text no other one is out with");
         };
+        copy.records.sent(&portion);
         let inbox = self.inbox.clone();
         let sent = self
             .packer
-            .read_copy(part, gathering, reservation, move |outcome| {
+            .read_copy(portion, gathering, reservation, move |outcome| {
                 let _ = inbox.send(Inbound::CopyRead(turn, outcome));
             });
         if sent {
@@ -135,13 +139,15 @@ impl Feeder {
         Some(Event::Over(turn))
     }
 
-    /// A part of `turn`'s copy was read, and let go of: the history may
-    /// write or release its body now, whether the copy is still wanted or not.
+    /// A portion of `turn`'s copy was read, and let go of: the history may
+    /// write or release its bodies now, whether the copy is still wanted or
+    /// not, and the files kept for it go.
     pub(super) fn copy_read(&mut self, turn: Turn, outcome: CopyOutcome) -> Flow {
         self.window_delay_changed();
         let Some(copy) = self.copying.get_mut(&turn) else {
             return Flow::On;
         };
+        let read = copy.records.read();
         let came = match outcome {
             CopyOutcome::Added(gathering) => {
                 copy.gathering = Some(gathering);
@@ -151,12 +157,21 @@ impl Feeder {
                 copy.made = gathering.done();
                 Event::Over(turn)
             }
-            CopyOutcome::Panicked => {
-                copy.made = Err(Refused::Unreadable);
+            CopyOutcome::Refused(refused) => {
+                copy.made = Err(refused);
                 Event::Over(turn)
             }
         };
+        self.records_gone(read);
         self.steps(Step::Copies(came))
+    }
+
+    /// Whether a copy has still to read `record`, which the history let go of:
+    /// its file stays until then.
+    pub(super) fn copy_keeps(&mut self, record: Reserve) -> bool {
+        self.copying
+            .values_mut()
+            .any(|copy| copy.records.keep(record))
     }
 
     /// `turn`'s copy over: what it holds let go of, its text put on the
@@ -168,11 +183,13 @@ impl Feeder {
         };
         let Pending {
             answer,
-            parts,
+            portions,
+            records,
             made,
             ..
         } = copy;
-        drop(parts);
+        drop(portions);
+        self.records_gone(records.over());
         if self.packer.is_waiting(self.sender, Kind::Copy) {
             self.packer.withdraw(self.sender, Kind::Copy);
         }

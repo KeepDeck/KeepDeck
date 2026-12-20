@@ -157,7 +157,7 @@ pub(super) enum Inbound {
     /// Copy the shown buffer, or a view's selection, to the clipboard, and
     /// tell what was handed to it.
     Copy(Copying, Answer),
-    /// The packer's thread read a part of the copy asked for at this turn.
+    /// The packer's thread read a portion of the copy asked for at this turn.
     CopyRead(Turn, CopyOutcome),
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },

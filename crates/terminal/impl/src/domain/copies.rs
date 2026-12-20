@@ -2,9 +2,9 @@
 //!
 //! A copy is made of the lines as they stood when it was taken, a part of
 //! them at a time, apart from the screen: output goes on meanwhile. Only how
-//! far it is is kept here; what it reads, the text it has so far
-//! ([`gathering`]) and who waits for it stay with whoever carries it out,
-//! under the [`Turn`] it was asked at.
+//! far it is is kept here; what it has still to read ([`portion`]), the text
+//! it has so far ([`gathering`]) and who waits for it stay with whoever
+//! carries it out, under the [`Turn`] it was asked at.
 //!
 //! - **One at a time.** A copy asked for ends the one before, however far
 //!   that is.
@@ -18,6 +18,7 @@
 //! Whatever names a copy that is over changes nothing.
 
 pub mod gathering;
+pub mod portion;
 
 use keepdeck_fsm::{stay, to, Next};
 

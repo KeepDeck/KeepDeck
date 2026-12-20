@@ -392,17 +392,26 @@ impl Feeder {
         }
     }
 
-    /// Reports each record whose last held fragment left the history; the
-    /// domain initiates at most one removal for a stored record.
+    /// Reports each record whose last held fragment left the history, but
+    /// those a copy has still to read, which it reports once it is done with
+    /// them.
     pub(super) fn drain_released(&mut self) {
         let released = match &mut self.screen {
             Some(screen) => screen.take_released_records(),
             None => return,
         };
         for reserve in released {
-            if self.same_spill_pair(reserve) {
-                self.spill_event(Event::LastFragmentGone { reserve });
+            if self.same_spill_pair(reserve) && !self.copy_keeps(reserve) {
+                self.records_gone([reserve]);
             }
+        }
+    }
+
+    /// Nothing holds `records` any more; the domain initiates at most one
+    /// removal for a stored record.
+    pub(super) fn records_gone(&mut self, records: impl IntoIterator<Item = Reserve>) {
+        for reserve in records {
+            self.spill_event(Event::LastFragmentGone { reserve });
         }
     }
 

@@ -11,8 +11,9 @@
 //! so a job that panics loses its own reply alone and releases its
 //! reservation. Admitted jobs wait in the internal two-priority queue
 //! (visible ahead of background, FIFO within each); packing is background.
-//! The lines of a copy are read here too, a part a job, and whoever makes the
-//! copy hears of a job that panics as well.
+//! The lines of a copy are read here too, a portion a job, its records from
+//! disk as any other read takes them, and whoever makes the copy hears of a
+//! job that panics as well.
 
 mod budget;
 mod queue;
@@ -28,13 +29,15 @@ use std::thread::{self, JoinHandle};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::{self, prepare_spill};
 use keepdeck_vt::{
-    pack, HeldPart, PackJob, Packed, ReadJob as VtReadJob, Receipt, Refusal, Reserve, SpillJob,
+    pack, PackJob, Packed, ReadJob as VtReadJob, Receipt, Refusal, Reserve, SpillJob,
 };
 
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
 use self::spill::SpillDirs;
+use crate::domain::clipboard::Refused;
 use crate::domain::copies::gathering::Gathering;
+use crate::domain::copies::portion::Portion;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
 };
@@ -52,7 +55,7 @@ enum Job {
 }
 
 struct CopyWork {
-    part: HeldPart,
+    portion: Portion,
     gathering: Gathering,
     reservation: Reserved,
     reply: Box<dyn FnOnce(CopyOutcome) + Send>,
@@ -150,15 +153,15 @@ pub(crate) struct SpillReadResult {
     pub(crate) removal: Result<Removal, SpillError>,
 }
 
-/// What reading one part of a copy's lines came to. The part is let go of by
-/// then, and its reservation released.
+/// What reading one portion of a copy's lines came to. The portion is let go
+/// of by then, and its reservation released.
 pub(crate) enum CopyOutcome {
-    /// The part is added to the text; the next one may be.
+    /// The portion is added to the text; the next one may be.
     Added(Gathering),
-    /// Nothing after the part is wanted in the text.
+    /// Nothing after the portion is wanted in the text.
     Last(Gathering),
-    /// Reading it panicked: the text is lost.
-    Panicked,
+    /// It was not read whole, or the reading panicked: the text is dropped.
+    Refused(Refused),
 }
 
 fn queue_priority(priority: ReadPriority) -> Priority {
@@ -173,26 +176,6 @@ fn sender_for(reserve: Reserve) -> PackingSender {
         session: SessionId(reserve.session),
         generation: reserve.generation,
     }
-}
-
-/// The part of a copy `work` carries added to its text, let go of, and then
-/// told of.
-fn read_copy(work: CopyWork) {
-    let CopyWork {
-        part,
-        mut gathering,
-        reservation,
-        reply,
-    } = work;
-    let outcome = panic::catch_unwind(AssertUnwindSafe(move || {
-        if gathering.add(&part).is_continue() {
-            CopyOutcome::Added(gathering)
-        } else {
-            CopyOutcome::Last(gathering)
-        }
-    }));
-    drop(reservation);
-    reply(outcome.unwrap_or(CopyOutcome::Panicked));
 }
 
 /// The one worker's state: the queue it draws from, the ready run path
@@ -224,7 +207,7 @@ impl Worker {
                         panic::catch_unwind(AssertUnwindSafe(|| self.read(request, events)));
                 }
                 QueueEvent::Work(Job::Copy(work)) => {
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| read_copy(work)));
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.read_copy(work)));
                 }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
@@ -284,14 +267,59 @@ impl Worker {
     }
 
     fn read(&mut self, request: ReadRequest, events: ReadEvents) {
-        let job = request.job;
-        let kind = request.kind;
-        let reserve = job.reserve();
-        let sender = sender_for(reserve);
         let ReadEvents { started, finished } = events;
         // Started is sent once right after pop; a panicking observer must not
         // prevent the started read from completing and finishing once.
         let _ = panic::catch_unwind(AssertUnwindSafe(move || started()));
+        let (data, removal) = self.read_record(request.kind, request.job);
+        finished(SpillReadResult {
+            request,
+            data,
+            removal,
+        });
+    }
+
+    /// The portion of a copy `work` carries added to its text, let go of, and
+    /// then told of.
+    fn read_copy(&mut self, work: CopyWork) {
+        let CopyWork {
+            portion,
+            mut gathering,
+            reservation,
+            reply,
+        } = work;
+        let outcome = panic::catch_unwind(AssertUnwindSafe(move || {
+            // No removal comes due here: the feeder asks for none of a record
+            // its copy has still to read, and one asked for since waits for
+            // this job to end.
+            let added = gathering.add(&portion, |job| {
+                match self.read_record(ReadKind::Full, job) {
+                    (Ok(SpillReadData::Full(record)), _) => Some(record),
+                    _ => None,
+                }
+            });
+            match added {
+                Ok(flow) if flow.is_continue() => CopyOutcome::Added(gathering),
+                Ok(_) => CopyOutcome::Last(gathering),
+                Err(refused) => CopyOutcome::Refused(refused),
+            }
+        }));
+        drop(reservation);
+        reply(outcome.unwrap_or(CopyOutcome::Refused(Refused::Unreadable)));
+    }
+
+    /// One record read from its directory, which then hears the read is over,
+    /// whether it panicked or not.
+    fn read_record(
+        &mut self,
+        kind: ReadKind,
+        job: VtReadJob,
+    ) -> (
+        Result<SpillReadData, SpillReadFailure>,
+        Result<Removal, SpillError>,
+    ) {
+        let reserve = job.reserve();
+        let sender = sender_for(reserve);
         let read = panic::catch_unwind(AssertUnwindSafe(|| self.read_job(sender, kind, job)));
         let (data, removal) = match read {
             Ok(outcome) => outcome,
@@ -300,11 +328,7 @@ impl Worker {
         let _ = panic::catch_unwind(AssertUnwindSafe(|| {
             self.spill.operation_done(sender, reserve, &removal);
         }));
-        finished(SpillReadResult {
-            request,
-            data,
-            removal,
-        });
+        (data, removal)
     }
 
     fn read_job(
@@ -589,12 +613,12 @@ impl Packer {
         }
     }
 
-    /// Has `part`, the next of a copy's lines, added to `gathering` on the
+    /// Has `portion`, the next of a copy's lines, added to `gathering` on the
     /// worker thread, and `reply` told what that came to. `false`, and nothing
     /// told, when the worker takes no more jobs.
     pub(crate) fn read_copy(
         &self,
-        part: HeldPart,
+        portion: Portion,
         gathering: Gathering,
         reservation: Reserved,
         reply: impl FnOnce(CopyOutcome) + Send + 'static,
@@ -602,7 +626,7 @@ impl Packer {
         self.submit(
             Priority::Background,
             Job::Copy(CopyWork {
-                part,
+                portion,
                 gathering,
                 reservation,
                 reply: Box::new(reply),
