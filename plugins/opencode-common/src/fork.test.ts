@@ -10,6 +10,7 @@ import {
   type FakeRun,
 } from "./fakeOpencode.test-support";
 import { forkInto, type ForkRequest } from "./fork";
+import { isV2Export } from "./rekey";
 import { recipeV1, recipeV2 } from "./forkRecipe";
 
 /**
@@ -261,6 +262,62 @@ describe("a 2.x fork", () => {
     }
   });
 
+  it("cancels after staging without submitting the import", async () => {
+    const fake = v2();
+    const onRollback = vi.fn();
+    await expect(forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => fake.files.size > 0, onRollback },
+    })).rejects.toThrow("cancelled");
+    expect(fake.removed).toEqual([SCRATCH]);
+    expect(fake.runs.map(verb)).toEqual(["export", "export"]);
+    expect(onRollback).not.toHaveBeenCalled();
+    expect([...fake.sessions.keys()]).toEqual([SRC]);
+  });
+
+  it.each([true, false])("verifies ownership again before rollback (replaced=%s)", async (replaced) => {
+    const fake = v2();
+    const onRollback = vi.fn<(undo: (unbound: () => boolean) => Promise<void>) => void>();
+    const id = await forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => false, onRollback },
+    });
+    if (replaced) fake.sessions.set(id, v2Session(id, TARGET));
+    expect(onRollback).toHaveBeenCalledOnce();
+    await onRollback.mock.calls[0][0](() => true);
+    expect(fake.sessions.has(id)).toBe(replaced);
+    expect(fake.sessions.get(SRC)).toEqual(v2Session(SRC, "/repo/source"));
+    expect(fake.runs.filter(run => run.args[1] === "delete").map(run => run.args[2]))
+      .toEqual(replaced ? [] : [id]);
+  });
+
+  it.each(["edited", "bound"])("keeps a clone that was %s before deletion", async (reason) => {
+    const fake = v2();
+    const onRollback = vi.fn<(undo: (unbound: () => boolean) => Promise<void>) => void>();
+    const id = await forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => false, onRollback },
+    });
+    if (reason === "edited") {
+      const session = fake.sessions.get(id);
+      if (!isV2Export(session)) throw new Error("Missing session");
+      session.messages[0].text = "new content under the original ID";
+    }
+    await onRollback.mock.calls[0][0](() => reason !== "bound");
+    expect(fake.sessions.has(id)).toBe(true);
+    expect(fake.runs.some(run => run.args[1] === "delete")).toBe(false);
+  });
+
+  it("accepts reordered object fields in the server export", async () => {
+    const fake = v2();
+    const onRollback = vi.fn<(undo: (unbound: () => boolean) => Promise<void>) => void>();
+    const id = await forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => false, onRollback },
+    });
+    const copy = fake.sessions.get(id);
+    if (!isV2Export(copy)) throw new Error("Missing session");
+    copy.messages[0] = { text: copy.messages[0].text, ...copy.messages[0] };
+    await onRollback.mock.calls[0][0](() => true);
+    expect(fake.sessions.has(id)).toBe(false);
+  });
+
   it("reconciles an import whose reply was lost without repeating the write", async () => {
     const fake = v2();
     const run = fake.ports.services.sessions.spawn;
@@ -269,7 +326,11 @@ describe("a 2.x fork", () => {
         if (opts.args?.[1] !== "import" || event.type === "exit") emit(event);
       }),
     );
-    const id = await forkInto(fake.ports, recipeV2, request);
+    const onRollback = vi.fn();
+    const id = await forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => false, onRollback },
+    });
+    expect(onRollback).toHaveBeenCalledOnce();
     expect(fake.sessions.has(id)).toBe(true);
     expect(fake.runs.map(verb)).toEqual(["export", "export", "import", "export"]);
     expect(fake.removed).toEqual([SCRATCH]);
@@ -283,7 +344,11 @@ describe("a 2.x fork", () => {
         return undefined;
       },
     });
-    await expect(forkInto(fake.ports, recipeV2, request)).rejects.toThrow("connection lost");
+    const onRollback = vi.fn();
+    await expect(forkInto(fake.ports, recipeV2, {
+      ...request, preparation: { handoff: "operation-1", cancelled: () => false, onRollback },
+    })).rejects.toThrow("connection lost");
+    expect(onRollback).not.toHaveBeenCalled();
     expect(fake.runs.map(verb)).toEqual(["export", "export", "import", "export"]);
     expect(fake.removed).toEqual([SCRATCH]);
   });
