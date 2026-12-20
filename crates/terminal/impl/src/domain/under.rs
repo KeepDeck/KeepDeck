@@ -1,4 +1,4 @@
-//! The word and the line under a pointer, read on the screen by parts: a
+//! The word, the line and the link under a pointer, read on the screen by parts: a
 //! part of the history may not be in memory, and the reading goes on once it
 //! is loaded.
 //!
@@ -11,17 +11,23 @@
 //! - **A line** stands on its rows being where they were; only the one under
 //!   the pointer has to read the same, as a program may be writing on the
 //!   rest.
-//! - **Between the parts** only numbers are kept: how far the reading came,
-//!   and which rows were found the same. What the history holds stays as it
-//!   is until the screen is of another revision, when all is read again; the
-//!   live screen's part is read anew each time, so an answer's is of one
-//!   moment.
+//! - **A link** stands on every row the text it was found in reaches
+//!   ([`link`]).
+//! - **Between the parts** are kept how far the reading came and which rows
+//!   were found the same, and of a link the text around it: no line whole.
+//!   What the history holds stays as it is until the screen is of another
+//!   revision, when all is read again; the live screen's part is read anew
+//!   each time, so an answer's is of one moment.
 //! - **A frame being printed again** after a wipe has its lines' numbers for
 //!   a while only: nothing is read until it is closed.
 
+mod link;
+
+pub use link::{LinkRead, LinkTold};
+
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{LineNo, Need, RowId, ScanStop, Toward, VtEmulator};
+use keepdeck_vt::{LineNo, LineText, Need, RowId, ScanStop, Toward, VtEmulator};
 
 use super::display::Drawn;
 use super::frame::{RowPrint, TextPoint};
@@ -59,6 +65,23 @@ struct Mark {
     print: RowPrint,
     /// It was found the same in the history, which keeps it so.
     kept: bool,
+}
+
+impl Mark {
+    /// Whether what goes from `from` to `to` has cells on it, or ends where
+    /// it starts, or starts where it ends.
+    fn touches(&self, from: TextPoint, to: TextPoint) -> bool {
+        let line = self.id.line;
+        let start = TextPoint {
+            line,
+            col: self.start,
+        };
+        let end = TextPoint {
+            line,
+            col: self.end.unwrap_or(LINE_END),
+        };
+        start <= to && from <= end
+    }
 }
 
 /// What of a frame an answer may stand on, with the frame let go: its rows,
@@ -102,6 +125,34 @@ impl Seen {
             under,
             revision: None,
         }
+    }
+
+    /// Whether no row past the frame's, of which it took all, is touched
+    /// ([`Mark::touches`]) by what goes from `from` to `to`.
+    fn covers(&self, from: TextPoint, to: TextPoint) -> bool {
+        let (Some(top), Some(bottom)) = (self.rows.first(), self.rows.last()) else {
+            return false;
+        };
+        // Where the row above ends, and the row below starts.
+        let above = if top.start > 0 {
+            Some(TextPoint {
+                line: top.id.line,
+                col: top.start,
+            })
+        } else {
+            beside(top.id.line, Toward::Older).map(|line| TextPoint {
+                line,
+                col: LINE_END,
+            })
+        };
+        let below = match bottom.end {
+            Some(col) => Some(TextPoint {
+                line: bottom.id.line,
+                col,
+            }),
+            None => beside(bottom.id.line, Toward::Newer).map(|line| TextPoint { line, col: 0 }),
+        };
+        above.is_none_or(|end| end < from) && below.is_none_or(|start| to < start)
     }
 
     /// Whether the reading starts anew on `screen` as it is `now`: nothing
@@ -159,6 +210,61 @@ impl Seen {
     }
 }
 
+/// The number after `line`'s toward `toward`.
+fn beside(line: LineNo, toward: Toward) -> Option<LineNo> {
+    let next = match toward {
+        Toward::Older => line.0.checked_sub(1),
+        Toward::Newer => line.0.checked_add(1),
+    };
+    next.map(LineNo)
+}
+
+/// The way a reading goes along the lines, across the loads of their records.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lines {
+    /// The line a record is being loaded for.
+    awaited: Option<LineNo>,
+}
+
+impl Lines {
+    /// Has `visit` read line `from` and those after it toward `toward`, one
+    /// by one, until it breaks: whether it did before a line that is not
+    /// held. Never is the one beyond taken for that line; and the one waited
+    /// for, gone while its record was loaded, leaves the reading untold.
+    fn follow(
+        &mut self,
+        screen: &mut VtEmulator,
+        from: LineNo,
+        toward: Toward,
+        mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> Result<bool, Untold> {
+        let mut next = Some(from);
+        let mut broke = false;
+        let end = screen.try_scan(from, toward, |at, text| {
+            if next != Some(at) {
+                return ControlFlow::Break(());
+            }
+            next = beside(at, toward);
+            let flow = visit(at, text);
+            broke = flow.is_break();
+            flow
+        });
+        if broke {
+            return Ok(true);
+        }
+        if let ControlFlow::Break(ScanStop::Need { need, from, .. }) = end {
+            if next == Some(from) {
+                self.awaited = next;
+                return Err(Untold::Need(need));
+            }
+        }
+        if next.is_some() && next == self.awaited {
+            return Err(Untold::Lost);
+        }
+        Ok(false)
+    }
+}
+
 /// A reading of the word under a pointer. Its line is of one record, so it
 /// is read whole each time.
 #[derive(Clone, Debug)]
@@ -166,8 +272,7 @@ pub struct WordRead {
     seen: Seen,
     row: Unit,
     cell: u32,
-    /// Its line was held, and is waited for.
-    awaited: bool,
+    lines: Lines,
 }
 
 impl WordRead {
@@ -177,7 +282,7 @@ impl WordRead {
             seen: Seen::of(drawn, place, |at| at == line),
             row: place.row,
             cell: place.word_cell(u32::from(drawn.source.cols)),
-            awaited: false,
+            lines: Lines::default(),
         }
     }
 
@@ -185,34 +290,24 @@ impl WordRead {
     /// column.
     pub fn step(&mut self, screen: &mut VtEmulator, now: Moment) -> Result<Option<Word>, Untold> {
         if self.seen.begin(screen, now)? {
-            self.awaited = false;
+            self.lines = Lines::default();
         }
         let (row, cell) = (self.row, self.cell);
         let (line, cols) = (row.start.line, u32::from(self.seen.cols));
-        let mut read = None;
-        let end = screen.try_scan(line, Toward::Newer, |at, text| {
-            read = (at == line).then(|| word_at(text, line, cell, row, cols));
+        let mut word = None;
+        let held = self.lines.follow(screen, line, Toward::Newer, |_, text| {
+            word = word_at(text, line, cell, row, cols);
             ControlFlow::Break(())
-        });
-        let Some(word) = read else {
-            return Err(match end {
-                ControlFlow::Break(ScanStop::Need { need, from, .. }) if from == line => {
-                    self.awaited = true;
-                    Untold::Need(need)
-                }
-                _ if self.awaited => Untold::Lost,
-                _ => Untold::Changed,
-            });
-        };
+        })?;
+        if !held {
+            return Err(Untold::Changed);
+        }
         // Spaces stay on their row; a word goes on into the next while
         // nothing there ends it.
         let spread = word.filter(|word| !word.blank).map(|word| word.unit);
         let under = self.seen.under;
         let stands = |index: usize, row: &Mark| {
-            index == under
-                || spread.is_some_and(|unit| {
-                    row.start <= unit.end.col && unit.start.col <= row.end.unwrap_or(LINE_END)
-                })
+            index == under || spread.is_some_and(|unit| row.touches(unit.start, unit.end))
         };
         self.seen.check(screen, stands, |_| true)?;
         Ok(word)
@@ -227,8 +322,7 @@ pub struct LineRead {
     line: LineNo,
     older: Walk,
     newer: Walk,
-    /// The piece a record is being loaded for.
-    awaited: Option<LineNo>,
+    lines: Lines,
 }
 
 impl LineRead {
@@ -239,7 +333,7 @@ impl LineRead {
             line,
             older: Walk::older(line),
             newer: Walk::newer(line),
-            awaited: None,
+            lines: Lines::default(),
         }
     }
 
@@ -249,13 +343,13 @@ impl LineRead {
         if self.seen.begin(screen, now)? {
             self.older = Walk::older(self.line);
             self.newer = Walk::newer(self.line);
-            self.awaited = None;
+            self.lines = Lines::default();
         }
         let under = self.seen.under;
         let own = |index: usize| index == under;
         self.seen.check(screen, |index, _| own(index), own)?;
-        let first = self.older.go(screen, &mut self.awaited)?;
-        let last = self.newer.go(screen, &mut self.awaited)?;
+        let first = self.older.go(screen, &mut self.lines)?;
+        let last = self.newer.go(screen, &mut self.lines)?;
         let pieces = first..=last;
         self.seen
             .check(screen, |_, row| pieces.contains(&row.id.line), own)?;
@@ -282,16 +376,12 @@ impl LineRead {
         }
         let line = self.line;
         let mut joins = false;
-        let end = screen.try_scan(line, Toward::Older, |at, text| {
-            joins = at == line && text.continues();
+        self.lines.follow(screen, line, Toward::Older, |_, text| {
+            joins = text.continues();
             ControlFlow::Break(())
-        });
-        match end {
-            ControlFlow::Break(ScanStop::Need { need, from, .. }) if from == line => {
-                return Err(Untold::Need(need));
-            }
-            _ if !joins => return Err(Untold::Changed),
-            _ => {}
+        })?;
+        if !joins {
+            return Err(Untold::Changed);
         }
         self.older.crossed = line >= screen.view().live();
         Ok(())
@@ -327,46 +417,29 @@ impl Walk {
         Walk {
             toward: Toward::Newer,
             edge: line,
-            next: line.0.checked_add(1).map(LineNo),
+            next: beside(line, Toward::Newer),
             crossed: false,
         }
     }
 
     /// Past piece `at`, which `continues` the one before it or starts a line.
     fn pass(&mut self, at: LineNo, continues: bool) {
-        self.next = match self.toward {
-            Toward::Older => {
-                self.edge = at;
-                at.0.checked_sub(1).map(LineNo).filter(|_| continues)
-            }
-            Toward::Newer => {
-                if continues {
-                    self.edge = at;
-                }
-                at.0.checked_add(1).map(LineNo).filter(|_| continues)
-            }
-        };
+        if continues || self.toward == Toward::Older {
+            self.edge = at;
+        }
+        self.next = beside(at, self.toward).filter(|_| continues);
     }
 
     /// Goes on to the line's end that way: its last piece held. What it
     /// passed of the history is kept for the next time, when a record has to
-    /// be loaded first; what it passed of the live screen is not. A line that
-    /// is not held ends it, and never the one beyond is taken for it; the one
-    /// `awaited`, gone while its record was loaded, leaves the line untold.
-    fn go(
-        &mut self,
-        screen: &mut VtEmulator,
-        awaited: &mut Option<LineNo>,
-    ) -> Result<LineNo, Untold> {
-        let live = screen.view().live();
+    /// be loaded first; what it passed of the live screen is not.
+    fn go(&mut self, screen: &mut VtEmulator, lines: &mut Lines) -> Result<LineNo, Untold> {
+        let (live, toward) = (screen.view().live(), self.toward);
         let mut now = *self;
         let Some(from) = now.next else {
             return Ok(now.edge);
         };
-        let end = screen.try_scan(from, self.toward, |at, text| {
-            if now.next != Some(at) {
-                return ControlFlow::Break(());
-            }
+        lines.follow(screen, from, toward, |at, text| {
             now.pass(at, text.continues());
             if at < live {
                 *self = now;
@@ -377,16 +450,7 @@ impl Walk {
                 Some(_) => ControlFlow::Continue(()),
                 None => ControlFlow::Break(()),
             }
-        });
-        if let ControlFlow::Break(ScanStop::Need { need, from, .. }) = end {
-            if now.next == Some(from) {
-                *awaited = Some(from);
-                return Err(Untold::Need(need));
-            }
-        }
-        if now.next.is_some() && now.next == *awaited {
-            return Err(Untold::Lost);
-        }
+        })?;
         Ok(now.edge)
     }
 }
