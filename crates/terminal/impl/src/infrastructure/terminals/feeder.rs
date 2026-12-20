@@ -64,7 +64,6 @@ mod window;
 pub(super) use self::opening::LinkAnswer;
 
 use std::collections::{BTreeMap, VecDeque};
-use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -75,12 +74,12 @@ use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{
-    MouseTracking, PackOutcome, Packed, SeekFrom, SeekResult, Setup, Toward, VtEmulator, Wheel,
+    MouseTracking, PackOutcome, Packed, SeekFrom, SeekResult, Setup, VtEmulator, Wheel,
 };
 
 use super::shown::Shown;
 use super::{Common, Credit, Out, Outs};
-use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead, Text};
+use crate::domain::clipboard::{self, Clipboard, Copied, PasteboardNext, PasteboardRead};
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
 use crate::domain::frame::{Caret, Thumb};
 use crate::domain::gesture::CssPoint;
@@ -682,30 +681,25 @@ impl Feeder {
         }
     }
 
-    /// What `copying` reads put on the clipboard: the text of the shown
-    /// buffer — the history and the screen, or the alternate screen alone —
-    /// from its first line held, as the domain's [`Text`] builds it, or the
-    /// text of a view's selection, as the domain's selection reads it at
-    /// the view's width; nothing for no text, or a fallen screen.
+    /// What `copying` reads put on the clipboard, whole or not at all: the
+    /// text of the shown buffer ([`clipboard::buffer`]), or the text of a
+    /// view's selection, as the domain's selection reads it at the view's
+    /// width; nothing for no text, or a fallen screen.
     fn copy(&mut self, copying: Copying) -> Copied {
         let Some(screen) = &mut self.screen else {
             return Copied::Nothing;
         };
         let clip = match copying {
-            Copying::Buffer => {
-                let mut text = Text::default();
-                let first = screen.view().first();
-                screen.scan(first, Toward::Newer, |_, line| {
-                    text.push(line);
-                    ControlFlow::Continue(())
-                });
-                text.done()
-            }
+            Copying::Buffer => clipboard::buffer(screen),
             Copying::Selection(view) => views::selection(&self.views, view)
-                .and_then(|(selection, width)| selection::copy(screen, &selection, width)),
+                .map_or(Ok(None), |(selection, width)| {
+                    selection::copy(screen, &selection, width)
+                }),
         };
-        let Some(clip) = clip else {
-            return Copied::Nothing;
+        let clip = match clip {
+            Ok(Some(clip)) => clip,
+            Ok(None) => return Copied::Nothing,
+            Err(refused) => return refused.into(),
         };
         let copied = clip.copied();
         self.clipboard.write(clip.text);

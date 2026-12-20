@@ -577,9 +577,9 @@ impl Terminals {
     /// `session`'s whole shown buffer copied to the clipboard by its
     /// feeder, after everything given it before and once an update its
     /// program holds open is shown; `done` hears what was handed to the
-    /// clipboard, on that feeder's thread — [`Copied::Nothing`] at once for
-    /// a session not open — and is dropped unheard if the app closes or the
-    /// terminal is released first.
+    /// clipboard — a whole text, or nothing and why — on that feeder's
+    /// thread, [`Copied::Nothing`] at once for a session not open, and is
+    /// dropped unheard if the app closes or the terminal is released first.
     pub fn copy(&self, session: SessionId, done: impl FnOnce(Copied) + Send + 'static) {
         self.copying(session, Copying::Buffer, Box::new(done));
     }

@@ -164,7 +164,9 @@ fn all_is_the_first_line_s_start_to_the_last_s_end() {
 // ---- copy ----
 
 fn copied(em: &mut VtEmulator, selection: Selection, width: usize) -> Option<String> {
-    copy(em, &selection, width).map(|clip| clip.text)
+    copy(em, &selection, width)
+        .expect("read whole, within the limit")
+        .map(|clip| clip.text)
 }
 
 fn run(from: TextPoint, to: TextPoint) -> Selection {

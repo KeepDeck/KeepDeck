@@ -302,7 +302,8 @@ impl Hit {
 }
 
 /// The Find a search runs: one that offers the selection searches the
-/// selection's text when it lies within one line and holds some text.
+/// selection's text when it lies within one line and holds some text, all of
+/// it read; else its own query stays.
 pub fn offer(
     search: Search,
     screen: &mut VtEmulator,
@@ -320,7 +321,9 @@ pub fn offer(
                     let (start, end) = selection.range();
                     start.line == end.line
                 })
-                .and_then(|(selection, width)| selection::copy(screen, &selection, width))
+                .and_then(|(selection, width)| {
+                    selection::copy(screen, &selection, width).ok().flatten()
+                })
                 .map(|clip| clip.text)
                 .filter(|text| !text.is_empty());
             Search::Find {
