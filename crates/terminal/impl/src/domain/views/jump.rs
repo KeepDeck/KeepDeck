@@ -278,8 +278,9 @@ impl Views {
 }
 
 /// The exact height's `answer` to `wanted`: a place is kept with the intent,
-/// for the same attempt; a refusal ends the intent alone, with nothing drawn
-/// and what the view owes still owed.
+/// for the same attempt, and the view drawn there — by the screen's change
+/// that ends it while an update is held. A refusal ends the intent alone,
+/// with nothing drawn and what the view owes still owed.
 pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
     if state.wanted(wanted.view) != Some(wanted) {
         // Of another share, width, attempt or screen, or of no wait at all.
@@ -289,18 +290,26 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     let Some(row) = next.rows.get_mut(&wanted.view) else {
         return stay();
     };
-    row.jump = match answer {
-        Answer::Placed(place) => Some(Intent {
-            down: wanted.down,
-            found: Some(Found {
-                revision: wanted.revision,
-                place,
-                top: None,
-            }),
-        }),
-        Answer::Refused => None,
+    let Answer::Placed(place) = answer else {
+        row.jump = None;
+        return to(next);
     };
-    to(next)
+    row.jump = Some(Intent {
+        down: wanted.down,
+        found: Some(Found {
+            revision: wanted.revision,
+            place,
+            top: None,
+        }),
+    });
+    // What was read, or could not be, for a place found before it on another
+    // screen says nothing of this one. The draw may take over that read, so
+    // it is withdrawn after.
+    let read = row.read.cancel(wanted.view);
+    row.read = FrameRead::Idle;
+    row.gathering = None;
+    row.reseated = false;
+    read.into_iter().fold(next.drawn([wanted.view]), Next::run)
 }
 
 /// What the queue of counts is told as the views go from `before` to
@@ -308,8 +317,6 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
 /// another target, or with the place found for it gone. A view drawn again
 /// as it was tells nothing, and one that waits on is never told to leave
 /// first.
-// Nothing tells the queue yet: no view's wait starts a count.
-#[allow(dead_code)]
 pub(crate) fn told(before: &Views, after: &Views) -> Vec<jumps::Event> {
     let gone = before
         .rows

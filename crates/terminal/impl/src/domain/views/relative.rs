@@ -22,7 +22,8 @@ impl Tail {
 }
 
 pub(crate) enum Outcome {
-    /// A thumb jump or search placement still needs the indexed seat.
+    /// A search placement still needs the indexed seat, and so does a thumb's
+    /// jump where no exact height is waited for.
     Absolute,
     Ready(Seated),
     Need { need: Need, progress: Progress },

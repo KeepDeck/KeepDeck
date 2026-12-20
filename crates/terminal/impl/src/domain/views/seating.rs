@@ -264,7 +264,8 @@ impl Views {
     /// seating it anew could ask again for records it no longer needs. Only
     /// a successful Seated spends the movement owed by this attempt. A jump
     /// seats its view where it takes it once that is known; until its height
-    /// is counted, the indexed seat does.
+    /// is counted the frame on screen stays. The alternate screen has no
+    /// history to count, and the indexed seat serves it.
     pub(crate) fn seat_frame(
         &mut self,
         screen: &RenderView<'_>,
@@ -300,7 +301,11 @@ impl Views {
             let revision = self.geometry.revision;
             match intent.seat(screen, draw, wipes, revision, progress) {
                 Landed::Seat(outcome) => return Some(outcome),
-                Landed::Unanswered => {}
+                Landed::Unanswered => {
+                    if !self.geometry.screen.is_some_and(|screen| screen.alt) {
+                        return None;
+                    }
+                }
                 Landed::Refused => {
                     self.refuse(draw.view);
                     return None;

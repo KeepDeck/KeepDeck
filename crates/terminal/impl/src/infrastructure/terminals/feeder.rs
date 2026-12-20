@@ -856,8 +856,8 @@ impl Feeder {
 
     /// The frame of output closed, the views told which buffer the screen
     /// shows and what its history holds, and whether the program asks the
-    /// cursor to blink, then that the screen changed now, and the history
-    /// packed once they drew.
+    /// cursor to blink, then that the screen changed now; a count that waited
+    /// for the close begun, and the history packed once they drew.
     fn show(&mut self, queue: &mut VecDeque<Step>) {
         let Some(screen) = &mut self.screen else {
             return;
@@ -876,6 +876,7 @@ impl Feeder {
             Step::Views(buffer),
             Step::Views(blinks),
             Step::Views(changed),
+            Step::Jumps(jumps::Event::Closed),
             Step::Pack,
             Step::Reads,
         ]);
@@ -959,11 +960,14 @@ impl Feeder {
     }
 
     /// `event` told to the views' machine, as [`Feeder::step`] tells the
-    /// terminal's.
+    /// terminal's. What it changed of the views' waits for the exact height
+    /// goes to the queue of jumps, as the next steps.
     fn step_views(&mut self, event: views::Event, queue: &mut VecDeque<Step>) {
         let Next { state, effects } = views::update(&self.views, event);
         if let Some(state) = state {
-            self.views = state;
+            let before = std::mem::replace(&mut self.views, state);
+            let told = views::jump::told(&before, &self.views);
+            queue.extend(told.into_iter().map(Step::Jumps));
         }
         self.view_timers
             .owe(views::work(&self.views), Instant::now());

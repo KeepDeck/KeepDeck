@@ -1526,6 +1526,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 if row.position != Position::Follow
                     || row.owed != 0.0
                     || row.glide.is_some()
+                    || row.jump.is_some()
                     || row.selects()
                 {
                     moved.push(view);
