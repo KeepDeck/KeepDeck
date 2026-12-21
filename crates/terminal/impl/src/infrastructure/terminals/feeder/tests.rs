@@ -1161,7 +1161,8 @@ fn held_output_stays_in_flight_until_the_holds_time_passes() {
 
 /// A write answered after the hold's time passed gives nothing back again;
 /// its body let go of lets the output be held anew, and the bodies written
-/// one after another end that hold, with no output in between.
+/// one after another end that hold and give back what it kept, with no output
+/// in between.
 #[test]
 fn a_late_answer_holds_the_output_anew_and_the_writing_lets_it_in() {
     let WriteWaiting {
@@ -1192,12 +1193,15 @@ fn a_late_answer_holds_the_output_anew_and_the_writing_lets_it_in() {
     assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
     assert!(feeder.window.holds_output(), "held anew after the release");
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "nothing given back twice");
-    // Written to the end, no timer stepped.
+    // The new hold keeps output of its own. Written to the end, no timer
+    // stepped.
+    sent(&mut feeder, b"held anew\r\n".to_vec());
+    assert!(in_flight(&feeder.credit) > NOT_HANDED, "kept by the new hold");
     settled(&mut feeder, &inbound, |message| {
         assert!(!matches!(message, Inbound::Output(_)), "no output comes");
     });
     assert!(!feeder.window.holds_output(), "let in by the writing");
-    assert_eq!(in_flight(&feeder.credit), NOT_HANDED);
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back once");
 }
 
 /// A frame opened by output let in before gives everything back at once: what
@@ -1214,6 +1218,26 @@ fn a_frame_opened_while_the_output_is_held_lets_it_in() {
     sent(feeder, CLOSE.as_bytes().to_vec());
     assert!(!look(feeder, inbound), "still no slot");
     assert!(feeder.window.holds_output(), "held again");
+}
+
+/// A screen that falls while the output is held gives everything back in the
+/// fall itself, with no timer to wait for; the hold's timer, passing later,
+/// gives back nothing more.
+#[test]
+fn a_screen_fallen_while_the_output_is_held_lets_it_in() {
+    let mut waiting = output_held();
+    let feeder = &mut waiting.feeder;
+    sent(feeder, b"held\r\n".to_vec());
+    assert!(in_flight(&feeder.credit) > NOT_HANDED);
+    assert!(feeder.guarded(|_| panic!("the screen falls, as this test asks")) == Flow::On);
+    assert!(feeder.screen.is_none(), "fallen");
+    assert!(!feeder.window.holds_output());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back in the fall");
+    while let Some(at) = feeder.window.timers.next() {
+        let passed = feeder.window.timers.due(at).expect("it passes at its time");
+        feeder.step_overload(passed);
+    }
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "and only once");
 }
 
 /// Stopped while the output is held, A closes its flight and gives nothing
