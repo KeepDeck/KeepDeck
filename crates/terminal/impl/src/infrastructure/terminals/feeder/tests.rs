@@ -514,8 +514,9 @@ fn look(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> bool {
     matches!(feeder.spilling.phase(), Phase::Active { .. }) || pump(feeder, inbound).1
 }
 
-/// A's write of its oldest body waiting for the budget, every slot of
-/// which the other terminal holds.
+/// A's history beyond its window packed, none of it written, and every
+/// slot of the budget the other terminal's: A's write of its oldest body
+/// waits for one ([`write_waiting`]).
 struct WriteWaiting {
     feeder: Feeder,
     inbound: Receiver<Inbound>,
@@ -528,7 +529,9 @@ struct WriteWaiting {
     _dir: TemporaryDir,
 }
 
-fn write_waiting() -> WriteWaiting {
+/// A's history beyond its window packed, every slot of the budget the other
+/// terminal's, one more request of its waiting, and no request of A's.
+fn history_packed() -> WriteWaiting {
     let dir = TemporaryDir::new();
     let packer = Arc::new(
         Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
@@ -560,12 +563,6 @@ fn write_waiting() -> WriteWaiting {
         !packer.is_waiting(feeder.sender, Kind::Packing),
         "A waits for no packing"
     );
-    assert!(!look(&mut feeder, &inbound), "no slot for the write");
-    assert!(
-        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
-        "the oldest body's write waits for the budget, not {:?}",
-        feeder.spilling.phase()
-    );
     WriteWaiting {
         feeder,
         inbound,
@@ -575,6 +572,20 @@ fn write_waiting() -> WriteWaiting {
         _heard: heard,
         _dir: dir,
     }
+}
+
+/// [`history_packed`], and A's write of its oldest body waiting for the
+/// budget.
+fn write_waiting() -> WriteWaiting {
+    let mut waiting = history_packed();
+    let WriteWaiting { feeder, inbound, .. } = &mut waiting;
+    assert!(!look(feeder, inbound), "no slot for the write");
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the oldest body's write waits for the budget, not {:?}",
+        feeder.spilling.phase()
+    );
+    waiting
 }
 
 /// One slot let go: the other terminal's request ahead takes it and asks
@@ -647,22 +658,26 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
 /// one, behind the other terminal's that waits, and asked only once.
 #[test]
 fn the_turn_that_releases_a_written_body_asks_for_the_next_write_behind_others() {
-    let dir = TemporaryDir::new();
-    let packer = Arc::new(
-        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
-    );
-    let (mut feeder, inbound, _heard) = feeder_over(Arc::clone(&packer));
-    packer.register(feeder.sender, feeder.waker());
-    let (wake, woken) = mpsc::channel();
-    packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
-    feeder.handle(Inbound::Output(lines(0..6_000)));
-    let screen = feeder.screen.as_mut().expect("the screen");
-    while let Some(job) = screen.take_pack_job() {
-        let _ = screen.install_packed(pack(&job));
-    }
-    feeder.pack();
-    // The oldest body's write is admitted and goes out; the worker writes
-    // it, and its answer waits ahead of the inbox, not taken yet.
+    // A's history packed here, with no slot of A's own: no packing of A's
+    // holds a slot, waits for one or has a reply to come. The other
+    // terminal gives up its request and lets every slot go: the budget is
+    // empty, and nothing waits on it.
+    let WriteWaiting {
+        mut feeder,
+        inbound,
+        packer,
+        held,
+        woken,
+        _heard,
+        _dir,
+    } = history_packed();
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    drop(held);
+    assert!(!packer.is_waiting(PACKER_OF_ALL, Kind::Packing));
+    assert!(woken.try_recv().is_err(), "the other terminal waits for nothing");
+    // The oldest body's write is admitted in the look's own turn and goes
+    // out; the worker writes it, and its answer waits ahead of the inbox,
+    // not taken yet.
     feeder.window_facts_changed();
     feeder.handle(Inbound::WindowContinue);
     assert!(
