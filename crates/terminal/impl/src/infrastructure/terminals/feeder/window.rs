@@ -515,6 +515,10 @@ impl Feeder {
         facts.overdue = self.window.overload.overdue();
         #[cfg(feature = "bench-window")]
         let first_before = self.screen.as_ref().map(|screen| screen.view().first());
+        // The spill phase as the cut is decided, before a cut clears the
+        // write wait: a budget or readiness wait stays named.
+        #[cfg(feature = "bench-window")]
+        let phase_before = self.spilling.phase();
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
@@ -549,7 +553,7 @@ impl Feeder {
                     self.request_geometry(need.reserve, queue);
                 }
                 #[cfg(feature = "bench-window")]
-                self.trace_cut("trim", through, outcome, &facts, first_before);
+                self.trace_cut("trim", through, outcome, &facts, first_before, phase_before);
                 if let Some(WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)) = outcome {
                     if !self.lost {
                         // The first lines lost: told now, as no output may
@@ -562,7 +566,7 @@ impl Feeder {
             Decision::MakeRoom { through } => {
                 let outcome = self.cut_shown(WindowAction::TrimShown { through }, tail, queue);
                 #[cfg(feature = "bench-window")]
-                self.trace_cut("make-room", through, outcome, &facts, first_before);
+                self.trace_cut("make-room", through, outcome, &facts, first_before, phase_before);
                 if outcome.is_some() {
                     self.spill_event(spilling::Event::MadeRoom);
                 }
@@ -570,7 +574,7 @@ impl Feeder {
             Decision::Evict { through } => {
                 let _outcome = self.cut_shown(WindowAction::Evict { through }, tail, queue);
                 #[cfg(feature = "bench-window")]
-                self.trace_cut("evict", through, _outcome, &facts, first_before);
+                self.trace_cut("evict", through, _outcome, &facts, first_before, phase_before);
             }
             Decision::EndCopy => {
                 self.window_wait_clear();
@@ -638,8 +642,8 @@ impl Feeder {
     /// One line on the standard error for a cut the policy chose and VT
     /// applied — `trim`, `make-room` or `evict` through `through` — in a
     /// bench build only: by what `facts` held when it was decided, every
-    /// reason that was true, and the first held line before it, after it
-    /// and after the last cut traced. Nothing is read of the history beyond
+    /// reason that was true, the spill phase `phase` then, and the first
+    /// held line before it, after it and after the last cut traced. Nothing is read of the history beyond
     /// what was gathered for the decision.
     #[cfg(feature = "bench-window")]
     fn trace_cut(
@@ -649,6 +653,7 @@ impl Feeder {
         outcome: Option<WindowOutcome>,
         facts: &Facts,
         first_before: Option<LineNo>,
+        phase: Phase,
     ) {
         let applied = match outcome {
             Some(WindowOutcome::Applied) => "applied",
@@ -705,7 +710,7 @@ impl Feeder {
             line(first_after),
             line(since),
             facts.write,
-            self.spilling.phase(),
+            phase,
             held(memory, policy::Memory::waiting),
             held(memory, |memory| memory.in_flight),
             held(memory, |memory| memory.retained),
