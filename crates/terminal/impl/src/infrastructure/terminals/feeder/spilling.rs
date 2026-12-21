@@ -133,7 +133,11 @@ impl Feeder {
                             }
                         }
                     }
-                    Effect::Withdraw => self.withdraw_spill_wait(),
+                    Effect::Withdraw => {
+                        #[cfg(feature = "bench-window")]
+                        self.passage_withdrawn();
+                        self.withdraw_spill_wait();
+                    }
                     Effect::Remove { reserve } => {
                         if !self.send_removal(reserve) {
                             let refused = Event::RemovalResult {
@@ -159,7 +163,11 @@ impl Feeder {
         keep: usize,
         target: u64,
     ) -> Option<(Event, Settlement)> {
+        #[cfg(feature = "bench-window")]
+        self.passage_take(target);
         if self.screen.is_none() {
+            #[cfg(feature = "bench-window")]
+            self.passage_dropped();
             self.window.clear_write_wait();
             self.window.no_job(target);
             return Some((Event::NoJob { attempt }, Settlement::default()));
@@ -171,6 +179,8 @@ impl Feeder {
         };
         let tail = self.window.current_tail();
         let mut estimated = false;
+        #[cfg(feature = "bench-window")]
+        let took = Instant::now();
         let outcome = {
             let screen = self.screen.as_mut().expect("screen checked above");
             let packer = &*self.packer;
@@ -183,6 +193,12 @@ impl Feeder {
                 packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
             })
         };
+        #[cfg(feature = "bench-window")]
+        self.passage_took(took, matches!(outcome, SpillOutcome::Waiting));
+        #[cfg(feature = "bench-window")]
+        if matches!(outcome, SpillOutcome::NoJob | SpillOutcome::Refused(_)) {
+            self.passage_dropped();
+        }
         match outcome {
             SpillOutcome::NoJob => {
                 self.window.clear_write_wait();
@@ -203,10 +219,14 @@ impl Feeder {
             SpillOutcome::Issued { job, token } => {
                 self.window.clear_write_wait();
                 let (written, freed) = (self.inbox.clone(), self.inbox.clone());
+                #[cfg(feature = "bench-window")]
+                let mark = self.passage_issued();
                 let sent = self.packer.write_spill(
                     job,
                     token,
                     move |result| {
+                        #[cfg(feature = "bench-window")]
+                        mark();
                         let _ = written.send(Inbound::SpillWritten(result));
                     },
                     move || {
@@ -216,6 +236,8 @@ impl Feeder {
                 if sent {
                     None
                 } else {
+                    #[cfg(feature = "bench-window")]
+                    self.passage_dropped();
                     Some((Event::Closed, Settlement::default()))
                 }
             }
@@ -277,6 +299,8 @@ impl Feeder {
             drop(reservation);
             return Flow::On;
         }
+        #[cfg(feature = "bench-window")]
+        let (handled, accepted_before) = (Instant::now(), self.window_written());
         let attempt = AttemptId(reserve.id);
         let mut settlement = Settlement {
             reserve: Some(reserve),
@@ -305,6 +329,11 @@ impl Feeder {
         };
         self.apply_spill_outcome(event, settlement);
         self.window_facts_changed();
+        #[cfg(feature = "bench-window")]
+        {
+            let accepted = self.window_written() > accepted_before;
+            self.passage_answered(handled, accepted);
+        }
         Flow::On
     }
 

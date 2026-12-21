@@ -34,8 +34,11 @@ use crate::infrastructure::terminals::Cleared;
 /// count from the first terminal the process opened.
 #[cfg(feature = "bench-window")]
 mod cut_trace {
-    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::{Arc, LazyLock};
     use std::time::Instant;
+
+    use crate::infrastructure::packer::write_cost;
 
     pub(super) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -65,6 +68,112 @@ mod cut_trace {
 
     /// How many finished records make one stretch.
     pub(super) const STRETCH: u64 = 512;
+
+    /// How many accepted records make one step of the write's way, told until
+    /// the first cut.
+    pub(super) const STEP: u64 = 16;
+
+    /// One terminal's write requests on their way, in fixed sums: the one
+    /// open now, when the last was answered, and what those done and those
+    /// dropped took.
+    #[derive(Default)]
+    pub(super) struct Passage {
+        pub(super) request: Option<Request>,
+        /// When the last accepted answer was handled: the pause before the
+        /// next request runs from it.
+        pub(super) answered: Option<Instant>,
+        pub(super) now: Spent,
+        pub(super) told: Spent,
+        /// Where the worker leaves the time of its answer.
+        pub(super) reply: Arc<Reply>,
+    }
+
+    /// The request for one body's write, from its first take, across the
+    /// attempts it waits through, to its answer.
+    #[derive(Clone, Copy)]
+    pub(super) struct Request {
+        pub(super) target: u64,
+        pub(super) began: Instant,
+        /// The time its takes spent in VT.
+        pub(super) take_ns: u64,
+        pub(super) waited: bool,
+        /// When its job went to the worker.
+        pub(super) issued: Option<Instant>,
+    }
+
+    /// The worker's answer to the job in flight: when it was sent, in
+    /// nanoseconds from [`START`], and how long the job itself ran.
+    #[derive(Default)]
+    pub(super) struct Reply {
+        at_ns: AtomicU64,
+        job_ns: AtomicU64,
+    }
+
+    impl Reply {
+        /// Called by the reply, on the worker's thread, right after the job.
+        pub(super) fn mark(&self) {
+            self.at_ns.store(since_start(Instant::now()), Relaxed);
+            self.job_ns.store(write_cost::LAST_NS.load(Relaxed), Relaxed);
+        }
+
+        pub(super) fn read(&self) -> (u64, u64) {
+            (self.at_ns.load(Relaxed), self.job_ns.load(Relaxed))
+        }
+    }
+
+    pub(super) fn since_start(at: Instant) -> u64 {
+        nanos(*START, at)
+    }
+
+    pub(super) fn nanos(from: Instant, to: Instant) -> u64 {
+        u64::try_from(to.saturating_duration_since(from).as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    /// The sums: of the requests done — accepted — by part of their way; the
+    /// pauses after them; the requests dropped before an accepted answer;
+    /// the worker's packing.
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct Spent {
+        pub(super) done: u64,
+        pub(super) waited: u64,
+        pub(super) budget_ns: u64,
+        pub(super) take_ns: u64,
+        pub(super) queue_ns: u64,
+        pub(super) worker_ns: u64,
+        pub(super) delivery_ns: u64,
+        pub(super) handle_ns: u64,
+        pub(super) pauses: u64,
+        pub(super) pause_ns: u64,
+        pub(super) dropped: u64,
+        /// Of them, those whose job went to the worker.
+        pub(super) dropped_issued: u64,
+        pub(super) dropped_ns: u64,
+        pub(super) packs: u64,
+        pub(super) pack_ns: u64,
+    }
+
+    impl Spent {
+        /// What came since `told`.
+        pub(super) fn since(&self, told: &Spent) -> Spent {
+            Spent {
+                done: self.done - told.done,
+                waited: self.waited - told.waited,
+                budget_ns: self.budget_ns - told.budget_ns,
+                take_ns: self.take_ns - told.take_ns,
+                queue_ns: self.queue_ns - told.queue_ns,
+                worker_ns: self.worker_ns - told.worker_ns,
+                delivery_ns: self.delivery_ns - told.delivery_ns,
+                handle_ns: self.handle_ns - told.handle_ns,
+                pauses: self.pauses - told.pauses,
+                pause_ns: self.pause_ns - told.pause_ns,
+                dropped: self.dropped - told.dropped,
+                dropped_issued: self.dropped_issued - told.dropped_issued,
+                dropped_ns: self.dropped_ns - told.dropped_ns,
+                packs: self.packs - told.packs,
+                pack_ns: self.pack_ns - told.pack_ns,
+            }
+        }
+    }
 }
 
 /// Displayed history rows protected from memory pressure by the Pane window:
@@ -167,6 +276,9 @@ pub(super) struct WindowDriver {
     /// What the write cycle cost so far ([`Feeder::tell_cycle`]).
     #[cfg(feature = "bench-window")]
     cycle: cut_trace::Cycle,
+    /// How the write requests passed so far ([`Feeder::tell_passage`]).
+    #[cfg(feature = "bench-window")]
+    passage: cut_trace::Passage,
 }
 
 impl WindowDriver {
@@ -194,6 +306,8 @@ impl WindowDriver {
             },
             #[cfg(feature = "bench-window")]
             cycle: cut_trace::Cycle::default(),
+            #[cfg(feature = "bench-window")]
+            passage: cut_trace::Passage::default(),
         }
     }
 
@@ -669,6 +783,184 @@ impl Feeder {
         }
     }
 
+    /// The records accepted so far.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn window_written(&self) -> u64 {
+        self.window.cycle.written
+    }
+
+    /// A take for `target` begins: a request for another body drops the one
+    /// open, and a new request ends the pause after the last answer.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_take(&mut self, target: u64) {
+        if self
+            .window
+            .passage
+            .request
+            .is_some_and(|request| request.target == target && request.issued.is_none())
+        {
+            return;
+        }
+        self.passage_dropped();
+        let began = Instant::now();
+        let passage = &mut self.window.passage;
+        if let Some(answered) = passage.answered.take() {
+            passage.now.pauses += 1;
+            passage.now.pause_ns += cut_trace::nanos(answered, began);
+        }
+        passage.request = Some(cut_trace::Request {
+            target,
+            began,
+            take_ns: 0,
+            waited: false,
+            issued: None,
+        });
+    }
+
+    /// The take begun at `started` is over; whether it waits for the budget.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_took(&mut self, started: Instant, waits: bool) {
+        if let Some(request) = &mut self.window.passage.request {
+            request.take_ns += cut_trace::nanos(started, Instant::now());
+            request.waited |= waits;
+        }
+    }
+
+    /// The open request's job goes to the worker now: what its reply calls,
+    /// on the worker's thread, to leave the time of its answer.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_issued(&mut self) -> impl FnOnce() + Send + 'static {
+        if let Some(request) = &mut self.window.passage.request {
+            request.issued = Some(Instant::now());
+        }
+        let reply = std::sync::Arc::clone(&self.window.passage.reply);
+        move || reply.mark()
+    }
+
+    /// The open request ends without an accepted answer: it is counted
+    /// apart, none of its parts added to those done.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_dropped(&mut self) {
+        let passage = &mut self.window.passage;
+        if let Some(request) = passage.request.take() {
+            passage.now.dropped += 1;
+            passage.now.dropped_issued += u64::from(request.issued.is_some());
+            passage.now.dropped_ns += cut_trace::nanos(request.began, Instant::now());
+        }
+    }
+
+    /// The request's wait for the budget is withdrawn: one not yet with the
+    /// worker is dropped.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_withdrawn(&mut self) {
+        if self
+            .window
+            .passage
+            .request
+            .is_some_and(|request| request.issued.is_none())
+        {
+            self.passage_dropped();
+        }
+    }
+
+    /// The worker's answer, its handling begun at `handled`, is handled:
+    /// accepted, the request's parts are added to those done; else it is
+    /// dropped. Every [`cut_trace::STEP`] accepted records before the first
+    /// cut, the way is told.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn passage_answered(&mut self, handled: Instant, accepted: bool) {
+        let issued = self.window.passage.request.and_then(|request| request.issued);
+        if issued.is_none() {
+            return;
+        }
+        if !accepted {
+            self.passage_dropped();
+            return;
+        }
+        let end = Instant::now();
+        let passage = &mut self.window.passage;
+        let Some(request) = passage.request.take() else {
+            return;
+        };
+        let issued = issued.expect("checked above");
+        let (reply_ns, job_ns) = passage.reply.read();
+        let issued_ns = cut_trace::since_start(issued);
+        let spent = &mut passage.now;
+        spent.done += 1;
+        spent.waited += u64::from(request.waited);
+        spent.budget_ns += cut_trace::nanos(request.began, issued).saturating_sub(request.take_ns);
+        spent.take_ns += request.take_ns;
+        spent.queue_ns += reply_ns.saturating_sub(issued_ns).saturating_sub(job_ns);
+        spent.worker_ns += job_ns;
+        spent.delivery_ns += cut_trace::since_start(handled).saturating_sub(reply_ns);
+        spent.handle_ns += cut_trace::nanos(handled, end);
+        passage.answered = Some(end);
+        if !self.window.cycle.cut && self.window.cycle.written % cut_trace::STEP == 0 {
+            self.tell_passage("written");
+        }
+    }
+
+    /// One `kd-write-wait` line on the standard error: why it is told, the
+    /// records accepted, then the requests done so far and since the last
+    /// line — each part of their way summed, in ms, and per request, in µs —
+    /// the pauses after their answers, the requests dropped, the worker's
+    /// packing, and the request open now.
+    #[cfg(feature = "bench-window")]
+    fn tell_passage(&mut self, why: &str) {
+        use crate::infrastructure::packer::write_cost;
+        use std::sync::atomic::Ordering::Relaxed;
+        let written = self.window.cycle.written;
+        let passage = &mut self.window.passage;
+        passage.now.packs = write_cost::PACKS.load(Relaxed);
+        passage.now.pack_ns = write_cost::PACK_NS.load(Relaxed);
+        let (all, step) = (passage.now, passage.now.since(&passage.told));
+        passage.told = passage.now;
+        let (open, open_ms) = match passage.request {
+            None => ("none", 0.0),
+            Some(request) => (
+                if request.issued.is_some() { "worker" } else { "budget" },
+                request.began.elapsed().as_secs_f64() * 1e3,
+            ),
+        };
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
+        eprintln!(
+            "kd-write-wait t={:.3} session={} generation={} at={why} written={written} done={} waited={} budget_ms={:.1} take_ms={:.1} queue_ms={:.1} worker_ms={:.1} delivery_ms={:.1} handle_ms={:.1} pauses={} pause_ms={:.1} dropped={} dropped_issued={} dropped_ms={:.1} packs={} pack_ms={:.1} step_done={} step_waited={} step_budget_us={:.1} step_take_us={:.1} step_queue_us={:.1} step_worker_us={:.1} step_delivery_us={:.1} step_handle_us={:.1} step_pauses={} step_pause_us={:.1} step_dropped={} step_dropped_ms={:.1} step_packs={} step_pack_ms={:.1} open={open} open_ms={open_ms:.1}",
+            cut_trace::START.elapsed().as_secs_f64(),
+            self.session.0,
+            self.sender.generation,
+            all.done,
+            all.waited,
+            ms(all.budget_ns),
+            ms(all.take_ns),
+            ms(all.queue_ns),
+            ms(all.worker_ns),
+            ms(all.delivery_ns),
+            ms(all.handle_ns),
+            all.pauses,
+            ms(all.pause_ns),
+            all.dropped,
+            all.dropped_issued,
+            ms(all.dropped_ns),
+            all.packs,
+            ms(all.pack_ns),
+            step.done,
+            step.waited,
+            per(step.budget_ns, step.done),
+            per(step.take_ns, step.done),
+            per(step.queue_ns, step.done),
+            per(step.worker_ns, step.done),
+            per(step.delivery_ns, step.done),
+            per(step.handle_ns, step.done),
+            step.pauses,
+            per(step.pause_ns, step.pauses),
+            step.dropped,
+            ms(step.dropped_ns),
+            step.packs,
+            ms(step.pack_ns),
+        );
+    }
+
     /// One `kd-write-cycle` line on the standard error: why it is told, the records finished, the window facts gathered
     /// — calls, time, bodies they held — and the worker's spill writes, each
     /// so far and since the last line; the history's held lines now. The
@@ -738,6 +1030,7 @@ impl Feeder {
         if !self.window.cycle.cut {
             self.window.cycle.cut = true;
             self.tell_cycle("first-cut");
+            self.tell_passage("first-cut");
         }
         let first_after = self.screen.as_ref().map(|screen| screen.view().first());
         let since = std::mem::replace(&mut self.window.traced, first_after);
