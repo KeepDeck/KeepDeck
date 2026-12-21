@@ -120,6 +120,11 @@ pub const LAST_BEYOND_WINDOW_BYTES: u64 = 24 * 1024 * 1024;
 /// Provisional as well.
 pub const MOST_BEYOND_WINDOW_BYTES: u64 = 64 * 1024 * 1024;
 
+/// What the same bodies, the one being written included, come down to before
+/// output held back at their allowance is let in again ([`intake`]).
+/// Provisional as well.
+pub const RESUME_BEYOND_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Stable identity of one body in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BodyId(pub u64);
@@ -326,10 +331,16 @@ impl Memory {
         self.waiting() > self.most
     }
 
-    /// Whether the allowance is exceeded with the body being written, which
-    /// waits again if that fails: a write tried in vain ends no overload.
+    /// The waiting bytes with the body being written, which waits again if
+    /// that fails.
+    fn pending(&self) -> u64 {
+        self.waiting().saturating_add(self.in_flight)
+    }
+
+    /// Whether the allowance is exceeded with the body being written: a write
+    /// tried in vain ends no overload.
     pub fn overloaded(&self) -> bool {
-        self.waiting().saturating_add(self.in_flight) > self.limit
+        self.pending() > self.limit
     }
 
     /// Waiting bytes beyond the allowance, zero when within it.
@@ -547,6 +558,24 @@ pub enum Decision {
     /// (inclusive), whatever holds it, records on disk included, and mark the
     /// history incomplete.
     Evict { through: LineNo },
+}
+
+/// What the facts tell the overload's machine of the Pane's output, to be held
+/// back or let in: their write slot, and the memory [`Facts::memory`] counted
+/// of them. Between the two limits it is nothing, and the output stays as it
+/// is. A slot busy is no reason of its own, for either.
+pub fn intake(write: WriteState, memory: Option<Memory>) -> Option<overload::Event> {
+    let memory = match (write, memory) {
+        (WriteState::Unavailable, _) | (_, None) => return Some(overload::Event::Hindered),
+        (WriteState::Ready | WriteState::Busy(_), Some(memory)) => memory,
+    };
+    if memory.overloaded() {
+        Some(overload::Event::Crowded)
+    } else if memory.pending() <= RESUME_BEYOND_WINDOW_BYTES {
+        Some(overload::Event::Drained)
+    } else {
+        None
+    }
 }
 
 /// Decides the next action from exact facts.

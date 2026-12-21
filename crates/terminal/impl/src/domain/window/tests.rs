@@ -12,6 +12,7 @@
 
 use keepdeck_vt::{HeldRecord, LineNo, ProtectedTail};
 
+use super::overload::Overload;
 use super::*;
 
 const MIB: u64 = 1024 * 1024;
@@ -274,6 +275,28 @@ fn with_no_write_to_take_them_the_records_stay_to_the_last_limit_and_go_past_it(
     );
 }
 
+/// Past the third limit the records on disk go with the oldest history before
+/// the overload is overdue, too: with a write under way, whose body is not
+/// among those that wait, and with the slot ready, as one write alone would
+/// not be enough.
+#[test]
+fn past_the_third_limit_the_records_go_at_once_whatever_the_write_does() {
+    let at = |write, count| {
+        let mut facts = bodies(write, 100, count);
+        facts.first_recorded = Some(LineNo(0));
+        facts
+    };
+    for (facts, through) in [
+        // 49 MiB over either way: bodies 101 to 149, then 100 to 148.
+        (at(WriteState::Busy(BodyId(100)), 66), LineNo(1499)),
+        (at(WriteState::Ready, 65), LineNo(1489)),
+    ] {
+        let memory = facts.memory().expect("the boundary is ready");
+        assert_eq!(memory.waiting(), 65 * MIB);
+        assert_eq!(decide(&facts), Decision::Evict { through }, "{:?}", facts.write);
+    }
+}
+
 /// An eviction never reaches the protected tail. The bodies the tail holds
 /// do not wait, however big; and when what lies below cannot free enough,
 /// nothing goes rather than the tail.
@@ -312,6 +335,91 @@ fn an_eviction_ends_before_the_protected_tail() {
     let memory = facts.memory().expect("the boundary is ready");
     assert_eq!((memory.waiting(), memory.protected), (65 * MIB, 100 * MIB));
     assert_eq!(decide(&facts), Decision::Wait, "the tail stays");
+}
+
+/// What `facts` tell of the output.
+fn told(facts: &Facts) -> Option<overload::Event> {
+    intake(facts.write, facts.memory())
+}
+
+/// `event` told to `state`, if there is one: whether the output is held then.
+fn held_after(state: &mut Overload, event: Option<overload::Event>) -> bool {
+    if let Some(next) = event.and_then(|event| overload::update(state, event).state) {
+        *state = next;
+    }
+    state.held()
+}
+
+#[test]
+fn output_is_held_over_the_allowance_and_let_in_at_half_of_it() {
+    use overload::Event::{Crowded, Drained, Hindered};
+    // The body in flight counts as well.
+    for write in [WriteState::Ready, WriteState::Busy(BodyId(OLDEST))] {
+        for (mib, event) in [
+            (0, Some(Drained)),
+            (8, Some(Drained)),
+            (9, None),
+            (16, None),
+            (17, Some(Crowded)),
+            (70, Some(Crowded)),
+        ] {
+            assert_eq!(told(&bodies(write, OLDEST, mib)), event, "{mib} MiB, {write:?}");
+        }
+    }
+    // Whatever waits, nothing is held where nothing is written.
+    let mut facts = bodies(WriteState::Unavailable, OLDEST, 17);
+    assert_eq!(told(&facts), Some(Hindered));
+    facts.write = WriteState::Ready;
+    for boundary in [Boundary::NotReady, Boundary::FrameOpen] {
+        facts.boundary = boundary;
+        assert_eq!(told(&facts), Some(Hindered), "{boundary:?}");
+    }
+}
+
+/// The disk works: the output is held while the bodies are written and let go
+/// of one by one, each giving the hold a wait anew, down to 8 MiB.
+#[test]
+fn the_bodies_let_go_of_one_by_one_end_the_hold() {
+    let mut state = Overload::default();
+    let mut facts = bodies(WriteState::Ready, 0, 17);
+    assert!(held_after(&mut state, told(&facts)));
+    for n in 0..9 {
+        let wait = overload::work(&state);
+        facts.write = WriteState::Busy(BodyId(n));
+        assert!(held_after(&mut state, told(&facts)), "body {n} is being written");
+        assert_eq!(overload::work(&state), wait, "a write begun is no progress");
+        facts.write = WriteState::Ready;
+        facts.released(BodyId(n));
+        assert!(held_after(&mut state, Some(overload::Event::Released)));
+        assert_ne!(overload::work(&state), wait, "a body let go of is");
+        assert_eq!(held_after(&mut state, told(&facts)), n < 8, "body {n} is gone");
+    }
+}
+
+/// The budget taken by others, or an answer that does not come: the hold ends
+/// by its timer alone, a cut meanwhile gives it no more time, and the output
+/// is not held again on the same facts, nor on those after the cut.
+#[test]
+fn with_no_body_let_go_of_the_hold_ends_by_its_time_and_stays_off() {
+    for write in [WriteState::Ready, WriteState::Busy(BodyId(OLDEST))] {
+        let mut state = Overload::default();
+        let full = bodies(write, OLDEST, 70);
+        assert!(held_after(&mut state, told(&full)));
+        let wait = overload::work(&state);
+        // The oldest history cut, 17 MiB are left, the body in flight not
+        // among them: its late answer lets go of nothing.
+        let cut = bodies(write, 100, 17);
+        assert!(held_after(&mut state, told(&cut)), "{write:?}");
+        assert_eq!(overload::work(&state), wait, "a cut is no progress");
+        let stalled = wait.into_iter().find_map(|work| match work {
+            keepdeck_fsm::Work::After(_, event) => Some(event),
+            keepdeck_fsm::Work::Run(_) => None,
+        });
+        assert!(!held_after(&mut state, stalled), "{write:?}");
+        for facts in [&full, &cut, &bodies(write, 100, 8), &full] {
+            assert!(!held_after(&mut state, told(facts)), "{write:?}");
+        }
+    }
 }
 
 /// A record on the disk holding lines `first..=last`.
