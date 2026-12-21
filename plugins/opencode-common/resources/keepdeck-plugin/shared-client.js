@@ -174,6 +174,8 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
         return;
       }
       if (!admitted) return;
+      // The server heard a newer list than this terminal's: fetch again.
+      if (frame.kind === "refresh") return void catalog();
       const seq = frame.seq;
       if (typeof seq !== "number") return;
       if (frame.kind === "receipt" && typeof frame.sessionID === "string") {

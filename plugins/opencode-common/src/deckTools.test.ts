@@ -609,6 +609,49 @@ describe("tools in terminals of a shared server", () => {
     expect(JSON.stringify(host.registered())).not.toMatch(/alpha|bravo|private schema/);
   });
 
+  it("offers every session the newest list the deck gave, and has a terminal holding another fetch it again", async () => {
+    const { host, first, attach } = await setup();
+    const offered = () => host.registered().tools.map((tool) => tool.name);
+    const listed = () => deck.requests("tools/list").length;
+    expect(listed()).toBe(1);
+    // The board goes on after the first terminal listed the deck's commands.
+    // The first terminal's fetch again is held: until it lands, the newer
+    // list is offered all the same.
+    let land = () => {};
+    const held = new Promise<void>((resolve) => (land = resolve));
+    let lists = 0;
+    deck.answer((req) => req.method !== "tools/list" ? text("listed")
+      : ++lists === 1 ? listing(MAIL_SEND, TASK_LIST) : held.then(() => listing(MAIL_SEND, TASK_LIST)));
+    attach("ses_2");
+    await vi.waitFor(() => expect(listed()).toBe(3));
+    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    land();
+    // Once its terminal has the board too, the first session's call is taken.
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(3));
+    first.get.mockResolvedValueOnce(running("task_list", "list", {}));
+    expect(await host.tool("task_list")({}, call({ id: "list" }))).toMatchObject({ output: "listed" });
+    // The board goes off: a later terminal's shorter list is the one offered,
+    // and the two before it fetch again.
+    deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND) : text("sent"));
+    attach("ses_3");
+    await vi.waitFor(() => expect(listed()).toBe(6));
+    await vi.waitFor(() => expect(offered()).toEqual(["mail_send"]));
+    // Their fetches ask no terminal to fetch again: nothing more follows.
+    await settle();
+    expect(listed()).toBe(6);
+  });
+
+  it("keeps terminals with a list of their own from setting each other fetching", async () => {
+    const { attach } = await setup();
+    let lists = 0;
+    // Each fetch answered with another list, as a caller-bound list would be.
+    deck.answer((req) => req.method === "tools/list" ? listing({ ...TASK_LIST, description: "List " + ++lists }) : undefined);
+    attach("ses_2");
+    await vi.waitFor(() => expect(deck.requests("tools/list")).toHaveLength(3));
+    await settle();
+    expect(deck.requests("tools/list")).toHaveLength(3);
+  });
+
   async function libraryResult() {
     vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
     const { host, first } = await setup();
