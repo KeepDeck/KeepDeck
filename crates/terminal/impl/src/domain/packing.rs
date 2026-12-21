@@ -180,6 +180,30 @@ impl Waiting {
     }
 }
 
+/// The slots and the bytes taken: by the active reservations, or by them and
+/// requests counted in as if they were granted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Load {
+    slots: usize,
+    bytes: u64,
+}
+
+impl Load {
+    /// The one check of room: the load with `estimate` bytes more in a slot
+    /// of their own, or `None` when they do not fit. An empty budget takes a
+    /// job of any size; beside another, a slot must be free and the sum
+    /// within [`MAX_RESERVED_BYTES`], so nothing passes beside a job above it.
+    fn with(self, estimate: u64) -> Option<Load> {
+        let bytes = self.bytes.checked_add(estimate)?;
+        let fits = self.slots == 0
+            || (self.slots < MAX_RESERVATIONS && bytes <= MAX_RESERVED_BYTES);
+        fits.then_some(Load {
+            slots: self.slots + 1,
+            bytes,
+        })
+    }
+}
+
 /// One app instance's active reservations and waiting senders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packing {
@@ -233,21 +257,18 @@ impl Packing {
         self.waiting.locate(sender, kind).is_some()
     }
 
-    /// Whether `estimate` bytes may be granted now, including the lone large
-    /// job rule. Every sum is checked.
+    /// What the active reservations take.
+    fn load(&self) -> Load {
+        Load {
+            slots: self.active.len(),
+            bytes: self.used,
+        }
+    }
+
+    /// Whether `estimate` bytes may be granted now: there is a token to
+    /// issue, and room for them.
     fn fits(&self, estimate: u64) -> bool {
-        if self.next.is_none() {
-            return false;
-        }
-        if self.active.is_empty() {
-            return true;
-        }
-        estimate <= MAX_RESERVED_BYTES
-            && self.active.len() < MAX_RESERVATIONS
-            && self
-                .used
-                .checked_add(estimate)
-                .is_some_and(|total| total <= MAX_RESERVED_BYTES)
+        self.next.is_some() && self.load().with(estimate).is_some()
     }
 
     /// Grants `estimate` bytes to `sender` for `kind`, returning its token
@@ -316,16 +337,11 @@ impl Packing {
             } else {
                 visible.get(1).or_else(|| background.front())
             };
-            // With the head's job active, the lone large job has no way in:
-            // the slots and the sum are all there is to check.
-            let next = next.is_some_and(|next| {
-                self.active.len() + 1 < MAX_RESERVATIONS
-                    && self
-                        .used
-                        .checked_add(head.estimate)
-                        .and_then(|used| used.checked_add(next.estimate))
-                        .is_some_and(|total| total <= MAX_RESERVED_BYTES)
-            });
+            let next = self
+                .load()
+                .with(head.estimate)
+                .zip(next)
+                .is_some_and(|(load, next)| load.with(next.estimate).is_some());
             return Standing::Woken { next };
         }
         if self.active.len() >= MAX_RESERVATIONS {
@@ -500,3 +516,6 @@ fn settle(state: &mut Packing, effects: &mut Vec<Effect>) {
     }
     effects.push(Effect::Wake { sender, kind });
 }
+
+#[cfg(test)]
+mod tests;
