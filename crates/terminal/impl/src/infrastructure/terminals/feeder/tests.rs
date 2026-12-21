@@ -547,6 +547,14 @@ fn write_waiting() -> WriteWaiting {
     while let Some(job) = screen.take_pack_job() {
         let _ = screen.install_packed(pack(&job));
     }
+    // What A's packing waited for is packed: its own pack step finds no job
+    // and gives up its request, as it does when woken for one. The budget's
+    // queue holds no request of A's but the write's that follows.
+    feeder.pack();
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Packing),
+        "A waits for no packing"
+    );
     assert!(!look(&mut feeder, &inbound), "no slot for the write");
     assert!(
         matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
@@ -620,15 +628,25 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     let mut waiting = write_waiting();
     a_write_at_the_head(&mut waiting);
     let WriteWaiting {
-        feeder, inbound, held, ..
+        feeder,
+        inbound,
+        packer,
+        held,
+        woken,
+        ..
     } = &mut waiting;
     feeder
         .inbox
         .send(Inbound::Output(lines(6_000..6_004)))
         .expect("the inbox is open");
-    // A slot let go wakes A's write: the wake waits ahead, its nudge behind
-    // the output.
+    // A slot let go wakes A's write, the head: the wake waits ahead, its
+    // nudge behind the output.
     drop(held.remove(0));
+    assert!(woken.try_recv().is_err(), "the other's request waits behind");
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "not admitted before the wake is handled"
+    );
     let output = inbound.try_recv().expect("the output first");
     assert!(matches!(output, Inbound::Output(_)));
     assert!(feeder.receive(output) == Flow::On);
@@ -636,6 +654,14 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
         matches!(feeder.spilling.phase(), Phase::Active { .. }),
         "admitted on its wake, before the output, not {:?}",
         feeder.spilling.phase()
+    );
+    assert!(
+        packer.is_waiting(PACKER_OF_ALL, Kind::Packing),
+        "the other's request still waits, behind"
+    );
+    assert!(
+        matches!(inbound.try_recv(), Ok(Inbound::Ahead)),
+        "the nudge comes after the output, its wake handled before it"
     );
 }
 
@@ -652,7 +678,9 @@ fn a_write_wake_for_no_waiting_request_decides_nothing() {
     // something to look at on its next continuation.
     packer.withdraw(feeder.sender, Kind::Write);
     feeder.window_facts_changed();
-    // A decision now would ask for the write anew, where no slot is free.
+    assert!(inbound.try_recv().is_err(), "nothing waits in the inbox");
+    // A turn on the wake would ask for the write anew, where no slot is
+    // free, and leave the window looked at.
     assert!(feeder.receive(Inbound::Wake(Kind::Write)) == Flow::On);
     assert!(
         !packer.is_waiting(feeder.sender, Kind::Write),
@@ -660,10 +688,21 @@ fn a_write_wake_for_no_waiting_request_decides_nothing() {
     );
     assert!(
         matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
-        "the look is left to the continuation, not {:?}",
+        "nothing admitted, not {:?}",
         feeder.spilling.phase()
     );
-    assert!(inbound.try_recv().is_err(), "nothing posted");
+    // The look is left to the one continuation any change posts.
+    let continuation = inbound.try_recv().expect("the window's continuation");
+    assert!(matches!(continuation, Inbound::WindowContinue));
+    assert!(inbound.try_recv().is_err(), "and nothing else");
+    // Its ordinary turn takes the wake for none: the request, unchanged,
+    // waits for a wake of its own, and is not asked anew.
+    assert!(feeder.receive(continuation) == Flow::On);
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "the continuation asks nothing anew"
+    );
+    assert!(!matches!(feeder.spilling.phase(), Phase::Active { .. }));
 }
 
 #[test]
