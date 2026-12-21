@@ -32,7 +32,7 @@ use crate::infrastructure::terminals::tests::{
     holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
     A, CELL, CLOSE, GRID, OPEN, SCALE, WAIT,
 };
-use crate::infrastructure::terminals::{Common, Credit, Out};
+use crate::infrastructure::terminals::{Common, Credit, Out, Outs};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -65,6 +65,11 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
 
 /// The same, its history packed and written through `packer`.
 fn feeder_over(packer: Arc<Packer>) -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
+    feeder_with(packer, Arc::new(|_, _| ()))
+}
+
+/// The same, what it hands out handed to `out`.
+fn feeder_with(packer: Arc<Packer>, out: Outs) -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (inbox, inbound) = mpsc::channel();
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
@@ -79,7 +84,7 @@ fn feeder_over(packer: Arc<Packer>) -> (Feeder, Receiver<Inbound>, Receiver<Hear
         Common {
             theme: theme(),
             packer,
-            out: Arc::new(|_, _| ()),
+            out,
             clipboard: Arc::new(OrderedClipboard::over(Arc::new(Pasteboard::default()))),
             shown,
             closing: Arc::new(AtomicBool::new(false)),
@@ -697,8 +702,19 @@ fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_c
     assert!(matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }));
 }
 
+/// What A's feeder handed out since: whether its history lost lines, each
+/// time it told.
+fn history_lost(outs: &Receiver<Out>) -> Vec<Out> {
+    outs.try_iter()
+        .filter(|out| matches!(out, Out::HistoryLost { .. }))
+        .collect()
+}
+
+/// A cut VT makes, told here directly rather than chosen by the window's
+/// policy, tells the page through the feeder's own out that the history
+/// lost lines: once, as the next output shows the screen.
 #[test]
-fn a_cut_that_drops_lines_tells_the_page_the_history_lost_them() {
+fn a_cut_vt_makes_tells_the_page_once_that_the_history_lost_lines() {
     for cut in [
         WindowAction::Trim {
             through: LineNo(9),
@@ -707,14 +723,16 @@ fn a_cut_that_drops_lines_tells_the_page_the_history_lost_them() {
             through: LineNo(9),
         },
     ] {
-        let (mut feeder, inbound, heard) = feeder();
+        let (told, outs) = mpsc::channel();
+        let (mut feeder, inbound, _heard) = feeder_with(
+            Arc::new(Packer::start().expect("the packer's thread")),
+            Arc::new(move |_, out| {
+                let _ = told.send(out);
+            }),
+        );
         feeder.handle(Inbound::Output(lines(0..600)));
         replies(&mut feeder, &inbound);
-        assert!(
-            !said(&heard).contains(&Said::Out(Out::HistoryLost { lost: true })),
-            "nothing lost yet"
-        );
-        // The cut as the window's policy has it made, with no row protected.
+        assert!(history_lost(&outs).is_empty(), "{cut:?}: nothing lost before");
         let screen = feeder.screen.as_mut().expect("the screen");
         let tail = screen.protected_tail(0).expect("the tail at the width");
         let outcome = screen.apply_window(cut, 0, tail);
@@ -723,9 +741,12 @@ fn a_cut_that_drops_lines_tells_the_page_the_history_lost_them() {
             "{cut:?} applied: {outcome:?}"
         );
         feeder.handle(Inbound::Output(lines(600..601)));
-        assert!(
-            said(&heard).contains(&Said::Out(Out::HistoryLost { lost: true })),
+        assert_eq!(
+            history_lost(&outs),
+            [Out::HistoryLost { lost: true }],
             "{cut:?} told"
         );
+        feeder.handle(Inbound::Output(lines(601..602)));
+        assert!(history_lost(&outs).is_empty(), "{cut:?} told once");
     }
 }
