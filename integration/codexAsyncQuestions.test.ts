@@ -135,6 +135,15 @@ it.each([
   expect(deck.state()).toBe("question");
 });
 
+it("a compaction left running by the last turn does not take the new turn's question away", () => {
+  deck.prompt("t1", "build it");
+  deck.hook("Interrupt", "t1");
+  deck.prompt("t2", "again");
+  deck.ask("t2", "one");
+  deck.hook("PreModelRequest", "t1", { kind: "background_compaction" });
+  expect(deck.state()).toBe("question");
+});
+
 it("an answer sent after its turn ended starts a turn", () => {
   deck.prompt("t1", "build it");
   deck.ask("t1", "one");

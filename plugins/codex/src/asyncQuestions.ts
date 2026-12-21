@@ -56,6 +56,9 @@ export function foldAsyncQuestions(
       return withOpen(current, answered ? [...current.open].filter((id) => !answered.some(names(id))) : []);
     }
     case "PreModelRequest":
+      // A background compaction asks in the name of the turn that began it,
+      // and can outlive that turn.
+      if (event.kind !== "sampling") return current;
       return turn === undefined || (current && runs(current, turn)) ? current : { ...NOTHING_ASKED, turn };
     case "PostToolUse": {
       const asked = askedQuestions(event);

@@ -56,6 +56,8 @@ the 0.179.0 source, not yet verified live.
   deck types no mail nudge while a question is open.
 - **A skipped question** (Ctrl+]) reaches no hook. The pane says "Needs your
   input" until the next message or the turn's end.
+- **An approval over a question** stands until it is given. The question then
+  shows again, and is announced again.
 - **An answer given during a long tool call** reaches `UserPromptSubmit` only
   after that call, so the pane says so until then.
 
