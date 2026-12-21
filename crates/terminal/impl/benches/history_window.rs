@@ -25,7 +25,23 @@
 //! `--probes` (300) a series and `--probe-ms` (25) between two probes;
 //! `--search-secs` (120), how long a search or one move of it is waited
 //! for, `--nav` (20) moves to the older hit and as many to the newer, and
-//! `--ed3` (5) ED3s one every `--ed3-ms` (100) during a search.
+//! `--ed3` (5) ED3s one every `--ed3-ms` (100) during a search;
+//! `--reference` for the reference alone, below.
+//!
+//! The reference (`--reference`) is a run of its own: the same terminals,
+//! streams and options, filled through the real feeder and settled as
+//! always, then each terminal copied whole — before any other output or
+//! ED3 — and nothing else measured. The terminals closed, each stream goes
+//! again, the same bytes, through a VT alone with the terminal's setup and
+//! the history's limit — no window, no disk — one terminal after another.
+//! For each terminal it prints the VT's first and live line, its history
+//! depth (live less first, in the VT's lines), the lines a copy of its
+//! whole buffer takes, the real feeder's copy, the lines that copy lacks,
+//! and the real first line derived from them, both ending at the same
+//! stream's end. Lines are counted as a copy counts them: soft-wrapped rows
+//! one line, the screen in, trailing blank lines out. Its exit is 1 when a
+//! reading fails, the real feeder lacks lines or a screen fell, 2 when the
+//! fill did not settle, else 0.
 //!
 //! Each terminal is fed by a thread of its own in 64 KiB pieces made as they
 //! go, the stream never held whole, and shown in a view of its size on a
@@ -130,17 +146,17 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply};
+use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply, Text};
 use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use keepdeck_terminal::domain::frame::{CellText, CellWidth, Frame};
 use keepdeck_terminal::domain::keys::{Input, Writer};
 use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
-use keepdeck_terminal::domain::terminal::{Grid, PtyWriter};
+use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
 use keepdeck_terminal::infrastructure::packer::HistoryUsage;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
-use keepdeck_vt::Fact;
+use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
 
 use agent::{theme, Discard, Output};
 
@@ -379,6 +395,9 @@ struct Options {
     /// ED3s in the series during a search, and the time between two.
     ed3: u32,
     ed3_every: Duration,
+    /// Only the reference: the fill, through the real feeder and through a
+    /// VT alone, compared.
+    reference: bool,
 }
 
 impl Options {
@@ -399,6 +418,7 @@ impl Options {
         let mut nav: u64 = 20;
         let mut ed3: u64 = 5;
         let mut ed3_every: u64 = 100;
+        let mut reference = false;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = |name: &str| -> Result<u64, String> {
@@ -422,6 +442,7 @@ impl Options {
                 "--nav" => nav = value("--nav")?,
                 "--ed3" => ed3 = value("--ed3")?,
                 "--ed3-ms" => ed3_every = value("--ed3-ms")?,
+                "--reference" => reference = true,
                 "--bench" => {}
                 other => return Err(format!("unknown option {other:?}")),
             }
@@ -449,6 +470,7 @@ impl Options {
             nav: u32::try_from(nav).map_err(|_| "--nav is too large".to_string())?,
             ed3: u32::try_from(ed3).map_err(|_| "--ed3 is too large".to_string())?,
             ed3_every: Duration::from_millis(ed3_every),
+            reference,
         })
     }
 }
@@ -640,15 +662,28 @@ fn open(
     Ok(sessions)
 }
 
-/// `session` fed `lines` lines of its stream — and, once `rare` lines are
-/// in, its rare mark on a line of its own — then the closing title: bytes
-/// and lines handed over.
+/// `session` fed `lines` lines of its stream ([`stream`]): bytes and lines
+/// handed over.
 fn feed(
     terminals: &Terminals,
     session: SessionId,
     grid: Grid,
     lines: usize,
     rare: Option<usize>,
+) -> (usize, usize) {
+    stream(session, grid, lines, rare, |piece| terminals.output(session, piece))
+}
+
+/// `session`'s stream handed to `hand` piece by piece: `lines` lines — and,
+/// once `rare` lines are in, its rare mark on a line of its own — then the
+/// closing title. The same for the real feeder and the reference; bytes and
+/// lines handed over.
+fn stream(
+    session: SessionId,
+    grid: Grid,
+    lines: usize,
+    rare: Option<usize>,
+    mut hand: impl FnMut(Vec<u8>),
 ) -> (usize, usize) {
     let mut output = Output::new(SEED + session.0, grid, true);
     let (mut bytes, mut sent) = (0, 0);
@@ -659,15 +694,15 @@ fn feed(
             let mark = format!("{}\r\n", rare_mark(session)).into_bytes();
             bytes += mark.len();
             sent += 1;
-            terminals.output(session, mark);
+            hand(mark);
             continue;
         }
         let (piece, count) = output.take(PIECE);
         bytes += piece.len();
         sent += count;
-        terminals.output(session, piece);
+        hand(piece);
     }
-    terminals.output(session, format!("\x1b]2;{END}\x07").into_bytes());
+    hand(format!("\x1b]2;{END}\x07").into_bytes());
     (bytes, sent)
 }
 
@@ -763,46 +798,16 @@ fn copy_all(
     limit: Duration,
 ) {
     for &session in sessions {
-        while copies.try_recv().is_ok() {}
-        let (answer, answered) = mpsc::channel();
-        let start = Instant::now();
-        terminals.copy(session, move |copied| {
-            let _ = answer.send(copied);
-        });
-        let copied = match answered.recv_timeout(limit) {
-            Ok(copied) => copied,
-            Err(_) => {
-                watch.copy_failed(session, format!("no answer within {} s", limit.as_secs()));
-                println!("copy, terminal {}: NO ANSWER", session.0);
-                continue;
-            }
-        };
-        let took = start.elapsed();
-        match copied {
-            Copied::Text { lines, bytes } => {
-                match copies.recv_timeout(COPY_LANDING) {
-                    Ok(got) if got == bytes as usize => println!(
-                        "copy, terminal {}: whole text, {lines} lines, {:.1} MB in {:.2} s",
-                        session.0,
-                        f64::from(bytes) / MB,
-                        took.as_secs_f64(),
-                    ),
-                    Ok(got) => {
-                        watch.copy_failed(
-                            session,
-                            format!("{bytes} bytes said, the clipboard got {got}"),
-                        );
-                        println!("copy, terminal {}: INCOMPLETE ({got} of {bytes} bytes)", session.0);
-                    }
-                    Err(_) => {
-                        watch.copy_failed(session, "the clipboard got no text".into());
-                        println!("copy, terminal {}: NO TEXT on the clipboard", session.0);
-                    }
-                }
-            }
-            refused => {
-                watch.copy_failed(session, format!("no whole text: {refused:?}"));
-                println!("copy, terminal {}: NOT A FULL COPY ({refused:?})", session.0);
+        match copy_one(terminals, session, copies, limit) {
+            Ok((lines, bytes, took)) => println!(
+                "copy, terminal {}: whole text, {lines} lines, {:.1} MB in {:.2} s",
+                session.0,
+                f64::from(bytes) / MB,
+                took.as_secs_f64(),
+            ),
+            Err(why) => {
+                println!("copy, terminal {}: NOT A FULL COPY ({why})", session.0);
+                watch.copy_failed(session, why);
             }
         }
     }
@@ -1682,6 +1687,132 @@ fn wiped_searches(
     faults
 }
 
+/// What a copy of one terminal's whole buffer came to: its lines, its bytes
+/// and how long it took, or why it is no whole text.
+fn copy_one(
+    terminals: &Terminals,
+    session: SessionId,
+    copies: &Receiver<usize>,
+    limit: Duration,
+) -> Result<(u32, u32, Duration), String> {
+    while copies.try_recv().is_ok() {}
+    let (answer, answered) = mpsc::channel();
+    let start = Instant::now();
+    terminals.copy(session, move |copied| {
+        let _ = answer.send(copied);
+    });
+    let copied = answered
+        .recv_timeout(limit)
+        .map_err(|_| format!("no answer within {} s", limit.as_secs()))?;
+    let took = start.elapsed();
+    match copied {
+        Copied::Text { lines, bytes } => match copies.recv_timeout(COPY_LANDING) {
+            Ok(got) if got == bytes as usize => Ok((lines, bytes, took)),
+            Ok(got) => Err(format!("{bytes} bytes said, the clipboard got {got}")),
+            Err(_) => Err("the clipboard got no text".into()),
+        },
+        refused => Err(format!("no whole text: {refused:?}")),
+    }
+}
+
+/// One terminal's depth as the VT alone keeps it: its first held line and
+/// its live one, and the lines a copy of its whole buffer takes.
+struct Depth {
+    first: u64,
+    live: u64,
+    copy: u32,
+}
+
+/// `session`'s stream, the same the bench feeds it, fed to a VT of its own
+/// — the terminal's setup, the history's limit, no window and no disk —
+/// each closed block packed as it goes; its depth read as a copy reads it.
+/// No text is kept: the copy's is built only to count its lines.
+fn reference_depth(session: SessionId, options: &Options, rare_at: usize) -> Result<Depth, String> {
+    let mut em = VtEmulator::new(terminal::setup(options.grid, options.history, &theme()));
+    stream(session, options.grid, options.lines, Some(rare_at), |piece| {
+        let mut rest = &piece[..];
+        while !rest.is_empty() {
+            let taken = em.process(rest).unwrap_or(rest.len());
+            rest = &rest[taken..];
+        }
+        let _ = em.take_responses();
+        let _ = em.take_facts();
+        let _ = em.take_changes();
+        while let Some(job) = em.take_pack_job() {
+            em.install_packed(pack(&job));
+        }
+    });
+    let view = em.view();
+    let (first, live) = (view.first(), view.live());
+    let mut text = Text::default();
+    em.scan(first, Toward::Newer, |_, line| text.push(line));
+    let copy = match text.done() {
+        Ok(Some(clip)) => clip.lines,
+        Ok(None) => 0,
+        Err(refused) => return Err(format!("the VT's copy is no whole text: {refused:?}")),
+    };
+    Ok(Depth { first: first.0, live: live.0, copy })
+}
+
+/// The reference, run on its own (`--reference`): each terminal, filled
+/// through the real feeder and settled, copied whole; then the same stream
+/// through a VT alone, the terminals closed first so it shares neither
+/// their memory nor their time. Each terminal's first line and depth both
+/// ways, in a copy's lines — soft-wrapped rows one line, the screen in,
+/// trailing blank lines out — and the real first line derived from the
+/// lines it lacks, both ending at the same stream's end. Whether every
+/// reading was taken and the real feeder kept all the VT keeps.
+fn reference(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    copies: &Receiver<usize>,
+    watch: &Watch,
+    options: &Options,
+    rare_at: usize,
+) -> bool {
+    let real: Vec<Result<(u32, u32, Duration), String>> = sessions
+        .iter()
+        .map(|&session| copy_one(terminals, session, copies, options.fill))
+        .collect();
+    terminals.close();
+    let mut clean = true;
+    for (&session, real) in sessions.iter().zip(real) {
+        let start = Instant::now();
+        let alone = reference_depth(session, options, rare_at);
+        let took = start.elapsed();
+        let lost = if watch.lost(session) { ", HistoryLost heard" } else { "" };
+        match (alone, real) {
+            (Ok(alone), Ok((lines, bytes, _))) => {
+                let missing = i64::from(alone.copy) - i64::from(lines);
+                println!(
+                    "reference, terminal {}: VT alone (in {:.2} s): first line {}, live line {}, history {} lines, copy {} lines; real feeder: copy {lines} lines ({:.1} MB){lost}; missing {missing} lines; real first line (derived) {}",
+                    session.0,
+                    took.as_secs_f64(),
+                    alone.first,
+                    alone.live,
+                    alone.live - alone.first,
+                    alone.copy,
+                    f64::from(bytes) / MB,
+                    i64::try_from(alone.first).unwrap_or(i64::MAX).saturating_add(missing),
+                );
+                if missing != 0 {
+                    clean = false;
+                }
+            }
+            (alone, real) => {
+                clean = false;
+                if let Err(why) = &alone {
+                    println!("reference, terminal {}: NO VT READING — {why}", session.0);
+                }
+                if let Err(why) = &real {
+                    println!("reference, terminal {}: NO REAL READING — {why}", session.0);
+                }
+            }
+        }
+    }
+    clean
+}
+
 fn run(options: &Options) -> Result<Run, String> {
     let dir = HistoryDir::new()?;
     let (tell, heard) = mpsc::channel();
@@ -1797,6 +1928,22 @@ fn run(options: &Options) -> Result<Run, String> {
     }
     report(&filled);
     phase.end(settled_fill);
+
+    // The reference stops here: the fill compared, before any other output
+    // or ED3, and nothing else measured.
+    if options.reference {
+        let alike = reference(&terminals, &sessions, &copies, &watch, options, rare_at);
+        drop(terminals);
+        drop(dir);
+        let fell = sessions.iter().any(|&session| watch.fell(session));
+        return Ok(if !alike || fell {
+            Run::Faulty
+        } else if still {
+            Run::Clean
+        } else {
+            Run::Unsettled
+        });
+    }
 
     // The searches, the history full and quiet, the rare mark on the disk:
     // before any output pushes it out.
