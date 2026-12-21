@@ -111,6 +111,22 @@ pub(crate) enum Side {
 }
 
 impl Tree {
+    /// `rows` as a tree: a row is a split across of its panes, a row of one
+    /// its leaf; more rows than one are a split down of them. Every weight
+    /// is 1. None with no panes.
+    pub(crate) fn of_rows<'a>(rows: impl Iterator<Item = &'a [PaneId]>) -> Option<Tree> {
+        let leaf = |&pane: &PaneId| Tree::Leaf { pane };
+        let lines = rows.filter_map(|row| Tree::evenly(Axis::Across, row.iter().map(leaf)));
+        Tree::evenly(Axis::Down, lines)
+    }
+
+    /// `trees` split along `axis`, each weighing 1: one alone is itself,
+    /// and none is nothing.
+    fn evenly(axis: Axis, trees: impl Iterator<Item = Tree>) -> Option<Tree> {
+        let parts = trees.map(|tree| Part { weight: 1.0, tree }).collect();
+        Tree::Split { axis, parts }.normal()
+    }
+
     /// The panes on the tree's leaves, in the order it is walked: each
     /// split's parts in their order, depth first.
     pub fn places(&self) -> Vec<PaneId> {
