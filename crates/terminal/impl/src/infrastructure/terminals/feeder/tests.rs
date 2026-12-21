@@ -807,8 +807,11 @@ fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
     };
     assert_ne!(attempt, oldest, "a new attempt");
     assert_eq!(tail, before, "taken by the tail from before the output");
-    // The continuation the window posted after finds the write out: no
-    // other is asked for.
+    // The body released still asks for a look, though the write started in
+    // the same turn asks for none.
+    assert!(looks_again(&inbound), "the release's look");
+    // That look finds the write out: no other is asked for.
+    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
     handled(&mut feeder, &inbound);
     assert_eq!(
         feeder.spilling.phase(),
