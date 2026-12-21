@@ -100,7 +100,7 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
         matches!(ears.expect(A).said, Said::Shown(_)),
         "its selection drawn"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -117,8 +117,8 @@ fn a_program_tracking_without_sgr_hears_nothing_and_a_drag_selects() {
         copy_view(&terminals, V),
         Copied::Text { lines: 1, bytes: 5 }
     );
-    while let Some(heard) = ears.next(A, QUIET) {
-        assert!(matches!(heard.said, Said::Shown(_)), "{:?}", heard.said);
+    for said in ears.all_said(&terminals, A) {
+        assert!(matches!(said, Said::Shown(_)), "{said:?}");
     }
 }
 
@@ -428,7 +428,7 @@ fn every_door_that_names_a_view_the_page_let_go_refuses_it_and_its_terminal_hear
         let _ = done.send(answer);
     });
     assert_eq!(linked.try_recv(), Ok(None));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     assert_eq!(ears.pasteboard.texts(), ["hello https://a.b/c"]);
     assert_eq!(
         ears.pointed,

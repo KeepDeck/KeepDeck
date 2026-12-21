@@ -2,8 +2,9 @@
 //! writes to its PTY and shows on a display that records what it is told,
 //! and when. A view of the display's is known by the number of the session
 //! it is laid out with in these tests — view 1 shows A, view 2 B — unless a
-//! test moves it. Each test waits for what it expects and listens a little
-//! past the machines' timers for what must not come.
+//! test moves it. Each test waits for what it expects. What must not come
+//! has not come once everything given before is handled; only what a timer
+//! would bring is listened for, a little past the machines' timers.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +38,7 @@ pub(super) const GRID: Grid = Grid { cols: 20, rows: 5 };
 
 /// How long something expected may take to come.
 pub(super) const WAIT: Duration = Duration::from_secs(2);
-/// How long to listen for what must not come: past both timers.
+/// How long to listen for what a timer must not bring: past both timers.
 const QUIET: Duration = Duration::from_millis(300);
 
 /// The opening of a synchronized update, and its close.
@@ -324,6 +325,24 @@ impl Ears {
         }
     }
 
+    /// Everything `session` said and no test took yet, once all that was
+    /// given to the terminals is handled ([`Ears::handled`]).
+    fn all_said(&mut self, terminals: &Terminals, session: SessionId) -> Vec<Said> {
+        self.handled(terminals);
+        let kept = std::mem::take(&mut self.kept).into_iter();
+        let (said, others) = kept.partition(|heard| heard.session == session);
+        self.kept = others;
+        Vec::into_iter(said).map(|heard| heard.said).collect()
+    }
+
+    /// Nothing more from `session` once all that was given to the terminals
+    /// is handled ([`Ears::handled`]).
+    #[track_caller]
+    fn nothing_more(&mut self, terminals: &Terminals, session: SessionId) {
+        let said = self.all_said(terminals, session);
+        assert!(said.is_empty(), "nothing more, but {said:?}");
+    }
+
     /// The next thing `session` hands out, which must come.
     fn expect(&mut self, session: SessionId) -> Heard {
         self.next(session, WAIT).expect("it comes")
@@ -339,7 +358,8 @@ impl Ears {
         }
     }
 
-    /// Nothing more from `session` for a while.
+    /// Nothing more from `session` for a while: for what a timer would
+    /// bring by itself, after everything given is handled.
     fn silent(&mut self, session: SessionId) {
         if let Some(heard) = self.next(session, QUIET) {
             panic!("nothing more, but {:?}", heard.said);
@@ -621,8 +641,8 @@ fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
     assert_eq!(text(&ears.frame(A).0), "one", "no wait for more");
     assert_eq!(text(&ears.frame(A).0), "one two");
     assert_eq!(text(&ears.frame(B).0), "bee");
-    ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, A);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -636,12 +656,12 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
         Said::Out(Out::Fact(Fact::Title("named".into()))),
         "its report handed out"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // Laid out, it is drawn as its screen stands; hidden again, no more.
     laid_out(&terminals, &mut ears, &[A]);
     lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// What the display is told, as a test reads its order: a layout placed
@@ -706,7 +726,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     );
     terminals.output(A, bytes("more"));
     assert_eq!(text(&ears.frame(A).0), "more", "view 1 still shows A");
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
     assert_eq!(
         lock(&told)[..],
         [
@@ -720,7 +740,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -740,7 +760,6 @@ fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
     terminals.scroll(touch(0.0, Phase::Began, 1000));
     terminals.scroll(touch(10.0, Phase::Changed, 1300));
     terminals.claim(ViewId(B.0), CssPoint { x: 1.0, y: 1.0 });
-    ears.silent(B);
     // The claim of the view still shown takes it.
     terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
     assert_eq!(
@@ -748,6 +767,8 @@ fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
         Some("line 24"),
         "two rows above the screen"
     );
+    // The gesture's thread had the late claim before this one.
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -762,18 +783,18 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
     lay(&terminals, &[moved, view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "bee", "B's screen in view 1");
     terminals.output(A, bytes("aye"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.output(B, bytes(" two"));
     assert_eq!(text(&ears.frame(A).0), "bee two");
     // A lets go of no view B shows — its last word alone; B lets go of its
     // own, then says its own.
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.release(B);
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(B).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -803,7 +824,7 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     // View 3 moves to B: A keeps its row, hidden, and the focus with it.
     lay(&terminals, &[on(B)]);
     let _ = ears.frame(C);
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // The page lets view 3 go, routed to B: A forgets it too, and its
     // program hears the focus lost.
     let mut layout = holes(&[]);
@@ -811,7 +832,7 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     terminals.layout(layout, &[]);
     assert_eq!(ears.expect(C).said, Said::Forgot);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"), "A forgot view 3");
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -849,7 +870,7 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
     );
     assert_eq!(text(&ears.frame(B).0), cut);
     ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -879,7 +900,7 @@ fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
     assert_eq!(narrow.cursor, None, "the cursor past the cut");
     // The program hears no size: A's is the first view's.
     ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -911,11 +932,10 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     assert_eq!(after.rows[0].id, top, "the same row at its top");
 }
 
-/// Everything `session` says until it falls silent, Frames aside — none
-/// of which may come last.
-fn said_but_frames(ears: &mut Ears, session: SessionId) -> Vec<Said> {
-    let said: Vec<Said> =
-        std::iter::from_fn(|| ears.next(session, QUIET).map(|heard| heard.said)).collect();
+/// Everything `session` said by the time all it was given is handled,
+/// Frames aside — none of which may come last.
+fn said_but_frames(terminals: &Terminals, ears: &mut Ears, session: SessionId) -> Vec<Said> {
+    let said = ears.all_said(terminals, session);
     assert!(
         !matches!(said.last(), Some(Said::Shown(_))),
         "a Frame after the rest: {said:?}"
@@ -944,7 +964,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
     // Each reads what came before — whether its Frame still shows is the
     // race with the end — and its last word is that it is freed: no view
     // of it is routed any more to be let go.
-    let said = said_but_frames(&mut ears, A);
+    let said = said_but_frames(&terminals, &mut ears, A);
     assert!(
         matches!(
             &said[..],
@@ -953,7 +973,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
         "the live one: {said:?}"
     );
     assert_eq!(
-        said_but_frames(&mut ears, B),
+        said_but_frames(&terminals, &mut ears, B),
         [Said::Out(Out::Freed)],
         "the exited one"
     );
@@ -961,7 +981,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
     assert!(!terminals.release(B), "B is gone");
     assert_eq!(terminals.input(A, decks("x")), Took::NoTerminal);
     terminals.output(A, bytes("late"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // One opened after is the new life's.
     terminals.open(C, GRID, ears.pty(C)).expect("C opens");
     laid_out(&terminals, &mut ears, &[C]);
@@ -976,10 +996,10 @@ fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layou
     lay(&terminals, &[view(A, GRID)]);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     assert_eq!(text(&ears.frame(A).0), "", "drawn at its opening");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.output(A, bytes("first"));
     assert_eq!(text(&ears.frame(A).0), "first");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// How long the display takes to place a layout: long enough for a feeder
@@ -1017,8 +1037,7 @@ fn a_released_terminals_last_word_comes_after_its_backlog_and_nothing_after_it()
     terminals.release(A);
     terminals.output(A, bytes("late"));
     lay(&terminals, &[view(A, GRID)]);
-    let said: Vec<Said> =
-        std::iter::from_fn(|| ears.next(A, QUIET).map(|heard| heard.said)).collect();
+    let said = ears.all_said(&terminals, A);
     assert!(
         matches!(
             &said[..],
@@ -1060,7 +1079,7 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
         "0.65 point into its row, in px: {}",
         stopped.offset_px
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1104,7 +1123,7 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
     terminals.input(A, deck);
     assert_eq!(ears.expect(A).said, wrote(b"x"), "once its program reads");
     assert_eq!(ears.expect(A).said, entered_text(), "the deck's text too");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.input(A, paste("y", false));
     assert_eq!(ears.expect(A).said, wrote(b"y"));
     assert_eq!(ears.expect(A).said, entered_text());
@@ -1113,7 +1132,7 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
         "line 26\nline 27\nline 28\nline 29",
         "at the bottom"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1620,7 +1639,7 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     );
     terminals.output(B, bytes(" gamma"));
     assert_eq!(text(&ears.frame(B).0), "beta gamma");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1645,7 +1664,7 @@ fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed), "its last word");
     terminals.output(A, bytes("late"));
     lay(&terminals, &[view(A, GRID)]);
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1730,7 +1749,7 @@ fn answers_and_input_reach_the_pty_in_the_order_they_arose() {
     assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(ears.expect(A).said, wrote(b"pwd"), "the next input after");
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1744,7 +1763,7 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[200~a\rb\x1b[201~"));
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1766,7 +1785,7 @@ fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
     assert_eq!(text(&ears.frame(A).0), "x");
     terminals.output(A, bytes("\x1b]2;999\x07y"));
     assert_eq!(text(&ears.frame(A).0), "xy", "the same title: nothing");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1784,7 +1803,7 @@ fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
         ["copied", "again"],
         "only the writes of some UTF-8, in order"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// What a copy of `session`'s buffer answers.
@@ -1825,7 +1844,7 @@ fn a_copy_puts_the_whole_shown_buffer_on_the_clipboard_and_tells_its_size() {
         Copied::Nothing,
         "no terminal"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1900,7 +1919,7 @@ fn output_waits_while_the_bound_is_unread_and_goes_on_as_the_feeder_reads() {
     let _ = ears.frame(A);
     let shown = text(&ears.frame(A).0);
     assert!(shown.ends_with("yyyyz"), "nothing lost: {shown:?}");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1929,7 +1948,7 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1956,7 +1975,7 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     open.send(()).expect("the gate");
     assert_eq!(ears.expect(A).said, wrote(DA1), "what came before is read");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1970,8 +1989,8 @@ fn a_terminal_says_it_is_launched_once_at_its_programs_first_bytes() {
     assert_eq!(text(&ears.frame(A).0), "x");
     terminals.output(A, bytes("y"));
     assert_eq!(text(&ears.frame(A).0), "xy");
-    ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, A);
+    ears.nothing_more(&terminals, B);
     assert_eq!(ears.launched, [A], "once, and not B, which said nothing");
 }
 
@@ -2031,7 +2050,7 @@ fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_o
     terminals.input(A, decks("three"));
     assert_eq!(ears.expect(A).said, wrote(b"three"), "no wait any more");
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     assert_eq!(terminals.input(B, decks("x")), Took::NoTerminal);
 }
 
@@ -2048,7 +2067,7 @@ fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
     };
     press.meta = true;
     terminals.input(A, Input::Key { view, press });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2067,7 +2086,7 @@ fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
         "line 22\nline 23\nline 24\nline 25\nline 26",
         "four rows up: the view's rows less one"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2091,7 +2110,7 @@ fn what_the_person_writes_through_a_view_without_input_reaches_nothing_but_its_p
         },
     );
     terminals.input(A, Input::Pasteboard { view: through });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     let Input::Key { view, mut press } = key(A, PressKey::PageUp) else {
         unreachable!()
     };
@@ -2135,11 +2154,11 @@ fn the_program_hears_the_focus_under_focus_reports_once_per_change() {
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
     assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
     terminals.input(A, focus(true));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.input(A, focus(false));
     let _ = ears.frame(A);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2184,7 +2203,7 @@ fn what_an_input_method_composes_is_drawn_at_the_cursor_and_the_caret_told_after
     );
     assert_eq!(text(&ears.frame(A).0), "$");
     assert_eq!(ears.expect(A).said, caret(2));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2247,7 +2266,7 @@ fn a_paste_of_the_pasteboard_pastes_its_text_else_its_images_path_else_nothing()
     assert_eq!(ears.expect(A).said, entered_text());
     ears.pasteboard.holds(None, None);
     terminals.input(A, Input::Pasteboard { view: None });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2271,7 +2290,7 @@ fn dropped_paths_are_the_persons_text_an_images_bracketed() {
         "at once: the person's"
     );
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 mod pointer;
