@@ -314,8 +314,10 @@ describe("Codex terminal lifecycle", () => {
     expect(h.activity()?.state).toBe("working");
     h.program("done", 150);
     expect(h.activity()?.state).toBe("done");
+    // A conversation picked at the prompt leaves the pane there, and the
+    // ended turn's result behind.
     h.rebind();
-    expect(h.activity()?.state).toBe("started");
+    expect(h.activity()?.state).toBe("ready");
   });
 
   it("announces once across automatic /goal turns and delivers mail at the intermediate Stop", async () => {

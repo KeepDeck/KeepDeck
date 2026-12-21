@@ -440,12 +440,15 @@ export function createAppRuntime(
     plugins.pluginRegistries.agents,
     { stores: plugins.historyStores },
   );
+  /** Whether the pane's process was launched able to report — asked by
+   * attribution, the status channel and mail alike, so read in one place. */
+  const paneReports = (paneId: string) => planReports(peekPaneSpawnSpec(paneId));
   // Who may speak for a pane. Built before the lanes that ask it, and handed
   // to each as a value, so identity, usage and status cannot drift apart on
   // a question all three have to answer the same way.
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
-    reports: (paneId) => planReports(peekPaneSpawnSpec(paneId)),
+    reports: paneReports,
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],
@@ -525,6 +528,7 @@ export function createAppRuntime(
       },
       status: {
         activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+        reports: paneReports,
         subscribe: statusTracker.subscribe,
         onContextRebuilt: statusTracker.onContextRebuilt,
       },
@@ -844,7 +848,7 @@ export function createAppRuntime(
           subscribe: subscribeSessions,
           onSessionBegan,
           state: paneSessionState,
-          canReport: (paneId) => planReports(peekPaneSpawnSpec(paneId)),
+          canReport: paneReports,
         },
         attribution,
         { subscribe: subscribePaneEntries },

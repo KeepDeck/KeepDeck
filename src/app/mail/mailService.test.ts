@@ -23,7 +23,8 @@ function setup(
   {
     companion = false,
     forgotten = (_source: WriteSource): boolean => false,
-  }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean } = {},
+    reports = true,
+  }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean; reports?: boolean } = {},
 ) {
   // pane-1 is on a team of its own, so the standing-presence has something
   // to re-state; pane-2 runs on the workspace's root team, so a join is a
@@ -101,6 +102,7 @@ function setup(
       },
       status: {
         activityOf: (paneId) => activity.get(paneId),
+        reports: () => reports,
         subscribe: (listener) => {
           activityListeners.add(listener);
           return () => activityListeners.delete(listener);
@@ -165,8 +167,9 @@ function setup(
     waitingFor: (paneId: string) =>
       (service.current()?.takeAtTurnEnd(paneId) ?? []).map((mail) => mail.kind),
     sessionListeners: () => sessionListeners.size,
-    reports(paneId: string, next: PaneActivity) {
-      activity.set(paneId, next);
+    reports(paneId: string, next: PaneActivity | undefined) {
+      if (next) activity.set(paneId, next);
+      else activity.delete(paneId);
       for (const listener of [...activityListeners]) listener();
     },
     closePanes(kept: Pane[]) {
@@ -516,6 +519,27 @@ describe("mail service — whether a working pane is held or woken", () => {
     await h.send("opens the next turn");
     expect(h.woken).toEqual(["pane-2"]);
   });
+
+  it("types for a starting pane only once it says it is up, unless it never will", async () => {
+    // A codex TUI still starting keeps a typed line and loses its Enter; the
+    // task a lead sends right after adding a member lands just then.
+    const codex = () => agentAsking([{ event: "Stop", atTurnEnd: true }]);
+    const h = setup(codex);
+    h.reports("pane-2", { state: "started", since: 1 });
+    await h.send("take it");
+    expect(h.woken).toEqual([]);
+    h.reports("pane-2", { state: "ready", since: 1 });
+    expect(h.woken).toEqual(["pane-2"]);
+
+    // Launched unable to report, or an agent with no status: nothing will
+    // ever say it is up, so nothing waits for it.
+    for (const [statusOf, reports] of [[codex, false], [() => undefined, true]] as const) {
+      const silent = setup(statusOf, { reports });
+      silent.reports("pane-2", undefined);
+      await silent.send("take it");
+      expect(silent.woken).toEqual(["pane-2"]);
+    }
+  });
 });
 
 describe("mail service — a briefing follows membership", () => {
@@ -531,6 +555,27 @@ describe("mail service — a briefing follows membership", () => {
     const h = setup();
     h.rosterBecomes([lead(), impl()]);
     expect(h.waitingFor("pane-2")).toEqual(["team"]);
+  });
+
+  it("rings a bridge pane for its briefing at once, and types for a starting terminal pane only once it is up", () => {
+    // An idle opencode teammate moved into a team sat an hour without its
+    // briefing. A ring types nothing; a typed nudge waits for the TUI.
+    const bridge = { normalize: () => null, attribute: () => null, wake: "bridge" } as AgentStatus;
+    const rung = setup(() => bridge);
+    rung.reports("pane-1", { state: "started", since: 1 });
+    rung.reports("pane-2", { state: "started", since: 1 });
+    rung.rosterBecomes([lead(), impl()]);
+    expect([...rung.rung].sort()).toEqual(["pane-1", "pane-2"]);
+    expect(rung.woken).toEqual([]);
+
+    const typed = setup();
+    typed.reports("pane-1", { state: "started", since: 1 });
+    typed.reports("pane-2", { state: "started", since: 1 });
+    typed.rosterBecomes([lead(), impl()]);
+    expect(typed.woken).toEqual([]);
+    typed.reports("pane-2", { state: "ready", since: 2 });
+    expect(typed.woken).toEqual(["pane-2"]);
+    expect(typed.rung).toEqual([]);
   });
 
   it("re-briefs the members already there when one joins, so the roster names the newcomer", () => {

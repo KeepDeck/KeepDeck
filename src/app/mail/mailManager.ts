@@ -34,9 +34,13 @@ import {
   droppedNotice,
   forgottenNotice,
   closedNotice,
+  nudgingIsOver,
+  typedNudgeHeldFor,
   isOverdue,
   isResponse,
   isStandingContext,
+  mayWakeFor,
+  typedNudgeAt,
   overdueNotice,
   senderName,
   waitsForATurn,
@@ -191,6 +195,15 @@ export interface MailManagerDeps {
    * True means a running turn is worth waiting out — the answer given at
    * that boundary is labelled, and a paste is not. */
   asksAtTurnEnd?(paneId: string): boolean;
+  /** Whether `wake(paneId, lost)` types into the pane's terminal rather than
+   * ringing a bell its agent answers ([`mayWakeFor`]) — the channel's own
+   * answer, not a copy of it. Absent reads as typing, the floor every CLI
+   * meets. */
+  typesInto?(paneId: string, lost: boolean): boolean;
+  /** Whether this pane will say when it is up: its agent reports status and
+   * its process was launched able to ([`mayWakeFor`]). Absent reads as no,
+   * the floor every CLI meets. */
+  saysWhenUp?(paneId: string): boolean;
   /** Whether the lifecycle has forgotten this pane — its close under way,
    * the command to forget its queue maybe not carried yet. Its hook takes
    * nothing more. */
@@ -336,6 +349,8 @@ function earlier(a: number | null, b: number | null): number | null {
 export function createMailManager(deps: MailManagerDeps): MailManager {
   const limits = deps.limits ?? MAIL_LIMITS;
   const asksAtTurnEnd = deps.asksAtTurnEnd ?? (() => false);
+  const typesInto = deps.typesInto ?? (() => true);
+  const saysWhenUp = deps.saysWhenUp ?? (() => false);
   const now = deps.now ?? (() => Date.now());
   const schedule =
     deps.schedule ??
@@ -363,8 +378,11 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * was answered, and mail arriving after is owed a nudge of its own at once.
    * Kept, it held the next answer to an idle lead for most of the window. */
   const lastWakeAt = new Map<string, number>();
-  /** Panes whose last nudge is known to have started no turn, for the one
-   * pass [`MailManager.wakeLost`] runs — never across passes. */
+  /** Panes whose last nudge is known to have started no turn, until the
+   * next one goes out, the pane comes for its mail or its process retires.
+   * Kept past the pass [`MailManager.wakeLost`] runs: a fallback held for
+   * the pane to take keys ([`typedNudgeAt`]) would otherwise come back to
+   * ring the bell that was just declined. */
   const lostWakes = new Set<string>();
   /** Panes whose mail was forgotten or let go: nothing is queued for them
    * again, a hand-over coming back included. A pane number never comes
@@ -686,30 +704,20 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * gap, and the timer this returns is what comes back for it. Expiring
    * messages do not consume that budget — they never reached the pane.
    *
-   * Two of the three holds are facts about the PANE — it is at a permission
-   * prompt, its turn has not ended — and those stop the walk, because they
-   * are just as true of everything behind them. The third is a fact about
-   * the MESSAGE: one that may only arrive labelled is waiting for a
-   * different channel entirely, and stopping there would let a briefing
-   * nobody has collected stand in front of every task the terminal could
-   * carry. Observed live: a lead's pings to two teammates both came back
+   * Both holds are facts about the PANE — it is at a permission prompt, its
+   * turn has not ended — and stop the walk, because they are just as true of
+   * everything behind them. A message the deck will not nudge for — its
+   * window has passed, or a typed nudge waits for the pane to say it is up
+   * (for a briefing, to be at its prompt) — is stepped over instead:
+   * stopping there would let it stand in front of every task behind it.
+   * Observed live: a lead's pings to two teammates both came back
    * `delivered: false`, queued behind briefings restated at session start.
    */
   function drainPane(paneId: string, queue: Mail[], at: number): number | null {
     let index = 0;
     while (index < queue.length) {
       const head = queue[index];
-      const verdict = decideDelivery(head, deps.activityOf(paneId), asksAtTurnEnd(paneId));
-      // The message's own restriction, not the pane's: step over it and keep
-      // looking. It leaves through `takeAtTurnEnd` or not at all — and it
-      // schedules NOTHING, because standing context keeps no clock. There is
-      // no later moment at which this pass would decide differently about
-      // it, so waking a timer for one would be waking it to do nothing.
-      if (verdict.kind === "hold" && verdict.reason === "labelled-only") {
-        log.debug("web:mail", `waiting for the labelled channel: ${trace(head)}`);
-        index += 1;
-        continue;
-      }
+      const verdict = decideDelivery(deps.activityOf(paneId), asksAtTurnEnd(paneId));
       // Every remaining hold is a fact about the PANE — its turn is running,
       // or it is parked on a permission prompt — and both resolve through the
       // activity subscription, which is why neither arms a timer.
@@ -743,7 +751,15 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         // silenced the pane for everything BEHIND it, permanently. What a
         // newer message buys is a turn, and the turn's hand-over carries the
         // old one out with it.
-        if (isOverdue(head, at, limits)) {
+        if (nudgingIsOver(head, at, deps.activityOf(paneId), limits)) {
+          index += 1;
+          continue;
+        }
+        const lost = lostWakes.has(paneId);
+        // Stepped over, not a stop: the pane collects it on its own turn,
+        // and what is behind it may still wake the pane.
+        if (!mayWakeFor(head, typesInto(paneId, lost), deps.activityOf(paneId), saysWhenUp(paneId))) {
+          log.debug("web:mail", `no nudge typed for it — ${typedNudgeHeldFor(head)}: ${trace(head)}`);
           index += 1;
           continue;
         }
@@ -759,7 +775,10 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         if (woken !== undefined && at - woken < RENUDGE_AFTER_MS) {
           return woken + RENUDGE_AFTER_MS;
         }
-        const lost = lostWakes.has(paneId);
+        // A pane that has only just said it is up drops a line typed into it
+        // ([`typedNudgeAt`]): come back once it takes keys.
+        const lands = typesInto(paneId, lost) ? typedNudgeAt(deps.activityOf(paneId), at) : at;
+        if (lands > at) return lands;
         if (!deps.wake(paneId, lost)) {
           // WHY it refused is said by the channel, which is the only side
           // that knows — this end gets a bool.
@@ -781,6 +800,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
           `nudged the pane into a turn for: ${trace(head)} (pane was ${deps.activityOf(paneId)?.state ?? "silent"}, hook ${asksAtTurnEnd(paneId) ? "collects" : "does not collect"}${lost ? ", the last nudge started no turn" : ""})`,
         );
         lastWakeAt.set(paneId, at);
+        lostWakes.delete(paneId);
         return at + RENUDGE_AFTER_MS;
       }
     }
@@ -891,6 +911,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       carried += head.body.length;
       // The pane came for its mail: whatever nudge was out has been answered.
       lastWakeAt.delete(paneId);
+      lostWakes.delete(paneId);
     }
     if (queue.length === 0) queues.delete(paneId);
   }
@@ -1000,11 +1021,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       // and waiting it out would only leave the pane deaf for its length.
       lastWakeAt.delete(paneId);
       lostWakes.add(paneId);
-      try {
-        drain();
-      } finally {
-        lostWakes.delete(paneId);
-      }
+      drain();
     },
 
     restore(messages) {
@@ -1214,6 +1231,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       // starts fresh and is owed one of its own — most of all here, since a
       // restarted pane is exactly the pane that has forgotten everything.
       lastWakeAt.delete(paneId);
+      lostWakes.delete(paneId);
     },
 
     dispose() {

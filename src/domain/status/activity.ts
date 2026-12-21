@@ -128,11 +128,17 @@ export function processStarted(current: PaneStatus | null, at: number): PaneStat
  * commands, and a rollout born with its first prompt (codex) is a turn that
  * announces itself. So `ready` carries over: it is as true of the new
  * conversation as of the old, and when it raced ahead of the binding it IS
- * the new one's. Everything else was the old conversation's — its turn, its
- * ending, its failure, the brackets of its agents: last generation's
- * telemetry, which must not survive into this one (a `/clear` once left a
- * pane wearing the dead conversation's "Rate limited"). The process is
- * still up, so the pane reads `started` until the new conversation speaks.
+ * the new one's. A pane whose last turn had ended — `done`, `failed` — was
+ * at that same prompt, and is `ready` from the change: codex says it is up
+ * once per process and never again, so a `/resume` picked while idle would
+ * otherwise leave it reading `started` at a live prompt, a pane the deck
+ * types nothing into ([`mayWakeFor`]).
+ *
+ * Everything else was the old conversation's — its turn, its ending, its
+ * failure, the brackets of its agents: last generation's telemetry, which
+ * must not survive into this one (a `/clear` once left a pane wearing the
+ * dead conversation's "Rate limited"). A pane caught in a turn or on a
+ * prompt reads `started` until the new conversation speaks.
  *
  * A pane nothing was known about stays unknown: no status voice, no claim.
  */
@@ -141,9 +147,15 @@ export function acrossSessionChange(
   at: number,
 ): PaneStatus | null {
   if (current === null) return null;
-  return calmStatus(
-    current.activity.state === "ready" ? current.activity : { state: "started", since: at },
-  );
+  switch (current.activity.state) {
+    case "ready":
+      return calmStatus(current.activity);
+    case "done":
+    case "failed":
+      return calmStatus({ state: "ready", since: at });
+    default:
+      return calmStatus({ state: "started", since: at });
+  }
 }
 
 /** Whether an edge the agent sent BEFORE it changed conversations, and the

@@ -31,7 +31,7 @@ import type { PaneActivity } from "../../domain/status";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
 import { createMailManager, type MailManager } from "./mailManager";
-import { createMailWake } from "./wakeChannel";
+import { createMailWake, typesInto } from "./wakeChannel";
 import { createMembershipWatch } from "./membershipWatch";
 import { createTeamPresence } from "./teamPresence";
 
@@ -85,6 +85,9 @@ export interface MailServiceDeps {
   };
   status: {
     activityOf(paneId: string): PaneActivity | undefined;
+    /** Whether the pane's process was launched able to report its status
+     * (`planReports`): one that was not never says it is up. */
+    reports(paneId: string): boolean;
     subscribe(listener: () => void): () => void;
     /** A pane whose context was rebuilt has forgotten where it stands. */
     onContextRebuilt(listener: (paneId: string) => void): () => void;
@@ -293,12 +296,17 @@ export function createMailService(deps: MailServiceDeps): MailService {
       teamedPanes: () => deps.deck.workspaces().flatMap((workspace) => workspace.panes.map((pane) => pane.id)),
     });
 
+  /** How each pane's agent is woken, read per call. */
+  const bell = {
+    channelOf: (paneId: string) => statusOfPane(paneId)?.wake,
+    hasCompanion: deps.bridge.hasCompanion,
+  };
   const manager = createMailManager({
     activityOf: deps.status.activityOf,
     subscribeActivity: deps.status.subscribe,
     subscribeChannels: deps.subscribeChannels,
     wake: createMailWake({
-      channelOf: (paneId) => statusOfPane(paneId)?.wake,
+      ...bell,
       // Refuse while this pane's own asking envelope is mid-answer: the
       // words are already leaving through the hook, and a line typed now
       // says nothing and stays. A refusal keeps the message queued, which
@@ -309,13 +317,14 @@ export function createMailService(deps: MailServiceDeps): MailService {
         touchedSinceRing.delete(paneId);
         deps.bridge.nudge(paneId);
       },
-      hasCompanion: deps.bridge.hasCompanion,
     }),
     // A pane whose agent DECLARES a turn-end mail channel will come asking
     // at that boundary, so a running turn is worth waiting out for the
     // labelled channel. Having a renderer is not the same thing: kimi has
     // one and asks only as a turn starts.
     asksAtTurnEnd: (paneId) => collectsAtTurnEnd(statusOfPane(paneId)?.mail),
+    typesInto: (paneId, lost) => typesInto(bell, paneId, lost),
+    saysWhenUp: (paneId) => statusOfPane(paneId) !== undefined && deps.status.reports(paneId),
     // The lifecycle's fence at the hook's claim and at a hand-over coming
     // back: a pane it forgot, read with its workspace and team off the deck.
     forgotten: (paneId) => {

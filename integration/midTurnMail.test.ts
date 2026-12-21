@@ -5,7 +5,6 @@ import { CODEX_MAIL_CHANNELS } from "../plugins/codex/src/status";
 import { KIMI_MAIL_CHANNELS } from "../plugins/kimi/src/status";
 import { OPENCODE_MAIL_CHANNELS } from "../plugins/opencode-common/src/mail";
 import { decideDelivery } from "../src/domain/mail/policy";
-import type { Mail } from "../src/domain/mail/message";
 import type { PaneActivity } from "../src/domain/status";
 
 /**
@@ -28,18 +27,9 @@ const AGENTS: { name: string; channels: readonly MailChannel[]; midTurn: string 
 ];
 
 const working: PaneActivity = { state: "working", since: 1 };
-const task: Mail = {
-  id: "mail-1",
-  kind: "task",
-  body: "stop and rebase first",
-  from: { kind: "pane", pane: { paneId: "pane-1", workspaceId: "ws-1", label: "lead", role: "lead", team: { id: "team-1" } } },
-  toPaneId: "pane-2",
-  at: 1,
-};
-
 describe("mail for a pane whose turn is running", () => {
   it.each(AGENTS)("reaches $name before the turn ends", ({ channels, midTurn }) => {
-    const verdict = decideDelivery(task, working, collectsAtTurnEnd({ channels, render: () => null }));
+    const verdict = decideDelivery(working, collectsAtTurnEnd({ channels, render: () => null }));
 
     if (midTurn === "wake") {
       expect(verdict).toEqual({ kind: "wake" });

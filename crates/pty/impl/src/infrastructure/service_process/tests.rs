@@ -133,12 +133,34 @@ fn tcp_probe_requires_a_listener_on_the_announced_port() {
     let service = fixture(&dir, &script, &ready).unwrap();
     assert_eq!(service.endpoint(), format!("http://{address}"));
     listener.set_nonblocking(true).unwrap();
-    let (mut client, _) = listener.accept().unwrap();
+    let mut client = accept_soon(&listener);
     client.set_nonblocking(false).unwrap();
     client
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
     assert_eq!(client.read(&mut [0]).unwrap(), 0, "probe must send no data");
+}
+
+/// The connection a client has just opened to `listener`. The client's
+/// `connect()` returns once its own side of the handshake is done; the
+/// connection reaches the listener's queue a moment later (microseconds on
+/// macOS loopback, longer under load). One non-blocking `accept()` would race
+/// it, so wait, within a bound.
+fn accept_soon(listener: &socket2::Socket) -> socket2::Socket {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match listener.accept() {
+            Ok((client, _)) => return client,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the probe's connection never reached the listener"
+                );
+                thread::sleep(POLL);
+            }
+            Err(error) => panic!("accept on the probe's listener: {error}"),
+        }
+    }
 }
 
 fn ws_probe() -> WebSocketProbe {

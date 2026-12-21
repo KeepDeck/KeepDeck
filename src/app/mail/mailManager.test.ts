@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configureRoleCatalog, headAddress, MAIL_LIMITS, teamRoles, type MailSender, type TeamRole } from "../../domain/mail";
+import { configureRoleCatalog, headAddress, MAIL_LIMITS, SETTLE_AFTER_READY_MS, teamRoles, type MailSender, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { createMailManager } from "./mailManager";
 
@@ -37,7 +37,9 @@ function edgeOn(
   return sent[0]?.replyTo;
 }
 
-function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<string> } = {}) {
+function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; saysWhenUp?: boolean; forgotten?: ReadonlySet<string> } = {}) {
+  /** Panes whose wake rings rather than types — unless the ring was lost. */
+  const rings = options.ringsBell === true;
   let clock = 1_000;
   let wakeable = true;
   const activity = new Map<string, PaneActivity>();
@@ -67,6 +69,8 @@ function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<str
       return true;
     },
     asksAtTurnEnd: () => options.asksAtTurnEnd === true,
+    typesInto: (_paneId, lost) => lost || !rings,
+    saysWhenUp: () => options.saysWhenUp === true,
     forgotten: (paneId) => options.forgotten?.has(paneId) ?? false,
     now: () => clock,
     schedule: (fn, ms) => {
@@ -99,6 +103,8 @@ function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<str
      * none. A pass that schedules nothing is a real answer: some holds wait
      * on a subscription and have no later moment to wake for. */
     pending: () => (timer ? timer.at - clock : null),
+    /** The manager's clock. */
+    now: () => clock,
     advance(ms: number) {
       clock += ms;
       // Fire whatever came due, letting each firing re-arm.
@@ -871,23 +877,110 @@ describe("createMailManager", () => {
     expect(briefing.kind).toBe("team");
   });
 
-  it("never types a briefing into a pane, however ready that pane is", () => {
-    // A briefing states where a pane STANDS; it is context, not a summons.
-    // Pasted, it lands in the composer looking like the person typed it —
-    // which is the one reading that contradicts its own content. Observed
-    // live: a freshly started teammate sat with its briefing unsent in the
-    // input box. So it waits for the labelled channel however writable the
-    // pane is, and comes out only through the hand-over.
-    const h = harness({ asksAtTurnEnd: true });
+  it("rings for a briefing as for any message, and hands it over itself", () => {
+    // Observed live: an idle opencode teammate moved into a team sat an hour
+    // without its briefing, until the person typed into it. A ring types
+    // nothing; the briefing still leaves only through the hand-over.
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
     h.reports(B.paneId, done);
     h.manager.announce(B.paneId, "team", "you are lead on api");
-    h.advance(PAST_SPACING);
-    // Not even nudged: a briefing is context, not a summons, and it waits for
-    // the labelled channel however ready the pane is.
-    expect(h.woken).toEqual([]);
+    expect(h.woken).toEqual([B.paneId]);
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
       "team",
     ]);
+  });
+
+  it("types a nudge for a briefing once the starting pane says it is at its prompt", () => {
+    // Every pane is briefed as it starts: a typed nudge then lands in a TUI
+    // still drawing itself (observed in a starting Codex composer). codex
+    // and kimi say when they are up, before anybody writes to them.
+    const h = harness({ asksAtTurnEnd: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    h.advance(PAST_SPACING);
+    expect(h.woken).toEqual([]);
+    h.reports(B.paneId, { state: "ready", since: 2 });
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team"]);
+  });
+
+  it("types a nudge into a pane that has just come up only once it takes keys, and rings at once", () => {
+    // kimi drops a line typed in the moment after it says it is up.
+    const h = harness();
+    h.reports(B.paneId, { state: "ready", since: h.now() });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([]);
+    h.advance(SETTLE_AFTER_READY_MS);
+    expect(h.woken).toEqual([B.paneId]);
+
+    const ringing = harness({ ringsBell: true });
+    ringing.reports(B.paneId, { state: "ready", since: ringing.now() });
+    ringing.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(ringing.woken).toEqual([B.paneId]);
+  });
+
+  it("types for the task sent right after a member joins only once the pane is up", () => {
+    // The lead adds a member and hands it work at once: a starting TUI would
+    // keep the nudge and lose its Enter.
+    const h = harness({ asksAtTurnEnd: true, saysWhenUp: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([]);
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team", "task"]);
+  });
+
+  it("still nudges a pane that came up only after the delivery window", () => {
+    // Left on a trust dialog for longer than the window: nothing was typed
+    // while it could not take it, so its nudging starts when it is up.
+    const h = harness({ asksAtTurnEnd: true, saysWhenUp: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    h.advance(MAIL_LIMITS.undeliveredMs * 2);
+    expect(h.woken).toEqual([]);
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
+    expect(h.woken).toEqual([B.paneId]);
+  });
+
+  it("types for a pane that will never say it is up at once", () => {
+    const h = harness({ asksAtTurnEnd: true });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([B.paneId]);
+  });
+
+  it("types for a briefing after a lost ring only once the pane is at its prompt", () => {
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    expect(h.woken).toEqual([B.paneId]);
+    // A lost ring falls back to the terminal, which is typing: not yet.
+    h.manager.wakeLost(B.paneId);
+    expect(h.woken).toEqual([B.paneId]);
+    // Up (long enough to take keys): the declined ring is typed for, not
+    // rung again.
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
+    expect(h.woken).toEqual([B.paneId, B.paneId]);
+    expect(h.lost).toEqual([B.paneId]);
+  });
+
+  it("types after a declined ring once the pane takes keys, without ringing again", () => {
+    // Declined in the second after the pane came up: the fallback waits for
+    // it to take keys, and must still be the fallback when it goes.
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
+    h.reports(B.paneId, { state: "ready", since: h.now() });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([B.paneId]);
+    h.manager.wakeLost(B.paneId);
+    expect(h.woken).toEqual([B.paneId]);
+    h.advance(SETTLE_AFTER_READY_MS);
+    expect(h.woken).toEqual([B.paneId, B.paneId]);
+    expect(h.lost).toEqual([B.paneId]);
+    // Typed once: the next nudge is a ring again.
+    h.advance(PAST_RENUDGE);
+    expect(h.woken).toEqual([B.paneId, B.paneId, B.paneId]);
+    expect(h.lost).toEqual([B.paneId]);
   });
 
   it("arms no timer for a briefing held at a permission prompt", () => {
@@ -1024,13 +1117,16 @@ describe("createMailManager", () => {
     // time a teammate's first task woke it, and it would be handed work with
     // no idea who was asking. A briefing cannot go stale, so it does not
     // keep a clock: it is still there for whatever turn finally happens.
-    const h = harness({ asksAtTurnEnd: true });
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
     h.reports(B.paneId, done);
     h.manager.announce(B.paneId, "team", "you are lead on api");
+    h.advance(MAIL_LIMITS.undeliveredMs);
+    const nudged = h.woken.length;
+    expect(nudged).toBeGreaterThan(0);
+    // The nudging ends with the window, as for any message; the briefing
+    // stays for whatever turn finally happens.
     h.advance(MAIL_LIMITS.undeliveredMs * 12);
-    // Not even nudged: a briefing cannot go stale, so it does not wake the
-    // pane either — it is still there for whatever turn finally happens.
-    expect(h.woken).toEqual([]);
+    expect(h.woken).toHaveLength(nudged);
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
       "team",
     ]);

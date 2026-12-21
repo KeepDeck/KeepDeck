@@ -164,15 +164,26 @@ describe("acrossSessionChange", () => {
     expect(next?.openAgentTurns.size).toBe(0);
   });
 
-  it("leaves the old conversation's turn, ending and failure behind: the pane reads started", () => {
+  it("leaves a turn or a prompt the old conversation was on behind: the pane reads started", () => {
     for (const current of [
       pane({ state: "working", since: 100 }, ["agent-1"]),
       pane({ state: "waiting", since: 100, reason: "permission" }),
-      pane({ state: "done", at: 100, interrupted: false }),
-      pane({ state: "failed", at: 100, error: "rate_limit" }),
       started(100),
     ]) {
       expect(acrossSessionChange(current, 300), current.activity.state).toEqual(started(300));
+    }
+  });
+
+  it("reads a pane whose turn had ended as ready from the change, without the ending", () => {
+    // codex says it is up once per process: a `/resume` picked while idle
+    // would otherwise sit at a live prompt reading started.
+    for (const current of [
+      pane({ state: "done", at: 100, interrupted: false }, ["agent-1"]),
+      pane({ state: "failed", at: 100, error: "rate_limit" }),
+    ]) {
+      const next = acrossSessionChange(current, 300);
+      expect(next?.activity, current.activity.state).toEqual({ state: "ready", since: 300 });
+      expect(next?.openAgentTurns.size).toBe(0);
     }
   });
 

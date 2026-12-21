@@ -38,8 +38,8 @@ export interface WakeChannelDeps {
  * whether a reporter is watching, whether the agent is between turns, whether
  * the plugin is even loaded — none of it is visible here, and a guess would
  * only add a second story to the one the mail already tells. A pane that
- * never comes to ask lets its message expire and the sender is told so, which
- * is the same ending a terminal nudge into a dead pane reaches.
+ * never comes to ask leaves its message waiting and the sender is told so,
+ * which is the same ending a terminal nudge into a dead pane reaches.
  *
  * What CAN be observed is a reporter saying its agent turned the turn down,
  * and then the nudge is `lost`: it goes through the terminal, the floor every
@@ -52,12 +52,20 @@ export function createMailWake(
   deps: WakeChannelDeps,
 ): (paneId: string, lost: boolean) => boolean {
   return (paneId, lost) => {
-    const channel = deps.channelOf(paneId);
-    const rings =
-      !lost &&
-      (channel === "bridge" || (channel === "companion" && deps.hasCompanion(paneId)));
-    if (!rings) return deps.throughTerminal(paneId);
+    if (typesInto(deps, paneId, lost)) return deps.throughTerminal(paneId);
     deps.throughBridge(paneId);
     return true;
   };
+}
+
+/** Whether this pane's wake is typed into its terminal rather than ringing
+ * a bell its agent answers: always after a lost ring. */
+export function typesInto(
+  deps: Pick<WakeChannelDeps, "channelOf" | "hasCompanion">,
+  paneId: string,
+  lost: boolean,
+): boolean {
+  if (lost) return true;
+  const channel = deps.channelOf(paneId);
+  return !(channel === "bridge" || (channel === "companion" && deps.hasCompanion(paneId)));
 }

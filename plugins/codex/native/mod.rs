@@ -1,6 +1,8 @@
 //! Built-in adapter for the stock Codex TUI. A control connection creates
 //! the thread, then stays subscribed while the TUI resumes it. It never
-//! relays TUI messages or answers an approval.
+//! answers an approval. A pane in a linked worktree, or deeper in a
+//! repository, reaches the server through a trust relay (`trust_relay`),
+//! which rewrites one reply and passes every other message unchanged.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
@@ -14,6 +16,7 @@ mod subscription;
 use semver::Version;
 use serde::Deserialize;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use subscription::Control;
@@ -64,6 +67,8 @@ struct Grant {
 struct Connection {
     grant: Arc<Grant>,
     subscription: Option<tokio::task::JoinHandle<()>>,
+    /// The pane's trust relay, held as long as its client may connect.
+    _relay: Option<trust_relay::Relay>,
 }
 
 impl Drop for Connection {
@@ -207,6 +212,22 @@ enum Operation {
 }
 
 mod config;
+mod trust_relay;
+
+/// The TUI of a pane in a linked worktree, or deeper in a repository, goes
+/// through the trust relay (see `trust_relay`). Without one, it connects to
+/// the server directly, as before.
+fn relay(spec: &mut SpawnSpec, server: &str, profile: &Path) -> Option<trust_relay::Relay> {
+    let cwd = Path::new(spec.cwd.as_deref()?);
+    trust_relay::lineage(cwd)?;
+    let path = profile.join("codex.sock");
+    let started = trust_relay::start(&path, Path::new(server), cwd.canonicalize().ok()?);
+    let relay = started
+        .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
+        .ok()?;
+    spec.service.as_mut()?.client_endpoint = Some(format!("unix://{}", path.display()));
+    Some(relay)
+}
 
 // Codex restores persisted approval and sandbox settings on resume and fork.
 // Ask the same server to resolve a fresh project's effective defaults (including
@@ -302,8 +323,8 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let settings: Settings =
         serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
     let auto = settings.auto;
-    let stream = UnixStream::connect(address.strip_prefix("unix://").ok_or("invalid socket")?)
-        .map_err(|_| "connection failed")?;
+    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+    let stream = UnixStream::connect(server).map_err(|_| "connection failed")?;
     let pid = peer_pid(&stream).ok_or("no pid")?;
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
@@ -340,6 +361,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let mut connection = Connection {
         subscription: None,
         grant,
+        _relay: relay(spec, server, profile),
     };
     // Reserve a resumed ID before the RPC. Two overlapping resumes must
     // never both reconfigure a running thread. Drop releases the reservation.
@@ -480,41 +502,66 @@ mod tests {
         peer.join().unwrap();
     }
 
-    // Opt in with KEEPDECK_TEST_CODEX=/path/to/codex (0.177.0 or later). Runs a
-    // stock app-server in a disposable CODEX_HOME; no model is contacted.
+    /// A stock app-server, the one KEEPDECK_TEST_CODEX names (0.177.0 or
+    /// later), in a disposable CODEX_HOME holding `config`. No model is
+    /// contacted. Stopped when dropped.
+    pub(super) struct RealServer {
+        pub home: tempfile::TempDir,
+        pub socket: std::path::PathBuf,
+        process: std::process::Child,
+    }
+
+    impl RealServer {
+        /// None when the test has not opted in.
+        pub fn start(config: &str) -> Option<Self> {
+            let binary = std::env::var("KEEPDECK_TEST_CODEX").ok()?;
+            let home = tempfile::tempdir_in("/tmp").unwrap();
+            std::fs::write(home.path().join("config.toml"), config).unwrap();
+            let socket = home.path().join("s");
+            let process = std::process::Command::new(binary)
+                .args(["app-server", "--listen", &format!("unix://{}", socket.display())])
+                .env("CODEX_HOME", home.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            Some(Self { home, socket, process })
+        }
+    }
+
+    impl Drop for RealServer {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    /// An initialized client at `path`, once something listens there.
+    pub(super) fn real_client(path: &Path) -> Socket {
+        let end = Instant::now() + Duration::from_secs(20);
+        let stream = loop {
+            match UnixStream::connect(path) {
+                Ok(stream) => break stream,
+                Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+                Err(error) => panic!("no app-server socket: {error}"),
+            }
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let (mut socket, _) =
+            client_with_config("ws://localhost/", stream, Some(socket_config())).unwrap();
+        let init = json!({"clientInfo":{"name":"keepdeck-test","version":"0"},
+            "capabilities":{"experimentalApi":true}});
+        rpc(&mut socket, 1, "initialize", init).unwrap();
+        socket.send(Message::text(r#"{"method":"initialized"}"#)).unwrap();
+        socket
+    }
+
     #[test]
     fn a_real_codex_resumes_and_forks_a_conversation_without_its_history() {
-        let Ok(binary) = std::env::var("KEEPDECK_TEST_CODEX") else {
+        let Some(server) = RealServer::start("model = \"gpt-5\"\n") else {
             return;
         };
-        let home = tempfile::tempdir_in("/tmp").unwrap();
-        std::fs::write(home.path().join("config.toml"), "model = \"gpt-5\"\n").unwrap();
-        let path = home.path().join("s");
-        let mut server = std::process::Command::new(binary)
-            .args(["app-server", "--listen", &format!("unix://{}", path.display())])
-            .env("CODEX_HOME", home.path())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let connect = || {
-            let end = Instant::now() + Duration::from_secs(20);
-            let stream = loop {
-                match UnixStream::connect(&path) {
-                    Ok(stream) => break stream,
-                    Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-                    Err(error) => panic!("no app-server socket: {error}"),
-                }
-            };
-            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-            let (mut socket, _) =
-                client_with_config("ws://localhost/", stream, Some(socket_config())).unwrap();
-            let init = json!({"clientInfo":{"name":"keepdeck-test","version":"0"},
-                "capabilities":{"experimentalApi":true}});
-            rpc(&mut socket, 1, "initialize", init).unwrap();
-            socket.send(Message::text(r#"{"method":"initialized"}"#)).unwrap();
-            socket
-        };
+        let connect = || real_client(&server.socket);
         // One turn of history, recorded without a model.
         let mut socket = connect();
         let started = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
@@ -544,8 +591,38 @@ mod tests {
             let opened_id = opened["thread"]["id"].as_str().unwrap();
             assert_eq!(opened_id == id, matches!(operation, Operation::Resume { .. }), "{method}");
         }
-        server.kill().unwrap();
-        server.wait().unwrap();
+    }
+
+    /// A shared pane's spawn request in `cwd`, as the page sends it.
+    fn shared_pane(cwd: &Path) -> SpawnSpec {
+        serde_json::from_value(json!({
+            "service": {"plugin": "keepdeck.codex", "key": "k", "command": "codex", "args": [],
+                "env": [], "ready": {"kind": "unixSocket", "prefix": "s"}, "clientFlag": "--remote"},
+            "command": "codex", "cwd": cwd, "cols": 80, "rows": 24,
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_a_pane_that_inherits_its_folders_decision_is_pointed_at_a_relay() {
+        let repo = trust_relay::checkout::tests::repo();
+        let profile = tempfile::tempdir_in("/tmp").unwrap();
+        let mut spec = shared_pane(&repo.worktree);
+        let started = relay(&mut spec, "/nowhere/s", profile.path());
+        assert!(started.is_some());
+        let socket = profile.path().join("codex.sock");
+        assert_eq!(
+            spec.service.unwrap().client_endpoint,
+            Some(format!("unix://{}", socket.display()))
+        );
+        assert!(UnixStream::connect(&socket).is_ok());
+        drop(started);
+        // The main checkout, and a folder outside any repository.
+        for cwd in [&repo.root, &repo.parent] {
+            let mut spec = shared_pane(cwd);
+            assert!(relay(&mut spec, "/nowhere/s", profile.path()).is_none());
+            assert_eq!(spec.service.unwrap().client_endpoint, None);
+        }
     }
 
     #[tokio::test]
