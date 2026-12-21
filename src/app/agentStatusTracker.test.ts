@@ -108,7 +108,7 @@ describe("agentStatusTracker — before the first turn, and across a change of c
     expect(changed).not.toHaveBeenCalled();
   });
 
-  it("a change of conversation keeps ready, and reads anything else as started", () => {
+  it("a change of conversation keeps the pane at its prompt ready, and reads a turn as started", () => {
     const tracker = setup();
     tracker.report("pane", payload("ready"), 100);
     tracker.sessionChanged("pane", 200);
@@ -116,7 +116,10 @@ describe("agentStatusTracker — before the first turn, and across a change of c
     tracker.report("pane", payload("start"), 300);
     tracker.report("pane", payload("end"), 400);
     tracker.sessionChanged("pane", 500);
-    expect(activity(tracker)).toEqual({ state: "started", since: 500 });
+    expect(activity(tracker)).toEqual({ state: "ready", since: 500 });
+    tracker.report("pane", payload("start"), 600);
+    tracker.sessionChanged("pane", 700);
+    expect(activity(tracker)).toEqual({ state: "started", since: 700 });
   });
 
   it("a change of conversation drops the mode its agent said", () => {
@@ -133,9 +136,9 @@ describe("agentStatusTracker — before the first turn, and across a change of c
     // conversation it opened can land while the answer is on its way.
     const tracker = setup();
     tracker.report("pane", payload("start"), 100);
-    tracker.report("pane", payload("end"), 200);
     const held = tracker.prepare("pane", payload("ready"), 300);
     tracker.sessionChanged("pane", 310);
+    expect(activity(tracker)).toEqual({ state: "started", since: 310 });
     held.finish();
     expect(activity(tracker)).toEqual({ state: "ready", since: 300 });
   });
