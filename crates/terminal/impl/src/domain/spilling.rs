@@ -26,7 +26,8 @@
 //! failed is tried once more, after [`REMOVAL_RETRY`]; when that fails too, or
 //! trying again is no use, the record is stuck: its file still takes its
 //! space, nobody waits for it, and only a confirmation, however late, ends
-//! that; it is asked for again only as another terminal frees room. A closed generation tries nothing again: its directory's closing
+//! that; it is asked for again only as another terminal frees room, or as
+//! the person asks it ([`Event::Cleaned`]). A closed generation tries nothing again: its directory's closing
 //! removes what is left.
 //!
 //! A read result's independent removal outcome is accounted once before any
@@ -833,7 +834,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         }
         Event::Cleaned => {
             resume(&mut next);
-            unstick(&mut next, &mut effects);
+            retry_stuck(&mut next, &mut effects);
         }
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
@@ -973,18 +974,13 @@ fn pause(next: &mut Spilling, stop: Stop, effects: &mut Vec<Effect>) {
     if !matches!(stop, Stop::Quota { .. }) || !std::mem::take(&mut next.unstick) {
         return;
     }
-    for (reserve, record) in next.records.entries() {
-        if record == Record::Stuck {
-            next.put(reserve, Some(Record::Retrying));
-            effects.push(Effect::Remove { reserve });
-        }
-    }
+    retry_stuck(next, effects);
 }
 
 /// A cleanup the person asked for: each record stuck is tried once more,
 /// whatever the pause, as whatever kept it may have passed. Nothing of the
 /// history goes for it. A closed generation tries nothing again.
-fn unstick(next: &mut Spilling, effects: &mut Vec<Effect>) {
+fn retry_stuck(next: &mut Spilling, effects: &mut Vec<Effect>) {
     if next.phase == Phase::Closed {
         return;
     }

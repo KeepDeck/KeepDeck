@@ -80,7 +80,7 @@ use keepdeck_vt::{
 
 use super::ordered_clipboard::OrderedClipboard;
 use super::shown::Shown;
-use super::{Cleared, Common, Credit, Out, Outs};
+use super::{Cleared, Common, Credit, Out, Outs, Retried};
 use crate::domain::clipboard::{self, Copied, PasteboardNext, PasteboardRead, Turn};
 use crate::domain::copies::{self, Copies};
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
@@ -162,6 +162,9 @@ pub(super) enum Inbound {
     CopyRead(Turn, CopyOutcome),
     /// Clean the history up as the person asked, and tell what came of it.
     Clear(ClearAnswer),
+    /// Try once more to remove the files whose removal got stuck, cutting
+    /// nothing, and tell it was asked.
+    RetryRemovals(RetryAnswer),
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },
     /// The link a click at `point` of `view` opens, to `answer`.
@@ -195,29 +198,41 @@ pub(super) enum Copying {
 /// Who waits to hear what a copy handed to the clipboard.
 pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
 
-/// Who waits to hear what a cleanup of the history came to: told once, and
-/// told the terminal closed if the feeder ends, or falls, before it answers.
-pub(super) struct ClearAnswer(Option<Box<dyn FnOnce(Cleared) + Send>>);
+/// Who waits to hear what an ask of the history came to: told once, and told
+/// `closed` if the feeder ends, or falls, before it answers.
+pub(super) struct OnceAnswer<T: Send + 'static> {
+    done: Option<Box<dyn FnOnce(T) + Send>>,
+    closed: Option<T>,
+}
 
-impl ClearAnswer {
-    pub(super) fn new(done: impl FnOnce(Cleared) + Send + 'static) -> Self {
-        Self(Some(Box::new(done)))
+impl<T: Send + 'static> OnceAnswer<T> {
+    pub(super) fn new(done: impl FnOnce(T) + Send + 'static, closed: T) -> Self {
+        Self {
+            done: Some(Box::new(done)),
+            closed: Some(closed),
+        }
     }
 
-    pub(super) fn tell(mut self, cleared: Cleared) {
-        if let Some(done) = self.0.take() {
-            done(cleared);
+    pub(super) fn tell(mut self, told: T) {
+        if let Some(done) = self.done.take() {
+            done(told);
         }
     }
 }
 
-impl Drop for ClearAnswer {
+impl<T: Send + 'static> Drop for OnceAnswer<T> {
     fn drop(&mut self) {
-        if let Some(done) = self.0.take() {
-            done(Cleared::Closed);
+        if let (Some(done), Some(closed)) = (self.done.take(), self.closed.take()) {
+            done(closed);
         }
     }
 }
+
+/// Who waits to hear what a cleanup of the history came to.
+pub(super) type ClearAnswer = OnceAnswer<Cleared>;
+
+/// Who waits to hear that the stuck removals were asked again.
+pub(super) type RetryAnswer = OnceAnswer<Retried>;
 
 /// Whether the feeder goes on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -604,6 +619,15 @@ impl Feeder {
             Inbound::Copy(reads, answer) => self.ask_copy(reads, answer),
             Inbound::CopyRead(turn, outcome) => self.copy_read(turn, outcome),
             Inbound::Clear(answer) => self.clear(answer),
+            Inbound::RetryRemovals(answer) => {
+                if self.screen.is_none() {
+                    answer.tell(Retried::Closed);
+                    return Flow::On;
+                }
+                self.spill_resumed(spills::Event::Cleaned);
+                answer.tell(Retried::Asked);
+                Flow::On
+            }
             Inbound::Select {
                 view,
                 select: Select::All,

@@ -61,7 +61,7 @@ use keepdeck_lifecycle_api::SessionId;
 
 pub use self::ordered_write::OrderedWrite;
 
-use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer};
+use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer, RetryAnswer};
 use self::gesture::Runner;
 use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
@@ -161,6 +161,16 @@ pub enum Cleared {
     /// The cut could not be made now — the size is not settled, a frame is
     /// open, or the history moved — and was not made: nothing went.
     NotApplied,
+    /// The session has no terminal, or it closed before it answered.
+    Closed,
+}
+
+/// What an ask to remove a terminal's stuck history files again came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retried {
+    /// Each file whose removal got stuck is asked to go once more; no line
+    /// of the history went for it.
+    Asked,
     /// The session has no terminal, or it closed before it answered.
     Closed,
 }
@@ -739,12 +749,30 @@ impl Terminals {
     /// `done` hears what came of it, on the feeder's thread; at once for a
     /// session not open.
     pub fn clear_history(&self, session: SessionId, done: impl FnOnce(Cleared) + Send + 'static) {
-        let answer = ClearAnswer::new(done);
+        let answer = ClearAnswer::new(done, Cleared::Closed);
         match self.inbox(session) {
             Some(inbox) => {
                 let _ = inbox.send(Inbound::Clear(answer));
             }
             None => answer.tell(Cleared::Closed),
+        }
+    }
+
+    /// Asks `session`'s terminal to try once more to remove the history files
+    /// whose removal got stuck, and nothing else: no line of its history
+    /// goes, however much was written since a cleanup. `done` hears it once,
+    /// on the feeder's thread; at once for a session not open.
+    pub fn retry_history_removals(
+        &self,
+        session: SessionId,
+        done: impl FnOnce(Retried) + Send + 'static,
+    ) {
+        let answer = RetryAnswer::new(done, Retried::Closed);
+        match self.inbox(session) {
+            Some(inbox) => {
+                let _ = inbox.send(Inbound::RetryRemovals(answer));
+            }
+            None => answer.tell(Retried::Closed),
         }
     }
 
