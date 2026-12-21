@@ -849,6 +849,12 @@ fn an_old_block_written_and_let_go_of_is_read_back_for_its_view() {
         .expect("the oldest block's body in memory");
     assert!(screen.held_records().records.is_empty(), "nothing on the disk yet");
 
+    // Every block packed. The policy's look after output is due on the run
+    // loop's timer, which nothing runs here: it is asked to look now, as a
+    // material change asks it, and each write's answer asks it again.
+    settled(&mut feeder, &inbound, |_| ());
+    feeder.window_facts_changed();
+    feeder.handle(Inbound::WindowContinue);
     settled(&mut feeder, &inbound, |_| ());
     let screen = feeder.screen.as_mut().expect("the screen");
     let facts = screen.window_facts(WINDOW_ROWS);

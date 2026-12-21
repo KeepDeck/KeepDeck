@@ -652,13 +652,16 @@ fn navigation_waits_for_the_hold_timer_when_the_frame_is_not_closed() {
 }
 
 /// A history on a real disk, a marker on its oldest line, far past the
-/// window, and another on its newest: the old hit is found, the view moves
+/// window, and another on its newest: the person scrolls the view back to
+/// the oldest lines and down again, the old hit is found and the view moves
 /// back to it, and the whole buffer is copied across the window's boundary,
 /// every line as it was fed, by its number.
 ///
 /// Proven here: the history wrote its files — what they take on the disk,
-/// looked at until it is some, for at most [`WAIT`] — the old hit counted and
-/// moved to, the Frame the view moves back to, and the copy's exact text.
+/// looked at until it is some, for at most [`WAIT`] — the Frames a scroll
+/// shows at the top and back at the bottom, the old hit counted and moved
+/// to, the Frame the search moves the view back to, after the bottom's, and
+/// the copy's exact text.
 /// Not proven here: that the old block's body was let go of in memory and
 /// read back from the disk for the Frame — nothing the terminals hand out
 /// tells it, and the same text comes from memory too. The feeder's own test
@@ -680,8 +683,31 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
     let end = Instant::now() + WAIT;
     while terminals.history_usage().total.bytes == 0 {
         assert!(Instant::now() < end, "the history wrote nothing to the disk");
-        thread::yield_now();
+        thread::sleep(Duration::from_millis(1));
     }
+    let top = "old marker\nline 1\nline 2\nline 3\nline 4";
+    let bottom = format!(
+        "line {}\nline {}\nline {}\nline {}\nnew marker",
+        past - 4,
+        past - 3,
+        past - 2,
+        past - 1
+    );
+
+    // The person scrolls the view far past the top, which it stops at, and
+    // as far down again, which brings it back to the screen: no glide, as
+    // the gesture, which has phases, does not end. No Frame shown before
+    // holds the oldest line.
+    up(&terminals, &mut ears, V, 1_000_000.0, Mods::default(), 1000, 100);
+    let heard = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))
+    });
+    let Some(Said::Shown(frame)) = heard.last() else {
+        unreachable!("until ends on the Frame it waits for")
+    };
+    assert_eq!(text(frame), top, "the history's first lines, in their order");
+    terminals.scroll(touch(-1_000_000.0, Phase::Changed, 1200));
+    let _ = until(&mut ears, |said| matches!(said, Said::Shown(frame) if text(frame) == bottom));
 
     // The Find stands on the newest hit, on the screen.
     terminals.search(A, V, find("marker", false));
@@ -696,11 +722,7 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
     let Some(Said::Shown(frame)) = heard.last() else {
         unreachable!("until ends on the Frame it waits for")
     };
-    assert_eq!(
-        text(frame),
-        "old marker\nline 1\nline 2\nline 3\nline 4",
-        "the history's first lines, in their order"
-    );
+    assert_eq!(text(frame), top, "the search moved the view back to the top");
     assert_eq!(tints(frame), [(0, 4, 10, theme().found_current)]);
     if !heard.contains(&older) {
         let _ = until(&mut ears, |said| *said == older);
