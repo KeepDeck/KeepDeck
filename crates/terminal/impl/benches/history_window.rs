@@ -117,6 +117,18 @@
 //! only as the gap between one cut's `first_after` and the next one's
 //! `first_before`.
 //!
+//! Until each terminal's first cut it writes `kd-budget` lines there too: how
+//! long the budget the terminals share stood each way, in ms, as sums from
+//! `from` to `to` and, under `step_`, since the line before (see
+//! `tell_budget` there). Every moment is under one standing: `nobody` waits;
+//! or the queue's head is held back by the `slots`, all taken, by a `large`
+//! job that passes only alone, or by the `bytes` — both with a slot free
+//! that no request may take; or the head fits, and the answer to the one
+//! wake is waited for — `woken_more` while the request after it would fit as
+//! well, `woken_only` while it would not, or there is none. The time free places stood idle behind one wake is
+//! `woken_more_ms`; `entries`, `events` and `wakes` are counts, never time.
+//! The first line `at=first-cut` closes the window before any cut.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are

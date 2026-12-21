@@ -42,7 +42,7 @@ pub(crate) mod write_cost {
     pub(crate) static PACKS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static PACK_NS: AtomicU64 = AtomicU64::new(0);
 
-    fn nanos(from: Instant, to: Instant) -> u64 {
+    pub(super) fn nanos(from: Instant, to: Instant) -> u64 {
         u64::try_from(to.saturating_duration_since(from).as_nanos()).unwrap_or(u64::MAX)
     }
 
@@ -625,6 +625,12 @@ impl Packer {
     /// sender and kind; a late wake for an answered wait is ignored.
     pub(crate) fn is_waiting(&self, sender: PackingSender, kind: Kind) -> bool {
         self.budget.is_waiting(sender, kind)
+    }
+
+    /// How long the shared budget stood each way, for a bench to tell.
+    #[cfg(feature = "bench-window")]
+    pub(crate) fn budget_reading(&self) -> Option<budget::Reading> {
+        self.budget.reading()
     }
 
     /// The feeder calls this after its last reserve, on every exit path,

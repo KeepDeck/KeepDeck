@@ -911,7 +911,33 @@ impl Feeder {
         passage.answered = Some(end);
         if !self.window.cycle.cut && self.window.cycle.written % cut_trace::STEP == 0 {
             self.tell_passage("written");
+            self.tell_budget("written");
         }
+    }
+
+    /// One `kd-budget` line on the standard error: why this terminal tells
+    /// it, then how long the budget all terminals share stood each way —
+    /// from its first event at `from` to `to`, and from the last such line,
+    /// whichever terminal's, at `step_from` to `to` — on the clock of `t`, in
+    /// s. The time is the budget's, counted once: lines of several terminals
+    /// are never added up, but their steps, which follow one another, may be.
+    #[cfg(feature = "bench-window")]
+    fn tell_budget(&self, why: &str) {
+        let Some(reading) = self.packer.budget_reading() else {
+            return;
+        };
+        let at = |at: Instant| cut_trace::since_start(at) as f64 / 1e9;
+        eprintln!(
+            "kd-budget t={:.3} session={} generation={} at={why} from={:.3} to={:.3} {} step_from={:.3} {}",
+            cut_trace::START.elapsed().as_secs_f64(),
+            self.session.0,
+            self.sender.generation,
+            at(reading.began),
+            at(reading.to),
+            reading.all.fields(""),
+            at(reading.from),
+            reading.step.fields("step_"),
+        );
     }
 
     /// One `kd-write-wait` line on the standard error: why it is told, the
@@ -1045,6 +1071,7 @@ impl Feeder {
             self.window.cycle.cut = true;
             self.tell_cycle("first-cut");
             self.tell_passage("first-cut");
+            self.tell_budget("first-cut");
         }
         let first_after = self.screen.as_ref().map(|screen| screen.view().first());
         let since = std::mem::replace(&mut self.window.traced, first_after);

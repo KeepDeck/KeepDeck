@@ -8,6 +8,11 @@
 //! head cannot stay unanswered in the queue while the sender's other waits
 //! are untouched.
 
+#[cfg(feature = "bench-window")]
+mod meter;
+#[cfg(feature = "bench-window")]
+pub(crate) use self::meter::Reading;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +47,23 @@ struct Gate {
     wakes: BTreeMap<Sender, Arc<WakeSlot>>,
     /// Set at shutdown: no new reservation or wake registration is accepted.
     closed: bool,
+    /// How long the budget stood each way.
+    #[cfg(feature = "bench-window")]
+    meter: meter::Meter,
+}
+
+#[cfg(feature = "bench-window")]
+impl Gate {
+    /// An event was applied, with `effects`: the clock is read under the
+    /// lock, so the times follow the events' order.
+    fn observe(&mut self, effects: &[Effect]) {
+        let wakes = effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Wake { .. }))
+            .count();
+        self.meter
+            .observe(std::time::Instant::now(), &self.packing, wakes);
+    }
 }
 
 /// The budget shared by all packers and feeder senders of one app instance.
@@ -123,9 +145,18 @@ impl Budget {
             if let Some(state) = state {
                 gate.packing = state;
             }
+            #[cfg(feature = "bench-window")]
+            gate.observe(&[]);
             std::mem::take(&mut gate.wakes)
         };
         drop(wakes);
+    }
+
+    /// How long the budget stood each way up to now, and since the last
+    /// reading: copied under the lock, for the caller to tell out of it.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn reading(&self) -> Option<meter::Reading> {
+        lock(&self.gate).meter.read(std::time::Instant::now())
     }
 
     fn apply(&self, event: Event) -> Vec<Effect> {
@@ -159,6 +190,8 @@ impl Budget {
                 _ => None,
             })
             .collect();
+        #[cfg(feature = "bench-window")]
+        gate.observe(&effects);
         drop(gate);
         (effects, wakes)
     }

@@ -269,6 +269,75 @@ impl Packing {
     }
 }
 
+/// What holds the head of the queue back, told to a bench alone.
+#[cfg(feature = "bench-window")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// No request waits.
+    Nobody,
+    /// Every slot is taken.
+    Slots,
+    /// A slot is free, but the head's job or the one active is above
+    /// [`MAX_RESERVED_BYTES`], and passes only alone.
+    Large,
+    /// A slot is free, but the head's bytes do not fit beside those reserved.
+    Bytes,
+    /// The head fits, and the one wake is out, not answered yet. `next`: the
+    /// request after the head would fit too, once the head has its place. At
+    /// least that one is held back by the answer alone; those behind it are
+    /// not looked at.
+    Woken { next: bool },
+}
+
+#[cfg(feature = "bench-window")]
+impl Packing {
+    /// How the budget stands after an event, by the admission rule as it is;
+    /// no queue is walked.
+    pub(crate) fn standing(&self) -> Standing {
+        let Waiting {
+            visible,
+            background,
+        } = &self.waiting;
+        let Some(head) = self.waiting.front() else {
+            return Standing::Nobody;
+        };
+        if self.fits(head.estimate) {
+            // Only the front of a class is ever woken, and it stays there
+            // until it answers.
+            debug_assert!(
+                [visible.front(), background.front()]
+                    .into_iter()
+                    .flatten()
+                    .any(|wait| wait.notified),
+                "a head that fits is woken, or waits for the answer to a wake"
+            );
+            let next = if visible.is_empty() {
+                background.get(1)
+            } else {
+                visible.get(1).or_else(|| background.front())
+            };
+            // With the head's job active, the lone large job has no way in:
+            // the slots and the sum are all there is to check.
+            let next = next.is_some_and(|next| {
+                self.active.len() + 1 < MAX_RESERVATIONS
+                    && self
+                        .used
+                        .checked_add(head.estimate)
+                        .and_then(|used| used.checked_add(next.estimate))
+                        .is_some_and(|total| total <= MAX_RESERVED_BYTES)
+            });
+            return Standing::Woken { next };
+        }
+        if self.active.len() >= MAX_RESERVATIONS {
+            Standing::Slots
+        } else if head.estimate > MAX_RESERVED_BYTES || self.used > MAX_RESERVED_BYTES {
+            Standing::Large
+        } else {
+            Standing::Bytes
+        }
+    }
+}
+
 /// What reaches the shared history budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
