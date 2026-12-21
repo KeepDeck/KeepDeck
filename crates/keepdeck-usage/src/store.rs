@@ -607,6 +607,18 @@ struct Total<'a> {
 /// is: a fork or a background worker made in a fresh session's first minute
 /// carries its source's spend.
 ///
+/// A total that did not grow does not move its date: calls dated before it
+/// may not be in it yet, and would be booked again with the total that holds
+/// them. One exception: a base from before the ledger kept totals, met again
+/// at the same value since, moves to exactly the moment the ledger began to
+/// keep them. The total had that value then, and every call since is still
+/// set against its next growth.
+///
+/// Two limits. A total that grew, but does not yet hold a call dated before
+/// it, can still have that call booked again. And when an agent's process is
+/// killed, none of its calls reach the total: what the session later spends
+/// that no call shows is then booked too low, by up to the sum of them.
+///
 /// Cache writes compare as one class: a total that cannot tell its writes
 /// apart (claude before 2.1.311) counts them all as five-minute ones while
 /// its calls file the hour-long ones apart, and a count that learns the
@@ -674,10 +686,16 @@ fn book_tally(
             remembered.set(kind, Some(now_is));
         }
     }
+    if growth.is_empty() {
+        if base_at < kept_since && call.at >= kept_since {
+            remember(kept_since, &remembered)?;
+        }
+        return Ok(None);
+    }
     remember(base_at.max(covers), &remembered)?;
     // A base set before the ledger kept totals spans calls it filed under no
     // model: what the count grew from there cannot be set against them.
-    if growth.is_empty() || call.at <= floor || base_at < kept_since || call.at < captured_at - HORIZON_MS {
+    if call.at <= floor || base_at < kept_since || call.at < captured_at - HORIZON_MS {
         return Ok(None);
     }
 
@@ -1768,6 +1786,76 @@ mod tests {
             vec![(1, Some(10.0), Some(0.0)), (0, Some(40.0), None)],
             "the call reported before it is inside it, however the total is dated"
         );
+    }
+
+    /// Every input token the ledger holds at `now`.
+    fn input_in_all(s: &UsageStore, now: f64) -> f64 {
+        s.ledger(now).unwrap().rows.iter().filter_map(|row| row.tokens.input).sum()
+    }
+
+    #[test]
+    fn a_total_repeated_behind_a_newer_call_does_not_book_that_call_again() {
+        let mut s = store();
+        let seen = NOW + 1_000.0;
+        let began = NOW + 500.0;
+        let at = |offset: f64| seen + offset;
+        s.book(&batch("s1", seen, vec![total(at(100.0), began, 100.0, 0.0)]), at(150.0)).unwrap();
+        // The old total is read again beside a call it does not hold.
+        let b = batch("s1", seen, vec![call("msg_1", at(300.0), 900.0, 0.0), total(at(100.0), began, 100.0, 0.0)]);
+        s.book(&b, at(350.0)).unwrap();
+        s.book(&batch("s1", seen, vec![total(at(400.0), began, 1_000.0, 0.0)]), at(450.0)).unwrap();
+        assert_eq!(input_in_all(&s, at(500.0)), 1_000.0, "the total that holds the call is set against it");
+    }
+
+    /// A store whose session `s1` holds 400 as its base, dated before the
+    /// ledger kept totals: it began to at `NOW`.
+    fn based_before_totals_were_kept() -> UsageStore {
+        let mut s = store();
+        s.book(&old_count(vec![old_total(NOW - 500.0, 400.0)]), NOW + 10.0).unwrap();
+        s
+    }
+
+    fn old_count(calls: Vec<UsageCall>) -> CallBatch {
+        batch("s1", NOW - DAY, calls)
+    }
+
+    fn old_total(at: f64, input: f64) -> UsageCall {
+        total(at, NOW - 1_000.0, input, 0.0)
+    }
+
+    #[test]
+    fn an_old_base_the_same_total_confirms_books_what_grows_from_there() {
+        let mut s = based_before_totals_were_kept();
+        s.book(&old_count(vec![old_total(NOW + 200.0, 400.0)]), NOW + 300.0).unwrap();
+        s.book(&old_count(vec![old_total(NOW + 400.0, 450.0)]), NOW + 500.0).unwrap();
+        assert_eq!(input_in_all(&s, NOW + 600.0), 50.0);
+    }
+
+    #[test]
+    fn a_total_that_confirms_an_old_base_is_not_taken_to_hold_the_calls_before_it() {
+        let mut s = based_before_totals_were_kept();
+        let b = old_count(vec![call("msg_1", NOW + 100.0, 300.0, 0.0), old_total(NOW + 200.0, 400.0)]);
+        s.book(&b, NOW + 300.0).unwrap();
+        s.book(&old_count(vec![old_total(NOW + 400.0, 750.0)]), NOW + 500.0).unwrap();
+        assert_eq!(input_in_all(&s, NOW + 600.0), 350.0, "the call's 300, and the 50 no call shows");
+    }
+
+    #[test]
+    fn an_old_total_read_once_more_does_not_take_a_confirmed_base_back() {
+        let mut s = based_before_totals_were_kept();
+        let b = old_count(vec![call("msg_1", NOW + 100.0, 300.0, 0.0), old_total(NOW + 200.0, 400.0)]);
+        s.book(&b, NOW + 300.0).unwrap();
+        s.book(&old_count(vec![old_total(NOW - 500.0, 400.0)]), NOW + 350.0).unwrap();
+        s.book(&old_count(vec![old_total(NOW + 400.0, 750.0)]), NOW + 500.0).unwrap();
+        assert_eq!(input_in_all(&s, NOW + 600.0), 350.0);
+    }
+
+    #[test]
+    fn an_old_total_read_again_does_not_confirm_its_base() {
+        let mut s = based_before_totals_were_kept();
+        s.book(&old_count(vec![old_total(NOW - 300.0, 400.0)]), NOW + 100.0).unwrap();
+        s.book(&old_count(vec![old_total(NOW + 200.0, 450.0)]), NOW + 300.0).unwrap();
+        assert_eq!(input_in_all(&s, NOW + 400.0), 0.0, "the 50 may have been spent before the ledger kept totals");
     }
 
     #[test]
