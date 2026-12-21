@@ -342,6 +342,12 @@ impl WindowDriver {
     pub(super) fn no_job(&mut self, target: u64) {
         self.no_job.insert(target);
     }
+
+    /// Whether the terminal's output is held back for the writing to catch
+    /// up.
+    pub(super) fn holds_output(&self) -> bool {
+        self.overload.held()
+    }
 }
 
 impl Feeder {
@@ -413,7 +419,9 @@ impl Feeder {
     /// Cheap scheduling step after one message or timer step: compare the
     /// window material signal, expire the output coalescing deadline, resume
     /// a frame/width-deferred decision once, and post at most one continuation
-    /// behind queued input and Stop.
+    /// behind queued input and Stop. Every turn of the window ends here, so
+    /// one that decided nothing for the frame, the width or the geometry lets
+    /// the output in here: what ends the frame may still be with the sender.
     pub(super) fn window_after_event(&mut self) {
         if self.screen.is_none() {
             self.window.output_due = None;
@@ -462,6 +470,7 @@ impl Feeder {
             }
         }
         if geometry || frame_open || width_wait {
+            self.step_overload(overload::Event::Hindered);
             return;
         }
         if self.window.dirty {
@@ -469,8 +478,8 @@ impl Feeder {
         }
     }
 
-    /// `event` told to the overload's machine, its timer armed, and what it
-    /// asks carried out.
+    /// `event` told to the overload's machine, its timers armed, and what it
+    /// asks carried out; the output it holds no longer is let in.
     pub(super) fn step_overload(&mut self, event: overload::Event) {
         let Next { state, effects } = overload::update(&self.window.overload, event);
         if let Some(state) = state {
@@ -482,6 +491,7 @@ impl Feeder {
                 overload::Effect::Look => self.window_facts_changed(),
             }
         }
+        self.return_credit();
     }
 
     /// The history's block whose last line is `last` keeps a packed body now:
@@ -583,8 +593,9 @@ impl Feeder {
     ///
     /// A write the budget woke and the turn did not ask for — the decision
     /// deferred for the frame, the width or the geometry, or another than
-    /// the write — gives up its place at the end of the turn: as the queue's
-    /// head it would hold every other request until it answered. The
+    /// the write — gives up its place at the end of the turn: until it
+    /// answered, its share of the budget would be kept for it, and behind a
+    /// large one, which passes only alone, every other request would wait. The
     /// decision that next asks for the write asks anew, behind those that
     /// wait. A turn no wake came for gives up nothing.
     pub(super) fn settle_window(&mut self, queue: &mut VecDeque<Step>) {
@@ -673,6 +684,9 @@ impl Feeder {
                 overload::Event::Within
             });
         }
+        if let Some(event) = policy::intake(facts.write, memory) {
+            self.step_overload(event);
+        }
         facts.overdue = self.window.overload.overdue();
         #[cfg(feature = "bench-window")]
         let first_before = self.screen.as_ref().map(|screen| screen.view().first());
@@ -702,7 +716,7 @@ impl Feeder {
                     _ => None,
                 };
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
-                    self.step_overload(overload::Event::Progress);
+                    self.step_overload(overload::Event::Released);
                     self.window_progress();
                     // The facts gathered this turn, less the body released,
                     // are the history's still: the next write is started on

@@ -30,6 +30,7 @@ use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadData, SpillWriteOutcome, SpillWriteResult,
 };
 use crate::infrastructure::spill_file::tests::TemporaryDir;
+use crate::infrastructure::render_loop::lock;
 use crate::infrastructure::spill_file::WriteError;
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
@@ -37,7 +38,7 @@ use crate::infrastructure::terminals::tests::{
     holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
     A, CELL, CLOSE, GRID, OPEN, SCALE, WAIT,
 };
-use crate::infrastructure::terminals::{Common, Credit, Out, Outs};
+use crate::infrastructure::terminals::{Common, Credit, Out, Outs, OUTPUT_IN_FLIGHT};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -947,6 +948,26 @@ fn noise(from: usize, count: usize, seed: &mut u64) -> Vec<u8> {
     bytes
 }
 
+/// About 20 MiB of A's history past its window — over the allowance, under
+/// the last limit — each block packed here, as the budget has no room for
+/// A's own packing, and hardly smaller packed.
+fn past_the_allowance(feeder: &mut Feeder) {
+    feeder.handle(Inbound::HistoryLimit(2_000_000));
+    let mut seed = 0x9E37_79B9_7F4A_7C15;
+    for from in (6_000..16_240).step_by(128) {
+        feeder.handle(Inbound::Output(noise(from, 128, &mut seed)));
+    }
+    let screen = feeder.screen.as_mut().expect("the screen");
+    while let Some(job) = screen.take_pack_job() {
+        let _ = screen.install_packed(pack(&job));
+    }
+    feeder.pack();
+    assert!(
+        !feeder.packer.is_waiting(feeder.sender, Kind::Packing),
+        "A waits for no packing"
+    );
+}
+
 /// A write the budget woke whose turn cuts the history instead — the
 /// overload overdue, and no one body's write enough to bring what waits
 /// back within the allowance — gives the queue up in that very turn: the
@@ -965,23 +986,7 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
         _heard,
         _dir,
     } = waiting;
-    // About 20 MiB of A's history past its window — over the allowance,
-    // under the last limit — each block packed here, as the budget has no
-    // room for A's own packing, and hardly smaller packed.
-    feeder.handle(Inbound::HistoryLimit(2_000_000));
-    let mut seed = 0x9E37_79B9_7F4A_7C15;
-    for from in (6_000..16_240).step_by(128) {
-        feeder.handle(Inbound::Output(noise(from, 128, &mut seed)));
-    }
-    let screen = feeder.screen.as_mut().expect("the screen");
-    while let Some(job) = screen.take_pack_job() {
-        let _ = screen.install_packed(pack(&job));
-    }
-    feeder.pack();
-    assert!(
-        !packer.is_waiting(feeder.sender, Kind::Packing),
-        "A waits for no packing"
-    );
+    past_the_allowance(&mut feeder);
     // The policy looks: the write keeps its place at the head, with no
     // room, and the overload's wait begins; its timer is stepped to its
     // time, the overload overdue.
@@ -1091,6 +1096,140 @@ fn settled(feeder: &mut Feeder, inbound: &Receiver<Inbound>, mut each: impl FnMu
         assert!(feeder.receive(message) == Flow::On);
     }
     panic!("A never settled");
+}
+
+/// The bytes a sender has in flight that A was never handed: whatever A
+/// gives back, these stay.
+const NOT_HANDED: usize = 7;
+
+/// A's output held, its history [`past_the_allowance`] and its write waiting
+/// for a slot, with [`NOT_HANDED`] bytes in flight.
+fn output_held() -> WriteWaiting {
+    let mut waiting = write_waiting();
+    let WriteWaiting { feeder, inbound, .. } = &mut waiting;
+    past_the_allowance(feeder);
+    assert!(!look(feeder, inbound), "no slot for the write");
+    assert!(feeder.window.holds_output(), "held past the allowance");
+    assert!(feeder.credit.take(NOT_HANDED));
+    waiting
+}
+
+/// `bytes` of output sent to A and handled by it, as [`Terminals::output`]
+/// and its run loop do.
+///
+/// [`Terminals::output`]: crate::infrastructure::terminals::Terminals::output
+fn sent(feeder: &mut Feeder, bytes: Vec<u8>) {
+    assert!(feeder.credit.take(bytes.len()), "let in");
+    assert!(feeder.receive(Inbound::Output(bytes)) == Flow::On);
+}
+
+/// The bytes counted in flight.
+fn in_flight(credit: &Credit) -> usize {
+    lock(&credit.flight).unread
+}
+
+/// The window's timers stepped, each at its time, until one lets the output
+/// in.
+fn hold_passes(feeder: &mut Feeder) {
+    while feeder.window.holds_output() {
+        let at = feeder.window.timers.next().expect("the hold's wait");
+        let passed = feeder.window.timers.due(at).expect("it passes at its time");
+        feeder.step_overload(passed);
+    }
+}
+
+/// While the output is held, A reads what was let in before and gives none
+/// of it back, so its sender waits once the flight is full; the hold's timer
+/// alone, with no output and no answer, gives it all back, once.
+#[test]
+fn held_output_stays_in_flight_until_the_holds_time_passes() {
+    let mut waiting = output_held();
+    let feeder = &mut waiting.feeder;
+    let live = |feeder: &Feeder| feeder.screen.as_ref().expect("the screen").view().live();
+    let before = live(feeder);
+    let piece = noise(16_240, 128, &mut 1);
+    let len = piece.len();
+    sent(feeder, piece);
+    assert!(live(feeder) > before, "read as it came");
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED + len);
+    assert!(NOT_HANDED + len >= OUTPUT_IN_FLIGHT, "the next piece has to wait");
+    hold_passes(feeder);
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back once");
+    sent(feeder, b"let in\r\n".to_vec());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "out as it is handled");
+}
+
+/// A write answered after the hold's time passed gives nothing back again;
+/// its body let go of lets the output be held anew, and the bodies written
+/// one after another end that hold, with no output in between.
+#[test]
+fn a_late_answer_holds_the_output_anew_and_the_writing_lets_it_in() {
+    let WriteWaiting {
+        mut feeder,
+        inbound,
+        packer,
+        held,
+        _heard,
+        _dir,
+        ..
+    } = output_held();
+    sent(&mut feeder, b"held\r\n".to_vec());
+    // The other terminal lets every slot go: A's write goes out on its wake,
+    // and its answer waits ahead of the inbox.
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    drop(held);
+    assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "the write out, not {:?}",
+        feeder.spilling.phase()
+    );
+    worker_done(&packer);
+    assert!(feeder.window.holds_output(), "a write out lets nothing in");
+    hold_passes(&mut feeder);
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED);
+    // The answer, then the window's look.
+    assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
+    assert!(feeder.window.holds_output(), "held anew after the release");
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "nothing given back twice");
+    // Written to the end, no timer stepped.
+    settled(&mut feeder, &inbound, |message| {
+        assert!(!matches!(message, Inbound::Output(_)), "no output comes");
+    });
+    assert!(!feeder.window.holds_output(), "let in by the writing");
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED);
+}
+
+/// A frame opened by output let in before gives everything back at once: what
+/// closes it may still wait to be let in. Closed, the output is held again.
+#[test]
+fn a_frame_opened_while_the_output_is_held_lets_it_in() {
+    let mut waiting = output_held();
+    let WriteWaiting { feeder, inbound, .. } = &mut waiting;
+    sent(feeder, b"held\r\n".to_vec());
+    assert!(in_flight(&feeder.credit) > NOT_HANDED);
+    sent(feeder, format!("A{OPEN}").into_bytes());
+    assert!(!feeder.window.holds_output());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back in that turn");
+    sent(feeder, CLOSE.as_bytes().to_vec());
+    assert!(!look(feeder, inbound), "still no slot");
+    assert!(feeder.window.holds_output(), "held again");
+}
+
+/// Stopped while the output is held, A closes its flight and gives nothing
+/// back: whoever waits returns, and nothing more is let in.
+#[test]
+fn a_feeder_stopped_while_the_output_is_held_closes_its_flight() {
+    let mut waiting = output_held();
+    let feeder = &mut waiting.feeder;
+    sent(feeder, b"held\r\n".to_vec());
+    let credit = Arc::clone(&feeder.credit);
+    let counted = in_flight(&credit);
+    assert!(counted > NOT_HANDED);
+    assert!(feeder.receive(Inbound::Stop) == Flow::End);
+    drop(waiting);
+    assert_eq!(in_flight(&credit), counted, "nothing given back");
+    assert!(!credit.take(1), "closed");
 }
 
 /// The body that holds `line` in memory, of those `facts` tell.

@@ -79,7 +79,8 @@ pub enum Event {
     Over,
     /// They are found within it, or there are none any more.
     Within,
-    /// One of them was packed, or written and let go of.
+    /// One of them was packed. One written and let go of is
+    /// [`Released`](Event::Released).
     Progress,
     /// The wait of this number lasted [`OVERLOAD_WAIT`].
     Passed { wait: u64 },
@@ -91,7 +92,7 @@ pub enum Event {
     /// frame open, the size not settled, no screen any more.
     Hindered,
     /// One written was let go of, its bytes gone by that and by no cut:
-    /// [`Progress`](Event::Progress), and what a hold waits for.
+    /// progress as a packing is, and what a hold waits for.
     Released,
     /// The hold's wait of this number lasted [`HOLD_WAIT`].
     Stalled { wait: u64 },

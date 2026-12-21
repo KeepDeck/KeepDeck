@@ -88,7 +88,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// How many bytes of a terminal's output may be in flight — handed to its
-/// feeder and not read yet — before [`Terminals::output`] waits.
+/// feeder and not read yet, or read while its output is held back — before
+/// [`Terminals::output`] waits.
 pub const OUTPUT_IN_FLIGHT: usize = 256 * 1024;
 
 /// What a terminal hands out, on its feeder's thread.
@@ -264,9 +265,10 @@ struct Entry {
 }
 
 /// One terminal's output in flight: counted in by [`Terminals::output`],
-/// out by its feeder as each piece is read (or dropped by a fallen screen),
-/// and closed once nothing will read it — at its release, and when its
-/// feeder ends, however that comes.
+/// out by its feeder as each piece is read (or dropped by a fallen screen) —
+/// later, while the history's window holds the output back — and closed once
+/// nothing will read it — at its release, and when its feeder ends, however
+/// that comes.
 #[derive(Default)]
 struct Credit {
     flight: Mutex<Flight>,

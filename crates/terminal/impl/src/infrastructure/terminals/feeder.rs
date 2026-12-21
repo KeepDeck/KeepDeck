@@ -5,7 +5,9 @@
 //! timer back; with nothing waiting, it waits for the next message or the
 //! sooner of their next timers. Each message and each timer is handled
 //! inside a guard, so a panic takes down this screen alone; each piece of
-//! output is out of flight once handled, read or not. The replies that only
+//! output is out of flight once handled, read or not — or, while the
+//! history's window holds the output back, once it lets it in again: only
+//! whoever sends the output waits then, never this inbox. The replies that only
 //! give back what was asked for — a packed block, a budget wake, a record
 //! written — wait ahead of the inbox ([`ahead`]): each message received
 //! has those waiting by then handled first, once.
@@ -296,9 +298,13 @@ pub(super) struct Feeder {
     title: Option<String>,
     /// Whether it said last that its history lost lines.
     lost: bool,
-    /// Its output in flight: each piece leaves it once handled, and the
+    /// Its output in flight: each piece leaves it once handled, or once the
+    /// window holds the output no longer ([`Feeder::return_credit`]), and the
     /// feeder's end closes it.
     credit: Arc<Credit>,
+    /// The bytes handled and still counted in flight, as the window held the
+    /// output then: no more than may be in flight at all.
+    unreturned: usize,
     theme: TerminalTheme,
     packer: Arc<Packer>,
     /// Its own inbox, where the packer's replies come back. It keeps the
@@ -395,6 +401,7 @@ impl Feeder {
             title: None,
             lost: false,
             credit,
+            unreturned: 0,
             theme,
             packer,
             ahead: Ahead::new(inbox.clone()),
@@ -508,9 +515,20 @@ impl Feeder {
         };
         let flow = self.guarded(|feeder| feeder.handle(message));
         if let Some(len) = output {
-            self.credit.read(len);
+            self.unreturned += len;
+            self.return_credit();
         }
         flow
+    }
+
+    /// What was handled of the output leaves its flight, unless the window
+    /// holds the output back: then it stays counted, so whoever sends it
+    /// waits once the flight is full, and leaves it at once when the window
+    /// lets the output in — which needs no output to come.
+    fn return_credit(&mut self) {
+        if self.unreturned > 0 && !self.window.holds_output() {
+            self.credit.read(std::mem::take(&mut self.unreturned));
+        }
     }
 
     /// Takes the replies waiting ahead of the inbox now — once, not until
@@ -597,8 +615,9 @@ impl Feeder {
 
     /// [`Out::Fell`]: the screen is gone, which the views and the copies are
     /// told first, each in a guard of its own, so nothing of theirs waits for
-    /// it any more.
+    /// it any more. Nor does the output: there is no history to hold it for.
     fn fell(&mut self) {
+        self.step_overload(overload::Event::Hindered);
         self.guarded(|feeder| feeder.steps(Step::Views(views::Event::Fell)));
         self.guarded(|feeder| feeder.steps(Step::Copies(copies::Event::Fell)));
         self.say(Out::Fell);
@@ -1028,9 +1047,10 @@ impl Feeder {
                 self.steps(Step::Pack)
             }
             Kind::Read => self.steps(Step::Reads),
-            // The head the budget woke decides at once, among the replies
-            // ahead, rather than holding the shared queue behind this
-            // terminal's output.
+            // The request the budget woke decides at once, among the replies
+            // ahead: until it answers, its share of the budget is kept for
+            // it, and behind a large one, which passes only alone, everyone
+            // waits. So it does not wait behind this terminal's output.
             Kind::Write if self.window_write_wake() => self.window_turn(),
             Kind::Write => Flow::On,
             Kind::Copy => self.steps(Step::Copies(copies::Event::Room)),
