@@ -565,8 +565,10 @@ impl VtEmulator {
     }
 
     /// One non-blocking targeted attempt to take packed block `made` for
-    /// spilling. The block's serial must match `made` even when an older
-    /// eligible block exists. A missing, changed or unavailable target
+    /// spilling, found by `first`, its oldest held line, as the window facts
+    /// report it. The block holding `first` must have serial `made` even
+    /// when an older eligible block exists; one that holds it with another
+    /// serial is not taken in its place. A missing, changed or unavailable target
     /// returns [`SpillOutcome::NoJob`] without substituting another block,
     /// calling `admit`, or occupying the spill cell. An admission refusal
     /// returns [`SpillOutcome::Waiting`] without a cell, attempt change or
@@ -580,6 +582,7 @@ impl VtEmulator {
         &mut self,
         reserve: Reserve,
         made: u64,
+        first: LineNo,
         rows: usize,
         protected: ProtectedTail,
         admit: impl FnOnce(u64) -> Option<R>,
@@ -587,7 +590,7 @@ impl VtEmulator {
         self.state
             .buffers
             .main_mut()
-            .take_spill_job_for_with(reserve, made, rows, protected, admit)
+            .take_spill_job_for_with(reserve, made, first, rows, protected, admit)
     }
 
     /// Cancels a spill job if it is still the one the main history holds.

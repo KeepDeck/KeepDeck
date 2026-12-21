@@ -497,16 +497,17 @@ impl Feeder {
         }
     }
 
-    /// Selects one exact body and starts or refreshes its write attempt. The
-    /// waiting request is the body's: for the same body it keeps its place in
-    /// the queue while its tail and estimate are asked again where it waits;
-    /// only another body withdraws it before the new request.
-    fn start_window_write(&mut self, target: u64, tail: ProtectedTail) {
+    /// Selects one exact body, its oldest held line `first`, and starts or
+    /// refreshes its write attempt. The waiting request is the body's: for
+    /// the same body it keeps its place in the queue while its first line,
+    /// tail and estimate are asked again where it waits; only another body
+    /// withdraws it before the new request.
+    fn start_window_write(&mut self, target: u64, first: LineNo, tail: ProtectedTail) {
         if self.window.wait.is_some_and(|wait| wait.target != target) {
             self.packer.withdraw(self.sender, Kind::Write);
             self.window.clear_write_wait();
         }
-        self.spill_window_choice(Some((target, tail)));
+        self.spill_window_choice(Some((target, first, tail)));
         self.window.wake = false;
         match self.spilling.phase() {
             Phase::Active { .. } => self.window_progress(),
@@ -713,7 +714,7 @@ impl Feeder {
                 self.window_wait_clear();
                 queue.extend(self.give_up_copy().map(Step::Copies));
             }
-            Decision::Write { body } => {
+            Decision::Write { body, first } => {
                 let Some(tail) = tail else {
                     self.window_wait_clear();
                     self.window.no_job(body.0);
@@ -735,7 +736,7 @@ impl Feeder {
                 if !waiting_budget {
                     self.window_wait_clear();
                 }
-                self.start_window_write(body.0, tail);
+                self.start_window_write(body.0, first, tail);
             }
         }
     }

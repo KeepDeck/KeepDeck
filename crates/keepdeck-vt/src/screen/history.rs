@@ -1033,12 +1033,15 @@ impl Screen {
         &mut self,
         reserve: Reserve,
         made: u64,
+        first: LineNo,
         rows: usize,
         protected: ProtectedTail,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
         match &mut self.store {
-            Some(store) => store.take_spill_job_for_with(reserve, made, rows, protected, admit),
+            Some(store) => {
+                store.take_spill_job_for_with(reserve, made, first, rows, protected, admit)
+            }
             None => SpillOutcome::NoJob,
         }
     }

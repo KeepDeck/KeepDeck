@@ -509,7 +509,9 @@ pub enum Decision {
     /// is its oldest held line, where the owner finds the body by number.
     Release { body: BodyId, first: LineNo },
     /// Start one write attempt for this executable unwritten old body.
-    Write { body: BodyId },
+    /// `first` is its oldest held line, where the owner finds the body by
+    /// number.
+    Write { body: BodyId, first: LineNo },
     /// The waiting allowance is exceeded for too long and ordinary unloading
     /// cannot help: trim the oldest contiguous history prefix through
     /// `through` (inclusive), which has no record on disk, and mark the
@@ -592,7 +594,10 @@ pub fn decide(facts: &Facts) -> Decision {
     };
     if memory.over_most() || (facts.overdue && memory.over_last()) {
         if let Some(body) = enough(memory.last) {
-            return Decision::Write { body: body.id };
+            return Decision::Write {
+                body: body.id,
+                first: oldest_line(body),
+            };
         }
         return evict_through(&facts.bodies, first, busy, memory.excess())
             .map_or(Decision::Wait, |through| Decision::Evict { through });
@@ -604,7 +609,10 @@ pub fn decide(facts: &Facts) -> Decision {
     }
     if facts.overdue && memory.over_limit() {
         if let Some(body) = enough(memory.limit) {
-            return Decision::Write { body: body.id };
+            return Decision::Write {
+                body: body.id,
+                first: oldest_line(body),
+            };
         }
         let barrier = facts.trim_before.into_iter().chain(facts.first_recorded).min();
         if let Some(through) =
@@ -617,7 +625,10 @@ pub fn decide(facts: &Facts) -> Decision {
         }
     }
     if let Some(body) = writable {
-        return Decision::Write { body: body.id };
+        return Decision::Write {
+            body: body.id,
+            first: oldest_line(body),
+        };
     }
     Decision::Wait
 }

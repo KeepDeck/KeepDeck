@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::super::block::{Block, Recorded};
 use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
-use super::super::Descriptor;
+use super::super::{Descriptor, LineNo};
 use super::count_shapes;
 use super::{LineStore, ProtectedTail};
 use crate::record::{self, Error, Geometry, GeometryDone, ReadDone};
@@ -353,19 +353,33 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
     }
 }
 
-fn eligible_block(
-    store: &LineStore,
-    boundary: KeepBoundary,
-    target: Option<u64>,
-) -> Option<&Block> {
-    match target {
-        Some(made) => store.blocks.iter().find(|block| {
-            block.made == made && block.spillable() && before_boundary(block, boundary)
-        }),
-        None => store
+/// Which block a take is for.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// The oldest that may go, by a pass from the oldest block.
+    Oldest,
+    /// The one with serial `made`, by a pass from the oldest block.
+    Made(u64),
+    /// The one with serial `made` holding line `first`, found by number.
+    Holding { made: u64, first: LineNo },
+}
+
+/// The block `pick` names, if it may go before `boundary`: packed, not
+/// written, and wholly before it. A block holding the line another serial
+/// names is not that block, and is not taken in its place. `Holding` finds
+/// it in O(log B); the passes O(B).
+fn eligible_block(store: &LineStore, boundary: KeepBoundary, pick: Pick) -> Option<&Block> {
+    let eligible = |block: &&Block| block.spillable() && before_boundary(block, boundary);
+    match pick {
+        Pick::Oldest => store.blocks.iter().find(eligible),
+        Pick::Made(made) => store
             .blocks
             .iter()
-            .find(|block| block.spillable() && before_boundary(block, boundary)),
+            .find(|block| block.made == made && eligible(block)),
+        Pick::Holding { made, first } => store
+            .holding(first.0)
+            .map(|at| &store.blocks[at])
+            .filter(|block| block.made == made && eligible(block)),
     }
 }
 
@@ -415,12 +429,13 @@ impl LineStore {
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
         let boundary = keep_boundary(self, keep);
-        self.take_spill_job_with_target(reserve, None, boundary, admit)
+        self.take_spill_job_with_target(reserve, Pick::Oldest, boundary, admit)
     }
 
-    /// One non-blocking attempt to take the packed block `made` for
-    /// spilling. `made` must match the chosen block even when an older
-    /// eligible block exists; missing, changed or unavailable targets return
+    /// One non-blocking attempt to take the packed block `made`, found by
+    /// its oldest held line `first`, for spilling. `made` must match the
+    /// block holding `first` even when an older eligible block exists;
+    /// missing, changed or unavailable targets return
     /// `NoJob` without substituting another block, calling `admit`, or
     /// occupying the spill cell. Admission refusal returns `Waiting` without
     /// leaving a cell, attempt change or reservation token; a later wake must
@@ -432,6 +447,7 @@ impl LineStore {
         &mut self,
         reserve: Reserve,
         made: u64,
+        first: LineNo,
         rows: usize,
         protected: ProtectedTail,
         admit: impl FnOnce(u64) -> Option<R>,
@@ -440,13 +456,14 @@ impl LineStore {
             return SpillOutcome::NoJob;
         }
         let boundary = protected_boundary(self, protected);
-        self.take_spill_job_with_target(reserve, Some(made), boundary, admit)
+        let pick = Pick::Holding { made, first };
+        self.take_spill_job_with_target(reserve, pick, boundary, admit)
     }
 
     fn take_spill_job_with_target<R>(
         &mut self,
         reserve: Reserve,
-        target: Option<u64>,
+        pick: Pick,
         boundary: KeepBoundary,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
@@ -456,7 +473,7 @@ impl LineStore {
         if matches!(boundary, KeepBoundary::Closed) {
             return SpillOutcome::NoJob;
         }
-        let Some(block) = eligible_block(self, boundary, target) else {
+        let Some(block) = eligible_block(self, boundary, pick) else {
             return SpillOutcome::NoJob;
         };
         let made = block.made;
@@ -526,7 +543,7 @@ impl LineStore {
     /// frame lines are pending, and the block lies fully before the newest
     /// `keep` held lines.
     pub(crate) fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
-        self.take_spill_job_target(reserve, None, keep)
+        self.take_spill_job_target(reserve, Pick::Oldest, keep)
     }
 
     /// Takes the packed block `made` for spilling under the plain-job path.
@@ -538,13 +555,13 @@ impl LineStore {
         made: u64,
         keep: usize,
     ) -> Option<SpillJob> {
-        self.take_spill_job_target(reserve, Some(made), keep)
+        self.take_spill_job_target(reserve, Pick::Made(made), keep)
     }
 
     fn take_spill_job_target(
         &mut self,
         reserve: Reserve,
-        target: Option<u64>,
+        pick: Pick,
         keep: usize,
     ) -> Option<SpillJob> {
         if self.pending.is_some() || self.spill.is_some() {
@@ -554,7 +571,7 @@ impl LineStore {
         if matches!(boundary, KeepBoundary::Closed) {
             return None;
         }
-        let block = eligible_block(self, boundary, target)?;
+        let block = eligible_block(self, boundary, pick)?;
         let made = block.made;
         let base = block.base;
         let (geometry, packed) = block.spill_parts()?;

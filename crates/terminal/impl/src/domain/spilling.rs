@@ -60,7 +60,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_vt::{ProtectedTail, Reserve};
+use keepdeck_vt::{LineNo, ProtectedTail, Reserve};
 
 /// How long after removals failed they are tried again.
 pub const REMOVAL_RETRY: Duration = Duration::from_secs(1);
@@ -177,13 +177,15 @@ pub enum Event {
         failure: WriteFailure,
     },
     /// The window policy selected (`Some`) or cleared (`None`) the exact
-    /// body it wants written, with the protected tail it chose by, the
-    /// body to lie wholly before its first line, and current run-path
-    /// readiness; a clear's `tail` is read by nothing. The policy decides
+    /// body it wants written, with its oldest held line `first`, where VT
+    /// finds it by number, the protected tail it chose by, the body to lie
+    /// wholly before its first line, and current run-path readiness; a
+    /// clear's `first` and `tail` are read by nothing. The policy decides
     /// anew on later facts; the machine never chooses another target or
     /// boundary itself.
     WindowChoice {
         target: Option<u64>,
+        first: LineNo,
         tail: ProtectedTail,
         ready: bool,
     },
@@ -225,11 +227,13 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Take exactly the body identity chosen by the window policy for this
-    /// attempt id and the protected tail it chose by, then report its admission
+    /// attempt id, found by its oldest held line `first`, and the protected
+    /// tail it was chosen by, then report its admission
     /// outcome back as `NoJob`, `BudgetWaiting`, or leave the phase active
     /// once the worker accepts it.
     Take {
         attempt: AttemptId,
+        first: LineNo,
         tail: ProtectedTail,
         target: u64,
     },
@@ -729,9 +733,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         }
         Event::WindowChoice {
             target,
+            first,
             tail,
             ready,
-        } => window_choice(&mut next, target, tail, ready, &mut effects),
+        } => window_choice(&mut next, target, first, tail, ready, &mut effects),
         Event::NoJob { attempt } => {
             if let Phase::Active {
                 attempt: active, ..
@@ -1039,16 +1044,17 @@ fn resume(next: &mut Spilling) {
 }
 
 /// Applies one owner window-policy choice. A selected target starts one
-/// attempt for that exact identity and the protected tail it was chosen by;
-/// clearing it withdraws any waiting request without disturbing an accepted
-/// write. The request waiting for the budget is the target's: the same
-/// target keeps its place in the queue whatever its tail — the new attempt's
-/// take asks again with its tail and estimate, which updates the request
-/// where it waits — and only another target, or a run path not ready,
-/// withdraws it.
+/// attempt for that exact identity, its oldest held line and the protected
+/// tail it was chosen by; clearing it withdraws any waiting request without
+/// disturbing an accepted write. The request waiting for the budget is the
+/// target's: the same target keeps its place in the queue whatever its first
+/// line or tail — the new attempt's take asks again with them and its
+/// estimate, which updates the request where it waits — and only another
+/// target, or a run path not ready, withdraws it.
 fn window_choice(
     next: &mut Spilling,
     target: Option<u64>,
+    first: LineNo,
     tail: ProtectedTail,
     ready: bool,
     effects: &mut Vec<Effect>,
@@ -1065,7 +1071,7 @@ fn window_choice(
             }
             next.target = Some(target);
             if ready {
-                begin(next, tail, target, effects);
+                begin(next, first, tail, target, effects);
             } else {
                 next.phase = Phase::WaitingReady;
             }
@@ -1089,7 +1095,13 @@ fn window_choice(
 
 /// Begins one attempt for `target`; an exhausted attempt id closes the
 /// generation.
-fn begin(next: &mut Spilling, tail: ProtectedTail, target: u64, effects: &mut Vec<Effect>) {
+fn begin(
+    next: &mut Spilling,
+    first: LineNo,
+    tail: ProtectedTail,
+    target: u64,
+    effects: &mut Vec<Effect>,
+) {
     let Some(attempt) = next.take_id() else {
         next.phase = Phase::Closed;
         next.target = None;
@@ -1099,6 +1111,7 @@ fn begin(next: &mut Spilling, tail: ProtectedTail, target: u64, effects: &mut Ve
     next.target = Some(target);
     effects.push(Effect::Take {
         attempt,
+        first,
         tail,
         target,
     });

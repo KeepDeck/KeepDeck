@@ -1,5 +1,6 @@
 //! The spill-write machine's request for the write budget: the target's,
-//! kept in its place while the target stays, whatever its tail.
+//! kept in its place while the target stays, whatever its first line or
+//! tail.
 
 use keepdeck_vt::LineNo;
 
@@ -18,6 +19,7 @@ fn waiting(target: u64, tail: ProtectedTail) -> Spilling {
         &Spilling::new(),
         Event::WindowChoice {
             target: Some(target),
+            first: LineNo(0),
             tail,
             ready: true,
         },
@@ -33,12 +35,13 @@ fn waiting(target: u64, tail: ProtectedTail) -> Spilling {
 }
 
 #[test]
-fn the_same_target_by_a_new_tail_is_asked_again_where_it_waits() {
+fn the_same_target_by_a_new_first_line_and_tail_is_asked_again_where_it_waits() {
     let state = waiting(7, from(300));
     let Next { state, effects } = update(
         &state,
         Event::WindowChoice {
             target: Some(7),
+            first: LineNo(5),
             tail: from(400),
             ready: true,
         },
@@ -52,10 +55,11 @@ fn the_same_target_by_a_new_tail_is_asked_again_where_it_waits() {
         effects,
         [Effect::Take {
             attempt,
+            first: LineNo(5),
             tail: from(400),
             target: 7
         }],
-        "taken again by the new tail, the request not withdrawn"
+        "taken again by its new first line and tail, the request not withdrawn"
     );
     let waited = update(&state, Event::BudgetWaiting { attempt });
     assert_eq!(
@@ -71,6 +75,7 @@ fn another_target_withdraws_the_request_before_it_is_taken() {
         &state,
         Event::WindowChoice {
             target: Some(8),
+            first: LineNo(256),
             tail: from(300),
             ready: true,
         },

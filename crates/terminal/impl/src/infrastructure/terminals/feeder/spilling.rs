@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use keepdeck_fsm::Next;
 use keepdeck_vt::{
-    Finished, ProtectedTail, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
+    Finished, LineNo, ProtectedTail, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
@@ -56,15 +56,20 @@ impl Feeder {
         self.apply_spill_outcome(event, Settlement::default());
     }
 
-    /// Applies the owner window policy's exact target choice, with the
-    /// protected tail it chose by (`Some`), or its clear (`None`) through the
-    /// shared spill machine. A clear carries a tail the machine reads not.
-    pub(super) fn spill_window_choice(&mut self, choice: Option<(u64, ProtectedTail)>) {
+    /// Applies the owner window policy's exact target choice, with its
+    /// oldest held line and the protected tail it chose by (`Some`), or its
+    /// clear (`None`) through the shared spill machine. A clear carries a
+    /// line and a tail the machine reads not.
+    pub(super) fn spill_window_choice(&mut self, choice: Option<(u64, LineNo, ProtectedTail)>) {
         let ready = self.packer.history_ready();
-        let tail = choice.map_or(ProtectedTail::Between { first: None }, |(_, tail)| tail);
+        let (target, first, tail) = match choice {
+            Some((target, first, tail)) => (Some(target), first, tail),
+            None => (None, LineNo(0), ProtectedTail::Between { first: None }),
+        };
         self.apply_spill_outcome(
             Event::WindowChoice {
-                target: choice.map(|(target, _)| target),
+                target,
+                first,
                 tail,
                 ready,
             },
@@ -91,6 +96,7 @@ impl Feeder {
                 match effect {
                     Effect::Take {
                         attempt,
+                        first,
                         tail,
                         target,
                     } => {
@@ -99,7 +105,7 @@ impl Feeder {
                         drop(settlement.refusal.take());
                         drop(settlement.job.take());
                         if let Some((next, next_settlement)) =
-                            self.issue_spill_attempt(attempt, tail, target)
+                            self.issue_spill_attempt(attempt, first, tail, target)
                         {
                             pending.push_back((next, next_settlement));
                         }
@@ -157,14 +163,15 @@ impl Feeder {
         }
     }
 
-    /// Executes one `Take` decision for the body `target`. The Reserve carries
-    /// the feeder's exact session/generation and the attempt id minted by the
-    /// machine. A synchronous result is returned as the next event for the
-    /// executor's loop; an issued job or a closed submit completes
-    /// asynchronously.
+    /// Executes one `Take` decision for the body `target`, whose oldest held
+    /// line is `first`. The Reserve carries the feeder's exact
+    /// session/generation and the attempt id minted by the machine. A
+    /// synchronous result is returned as the next event for the executor's
+    /// loop; an issued job or a closed submit completes asynchronously.
     fn issue_spill_attempt(
         &mut self,
         attempt: AttemptId,
+        first: LineNo,
         tail: ProtectedTail,
         target: u64,
     ) -> Option<(Event, Settlement)> {
@@ -192,10 +199,17 @@ impl Feeder {
             // A request already waiting is asked again where it waits: a new
             // estimate updates it without losing its place, and the budget
             // admits it only for the estimate asked now.
-            screen.take_spill_job_for_with(reserve, target, WINDOW_ROWS, tail, |estimate| {
-                estimated = true;
-                packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
-            })
+            screen.take_spill_job_for_with(
+                reserve,
+                target,
+                first,
+                WINDOW_ROWS,
+                tail,
+                |estimate| {
+                    estimated = true;
+                    packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
+                },
+            )
         };
         #[cfg(feature = "bench-window")]
         self.passage_took(took, matches!(outcome, SpillOutcome::Waiting));

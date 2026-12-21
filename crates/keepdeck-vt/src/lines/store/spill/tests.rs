@@ -463,12 +463,18 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 }
 
-/// Takes `made` by the protected tail `protected` for `rows` rows, and tells
-/// whether the budget was asked.
+/// Block `at`'s serial and oldest held line, as the window facts name it.
+fn held(store: &LineStore, at: usize) -> (u64, LineNo) {
+    let block = &store.blocks[at];
+    (block.made, LineNo(block.number(block.front)))
+}
+
+/// Takes the body `(made, first)` by the protected tail `protected` for
+/// `rows` rows, and tells whether the budget was asked.
 fn take_by_tail(
     store: &mut LineStore,
     id: u64,
-    made: u64,
+    (made, first): (u64, LineNo),
     rows: usize,
     protected: ProtectedTail,
 ) -> (SpillOutcome<u64>, bool) {
@@ -478,10 +484,11 @@ fn take_by_tail(
         id,
     };
     let mut asked = false;
-    let outcome = store.take_spill_job_for_with(reserve, made, rows, protected, |estimate| {
-        asked = true;
-        Some(estimate)
-    });
+    let outcome =
+        store.take_spill_job_for_with(reserve, made, first, rows, protected, |estimate| {
+            asked = true;
+            Some(estimate)
+        });
     (outcome, asked)
 }
 
@@ -500,7 +507,7 @@ fn a_targeted_take_goes_by_the_tail_it_was_chosen_by_while_that_is_current() {
     let mut store = store_of(800);
     pack_all(&mut store);
     let width = store.width();
-    let (older, inside) = (store.blocks[0].made, store.blocks[1].made);
+    let (older, inside) = (held(&store, 0), held(&store, 1));
     let tail = store.protected_tail(width, 300).expect("a tail");
     assert_eq!(tail, ProtectedTail::Crossing { first: LineNo(256) });
 
@@ -539,14 +546,54 @@ fn a_targeted_take_goes_by_the_tail_it_was_chosen_by_while_that_is_current() {
     assert_eq!(store.blocks[0].front, 5);
     let all = store.protected_tail(width, 795).expect("every line left");
     assert_eq!(all.first(), Some(LineNo(5)));
-    let (outcome, asked) = take_by_tail(&mut store, 7, older, 795, all);
+    let trimmed = held(&store, 0);
+    assert_eq!(trimmed, (older.0, LineNo(5)));
+    let (outcome, asked) = take_by_tail(&mut store, 7, trimmed, 795, all);
     assert!(matches!(outcome, SpillOutcome::NoJob) && !asked);
 
     // The trimmed block still goes whole before the tail.
     let tail = store.protected_tail(width, 300).expect("a tail");
     assert_eq!(tail.first(), Some(LineNo(256)));
-    let (outcome, _) = take_by_tail(&mut store, 8, older, 300, tail);
+    let (outcome, _) = take_by_tail(&mut store, 8, trimmed, 300, tail);
     assert_eq!(issued_base(&mut store, outcome), 0);
+}
+
+#[test]
+fn a_targeted_take_finds_its_block_by_its_first_line_and_takes_no_other() {
+    let mut store = store_of(800);
+    pack_all(&mut store);
+    let none = store.protected_tail(store.width(), 0).expect("no tail");
+    let ((older, oldest), (newer, _)) = (held(&store, 0), held(&store, 1));
+    let mut id = 80;
+    let mut nothing = |store: &mut LineStore, body, why: &str| {
+        id += 1;
+        let (outcome, asked) = take_by_tail(store, id, body, 0, none);
+        assert!(matches!(outcome, SpillOutcome::NoJob) && !asked, "{why}");
+        assert!(store.spill.is_none(), "{why}: the cell left free");
+    };
+
+    // A line held by another block, or by none, names no block to take,
+    // and that other block is not taken in its place.
+    nothing(&mut store, (older, LineNo(300)), "a line of the next block");
+    nothing(&mut store, (newer, oldest), "a line of the block before");
+    nothing(&mut store, (older, LineNo(10_000)), "a line not held");
+    let (outcome, _) = take_by_tail(&mut store, 90, (older, oldest), 0, none);
+    assert_eq!(issued_base(&mut store, outcome), 0);
+
+    // Its start trimmed, the block is found by its first line left, and
+    // by no line that went.
+    store.set_limit(795);
+    assert_eq!(store.fit(0), 0);
+    assert_eq!(store.blocks[0].front, 5);
+    nothing(&mut store, (older, oldest), "a line trimmed");
+    let trimmed = held(&store, 0);
+    assert_eq!(trimmed, (older, LineNo(5)));
+    let (outcome, _) = take_by_tail(&mut store, 91, trimmed, 0, none);
+    assert_eq!(issued_base(&mut store, outcome), 0);
+
+    // The history set aside for a frame gives no block.
+    store.set_aside(800);
+    nothing(&mut store, (older, LineNo(5)), "the history pending");
 }
 
 #[test]

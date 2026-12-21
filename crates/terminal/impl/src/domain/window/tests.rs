@@ -68,7 +68,10 @@ fn overdue(mut facts: Facts, overdue: bool) -> Facts {
 /// when it is ready; nothing when it is busy or unavailable.
 fn unloading(facts: &Facts) -> Decision {
     match facts.write {
-        WriteState::Ready => Decision::Write { body: BodyId(0) },
+        WriteState::Ready => Decision::Write {
+            body: BodyId(0),
+            first: LineNo(0),
+        },
         WriteState::Busy(_) | WriteState::Unavailable => Decision::Wait,
     }
 }
@@ -148,7 +151,10 @@ fn once_overdue_a_write_that_alone_brings_the_bytes_back_goes_before_a_cut() {
         let facts = overdue(bodies(WriteState::Ready, 0, mib), true);
         assert_eq!(
             decide(&facts),
-            Decision::Write { body: BodyId(0) },
+            Decision::Write {
+                body: BodyId(0),
+                first: LineNo(0),
+            },
             "{mib} MiB"
         );
     }
