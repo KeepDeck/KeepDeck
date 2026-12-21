@@ -1278,7 +1278,7 @@ impl LineStore {
                             block.rows
                         ));
                     }
-                } else if let Some(shapes) = self.cache.shapes(block.made) {
+                } else if let Some(shapes) = self.cache.peek_shapes(block.made) {
                     let mut expected =
                         count_shapes(shapes, block.front..block.end, block.laid);
                     if at == 0 {
@@ -1444,8 +1444,9 @@ impl LineStore {
         }
         // The candidates that look by number agree with the passes over every
         // block: each block's record, and where the fragments of the records
-        // held from each block on begin.
-        let mut held: std::collections::HashMap<u64, Vec<usize>> = Default::default();
+        // held from each block on begin. Each block's own made is looked up
+        // in an ordered map, O(log R) for R records held.
+        let mut held: std::collections::BTreeMap<u64, Vec<usize>> = Default::default();
         for (at, block) in self.blocks.iter().enumerate() {
             held.entry(block.made).or_default().push(at);
         }
@@ -1515,7 +1516,7 @@ impl LineStore {
             let shape = if last.simple_max_cells().is_some() {
                 let shapes = self
                     .cache
-                    .shapes(last.made)
+                    .peek_shapes(last.made)
                     .ok_or_else(|| "a clip on a simple block lacks resident forms".to_string())?;
                 shapes[index]
             } else {
