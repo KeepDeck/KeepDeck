@@ -104,22 +104,73 @@ fn holding(number: u64) -> Owed<Effect, Event> {
 }
 
 #[test]
-fn output_is_held_when_crowded_until_drained_or_hindered() {
+fn output_is_held_when_crowded_until_drained() {
     let mut overload = Overload::default();
     // An overload alone holds nothing: whether writing may go on is not told.
     step(&mut overload, Event::Over);
     assert!(!overload.held());
     step(&mut overload, Event::Within);
-    for (number, end) in [(1, Event::Drained), (2, Event::Hindered)] {
+    for number in [1, 2] {
         assert!(step(&mut overload, Event::Crowded).is_empty());
         assert!(overload.held());
         assert_eq!(work(&overload), holding(number), "a wait of its own");
         assert_eq!(update(&overload, Event::Crowded), unchanged(), "held already");
+        assert!(step(&mut overload, Event::Drained).is_empty());
+        assert!(!overload.held());
+        assert_eq!(work(&overload), Owed::nothing());
+        assert_eq!(update(&overload, Event::Drained), unchanged());
+        assert_eq!(update(&overload, Event::Stalled { wait: number }), unchanged());
+    }
+}
+
+/// Frames that open and a size that changes let the output in at once, and
+/// give a worker that hangs no more time, however many of them come.
+#[test]
+fn a_hold_hindered_and_begun_again_goes_on_with_the_same_wait() {
+    let mut overload = Overload::default();
+    step(&mut overload, Event::Crowded);
+    for _ in 0..3 {
+        assert!(step(&mut overload, Event::Hindered).is_empty());
+        assert!(!overload.held(), "let in at once");
+        assert_eq!(work(&overload), holding(0), "the wait goes on");
+        assert_eq!(update(&overload, Event::Hindered), unchanged());
+        assert!(step(&mut overload, Event::Crowded).is_empty());
+        assert!(overload.held());
+        assert_eq!(work(&overload), holding(0), "held for what is left of it");
+    }
+    step(&mut overload, Event::Stalled { wait: 0 });
+    step(&mut overload, Event::Crowded);
+    assert!(!overload.held());
+}
+
+#[test]
+fn the_wait_passes_while_the_hold_is_hindered_too() {
+    let mut overload = Overload::default();
+    step(&mut overload, Event::Crowded);
+    step(&mut overload, Event::Hindered);
+    assert!(step(&mut overload, Event::Stalled { wait: 0 }).is_empty());
+    assert_eq!(work(&overload), Owed::nothing());
+    step(&mut overload, Event::Crowded);
+    assert!(!overload.held(), "nothing was let go of");
+    step(&mut overload, Event::Released);
+    step(&mut overload, Event::Crowded);
+    assert_eq!(work(&overload), holding(1));
+}
+
+#[test]
+fn drained_or_with_a_body_let_go_of_a_hindered_hold_leaves_no_wait() {
+    for end in [Event::Drained, Event::Released] {
+        let mut overload = Overload::default();
+        step(&mut overload, Event::Crowded);
+        step(&mut overload, Event::Hindered);
         assert!(step(&mut overload, end).is_empty());
         assert!(!overload.held(), "{end:?}");
-        assert_eq!(work(&overload), Owed::nothing());
-        assert_eq!(update(&overload, end), unchanged());
-        assert_eq!(update(&overload, Event::Stalled { wait: number }), unchanged());
+        assert_eq!(work(&overload), Owed::nothing(), "{end:?}");
+        assert_eq!(update(&overload, Event::Stalled { wait: 0 }), unchanged());
+        step(&mut overload, Event::Crowded);
+        assert!(overload.held(), "{end:?}");
+        assert_eq!(work(&overload), holding(1), "a wait of its own after {end:?}");
+        assert_eq!(update(&overload, Event::Stalled { wait: 0 }), unchanged());
     }
 }
 

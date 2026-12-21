@@ -22,8 +22,10 @@
 //! A hold trusts the writing no longer than it gets somewhere: only a body
 //! written and let go of tells that. Not one packed, not a write begun, and
 //! not fewer bytes, which a cut gives as well. [`HOLD_WAIT`] with none lets
-//! the output in, and it is not held again until one comes, so a worker that
-//! hangs holds it once. Neither way out needs any output to come.
+//! the output in, and it is not held again until one comes. Where nothing can
+//! be written now, the output goes in but the wait goes on: held again, it is
+//! for what is left of it, so a worker that hangs gets one wait, however often
+//! frames open or the size changes. No way out needs any output to come.
 
 use std::time::Duration;
 
@@ -33,8 +35,8 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 /// Provisional until the measurements of stage 05 tune it.
 pub const OVERLOAD_WAIT: Duration = Duration::from_secs(1);
 
-/// How long the output is held with no body written and let go of. Provisional
-/// as well.
+/// How long after the output is held it is let in, with no body written and let
+/// go of. The time it is hindered counts. Provisional as well.
 pub const HOLD_WAIT: Duration = Duration::from_secs(1);
 
 /// The overload of one Pane's window, if there is one, and whether the Pane's
@@ -55,8 +57,11 @@ enum Intake {
     /// Held back, for the wait of this number since it was, or since the last
     /// body let go of.
     Held { wait: u64 },
-    /// Let in after a hold that got nowhere, and not held until a body
-    /// written is let go of.
+    /// Let in while nothing can be written, that wait still under way: held
+    /// again, it is for the same one.
+    Hindered { wait: u64 },
+    /// Let in once that wait passed, and not held until a body written is let
+    /// go of.
     Spent,
 }
 
@@ -131,16 +136,21 @@ impl Overload {
         }
     }
 
-    /// A body written was let go of: each wait under way starts anew, and a
-    /// hold that got nowhere is forgotten.
+    /// The same overload with the output's `intake`.
+    fn taking(self, intake: Intake) -> Self {
+        Self { intake, ..self }
+    }
+
+    /// A body written was let go of: the overload's wait starts anew, and the
+    /// hold's as well while the output is held; let in, no wait of a hold is
+    /// left, passed or under way.
     fn released(self) -> Self {
         let waiting = if self.wait.is_some() { self.anew() } else { self };
         match self.intake {
             Intake::Held { .. } => waiting.hold(),
-            Intake::Open | Intake::Spent => Self {
-                intake: Intake::Open,
-                ..waiting
-            },
+            Intake::Open | Intake::Hindered { .. } | Intake::Spent => {
+                waiting.taking(Intake::Open)
+            }
         }
     }
 }
@@ -155,7 +165,9 @@ pub fn work(state: &Overload) -> Owed<Effect, Event> {
         Some(Wait { over: true, .. }) | None => Owed::nothing(),
     };
     match state.intake {
-        Intake::Held { wait } => owed.after(HOLD_WAIT, Event::Stalled { wait }),
+        Intake::Held { wait } | Intake::Hindered { wait } => {
+            owed.after(HOLD_WAIT, Event::Stalled { wait })
+        }
         Intake::Open | Intake::Spent => owed,
     }
 }
@@ -163,16 +175,13 @@ pub fn work(state: &Overload) -> Owed<Effect, Event> {
 /// What `event` does to the overload, and the effects it asks for.
 pub fn update(state: &Overload, event: Event) -> Next<Overload, Effect> {
     match (event, state.wait) {
-        (Event::Crowded, _) if state.intake == Intake::Open => to(state.hold()),
-        (Event::Drained | Event::Hindered, _) if state.held() => to(Overload {
-            intake: Intake::Open,
-            ..*state
-        }),
-        (Event::Stalled { wait }, _) if state.intake == (Intake::Held { wait }) => to(Overload {
-            intake: Intake::Spent,
-            ..*state
-        }),
-        (Event::Released, _) if state.released() != *state => to(state.released()),
+        (Event::Crowded | Event::Drained | Event::Hindered | Event::Stalled { .. }, _) => {
+            take(state, event)
+        }
+        (Event::Released, _) => match state.released() {
+            released if released == *state => stay(),
+            released => to(released),
+        },
         (Event::Over, None) | (Event::Progress, Some(_)) => to(state.anew()),
         (Event::Within, Some(_)) => to(Overload {
             wait: None,
@@ -191,15 +200,25 @@ pub fn update(state: &Overload, event: Event) -> Next<Overload, Effect> {
         .run(Effect::Look),
         // It waits already, or there is nothing to wait for.
         (Event::Over | Event::Within | Event::Progress | Event::Passed { .. }, _) => stay(),
-        // The output is held or let in already, or not to be held yet.
+    }
+}
+
+/// What `event`, one that is the output's alone, does to its intake.
+fn take(state: &Overload, event: Event) -> Next<Overload, Effect> {
+    match (event, state.intake) {
+        (Event::Crowded, Intake::Open) => to(state.hold()),
+        (Event::Crowded, Intake::Hindered { wait }) => to(state.taking(Intake::Held { wait })),
+        (Event::Hindered, Intake::Held { wait }) => to(state.taking(Intake::Hindered { wait })),
+        (Event::Drained, Intake::Held { .. } | Intake::Hindered { .. }) => {
+            to(state.taking(Intake::Open))
+        }
         (
-            Event::Crowded
-            | Event::Drained
-            | Event::Hindered
-            | Event::Released
-            | Event::Stalled { .. },
-            _,
-        ) => stay(),
+            Event::Stalled { wait: passed },
+            Intake::Held { wait } | Intake::Hindered { wait },
+        ) if passed == wait => to(state.taking(Intake::Spent)),
+        // It is held or let in already, not to be held yet, or the wait that
+        // passed is not the one under way.
+        _ => stay(),
     }
 }
 
