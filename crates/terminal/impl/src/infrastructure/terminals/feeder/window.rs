@@ -38,6 +38,7 @@ mod cut_trace {
     use std::sync::{Arc, LazyLock};
     use std::time::Instant;
 
+    use crate::domain::window::Memory;
     use crate::infrastructure::packer::write_cost;
 
     pub(super) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -54,6 +55,31 @@ mod cut_trace {
         pub(super) written: u64,
         /// Whether a cut was told.
         pub(super) cut: bool,
+        /// The decision with the most bytes waiting; none before the first.
+        pub(super) peak: Option<Peak>,
+    }
+
+    /// One decision of the window that weighed the waiting bytes: when, what
+    /// it counted, and whether the wait for progress was over by then.
+    #[derive(Clone, Copy)]
+    pub(super) struct Peak {
+        pub(super) at: Instant,
+        pub(super) memory: Memory,
+        pub(super) overdue: bool,
+    }
+
+    impl Cycle {
+        /// A decision weighed `memory`: kept when more waits in it than in
+        /// any before.
+        pub(super) fn weighed(&mut self, memory: Memory, overdue: bool) {
+            if self.peak.is_none_or(|peak| memory.waiting() > peak.memory.waiting()) {
+                self.peak = Some(Peak {
+                    at: Instant::now(),
+                    memory,
+                    overdue,
+                });
+            }
+        }
     }
 
     #[derive(Clone, Copy, Default)]
@@ -638,7 +664,8 @@ impl Feeder {
             totals.bodies += bodies as u64;
         }
         facts.room = self.no_room();
-        if let Some(memory) = facts.memory() {
+        let memory = facts.memory();
+        if let Some(memory) = memory {
             self.window.protected = tail.and_then(|tail| tail.first());
             self.step_overload(if memory.overloaded() {
                 overload::Event::Over
@@ -654,6 +681,12 @@ impl Feeder {
         #[cfg(feature = "bench-window")]
         let phase_before = self.spilling.phase();
         let decision = policy::decide(&facts);
+        // A release goes ahead of any look at the limits: the bytes of such a
+        // turn were weighed against none.
+        #[cfg(feature = "bench-window")]
+        if let (Some(memory), false) = (memory, matches!(decision, Decision::Release { .. })) {
+            self.window.cycle.weighed(memory, facts.overdue);
+        }
         match decision {
             Decision::Wait => self.window_wait_clear(),
             Decision::Release { body, first } => {
@@ -1001,12 +1034,14 @@ impl Feeder {
         );
     }
 
-    /// One `kd-write-cycle` line on the standard error: why it is told, the records finished, the window facts gathered
-    /// — calls, time, bodies they held — and the worker's spill writes, each
-    /// so far and since the last line; the history's held lines now. The
-    /// worker's time is its own thread's, never added to the feeder's.
+    /// One `kd-write-cycle` line on the standard error: why it is told, the
+    /// records finished, the window facts gathered — calls, time, bodies they
+    /// held — and the worker's spill writes, each so far and since the last
+    /// line; the history's held lines now. The worker's time is its own
+    /// thread's, never added to the feeder's. Then, under `peak_`, the
+    /// decision so far with the most bytes waiting, as it counted them.
     #[cfg(feature = "bench-window")]
-    fn tell_cycle(&mut self, why: &str) {
+    pub(super) fn tell_cycle(&mut self, why: &str) {
         use crate::infrastructure::packer::write_cost;
         use std::sync::atomic::Ordering::Relaxed;
         let cycle = &mut self.window.cycle;
@@ -1016,6 +1051,20 @@ impl Feeder {
         let (now, told) = (cycle.now, cycle.told);
         cycle.told = now;
         let written = cycle.written;
+        let peak = cycle.peak.map_or("peak_waiting=-".to_string(), |peak| {
+            let memory = peak.memory;
+            format!(
+                "peak_waiting={} peak_most={} peak_t={:.3} peak_overdue={} peak_in_flight={} peak_retained={} peak_beyond_window={} peak_protected={}",
+                memory.waiting(),
+                memory.most,
+                cut_trace::since_start(peak.at) as f64 / 1e9,
+                peak.overdue,
+                memory.in_flight,
+                memory.retained,
+                memory.beyond_window,
+                memory.protected,
+            )
+        });
         let ms = |ns: u64| ns as f64 / 1e6;
         let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
         let (facts, facts_ns, bodies) =
@@ -1027,7 +1076,7 @@ impl Feeder {
             view.live().0.saturating_sub(view.first().0)
         });
         eprintln!(
-            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1}",
+            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1} {peak}",
             cut_trace::START.elapsed().as_secs_f64(),
             self.session.0,
             self.sender.generation,

@@ -117,6 +117,18 @@
 //! only as the gap between one cut's `first_after` and the next one's
 //! `first_before`.
 //!
+//! Its `kd-write-cycle` lines — one every 512 records written, one at the
+//! first cut, and one `at=end` as the terminal closes, cut or not — carry the
+//! peak of the bytes waiting outside the window over the terminal's whole
+//! life so far, every phase of the bench included: `peak_waiting`, which an
+//! eviction by volume goes by once it is over `peak_most`, at `peak_t`, and
+//! the same decision's other bytes. `peak_waiting` is `peak_beyond_window`
+//! less `peak_in_flight`, the body being written, which waits again if that
+//! fails, and less `peak_retained`. Only decisions that weighed the limits
+//! count: not the bytes between two decisions, nor those of a turn that
+//! released a body, which looks at no limit first. `peak_overdue` tells
+//! whether the lower limit, for bytes that make no progress, held then too.
+//!
 //! Until each terminal's first cut it writes `kd-budget` lines there too: how
 //! long the budget the terminals share stood each way, in ms, as sums from
 //! `from` to `to` and, under `step_`, since the line before (see

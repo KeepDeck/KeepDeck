@@ -1463,6 +1463,8 @@ impl Drop for Feeder {
         self.ahead.close();
         self.packer.gone(self.sender);
         self.credit.close();
+        #[cfg(feature = "bench-window")]
+        self.tell_cycle("end");
     }
 }
 
