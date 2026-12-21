@@ -21,8 +21,11 @@
 //! (600), how long the feeding, each copy and the ED3 are waited for, and
 //! `--settle-secs` (60), how long each phase is waited for to settle;
 //! `--rate` (311000), the bytes of output a second each terminal is fed
-//! while the latencies are measured, `--probes` (300) a series and
-//! `--probe-ms` (25) between two probes.
+//! while the latencies and the searches under output are measured,
+//! `--probes` (300) a series and `--probe-ms` (25) between two probes;
+//! `--search-secs` (120), how long a search or one move of it is waited
+//! for, `--nav` (20) moves to the older hit and as many to the newer, and
+//! `--ed3` (5) ED3s one every `--ed3-ms` (100) during a search.
 //!
 //! Each terminal is fed by a thread of its own in 64 KiB pieces made as they
 //! go, the stream never held whole, and shown in a view of its size on a
@@ -52,6 +55,24 @@
 //! time; else what it has is printed as an incomplete sample, with why, and
 //! the run fails.
 //!
+//! Searches go through the real feeder, as the page asks them, each view's
+//! answers told apart from another view's and from an earlier Find's. Each
+//! terminal's fill carries, a quarter of the depth before its end, a rare
+//! mark on a line of its own — on the disk by the time it is searched when
+//! that quarter is at least twice the window, else the run fails. Right
+//! after the fill, the history quiet, each terminal's rare mark and a
+//! frequent query ("the") are found to their full result — the time to the
+//! first answer and to the last one, no longer scanning — and the frequent
+//! one's hits walked `--nav` times to the older and to the newer, each move
+//! timed. A result that is incomplete, refused or ended, a search not taken
+//! or not done within `--search-secs`, a rare mark not found exactly once,
+//! or a move unanswered or standing still is a fault, and the run fails.
+//! The frequent query is found again under output, after the full copy so
+//! the copy reads the history as the fill left it; and, after the ED3 phase,
+//! on a history filled again with a quarter of the depth, while an ED3
+//! series runs in the terminal searched. Each search phase has its memory
+//! printed as the others.
+//!
 //! Then each terminal's whole buffer is copied, one after another, to a
 //! clipboard of the bench's own, never the system's, which only counts the
 //! bytes it got; and every terminal is handed an ED3 at once, closed by a
@@ -71,9 +92,10 @@
 //! not) stays lost whatever it says after, and a screen that fell stays
 //! fallen. Exit 0 when every terminal was fed, every phase settled, and none
 //! lost lines, fell, lacks the files it should have, has files whose
-//! removal failed or failed its full copy, and both latency series are full
-//! samples; 1 when any of that fails — the reasons are printed, a
-//! terminal's or a series' — or on an error (a terminal not opened, the feeding
+//! removal failed or failed its full copy, both latency series are full
+//! samples and every search came to its full result; 1 when any of that
+//! fails — the reasons are printed, a terminal's, a series' or a search's —
+//! or on an error (a terminal not opened, the feeding
 //! or the ED3 not read in time); 2 when a phase did not settle in time and
 //! nothing else went wrong.
 //! The last reading is printed either way. Run by hand; no threshold is
@@ -97,6 +119,7 @@ use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply};
 use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use keepdeck_terminal::domain::frame::{CellText, CellWidth, Frame};
 use keepdeck_terminal::domain::keys::{Input, Writer};
+use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::terminal::{Grid, PtyWriter};
@@ -331,6 +354,13 @@ struct Options {
     rate: u64,
     probes: u32,
     every: Duration,
+    /// How long a search, or one move of it, is waited for.
+    search: Duration,
+    /// Moves to the older hit, and as many to the newer.
+    nav: u32,
+    /// ED3s in the series during a search, and the time between two.
+    ed3: u32,
+    ed3_every: Duration,
 }
 
 impl Options {
@@ -347,6 +377,10 @@ impl Options {
         let mut rate = 311_000;
         let mut probes = 300;
         let mut every = 25;
+        let mut search: u64 = 120;
+        let mut nav: u64 = 20;
+        let mut ed3: u64 = 5;
+        let mut ed3_every: u64 = 100;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = |name: &str| -> Result<u64, String> {
@@ -366,6 +400,10 @@ impl Options {
                 "--rate" => rate = value("--rate")?,
                 "--probes" => probes = value("--probes")?,
                 "--probe-ms" => every = value("--probe-ms")?,
+                "--search-secs" => search = value("--search-secs")?,
+                "--nav" => nav = value("--nav")?,
+                "--ed3" => ed3 = value("--ed3")?,
+                "--ed3-ms" => ed3_every = value("--ed3-ms")?,
                 "--bench" => {}
                 other => return Err(format!("unknown option {other:?}")),
             }
@@ -389,6 +427,10 @@ impl Options {
             rate,
             probes,
             every: Duration::from_millis(every),
+            search: Duration::from_secs(search),
+            nav: u32::try_from(nav).map_err(|_| "--nav is too large".to_string())?,
+            ed3: u32::try_from(ed3).map_err(|_| "--ed3 is too large".to_string())?,
+            ed3_every: Duration::from_millis(ed3_every),
         })
     }
 }
@@ -415,10 +457,18 @@ impl Mark {
 enum Heard {
     /// Its feeder read everything up to the mark.
     Marked(SessionId, Mark),
+    /// Its view's search told what it found.
+    Found(SessionId, Findings),
     /// A panic took its screen down.
     Fell(SessionId),
     /// Its history lost lines for want of memory or of room on the disk.
     Lost(SessionId),
+}
+
+/// What [`Watch::take`] hands back of what it heard.
+enum Taken {
+    Mark(SessionId, Mark),
+    Found(SessionId, Findings),
 }
 
 /// What went wrong with one terminal, as heard and read: kept once heard,
@@ -436,10 +486,11 @@ struct Faults {
 struct Watch(BTreeMap<u64, Faults>);
 
 impl Watch {
-    /// `heard` taken in; the mark it was, if one.
-    fn take(&mut self, heard: Heard) -> Option<(SessionId, Mark)> {
+    /// `heard` taken in; a mark or a search's answer handed back.
+    fn take(&mut self, heard: Heard) -> Option<Taken> {
         match heard {
-            Heard::Marked(session, mark) => return Some((session, mark)),
+            Heard::Marked(session, mark) => return Some(Taken::Mark(session, mark)),
+            Heard::Found(session, findings) => return Some(Taken::Found(session, findings)),
             Heard::Fell(session) => self.0.entry(session.0).or_default().fell = true,
             Heard::Lost(session) => self.0.entry(session.0).or_default().lost = true,
         }
@@ -567,12 +618,28 @@ fn open(
     Ok(sessions)
 }
 
-/// `session` fed `lines` lines of its stream, then the closing title:
-/// bytes and lines handed over.
-fn feed(terminals: &Terminals, session: SessionId, grid: Grid, lines: usize) -> (usize, usize) {
+/// `session` fed `lines` lines of its stream — and, once `rare` lines are
+/// in, its rare mark on a line of its own — then the closing title: bytes
+/// and lines handed over.
+fn feed(
+    terminals: &Terminals,
+    session: SessionId,
+    grid: Grid,
+    lines: usize,
+    rare: Option<usize>,
+) -> (usize, usize) {
     let mut output = Output::new(SEED + session.0, grid, true);
     let (mut bytes, mut sent) = (0, 0);
+    let mut rare = rare;
     while sent < lines {
+        if rare.is_some_and(|at| sent >= at) {
+            rare = None;
+            let mark = format!("{}\r\n", rare_mark(session)).into_bytes();
+            bytes += mark.len();
+            sent += 1;
+            terminals.output(session, mark);
+            continue;
+        }
         let (piece, count) = output.take(PIECE);
         bytes += piece.len();
         sent += count;
@@ -644,7 +711,7 @@ fn marked(
         }
         match heard.recv_timeout(limit.saturating_sub(start.elapsed())) {
             Ok(heard) => {
-                if let Some((session, seen)) = watch.take(heard) {
+                if let Some(Taken::Mark(session, seen)) = watch.take(heard) {
                     if seen == mark {
                         left.remove(&session.0);
                     }
@@ -991,26 +1058,16 @@ impl Tally {
         if self.seen.len() < planned as usize && why.is_empty() {
             why.push(format!("only {} of {planned} probes shown", self.seen.len()));
         }
-        self.seen.sort();
-        let at = |share: f64| -> String {
-            if self.seen.is_empty() {
-                return "—".into();
-            }
-            let rank = ((share * self.seen.len() as f64).ceil() as usize).clamp(1, self.seen.len());
-            format!("{:.2} ms", self.seen[rank - 1].as_secs_f64() * 1e3)
-        };
+        let spread = percentiles(&mut self.seen);
         println!(
-            "latency, {}{}: {} probes, {} shown, {} skipped, {} timed out; p50 {}, p95 {}, p99 {}, max {}",
+            "latency, {}{}: {} probes, {} shown, {} skipped, {} timed out; {}",
             series.name(),
             if why.is_empty() { "" } else { " (INCOMPLETE SAMPLE)" },
             self.sent,
             self.seen.len(),
             self.skipped,
             self.timeouts,
-            at(0.50),
-            at(0.95),
-            at(0.99),
-            at(1.0),
+            spread,
         );
         why
     }
@@ -1176,6 +1233,280 @@ fn latencies(
     why
 }
 
+/// The query a search finds often: a word of most lines.
+const FREQUENT: &str = "the";
+
+/// The rare mark of `session`: one line of its fill alone carries it.
+fn rare_mark(session: SessionId) -> String {
+    format!("KDRARE{:04}", session.0)
+}
+
+/// What a Find came to.
+#[derive(Default)]
+struct Searched {
+    /// From the Find to its first answer, and to its last: no more scanning.
+    first: Option<Duration>,
+    full: Option<Duration>,
+    count: u32,
+    current: Option<u32>,
+    incomplete: bool,
+    /// Answers of an older Find, or of another terminal, set aside.
+    stale: usize,
+    /// Why it is no full result, if it is not.
+    fault: Option<String>,
+}
+
+impl Searched {
+    fn say(&self, what: &str, session: SessionId) {
+        let ms = |at: Option<Duration>| {
+            at.map_or("—".to_string(), |at| format!("{:.1} ms", at.as_secs_f64() * 1e3))
+        };
+        println!(
+            "search, terminal {}, {what}: first answer {}, full result {}; {} hits{}{}{}",
+            session.0,
+            ms(self.first),
+            ms(self.full),
+            self.count,
+            if self.incomplete { ", INCOMPLETE (lines unread or lost)" } else { "" },
+            if self.stale > 0 { format!(", {} stale answers set aside", self.stale) } else { String::new() },
+            self.fault.as_ref().map_or(String::new(), |fault| format!(" — FAILED: {fault}")),
+        );
+    }
+}
+
+/// The terminals' searches as the bench asks them: the terminals, what they
+/// report and who keeps it, and how long an answer is waited for.
+struct Searcher<'a> {
+    terminals: &'a Terminals,
+    watch: &'a mut Watch,
+    heard: &'a Receiver<Heard>,
+    limit: Duration,
+}
+
+impl Searcher<'_> {
+    /// `session`'s search asked `search`, and its answers to Find `asked` heard
+    /// until `done` says one is the last, or the limit passes: the time to the
+    /// first and to the last, and what it said. Answers to another Find, or of
+    /// another terminal, are set aside; what the terminals report besides is
+    /// kept by the watch.
+    fn ask(
+        &mut self,
+        session: SessionId,
+        search: Search,
+        asked: u32,
+        done: impl Fn(bool) -> bool,
+    ) -> Searched {
+        let (terminals, watch, heard, limit) = (self.terminals, &mut *self.watch, self.heard, self.limit);
+        let mut searched = Searched::default();
+        let start = Instant::now();
+        if terminals.search(session, ViewId(session.0), search) != Took::Taken {
+            searched.fault = Some("no terminal took the search".into());
+            return searched;
+        }
+        loop {
+            let left = limit.saturating_sub(start.elapsed());
+            let heard = match heard.recv_timeout(left) {
+                Ok(heard) => heard,
+                Err(RecvTimeoutError::Timeout) => {
+                    searched.fault = Some(format!("no last answer within {} s", limit.as_secs()));
+                    return searched;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    searched.fault = Some("the terminals closed".into());
+                    return searched;
+                }
+            };
+            let Some(Taken::Found(from, findings)) = watch.take(heard) else {
+                continue;
+            };
+            if from != session {
+                searched.stale += 1;
+                continue;
+            }
+            match findings {
+                Findings::Counted { asked: of, count, current, scanning, incomplete } if of == asked => {
+                    searched.first.get_or_insert(start.elapsed());
+                    searched.count = count;
+                    searched.current = current;
+                    searched.incomplete = incomplete;
+                    if done(scanning) {
+                        searched.full = Some(start.elapsed());
+                        if incomplete {
+                            searched.fault = Some("the result is incomplete".into());
+                        }
+                        return searched;
+                    }
+                }
+                Findings::Refused { asked: of, refusal, .. } if of == asked => {
+                    searched.fault = Some(format!("refused: {refusal:?}"));
+                    return searched;
+                }
+                Findings::Ended { asked: of } if of == asked => {
+                    searched.fault = Some("ended before its result".into());
+                    return searched;
+                }
+                _ => searched.stale += 1,
+            }
+        }
+    }
+
+    /// A Find of `query` in `session`, waited for to its full result.
+    fn find(&mut self, session: SessionId, query: &str, asked: u32) -> Searched {
+        let search = Search::Find {
+            query: query.to_string(),
+            options: SearchOptions::default(),
+            offered: false,
+            asked,
+        };
+        self.ask(session, search, asked, |scanning| !scanning)
+    }
+
+    /// `steps` moves to the older hit, then as many to the newer, in `session`'s
+    /// Find `asked` standing on `current` of `count`: each timed to the answer
+    /// that tells where it stands. Why they failed, if they did.
+    fn navigate(
+        &mut self,
+        session: SessionId,
+        asked: u32,
+        mut current: Option<u32>,
+        count: u32,
+        steps: u32,
+    ) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (toward, name) in [(Search::Older, "older"), (Search::Newer, "newer")] {
+            let mut times = Vec::new();
+            let (mut unanswered, mut still) = (0, 0);
+            for _ in 0..steps {
+                let moved = self.ask(session, toward.clone(), asked, |_| true);
+                match moved.full {
+                    Some(took) if moved.fault.is_none() => {
+                        times.push(took);
+                        if count > 1 && moved.current == current {
+                            still += 1;
+                        }
+                        current = moved.current;
+                    }
+                    _ => unanswered += 1,
+                }
+            }
+            println!(
+                "search, terminal {}, to the {name} hit ×{steps}: {} answered, {unanswered} not, {still} did not move; {}",
+                session.0,
+                times.len(),
+                percentiles(&mut times),
+            );
+            if unanswered > 0 {
+                faults.push(format!("{unanswered} moves to the {name} hit unanswered"));
+            }
+            if still > 0 {
+                faults.push(format!("{still} moves to the {name} hit stood still"));
+            }
+        }
+        faults
+    }
+}
+
+/// The most of `times` at each share, by nearest rank.
+fn percentiles(times: &mut [Duration]) -> String {
+    times.sort();
+    let at = |share: f64| -> String {
+        if times.is_empty() {
+            return "—".into();
+        }
+        let rank = ((share * times.len() as f64).ceil() as usize).clamp(1, times.len());
+        format!("{:.2} ms", times[rank - 1].as_secs_f64() * 1e3)
+    };
+    format!("p50 {}, p95 {}, p99 {}, max {}", at(0.5), at(0.95), at(0.99), at(1.0))
+}
+
+/// The searches, the history full and quiet: in each terminal, its rare
+/// mark — on the disk by now — and the frequent query to their full
+/// results, then the frequent one's hits walked both ways. Why any failed.
+fn quiet_searches(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    watch: &mut Watch,
+    heard: &Receiver<Heard>,
+    asked: &mut u32,
+    options: &Options,
+) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut searcher = Searcher { terminals, watch, heard, limit: options.search };
+    for &session in sessions {
+        *asked += 1;
+        let rare = searcher.find(session, &rare_mark(session), *asked);
+        rare.say("rare mark", session);
+        if let Some(fault) = &rare.fault {
+            faults.push(format!("terminal {}: rare mark: {fault}", session.0));
+        } else if rare.count != 1 {
+            faults.push(format!("terminal {}: rare mark found {} times, not once", session.0, rare.count));
+        }
+        *asked += 1;
+        let frequent = searcher.find(session, FREQUENT, *asked);
+        frequent.say("frequent query", session);
+        match &frequent.fault {
+            Some(fault) => faults.push(format!("terminal {}: frequent query: {fault}", session.0)),
+            None => {
+                let moves =
+                    searcher.navigate(session, *asked, frequent.current, frequent.count, options.nav);
+                for fault in moves {
+                    faults.push(format!("terminal {}: {fault}", session.0));
+                }
+            }
+        }
+        let _ = terminals.search(session, ViewId(session.0), Search::End);
+    }
+    faults
+}
+
+/// The frequent query found in each terminal in turn while every terminal
+/// is fed at `--rate`, and — when `wipes` — while an ED3 series runs in the
+/// searched terminal: `--ed3` of them, one every `--ed3-ms`. Why any failed.
+fn loaded_searches(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    watch: &mut Watch,
+    heard: &Receiver<Heard>,
+    asked: &mut u32,
+    options: &Options,
+    wipes: bool,
+) -> Vec<String> {
+    let mut faults = Vec::new();
+    let stop = AtomicBool::new(false);
+    let mut searcher = Searcher { terminals, watch, heard, limit: options.search };
+    thread::scope(|scope| {
+        let stop = &stop;
+        for &session in sessions {
+            scope.spawn(move || background(terminals, session, options.grid, options.rate, stop));
+        }
+        for &session in sessions {
+            *asked += 1;
+            let series = wipes.then(|| {
+                scope.spawn(move || {
+                    for _ in 0..options.ed3 {
+                        terminals.output(session, b"\x1b[3J".to_vec());
+                        thread::sleep(options.ed3_every);
+                    }
+                })
+            });
+            let what = if wipes { "frequent query, ED3 series meanwhile" } else { "frequent query under output" };
+            let searched = searcher.find(session, FREQUENT, *asked);
+            searched.say(what, session);
+            if let Some(series) = series {
+                if series.join().is_err() {
+                    faults.push(format!("terminal {}: the ED3 series failed", session.0));
+                }
+            }
+            if let Some(fault) = &searched.fault {
+                faults.push(format!("terminal {}: {what}: {fault}", session.0));
+            }
+            let _ = terminals.search(session, ViewId(session.0), Search::End);
+        }
+        stop.store(true, Relaxed);
+    });
+    faults
+}
+
 fn run(options: &Options) -> Result<Run, String> {
     let dir = HistoryDir::new()?;
     let (tell, heard) = mpsc::channel();
@@ -1188,6 +1519,7 @@ fn run(options: &Options) -> Result<Run, String> {
             }
             Out::Fell => Heard::Fell(session),
             Out::HistoryLost { lost: true } => Heard::Lost(session),
+            Out::Found { findings, .. } => Heard::Found(session, findings),
             _ => return,
         };
         let _ = tell.lock().map(|tell| tell.send(heard));
@@ -1225,6 +1557,18 @@ fn run(options: &Options) -> Result<Run, String> {
     let mut watch = Watch::default();
     let mut still = true;
 
+    // The rare mark goes in a quarter of the history before the fill's end:
+    // kept within the depth however its lines wrap, and on the disk when
+    // that quarter is at least twice the window.
+    let rare_after = (options.history / 4).min(options.lines);
+    let rare_at = options.lines - rare_after;
+    let rare_on_disk = rare_after >= 2 * HISTORY_WINDOW_ROWS;
+    if !rare_on_disk {
+        println!(
+            "rare mark: only {rare_after} lines after it, less than twice the window: it may not lie on the disk"
+        );
+    }
+
     // The fill.
     let phase = Phase::start("fill");
     let start = Instant::now();
@@ -1233,7 +1577,7 @@ fn run(options: &Options) -> Result<Run, String> {
             .iter()
             .map(|&session| {
                 let terminals = &terminals;
-                scope.spawn(move || feed(terminals, session, options.grid, options.lines))
+                scope.spawn(move || feed(terminals, session, options.grid, options.lines, Some(rare_at)))
             })
             .collect();
         feeding
@@ -1276,6 +1620,19 @@ fn run(options: &Options) -> Result<Run, String> {
     report(&filled);
     phase.end(settled_fill);
 
+    // The searches, the history full and quiet, the rare mark on the disk:
+    // before any output pushes it out.
+    let mut asked = 0;
+    let phase = Phase::start("search");
+    let mut searching = quiet_searches(&terminals, &sessions, &mut watch, &heard, &mut asked, options);
+    let (_, _, settled_search) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    still &= settled_search;
+    phase.end(settled_search);
+    if !rare_on_disk {
+        searching.push("the rare mark was not certainly on the disk".into());
+    }
+
     // The latencies, the history full, under the same load for every window.
     let latency = latencies(&terminals, &sessions, &shown, echoes, options);
     let (_, _, settled_latency) =
@@ -1290,6 +1647,15 @@ fn run(options: &Options) -> Result<Run, String> {
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     still &= settled_copy;
     phase.end(settled_copy);
+
+    // The frequent query under output, after the copy, which reads the
+    // history as the fill and the latencies left it.
+    let phase = Phase::start("search under output");
+    searching.extend(loaded_searches(&terminals, &sessions, &mut watch, &heard, &mut asked, options, false));
+    let (_, _, settled_loaded) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    still &= settled_loaded;
+    phase.end(settled_loaded);
 
     // ED3 in every terminal at once.
     let phase = Phase::start("ED3");
@@ -1307,9 +1673,33 @@ fn run(options: &Options) -> Result<Run, String> {
     report(&wiped);
     phase.end(settled_wipe);
 
-    let mut clean = latency.is_empty();
-    if !clean {
+    // An ED3 series during a search, on a history filled again for it — a
+    // quarter of the depth — after the ED3 phase, so neither the copy nor
+    // that phase loses what it reads.
+    let refill = (options.history / 4).max(1);
+    let start = Instant::now();
+    thread::scope(|scope| {
+        for &session in &sessions {
+            let terminals = &terminals;
+            scope.spawn(move || feed(terminals, session, options.grid, refill, None));
+        }
+    });
+    marked(&mut watch, &heard, &sessions, Mark::End, start, options.fill)?;
+    println!("filled again for the ED3 series: {refill} lines a terminal in {:.2} s", start.elapsed().as_secs_f64());
+    let phase = Phase::start("search during an ED3 series");
+    searching.extend(loaded_searches(&terminals, &sessions, &mut watch, &heard, &mut asked, options, true));
+    let (_, _, settled_series) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    watch.drain(&heard);
+    still &= settled_series;
+    phase.end(settled_series);
+
+    let mut clean = latency.is_empty() && searching.is_empty();
+    if !latency.is_empty() {
         println!("latency: NOT CLEAN — {}", latency.join("; "));
+    }
+    if !searching.is_empty() {
+        println!("search: NOT CLEAN — {}", searching.join("; "));
     }
     for &session in &sessions {
         let reasons = reasons(&filled, &wiped, &watch, session, expected);
