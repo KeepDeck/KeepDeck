@@ -9,7 +9,7 @@ use crate::lines::store::tests::{
 };
 use crate::lines::store::{ScanStop, WindowAction, WindowOutcome};
 use crate::lines::tests::{pack_all, printed, styled_store, texts};
-use crate::lines::{Closed, LineNo, LineStore, Need, Toward};
+use crate::lines::{Closed, LineNo, LineStore, Need, Toward, WindowLineRef};
 use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
 
@@ -126,6 +126,43 @@ fn cut_front(store: &mut LineStore, action: fn(LineNo) -> WindowAction, through:
         matches!(outcome, WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)),
         "the cut through {through} is applied: {outcome:?}"
     );
+}
+
+/// A record's fragments with a block between them are one record in the
+/// held records and one body in the window facts, both in the order of its
+/// first fragment, and the block between is its own.
+#[test]
+fn a_record_s_fragments_around_another_block_are_one_record_and_one_body() {
+    let store = split_store();
+    let (record, between) = (store.blocks[0].made, store.blocks[1].made);
+    let lines = |at: usize| {
+        let block = &store.blocks[at];
+        WindowLineRef {
+            first: LineNo(block.number(block.front)),
+            last: LineNo(block.end_number() - 1),
+        }
+    };
+    let held = store.held_records();
+    let records: Vec<(LineNo, LineNo)> = held
+        .records
+        .iter()
+        .map(|record| (record.first, record.last))
+        .collect();
+    assert_eq!(records, [(lines(0).first, lines(2).last)], "one record");
+    assert_eq!(held.first_unrecorded, Some(lines(1).first));
+
+    let facts = store.window_facts(0);
+    let bodies: Vec<(u64, Vec<WindowLineRef>)> = facts
+        .bodies
+        .iter()
+        .map(|body| (body.id, body.refs.clone()))
+        .collect();
+    let mut expected = vec![(record, vec![lines(0), lines(2)])];
+    let plain = &store.blocks[1];
+    if plain.packed_body().is_some() || plain.closed_body().is_some() {
+        expected.push((between, vec![lines(1)]));
+    }
+    assert_eq!(bodies, expected, "the record's body first, the block between apart");
 }
 
 #[test]

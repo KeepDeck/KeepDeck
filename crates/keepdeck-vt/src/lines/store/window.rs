@@ -1,6 +1,6 @@
 //! The protected fresh history tail boundary.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use super::super::block::Block;
 use super::super::{LineNo, Need};
@@ -307,10 +307,14 @@ impl LineStore {
     }
 
     /// The earliest fragment of any record represented in the protected
-    /// suffix from `first` onward.
+    /// suffix from `first` onward. O(B log R): the set of the `R` records
+    /// held from `first` on and joined to them is built once, each later
+    /// join adding to it, and every block before `first` is walked and
+    /// looked up in it once. `R` stays the protected tail's few records
+    /// unless a chain of fragments joins more.
     pub(super) fn record_fragment_start(&self, first: usize) -> usize {
         let mut first = first;
-        let mut records: HashSet<u64> = self
+        let mut records: BTreeSet<u64> = self
             .blocks
             .iter()
             .skip(first)
@@ -345,7 +349,7 @@ impl LineStore {
     #[cfg(test)]
     pub(super) fn record_fragment_start_bounded(&self, first: usize) -> usize {
         let mut first = first;
-        let mut records = std::collections::BTreeSet::new();
+        let mut records = BTreeSet::new();
         let mut floor = u64::MAX;
         for block in self.blocks.iter().skip(first) {
             records.insert(block.made);

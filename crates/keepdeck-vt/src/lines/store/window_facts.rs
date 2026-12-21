@@ -1,6 +1,6 @@
 //! Per-pane facts for the history memory-window policy.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::LineNo;
@@ -250,6 +250,11 @@ impl LineStore {
 
     /// The records of the held lines: one walk over the blocks, nothing read
     /// or unpacked. None of them while a frame is open.
+    ///
+    /// O(B + F log R) for `B` held blocks, `F` of them recorded and `R`
+    /// records: each recorded block is looked up once among the records
+    /// found before it, in order, as a record's fragments need not stand
+    /// together (one written anew between two of them).
     pub(crate) fn held_records(&self) -> HeldRecords {
         let mut held = HeldRecords {
             records: Vec::new(),
@@ -259,7 +264,7 @@ impl LineStore {
         if self.pending.is_some() {
             return held;
         }
-        let mut index: HashMap<u64, usize> = HashMap::new();
+        let mut index: BTreeMap<u64, usize> = BTreeMap::new();
         for block in &self.blocks {
             let first = LineNo(block.number(block.front));
             let holds = self.trim_holds(block);
@@ -272,16 +277,14 @@ impl LineStore {
                 continue;
             };
             let last = LineNo(block.number(block.end - 1));
-            match index.get(&block.made) {
-                Some(&at) => held.records[at].last = last,
-                None => {
-                    index.insert(block.made, held.records.len());
-                    held.records.push(HeldRecord {
-                        first,
-                        last,
-                        bytes: recorded.descriptor.record_len,
-                    });
-                }
+            let at = *index.entry(block.made).or_insert(held.records.len());
+            match held.records.get_mut(at) {
+                Some(record) => record.last = last,
+                None => held.records.push(HeldRecord {
+                    first,
+                    last,
+                    bytes: recorded.descriptor.record_len,
+                }),
             }
         }
         held
@@ -290,9 +293,14 @@ impl LineStore {
     /// Builds the Pane's window facts on demand, at the store's agreed width,
     /// without copying or unpacking contents or walking lines.
     ///
-    /// Cost is expected `O(B + R)` for `B` held and pending blocks and `R`
-    /// fragment intervals (one per block with a resident body), plus
-    /// `O(B · W)` for the `W` shown view windows checked per block. The output holds one
+    /// Cost is `O(B + R + F log D)` for `B` held and pending blocks, `R`
+    /// fragment intervals (one per block with a resident body) and `F` of
+    /// those blocks recorded, each looked up once among the `D` records with
+    /// a body found before it; plus `O(B · W)` for the `W` shown view windows
+    /// checked per block. Only a record's fragments share their serial — the
+    /// held and the pending blocks alike, as the store's check holds — so a
+    /// block without a record opens its own body with no lookup, nor is a
+    /// record whose body left memory looked up. The output holds one
     /// body per identity, packed or closed and not packed yet, and one
     /// interval per holding fragment. No content is copied or unpacked, no
     /// lines are walked, and blocks are not scanned repeatedly.
@@ -329,7 +337,7 @@ impl LineStore {
 
         let mut trim_before = self.clip_trim_barrier();
         let mut first_recorded: Option<LineNo> = None;
-        let mut index: HashMap<u64, usize> = HashMap::new();
+        let mut index: BTreeMap<u64, usize> = BTreeMap::new();
         let mut raw: Vec<BodyBuild> = Vec::new();
         let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
         for block in pending.chain(self.blocks.iter()) {
@@ -338,11 +346,12 @@ impl LineStore {
             if holds.blocks() {
                 trim_before = Some(trim_before.map_or(first, |current| current.min(first)));
             }
-            if block.has_record() {
+            let recorded = block.has_record();
+            if recorded {
                 first_recorded = first_recorded.or(Some(first));
             }
             let (bytes, state, strong) = if let Some(packed) = block.packed_body() {
-                let state = if block.has_record() {
+                let state = if recorded {
                     WindowBodyState::Written
                 } else if block.refused() {
                     WindowBodyState::TooLarge
@@ -359,27 +368,26 @@ impl LineStore {
             };
             let id = block.made;
             let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-            let slot = match index.get(&id) {
-                Some(&slot) => slot,
-                None => {
-                    let slot = raw.len();
-                    index.insert(id, slot);
-                    raw.push(BodyBuild {
-                        id,
-                        bytes,
-                        state,
-                        refs: Vec::new(),
-                        own_refs: 0,
-                        strong: 0,
-                        shown: false,
-                        clipped: false,
-                        read_active: false,
-                        spill_active: false,
-                        outside: true,
-                    });
-                    slot
-                }
+            let slot = if recorded {
+                *index.entry(id).or_insert(raw.len())
+            } else {
+                raw.len()
             };
+            if slot == raw.len() {
+                raw.push(BodyBuild {
+                    id,
+                    bytes,
+                    state,
+                    refs: Vec::new(),
+                    own_refs: 0,
+                    strong: 0,
+                    shown: false,
+                    clipped: false,
+                    read_active: false,
+                    spill_active: false,
+                    outside: true,
+                });
+            }
             let entry = &mut raw[slot];
             debug_assert_eq!(entry.bytes, bytes, "one body has one size");
             debug_assert_eq!(entry.state, state, "one body has one state");
