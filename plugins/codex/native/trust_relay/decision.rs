@@ -49,8 +49,11 @@ pub(super) fn inherit(result: &mut Value, cwd: &str, lineage: &Lineage) -> bool 
     true
 }
 
+/// A saved decision, only in a form the server reads as one.
 fn level(project: Option<&Value>) -> Option<&str> {
-    project?["trust_level"].as_str()
+    project?["trust_level"]
+        .as_str()
+        .filter(|level| ["trusted", UNTRUSTED].contains(level))
 }
 
 #[cfg(test)]
@@ -160,6 +163,7 @@ mod tests {
         for projects in [
             json!({text(&repo.parent): {"trust_level": "untrusted"}}),
             json!({root: {"note": "no decision"}}),
+            json!({root: {"trust_level": "Trusted"}}),
             json!({}),
             Value::Null,
         ] {
