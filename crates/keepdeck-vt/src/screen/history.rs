@@ -584,6 +584,7 @@ impl Screen {
             return WindowOutcome::Deferred;
         }
         let outcome = store.apply_window(action, rows, expected);
+        // A cleanup the person asked for drops lines on purpose: none lost.
         let trims = matches!(
             action,
             WindowAction::Trim { .. }

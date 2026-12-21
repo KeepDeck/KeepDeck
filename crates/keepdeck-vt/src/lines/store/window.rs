@@ -58,6 +58,9 @@ pub enum WindowAction {
     /// limit go: a read or a write out for one finds it gone when it is done.
     /// The owner has its views shown anew.
     Evict { through: LineNo },
+    /// The same as [`WindowAction::Evict`], for a cleanup the person asked
+    /// for: no line is lost to it, as what it drops was let go on purpose.
+    Clear { through: LineNo },
 }
 
 /// What applying a [`WindowAction`] did.
@@ -111,7 +114,8 @@ impl LineStore {
         }
         if let WindowAction::Trim { through }
         | WindowAction::TrimShown { through }
-        | WindowAction::Evict { through } = action
+        | WindowAction::Evict { through }
+        | WindowAction::Clear { through } = action
         {
             if self.first().is_none_or(|first| first > through.0) {
                 return WindowOutcome::Stale;
@@ -133,7 +137,9 @@ impl LineStore {
             WindowAction::TrimShown { through } => {
                 self.trim_prefix(through, current, TrimHolds::busy)
             }
-            WindowAction::Evict { through } => self.trim_prefix(through, current, |_| false),
+            WindowAction::Evict { through } | WindowAction::Clear { through } => {
+                self.trim_prefix(through, current, |_| false)
+            }
         }
     }
 

@@ -54,6 +54,55 @@ use keepdeck_vt::{
     HeldRecords, LineNo, ProtectedTail, WindowBodyState, WindowBoundary, WindowWriteState,
 };
 
+/// What a cleanup the person asks for may drop of one history at the
+/// protected tail it was decided at: the oldest contiguous prefix whose held
+/// blocks all have their records on disk, each record whole, strictly before
+/// the protected tail and the first block in memory alone (or one a spill
+/// holds). Applied later, it goes no further: the owner keeps `through` for
+/// the generation it was decided for, and a tail moved since makes it stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clearing {
+    /// The last line of the prefix to drop, inclusive; none when nothing may
+    /// go, as when the oldest held block is in memory alone.
+    pub through: Option<LineNo>,
+    /// Whole records on disk stay before the protected tail beyond the
+    /// barrier, with nothing in memory alone dropped for them: the cleanup
+    /// leaves them. Neither the tail itself nor having no record says so.
+    pub kept: bool,
+}
+
+/// What a cleanup may drop of the history whose held records are `held`, at
+/// the protected tail `tail`: one walk over the records, the oldest first.
+/// The screen, the window's rows and the block crossing them are in the tail
+/// and stay; nothing that is in memory alone goes.
+pub fn clearing(tail: ProtectedTail, held: &HeldRecords) -> Clearing {
+    let protected = tail.first();
+    let limit = protected.into_iter().chain(held.first_unrecorded).min();
+    let below = |line: LineNo, bound: Option<LineNo>| bound.is_none_or(|bound| line < bound);
+    let mut through = None;
+    // The newest last line of the records met so far: a cut there splits no
+    // record, once the next record begins after it.
+    let mut reach: Option<LineNo> = None;
+    let mut newest_before_tail: Option<LineNo> = None;
+    for record in &held.records {
+        if let Some(end) = reach {
+            if record.first > end && below(end, limit) {
+                through = Some(end);
+            }
+        }
+        reach = Some(reach.map_or(record.last, |end| end.max(record.last)));
+        if below(record.last, protected) {
+            newest_before_tail =
+                Some(newest_before_tail.map_or(record.last, |end| end.max(record.last)));
+        }
+    }
+    if let Some(end) = reach.filter(|end| below(*end, limit)) {
+        through = Some(end);
+    }
+    let kept = newest_before_tail.is_some_and(|end| through.is_none_or(|cut| end > cut));
+    Clearing { through, kept }
+}
+
 /// Starting allowance for the bodies waiting outside the protected window, per
 /// Pane. One body accepted into a write attempt may temporarily be over this
 /// allowance. The screen, fresh tail, crossing block, shared queue, read

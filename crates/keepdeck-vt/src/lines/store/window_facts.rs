@@ -116,6 +116,10 @@ pub struct HeldRecords {
     ///
     /// [`WindowAction::TrimShown`]: super::WindowAction::TrimShown
     pub trim_before: Option<LineNo>,
+    /// The first line of the oldest block with no record on disk, or one a
+    /// spill holds: lines from it on are in memory alone. `None` when every
+    /// held block has a record.
+    pub first_unrecorded: Option<LineNo>,
 }
 
 /// A cheap material-change signal for one Pane's window policy.
@@ -250,6 +254,7 @@ impl LineStore {
         let mut held = HeldRecords {
             records: Vec::new(),
             trim_before: self.clip_trim_barrier(),
+            first_unrecorded: None,
         };
         if self.pending.is_some() {
             return held;
@@ -261,7 +266,9 @@ impl LineStore {
             if holds.busy() {
                 held.trim_before = Some(held.trim_before.map_or(first, |at| at.min(first)));
             }
-            let Some(recorded) = block.recorded() else {
+            let recorded = block.recorded().filter(|_| !holds.spill);
+            let Some(recorded) = recorded else {
+                held.first_unrecorded.get_or_insert(first);
                 continue;
             };
             let last = LineNo(block.number(block.end - 1));
