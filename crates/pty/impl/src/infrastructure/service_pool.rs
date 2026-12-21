@@ -249,6 +249,8 @@ impl Lease {
     pub(super) fn prepare(&self, client: &mut PtySpec, plan: &SharedService) -> Result<(), String> {
         self.endpoint(|process, endpoint| {
             let index = plan.client_arg_index.unwrap_or_default();
+            // A native adapter's endpoint lives as long as the client it was
+            // prepared for, in the same process: only the server's is probed.
             let address = plan
                 .client_endpoint
                 .as_deref()

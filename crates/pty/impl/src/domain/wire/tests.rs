@@ -146,3 +146,23 @@ fn blank_command_or_shell_is_ignored() {
     );
     assert_eq!(resolve_command(None, Some("".into())), "/bin/sh");
 }
+
+/// Only a built-in native adapter puts an endpoint before a server: the page
+/// can neither send one nor read one back.
+#[test]
+fn a_client_endpoint_from_the_page_is_never_read() {
+    let spec: SpawnSpec = serde_json::from_str(
+        r#"{
+            "command": "codex", "cols": 80, "rows": 24,
+            "service": {"plugin": "p", "key": "k", "command": "codex", "args": [], "env": [],
+                "ready": {"kind": "unixSocket", "prefix": "s"}, "clientFlag": "--remote",
+                "clientEndpoint": "unix:///page/chosen", "client_endpoint": "unix:///page/chosen"}
+        }"#,
+    )
+    .unwrap();
+    let mut service = spec.service.unwrap();
+    assert_eq!(service.client_endpoint, None);
+    service.client_endpoint = Some("unix:///adapter/front".into());
+    let sent = serde_json::to_string(&service).unwrap();
+    assert!(!sent.contains("adapter"), "{sent}");
+}

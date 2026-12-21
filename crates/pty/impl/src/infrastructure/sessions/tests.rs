@@ -953,6 +953,32 @@ async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_is_given_the_endpoint_its_adapter_puts_before_the_server() {
+    let machine = SessionMachine::<Tag>::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("client.sh"),
+        "echo \"$1\" >> clients; exec sleep 30",
+    )
+    .unwrap();
+    let direct = connect(&machine, 1, shared_spec(root)).await.unwrap();
+    let mut fronted = shared_spec(root);
+    fronted.service.as_mut().unwrap().client_endpoint = Some("unix:///adapter/front".into());
+    let front = connect(&machine, 2, fronted).await.unwrap();
+    wait_for_lines(&root.join("clients"), 2).await;
+    let mut given: Vec<String> = std::fs::read_to_string(root.join("clients"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    given.sort();
+    assert_eq!(given, ["http://127.0.0.1:1234", "unix:///adapter/front"]);
+    machine.stop_and_wait(direct).await;
+    machine.stop_and_wait(front).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
     let machine = SessionMachine::<Tag>::start();
     let dir = tempfile::tempdir().unwrap();
