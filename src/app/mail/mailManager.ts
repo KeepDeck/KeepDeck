@@ -693,13 +693,12 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * gap, and the timer this returns is what comes back for it. Expiring
    * messages do not consume that budget — they never reached the pane.
    *
-   * Two of the three holds are facts about the PANE — it is at a permission
-   * prompt, its turn has not ended — and those stop the walk, because they
-   * are just as true of everything behind them. The third is a fact about
-   * the MESSAGE: one that may only arrive labelled is waiting for a
-   * different channel entirely, and stopping there would let a briefing
-   * nobody has collected stand in front of every task the terminal could
-   * carry. Observed live: a lead's pings to two teammates both came back
+   * Both holds are facts about the PANE — it is at a permission prompt, its
+   * turn has not ended — and stop the walk, because they are just as true of
+   * everything behind them. A message the deck will not nudge for (a
+   * briefing behind a typed wake, or one whose window has passed) is stepped
+   * over instead: stopping there would let it stand in front of every task
+   * behind it. Observed live: a lead's pings to two teammates both came back
    * `delivered: false`, queued behind briefings restated at session start.
    */
   function drainPane(paneId: string, queue: Mail[], at: number): number | null {
