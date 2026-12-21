@@ -53,7 +53,6 @@ const EVERY_REFUSAL: { [K in Refusal["kind"]]: Extract<Refusal, { kind: K }> } =
   nothingToUndo: { kind: "nothingToUndo" },
   noLead: { kind: "noLead" },
   tooFew: { kind: "tooFew", least: 2 },
-  tooMany: { kind: "tooMany", most: 7 },
   noRoom: { kind: "noRoom" },
   pairGone: { kind: "pairGone" },
 };
@@ -67,7 +66,6 @@ describe("a team's shape words", () => {
       "Nothing to undo",
       "This team has no lead.",
       "Needs 2 agents or more.",
-      "Works for up to 7 agents.",
       "No room",
       "That agent is no longer on this team's grid.",
     ]);
@@ -76,7 +74,6 @@ describe("a team's shape words", () => {
 
   it("name the bound lead + others holds as the machine's code carries it, never one of their own", () => {
     expect(shapeRefusalText({ kind: "tooFew", least: 3 })).toBe("Needs 3 agents or more.");
-    expect(shapeRefusalText({ kind: "tooMany", most: 9 })).toBe("Works for up to 9 agents.");
   });
 
   it("name the items of a team's ⋯", () => {

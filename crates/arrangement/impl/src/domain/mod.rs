@@ -16,7 +16,7 @@
 //!   and the tree its release or its double-click lays; a corner's, two
 //!   such tracks at once;
 //! - [`lead`] — lead + others: the team's lead, and its shape around it —
-//!   the lead at the left, the others stacked at the right;
+//!   the lead at the left, the others at the right;
 //! - [`machine`] — the one arrangement of the app: the chrome the page fed
 //!   it, the cell the window's display told it, the reference window, and
 //!   the number of the last message it took; each team's members, its shape

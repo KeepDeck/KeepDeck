@@ -5,12 +5,14 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 
 use super::{lead_of, lead_others, LEAD_SHARE};
+use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::{boxes, uncovered};
 use crate::domain::frame::{frame, Frame, FrameAsk, StageView};
 use crate::domain::reconcile::{reconcile, Member};
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape, Tree};
-use crate::domain::tile::tests::CHROME;
+use crate::domain::tile::tests::{CELL, CHROME};
+use crate::domain::tile::{grids_at_reference, Reference3};
 
 /// Far below a pixel, far above f64's noise on a box of a few thousand.
 const EPSILON: f64 = 1e-9;
@@ -67,6 +69,61 @@ fn seven_stand_as_the_lead_and_a_stack_of_six() {
             vec![(0.6, leaf(1)), (0.4, stack(&[2, 3, 4, 5, 6, 7]))]
         )
     );
+}
+
+/// `left` and `right` side by side, as wide as each other.
+fn pair(left: u64, right: u64) -> Tree {
+    split(Axis::Across, vec![(1.0, leaf(left)), (1.0, leaf(right))])
+}
+
+#[test]
+fn past_six_the_others_stand_in_two_columns_row_by_row_an_odd_last_one_across_both() {
+    // The lead in the middle of the deck: the others keep the deck's order.
+    let eight = lead_others(PaneId(4), &members(&[1, 2, 3, 4, 5, 6, 7, 8], Some(4)));
+    let rows = vec![
+        (1.0, pair(1, 2)),
+        (1.0, pair(3, 5)),
+        (1.0, pair(6, 7)),
+        (1.0, leaf(8)),
+    ];
+    assert_eq!(
+        eight,
+        split(
+            Axis::Across,
+            vec![(0.6, leaf(4)), (0.4, split(Axis::Down, rows))]
+        )
+    );
+    let nine = lead_others(PaneId(1), &members(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(1)));
+    let rows = [(2, 3), (4, 5), (6, 7), (8, 9)].map(|(left, right)| (1.0, pair(left, right)));
+    assert_eq!(
+        nine,
+        split(
+            Axis::Across,
+            vec![(0.6, leaf(1)), (0.4, split(Axis::Down, rows.into()))]
+        )
+    );
+}
+
+/// In the least window every other keeps two rows up to a team of thirteen:
+/// six of them in a column, twelve in two.
+#[test]
+fn the_others_keep_two_rows_in_the_least_window_up_to_thirteen_members() {
+    let least = Reference3 {
+        reference: Reference {
+            width: 800.0,
+            height: 500.0,
+        },
+        chrome: CHROME,
+        cell: CELL,
+    };
+    for n in 2..=13 {
+        let ids: Vec<u64> = (1..=n).collect();
+        let shape = Shape::Custom(lead_others(PaneId(1), &members(&ids, Some(1))));
+        let panes: Vec<PaneId> = ids.iter().copied().map(PaneId).collect();
+        let grids = grids_at_reference(&least, &shape, &panes);
+        assert_eq!(grids.len(), panes.len(), "{n}");
+        assert!(grids.values().all(|grid| grid.rows >= 2), "{n}: {grids:?}");
+    }
 }
 
 #[test]
@@ -138,16 +195,16 @@ fn the_lead_s_right_edge_is_the_line_at_three_fifths_and_the_stack_shares_the_he
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Whatever the team's size lead + others lays, wherever its lead is in
+    /// Whatever the team's size, up to the deck's sixteen, wherever its lead is in
     /// the deck, whoever is hidden and whatever the box at least the
     /// reference stage: the tiles shown cover the box but for the padding
     /// and the gaps, and the shape is no even grid — reconciled with its
     /// members, it stays as it is.
     #[test]
     fn lead_others_covers_the_stage_and_is_no_even_grid(
-        n in 2u64..=7,
-        at in 0usize..7,
-        hidden in vec(any::<bool>(), 7),
+        n in 2u64..=16,
+        at in 0usize..16,
+        hidden in vec(any::<bool>(), 16),
         width in 742.0f64..4000.0,
         height in 470.0f64..3000.0,
     ) {
