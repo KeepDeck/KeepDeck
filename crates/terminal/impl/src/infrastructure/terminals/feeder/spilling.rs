@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::sync::Arc;
 use std::time::Instant;
 
 use keepdeck_fsm::Next;
@@ -218,7 +219,9 @@ impl Feeder {
             }
             SpillOutcome::Issued { job, token } => {
                 self.window.clear_write_wait();
-                let (written, freed) = (self.inbox.clone(), self.inbox.clone());
+                // A record written goes ahead of the inbox; any other
+                // outcome keeps its place there, behind a RoomFreed before it.
+                let (written, freed) = (Arc::clone(&self.ahead), self.inbox.clone());
                 #[cfg(feature = "bench-window")]
                 let mark = self.passage_issued();
                 let sent = self.packer.write_spill(

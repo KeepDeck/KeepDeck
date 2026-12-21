@@ -10,18 +10,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{pack, LineNo, RowId, Toward};
+use keepdeck_vt::record::prepare_spill;
+use keepdeck_vt::{pack, LineNo, Reserve, RowId, Toward};
 
-use super::{Feeder, Inbound};
+use super::{Feeder, Flow, Inbound};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
-use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
+use crate::domain::packing::{
+    Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
+};
 use crate::domain::spilling::Phase;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
-use crate::infrastructure::packer::{Packer, Reserved};
+use crate::infrastructure::packer::{Packer, Reserved, SpillWriteOutcome, SpillWriteResult};
 use crate::infrastructure::spill_file::tests::TemporaryDir;
+use crate::infrastructure::spill_file::WriteError;
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
@@ -109,11 +113,143 @@ fn said(heard: &Receiver<Heard>) -> Vec<Said> {
         .collect()
 }
 
-/// The next reply of the packer, handed to the feeder.
-fn reply(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
-    let packed = inbound.recv_timeout(WAIT).expect("a packer's reply");
-    assert!(matches!(packed, Inbound::Packed(_)), "a packer's reply");
-    feeder.handle(packed);
+/// Waits until `packer`'s worker did every job it was given before now: one
+/// given after them is done.
+fn worker_done(packer: &Packer) {
+    let (done, finished) = mpsc::channel();
+    assert!(packer.retry_cleanup(move || {
+        let _ = done.send(());
+    }));
+    finished
+        .recv_timeout(WAIT)
+        .expect("the worker's earlier jobs are done");
+}
+
+/// Every reply the packer owes A by now, handed to it as its run loop hands
+/// them: they wait ahead of the inbox, behind the one nudge there.
+fn replies(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
+    worker_done(&feeder.packer);
+    let nudge = inbound.recv_timeout(WAIT).expect("a nudge for the replies");
+    assert!(matches!(nudge, Inbound::Ahead), "the replies wait ahead");
+    assert!(feeder.receive(nudge) == Flow::On);
+}
+
+/// How many slots of `packer`'s budget another terminal finds free; it
+/// asks for none after.
+fn free_slots(packer: &Packer) -> usize {
+    let held: Vec<Reserved> = std::iter::from_fn(|| {
+        packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background)
+    })
+    .collect();
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    held.len()
+}
+
+#[test]
+fn replies_are_handled_before_the_output_that_waited_ahead_of_them() {
+    let packer = Arc::new(Packer::start().expect("the packer's thread"));
+    let (mut feeder, inbound, _) = feeder_over(Arc::clone(&packer));
+    // Two closed blocks go to the packer, each with a slot of the budget,
+    // while two more pieces of output wait in the inbox.
+    feeder.handle(Inbound::Output(lines(0..600)));
+    for piece in [600..601, 601..602] {
+        feeder
+            .inbox
+            .send(Inbound::Output(lines(piece)))
+            .expect("the inbox is open");
+    }
+    worker_done(&packer);
+    // The first piece is read: both replies are handled before it, their
+    // slots given back.
+    let first = inbound.recv_timeout(WAIT).expect("the first piece");
+    assert!(matches!(first, Inbound::Output(_)));
+    assert!(feeder.receive(first) == Flow::On);
+    assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "no reply waits");
+    // The output keeps its order, and the nudge comes last, with nothing
+    // left for it.
+    let second = inbound.recv_timeout(WAIT).expect("the second piece");
+    assert!(matches!(second, Inbound::Output(_)), "the output's order");
+    assert!(feeder.receive(second) == Flow::On);
+    let nudge = inbound.recv_timeout(WAIT).expect("the nudge");
+    assert!(matches!(nudge, Inbound::Ahead));
+    assert!(feeder.receive(nudge) == Flow::On);
+    let screen = feeder.screen.as_mut().expect("the screen");
+    assert!(screen.take_pack_job().is_none(), "every closed block packed");
+    let mut texts = Vec::new();
+    screen.scan(LineNo(0), Toward::Newer, |_, text| {
+        texts.push(text.text().to_string());
+        ControlFlow::Continue(())
+    });
+    let fed: Vec<String> = (0..602).map(|n| format!("line {n}")).collect();
+    assert_eq!(texts[..fed.len()], fed[..], "every line in its order");
+}
+
+#[test]
+fn a_feeders_end_gives_back_the_slots_of_its_replies_waiting_and_late() {
+    // The replies wait ahead as the feeder ends.
+    let packer = Arc::new(Packer::start().expect("the packer's thread"));
+    let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
+    feeder.handle(Inbound::Output(lines(0..600)));
+    worker_done(&packer);
+    drop(feeder);
+    assert_eq!(free_slots(&packer), MAX_RESERVATIONS);
+    // The replies come after it ended.
+    let packer = Arc::new(Packer::start().expect("the packer's thread"));
+    let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
+    feeder.handle(Inbound::Output(lines(0..600)));
+    drop(feeder);
+    worker_done(&packer);
+    assert_eq!(free_slots(&packer), MAX_RESERVATIONS);
+}
+
+#[test]
+fn a_failed_write_keeps_its_place_behind_room_freed_and_a_written_one_goes_ahead() {
+    let (mut feeder, inbound, _) = feeder();
+    feeder.handle(Inbound::Output(lines(0..600)));
+    replies(&mut feeder, &inbound);
+    let reserve = Reserve {
+        session: A.0,
+        generation: feeder.sender.generation,
+        id: 1,
+    };
+    let job = feeder
+        .screen
+        .as_mut()
+        .expect("the screen")
+        .take_spill_job(reserve, 0)
+        .expect("a packed block to write");
+    let reservation = feeder
+        .packer
+        .reserve(feeder.sender, Kind::Write, 1, WaitPriority::Background)
+        .expect("a slot for the write");
+    // Another terminal's files left the disk before this write failed.
+    assert!(feeder.ahead.send(Inbound::RoomFreed));
+    assert!(feeder.ahead.send(Inbound::SpillWritten(SpillWriteResult {
+        sender: feeder.sender,
+        job,
+        outcome: SpillWriteOutcome::Failed(WriteError::NoSpace { missing: 1 }),
+        reservation,
+    })));
+    assert!(matches!(inbound.try_recv(), Ok(Inbound::RoomFreed)));
+    let Ok(Inbound::SpillWritten(failed)) = inbound.try_recv() else {
+        panic!("the failed write's result, behind RoomFreed");
+    };
+    assert!(inbound.try_recv().is_err(), "nothing went ahead");
+    // The same record written: its result goes ahead.
+    let SpillWriteResult {
+        sender,
+        job,
+        reservation,
+        ..
+    } = failed;
+    let receipt = prepare_spill(&job).expect("the record prepares").confirm();
+    assert!(feeder.ahead.send(Inbound::SpillWritten(SpillWriteResult {
+        sender,
+        job,
+        outcome: SpillWriteOutcome::Written(receipt),
+        reservation,
+    })));
+    assert!(matches!(inbound.try_recv(), Ok(Inbound::Ahead)), "it goes ahead");
 }
 
 #[test]
@@ -133,12 +269,11 @@ fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
         oldest,
         usize::from(GRID.rows),
     );
-    reply(&mut feeder, &inbound);
-    reply(&mut feeder, &inbound);
+    replies(&mut feeder, &inbound);
     // Back at the bottom with the next piece: the history offers again the
     // block whose reply came while it was shown — only a reply it took.
     feeder.handle(Inbound::Output(lines(600..601)));
-    reply(&mut feeder, &inbound);
+    replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(
         screen.take_pack_job().is_none(),
@@ -245,7 +380,7 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     // Blocks 0 and 1 close: the first view shows block 0, so the packer
     // gets block 1 alone.
     feeder.handle(Inbound::Output(lines(100..600)));
-    reply(&mut feeder, &inbound);
+    replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(screen.take_pack_job().is_none(), "block 0 is shown");
     // The person's input brings the first view down: block 0 is free.
@@ -278,7 +413,7 @@ fn a_view_let_go_keeps_no_block_from_packing_while_its_screen_is_silent() {
     // Blocks 0 and 1 close while the view shows block 0: the packer gets
     // block 1 alone.
     feeder.handle(Inbound::Output(lines(100..600)));
-    reply(&mut feeder, &inbound);
+    replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(screen.take_pack_job().is_none(), "block 0 is shown");
     // The page lets the view go, and its program prints nothing more.
@@ -310,7 +445,7 @@ fn pump(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> (bool, bool) {
             return (any, admitted);
         };
         any = true;
-        feeder.handle(message);
+        feeder.receive(message);
         admitted |= matches!(feeder.spilling.phase(), Phase::Active { .. });
     }
     panic!("the inbox never emptied");
@@ -347,10 +482,7 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
         Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
     );
     let (mut feeder, inbound, _heard) = feeder_over(Arc::clone(&packer));
-    let wakes = feeder.inbox.clone();
-    packer.register(feeder.sender, move |kind| {
-        wakes.send(Inbound::Wake(kind)).is_ok()
-    });
+    packer.register(feeder.sender, feeder.waker());
     let (wake, woken) = mpsc::channel();
     packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
     // The other terminal packs without end: it holds every slot of the

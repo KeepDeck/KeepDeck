@@ -5,7 +5,10 @@
 //! timer back; with nothing waiting, it waits for the next message or the
 //! sooner of their next timers. Each message and each timer is handled
 //! inside a guard, so a panic takes down this screen alone; each piece of
-//! output is out of flight once handled, read or not.
+//! output is out of flight once handled, read or not. The replies that only
+//! give back what was asked for — a packed block, a budget wake, a record
+//! written — wait ahead of the inbox ([`ahead`]): each message received
+//! has those waiting by then handled first, once.
 //!
 //! It hands the emulator's facts to the terminal's machine as read and
 //! carries out what each machine asks, in order. What one machine asks
@@ -52,6 +55,7 @@
 //! ([`hovering`], [`taking`]). So is the link a click asks for, and whoever
 //! waits for it ([`opening`]). It decides nothing.
 
+mod ahead;
 mod copying;
 mod hovering;
 mod jumping;
@@ -79,6 +83,7 @@ use keepdeck_vt::{
     MouseTracking, PackOutcome, Packed, SeekFrom, SeekResult, Setup, VtEmulator, Wheel,
 };
 
+use self::ahead::Ahead;
 use super::ordered_clipboard::OrderedClipboard;
 use super::shown::Shown;
 use super::{Cleared, Common, Credit, Out, Outs, Retried};
@@ -179,6 +184,9 @@ pub(super) enum Inbound {
     /// The app is closing: it wakes a feeder that waits, to end with
     /// nothing released.
     Stop,
+    /// Replies wait ahead of this inbox ([`Ahead`]): the feeder takes them
+    /// before every message, and this one only wakes it for them.
+    Ahead,
 }
 
 /// A packed block and the budget reservation that must outlive its install.
@@ -297,6 +305,10 @@ pub(super) struct Feeder {
     /// inbox open: the feeder ends on `Free` or as the app closes, never on
     /// a closed inbox.
     inbox: Sender<Inbound>,
+    /// The replies that wait ahead of its inbox, closed as it ends.
+    ahead: Arc<Ahead>,
+    /// Those taken last, handled one by one: kept empty for the next take.
+    taken: Vec<Inbound>,
     out: Outs,
     clipboard: Arc<OrderedClipboard>,
     /// Where its views are shown.
@@ -385,6 +397,8 @@ impl Feeder {
             credit,
             theme,
             packer,
+            ahead: Ahead::new(inbox.clone()),
+            taken: Vec::new(),
             inbox,
             out,
             clipboard,
@@ -457,21 +471,70 @@ impl Feeder {
                     Err(_) => return,
                 },
             };
-            if self.closing.load(Ordering::Relaxed) {
-                return;
-            }
-            let output = match &message {
-                Inbound::Output(bytes) => Some(bytes.len()),
-                _ => None,
-            };
-            let flow = self.guarded(|feeder| feeder.handle(message));
-            if let Some(len) = output {
-                self.credit.read(len);
-            }
-            if flow == Flow::End {
+            if self.receive(message) == Flow::End {
                 return;
             }
         }
+    }
+
+    /// A budget wake for this opening, handed to it ahead of its inbox:
+    /// whether it may still take one.
+    pub(super) fn waker(&self) -> impl Fn(Kind) -> bool + Send + 'static {
+        let ahead = Arc::clone(&self.ahead);
+        move |kind| ahead.send(Inbound::Wake(kind))
+    }
+
+    /// One message received from the inbox: first every reply waiting ahead
+    /// of it by now, each handled on its own, then the message itself, but
+    /// for the nudge, which only woke the feeder. The app's closing, read
+    /// before each, ends it with the rest dropped.
+    fn receive(&mut self, message: Inbound) -> Flow {
+        if self.closing.load(Ordering::Relaxed) {
+            return Flow::End;
+        }
+        let nudge = matches!(message, Inbound::Ahead);
+        if self.replies_ahead(nudge) == Flow::End {
+            return Flow::End;
+        }
+        if nudge {
+            return Flow::On;
+        }
+        if self.closing.load(Ordering::Relaxed) {
+            return Flow::End;
+        }
+        let output = match &message {
+            Inbound::Output(bytes) => Some(bytes.len()),
+            _ => None,
+        };
+        let flow = self.guarded(|feeder| feeder.handle(message));
+        if let Some(len) = output {
+            self.credit.read(len);
+        }
+        flow
+    }
+
+    /// Takes the replies waiting ahead of the inbox now — once, not until
+    /// none is left, so the message received has its turn — and handles
+    /// each as a message of its own. `nudge`: the nudge for them was
+    /// received.
+    fn replies_ahead(&mut self, nudge: bool) -> Flow {
+        let mut taken = std::mem::take(&mut self.taken);
+        self.ahead.take(&mut taken, nudge);
+        let mut flow = Flow::On;
+        for reply in taken.drain(..) {
+            if self.closing.load(Ordering::Relaxed) {
+                flow = Flow::End;
+                break;
+            }
+            flow = self.guarded(|feeder| feeder.handle(reply));
+            if flow == Flow::End {
+                break;
+            }
+        }
+        // What is left after an end is dropped with the drain, its
+        // reservations given back.
+        self.taken = taken;
+        flow
     }
 
     /// The screen `setup` makes, built under a guard as everything else the
@@ -588,6 +651,8 @@ impl Feeder {
                 Flow::On
             }
             Inbound::Wake(kind) => self.wake(kind),
+            // Only received, never handled: `receive` takes the replies.
+            Inbound::Ahead => Flow::On,
             Inbound::Ready => {
                 let flow = self.run_steps(VecDeque::from([Step::Pack, Step::Reads]));
                 if flow == Flow::On {
@@ -982,7 +1047,7 @@ impl Feeder {
         let Self {
             screen,
             packer,
-            inbox,
+            ahead,
             sender,
             pack_waiting,
             ..
@@ -1010,9 +1075,9 @@ impl Feeder {
                 }
                 PackOutcome::Issued { job, token } => {
                     *pack_waiting = false;
-                    let reply_inbox = Sender::clone(&*inbox);
+                    let reply = Arc::clone(ahead);
                     let sent = packer.pack_reserved(job, token, move |packed, reservation| {
-                        let _ = reply_inbox.send(Inbound::Packed(PackedReply {
+                        let _ = reply.send(Inbound::Packed(PackedReply {
                             packed,
                             reservation,
                         }));
@@ -1396,6 +1461,7 @@ impl Drop for Feeder {
     /// after its last Reserve this opening's waiting packing request is gone
     /// and its session is closed on the packer worker.
     fn drop(&mut self) {
+        self.ahead.close();
         self.packer.gone(self.sender);
         self.credit.close();
     }

@@ -422,10 +422,6 @@ impl Terminals {
                 .checked_add(1)
                 .ok_or(OpenError::Closed)?;
             let sender = PackingSender { session, generation };
-            let wake_inbox = inbox.clone();
-            self.common
-                .packer
-                .register(sender, move |kind| wake_inbox.send(Inbound::Wake(kind)).is_ok());
             let feeder = Feeder::new(
                 session,
                 grid,
@@ -434,6 +430,7 @@ impl Terminals {
                 Arc::clone(&credit),
                 self.common.clone(),
             );
+            self.common.packer.register(sender, feeder.waker());
             let thread = thread::Builder::new()
                 .name("keepdeck-terminal-feeder".into())
                 .spawn(move || feeder.run(setup, inbound, sender))
