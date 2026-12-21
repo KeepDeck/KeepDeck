@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LimitsRead } from "@keepdeck/plugin-api";
 import { callsOf, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
 import { field } from "../testing/host/tails";
+import { fetchAppInfo } from "../ipc/app";
 import { TAIL_RETRY_MS } from "./usageChannelTails";
 
 /**
@@ -208,14 +209,26 @@ describe("the usage channel, on the host", () => {
     });
 
     it("searches again on its slow timer while nothing changes", async () => {
-      const d = await open({ keepsStore: false });
-      const { paneId, path } = await unfound(d);
-      const revision = d.runtime.deckStore.revision();
-      await until("the found file is followed", () => follows(paneId, path), 30_000);
-      // Nothing was written to the deck meanwhile, and its declarations
-      // stood: the timer is what searched.
-      expect(d.runtime.deckStore.revision()).toBe(revision);
-    }, 45_000);
+      // The page's intervals alone are the test's to advance; the app, the
+      // host and the disk run in real time.
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const d = await open({ keepsStore: false });
+        const { paneId, path } = await unfound(d);
+        const revision = d.runtime.deckStore.revision();
+        const searches = d.stub.lookups;
+        vi.advanceTimersByTime(TAIL_RETRY_MS - 1);
+        await fetchAppInfo();
+        expect(d.stub.lookups).toBe(searches);
+        vi.advanceTimersByTime(1);
+        await until("the found file is followed", () => follows(paneId, path));
+        // Nothing was written to the deck meanwhile, and its declarations
+        // stood: the timer is what searched.
+        expect(d.runtime.deckStore.revision()).toBe(revision);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it("follows nothing a search finds after its pane left", async () => {
       const d = await open({ keepsStore: false });
