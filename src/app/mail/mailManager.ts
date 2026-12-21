@@ -708,8 +708,9 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * turn has not ended — and stop the walk, because they are just as true of
    * everything behind them. A message the deck will not nudge for — its
    * window has passed, or a typed nudge waits for the pane to say it is up
-   * (for a briefing, to be at its prompt) — is stepped over instead: stopping there would let it stand in front of every task
-   * behind it. Observed live: a lead's pings to two teammates both came back
+   * (for a briefing, to be at its prompt) — is stepped over instead:
+   * stopping there would let it stand in front of every task behind it.
+   * Observed live: a lead's pings to two teammates both came back
    * `delivered: false`, queued behind briefings restated at session start.
    */
   function drainPane(paneId: string, queue: Mail[], at: number): number | null {
