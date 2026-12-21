@@ -42,7 +42,7 @@ const QUIET: Duration = Duration::from_millis(300);
 
 /// The opening of a synchronized update, and its close.
 pub(super) const OPEN: &str = "\x1b[?2026h";
-const CLOSE: &str = "\x1b[?2026l";
+pub(super) const CLOSE: &str = "\x1b[?2026l";
 
 pub(super) fn theme() -> TerminalTheme {
     let gray = |v: u8| Rgba {

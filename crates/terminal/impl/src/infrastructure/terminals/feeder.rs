@@ -678,9 +678,7 @@ impl Feeder {
             }
             Inbound::WindowContinue => {
                 self.window.continuation_started();
-                let mut queue = VecDeque::new();
-                self.settle_window(&mut queue);
-                self.run_steps(queue)
+                self.window_turn()
             }
             Inbound::Copy(reads, answer) => self.ask_copy(reads, answer),
             Inbound::CopyRead(turn, outcome) => self.copy_read(turn, outcome),
@@ -1030,10 +1028,11 @@ impl Feeder {
                 self.steps(Step::Pack)
             }
             Kind::Read => self.steps(Step::Reads),
-            Kind::Write => {
-                self.window_write_wake();
-                Flow::On
-            }
+            // The head the budget woke decides at once, among the replies
+            // ahead, rather than holding the shared queue behind this
+            // terminal's output.
+            Kind::Write if self.window_write_wake() => self.window_turn(),
+            Kind::Write => Flow::On,
             Kind::Copy => self.steps(Step::Copies(copies::Event::Room)),
         }
     }

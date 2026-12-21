@@ -30,7 +30,7 @@ use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
     holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
-    A, CELL, GRID, OPEN, SCALE, WAIT,
+    A, CELL, CLOSE, GRID, OPEN, SCALE, WAIT,
 };
 use crate::infrastructure::terminals::{Common, Credit};
 
@@ -504,13 +504,26 @@ fn look(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> bool {
     matches!(feeder.spilling.phase(), Phase::Active { .. }) || pump(feeder, inbound).1
 }
 
-#[test]
-fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
+/// A's write of its oldest body waiting for the budget, every slot of
+/// which the other terminal holds.
+struct WriteWaiting {
+    feeder: Feeder,
+    inbound: Receiver<Inbound>,
+    packer: Arc<Packer>,
+    /// The other terminal's slots.
+    held: Vec<Reserved>,
+    /// The other terminal's wakes.
+    woken: Receiver<Kind>,
+    _heard: Receiver<Heard>,
+    _dir: TemporaryDir,
+}
+
+fn write_waiting() -> WriteWaiting {
     let dir = TemporaryDir::new();
     let packer = Arc::new(
         Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
     );
-    let (mut feeder, inbound, _heard) = feeder_over(Arc::clone(&packer));
+    let (mut feeder, inbound, heard) = feeder_over(Arc::clone(&packer));
     packer.register(feeder.sender, feeder.waker());
     let (wake, woken) = mpsc::channel();
     packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
@@ -535,6 +548,40 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
         "the oldest body's write waits for the budget, not {:?}",
         feeder.spilling.phase()
     );
+    WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        held,
+        woken,
+        _heard: heard,
+        _dir: dir,
+    }
+}
+
+/// One slot let go: the other terminal's request ahead takes it and asks
+/// for one more, which waits behind A's write, now the queue's head with
+/// no room.
+fn a_write_at_the_head(waiting: &mut WriteWaiting) {
+    drop(waiting.held.remove(0));
+    assert!(
+        take_each_slot(&waiting.packer, &waiting.woken, &mut waiting.held),
+        "the request ahead of A's is served first"
+    );
+    assert!(waiting.inbound.try_recv().is_err(), "A is not woken yet");
+}
+
+#[test]
+fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
+    let WriteWaiting {
+        mut feeder,
+        inbound,
+        packer,
+        mut held,
+        woken,
+        _heard,
+        _dir,
+    } = write_waiting();
     // Each round, A's output moves its protected tail — within its open
     // block, so A packs nothing — the policy looks again, and the other
     // terminal lets one slot go and takes the next it is woken for.
@@ -561,4 +608,91 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
             }
         }
     }
+}
+
+#[test]
+fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder, inbound, held, ..
+    } = &mut waiting;
+    feeder
+        .inbox
+        .send(Inbound::Output(lines(6_000..6_004)))
+        .expect("the inbox is open");
+    // A slot let go wakes A's write: the wake waits ahead, its nudge behind
+    // the output.
+    drop(held.remove(0));
+    let output = inbound.try_recv().expect("the output first");
+    assert!(matches!(output, Inbound::Output(_)));
+    assert!(feeder.receive(output) == Flow::On);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "admitted on its wake, before the output, not {:?}",
+        feeder.spilling.phase()
+    );
+}
+
+#[test]
+fn a_write_wake_for_no_waiting_request_decides_nothing() {
+    let mut waiting = write_waiting();
+    let WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        ..
+    } = &mut waiting;
+    // The budget holds no request of A's any longer, while the policy has
+    // something to look at on its next continuation.
+    packer.withdraw(feeder.sender, Kind::Write);
+    feeder.window_facts_changed();
+    // A decision now would ask for the write anew, where no slot is free.
+    assert!(feeder.receive(Inbound::Wake(Kind::Write)) == Flow::On);
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "the wake is ignored: nothing asked anew"
+    );
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the look is left to the continuation, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(inbound.try_recv().is_err(), "nothing posted");
+}
+
+#[test]
+fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_closes() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        held,
+        woken,
+        ..
+    } = &mut waiting;
+    feeder.handle(Inbound::Output(format!("A{OPEN}").into_bytes()));
+    pump(feeder, inbound);
+    // A's write is woken while the frame is open: the other terminal's
+    // request behind it waits until A gives the head up.
+    drop(held.remove(0));
+    assert!(woken.try_recv().is_err(), "the head is A's");
+    let (handled, admitted) = pump(feeder, inbound);
+    assert!(handled && !admitted, "the wake handled, the write deferred");
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "the woken head given up"
+    );
+    assert!(take_each_slot(packer, woken, held), "the next head is served");
+    // The frame closes: the write is asked for anew, behind the other.
+    feeder.handle(Inbound::Output(CLOSE.as_bytes().to_vec()));
+    pump(feeder, inbound);
+    assert!(
+        packer.is_waiting(feeder.sender, Kind::Write),
+        "the write asked for again, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }));
 }

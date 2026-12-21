@@ -575,11 +575,13 @@ impl Feeder {
         }
         if self.window.geometry.is_some() || self.screen.is_none() {
             self.window.dirty = false;
+            self.window_deferred();
             return;
         }
         if terminal::unsettled(&self.machine) {
             self.window.dirty = false;
             self.window.width_deferred = true;
+            self.window_deferred();
             return;
         }
         if self.machine.holds()
@@ -590,6 +592,7 @@ impl Feeder {
         {
             self.window.dirty = false;
             self.window.frame_deferred = true;
+            self.window_deferred();
             return;
         }
         self.window.dirty = false;
@@ -1171,15 +1174,34 @@ impl Feeder {
     }
 
     /// A write-budget wake resumes only the waiting window request after a
-    /// fresh decision. A late wake without a waiting request is ignored.
-    pub(super) fn window_write_wake(&mut self) {
+    /// fresh decision: whether it does. A late wake without a waiting
+    /// request is ignored.
+    pub(super) fn window_write_wake(&mut self) -> bool {
         if !matches!(self.spilling.phase(), Phase::WaitingBudget { .. })
             || !self.packer.is_waiting(self.sender, Kind::Write)
         {
-            return;
+            return false;
         }
         self.window.wake = true;
         self.window.dirty = true;
         self.window.output_due = None;
+        true
+    }
+
+    /// One turn of the window policy, the steps it owes carried out.
+    pub(super) fn window_turn(&mut self) -> Flow {
+        let mut queue = VecDeque::new();
+        self.settle_window(&mut queue);
+        self.run_steps(queue)
+    }
+
+    /// A decision deferred for the frame, the width or the geometry gives
+    /// up the write the budget woke: as the queue's head it would hold every
+    /// other request until then. The decision once they settle asks for the
+    /// write anew.
+    fn window_deferred(&mut self) {
+        if self.window.wake {
+            self.window_wait_clear();
+        }
     }
 }
