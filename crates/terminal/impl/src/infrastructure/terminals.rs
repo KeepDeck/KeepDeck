@@ -65,7 +65,7 @@ use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
-use super::packer::Packer;
+use super::packer::{HistoryUsage, Packer};
 use super::render_loop::lock;
 use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::{ScrollerStyle, TerminalDisplay};
@@ -713,6 +713,13 @@ impl Terminals {
             .feeders
             .get(&session)
             .map(|entry| entry.inbox.clone())
+    }
+
+    /// What the history files of every session generation of the instance
+    /// take on the disk, those of terminals gone and not removed yet too: at
+    /// once, with no wait for the disk, the history's worker or a feeder.
+    pub fn history_usage(&self) -> HistoryUsage {
+        self.common.packer.history_usage()
     }
 
     /// Every screen keeps `rows` rows of history from now on, and so does

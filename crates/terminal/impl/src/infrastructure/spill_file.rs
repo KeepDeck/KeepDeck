@@ -193,18 +193,45 @@ impl Record {
     }
 }
 
-/// What the history files of a session directory take, as its registry
-/// counts them.
+/// What history files take, as their registries count them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Usage {
+pub struct Usage {
     /// How many files.
-    pub(crate) files: usize,
+    pub files: usize,
     /// Their bytes as written.
-    pub(crate) bytes: u64,
+    pub bytes: u64,
     /// Of those, the bytes of files that are to go and are not gone yet.
-    pub(crate) pending: u64,
+    pub pending: u64,
     /// The room they take on the disk; none while that of one is unknown.
-    pub(crate) allocated: Option<u64>,
+    pub allocated: Option<u64>,
+}
+
+impl Default for Usage {
+    /// No file, which takes no room.
+    fn default() -> Self {
+        Self {
+            files: 0,
+            bytes: 0,
+            pending: 0,
+            allocated: Some(0),
+        }
+    }
+}
+
+impl Usage {
+    /// What these files and `other` take together: the room unknown when that
+    /// of either is.
+    pub fn add(self, other: Usage) -> Usage {
+        Usage {
+            files: self.files.saturating_add(other.files),
+            bytes: self.bytes.saturating_add(other.bytes),
+            pending: self.pending.saturating_add(other.pending),
+            allocated: self
+                .allocated
+                .zip(other.allocated)
+                .map(|(one, two)| one.saturating_add(two)),
+        }
+    }
 }
 
 /// The owner's registry and accounting, kept in one shared state so a read

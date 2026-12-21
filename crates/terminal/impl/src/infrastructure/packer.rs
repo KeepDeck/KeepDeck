@@ -16,11 +16,15 @@
 //! job that panics as well.
 //! Every file is written and removed on this one thread, so it is also where
 //! a terminal whose write failed waits to hear that another freed room on the
-//! disk: no release can slip between its refusal and its wait.
+//! disk: no release can slip between its refusal and its wait. What the files
+//! take is published from here too ([`Packer::history_usage`]).
 
 mod budget;
 mod queue;
 mod spill;
+mod usage;
+
+pub use self::usage::{HistoryUsage, SessionUsage};
 
 use std::collections::BTreeMap;
 use std::io;
@@ -39,6 +43,7 @@ use keepdeck_vt::{
 use self::budget::Budget;
 use self::queue::{Priority, Queue, QueueEvent};
 use self::spill::SpillDirs;
+use self::usage::Published;
 use crate::domain::clipboard::Refused;
 use crate::domain::copies::gathering::Gathering;
 use crate::domain::copies::portion::Portion;
@@ -423,6 +428,8 @@ pub struct Packer {
     thread: Mutex<Option<JoinHandle<()>>>,
     budget: Arc<Budget>,
     history_ready: AtomicBool,
+    /// What the worker last published of the files.
+    usage: Arc<Published>,
     stop: Once,
 }
 
@@ -466,6 +473,7 @@ impl Packer {
 
     fn start_with_spill(history: Option<PathBuf>, spill: SpillDirs) -> io::Result<Packer> {
         let history_ready = history.is_some();
+        let usage = spill.published();
         let queue = Arc::new(Queue::with_history(history));
         let worker = Worker {
             queue: Arc::clone(&queue),
@@ -481,8 +489,16 @@ impl Packer {
             thread: Mutex::new(Some(thread)),
             budget: Arc::new(Budget::default()),
             history_ready: AtomicBool::new(history_ready),
+            usage,
             stop: Once::new(),
         })
+    }
+
+    /// What the history files of every session generation take, as the
+    /// worker last published them: it waits for neither the disk nor the
+    /// worker.
+    pub fn history_usage(&self) -> HistoryUsage {
+        self.usage.snapshot()
     }
 
     /// Publishes the ready run path to the one worker once, waking it even

@@ -9,6 +9,11 @@
 //! event. An error does not mean there are no holds; a remainder that still
 //! cannot be closed stays owned and accounted here until instance cleanup,
 //! without any I/O on drop.
+//!
+//! After each operation the pair it touched publishes what its files take
+//! ([`Published`]), whether open, closing or retained, from its directory's
+//! counts: no other pair and no file is looked at. A pair with no file left
+//! has no row.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -18,6 +23,7 @@ use std::sync::Arc;
 use keepdeck_vt::record::{self, PreparedSpill};
 use keepdeck_vt::{ReadJob, Reserve};
 
+use super::usage::{Published, Row};
 use crate::domain::packing::Sender;
 use crate::infrastructure::spill_file::{
     CloseOutcome, Error, Quota, Removal, SpillDir, SpillRead, WriteError,
@@ -30,6 +36,8 @@ pub(super) struct SpillDirs {
     removals: BTreeMap<Sender, Removals>,
     /// One accounting owner for the whole application instance.
     quota: Arc<Quota>,
+    /// What each pair's files take, for readers off this thread.
+    published: Arc<Published>,
 }
 
 #[derive(Default)]
@@ -62,7 +70,30 @@ impl SpillDirs {
             entries: BTreeMap::new(),
             removals: BTreeMap::new(),
             quota,
+            published: Arc::default(),
         }
+    }
+
+    /// Where what each pair's files take is published.
+    pub(super) fn published(&self) -> Arc<Published> {
+        Arc::clone(&self.published)
+    }
+
+    /// `sender`'s row published as its directory counts it now.
+    fn publish(&self, sender: Sender) {
+        let dir = match self.entries.get(&sender) {
+            Some(Entry::Open(dir)) => Some((false, dir)),
+            Some(Entry::Closing(closing)) => Some((true, &closing.dir)),
+            Some(Entry::Retained(dir)) => Some((true, dir)),
+            Some(Entry::Closed) | None => None,
+        };
+        let row = dir
+            .map(|(leaving, dir)| Row {
+                leaving,
+                usage: dir.usage(),
+            })
+            .filter(|row| row.usage.files > 0);
+        self.published.set(sender, row);
     }
 
     /// How many bytes the files of every directory take on the disk, as the
@@ -78,6 +109,17 @@ impl SpillDirs {
     /// its removal immediately instead of waiting for a separate request.
     #[allow(dead_code)]
     pub(super) fn write(
+        &mut self,
+        root: Option<&Path>,
+        sender: Sender,
+        prepared: &PreparedSpill<'_>,
+    ) -> Result<(), WriteError> {
+        let result = self.write_record(root, sender, prepared);
+        self.publish(sender);
+        result
+    }
+
+    fn write_record(
         &mut self,
         root: Option<&Path>,
         sender: Sender,
@@ -160,7 +202,9 @@ impl SpillDirs {
     /// `WrongRecord`.
     #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
-        self.remove_record(sender, reserve, false)
+        let result = self.remove_record(sender, reserve, false);
+        self.publish(sender);
+        result
     }
 
     /// Performs one removal; `expect_repeat` is true only for a deletion the
@@ -236,6 +280,8 @@ impl SpillDirs {
             }
         }
         self.retry_if_idle(sender);
+        // A removal the read left to its end may have come now.
+        self.publish(sender);
     }
 
     /// Stops new work for `sender` and closes its directory. Removal
@@ -258,6 +304,7 @@ impl SpillDirs {
             Some(Entry::Closing(_)) => self.retry_if_idle(sender),
             Some(Entry::Retained(_)) | Some(Entry::Closed) => {}
         }
+        self.publish(sender);
     }
 
     fn clear_removal(&mut self, sender: Sender, reserve: Reserve) {
