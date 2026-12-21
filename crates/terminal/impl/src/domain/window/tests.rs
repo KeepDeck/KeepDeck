@@ -48,13 +48,19 @@ fn bodies(write: WriteState, from: u64, count: u64) -> Facts {
     facts
 }
 
-/// The bodies waiting are `mib` MiB, for each state of the write slot: one
-/// more body, the oldest, in flight when the slot is busy.
+/// The oldest body of those waiting where a write may be chosen: its
+/// number is neither 0 nor that of its first line, 20, so a write names
+/// the body and the line apart.
+const OLDEST: u64 = 2;
+
+/// The bodies waiting are `mib` MiB from body [`OLDEST`] on, for each state
+/// of the write slot: one more body, the oldest, in flight when the slot is
+/// busy.
 fn waiting(mib: u64) -> [Facts; 3] {
     [
-        bodies(WriteState::Ready, 0, mib),
-        bodies(WriteState::Busy(BodyId(0)), 0, mib + 1),
-        bodies(WriteState::Unavailable, 0, mib),
+        bodies(WriteState::Ready, OLDEST, mib),
+        bodies(WriteState::Busy(BodyId(OLDEST)), OLDEST, mib + 1),
+        bodies(WriteState::Unavailable, OLDEST, mib),
     ]
 }
 
@@ -64,13 +70,14 @@ fn overdue(mut facts: Facts, overdue: bool) -> Facts {
     facts
 }
 
-/// What the slot offers when nothing has to go: the oldest body's write
-/// when it is ready; nothing when it is busy or unavailable.
+/// What the slot offers when nothing has to go: the oldest body's write,
+/// by its first held line, when it is ready; nothing when it is busy or
+/// unavailable.
 fn unloading(facts: &Facts) -> Decision {
     match facts.write {
         WriteState::Ready => Decision::Write {
-            body: BodyId(0),
-            first: LineNo(0),
+            body: BodyId(OLDEST),
+            first: LineNo(20),
         },
         WriteState::Busy(_) | WriteState::Unavailable => Decision::Wait,
     }
@@ -146,14 +153,14 @@ fn up_to_the_third_limit_nothing_goes_before_the_overload_is_overdue() {
 #[test]
 fn once_overdue_a_write_that_alone_brings_the_bytes_back_goes_before_a_cut() {
     // One body less brings 17 MiB back to the allowance, 25 MiB to the
-    // last limit.
+    // last limit. The oldest body goes, by its first held line.
     for mib in [17, 25] {
-        let facts = overdue(bodies(WriteState::Ready, 0, mib), true);
+        let facts = overdue(bodies(WriteState::Ready, OLDEST, mib), true);
         assert_eq!(
             decide(&facts),
             Decision::Write {
-                body: BodyId(0),
-                first: LineNo(0),
+                body: BodyId(OLDEST),
+                first: LineNo(20),
             },
             "{mib} MiB"
         );

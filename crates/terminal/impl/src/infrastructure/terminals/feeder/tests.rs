@@ -937,7 +937,8 @@ fn body_holding(facts: &WindowFacts, line: LineNo) -> Option<u64> {
 /// first line needing that record read whole; the view's move asking that
 /// very read of the packer, the disk answering it with the body; the body
 /// installed, the line read from memory again; and the view's Frame of it
-/// shown only after that. Not proven here: the policy's decisions apart
+/// shown only after that. Besides, the next block written as well, found by
+/// its own first line, not the history's. Not proven here: the policy's decisions apart
 /// from what they did (the window's own tests), and search and copy (the
 /// terminals' test of an old hit on the disk).
 #[test]
@@ -980,6 +981,14 @@ fn an_old_block_written_and_let_go_of_is_read_back_for_its_view() {
     let held = screen.held_records();
     let record = held.records.first().expect("the oldest block's record");
     assert_eq!(record.first, first, "its record holds the history's first line");
+    // The next block's write was asked by its own first held line, 256, and
+    // found there: a write asked by another line, the history's first, finds
+    // the oldest block, not this one, and writes nothing.
+    let written: Vec<LineNo> = held.records.iter().map(|record| record.first).collect();
+    assert!(
+        written.contains(&LineNo(256)),
+        "the block from line 256 written too: {written:?}"
+    );
     let need = match screen.try_scan(first, Toward::Newer, |_, _| ControlFlow::Break(())) {
         ControlFlow::Break(ScanStop::Need { need, from, .. }) if from == first => need,
         other => panic!("the first line needs its record read, not {other:?}"),
