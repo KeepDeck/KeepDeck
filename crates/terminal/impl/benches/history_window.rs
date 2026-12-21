@@ -29,22 +29,31 @@
 //! it read every piece before it, which is the bench's check that the whole
 //! volume was processed. The fill's time runs from the first piece to the
 //! last terminal's title. Then what the history files take is read until it
-//! holds still for a second — the writes behind the feeders done — or the
-//! time runs out.
+//! holds still for a second — the writes behind the feeders done — and,
+//! when the stream is plainly beyond the window (the lines a terminal keeps
+//! at least twice the window), every terminal has files: an empty or partial
+//! reading is no end. Or the time runs out.
 //!
-//! Exit 0 when every terminal was fed and its history settled; 1 on an
-//! error (a terminal not opened, one that fell, the feeding not done in
-//! time); 2 when the history's writes did not settle in time — the last
-//! reading is printed either way. Run by hand; no threshold is checked.
+//! Only a clean run compares. From the start to the end of that wait, what
+//! each terminal reports is heard, after its closing title too: a history
+//! that lost lines (`HistoryLost`, which lines past the depth limit are
+//! not) stays lost whatever it says after, and a screen that fell stays
+//! fallen. Exit 0 when every terminal was fed, its history settled, and none
+//! lost lines, fell, lacks the files it should have, or has files whose
+//! removal failed; 1 when any did — each terminal's reasons are printed — or
+//! on an error (a terminal not opened, the feeding not done in time); 2 when
+//! the history's writes did not settle in time and nothing else went wrong.
+//! The last reading is printed either way. Run by hand; no threshold is
+//! checked.
 
 #[path = "support/agent.rs"]
 mod agent;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -141,6 +150,47 @@ enum Heard {
     Done(SessionId),
     /// A panic took its screen down.
     Fell(SessionId),
+    /// Its history lost lines for want of memory or of room on the disk.
+    Lost(SessionId),
+}
+
+/// What went wrong with one terminal, as heard and read: kept once heard,
+/// whatever it says after.
+#[derive(Default)]
+struct Faults {
+    fell: bool,
+    lost: bool,
+}
+
+/// Every terminal's faults, from all it reported so far.
+#[derive(Default)]
+struct Watch(BTreeMap<u64, Faults>);
+
+impl Watch {
+    /// `heard` taken in; whether it was a terminal's closing title.
+    fn take(&mut self, heard: Heard) -> Option<SessionId> {
+        match heard {
+            Heard::Done(session) => return Some(session),
+            Heard::Fell(session) => self.0.entry(session.0).or_default().fell = true,
+            Heard::Lost(session) => self.0.entry(session.0).or_default().lost = true,
+        }
+        None
+    }
+
+    /// Whatever the terminals reported since, taken in.
+    fn drain(&mut self, heard: &Receiver<Heard>) {
+        while let Ok(heard) = heard.try_recv() {
+            self.take(heard);
+        }
+    }
+
+    fn fell(&self, session: SessionId) -> bool {
+        self.0.get(&session.0).is_some_and(|faults| faults.fell)
+    }
+
+    fn lost(&self, session: SessionId) -> bool {
+        self.0.get(&session.0).is_some_and(|faults| faults.lost)
+    }
 }
 
 /// The display the terminals are shown on: their Frames dropped.
@@ -254,25 +304,72 @@ fn feed(terminals: &Terminals, session: SessionId, grid: Grid, lines: usize) -> 
     (bytes, sent)
 }
 
-/// What the history files take, read until it holds still for [`STILL`]:
-/// the last reading, and whether it settled within `limit`.
-fn settled(terminals: &Terminals, limit: Duration) -> (HistoryUsage, Duration, bool) {
+/// Whether `session` has history files in `usage`.
+fn has_files(usage: &HistoryUsage, session: SessionId) -> bool {
+    usage
+        .sessions
+        .iter()
+        .any(|row| row.session == session && row.usage.files > 0)
+}
+
+/// What the history files take, read until it holds still for [`STILL`]
+/// and, when `expected`, each of `sessions` has files — what the terminals
+/// report heard all the while: the last reading, when it last changed, and
+/// whether it settled within `limit`.
+fn settled(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    expected: bool,
+    watch: &mut Watch,
+    heard: &Receiver<Heard>,
+    limit: Duration,
+) -> (HistoryUsage, Duration, bool) {
     let start = Instant::now();
     let mut last = terminals.history_usage();
-    let mut since = Instant::now();
+    let mut changed = Duration::ZERO;
     loop {
         thread::sleep(POLL);
+        watch.drain(heard);
         let now = terminals.history_usage();
         if now != last {
             last = now;
-            since = Instant::now();
-        } else if since.elapsed() >= STILL {
-            return (last, start.elapsed(), true);
+            changed = start.elapsed();
+        } else if start.elapsed() - changed >= STILL
+            && (!expected || sessions.iter().all(|&session| has_files(&last, session)))
+        {
+            return (last, changed, true);
         }
         if start.elapsed() >= limit {
-            return (last, start.elapsed(), false);
+            return (last, changed, false);
         }
     }
+}
+
+/// Why `session` is no clean run, if it is not.
+fn reasons(
+    usage: &HistoryUsage,
+    watch: &Watch,
+    session: SessionId,
+    expected: bool,
+) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if watch.fell(session) {
+        reasons.push("its screen fell");
+    }
+    if watch.lost(session) {
+        reasons.push("its history lost lines");
+    }
+    if expected && !has_files(usage, session) {
+        reasons.push("no history files, though its lines are well beyond the window");
+    }
+    let stuck = usage
+        .sessions
+        .iter()
+        .any(|row| row.session == session && row.usage.stuck > 0);
+    if stuck {
+        reasons.push("files whose removal failed");
+    }
+    reasons
 }
 
 fn report(usage: &HistoryUsage) {
@@ -300,7 +397,7 @@ fn report(usage: &HistoryUsage) {
     }
 }
 
-fn run(options: &Options) -> Result<bool, String> {
+fn run(options: &Options) -> Result<Run, String> {
     let dir = HistoryDir::new()?;
     let (tell, heard) = mpsc::channel();
     let tell = Mutex::new(tell);
@@ -308,6 +405,7 @@ fn run(options: &Options) -> Result<bool, String> {
         let heard = match out {
             Out::Fact(Fact::Title(title)) if title == END => Heard::Done(session),
             Out::Fell => Heard::Fell(session),
+            Out::HistoryLost { lost: true } => Heard::Lost(session),
             _ => return,
         };
         let _ = tell.lock().map(|tell| tell.send(heard));
@@ -350,14 +448,21 @@ fn run(options: &Options) -> Result<bool, String> {
             .collect()
     });
     let handed = handed?;
+    let mut watch = Watch::default();
     let mut left: BTreeSet<u64> = sessions.iter().map(|session| session.0).collect();
     while !left.is_empty() {
+        // A fallen screen reads no more: its closing title never comes.
+        left.retain(|&session| !watch.fell(SessionId(session)));
+        if left.is_empty() {
+            break;
+        }
         let limit = options.fill.saturating_sub(start.elapsed());
         match heard.recv_timeout(limit) {
-            Ok(Heard::Done(session)) => {
-                left.remove(&session.0);
+            Ok(heard) => {
+                if let Some(session) = watch.take(heard) {
+                    left.remove(&session.0);
+                }
             }
-            Ok(Heard::Fell(session)) => return Err(format!("terminal {} fell", session.0)),
             Err(RecvTimeoutError::Timeout) => {
                 return Err(format!(
                     "terminal(s) {left:?} not read to the end within {} s",
@@ -377,23 +482,58 @@ fn run(options: &Options) -> Result<bool, String> {
         bytes as f64 / MB / fill.as_secs_f64(),
     );
 
-    let (usage, waited, still) = settled(&terminals, options.settle);
+    // Plainly beyond the window: a terminal that keeps at least twice the
+    // window's rows in lines, each a row at the least, must have written
+    // some to the disk.
+    let expected = options.lines.min(options.history) >= 2 * HISTORY_WINDOW_ROWS;
+    let (usage, changed, still) =
+        settled(&terminals, &sessions, expected, &mut watch, &heard, options.settle);
+    watch.drain(&heard);
     if still {
-        println!("history writes settled {:.2} s after the fill", waited.as_secs_f64());
+        println!(
+            "history writes settled: last change {:.2} s after the fill",
+            changed.as_secs_f64()
+        );
     } else {
         println!(
-            "history writes NOT settled within {} s; the last reading:",
-            options.settle.as_secs()
+            "history writes NOT settled within {} s (last change {:.2} s after the fill{}); the last reading:",
+            options.settle.as_secs(),
+            changed.as_secs_f64(),
+            if expected { ", files awaited from every terminal" } else { "" },
         );
     }
     report(&usage);
+    let mut clean = true;
+    for &session in &sessions {
+        let reasons = reasons(&usage, &watch, session, expected);
+        if !reasons.is_empty() {
+            clean = false;
+            println!("terminal {}: NOT CLEAN — {}", session.0, reasons.join("; "));
+        }
+    }
 
     for session in sessions {
         terminals.release(session);
     }
     drop(terminals);
     drop(dir);
-    Ok(still)
+    Ok(if !clean {
+        Run::Faulty
+    } else if still {
+        Run::Clean
+    } else {
+        Run::Unsettled
+    })
+}
+
+/// What a run came to, apart from an error.
+enum Run {
+    /// Fed, settled, and nothing went wrong: a run to compare.
+    Clean,
+    /// A terminal lost lines, fell, lacks files or has stuck ones.
+    Faulty,
+    /// Nothing went wrong, but the writes did not settle in time.
+    Unsettled,
 }
 
 fn main() -> ExitCode {
@@ -405,8 +545,9 @@ fn main() -> ExitCode {
         }
     };
     match run(&options) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::from(2),
+        Ok(Run::Clean) => ExitCode::SUCCESS,
+        Ok(Run::Faulty) => ExitCode::FAILURE,
+        Ok(Run::Unsettled) => ExitCode::from(2),
         Err(error) => {
             eprintln!("history_window: {error}");
             ExitCode::FAILURE
