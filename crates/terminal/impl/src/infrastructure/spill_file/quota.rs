@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
+#[cfg(all(unix, feature = "bench-window"))]
+use super::cost;
+
 /// Initial total spill bytes allowed for one application instance.
 pub(crate) const INITIAL_QUOTA_BYTES: u64 = 1024 * 1024 * 1024;
 /// Initial minimum filesystem free space required after a spill write.
@@ -186,6 +189,8 @@ fn lacking(needed: u128, room: u64) -> Option<u64> {
 /// any policy about which sessions should be oldest.
 #[cfg(unix)]
 pub(crate) fn available_space(path: &Path) -> io::Result<u64> {
+    #[cfg(feature = "bench-window")]
+    let _asking = cost::begin(cost::FileOp::FreeSpace);
     let name = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
         io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte")
     })?;

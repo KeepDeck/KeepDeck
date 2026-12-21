@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill};
 
+#[cfg(feature = "bench-window")]
+use super::cost;
 use super::{checked_record_len, Error, SpillDir, SpillFile};
 
 /// One write attempt's outcome. A failure before `create_new` never removes or
@@ -110,11 +112,17 @@ pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(feature = "bench-window")]
+    let creating = cost::begin(cost::FileOp::Create);
     let mut file = match options.open(&path) {
         Ok(file) => file,
         Err(error) => return Attempt::Refused(Error::Io(error)),
     };
+    #[cfg(feature = "bench-window")]
+    drop(creating);
     let (written, bytes) = {
+        #[cfg(feature = "bench-window")]
+        let _writing = cost::begin(cost::FileOp::Data);
         let mut writer = CountedWriter::new(&mut file);
         let written = writer
             .write_all(parts.prefix())
@@ -123,7 +131,11 @@ pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
         let bytes = writer.written();
         (written, bytes)
     };
+    #[cfg(feature = "bench-window")]
+    let closing = cost::begin(cost::FileOp::Close);
     drop(file);
+    #[cfg(feature = "bench-window")]
+    drop(closing);
     if let Err(write) = written {
         return match fs::remove_file(&path) {
             Ok(()) => Attempt::Cleaned(write),

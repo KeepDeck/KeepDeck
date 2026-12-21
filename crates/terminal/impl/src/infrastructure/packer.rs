@@ -23,28 +23,25 @@ mod budget;
 mod queue;
 mod spill;
 mod usage;
+#[cfg(feature = "bench-window")]
+pub(crate) mod worker_cost;
 
 /// What the worker's spill writes cost, in a bench build only: the jobs it
 /// ran, the time each took to prepare its record (geometry and CRC) and to
 /// write it to its file — its own thread's time, summed over every
-/// terminal — and the time it packed blocks, which it does on the same
-/// thread. Counted with one relaxed add each, nothing kept per job.
+/// terminal. Counted with one relaxed add each, nothing kept per job.
 #[cfg(feature = "bench-window")]
 pub(crate) mod write_cost {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::time::Instant;
+
+    use crate::infrastructure::bench_clock::nanos;
 
     pub(crate) static JOBS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static PREPARE_NS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static FILE_NS: AtomicU64 = AtomicU64::new(0);
     /// The whole of the last write job, read by its reply on this thread.
     pub(crate) static LAST_NS: AtomicU64 = AtomicU64::new(0);
-    pub(crate) static PACKS: AtomicU64 = AtomicU64::new(0);
-    pub(crate) static PACK_NS: AtomicU64 = AtomicU64::new(0);
-
-    pub(super) fn nanos(from: Instant, to: Instant) -> u64 {
-        u64::try_from(to.saturating_duration_since(from).as_nanos()).unwrap_or(u64::MAX)
-    }
 
     /// One job counted: begun at `started`, its record prepared at
     /// `prepared` — none when preparing it failed — and done now.
@@ -56,15 +53,11 @@ pub(crate) mod write_cost {
         FILE_NS.fetch_add(nanos(prepared_at, done), Relaxed);
         LAST_NS.store(nanos(started, done), Relaxed);
     }
-
-    /// One packing job counted, begun at `started`, its reply sent.
-    pub(super) fn packed(started: Instant) {
-        PACKS.fetch_add(1, Relaxed);
-        PACK_NS.fetch_add(nanos(started, Instant::now()), Relaxed);
-    }
 }
 
 pub use self::usage::{HistoryUsage, SessionUsage};
+#[cfg(feature = "bench-window")]
+pub use self::worker_cost::WorkerCost;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -248,15 +241,13 @@ struct Worker {
 impl Worker {
     fn run(mut self) {
         while let Some(event) = self.queue.pop() {
+            #[cfg(feature = "bench-window")]
+            let _working = worker_cost::begin(&event);
             match event {
                 QueueEvent::Work(Job::Pack(job, reply)) => {
-                    #[cfg(feature = "bench-window")]
-                    let started = std::time::Instant::now();
                     // One that panics loses its reply: its block stays
                     // unpacked, and the jobs after it go on.
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| reply(pack(&job))));
-                    #[cfg(feature = "bench-window")]
-                    write_cost::packed(started);
                 }
                 QueueEvent::Work(Job::Write(work)) => {
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| self.write(work)));

@@ -1,0 +1,50 @@
+//! What the operations on the history's files cost, in a bench build only:
+//! the calls the worker makes anyway, each timed alone. None of them runs
+//! inside another, so their times may be added up. The sums are the
+//! process's, whichever terminal's file it was.
+
+use std::array;
+
+use crate::infrastructure::bench_clock::{Clock, Running, Spent};
+
+/// One kind of call on the history's files.
+#[derive(Clone, Copy)]
+pub(crate) enum FileOp {
+    /// The free space of the disk asked for, before a record is written.
+    FreeSpace,
+    /// A record's file created and opened.
+    Create,
+    /// A record's bytes written to its file, in one piece of work however
+    /// many calls it takes.
+    Data,
+    /// A written file closed.
+    Close,
+    /// The metadata of a written file read, for the room it takes.
+    Metadata,
+    /// A registered file removed, or tried to be: at its terminal's word,
+    /// after the read that held it, or as its terminal closes. The clean-up
+    /// of a write that failed midway is not counted.
+    Remove,
+}
+
+/// The names the operations are told under, in [`FileOp`]'s order.
+pub(crate) const NAMES: [&str; 6] = [
+    "file_free_space",
+    "file_create",
+    "file_data",
+    "file_close",
+    "file_metadata",
+    "file_remove",
+];
+
+static OPS: [Clock; NAMES.len()] = [const { Clock::new() }; NAMES.len()];
+
+/// One `op` begun now, over as what this returns is dropped.
+pub(super) fn begin(op: FileOp) -> Running<'static> {
+    OPS[op as usize].begin()
+}
+
+/// Every operation's sums now, in [`NAMES`]' order.
+pub(crate) fn spent() -> [Spent; NAMES.len()] {
+    array::from_fn(|at| OPS[at].spent())
+}

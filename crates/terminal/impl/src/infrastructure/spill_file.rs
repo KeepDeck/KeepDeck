@@ -23,6 +23,8 @@ use serde::Serialize;
 use ts_rs::TS;
 use keepdeck_vt::{ReadJob, Reserve};
 
+#[cfg(feature = "bench-window")]
+pub(crate) mod cost;
 mod quota;
 mod read;
 mod write;
@@ -352,10 +354,14 @@ impl Registry {
         let Some(record) = self.records.get(&key) else {
             return Ok(Removal::NotRequested);
         };
+        #[cfg(feature = "bench-window")]
+        let removing = cost::begin(cost::FileOp::Remove);
         let removed = match record {
             Record::Complete(entry) => entry.file.remove(),
             Record::Leftover(leftover) => fs::remove_file(&leftover.path),
         };
+        #[cfg(feature = "bench-window")]
+        drop(removing);
         match removed {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -421,6 +427,8 @@ fn allocated(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        #[cfg(feature = "bench-window")]
+        let _reading = cost::begin(cost::FileOp::Metadata);
         let metadata = fs::metadata(path).ok()?;
         if metadata.blocks() == 0 && metadata.len() > 0 {
             return None;

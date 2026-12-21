@@ -1254,12 +1254,12 @@ impl Feeder {
     /// packing, and the request open now.
     #[cfg(feature = "bench-window")]
     fn tell_passage(&mut self, why: &str) {
-        use crate::infrastructure::packer::write_cost;
-        use std::sync::atomic::Ordering::Relaxed;
+        use crate::infrastructure::packer::worker_cost;
+        let packing = worker_cost::packing();
         let written = self.window.cycle.written;
         let passage = &mut self.window.passage;
-        passage.now.packs = write_cost::PACKS.load(Relaxed);
-        passage.now.pack_ns = write_cost::PACK_NS.load(Relaxed);
+        passage.now.packs = packing.calls;
+        passage.now.pack_ns = packing.ns;
         let (all, step) = (passage.now, passage.now.since(&passage.told));
         passage.told = passage.now;
         let (open, open_ms) = match passage.request {

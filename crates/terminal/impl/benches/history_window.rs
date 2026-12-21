@@ -176,6 +176,29 @@
 //! woke one at a time. `entries`, `events` and `wakes` are counts, never time.
 //! The first line `at=first-cut` closes the window before any cut.
 //!
+//! Two `kd-worker` lines on the standard output tell what the one worker all
+//! terminals share was busy with, before any search, copy, ED3 or close:
+//! `over=fill`, from just before the first output is handed over to its last
+//! being read, and `over=fill+settle`, from the same start until the history
+//! holds still. The second holds the first: they are never added up, nor
+//! multiplied by the terminals. `window_ms` is the time between the readings;
+//! the second's ends with the wait that shows the history still, a second or
+//! more with little to do, so `last_change_ms`, from the start to the last
+//! change seen, is told beside it. `busy_ms` is the worker's time from
+//! each job's leaving the queue to its reply sent, with neither the job's
+//! wait nor the worker's own, and the sum of the eight kinds of job:
+//! `pack_ms`, `write_ms`, `remove_ms`, `read_ms`, `copy_ms`, `retry_ms`,
+//! `close_ms` and `path_ms`, each after its count, `pack` and so on. What
+//! follows lies inside those and is not added to them: `write_prepare_ms`
+//! and `write_file_ms` are parts of `write_ms`; the free space asked for, the
+//! file created, its data written, its closing and its metadata read
+//! (`file_free_space_ms` to `file_metadata_ms`) are parts of `write_file_ms`,
+//! the rest of which is the accounting, and a terminal's directory made at
+//! its first write.
+//! `file_remove_ms` is the removing of files itself, mostly in `remove_ms`,
+//! but in whichever job it came due. A job under way at a reading is not
+//! counted yet, though its parts already done are.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are
@@ -213,7 +236,7 @@ use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
-use keepdeck_terminal::infrastructure::packer::HistoryUsage;
+use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
 use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
 
@@ -1939,6 +1962,7 @@ fn run(options: &Options) -> Result<Run, String> {
 
     // The fill.
     let phase = Phase::start("fill");
+    let idle = WorkerCost::read();
     let start = Instant::now();
     let handed: Result<Vec<(usize, usize)>, String> = thread::scope(|scope| {
         let feeding: Vec<_> = sessions
@@ -1956,6 +1980,7 @@ fn run(options: &Options) -> Result<Run, String> {
     let handed = handed?;
     marked(&mut watch, &heard, &sessions, Mark::End, start, options.fill)?;
     let fill = start.elapsed();
+    let fed = WorkerCost::read();
     let bytes: usize = handed.iter().map(|(bytes, _)| bytes).sum();
     let lines: usize = handed.iter().map(|(_, lines)| lines).sum();
     println!(
@@ -1970,6 +1995,7 @@ fn run(options: &Options) -> Result<Run, String> {
     let expected = options.lines.min(options.history) >= 2 * HISTORY_WINDOW_ROWS;
     let (filled, changed, settled_fill) =
         settled(&terminals, &sessions, expected, &mut watch, &heard, options.settle);
+    let written = WorkerCost::read();
     watch.drain(&heard);
     still &= settled_fill;
     if settled_fill {
@@ -1987,6 +2013,12 @@ fn run(options: &Options) -> Result<Run, String> {
     }
     report(&filled);
     phase.end(settled_fill);
+    println!("kd-worker over=fill {}", fed.fields_since(&idle));
+    println!(
+        "kd-worker over=fill+settle settled={settled_fill} last_change_ms={:.1} {}",
+        (fill + changed).as_secs_f64() * 1e3,
+        written.fields_since(&idle),
+    );
 
     // The reference stops here: the fill compared, before any other output
     // or ED3, and nothing else measured.

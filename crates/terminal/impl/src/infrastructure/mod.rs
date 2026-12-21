@@ -16,6 +16,8 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "bench-window")]
+pub(crate) mod bench_clock;
 pub mod macos;
 pub mod packer;
 pub mod paint;

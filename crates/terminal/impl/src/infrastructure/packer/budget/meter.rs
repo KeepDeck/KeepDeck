@@ -13,7 +13,7 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use crate::domain::packing::{Packing, Standing, MAX_RESERVATIONS};
-use crate::infrastructure::packer::write_cost::nanos;
+use crate::infrastructure::bench_clock::nanos;
 
 /// The standings by the names they are told under, in [`row`]'s order.
 const NAMES: [&str; 6] = ["nobody", "slots", "large", "bytes", "woken_only", "woken_more"];
