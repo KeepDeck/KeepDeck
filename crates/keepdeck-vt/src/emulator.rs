@@ -289,23 +289,6 @@ impl VtEmulator {
             .apply_window(action, rows, expected)
     }
 
-    /// The exact `keep` number of newest held lines whose spill boundary is
-    /// `protected`, derived inside VT from the same exact protected tail the
-    /// owner uses for its window decision at the store's agreed width.
-    /// `None` when `protected` is no longer the current boundary or names no
-    /// held block boundary.
-    pub fn keep_for_protected_tail(
-        &self,
-        protected: ProtectedTail,
-        rows: usize,
-    ) -> Option<usize> {
-        let screen = self.state.buffers.main();
-        if screen.protected_tail(rows).ok()? != protected {
-            return None;
-        }
-        screen.keep_for_protected_tail(protected)
-    }
-
     /// Whether the main history has a pending frame (set-aside lines not yet
     /// matched by a frame close), in which case window facts report
     /// [`WindowBoundary::FrameOpen`](crate::WindowBoundary::FrameOpen).
@@ -588,18 +571,23 @@ impl VtEmulator {
     /// calling `admit`, or occupying the spill cell. An admission refusal
     /// returns [`SpillOutcome::Waiting`] without a cell, attempt change or
     /// reservation token; after a wake a fresh decision must be made before
-    /// taking again.
+    /// taking again. The block must lie wholly before the first line of
+    /// `protected`, the protected tail the owner chose it by, which `rows`
+    /// displayed history rows must still have at the store's width, as for
+    /// [`apply_window`](Self::apply_window); a tail that moved meanwhile
+    /// returns [`SpillOutcome::NoJob`] the same way.
     pub fn take_spill_job_for_with<R>(
         &mut self,
         reserve: Reserve,
         made: u64,
-        keep: usize,
+        rows: usize,
+        protected: ProtectedTail,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
         self.state
             .buffers
             .main_mut()
-            .take_spill_job_for_with(reserve, made, keep, admit)
+            .take_spill_job_for_with(reserve, made, rows, protected, admit)
     }
 
     /// Cancels a spill job if it is still the one the main history holds.

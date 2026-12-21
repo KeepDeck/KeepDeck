@@ -10,7 +10,10 @@ use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore, LineText};
 use crate::record::{
     check_prepared_spill, load, prepare_spill, write_geometry, Error, GeometryLine, PreparedSpill,
 };
-use crate::{Finished, LineNo, Receipt, Reserve, RowId, SpillJob, Toward, VtEmulator};
+use crate::{
+    Finished, LineNo, ProtectedTail, Receipt, Reserve, RowId, SpillJob, SpillOutcome, Toward,
+    VtEmulator,
+};
 
 pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
     while let Some(job) = emulator.take_pack_job() {
@@ -458,6 +461,92 @@ fn spill_boundary_counts_trimmed_front_and_end_lines() {
     assert_eq!(job.geometry().len(), 256);
     assert_eq!(job.geometry(), last_geometry.as_slice());
     assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+}
+
+/// Takes `made` by the protected tail `protected` for `rows` rows, and tells
+/// whether the budget was asked.
+fn take_by_tail(
+    store: &mut LineStore,
+    id: u64,
+    made: u64,
+    rows: usize,
+    protected: ProtectedTail,
+) -> (SpillOutcome<u64>, bool) {
+    let reserve = Reserve {
+        session: 70,
+        generation: 71,
+        id,
+    };
+    let mut asked = false;
+    let outcome = store.take_spill_job_for_with(reserve, made, rows, protected, |estimate| {
+        asked = true;
+        Some(estimate)
+    });
+    (outcome, asked)
+}
+
+/// The block a targeted take found, given back.
+fn issued_base(store: &mut LineStore, outcome: SpillOutcome<u64>) -> u64 {
+    let SpillOutcome::Issued { job, .. } = outcome else {
+        panic!("a block taken");
+    };
+    let base = job.base();
+    assert_eq!(store.cancel_spill(job), Finished::Cancelled);
+    base
+}
+
+#[test]
+fn a_targeted_take_goes_by_the_tail_it_was_chosen_by_while_that_is_current() {
+    let mut store = store_of(800);
+    pack_all(&mut store);
+    let width = store.width();
+    let (older, inside) = (store.blocks[0].made, store.blocks[1].made);
+    let tail = store.protected_tail(width, 300).expect("a tail");
+    assert_eq!(tail, ProtectedTail::Crossing { first: LineNo(256) });
+
+    // The block wholly before the tail's first line goes; the one it
+    // begins in does not, and the budget is not asked for it.
+    let (outcome, _) = take_by_tail(&mut store, 1, older, 300, tail);
+    assert_eq!(issued_base(&mut store, outcome), 0);
+    let (outcome, asked) = take_by_tail(&mut store, 2, inside, 300, tail);
+    assert!(matches!(outcome, SpillOutcome::NoJob) && !asked);
+
+    // A tail that is no longer the current one takes nothing.
+    let moved = ProtectedTail::Between {
+        first: Some(LineNo(512)),
+    };
+    let (outcome, asked) = take_by_tail(&mut store, 3, older, 300, moved);
+    assert!(matches!(outcome, SpillOutcome::NoJob) && !asked, "a moved tail");
+    // 288 rows end where the tail begins after the newest two blocks.
+    let (outcome, asked) = take_by_tail(&mut store, 4, older, 288, tail);
+    assert!(matches!(outcome, SpillOutcome::NoJob) && !asked, "other rows");
+    assert!(store.spill.is_none());
+
+    // With no line protected the block the tail began in goes too.
+    let none = store.protected_tail(width, 0).expect("no tail");
+    assert_eq!(none, ProtectedTail::Between { first: None });
+    let (outcome, _) = take_by_tail(&mut store, 5, inside, 0, none);
+    assert_eq!(issued_base(&mut store, outcome), 256);
+
+    // With every held line protected, nothing goes, the first block's
+    // start trimmed or not.
+    let all = store.protected_tail(width, 800).expect("every line");
+    assert_eq!(all.first(), Some(LineNo(0)));
+    let (outcome, asked) = take_by_tail(&mut store, 6, older, 800, all);
+    assert!(matches!(outcome, SpillOutcome::NoJob) && !asked);
+    store.set_limit(795);
+    assert_eq!(store.fit(0), 0);
+    assert_eq!(store.blocks[0].front, 5);
+    let all = store.protected_tail(width, 795).expect("every line left");
+    assert_eq!(all.first(), Some(LineNo(5)));
+    let (outcome, asked) = take_by_tail(&mut store, 7, older, 795, all);
+    assert!(matches!(outcome, SpillOutcome::NoJob) && !asked);
+
+    // The trimmed block still goes whole before the tail.
+    let tail = store.protected_tail(width, 300).expect("a tail");
+    assert_eq!(tail.first(), Some(LineNo(256)));
+    let (outcome, _) = take_by_tail(&mut store, 8, older, 300, tail);
+    assert_eq!(issued_base(&mut store, outcome), 0);
 }
 
 #[test]

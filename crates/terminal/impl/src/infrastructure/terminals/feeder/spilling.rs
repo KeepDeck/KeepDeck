@@ -10,9 +10,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use keepdeck_fsm::Next;
-use keepdeck_vt::{Finished, Receipt, Refusal, Reserve, SpillJob, SpillOutcome};
+use keepdeck_vt::{
+    Finished, ProtectedTail, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
+};
 
-use super::{Feeder, Flow, Inbound};
+use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
     self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, Stop, WriteFailure,
@@ -54,14 +56,16 @@ impl Feeder {
         self.apply_spill_outcome(event, Settlement::default());
     }
 
-    /// Applies the owner window policy's exact target choice (`Some`) or
-    /// its clear (`None`) through the shared spill machine.
-    pub(super) fn spill_window_choice(&mut self, target: Option<u64>, keep: usize) {
+    /// Applies the owner window policy's exact target choice, with the
+    /// protected tail it chose by (`Some`), or its clear (`None`) through the
+    /// shared spill machine. A clear carries a tail the machine reads not.
+    pub(super) fn spill_window_choice(&mut self, choice: Option<(u64, ProtectedTail)>) {
         let ready = self.packer.history_ready();
+        let tail = choice.map_or(ProtectedTail::Between { first: None }, |(_, tail)| tail);
         self.apply_spill_outcome(
             Event::WindowChoice {
-                target,
-                keep,
+                target: choice.map(|(target, _)| target),
+                tail,
                 ready,
             },
             Settlement::default(),
@@ -87,7 +91,7 @@ impl Feeder {
                 match effect {
                     Effect::Take {
                         attempt,
-                        keep,
+                        tail,
                         target,
                     } => {
                         drop(settlement.reservation.take());
@@ -95,7 +99,7 @@ impl Feeder {
                         drop(settlement.refusal.take());
                         drop(settlement.job.take());
                         if let Some((next, next_settlement)) =
-                            self.issue_spill_attempt(attempt, keep, target)
+                            self.issue_spill_attempt(attempt, tail, target)
                         {
                             pending.push_back((next, next_settlement));
                         }
@@ -161,7 +165,7 @@ impl Feeder {
     fn issue_spill_attempt(
         &mut self,
         attempt: AttemptId,
-        keep: usize,
+        tail: ProtectedTail,
         target: u64,
     ) -> Option<(Event, Settlement)> {
         #[cfg(feature = "bench-window")]
@@ -178,7 +182,6 @@ impl Feeder {
             generation: self.sender.generation,
             id: attempt.0,
         };
-        let tail = self.window.current_tail();
         let mut estimated = false;
         #[cfg(feature = "bench-window")]
         let took = Instant::now();
@@ -189,7 +192,7 @@ impl Feeder {
             // A request already waiting is asked again where it waits: a new
             // estimate updates it without losing its place, and the budget
             // admits it only for the estimate asked now.
-            screen.take_spill_job_for_with(reserve, target, keep, |estimate| {
+            screen.take_spill_job_for_with(reserve, target, WINDOW_ROWS, tail, |estimate| {
                 estimated = true;
                 packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
             })
@@ -208,7 +211,7 @@ impl Feeder {
             }
             SpillOutcome::Waiting => {
                 if estimated {
-                    self.window.remember_wait(target, keep, tail);
+                    self.window.remember_wait(target, tail);
                 } else {
                     self.window.clear_write_wait();
                 }

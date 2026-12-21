@@ -5,7 +5,7 @@ use super::super::line::{GeometryLine, Shape};
 use super::super::pack::Packed;
 use super::super::Descriptor;
 use super::count_shapes;
-use super::LineStore;
+use super::{LineStore, ProtectedTail};
 use crate::record::{self, Error, Geometry, GeometryDone, ReadDone};
 
 /// A caller-owned reservation for one spill.
@@ -331,6 +331,20 @@ pub(super) fn keep_boundary(store: &LineStore, keep: usize) -> KeepBoundary {
     KeepBoundary::Closed
 }
 
+/// The spill boundary where the protected tail `protected` begins: every
+/// block whose record ends at or before its first line may go, all of them
+/// when it protects no line and none when it protects every held one. O(1):
+/// the boundary is taken as the tail gives it, not counted again.
+fn protected_boundary(store: &LineStore, protected: ProtectedTail) -> KeepBoundary {
+    match protected.first() {
+        None => KeepBoundary::All,
+        Some(first) if store.first().is_none_or(|oldest| first.0 <= oldest) => {
+            KeepBoundary::Closed
+        }
+        Some(first) => KeepBoundary::Before(first.0),
+    }
+}
+
 fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
     match boundary {
         KeepBoundary::Closed => false,
@@ -400,7 +414,8 @@ impl LineStore {
         keep: usize,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
-        self.take_spill_job_with_target(reserve, None, keep, admit)
+        let boundary = keep_boundary(self, keep);
+        self.take_spill_job_with_target(reserve, None, boundary, admit)
     }
 
     /// One non-blocking attempt to take the packed block `made` for
@@ -409,28 +424,35 @@ impl LineStore {
     /// `NoJob` without substituting another block, calling `admit`, or
     /// occupying the spill cell. Admission refusal returns `Waiting` without
     /// leaving a cell, attempt change or reservation token; a later wake must
-    /// get a fresh decision before taking again.
+    /// get a fresh decision before taking again. The block must lie before
+    /// `protected`, the protected tail the owner chose it by, which `rows`
+    /// displayed history rows must still have at the store's width, as for a
+    /// window action: a tail that moved meanwhile is `NoJob`, nothing taken.
     pub(crate) fn take_spill_job_for_with<R>(
         &mut self,
         reserve: Reserve,
         made: u64,
-        keep: usize,
+        rows: usize,
+        protected: ProtectedTail,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
-        self.take_spill_job_with_target(reserve, Some(made), keep, admit)
+        if self.protected_tail(self.width, rows).ok() != Some(protected) {
+            return SpillOutcome::NoJob;
+        }
+        let boundary = protected_boundary(self, protected);
+        self.take_spill_job_with_target(reserve, Some(made), boundary, admit)
     }
 
     fn take_spill_job_with_target<R>(
         &mut self,
         reserve: Reserve,
         target: Option<u64>,
-        keep: usize,
+        boundary: KeepBoundary,
         admit: impl FnOnce(u64) -> Option<R>,
     ) -> SpillOutcome<R> {
         if self.pending.is_some() || self.spill.is_some() {
             return SpillOutcome::NoJob;
         }
-        let boundary = keep_boundary(self, keep);
         if matches!(boundary, KeepBoundary::Closed) {
             return SpillOutcome::NoJob;
         }

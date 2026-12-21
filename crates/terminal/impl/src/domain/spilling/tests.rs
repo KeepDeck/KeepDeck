@@ -1,15 +1,24 @@
 //! The spill-write machine's request for the write budget: the target's,
-//! kept in its place while the target stays, whatever its keep.
+//! kept in its place while the target stays, whatever its tail.
+
+use keepdeck_vt::LineNo;
 
 use super::*;
 
-/// A machine whose attempt for `target` at `keep` waits for the budget.
-fn waiting(target: u64, keep: usize) -> Spilling {
+/// The protected tail that begins at line `first`.
+fn from(first: u64) -> ProtectedTail {
+    ProtectedTail::Between {
+        first: Some(LineNo(first)),
+    }
+}
+
+/// A machine whose attempt for `target` by `tail` waits for the budget.
+fn waiting(target: u64, tail: ProtectedTail) -> Spilling {
     let chosen = update(
         &Spilling::new(),
         Event::WindowChoice {
             target: Some(target),
-            keep,
+            tail,
             ready: true,
         },
     );
@@ -19,50 +28,50 @@ fn waiting(target: u64, keep: usize) -> Spilling {
     };
     let waited = update(&state, Event::BudgetWaiting { attempt });
     let state = waited.state.expect("the attempt waits for the budget");
-    assert_eq!(state.phase(), Phase::WaitingBudget { keep });
+    assert_eq!(state.phase(), Phase::WaitingBudget { tail });
     state
 }
 
 #[test]
-fn the_same_target_at_a_new_keep_is_asked_again_where_it_waits() {
-    let state = waiting(7, 3);
+fn the_same_target_by_a_new_tail_is_asked_again_where_it_waits() {
+    let state = waiting(7, from(300));
     let Next { state, effects } = update(
         &state,
         Event::WindowChoice {
             target: Some(7),
-            keep: 4,
+            tail: from(400),
             ready: true,
         },
     );
     let state = state.expect("a new attempt for the same target");
-    let Phase::Active { keep, attempt } = state.phase() else {
+    let Phase::Active { tail, attempt } = state.phase() else {
         panic!("an active attempt, not {:?}", state.phase());
     };
-    assert_eq!(keep, 4, "the new keep");
+    assert_eq!(tail, from(400), "the new tail");
     assert_eq!(
         effects,
         [Effect::Take {
             attempt,
-            keep: 4,
+            tail: from(400),
             target: 7
         }],
-        "taken again at the new keep, the request not withdrawn"
+        "taken again by the new tail, the request not withdrawn"
     );
     let waited = update(&state, Event::BudgetWaiting { attempt });
     assert_eq!(
         waited.state.expect("it waits again").phase(),
-        Phase::WaitingBudget { keep: 4 }
+        Phase::WaitingBudget { tail: from(400) }
     );
 }
 
 #[test]
 fn another_target_withdraws_the_request_before_it_is_taken() {
-    let state = waiting(7, 3);
+    let state = waiting(7, from(300));
     let Next { effects, .. } = update(
         &state,
         Event::WindowChoice {
             target: Some(8),
-            keep: 3,
+            tail: from(300),
             ready: true,
         },
     );

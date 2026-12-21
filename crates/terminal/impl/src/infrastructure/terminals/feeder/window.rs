@@ -235,16 +235,8 @@ struct GeometryWait {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WriteChoice {
-    target: u64,
-    keep: usize,
-    tail: ProtectedTail,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WriteWait {
     target: u64,
-    keep: usize,
     tail: ProtectedTail,
 }
 
@@ -261,7 +253,6 @@ pub(super) struct WindowDriver {
     output_due: Option<Instant>,
     geometry: Option<GeometryWait>,
     wait: Option<WriteWait>,
-    current: Option<WriteChoice>,
     no_job: BTreeSet<u64>,
     next_request: Option<u64>,
     /// The first protected line the last decision went by.
@@ -293,7 +284,6 @@ impl WindowDriver {
             output_due: None,
             geometry: None,
             wait: None,
-            current: None,
             no_job: BTreeSet::new(),
             next_request: Some(0),
             protected: None,
@@ -315,12 +305,8 @@ impl WindowDriver {
         self.scheduled = false;
     }
 
-    pub(super) fn current_tail(&self) -> Option<ProtectedTail> {
-        self.current.map(|choice| choice.tail)
-    }
-
-    pub(super) fn remember_wait(&mut self, target: u64, keep: usize, tail: Option<ProtectedTail>) {
-        self.wait = tail.map(|tail| WriteWait { target, keep, tail });
+    pub(super) fn remember_wait(&mut self, target: u64, tail: ProtectedTail) {
+        self.wait = Some(WriteWait { target, tail });
     }
 
     pub(super) fn clear_write_wait(&mut self) {
@@ -503,26 +489,24 @@ impl Feeder {
         }
         let waiting = matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
         if waiting {
-            self.spill_window_choice(None, 0);
+            self.spill_window_choice(None);
         }
         self.window.wake = false;
         if had_wait && !waiting {
-            self.spill_window_choice(None, 0);
+            self.spill_window_choice(None);
         }
     }
 
     /// Selects one exact body and starts or refreshes its write attempt. The
     /// waiting request is the body's: for the same body it keeps its place in
-    /// the queue while its keep, tail and estimate are asked again where it
-    /// waits; only another body withdraws it before the new request.
-    fn start_window_write(&mut self, target: u64, keep: usize, tail: ProtectedTail) {
+    /// the queue while its tail and estimate are asked again where it waits;
+    /// only another body withdraws it before the new request.
+    fn start_window_write(&mut self, target: u64, tail: ProtectedTail) {
         if self.window.wait.is_some_and(|wait| wait.target != target) {
             self.packer.withdraw(self.sender, Kind::Write);
             self.window.clear_write_wait();
         }
-        self.window.current = Some(WriteChoice { target, keep, tail });
-        self.spill_window_choice(Some(target), keep);
-        self.window.current = None;
+        self.spill_window_choice(Some((target, tail)));
         self.window.wake = false;
         match self.spilling.phase() {
             Phase::Active { .. } => self.window_progress(),
@@ -735,32 +719,23 @@ impl Feeder {
                     self.window.no_job(body.0);
                     return;
                 };
-                let keep = match self
-                    .screen
-                    .as_ref()
-                    .and_then(|screen| screen.keep_for_protected_tail(tail, rows))
-                {
-                    Some(keep) => keep,
-                    None => {
-                        self.window_wait_clear();
-                        self.window.no_job(body.0);
-                        return;
-                    }
-                };
                 // A request unchanged waits for its wake; one for the same
-                // body with a new keep or tail is asked again where it waits.
+                // body with a new tail is asked again where it waits. The
+                // tail goes to the take as the facts gave it, which VT checks
+                // is still the current one there.
                 if waiting_budget
                     && !woke
-                    && self.window.wait.is_some_and(|wait| {
-                        wait.target == body.0 && wait.keep == keep && wait.tail == tail
-                    })
+                    && self
+                        .window
+                        .wait
+                        .is_some_and(|wait| wait.target == body.0 && wait.tail == tail)
                 {
                     return;
                 }
                 if !waiting_budget {
                     self.window_wait_clear();
                 }
-                self.start_window_write(body.0, keep, tail);
+                self.start_window_write(body.0, tail);
             }
         }
     }

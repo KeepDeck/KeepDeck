@@ -60,7 +60,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_vt::Reserve;
+use keepdeck_vt::{ProtectedTail, Reserve};
 
 /// How long after removals failed they are tried again.
 pub const REMOVAL_RETRY: Duration = Duration::from_secs(1);
@@ -80,10 +80,14 @@ pub enum Phase {
     Idle,
     /// The body chosen waits for the run path's readiness fact.
     WaitingReady,
-    /// The body chosen waits for admission by the shared write budget.
-    WaitingBudget { keep: usize },
-    /// One spill job is out for this attempt.
-    Active { keep: usize, attempt: AttemptId },
+    /// The body chosen by the protected tail `tail` waits for admission by
+    /// the shared write budget.
+    WaitingBudget { tail: ProtectedTail },
+    /// One spill job is out for this attempt, its body chosen by `tail`.
+    Active {
+        tail: ProtectedTail,
+        attempt: AttemptId,
+    },
     /// Writing is paused, for the reason `stop` names; the source is
     /// preserved in VT and a new resume fact may try again: output too once
     /// it has `rested`.
@@ -173,12 +177,14 @@ pub enum Event {
         failure: WriteFailure,
     },
     /// The window policy selected (`Some`) or cleared (`None`) the exact
-    /// body it wants written, with the derived `keep` boundary and current
-    /// run-path readiness. The policy decides anew on later facts; the
-    /// machine never chooses another target or boundary itself.
+    /// body it wants written, with the protected tail it chose by, the
+    /// body to lie wholly before its first line, and current run-path
+    /// readiness; a clear's `tail` is read by nothing. The policy decides
+    /// anew on later facts; the machine never chooses another target or
+    /// boundary itself.
     WindowChoice {
         target: Option<u64>,
-        keep: usize,
+        tail: ProtectedTail,
         ready: bool,
     },
     /// The generation or its worker stopped accepting work.
@@ -219,12 +225,12 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Take exactly the body identity chosen by the window policy for this
-    /// attempt id and derived keep boundary, then report its admission
+    /// attempt id and the protected tail it chose by, then report its admission
     /// outcome back as `NoJob`, `BudgetWaiting`, or leave the phase active
     /// once the worker accepts it.
     Take {
         attempt: AttemptId,
-        keep: usize,
+        tail: ProtectedTail,
         target: u64,
     },
     /// Apply the receipt of the active successful write to VT.
@@ -723,9 +729,9 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         }
         Event::WindowChoice {
             target,
-            keep,
+            tail,
             ready,
-        } => window_choice(&mut next, target, keep, ready, &mut effects),
+        } => window_choice(&mut next, target, tail, ready, &mut effects),
         Event::NoJob { attempt } => {
             if let Phase::Active {
                 attempt: active, ..
@@ -741,12 +747,12 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         }
         Event::BudgetWaiting { attempt } => {
             if let Phase::Active {
-                keep,
+                tail,
                 attempt: active,
             } = next.phase
             {
                 if active == attempt {
-                    next.phase = Phase::WaitingBudget { keep };
+                    next.phase = Phase::WaitingBudget { tail };
                     next.space_released = false;
                 }
             }
@@ -1033,16 +1039,17 @@ fn resume(next: &mut Spilling) {
 }
 
 /// Applies one owner window-policy choice. A selected target starts one
-/// attempt for that exact identity and derived keep boundary; clearing it
-/// withdraws any waiting request without disturbing an accepted write. The
-/// request waiting for the budget is the target's: the same target keeps
-/// its place in the queue whatever its keep — the new attempt's take asks
-/// again with its keep and estimate, which updates the request where it
-/// waits — and only another target, or a run path not ready, withdraws it.
+/// attempt for that exact identity and the protected tail it was chosen by;
+/// clearing it withdraws any waiting request without disturbing an accepted
+/// write. The request waiting for the budget is the target's: the same
+/// target keeps its place in the queue whatever its tail — the new attempt's
+/// take asks again with its tail and estimate, which updates the request
+/// where it waits — and only another target, or a run path not ready,
+/// withdraws it.
 fn window_choice(
     next: &mut Spilling,
     target: Option<u64>,
-    keep: usize,
+    tail: ProtectedTail,
     ready: bool,
     effects: &mut Vec<Effect>,
 ) {
@@ -1058,7 +1065,7 @@ fn window_choice(
             }
             next.target = Some(target);
             if ready {
-                begin(next, keep, target, effects);
+                begin(next, tail, target, effects);
             } else {
                 next.phase = Phase::WaitingReady;
             }
@@ -1082,17 +1089,17 @@ fn window_choice(
 
 /// Begins one attempt for `target`; an exhausted attempt id closes the
 /// generation.
-fn begin(next: &mut Spilling, keep: usize, target: u64, effects: &mut Vec<Effect>) {
+fn begin(next: &mut Spilling, tail: ProtectedTail, target: u64, effects: &mut Vec<Effect>) {
     let Some(attempt) = next.take_id() else {
         next.phase = Phase::Closed;
         next.target = None;
         return;
     };
-    next.phase = Phase::Active { keep, attempt };
+    next.phase = Phase::Active { tail, attempt };
     next.target = Some(target);
     effects.push(Effect::Take {
         attempt,
-        keep,
+        tail,
         target,
     });
 }

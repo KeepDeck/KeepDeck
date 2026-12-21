@@ -146,32 +146,6 @@ impl LineStore {
         }
     }
 
-    /// The exact `keep` number of newest held lines whose boundary matches
-    /// `protected` for the store's spill selection. `None` when `protected`
-    /// names no held block boundary.
-    pub(crate) fn keep_for_protected_tail(&self, protected: ProtectedTail) -> Option<usize> {
-        let first = match protected {
-            ProtectedTail::Between { first: None } => return Some(0),
-            ProtectedTail::Between {
-                first: Some(first),
-            }
-            | ProtectedTail::Crossing { first } => first,
-        };
-        let mut before = 0usize;
-        let mut found = false;
-        for block in &self.blocks {
-            if LineNo(block.number(block.front)) >= first {
-                found = true;
-                break;
-            }
-            before = before.saturating_add(block.end - block.front);
-        }
-        if !found {
-            return None;
-        }
-        Some(self.lines.saturating_sub(before))
-    }
-
     /// The written body `made` whose oldest held line is `first`, released
     /// as [`LineStore::release_recorded`] releases a record: the block
     /// holding `first` names the record, and its base and whole length bound
@@ -327,9 +301,9 @@ impl LineStore {
     /// start at their bases, so a block ending at or before the lowest of
     /// those holds none of them, and neither does any older one, as numbers
     /// rise. Other blocks between fragments do not stop the walk; joined,
-    /// their bases lower the bound. Only a record's fragments share a serial
-    /// (P4), so only recorded blocks are added to or looked up in the set:
-    /// a walk with none to join ends before it starts.
+    /// their bases lower the bound. Only a record's fragments share a serial,
+    /// so only recorded blocks are added to or looked up in the set: a walk
+    /// with none to join ends before it starts.
     ///
     /// The bound is not seen to drop: a block joined has a base below it
     /// only when its record's numbers reach over the joining fragment while
@@ -337,11 +311,17 @@ impl LineStore {
     /// of its own when it was made, which two blocks never hold at once. The
     /// `min` stays as a guard, for a state no test shows.
     ///
-    /// Cost: O(T + C) blocks, T from `first` on and C walked back, with
-    /// O((Tr + Cr) log R) for the recorded ones among them and the R records
-    /// they join; memory O(R + Cr). Ordinarily T is the protected tail's few
-    /// blocks and C stops at its records' lowest base; at worst a chain of
-    /// records reaching the oldest block makes it O(B log B).
+    /// Blocks visited: the T from `first` on, and back from it at most
+    /// `BLOCK_LINES - 1` walked and joined, one more seen to stop. Each
+    /// record held from `first` on takes at most `BLOCK_LINES` numbers, one
+    /// of them `first`'s line or newer, so the bound is above that line less
+    /// `BLOCK_LINES`, and each block walked holds a number of its own from
+    /// the bound up to that line.
+    /// Apart from those visits, the set costs O(log R) for each recorded
+    /// block among them, R the records joined: memory O(R) for it and for the
+    /// recorded blocks walked not joined yet, none with no record in the
+    /// tail. What else passes over the whole history is not here: the facts'
+    /// pass over every block, and the search for a spill target by serial.
     pub(super) fn record_fragment_start(&self, first: usize) -> usize {
         let mut first = first;
         let mut records = BTreeSet::new();
