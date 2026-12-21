@@ -124,7 +124,18 @@ export function mayWakeFor(
 ): boolean {
   if (!typed) return true;
   if (isStandingContext(mail.kind)) return atItsPrompt(activity);
-  return !saysWhenUp || (activity !== undefined && activity.state !== "started");
+  // `started` is minted only for a pane that will report, so it holds
+  // whatever `saysWhenUp` reads in the moment a plan is rebuilt.
+  if (activity === undefined) return !saysWhenUp;
+  return activity.state !== "started";
+}
+
+/** Why [`mayWakeFor`] typed nothing for `mail`, in the words a log line
+ * wants. */
+export function typedNudgeHeldFor(mail: Mail): string {
+  return isStandingContext(mail.kind)
+    ? "a briefing is typed for only at the pane's prompt"
+    : "the pane has not said it is up";
 }
 
 /**
@@ -373,24 +384,35 @@ export function isOverdue(
   return !isStandingContext(mail.kind) && hasWaitedOut(mail, now, limits);
 }
 
-/**
- * Whether the deck has nudged for `mail` as long as it ever will: the
- * delivery window has passed since it was sent. Past it the deck has said
- * all it can, and the message leaves with the pane's next turn. The same
- * for every kind, standing context included: it keeps no clock for its
- * SENDER ([`isOverdue`]), but a pane that has not come in that long is not
- * listening to nudges.
- *
- * Asked with the pane's `activity`, the window opens no earlier than the
- * pane said it is up: a typed nudge is held until then ([`mayWakeFor`]),
- * and a pane that sat on a trust dialog or a long resume past the window
- * would otherwise come up to mail nobody nudges it for.
- */
+/** Whether the delivery window has passed since `mail` was sent — the
+ * message's own clock, the one its SENDER is told by ([`isOverdue`]). */
 export function hasWaitedOut(
   mail: Mail,
   now: number,
   limits: MailLimits = MAIL_LIMITS,
-  activity?: PaneActivity,
+): boolean {
+  return now - mail.at >= limits.undeliveredMs;
+}
+
+/**
+ * Whether the deck has nudged the pane for `mail` as long as it ever will:
+ * a delivery window has passed. Past it the deck has said all it can, and
+ * the message leaves with the pane's next turn. The same for every kind,
+ * standing context included: it keeps no clock for its sender, but a pane
+ * that has not come in that long is not listening to nudges.
+ *
+ * The window opens no earlier than the pane said it is up: a typed nudge is
+ * held until then ([`mayWakeFor`]), and a pane that sat on a trust dialog or
+ * a long resume past the window would otherwise come up to mail nobody
+ * nudges it for. So every fresh `ready` opens it again for what is still
+ * queued — claude's, after an idle compaction, too: one more nudge for mail
+ * no turn has collected.
+ */
+export function nudgingIsOver(
+  mail: Mail,
+  now: number,
+  activity: PaneActivity | undefined,
+  limits: MailLimits = MAIL_LIMITS,
 ): boolean {
   const opened = activity?.state === "ready" ? Math.max(mail.at, activity.since) : mail.at;
   return now - opened >= limits.undeliveredMs;

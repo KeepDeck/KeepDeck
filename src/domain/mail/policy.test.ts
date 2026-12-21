@@ -14,7 +14,7 @@ import {
   droppedNotice,
   forgottenNotice,
   closedNotice,
-  hasWaitedOut,
+  nudgingIsOver,
   isOverdue,
   mayWakeFor,
   SETTLE_AFTER_READY_MS,
@@ -279,10 +279,10 @@ describe("decideHandover", () => {
       for (const activity of [working, ready, done, failed]) {
         expect(say(activity), `${kind} / ${activity.state}`).toBe(true);
       }
-      // A pane that will never say so is typed for at once.
-      for (const activity of [undefined, started]) {
-        expect(mayWakeFor(mail({ kind }), true, activity, false), `${kind} / silent`).toBe(true);
-      }
+      // A pane that will never say so is typed for at once; `started`
+      // is only ever minted for one that will.
+      expect(mayWakeFor(mail({ kind }), true, undefined, false), `${kind} / silent`).toBe(true);
+      expect(mayWakeFor(mail({ kind }), true, started, false), `${kind} / started`).toBe(false);
     }
     // A briefing is standing context: typed only at the prompt.
     for (const saysWhenUp of [true, false]) {
@@ -312,8 +312,8 @@ describe("decideHandover", () => {
     // leaves with the pane's next turn.
     const now = MAIL_LIMITS.undeliveredMs;
     for (const kind of ["task", "note", "team"] as const) {
-      expect(hasWaitedOut(mail({ kind, at: 1 }), now), kind).toBe(false);
-      expect(hasWaitedOut(mail({ kind, at: 0 }), now), kind).toBe(true);
+      expect(nudgingIsOver(mail({ kind, at: 1 }), now, undefined), kind).toBe(false);
+      expect(nudgingIsOver(mail({ kind, at: 0 }), now, undefined), kind).toBe(true);
     }
     expect(isOverdue(mail({ kind: "team", at: 0 }), now)).toBe(false);
   });
@@ -322,17 +322,17 @@ describe("decideHandover", () => {
     // Held on a trust dialog past the window, it still gets its nudges.
     const window = MAIL_LIMITS.undeliveredMs;
     const up: PaneActivity = { state: "ready", since: 2 * window };
-    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 2 * window + 1, MAIL_LIMITS, up)).toBe(false);
-    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 3 * window, MAIL_LIMITS, up)).toBe(true);
+    expect(nudgingIsOver(mail({ kind: "task", at: 0 }), 2 * window + 1, up)).toBe(false);
+    expect(nudgingIsOver(mail({ kind: "task", at: 0 }), 3 * window, up)).toBe(true);
     // Up before it was sent: the window is the message's own.
     const early: PaneActivity = { state: "ready", since: 0 };
-    expect(hasWaitedOut(mail({ kind: "task", at: 5 }), window + 4, MAIL_LIMITS, early)).toBe(false);
-    expect(hasWaitedOut(mail({ kind: "task", at: 5 }), window + 5, MAIL_LIMITS, early)).toBe(true);
+    expect(nudgingIsOver(mail({ kind: "task", at: 5 }), window + 4, early)).toBe(false);
+    expect(nudgingIsOver(mail({ kind: "task", at: 5 }), window + 5, early)).toBe(true);
     // Only `ready` says when it came up; a turn's own clock does not, and
     // that turn's hooks collect what waits.
     const turn: PaneActivity = { state: "working", since: 2 * window };
-    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 2 * window + 1, MAIL_LIMITS, turn)).toBe(true);
-    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), window, MAIL_LIMITS, done)).toBe(true);
+    expect(nudgingIsOver(mail({ kind: "task", at: 0 }), 2 * window + 1, turn)).toBe(true);
+    expect(nudgingIsOver(mail({ kind: "task", at: 0 }), window, done)).toBe(true);
   });
 
   it("no longer refuses a message for its age, on either path", () => {

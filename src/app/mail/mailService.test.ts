@@ -167,8 +167,9 @@ function setup(
     waitingFor: (paneId: string) =>
       (service.current()?.takeAtTurnEnd(paneId) ?? []).map((mail) => mail.kind),
     sessionListeners: () => sessionListeners.size,
-    reports(paneId: string, next: PaneActivity) {
-      activity.set(paneId, next);
+    reports(paneId: string, next: PaneActivity | undefined) {
+      if (next) activity.set(paneId, next);
+      else activity.delete(paneId);
       for (const listener of [...activityListeners]) listener();
     },
     closePanes(kept: Pane[]) {
@@ -534,7 +535,7 @@ describe("mail service — whether a working pane is held or woken", () => {
     // ever say it is up, so nothing waits for it.
     for (const [statusOf, reports] of [[codex, false], [() => undefined, true]] as const) {
       const silent = setup(statusOf, { reports });
-      silent.reports("pane-2", { state: "started", since: 1 });
+      silent.reports("pane-2", undefined);
       await silent.send("take it");
       expect(silent.woken).toEqual(["pane-2"]);
     }

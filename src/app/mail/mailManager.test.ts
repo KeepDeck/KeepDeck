@@ -946,7 +946,6 @@ describe("createMailManager", () => {
 
   it("types for a pane that will never say it is up at once", () => {
     const h = harness({ asksAtTurnEnd: true });
-    h.reports(B.paneId, { state: "started", since: 1 });
     h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
     expect(h.woken).toEqual([B.paneId]);
   });
@@ -959,11 +958,28 @@ describe("createMailManager", () => {
     // A lost ring falls back to the terminal, which is typing: not yet.
     h.manager.wakeLost(B.paneId);
     expect(h.woken).toEqual([B.paneId]);
-    // Up (long enough to take keys): it is rung again, and a ring lost now
-    // is typed for.
+    // Up (long enough to take keys): the declined ring is typed for, not
+    // rung again.
     h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
     expect(h.woken).toEqual([B.paneId, B.paneId]);
+    expect(h.lost).toEqual([B.paneId]);
+  });
+
+  it("types after a declined ring once the pane takes keys, without ringing again", () => {
+    // Declined in the second after the pane came up: the fallback waits for
+    // it to take keys, and must still be the fallback when it goes.
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
+    h.reports(B.paneId, { state: "ready", since: h.now() });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([B.paneId]);
     h.manager.wakeLost(B.paneId);
+    expect(h.woken).toEqual([B.paneId]);
+    h.advance(SETTLE_AFTER_READY_MS);
+    expect(h.woken).toEqual([B.paneId, B.paneId]);
+    expect(h.lost).toEqual([B.paneId]);
+    // Typed once: the next nudge is a ring again.
+    h.advance(PAST_RENUDGE);
+    expect(h.woken).toEqual([B.paneId, B.paneId, B.paneId]);
     expect(h.lost).toEqual([B.paneId]);
   });
 
