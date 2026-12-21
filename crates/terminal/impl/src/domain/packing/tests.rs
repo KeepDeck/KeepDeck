@@ -39,12 +39,8 @@ impl Rig {
         if let Some(by) = by {
             self.woken.remove(&by);
         }
-        let next = update(&self.state, event);
-        if let Some(state) = next.state {
-            self.state = state;
-        }
         let (mut granted, mut woken) = (false, Vec::new());
-        for effect in next.effects {
+        for effect in tell(&mut self.state, event) {
             match effect {
                 Effect::Reserved {
                     sender,
@@ -301,4 +297,73 @@ fn a_place_given_up_goes_to_the_next_in_the_queue() {
     assert_eq!(rig.step(Some(12), gone(12)), REFUSED);
     assert_eq!(rig.step(Some(11), gone(11)), (false, vec![13]));
     assert_eq!(rig.ask(13, 1), GRANTED);
+}
+
+/// Session 9's request of `kind` for `bytes`, in the background.
+fn asked(kind: Kind, bytes: u64) -> Event {
+    Event::Reserve {
+        sender: sender(9),
+        kind,
+        estimate: bytes,
+        priority: Priority::Background,
+    }
+}
+
+/// `event` told to `state`: its effects.
+fn tell(state: &mut Packing, event: Event) -> Vec<Effect> {
+    let next = update(state, event);
+    if let Some(next) = next.state {
+        *state = next;
+    }
+    next.effects
+}
+
+/// Session 9 packs a block and writes another at once: each request has its
+/// own place, its own wake and its own reservation.
+#[test]
+fn two_kinds_of_one_session_are_two_requests() {
+    let wake = |kind| Effect::Wake {
+        sender: sender(9),
+        kind,
+    };
+    let granted = |effects: Vec<Effect>| match effects[..] {
+        [Effect::Reserved {
+            sender: to,
+            kind,
+            bytes,
+            ..
+        }] if to == sender(9) => (kind, bytes),
+        _ => panic!("one grant of session 9's, not {effects:?}"),
+    };
+    // Room for both: both are woken, and the second may answer first.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, MAX_RESERVED_BYTES), GRANTED);
+    let all = Event::Release {
+        reservation: rig.held[&0],
+    };
+    let mut state = rig.state;
+    tell(&mut state, asked(Kind::Packing, 1));
+    tell(&mut state, asked(Kind::Write, 2));
+    assert_eq!(tell(&mut state, all), [wake(Kind::Packing), wake(Kind::Write)]);
+    assert_eq!(granted(tell(&mut state, asked(Kind::Write, 2))), (Kind::Write, 2));
+    assert_eq!(granted(tell(&mut state, asked(Kind::Packing, 1))), (Kind::Packing, 1));
+    assert_eq!(state.load(), Load { slots: 2, bytes: 3 });
+
+    // One byte let go, room for the first alone: the second is refused by
+    // its own size, not let in by the first's.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, MAX_RESERVED_BYTES - 1), GRANTED);
+    assert_eq!(rig.ask(1, 1), GRANTED);
+    let (most, one) = (rig.held[&0], rig.held[&1]);
+    let mut state = rig.state;
+    tell(&mut state, asked(Kind::Packing, 1));
+    tell(&mut state, asked(Kind::Write, 2));
+    let one = Event::Release { reservation: one };
+    assert_eq!(tell(&mut state, one), [wake(Kind::Packing)]);
+    assert_eq!(tell(&mut state, asked(Kind::Write, 2)), [], "refused, and waits on");
+    assert_eq!(state.used_bytes(), MAX_RESERVED_BYTES - 1);
+    assert_eq!(granted(tell(&mut state, asked(Kind::Packing, 1))), (Kind::Packing, 1));
+    assert_eq!(state.used_bytes(), MAX_RESERVED_BYTES);
+    let most = Event::Release { reservation: most };
+    assert_eq!(tell(&mut state, most), [wake(Kind::Write)]);
 }
