@@ -81,13 +81,14 @@ export function codexQuestionStatus(
 }
 
 /**
- * The report's own edges, and what the open async questions add to them.
+ * The report's own edges, as the open async questions leave them.
  *
  * Other edges put the pane back to work — an approval given, a tool done, a
  * turn seen running — and know nothing of a question still open beside that
- * work, so the wait is said again after each of them. While the terminal
- * reports a prompt, that prompt is what the user is looking at: it stands,
- * and the terminal's next "working" brings the question back.
+ * work. The pane waits on, so the wait is said in their place: said after
+ * them, it would be a new wait, and the same question announced twice. While
+ * the terminal reports a prompt, that prompt is what the user is looking at:
+ * it stands, and the terminal's next "working" brings the question back.
  */
 function withAsyncWait(
   before: AsyncQuestions | undefined,
@@ -99,8 +100,9 @@ function withAsyncWait(
   if (!now || state?.program === "blocked") return events;
   const at = events[events.length - 1]?.at ?? receivedAt;
   if (now.open.size > 0) {
-    const worksOn = events.some(({ kind }) => kind === "resumed" || kind === "turn-start" || kind === "turn-observed");
-    return worksOn || now.open !== before?.open ? [...events, { kind: "waiting", at, reason: "question" }] : events;
+    const kept = events.filter(({ kind }) => kind !== "resumed" && kind !== "turn-observed");
+    return kept.length < events.length || now.open !== before?.open
+      ? [...kept, { kind: "waiting", at, reason: "question" }] : events;
   }
   const allClosed = (before?.open.size ?? 0) > 0 && !state?.questions?.calls.size;
   return allClosed ? [...events, { kind: "resumed", at, reason: "question" }] : events;

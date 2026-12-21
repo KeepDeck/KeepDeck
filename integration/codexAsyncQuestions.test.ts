@@ -157,16 +157,27 @@ it("a turn mail continues keeps its question", () => {
   deck.ask("t1", "one");
   const stop = deck.tracker.prepare("pane", { agent: "codex", event: { hook_event_name: "Stop", turn_id: "t1" } }, clock += 10);
   stop.finish(JSON.stringify({ decision: "block", reason: "mail" }));
-  expect(deck.state()).toBe("question");
+  // The same wait, not a new one to announce.
+  expect(deck.shown).toEqual(["working", "question"]);
+});
+
+it("announces a question once, though the terminal reports one of its own over it", () => {
+  deck.program("working");
+  deck.prompt("t1", "plan it");
+  deck.ask("t1", "one");
+  deck.program("blocked", "question");
+  deck.program("working");
+  expect(deck.shown).toEqual(["working", "question"]);
+  deck.prompt("t1", envelope(id("one")));
+  expect(deck.state()).toBe("working");
 });
 
 it("shows an approval over the question, and the question again however the approval ends", () => {
   deck.prompt("t1", "build it");
   deck.ask("t1", "one");
   deck.hook("PermissionRequest", "t1");
-  expect(deck.state()).toBe("permission");
   deck.tool("t1");
-  expect(deck.state()).toBe("question");
+  expect(deck.shown).toEqual(["working", "question", "permission", "question"]);
   // By the user's key, which only the deck sees: the next hook puts it right.
   deck.hook("PermissionRequest", "t1");
   deck.tracker.answered("pane", clock += 10);
