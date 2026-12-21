@@ -53,7 +53,7 @@ mod measure {
     use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
 
-    use crate::agent::{stream, theme, Discard};
+    use crate::agent::{theme, Discard, Output};
 
     const GRID: Grid = Grid {
         cols: 120,
@@ -175,7 +175,7 @@ mod measure {
 
     /// 1: a heavy agent's pace.
     fn heavy(terminals: &Terminals, frames: &Receiver<()>) {
-        let bytes = stream(SEED, (HEAVY * PACED.as_secs_f64()) as usize + SMALL, GRID);
+        let (bytes, _) = Output::new(SEED, GRID, false).take((HEAVY * PACED.as_secs_f64()) as usize + SMALL);
         let every = Duration::from_secs_f64(SMALL as f64 / HEAVY);
         let (wall, used, count) = fed(terminals, frames, SessionId(1), |output| {
             let start = Instant::now();
@@ -253,7 +253,7 @@ mod measure {
     pub fn run() {
         let (terminals, frames) = terminals();
         heavy(&terminals, &frames);
-        let bytes = stream(SEED, FLOOD, GRID);
+        let (bytes, _) = Output::new(SEED, GRID, false).take(FLOOD);
         flood(&terminals, &frames, &bytes, SMALL, SessionId(2));
         flood(&terminals, &frames, &bytes, LARGE, SessionId(3));
     }

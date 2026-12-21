@@ -72,7 +72,7 @@ mod measure {
         CATransaction,
     };
 
-    use crate::agent::{stream, theme, Discard};
+    use crate::agent::{theme, Discard, Output};
 
     const PANES: usize = 16;
     /// The 4 × 4 grid's columns.
@@ -215,7 +215,7 @@ mod measure {
         };
         terminals.layout(layout, &listed);
         for &session in &sessions {
-            for piece in stream(session.0, OUTPUT, grid).chunks(PIECE) {
+            for piece in Output::new(session.0, grid, false).take(OUTPUT).0.chunks(PIECE) {
                 terminals.output(session, piece.to_vec());
             }
         }

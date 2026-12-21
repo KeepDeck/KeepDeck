@@ -62,6 +62,12 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # class there in any process, WebKit's or not.
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIFilter"] }
 
+[features]
+# Only for the history window's bench: the window is read from
+# KEEPDECK_BENCH_WINDOW_ROWS while the crate compiles. Never on by default,
+# so an ordinary build keeps 5 000 rows whatever the environment says.
+bench-window = []
+
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
@@ -73,6 +79,15 @@ serde_json = "1"
 [[bench]]
 name = "feeder"
 harness = false
+
+# What the history costs a terminal under each window, through the real
+# feeder and a temporary history directory (`KEEPDECK_BENCH_WINDOW_ROWS=5000
+# cargo bench -p keepdeck-terminal --features bench-window --bench
+# history_window`), run by hand.
+[[bench]]
+name = "history_window"
+harness = false
+required-features = ["bench-window"]
 
 # What the first show of sixteen panes costs the thread that makes them, at
 # KeepDeck's pane sizes (`cargo bench -p keepdeck-terminal --bench

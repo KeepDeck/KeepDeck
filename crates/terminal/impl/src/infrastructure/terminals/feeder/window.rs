@@ -30,8 +30,52 @@ use crate::domain::window::overload::{self, Overload};
 use crate::domain::window::{Decision, Facts, NoRoom, Room};
 use crate::infrastructure::terminals::Cleared;
 
-/// Displayed history rows protected from memory pressure by the Pane window.
-pub(super) const WINDOW_ROWS: usize = 5_000;
+/// Displayed history rows protected from memory pressure by the Pane window:
+/// 5 000 in every ordinary build, whatever the environment says.
+#[cfg(not(feature = "bench-window"))]
+pub(crate) const WINDOW_ROWS: usize = 5_000;
+
+/// Displayed history rows protected from memory pressure by the Pane window,
+/// as the history window's bench was built to measure: only a build with the
+/// `bench-window` feature, never on by default, reads
+/// `KEEPDECK_BENCH_WINDOW_ROWS` while it compiles — 2000, 5000 or 10000, and
+/// no default, so each measured window is chosen out loud.
+#[cfg(feature = "bench-window")]
+pub(crate) const WINDOW_ROWS: usize =
+    bench_window_rows(option_env!("KEEPDECK_BENCH_WINDOW_ROWS"));
+
+/// The window a bench build was asked for; any other word stops the build.
+#[cfg(feature = "bench-window")]
+const fn bench_window_rows(chosen: Option<&str>) -> usize {
+    let Some(chosen) = chosen else {
+        panic!("a `bench-window` build needs KEEPDECK_BENCH_WINDOW_ROWS: 2000, 5000 or 10000");
+    };
+    if same(chosen, "2000") {
+        2_000
+    } else if same(chosen, "5000") {
+        5_000
+    } else if same(chosen, "10000") {
+        10_000
+    } else {
+        panic!("KEEPDECK_BENCH_WINDOW_ROWS must be 2000, 5000 or 10000")
+    }
+}
+
+#[cfg(feature = "bench-window")]
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
 
 /// Fixed coalescing interval for ordinary output growth or depth-limit shift
 /// before one Pane's next full window-facts collection. Provisional until

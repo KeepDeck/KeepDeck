@@ -169,6 +169,11 @@ pub enum Cleared {
     Closed,
 }
 
+/// The rows of shown history each terminal's window keeps from memory
+/// pressure: 5 000, but in a build of the history window's bench, which
+/// prints it. Read only: nothing at run time changes it.
+pub const HISTORY_WINDOW_ROWS: usize = feeder::WINDOW_ROWS;
+
 /// What an ask to remove a terminal's stuck history files again came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
