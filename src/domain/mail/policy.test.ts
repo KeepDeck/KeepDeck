@@ -318,6 +318,23 @@ describe("decideHandover", () => {
     expect(isOverdue(mail({ kind: "team", at: 0 }), now)).toBe(false);
   });
 
+  it("opens the nudging window no earlier than the pane said it is up", () => {
+    // Held on a trust dialog past the window, it still gets its nudges.
+    const window = MAIL_LIMITS.undeliveredMs;
+    const up: PaneActivity = { state: "ready", since: 2 * window };
+    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 2 * window + 1, MAIL_LIMITS, up)).toBe(false);
+    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 3 * window, MAIL_LIMITS, up)).toBe(true);
+    // Up before it was sent: the window is the message's own.
+    const early: PaneActivity = { state: "ready", since: 0 };
+    expect(hasWaitedOut(mail({ kind: "task", at: 5 }), window + 4, MAIL_LIMITS, early)).toBe(false);
+    expect(hasWaitedOut(mail({ kind: "task", at: 5 }), window + 5, MAIL_LIMITS, early)).toBe(true);
+    // Only `ready` says when it came up; a turn's own clock does not, and
+    // that turn's hooks collect what waits.
+    const turn: PaneActivity = { state: "working", since: 2 * window };
+    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), 2 * window + 1, MAIL_LIMITS, turn)).toBe(true);
+    expect(hasWaitedOut(mail({ kind: "task", at: 0 }), window, MAIL_LIMITS, done)).toBe(true);
+  });
+
   it("no longer refuses a message for its age, on either path", () => {
     // Age used to destroy: a message older than the window was dropped and
     // its sender told it never arrived, so a teammate running a long build

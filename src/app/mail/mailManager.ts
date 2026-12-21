@@ -746,7 +746,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         // silenced the pane for everything BEHIND it, permanently. What a
         // newer message buys is a turn, and the turn's hand-over carries the
         // old one out with it.
-        if (hasWaitedOut(head, at, limits)) {
+        if (hasWaitedOut(head, at, limits, deps.activityOf(paneId))) {
           index += 1;
           continue;
         }

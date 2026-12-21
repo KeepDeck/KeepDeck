@@ -380,13 +380,20 @@ export function isOverdue(
  * for every kind, standing context included: it keeps no clock for its
  * SENDER ([`isOverdue`]), but a pane that has not come in that long is not
  * listening to nudges.
+ *
+ * Asked with the pane's `activity`, the window opens no earlier than the
+ * pane said it is up: a typed nudge is held until then ([`mayWakeFor`]),
+ * and a pane that sat on a trust dialog or a long resume past the window
+ * would otherwise come up to mail nobody nudges it for.
  */
 export function hasWaitedOut(
   mail: Mail,
   now: number,
   limits: MailLimits = MAIL_LIMITS,
+  activity?: PaneActivity,
 ): boolean {
-  return now - mail.at >= limits.undeliveredMs;
+  const opened = activity?.state === "ready" ? Math.max(mail.at, activity.since) : mail.at;
+  return now - opened >= limits.undeliveredMs;
 }
 
 /**

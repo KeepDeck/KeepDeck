@@ -932,6 +932,18 @@ describe("createMailManager", () => {
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team", "task"]);
   });
 
+  it("still nudges a pane that came up only after the delivery window", () => {
+    // Left on a trust dialog for longer than the window: nothing was typed
+    // while it could not take it, so its nudging starts when it is up.
+    const h = harness({ asksAtTurnEnd: true, saysWhenUp: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    h.advance(MAIL_LIMITS.undeliveredMs * 2);
+    expect(h.woken).toEqual([]);
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
+    expect(h.woken).toEqual([B.paneId]);
+  });
+
   it("types for a pane that will never say it is up at once", () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, { state: "started", since: 1 });
