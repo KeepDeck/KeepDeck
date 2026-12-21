@@ -30,6 +30,16 @@ use crate::domain::window::overload::{self, Overload};
 use crate::domain::window::{Decision, Facts, NoRoom, Room};
 use crate::infrastructure::terminals::Cleared;
 
+/// The cuts traced in a bench build ([`Feeder::trace_cut`]): their times
+/// count from the first terminal the process opened.
+#[cfg(feature = "bench-window")]
+mod cut_trace {
+    use std::sync::LazyLock;
+    use std::time::Instant;
+
+    pub(super) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+}
+
 /// Displayed history rows protected from memory pressure by the Pane window:
 /// 5 000 in every ordinary build, whatever the environment says.
 #[cfg(not(feature = "bench-window"))]
@@ -124,6 +134,10 @@ pub(super) struct WindowDriver {
     /// How long the window is over its allowance.
     overload: Overload,
     pub(super) timers: Timers<overload::Event>,
+    /// The first held line right after this terminal's last cut traced, so
+    /// the next one tells what the history's limit took in between.
+    #[cfg(feature = "bench-window")]
+    traced: Option<LineNo>,
 }
 
 impl WindowDriver {
@@ -144,6 +158,11 @@ impl WindowDriver {
             protected: None,
             overload: Overload::default(),
             timers: Timers::default(),
+            #[cfg(feature = "bench-window")]
+            traced: {
+                std::sync::LazyLock::force(&cut_trace::START);
+                None
+            },
         }
     }
 
@@ -494,6 +513,8 @@ impl Feeder {
             });
         }
         facts.overdue = self.window.overload.overdue();
+        #[cfg(feature = "bench-window")]
+        let first_before = self.screen.as_ref().map(|screen| screen.view().first());
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
@@ -527,6 +548,8 @@ impl Feeder {
                 if let Some(WindowOutcome::AppliedNeed(need)) = outcome {
                     self.request_geometry(need.reserve, queue);
                 }
+                #[cfg(feature = "bench-window")]
+                self.trace_cut("trim", through, outcome, &facts, first_before);
                 if let Some(WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)) = outcome {
                     if !self.lost {
                         // The first lines lost: told now, as no output may
@@ -537,12 +560,17 @@ impl Feeder {
                 }
             }
             Decision::MakeRoom { through } => {
-                if self.cut_shown(WindowAction::TrimShown { through }, tail, queue) {
+                let outcome = self.cut_shown(WindowAction::TrimShown { through }, tail, queue);
+                #[cfg(feature = "bench-window")]
+                self.trace_cut("make-room", through, outcome, &facts, first_before);
+                if outcome.is_some() {
                     self.spill_event(spilling::Event::MadeRoom);
                 }
             }
             Decision::Evict { through } => {
-                self.cut_shown(WindowAction::Evict { through }, tail, queue);
+                let _outcome = self.cut_shown(WindowAction::Evict { through }, tail, queue);
+                #[cfg(feature = "bench-window")]
+                self.trace_cut("evict", through, _outcome, &facts, first_before);
             }
             Decision::EndCopy => {
                 self.window_wait_clear();
@@ -585,25 +613,105 @@ impl Feeder {
     }
 
     /// Carries out `cut`, which may take blocks a view shows: the views are
-    /// shown anew. Whether the lines went.
+    /// shown anew. What it did, if the lines went.
     fn cut_shown(
         &mut self,
         cut: WindowAction,
         tail: Option<ProtectedTail>,
         queue: &mut VecDeque<Step>,
-    ) -> bool {
+    ) -> Option<WindowOutcome> {
         self.window_wait_clear();
         let (Some(tail), Some(screen)) = (tail, self.screen.as_mut()) else {
-            return false;
+            return None;
         };
-        match screen.apply_window(cut, WINDOW_ROWS, tail) {
+        let outcome = screen.apply_window(cut, WINDOW_ROWS, tail);
+        match outcome {
             WindowOutcome::Applied => {}
             WindowOutcome::AppliedNeed(need) => self.request_geometry(need.reserve, queue),
-            WindowOutcome::Deferred | WindowOutcome::Stale => return false,
+            WindowOutcome::Deferred | WindowOutcome::Stale => return None,
         }
         queue.push_back(Step::Terminal(terminal::Event::Limited));
         self.window_progress();
-        true
+        Some(outcome)
+    }
+
+    /// One line on the standard error for a cut the policy chose and VT
+    /// applied — `trim`, `make-room` or `evict` through `through` — in a
+    /// bench build only: by what `facts` held when it was decided, every
+    /// reason that was true, and the first held line before it, after it
+    /// and after the last cut traced. Nothing is read of the history beyond
+    /// what was gathered for the decision.
+    #[cfg(feature = "bench-window")]
+    fn trace_cut(
+        &mut self,
+        cut: &str,
+        through: LineNo,
+        outcome: Option<WindowOutcome>,
+        facts: &Facts,
+        first_before: Option<LineNo>,
+    ) {
+        let applied = match outcome {
+            Some(WindowOutcome::Applied) => "applied",
+            Some(WindowOutcome::AppliedNeed(_)) => "applied-need",
+            Some(WindowOutcome::Deferred | WindowOutcome::Stale) | None => return,
+        };
+        let first_after = self.screen.as_ref().map(|screen| screen.view().first());
+        let since = std::mem::replace(&mut self.window.traced, first_after);
+        let memory = facts.memory();
+        let mut reasons = Vec::new();
+        if let Some(memory) = &memory {
+            if memory.over_most() {
+                reasons.push("over-most".to_string());
+            }
+            if memory.over_last() {
+                reasons.push("over-last".to_string());
+            }
+            if memory.over_limit() {
+                reasons.push("over-limit".to_string());
+            }
+        }
+        if facts.overdue {
+            reasons.push("overdue".to_string());
+        }
+        match &facts.room {
+            Some(NoRoom::Leaving { kept }) => reasons.push(format!("room-leaving(kept={kept})")),
+            Some(NoRoom::Missing { room, bytes, .. }) => {
+                let room = match room {
+                    Room::Quota => "quota",
+                    Room::Disk => "disk",
+                };
+                reasons.push(format!("room-{room}-missing({bytes})"));
+            }
+            None => {}
+        }
+        let line = |line: Option<LineNo>| line.map_or("-".to_string(), |line| line.0.to_string());
+        let tail = match facts.boundary {
+            policy::Boundary::Ready(tail) => tail.first(),
+            policy::Boundary::NotReady | policy::Boundary::FrameOpen => None,
+        };
+        let held = |memory: Option<&policy::Memory>, of: fn(&policy::Memory) -> u64| {
+            memory.map_or("-".to_string(), |memory| of(memory).to_string())
+        };
+        let memory = memory.as_ref();
+        eprintln!(
+            "kd-window-cut t={:.3} session={} generation={} cut={cut} outcome={applied} reasons={} through={} tail_first={} first_before={} first_after={} first_after_last_cut={} write={:?} phase={:?} waiting={} in_flight={} retained={} protected={} beyond_window={}",
+            cut_trace::START.elapsed().as_secs_f64(),
+            self.session.0,
+            self.sender.generation,
+            if reasons.is_empty() { "-".to_string() } else { reasons.join(",") },
+            through.0,
+            line(tail),
+            line(first_before),
+            line(first_after),
+            line(since),
+            facts.write,
+            self.spilling.phase(),
+            held(memory, policy::Memory::waiting),
+            held(memory, |memory| memory.in_flight),
+            held(memory, |memory| memory.retained),
+            held(memory, |memory| memory.protected),
+            held(memory, |memory| memory.beyond_window),
+        );
     }
 
     /// A cleanup the person asked for: the oldest history the domain lets go

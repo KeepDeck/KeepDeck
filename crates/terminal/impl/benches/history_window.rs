@@ -94,6 +94,13 @@
 //! clipboard than it said — is printed so and is the terminal's fault, never
 //! a full copy.
 //!
+//! A `bench-window` build also writes one `kd-window-cut` line on the
+//! standard error for every trim, make-room and eviction the window policy
+//! chose and VT applied, with its reasons and bounds (see `trace_cut` in the
+//! feeder's window); the normal depth limit is not one of them, and shows
+//! only as the gap between one cut's `first_after` and the next one's
+//! `first_before`.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are
