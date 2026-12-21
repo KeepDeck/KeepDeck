@@ -22,9 +22,9 @@ export function foldedName(row: Pick<BreakdownRow, "folded">): GroupName {
 
 /**
  * Model groups by the catalogue's name. Two groups can share one — two
- * providers serving the same model, or one model under two CLIs — and only
- * then does each name carry its provider (else its agent), so a list never
- * shows two identical lines.
+ * providers serving the same model, or one booked before per-model usage
+ * under its display name — and only then does each name carry its provider,
+ * else the agent that ran it last.
  */
 export function modelNames(rows: readonly BreakdownRow[]): Map<string, GroupName> {
   const nameOf = (row: BreakdownRow) => modelLabel(row.latest.model, row.latest.modelName);
@@ -85,7 +85,6 @@ export function shortSession(sessionId: string | undefined): string {
 /** Session groups by the pane they ran in, else the session's id; the
  * source says where and by which agent. */
 export function sessionName(row: BreakdownRow): GroupName {
-  if (row.folded > 0) return foldedName(row);
   const { latest } = row;
   return {
     name: latest.paneName || shortSession(latest.sessionId),

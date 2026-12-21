@@ -1,5 +1,6 @@
 import { useCallback, type RefObject } from "react";
-import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer, type VirtualItem, type VirtualizerOptions } from "@tanstack/react-virtual";
+import { correctedScroll } from "./rowAnchor";
 import { useRowAnchoring } from "./useRowAnchoring";
 
 /** Rows drawn beyond the visible edge, so a scroll never shows a gap. */
@@ -67,6 +68,19 @@ export interface RowWindow {
   revealEnd(): void;
 }
 
+/** The virtualizer's scroll writes: a reveal goes where it says, a size
+ * correction from where the list stands (`correctedScroll`). */
+const scrollToFn: VirtualizerOptions<HTMLElement, HTMLElement>["scrollToFn"] = (heard, options, instance) => {
+  const list = instance.scrollElement;
+  if (!list || !options.adjustments) return elementScroll(heard, options, instance);
+  const top = correctedScroll(options.adjustments, {
+    scrollTop: list.scrollTop,
+    heard,
+    end: list.scrollHeight - list.clientHeight,
+  });
+  list.scrollTo({ top, behavior: options.behavior });
+};
+
 /**
  * A windowed list's engine — the ONE place the app virtualizes: the
  * sessions browser, the artifacts list and a plugin's long lists share
@@ -97,6 +111,7 @@ export function useRowWindow<Row>({
     overscan,
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
     scrollPaddingStart: coveredTop,
+    scrollToFn,
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;

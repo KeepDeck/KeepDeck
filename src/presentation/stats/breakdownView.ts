@@ -39,6 +39,9 @@ export const DIMENSION_LABELS: Record<StatsDimension, string> = {
   session: "Session",
 };
 const DIMENSIONS: readonly StatsDimension[] = ["workspace", "team", "agent", "model", "session"];
+/** Inside one picked workspace a group per workspace would only repeat the
+ * scope: one row, to be opened for what it holds. */
+const DIMENSIONS_IN_WORKSPACE = DIMENSIONS.filter((id) => id !== "workspace");
 
 /** Said under team groups: history booked before teams were recorded has
  * its teams inferred, and the rows say so. */
@@ -50,10 +53,6 @@ const ORDER_LABELS: Record<StatsMeasure, Record<BreakdownOrder, string>> = {
 };
 /** The amount column's heading, by measure. */
 const AMOUNT_COLUMNS: Record<StatsMeasure, string> = { spend: "Cost", tokens: "Tokens" };
-
-/** How many groups the table names before folding the rest. An opened
- * group folds nothing: it lists every session it holds. */
-export const BREAKDOWN_TOP = 8;
 
 /** A row's height: 38px of content, 5px of padding above and below, a 1px
  * rule — the list's first-paint guess, and the room the pinned group
@@ -74,13 +73,12 @@ export interface BreakdownRowView extends GroupName {
   /** The bar, split by agent — weights, not widths. */
   split: { agent: string; color: string; weight: number }[];
   amount: string;
-  /** Null under a session of an opened group and on the closing row. */
+  /** Null under a session of an opened group. */
   change: ChangeView | null;
   /** Said when there is no change to show for a group that could have one. */
   noChange: string | null;
   output: string;
   last: string;
-  folded: boolean;
   /** A session a pane still holds: the door to that pane. */
   reveal: { session: SessionClaimKey; label: string } | null;
   /** Whether the row opens into its sessions, whether it is open, and
@@ -128,6 +126,8 @@ export function breakdownView(
   input: {
     period: StatsPeriod;
     now: number;
+    /** The reader's pick. By workspace inside one workspace shows that
+     * workspace's sessions; the pick itself stands for when the scope goes. */
     dimension: StatsDimension;
     order: BreakdownOrder;
     /** The group the reader opened, if any. */
@@ -143,13 +143,17 @@ export function breakdownView(
     measure: StatsMeasure;
   },
 ): BreakdownView {
-  const { period, now, dimension, order, open, colors, teams, measure } = input;
+  const { period, now, order, open, colors, teams, measure } = input;
+  const dimensions = input.workspace === null ? DIMENSIONS : DIMENSIONS_IN_WORKSPACE;
+  const dimension = dimensions.includes(input.dimension) ? input.dimension : "session";
   const scoped = rowsOf(rows, input.workspace);
   const spans = statsSpans(period, now);
   const current = rowsIn(scoped, spans.current);
   const prior = spans.prior === null ? [] : rowsIn(scoped, spans.prior);
   const keyOf = (row: UsageRow) => dimensionKey(dimension, row, teams);
-  const groups = sortGroups(breakdown(current, prior, keyOf, BREAKDOWN_TOP, measure), order);
+  // Every group and, under an opened one, every session: the table is where
+  // the short lists elsewhere lead, so it folds nothing away.
+  const groups = sortGroups(breakdown(current, prior, keyOf, Infinity, measure), order);
   const names = nameGroups(dimension, groups, teams, teamProvenance(current, teams));
   /** A list's rows, each bar measured against the list's own widest; a
    * session's row is keyed under its group's. */
@@ -170,19 +174,19 @@ export function breakdownView(
     widest: number,
   ): BreakdownRowView => {
     const child = parent !== null;
-    const opens = !child && dimension !== "session" && group.folded === 0;
+    const opens = !child && dimension !== "session";
     const isOpen = opens && group.key === open;
-    const comparable = !child && group.folded === 0 && spans.prior !== null;
+    const comparable = !child && spans.prior !== null;
     // A session row — of the session dimension or under an opened group —
     // opens its pane while a pane still holds it.
-    const session = (child || dimension === "session") && group.folded === 0
+    const session = child || dimension === "session"
       ? { agent: group.latest.agent, sessionId: group.latest.sessionId }
       : null;
     return {
       key: parent === null ? group.key : `${parent}\0${group.key}`,
       child,
       ...nameOf(group),
-      width: group.folded > 0 ? 0 : group.share / widest,
+      width: group.share / widest,
       shareText: formatShare(group.share),
       split: Object.keys(group.byAgent)
         .sort()
@@ -191,8 +195,7 @@ export function breakdownView(
       change: comparable && group.change !== null ? changeView(group.change, measure) : null,
       noChange: comparable && group.change === null ? "—" : null,
       output: formatTokens(group.outputTokens),
-      last: group.folded > 0 ? "" : formatAge(group.latest.occurredAt, now),
-      folded: group.folded > 0,
+      last: formatAge(group.latest.occurredAt, now),
       reveal: session !== null && input.held(session) ? { session, label: "Open ↗" } : null,
       opens,
       open: isOpen,
@@ -204,7 +207,7 @@ export function breakdownView(
   return {
     dimensions: {
       label: "Group by",
-      items: DIMENSIONS.map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === dimension })),
+      items: dimensions.map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === dimension })),
     },
     orders: {
       label: "Order",
@@ -251,21 +254,17 @@ export function perModelNote(
 }
 
 /** The share a list's bars are measured against: its widest own group's.
- * No share in the list exceeds it, so no bar outruns its track; the closing
- * row draws no bar and is left out. */
+ * No share in the list exceeds it, so no bar outruns its track. */
 function widestShare(list: readonly BreakdownRow[]): number {
-  return list.reduce((widest, group) => (group.folded === 0 ? Math.max(widest, group.share) : widest), 1e-9);
+  return list.reduce((widest, group) => Math.max(widest, group.share), 1e-9);
 }
 
 /** By amount is the fold's own order; by change ranks the biggest rise
- * first, groups with no change after them — the closing row stays last
- * either way. */
+ * first, groups with no change after them. */
 function sortGroups(groups: BreakdownRow[], order: BreakdownOrder): BreakdownRow[] {
   if (order === "amount") return groups;
-  const head = groups.filter((group) => group.folded === 0);
-  const tail = groups.filter((group) => group.folded > 0);
   const rank = (group: BreakdownRow) => group.change ?? -Infinity;
-  return [...head.sort((left, right) => rank(right) - rank(left)), ...tail];
+  return [...groups].sort((left, right) => rank(right) - rank(left));
 }
 
 function nameGroups(

@@ -7,7 +7,7 @@ import { usageAgents } from "../domain/usage/history/ledger";
  * never disagree on a hue.
  *
  * An agent's plugin declares its colour (`presentation.chartColor`); the
- * built-in four are the dataviz default categorical order, validated AS A
+ * built-in five are the dataviz default categorical order, validated AS A
  * SET against the dialog's dark surface. An installed agent that declares
  * none takes a spare slot by its rank among such agents in the catalog —
  * never by the period's subset or the clock. An agent the catalog does not
@@ -15,7 +15,7 @@ import { usageAgents } from "../domain/usage/history/ledger";
  * no longer one of the deck's agents.
  */
 
-export const SPARE_SLOTS = ["#d55181", "#008300", "#9085e9", "#e66767"];
+export const SPARE_SLOTS = ["#008300", "#9085e9", "#e66767"];
 export const OVERFLOW_COLOR = "#596273";
 
 /** What colouring needs of the catalog: who is installed, and what each

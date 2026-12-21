@@ -36,7 +36,7 @@ describe("the rarity palette", () => {
     // languages and neither can import the other — the same reason
     // chartPalette itself writes out its chrome inks.
     expect(customProperty(achievements, "--rarity-epic")).toBe("var(--kd-epic)");
-    expect(customProperty(tokens, "--kd-epic")).toBe(SPARE_SLOTS[2]);
+    expect(customProperty(tokens, "--kd-epic")).toBe(SPARE_SLOTS[1]);
   });
 
   it("keeps the ember canvas's fallback gold on --kd-warn", () => {

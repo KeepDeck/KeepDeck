@@ -9,12 +9,13 @@ import {
   type PaletteAgent,
 } from "./usagePalette";
 
-/** The built-in four, as their plugins declare them. */
+/** The built-in five, as their plugins declare them. */
 const BUILT_INS: PaletteAgent[] = [
   { id: "claude", chartColor: "#3987e5" },
   { id: "codex", chartColor: "#d95926" },
   { id: "kimi", chartColor: "#199e70" },
   { id: "opencode", chartColor: "#c98500" },
+  { id: "opencode-native", chartColor: "#d55181" },
 ];
 
 const ledger = (...agents: string[]) => agents.map((agent) => event({ agent }));
@@ -27,6 +28,7 @@ describe("usageSeriesColors", () => {
       codex: "#d95926",
       kimi: "#199e70",
       opencode: "#c98500",
+      "opencode-native": "#d55181",
     });
   });
 
@@ -40,8 +42,8 @@ describe("usageSeriesColors", () => {
   });
 
   it("folds unhinted agents past the spare slots into gray", () => {
-    const catalog = ["a1", "a2", "a3", "a4", "a5"].map((id) => ({ id }));
-    expect(usageSeriesColors(ledger(), catalog).get("a5")).toBe(OVERFLOW_COLOR);
+    const catalog = ["a1", "a2", "a3", "a4"].map((id) => ({ id }));
+    expect(usageSeriesColors(ledger(), catalog).get("a4")).toBe(OVERFLOW_COLOR);
   });
 
   it("paints an agent whose plugin is disabled gray — its history stands, its colour does not", () => {

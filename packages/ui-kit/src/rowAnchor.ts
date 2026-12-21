@@ -11,11 +11,10 @@
  * stays — anchoring by index would hold a DIFFERENT row, the exact
  * jump this corrects.
  *
- * The COMPENSATION arithmetic (the delta) is no longer here: the live
- * effect resolves the anchor's index in the FULL queue and asks the
- * library's measured positions for its start — measured truth over
- * our own arithmetic, and the stand witnesses it integratively (the
- * full-queue lookup, the sameness invariant) rather than purely.
+ * The COMPENSATION's inputs are the live effect's: it resolves the
+ * anchor's index in the FULL queue and asks the library's measured
+ * positions for its start. Where the list goes from them is
+ * `anchoredScroll`.
  *
  * VANISHED KEY — the explicit, named branch in the live effect: when
  * the anchor's key leaves the queue (a real composition change:
@@ -38,10 +37,41 @@ export interface AnchorRow {
   start: number;
 }
 
-export type AnchorState = {
+/** The held row as last seen: where it started, and where the list stood. */
+export interface AnchorState {
   key: string;
-  /** The anchor's offset from the scroll top when last seen. */
-  offset: number;
+  start: number;
+  /** The scroll box's own offset, read off the element. */
+  scrollTop: number;
+  /** The offset the virtualizer held at that moment. It learns of a scroll
+   * from the scroll's event and moves this itself when it corrects a row's
+   * size, so what it gained since is the corrections. */
+  heard: number;
+}
+
+/**
+ * Where the list goes so the anchor row stays where the person has it, now
+ * that it starts at `start`: along with the row, from where the list stands
+ * NOW — less what the virtualizer already moved it by for rows it measured
+ * since. A row that did not move leaves the scroll exactly as it is.
+ *
+ * From now, never from the scroll as last seen: WebKit scrolls off the main
+ * thread, so between a scroll and its event the box is already further than
+ * anything here has heard. Placed by the old reading, every fresh array of
+ * unchanged rows threw a running scroll back by that distance.
+ *
+ * The one move that is nobody's scroll is the browser's own, pulling a list
+ * that got shorter up to its new `end`: the row is then placed from where
+ * the list stood before it.
+ */
+export function anchoredScroll(
+  anchor: AnchorState,
+  now: { start: number; scrollTop: number; heard: number; end: number },
+): number {
+  const moved = now.start - anchor.start;
+  const corrected = now.heard - anchor.heard;
+  const pulledUp = now.scrollTop >= now.end && now.scrollTop < anchor.scrollTop + corrected;
+  return pulledUp ? anchor.scrollTop + moved : now.scrollTop + moved - corrected;
 }
 
 /** The first fully visible row: its top is at or below the scroll
@@ -54,14 +84,23 @@ export function pickAnchor(
   return [...rows].sort((a, b) => a.start - b.start).find((r) => r.start >= scrollTop);
 }
 
+/**
+ * Where the virtualizer's own correction for a measured row goes: `by` from
+ * where the list stands now. Its own answer counts from the last scroll it
+ * heard of, and throws a scroll that has run on since back by the
+ * difference. At the list's end the box may stand short of what was asked of
+ * it, its content not grown yet — there what was heard is the truer place.
+ */
+export function correctedScroll(by: number, now: { scrollTop: number; heard: number; end: number }): number {
+  return (now.scrollTop >= now.end && now.scrollTop < now.heard ? now.heard : now.scrollTop) + by;
+}
+
 /** Where the list stands once a person's own change held `start` — the
  * row it happened at (`changedAfter`): the scroll stays when that row is
  * in view or below, and comes up to it when it was scrolled past, so what
- * the change opens is below it, in sight. Its offset is where the anchor
- * holds it from then on. */
-export function heldScroll(scrollTop: number, start: number): { scrollTop: number; offset: number } {
-  const target = Math.min(scrollTop, start);
-  return { scrollTop: target, offset: start - target };
+ * the change opens is below it, in sight. */
+export function heldScroll(scrollTop: number, start: number): number {
+  return Math.min(scrollTop, start);
 }
 
 /** Where a change of the rows happened, as the item it happened AFTER: the

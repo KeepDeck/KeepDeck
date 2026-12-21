@@ -24,10 +24,10 @@ describe("model names", () => {
 
   it("falls back to the agent for a twin booked before per-model usage", () => {
     const rows = models(
-      { agent: "codex", model: "gpt-5", costUsd: 2 },
-      { agent: "kimi", model: "gpt-5", costUsd: 1 },
+      { agent: "claude", model: "anthropic/claude-opus-5-5", modelName: "Claude Opus 5.5", costUsd: 2 },
+      { agent: "claude", model: "Claude Opus 5.5", costUsd: 1 },
     );
-    expect([...modelNames(rows).values()].map((n) => n.source)).toEqual(["codex", "kimi"]);
+    expect([...modelNames(rows).values()].map((n) => n.source)).toEqual(["anthropic", "claude"]);
   });
 
   it("names the closing row by how many groups it holds", () => {

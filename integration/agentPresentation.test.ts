@@ -3,7 +3,7 @@ import { isAgentPresentation, type AgentPresentation } from "@keepdeck/plugin-ap
 import { claudePresentation } from "../plugins/claude/src/presentation";
 import { codexPresentation } from "../plugins/codex/src/presentation";
 import { kimiPresentation } from "../plugins/kimi/src/presentation";
-import { opencodePresentation } from "../plugins/opencode-common/src/presentation";
+import { opencodePresentations } from "../plugins/opencode-common/src/presentation";
 import { activityBadge } from "../src/presentation/activityBadge";
 import { SPARE_SLOTS } from "../src/presentation/usagePalette";
 
@@ -12,7 +12,7 @@ const PRESENTATIONS: Record<string, AgentPresentation> = {
   claude: claudePresentation,
   codex: codexPresentation,
   kimi: kimiPresentation,
-  opencode: opencodePresentation,
+  ...opencodePresentations,
 };
 
 describe("the bundled agents' presentation", () => {

@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { sessionClaimant, type Pane, type SessionClaimKey } from "../domain/deck";
 import type { StatsSessions } from "./useStatsView";
 
@@ -7,17 +8,26 @@ import type { StatsSessions } from "./useStatsView";
  * in front closes the dialog FIRST — it would cover the pane — and then
  * shows the pane the way every other path of the person's does. A session no pane
  * holds any longer (it closed while the row was on screen) opens nothing.
+ *
+ * `held` stays the same function until the panes, or which of them are
+ * blocked, change: the Breakdown folds the whole ledger anew for a new one,
+ * and the app renders many times a second while agents work.
  */
-export function createStatsSessions(deps: {
-  storeId?(agent: string): string;
-  workspaces(): readonly { id: string; panes: Pane[] }[];
-  blocked(paneId: string): boolean;
+export function useStatsSessions(deps: {
+  storeId?: (agent: string) => string;
+  workspaces: readonly { id: string; panes: Pane[] }[];
+  blocked: Readonly<Record<string, string>>;
   closeStats(): void;
   showPane(wsId: string, paneId: string): void;
 }): StatsSessions {
-  const claimantOf = (session: SessionClaimKey) => sessionClaimant(deps.workspaces(), session, deps.blocked, deps.storeId);
+  const { storeId, workspaces, blocked } = deps;
+  const claimantOf = useCallback(
+    (session: SessionClaimKey) => sessionClaimant(workspaces, session, (paneId) => paneId in blocked, storeId),
+    [workspaces, blocked, storeId],
+  );
+  const held = useCallback((session: SessionClaimKey) => claimantOf(session) !== null, [claimantOf]);
   return {
-    held: (session) => claimantOf(session) !== null,
+    held,
     reveal: (session) => {
       const claimant = claimantOf(session);
       if (claimant === null) return;

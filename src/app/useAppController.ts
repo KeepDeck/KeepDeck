@@ -17,7 +17,7 @@ import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
 import { useMenuHotkeys } from "./useMenuHotkeys";
 import { useModalRouter } from "./useModalRouter";
-import { createStatsSessions } from "./statsSessions";
+import { useStatsSessions } from "./useStatsSessions";
 import { teamHistory } from "../domain/usage/stats/teams";
 import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
@@ -398,10 +398,10 @@ export function useAppController(runtime: AppRuntime) {
     () => teamHistory(deck.journal.records, new Map(deck.workspaces.map((ws) => [ws.id, ws.name]))),
     [deck.journal.records, deck.workspaces],
   );
-  const statsSessions = createStatsSessions({
+  const statsSessions = useStatsSessions({
     storeId: runtime.sessionIndex.storeId,
-    workspaces: () => deck.workspaces,
-    blocked: (paneId) => paneId in runView.blocked,
+    workspaces: deck.workspaces,
+    blocked: runView.blocked,
     closeStats: modal.closeStats,
     showPane: runtime.application.showPane,
   });

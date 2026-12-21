@@ -74,11 +74,20 @@ describe("the Breakdown table", () => {
     expect(shown.rows.map((row) => row.width)).toEqual([1, 1 / 3]);
   });
 
-  it("measures the groups' bars against the widest group, never the closing row", () => {
-    // Ten even groups: eight named, two folded into a closing row twice as wide.
-    const rows = Array.from({ length: 10 }, (_, i) => ({ workspaceName: `W${i}`, costUsd: 1 }));
-    const shown = view(rows).rows;
-    expect(shown.map((row) => [row.folded, row.width])).toEqual([...Array.from({ length: 8 }, () => [false, 1]), [true, 0]]);
+  it("lists every group of every dimension, however many, none folded into a closing row", () => {
+    const names = Array.from({ length: 30 }, (_, i) => `n${i}`);
+    const rows = names.map((name, i) => ({
+      workspaceName: name, agent: name, model: name, sessionId: name, paneName: name,
+      team: { kind: "member" as const, id: name, name, role: "lead" }, costUsd: 30 - i,
+    }));
+    for (const dimension of ["workspace", "team", "agent", "model", "session"] as const) {
+      for (const order of ["amount", "change"] as const) {
+        const shown = view(rows, { dimension, order }).rows;
+        expect(shown.map((row) => row.name), `${dimension} by ${order}`).toEqual(names);
+        // The last group opens like the first.
+        expect(shown[29]?.opens, dimension).toBe(dimension !== "session");
+      }
+    }
   });
 
   it("orders by the biggest rise when asked, groups without a change after, the closing row last", () => {
@@ -102,6 +111,17 @@ describe("the Breakdown table", () => {
     ]);
   });
 
+  it("lists a model two agents ran once, its bar split between them and both their sessions under it", () => {
+    const rows = [
+      { agent: "claude", model: "openrouter/qwen", sessionId: "s1", paneName: "one", costUsd: 3 },
+      { agent: "codex", model: "openrouter/qwen", sessionId: "s2", paneName: "two", costUsd: 1 },
+    ];
+    const [group, ...sessions] = view(rows, { dimension: "model", open: "openrouter/qwen" }).rows;
+    expect(group).toMatchObject({ name: "openrouter/qwen", source: null, amount: "≈$4.00" });
+    expect(group?.split.map((part) => [part.agent, part.weight])).toEqual([["claude", 3], ["codex", 1]]);
+    expect(sessions.map((session) => session.name)).toEqual(["one", "two"]);
+  });
+
   it("opens a group into every one of its sessions, right under it, and closes it on a second click", () => {
     const rows = ["s1", "s2", "s3", "s4", "s5"].map((sessionId, i) => ({ sessionId, paneName: sessionId, costUsd: 9 - i }));
     const closed = view(rows);
@@ -112,23 +132,23 @@ describe("the Breakdown table", () => {
     const [openGroup, ...sessions] = opened.rows;
     expect(openGroup?.open).toBe(true);
     expect(openGroup?.toggle).toBeNull();
-    // Every session, none folded into a closing row; no change is claimed
-    // under a group, and a session opens into nothing.
-    expect(sessions.map((session) => [session.name, session.child, session.folded, session.change, session.noChange, session.opens])).toEqual([
-      ["s1", true, false, null, null, false], ["s2", true, false, null, null, false], ["s3", true, false, null, null, false],
-      ["s4", true, false, null, null, false], ["s5", true, false, null, null, false],
+    // Every session; no change is claimed under a group, and a session opens
+    // into nothing.
+    expect(sessions.map((session) => [session.name, session.child, session.change, session.noChange, session.opens])).toEqual([
+      ["s1", true, null, null, false], ["s2", true, null, null, false], ["s3", true, null, null, false],
+      ["s4", true, null, null, false], ["s5", true, null, null, false],
     ]);
   });
 
   it("keys every row apart in the table's one list, a session under its group", () => {
-    // Grouped by model, a group's key is agent and model, a session's agent
-    // and session id: a model named like a session would share its key.
+    // Grouped by model, a group's key is the model, a session's its agent
+    // and id: a model keyed like a session would share its key.
     const rows = [
       { model: "m1", sessionId: "s1", costUsd: 2 },
-      { model: "s1", sessionId: "s2", costUsd: 1 },
+      { model: "codex\0s1", modelName: "twin", sessionId: "s2", costUsd: 1 },
     ];
-    const opened = view(rows, { dimension: "model", open: "codex\0m1" }).rows;
-    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["s1", false]]);
+    const opened = view(rows, { dimension: "model", open: "m1" }).rows;
+    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["twin", false]]);
     const keys = opened.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -231,6 +251,29 @@ describe("a Breakdown narrowed to one workspace", () => {
       { dimension: "agent", workspace: "KeepDeck" },
     );
     expect(shown.rows.map((row) => [row.name, row.shareText])).toEqual([["claude", "100%"]]);
+  });
+
+  it("shows its sessions at once where groups by workspace would be one row to open, and offers no such grouping", () => {
+    const rows = [
+      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 3 },
+      { workspaceName: "KeepDeck", sessionId: "s2", paneName: "two", costUsd: 1 },
+      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 1, occurredAt: LAST_WEEK },
+      { workspaceName: "Docs", sessionId: "s3", paneName: "three", costUsd: 9 },
+    ];
+    const shown = view(rows, { dimension: "workspace", workspace: "KeepDeck", held: new Set(["s1"]) });
+    // Rows of their own, not an opened group's: each against itself before.
+    expect(shown.rows.map((row) => [row.name, row.child, row.opens, row.shareText, row.change?.text ?? row.noChange, row.reveal !== null])).toEqual([
+      ["one", false, false, "75%", "↑ 200%", true],
+      ["two", false, false, "25%", "—", false],
+    ]);
+    expect(shown.columns.name).toBe("Session");
+    expect(shown.dimensions.items.map((item) => [item.id, item.active])).toEqual([
+      ["team", false], ["agent", false], ["model", false], ["session", true],
+    ]);
+    // The scope gone, the same pick groups by workspace again.
+    const every = view(rows, { dimension: "workspace" });
+    expect(every.rows.map((row) => row.name)).toEqual(["Docs", "KeepDeck"]);
+    expect(every.dimensions.items.find((item) => item.active)?.id).toBe("workspace");
   });
 });
 
