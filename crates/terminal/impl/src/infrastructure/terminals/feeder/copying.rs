@@ -176,6 +176,22 @@ impl Feeder {
             .any(|copy| copy.records.keep(record))
     }
 
+    /// Every copy that has still to read `record`, which a cleanup took out
+    /// of the history, is given up: its file is kept until each is over, and
+    /// none of them puts a text on the clipboard. What tells their machine.
+    pub(super) fn give_up_copies_reading(&mut self, record: Reserve) -> Vec<Event> {
+        self.copying
+            .iter_mut()
+            .filter_map(|(&turn, copy)| {
+                if !copy.records.keep(record) {
+                    return None;
+                }
+                copy.made = Err(Refused::Unreadable);
+                Some(Event::Over(turn))
+            })
+            .collect()
+    }
+
     /// The copy that keeps files the history let go of cannot be read to its
     /// end: their room is needed. What tells its machine so.
     pub(super) fn give_up_copy(&mut self) -> Option<Event> {

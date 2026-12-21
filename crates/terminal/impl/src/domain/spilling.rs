@@ -186,7 +186,8 @@ pub enum Event {
     RoomFreed,
     /// History was dropped for the room the pause names.
     MadeRoom,
-    /// A history cleanup/clear fact occurred.
+    /// The person asked for a cleanup of the history: a pause ends, and the
+    /// records stuck are tried once more.
     Cleaned,
     /// The last held fragment carrying this record left the history, and
     /// nothing else needs its file, or does any more.
@@ -830,7 +831,10 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                 next.made_room = missing;
             }
         }
-        Event::Cleaned => resume(&mut next),
+        Event::Cleaned => {
+            resume(&mut next);
+            unstick(&mut next, &mut effects);
+        }
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
                 resume(&mut next);
@@ -967,6 +971,21 @@ fn pause(next: &mut Spilling, stop: Stop, effects: &mut Vec<Effect>) {
         rested: false,
     };
     if !matches!(stop, Stop::Quota { .. }) || !std::mem::take(&mut next.unstick) {
+        return;
+    }
+    for (reserve, record) in next.records.entries() {
+        if record == Record::Stuck {
+            next.put(reserve, Some(Record::Retrying));
+            effects.push(Effect::Remove { reserve });
+        }
+    }
+}
+
+/// A cleanup the person asked for: each record stuck is tried once more,
+/// whatever the pause, as whatever kept it may have passed. Nothing of the
+/// history goes for it. A closed generation tries nothing again.
+fn unstick(next: &mut Spilling, effects: &mut Vec<Effect>) {
+    if next.phase == Phase::Closed {
         return;
     }
     for (reserve, record) in next.records.entries() {

@@ -80,7 +80,7 @@ use keepdeck_vt::{
 
 use super::ordered_clipboard::OrderedClipboard;
 use super::shown::Shown;
-use super::{Common, Credit, Out, Outs};
+use super::{Cleared, Common, Credit, Out, Outs};
 use crate::domain::clipboard::{self, Copied, PasteboardNext, PasteboardRead, Turn};
 use crate::domain::copies::{self, Copies};
 use crate::domain::display::{Drawn, DrawnThumb, FrameSource};
@@ -160,6 +160,8 @@ pub(super) enum Inbound {
     Copy(Copying, Answer),
     /// The packer's thread read a portion of the copy asked for at this turn.
     CopyRead(Turn, CopyOutcome),
+    /// Clean the history up as the person asked, and tell what came of it.
+    Clear(ClearAnswer),
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },
     /// The link a click at `point` of `view` opens, to `answer`.
@@ -192,6 +194,30 @@ pub(super) enum Copying {
 
 /// Who waits to hear what a copy handed to the clipboard.
 pub(super) type Answer = Box<dyn FnOnce(Copied) + Send>;
+
+/// Who waits to hear what a cleanup of the history came to: told once, and
+/// told the terminal closed if the feeder ends, or falls, before it answers.
+pub(super) struct ClearAnswer(Option<Box<dyn FnOnce(Cleared) + Send>>);
+
+impl ClearAnswer {
+    pub(super) fn new(done: impl FnOnce(Cleared) + Send + 'static) -> Self {
+        Self(Some(Box::new(done)))
+    }
+
+    pub(super) fn tell(mut self, cleared: Cleared) {
+        if let Some(done) = self.0.take() {
+            done(cleared);
+        }
+    }
+}
+
+impl Drop for ClearAnswer {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.take() {
+            done(Cleared::Closed);
+        }
+    }
+}
 
 /// Whether the feeder goes on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -577,6 +603,7 @@ impl Feeder {
             }
             Inbound::Copy(reads, answer) => self.ask_copy(reads, answer),
             Inbound::CopyRead(turn, outcome) => self.copy_read(turn, outcome),
+            Inbound::Clear(answer) => self.clear(answer),
             Inbound::Select {
                 view,
                 select: Select::All,

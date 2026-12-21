@@ -20,7 +20,7 @@ use keepdeck_vt::{
     WindowBoundary, WindowOutcome, WindowSignal, WindowWriteState,
 };
 
-use super::{Feeder, Inbound, Step};
+use super::{ClearAnswer, Feeder, Flow, Inbound, Step};
 use crate::domain::packing::Kind;
 use crate::domain::reads;
 use crate::domain::spilling::{self, Phase, Stop};
@@ -28,6 +28,7 @@ use crate::domain::terminal;
 use crate::domain::window as policy;
 use crate::domain::window::overload::{self, Overload};
 use crate::domain::window::{Decision, Facts, NoRoom, Room};
+use crate::infrastructure::terminals::Cleared;
 
 /// Displayed history rows protected from memory pressure by the Pane window.
 pub(super) const WINDOW_ROWS: usize = 5_000;
@@ -559,6 +560,60 @@ impl Feeder {
         queue.push_back(Step::Terminal(terminal::Event::Limited));
         self.window_progress();
         true
+    }
+
+    /// A cleanup the person asked for: the oldest history the domain lets go
+    /// ([`policy::clearing`]), decided and cut at one protected tail in this
+    /// one step, and only while the size is settled and no frame is open, as
+    /// no records gathered then tell all. A cut that cannot be made now is
+    /// told as not made, and not decided again on newer output. The stuck
+    /// records are tried once more whatever came of the cut, which cuts no
+    /// line. `answer` hears it once the views are shown anew.
+    pub(super) fn clear(&mut self, answer: ClearAnswer) -> Flow {
+        let mut queue = VecDeque::new();
+        let cleared = self.cut_cleared(&mut queue);
+        if self.screen.is_some() {
+            self.spill_resumed(spilling::Event::Cleaned);
+        }
+        let flow = self.run_steps(queue);
+        answer.tell(cleared);
+        flow
+    }
+
+    fn cut_cleared(&mut self, queue: &mut VecDeque<Step>) -> Cleared {
+        if self.screen.is_none() {
+            return Cleared::Closed;
+        }
+        if terminal::unsettled(&self.machine) || self.machine.holds() {
+            return Cleared::NotApplied;
+        }
+        let Some(screen) = self.screen.as_mut() else {
+            return Cleared::Closed;
+        };
+        if screen.has_pending_frame() {
+            return Cleared::NotApplied;
+        }
+        let Ok(tail) = screen.protected_tail(WINDOW_ROWS) else {
+            return Cleared::NotApplied;
+        };
+        let clearing = policy::clearing(tail, &screen.held_records());
+        let Some(through) = clearing.through else {
+            return Cleared::Nothing {
+                kept: clearing.kept,
+            };
+        };
+        match screen.apply_window(WindowAction::Clear { through }, WINDOW_ROWS, tail) {
+            WindowOutcome::Applied => {}
+            WindowOutcome::AppliedNeed(need) => self.request_geometry(need.reserve, queue),
+            WindowOutcome::Deferred | WindowOutcome::Stale => return Cleared::NotApplied,
+        }
+        let over = self.drain_cleared();
+        queue.extend(over.into_iter().map(Step::Copies));
+        queue.push_back(Step::Terminal(terminal::Event::Limited));
+        self.window_progress();
+        Cleared::Applied {
+            kept: clearing.kept,
+        }
     }
 
     /// What the policy goes by while writing is stopped for a want of room,

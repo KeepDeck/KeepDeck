@@ -19,6 +19,7 @@ use crate::domain::spilling::{
 use crate::infrastructure::packer::{
     Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,
 };
+use crate::domain::copies;
 use crate::infrastructure::spill_file::{Error, Removal, WriteError};
 
 /// The owned worker outcome of one active write, consumed by its effects.
@@ -338,7 +339,7 @@ impl Feeder {
 
     /// Feeds `event` to the machine, and has the window policy look again if
     /// it ended a pause; whether it did.
-    fn spill_resumed(&mut self, event: Event) -> bool {
+    pub(super) fn spill_resumed(&mut self, event: Event) -> bool {
         let paused = matches!(self.spilling.phase(), Phase::Paused { .. });
         self.spill_event(event);
         let resumed = paused && !matches!(self.spilling.phase(), Phase::Paused { .. });
@@ -382,6 +383,31 @@ impl Feeder {
                 self.records_gone([reserve]);
             }
         }
+    }
+
+    /// Reports each record a cleanup took out of the history, as
+    /// [`Feeder::drain_released`] does, but a copy that has still to read
+    /// one is given up instead of keeping its file: what the copies' machine
+    /// is to hear of it. Other copies go on.
+    pub(super) fn drain_cleared(&mut self) -> Vec<copies::Event> {
+        let released = match &mut self.screen {
+            Some(screen) => screen.take_released_records(),
+            None => return Vec::new(),
+        };
+        let mut over = Vec::new();
+        for reserve in released {
+            if !self.same_spill_pair(reserve) {
+                continue;
+            }
+            let given_up = self.give_up_copies_reading(reserve);
+            if given_up.is_empty() {
+                self.records_gone([reserve]);
+            } else {
+                self.spill_event(Event::LastFragmentKept { reserve });
+                over.extend(given_up);
+            }
+        }
+        over
     }
 
     /// Nothing holds `records` any more; the domain initiates at most one

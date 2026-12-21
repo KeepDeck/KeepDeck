@@ -61,7 +61,7 @@ use keepdeck_lifecycle_api::SessionId;
 
 pub use self::ordered_write::OrderedWrite;
 
-use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
+use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
@@ -145,6 +145,24 @@ pub enum Took {
     Taken,
     NoTerminal,
     ViewGone,
+}
+
+/// What a cleanup of one terminal's history came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleared {
+    /// The oldest history whose records are all on the disk went, and its
+    /// files are to go; the views are shown anew. `kept` when whole records
+    /// on the disk stay older than the protected tail, behind history that
+    /// is in memory alone.
+    Applied { kept: bool },
+    /// No history could go: none of it is on the disk older than the
+    /// protected tail, or the oldest is in memory alone. `kept` as above.
+    Nothing { kept: bool },
+    /// The cut could not be made now — the size is not settled, a frame is
+    /// open, or the history moved — and was not made: nothing went.
+    NotApplied,
+    /// The session has no terminal, or it closed before it answered.
+    Closed,
 }
 
 /// Why a terminal was not opened.
@@ -713,6 +731,21 @@ impl Terminals {
             .feeders
             .get(&session)
             .map(|entry| entry.inbox.clone())
+    }
+
+    /// Cleans `session`'s history up, as the person asked: its oldest lines
+    /// whose records are all on the disk go, with no line told lost, and the
+    /// files of those that could not be removed before are tried once more.
+    /// `done` hears what came of it, on the feeder's thread; at once for a
+    /// session not open.
+    pub fn clear_history(&self, session: SessionId, done: impl FnOnce(Cleared) + Send + 'static) {
+        let answer = ClearAnswer::new(done);
+        match self.inbox(session) {
+            Some(inbox) => {
+                let _ = inbox.send(Inbound::Clear(answer));
+            }
+            None => answer.tell(Cleared::Closed),
+        }
     }
 
     /// What the history files of every session generation of the instance
