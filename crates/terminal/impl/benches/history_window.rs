@@ -146,14 +146,16 @@
 //! before, and the eight add up to `facts`. `cause_answer`: a record written
 //! was accepted, whatever else asked. Else, at the budget's wake of a write,
 //! `cause_wake` with nothing else asking, `cause_wake_joined` with something.
-//! Else, a write was started while nothing was overdue: `cause_start` with
-//! nothing else asking, `cause_start_release` with the release of a body in
-//! that same turn alone, `cause_start_joined` with anything more. Else
+//! Else, a write was started while nothing was overdue, in a turn after which
+//! the facts were asked for anyway: `cause_start_release` by the release of a
+//! body in that same turn alone, `cause_start_joined` by anything more. Such
+//! a start asks for none itself, so `cause_start`, a start with nothing else
+//! asking, stays 0: a build where it did counts them there. Else
 //! `cause_release`, such a release alone, and `cause_other`, the rest, a
-//! write started while overdue among them. Only `cause_start` and
-//! `cause_wake` are gatherings nothing else asked for, and at most so many
-//! would be saved: a change that would have waited for the output's interval
-//! asks for nothing while a gathering is due already, and is not told here.
+//! write started while overdue and the output's interval passed among them.
+//! Nothing else asked for those of `cause_wake`, and at most so many would be
+//! saved: a change that would have waited for the output's interval asks for
+//! nothing while a gathering is due already, and is not told here.
 //!
 //! Until each terminal's first cut it writes `kd-budget` lines there too: how
 //! long the budget the terminals share stood each way, in ms, as sums from

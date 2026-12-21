@@ -859,6 +859,57 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     );
 }
 
+/// A write started alone, its body the only change, asks for no look of the
+/// window at once: the next one is its answer's, or that of the interval the
+/// change itself begins.
+#[test]
+fn a_write_started_alone_asks_for_no_look_at_once() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        held,
+        ..
+    } = &mut waiting;
+    // A slot let go wakes A's write, which goes out in the wake's own turn.
+    drop(held.remove(0));
+    let wake = inbound.try_recv().expect("A's write woken");
+    assert!(matches!(wake, Inbound::Ahead), "the wake waits ahead");
+    assert!(feeder.receive(wake) == Flow::On);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "the write out, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(!looks_again(inbound), "no look asked for by the start");
+    assert!(
+        feeder.window_output_deadline().is_some(),
+        "the interval's look is to come"
+    );
+    // Its answer takes the window's turn, which lets the body go: that asks
+    // for a look, and the write started or asked for after it takes none
+    // away.
+    worker_done(packer);
+    assert!(feeder.receive(Inbound::Ahead) == Flow::On);
+    let screen = feeder.screen.as_ref().expect("the screen");
+    assert_eq!(
+        body_holding(&screen.window_facts(WINDOW_ROWS), LineNo(0)),
+        None,
+        "the body released"
+    );
+    assert!(looks_again(inbound), "the release's look");
+}
+
+/// Whether the window posted itself a look, by what A's inbox holds now,
+/// taken out and not handled.
+fn looks_again(inbound: &Receiver<Inbound>) -> bool {
+    inbound
+        .try_iter()
+        .any(|message| matches!(message, Inbound::WindowContinue))
+}
+
 #[test]
 fn a_write_wake_for_no_waiting_request_decides_nothing() {
     let mut waiting = write_waiting();

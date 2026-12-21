@@ -69,7 +69,8 @@ mod cut_trace {
         Answer,
         /// A body written was let go of by the turn before.
         Release,
-        /// A write was started, and nothing that waits is overdue.
+        /// A write was started, nothing that waits overdue, in a turn after
+        /// which the facts are asked for already: it asks for none itself.
         Start,
         /// Anything else.
         Other,
@@ -91,7 +92,8 @@ mod cut_trace {
         pub(super) by_wake: u64,
         /// At the budget's wake, with another cause too.
         pub(super) by_wake_joined: u64,
-        /// For a write started, with no other cause.
+        /// For a write started, with no other cause: none, as it asks for
+        /// no facts.
         pub(super) by_start: u64,
         /// For a write started in the turn that let a body go, with no cause
         /// but those two.
@@ -694,6 +696,11 @@ impl Feeder {
     /// the same body it keeps its place in the queue while its first line,
     /// tail and estimate are asked again where it waits; only another body
     /// withdraws it before the new request.
+    ///
+    /// A write started asks for no facts by itself: on those it was decided
+    /// on, with its body in flight, the policy has nothing to do but wait.
+    /// Overdue it may still have a cut to make, so it looks again. What else
+    /// asked for the facts stays asked.
     fn start_window_write(&mut self, target: u64, first: LineNo, tail: ProtectedTail) {
         if self.window.wait.is_some_and(|wait| wait.target != target) {
             self.packer.withdraw(self.sender, Kind::Write);
@@ -702,16 +709,17 @@ impl Feeder {
         self.spill_window_choice(Some((target, first, tail)));
         self.window.wake = false;
         match self.spilling.phase() {
-            Phase::Active { .. } => {
+            Phase::Active { .. } if self.window.overload.overdue() => {
                 self.window_progress();
-                // Overdue, what waits less the body started may be decided on
-                // otherwise: that is a cause of its own.
                 #[cfg(feature = "bench-window")]
-                self.gather_because(if self.window.overload.overdue() {
-                    cut_trace::Cause::Other
-                } else {
-                    cut_trace::Cause::Start
-                });
+                self.gather_because(cut_trace::Cause::Other);
+            }
+            Phase::Active { .. } => {
+                self.window.no_job.clear();
+                #[cfg(feature = "bench-window")]
+                if self.window.dirty {
+                    self.gather_because(cut_trace::Cause::Start);
+                }
             }
             Phase::Idle if !self.window.no_job.contains(&target) => {
                 self.window_progress();

@@ -214,6 +214,59 @@ fn up_to_the_third_limit_nothing_goes_before_the_overload_is_overdue() {
     }
 }
 
+/// The same facts once the write decided on them was started.
+fn started(facts: &Facts) -> Facts {
+    let Decision::Write { body, .. } = decide(facts) else {
+        panic!("a write, not {:?}", decide(facts));
+    };
+    let mut facts = facts.clone();
+    facts.write = WriteState::Busy(body);
+    facts
+}
+
+/// Why a write started asks for no facts by itself: before the overload is
+/// overdue, those it was decided on hold nothing more to do, and tell the
+/// overload and the output's hold the same.
+#[test]
+fn a_write_started_leaves_nothing_to_decide_on_its_facts_before_the_overload_is_overdue() {
+    let mut cases: Vec<Facts> = [1, 8, 9, 16, 17, 24, 25, 64]
+        .map(|mib| bodies(WriteState::Ready, OLDEST, mib))
+        .into();
+    // Past the third limit, and the oldest body alone enough: 45 MiB of 65.
+    let mut large = bodies(WriteState::Ready, OLDEST + 1, 20);
+    large
+        .bodies
+        .insert(Body {
+            bytes: 45 * MIB,
+            ..body(OLDEST, BodyState::Unwritten)
+        })
+        .expect("a new body");
+    cases.push(large);
+    for facts in cases {
+        let after = started(&facts);
+        let waiting = facts.memory().map(|memory| memory.waiting() / MIB);
+        assert_eq!(decide(&after), Decision::Wait, "{waiting:?} MiB");
+        assert_eq!(told(&after), told(&facts), "{waiting:?} MiB");
+        let overloaded = |facts: &Facts| facts.memory().map(|memory| memory.overloaded());
+        assert_eq!(overloaded(&after), overloaded(&facts), "{waiting:?} MiB");
+    }
+}
+
+/// Overdue, the facts a write was started on may hold a cut to make still:
+/// 25 MiB, and the write enough for the last limit alone. The 8 MiB over the
+/// allowance go, the body in flight not among them.
+#[test]
+fn a_write_started_once_overdue_may_leave_a_trim_to_make() {
+    let facts = overdue(bodies(WriteState::Ready, OLDEST, 25), true);
+    assert_eq!(
+        decide(&started(&facts)),
+        Decision::Trim {
+            through: LineNo(109),
+            incomplete: true,
+        }
+    );
+}
+
 #[test]
 fn once_overdue_a_write_that_alone_brings_the_bytes_back_goes_before_a_cut() {
     // One body less brings 17 MiB back to the allowance, 25 MiB to the
