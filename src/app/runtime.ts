@@ -525,6 +525,7 @@ export function createAppRuntime(
       },
       status: {
         activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+        reports: (paneId) => planReports(peekPaneSpawnSpec(paneId)),
         subscribe: statusTracker.subscribe,
         onContextRebuilt: statusTracker.onContextRebuilt,
       },

@@ -23,7 +23,8 @@ function setup(
   {
     companion = false,
     forgotten = (_source: WriteSource): boolean => false,
-  }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean } = {},
+    reports = true,
+  }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean; reports?: boolean } = {},
 ) {
   // pane-1 is on a team of its own, so the standing-presence has something
   // to re-state; pane-2 runs on the workspace's root team, so a join is a
@@ -101,6 +102,7 @@ function setup(
       },
       status: {
         activityOf: (paneId) => activity.get(paneId),
+        reports: () => reports,
         subscribe: (listener) => {
           activityListeners.add(listener);
           return () => activityListeners.delete(listener);
@@ -515,6 +517,27 @@ describe("mail service — whether a working pane is held or woken", () => {
     h.reports("pane-2", WORKING);
     await h.send("opens the next turn");
     expect(h.woken).toEqual(["pane-2"]);
+  });
+
+  it("types for a starting pane only once it says it is up, unless it never will", async () => {
+    // A codex TUI still starting keeps a typed line and loses its Enter; the
+    // task a lead sends right after adding a member lands just then.
+    const codex = () => agentAsking([{ event: "Stop", atTurnEnd: true }]);
+    const h = setup(codex);
+    h.reports("pane-2", { state: "started", since: 1 });
+    await h.send("take it");
+    expect(h.woken).toEqual([]);
+    h.reports("pane-2", { state: "ready", since: 1 });
+    expect(h.woken).toEqual(["pane-2"]);
+
+    // Launched unable to report, or an agent with no status: nothing will
+    // ever say it is up, so nothing waits for it.
+    for (const [statusOf, reports] of [[codex, false], [() => undefined, true]] as const) {
+      const silent = setup(statusOf, { reports });
+      silent.reports("pane-2", { state: "started", since: 1 });
+      await silent.send("take it");
+      expect(silent.woken).toEqual(["pane-2"]);
+    }
   });
 });
 

@@ -85,6 +85,9 @@ export interface MailServiceDeps {
   };
   status: {
     activityOf(paneId: string): PaneActivity | undefined;
+    /** Whether the pane's process was launched able to report its status
+     * (`planReports`): one that was not never says it is up. */
+    reports(paneId: string): boolean;
     subscribe(listener: () => void): () => void;
     /** A pane whose context was rebuilt has forgotten where it stands. */
     onContextRebuilt(listener: (paneId: string) => void): () => void;
@@ -321,6 +324,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
     // one and asks only as a turn starts.
     asksAtTurnEnd: (paneId) => collectsAtTurnEnd(statusOfPane(paneId)?.mail),
     typesInto: (paneId, lost) => typesInto(bell, paneId, lost),
+    saysWhenUp: (paneId) => statusOfPane(paneId) !== undefined && deps.status.reports(paneId),
     // The lifecycle's fence at the hook's claim and at a hand-over coming
     // back: a pane it forgot, read with its workspace and team off the deck.
     forgotten: (paneId) => {

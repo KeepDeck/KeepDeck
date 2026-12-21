@@ -199,6 +199,10 @@ export interface MailManagerDeps {
    * answer, not a copy of it. Absent reads as typing, the floor every CLI
    * meets. */
   typesInto?(paneId: string, lost: boolean): boolean;
+  /** Whether this pane will say when it is up: its agent reports status and
+   * its process was launched able to ([`mayWakeFor`]). Absent reads as no,
+   * the floor every CLI meets. */
+  saysWhenUp?(paneId: string): boolean;
   /** Whether the lifecycle has forgotten this pane — its close under way,
    * the command to forget its queue maybe not carried yet. Its hook takes
    * nothing more. */
@@ -345,6 +349,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
   const limits = deps.limits ?? MAIL_LIMITS;
   const asksAtTurnEnd = deps.asksAtTurnEnd ?? (() => false);
   const typesInto = deps.typesInto ?? (() => true);
+  const saysWhenUp = deps.saysWhenUp ?? (() => false);
   const now = deps.now ?? (() => Date.now());
   const schedule =
     deps.schedule ??
@@ -748,8 +753,8 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         const lost = lostWakes.has(paneId);
         // Stepped over, not a stop: the pane collects it on its own turn,
         // and what is behind it may still wake the pane.
-        if (!mayWakeFor(head, typesInto(paneId, lost), deps.activityOf(paneId))) {
-          log.debug("web:mail", `no nudge typed for it before the pane is at its prompt: ${trace(head)}`);
+        if (!mayWakeFor(head, typesInto(paneId, lost), deps.activityOf(paneId), saysWhenUp(paneId))) {
+          log.debug("web:mail", `no nudge typed for it before the pane says it is up: ${trace(head)}`);
           index += 1;
           continue;
         }

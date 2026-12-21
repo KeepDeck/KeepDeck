@@ -259,26 +259,40 @@ describe("decideHandover", () => {
     }
   });
 
-  it("types a nudge for a briefing only once the pane is at its prompt", () => {
+  it("types a nudge only once the pane says it is up, and for a briefing only at its prompt", () => {
     const started: PaneActivity = { state: "started", since: 1 };
     const ready: PaneActivity = { state: "ready", since: 1 };
     const briefing = mail({ kind: "team" });
-    // Traffic is typed for whatever the pane last said; a ring for anything.
-    for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
-      for (const activity of [undefined, started, working, ready, done]) {
-        expect(mayWakeFor(mail({ kind }), true, activity), `${kind} / ${String(activity?.state)}`).toBe(true);
+    const all = [undefined, started, working, ready, done, failed];
+    // A ring types nothing: it goes for anything, whatever the pane said.
+    for (const kind of ["team", "task", "note"] as const) {
+      for (const activity of all) {
+        expect(mayWakeFor(mail({ kind }), false, activity, true), `${kind} / ${String(activity?.state)}`).toBe(true);
       }
     }
-    for (const activity of [undefined, started, working, ready, done]) {
-      expect(mayWakeFor(briefing, false, activity), String(activity?.state)).toBe(true);
+    // Traffic is typed once the pane has said it is up — a starting TUI
+    // loses the Enter.
+    for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
+      const say = (activity: PaneActivity | undefined) => mayWakeFor(mail({ kind }), true, activity, true);
+      expect(say(undefined), kind).toBe(false);
+      expect(say(started), kind).toBe(false);
+      for (const activity of [working, ready, done, failed]) {
+        expect(say(activity), `${kind} / ${activity.state}`).toBe(true);
+      }
+      // A pane that will never say so is typed for at once.
+      for (const activity of [undefined, started]) {
+        expect(mayWakeFor(mail({ kind }), true, activity, false), `${kind} / silent`).toBe(true);
+      }
     }
-    // A briefing arrives as the TUI starts: typed only once it says it is up.
-    expect(mayWakeFor(briefing, true, undefined)).toBe(false);
-    expect(mayWakeFor(briefing, true, started)).toBe(false);
-    expect(mayWakeFor(briefing, true, working)).toBe(false);
-    expect(mayWakeFor(briefing, true, ready)).toBe(true);
-    expect(mayWakeFor(briefing, true, done)).toBe(true);
-    expect(mayWakeFor(briefing, true, failed)).toBe(true);
+    // A briefing is standing context: typed only at the prompt.
+    for (const saysWhenUp of [true, false]) {
+      expect(mayWakeFor(briefing, true, undefined, saysWhenUp)).toBe(false);
+      expect(mayWakeFor(briefing, true, started, saysWhenUp)).toBe(false);
+      expect(mayWakeFor(briefing, true, working, saysWhenUp)).toBe(false);
+      expect(mayWakeFor(briefing, true, ready, saysWhenUp)).toBe(true);
+      expect(mayWakeFor(briefing, true, done, saysWhenUp)).toBe(true);
+      expect(mayWakeFor(briefing, true, failed, saysWhenUp)).toBe(true);
+    }
   });
 
   it("types into a pane that has just said it is up only once it takes keys", () => {

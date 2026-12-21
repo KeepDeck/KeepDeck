@@ -37,7 +37,7 @@ function edgeOn(
   return sent[0]?.replyTo;
 }
 
-function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; forgotten?: ReadonlySet<string> } = {}) {
+function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; saysWhenUp?: boolean; forgotten?: ReadonlySet<string> } = {}) {
   /** Panes whose wake rings rather than types — unless the ring was lost. */
   const rings = options.ringsBell === true;
   let clock = 1_000;
@@ -70,6 +70,7 @@ function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; forgot
     },
     asksAtTurnEnd: () => options.asksAtTurnEnd === true,
     typesInto: (_paneId, lost) => lost || !rings,
+    saysWhenUp: () => options.saysWhenUp === true,
     forgotten: (paneId) => options.forgotten?.has(paneId) ?? false,
     now: () => clock,
     schedule: (fn, ms) => {
@@ -918,13 +919,24 @@ describe("createMailManager", () => {
     expect(ringing.woken).toEqual([B.paneId]);
   });
 
-  it("lets what queues behind a briefing wake a starting pane", () => {
-    const h = harness({ asksAtTurnEnd: true });
+  it("types for the task sent right after a member joins only once the pane is up", () => {
+    // The lead adds a member and hands it work at once: a starting TUI would
+    // keep the nudge and lose its Enter.
+    const h = harness({ asksAtTurnEnd: true, saysWhenUp: true });
     h.reports(B.paneId, { state: "started", since: 1 });
     h.manager.announce(B.paneId, "team", "you are lead on api");
     h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([]);
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
     expect(h.woken).toEqual([B.paneId]);
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team", "task"]);
+  });
+
+  it("types for a pane that will never say it is up at once", () => {
+    const h = harness({ asksAtTurnEnd: true });
+    h.reports(B.paneId, { state: "started", since: 1 });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([B.paneId]);
   });
 
   it("types for a briefing after a lost ring only once the pane is at its prompt", () => {
