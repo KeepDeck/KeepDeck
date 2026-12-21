@@ -254,31 +254,28 @@ fn a_monitor_is_a_screen_in_points() {
 /// view.
 #[test]
 fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
-    let home = crate::paths::keepdeck_home().expect("the test's home");
-    std::fs::write(
-        home.join(WINDOW_FILE),
-        r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":false}"#,
-    )
-    .unwrap();
-    let journal = tempfile::tempdir().unwrap();
     // As the hook reads the screens, the window is not built yet: what the
     // machine holds then is what it asked the window built from.
     let asked = Arc::new(Mutex::new(Vec::new()));
     let asking = Arc::clone(&asked);
-    let app = crate::tests::mock_app(journal.path(), move |app| {
-        let saved = app.state::<WindowFrame>().state().borrow().value.saved;
-        asking.lock().unwrap().push((thread::current().id(), saved));
-        Vec::new()
-    });
-    let met = Arc::new(Mutex::new(None));
-    let meeting = Arc::clone(&met);
-    test_app::run_with_main_window(
-        app,
-        move |app, window| {
-            let windows: Vec<String> = app.webview_windows().into_keys().collect();
-            *meeting.lock().unwrap() = Some((window.label().to_owned(), windows));
+    let (main_thread, label, windows) = test_app::meet(
+        move |journal| {
+            let home = crate::paths::keepdeck_home().expect("the test's home");
+            std::fs::write(
+                home.join(WINDOW_FILE),
+                r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":false}"#,
+            )
+            .unwrap();
+            crate::tests::mock_app(journal, move |app| {
+                let saved = app.state::<WindowFrame>().state().borrow().value.saved;
+                asking.lock().unwrap().push((thread::current().id(), saved));
+                Vec::new()
+            })
         },
-        |_, _| (),
+        |app, window| {
+            let windows: Vec<String> = app.webview_windows().into_keys().collect();
+            (thread::current().id(), window.label().to_owned(), windows)
+        },
     );
 
     let kept = Frame {
@@ -292,10 +289,9 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
     };
     assert_eq!(
         *asked.lock().unwrap(),
-        [(thread::current().id(), kept)],
+        [(main_thread, kept)],
         "read once, on the main thread, as the frame kept is built"
     );
-    let (label, windows) = met.lock().unwrap().take().expect("the window came");
     assert_eq!(label, MAIN);
     assert_eq!(windows, [MAIN], "the app's one window is the machine's");
 }
@@ -304,24 +300,18 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
 /// and the app end on: the window in its slot is told to the machine again.
 #[test]
 fn the_build_done_again_builds_no_second_window() {
-    let journal = tempfile::tempdir().unwrap();
-    let app = crate::tests::mock_app(journal.path(), test_app::screens);
-    let met = Arc::new(Mutex::new(None));
-    let meeting = Arc::clone(&met);
-    test_app::run_with_main_window(
-        app,
-        move |app, _| {
+    let (windows, slotted) = test_app::meet(
+        |home| crate::tests::mock_app(home, test_app::screens),
+        |app, _| {
             let slot = app.state::<MainWindow<MockRuntime>>().inner().clone();
             let page: Page<MockRuntime> = Arc::new(test_app::page);
             built(app, Frame::default(), &[], &slot, &page);
             let windows: Vec<String> = app.webview_windows().into_keys().collect();
             let slotted = slot.get().map(|window| window.label().to_owned());
-            *meeting.lock().unwrap() = Some((windows, slotted));
+            (windows, slotted)
         },
-        |_, _| (),
     );
 
-    let (windows, slotted) = met.lock().unwrap().take().expect("the window came");
     assert_eq!(windows, [MAIN], "one window");
     assert_eq!(slotted.as_deref(), Some(MAIN));
 }
@@ -355,13 +345,9 @@ fn next(phases: &Receiver<Value>) -> Value {
 /// phase as it was is not told again.
 #[test]
 fn the_page_hears_the_window_s_phase_as_it_stands_and_each_change_of_it() {
-    let journal = tempfile::tempdir().unwrap();
-    let app = crate::tests::mock_app(journal.path(), test_app::screens);
-    let heard = Arc::new(Mutex::new(None));
-    let hearing = Arc::clone(&heard);
-    test_app::run_with_main_window(
-        app,
-        move |app, _| {
+    let (n, heard) = test_app::meet(
+        |home| crate::tests::mock_app(home, test_app::screens),
+        |app, _| {
             let machine = app.state::<WindowFrame>();
             let n = once(&machine, |state| state.phase().settled).n;
             let (tell, phases) = channel();
@@ -395,12 +381,10 @@ fn the_page_hears_the_window_s_phase_as_it_stands_and_each_change_of_it() {
             machine.changed(at(6.0));
             once(&machine, |state| state.seen == Some(at(6.0)));
             let settled = next(&phases);
-            *hearing.lock().unwrap() = Some((n, [as_it_stands, moving, settled]));
+            (n, [as_it_stands, moving, settled])
         },
-        |_, _| (),
     );
 
-    let (n, heard) = heard.lock().unwrap().take().expect("the window came");
     let view = json!({ "width": 900.5, "height": 600.0 });
     assert_eq!(
         heard,
@@ -449,7 +433,6 @@ fn after_all(machine: &WindowFrame) -> State {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
-    let journal = tempfile::tempdir().unwrap();
     let page = |taller: u32| Size {
         width: 800.0,
         height: 572.0 + f64::from(taller),
@@ -460,12 +443,6 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
             |_| (),
         ))
     };
-    let app =
-        crate::tests::mock_app_showing(journal.path(), window, test_app::screens, move |_, _| {
-            Ok(page(
-                measured.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
-            ))
-        });
     // Not the test runtime's window, which reads as nothing at the origin.
     let away = Seen {
         at: Point { x: 5.0, y: 5.0 },
@@ -479,16 +456,17 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
         },
         fullscreen: false,
     };
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let telling = Arc::clone(&told);
-    test_app::run_with_main_window(
-        app,
+    let told = test_app::meet(
+        move |home| {
+            crate::tests::mock_app_showing(home, window, test_app::screens, move |_, _| {
+                Ok(page(
+                    measured.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+                ))
+            })
+        },
         move |app, window| {
             let machine = app.state::<WindowFrame>();
-            telling
-                .lock()
-                .unwrap()
-                .push(machine.state().borrow().value.seen);
+            let mut told = vec![machine.state().borrow().value.seen];
             let window = window.as_ref().window();
             for event in [
                 WindowEvent::Focused(true),
@@ -497,10 +475,10 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
             ] {
                 machine.changed(away);
                 on_window_event(&window, &event);
-                telling.lock().unwrap().push(after_all(&machine).seen);
+                told.push(after_all(&machine).seen);
             }
+            told
         },
-        |_, _| (),
     );
 
     let read = |taller| Seen {
@@ -513,7 +491,7 @@ fn the_window_s_changes_are_read_anew_and_told_to_its_machine() {
         fullscreen: false,
     };
     assert_eq!(
-        *told.lock().unwrap(),
+        told,
         [Some(read(0)), Some(away), Some(read(1)), Some(read(2))],
         "Built, Focused, Resized, Moved"
     );

@@ -62,6 +62,32 @@ pub fn main_window<R: Runtime>(app: &AppHandle<R>) -> WebviewWindow<R> {
         .expect("the window is in its slot before the machine is told")
 }
 
+/// What `read` makes of the app `build` builds on a home of its own, once
+/// its setup has run and its window came — as the page meets it. The app
+/// runs on a thread of its own, its main thread, where `build` and `read`
+/// run too; a test's home (`paths::keepdeck_home`) is that thread's.
+/// Answered as soon as `read` is done: the test runtime's loop sleeps a
+/// second after each message it takes, and its end is waited for by nobody.
+#[cfg(test)]
+pub fn meet<T: Send + 'static>(
+    build: impl FnOnce(&std::path::Path) -> tauri::App<MockRuntime> + Send + 'static,
+    read: impl FnOnce(&AppHandle<MockRuntime>, &WebviewWindow<MockRuntime>) -> T + Send + 'static,
+) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let home = tempfile::tempdir().expect("a home for the app");
+        let app = build(home.path());
+        run_with_main_window(
+            app,
+            move |app, window| {
+                let _ = tell.send(read(app, window));
+            },
+            |_, _| (),
+        );
+    });
+    told.recv().expect("the app came and was read: its thread says why not")
+}
+
 /// `app` run on the test runtime until `with` has had the window its
 /// machine built, `on_event` hearing every event as the app's run handler
 /// does; then the window goes, and with the test runtime's last window, the
@@ -72,31 +98,22 @@ pub fn run_with_main_window(
     with: impl FnOnce(&AppHandle<MockRuntime>, &WebviewWindow<MockRuntime>) + 'static,
     mut on_event: impl FnMut(&AppHandle<MockRuntime>, tauri::RunEvent) + 'static,
 ) {
-    use std::sync::mpsc::{channel, TryRecvError};
-    let (came, window) = channel();
-    let mut came = Some(came);
     let mut with = Some(with);
+    let started = std::time::Instant::now();
     app.run(move |app, event| {
-        match event {
-            tauri::RunEvent::Ready => {
-                if let Some(came) = came.take() {
-                    let app = app.clone();
-                    std::thread::spawn(move || {
-                        let _ = came.send(main_window(&app));
-                    });
+        if matches!(event, tauri::RunEvent::MainEventsCleared) && with.is_some() {
+            // Once the hook, on this thread, has filled the slot, the
+            // machine has only to say so: waited for here, not a pass of
+            // the loop later.
+            if app.state::<MainWindow<MockRuntime>>().get().is_some() {
+                let main = main_window(app);
+                if let Some(with) = with.take() {
+                    with(app, &main);
                 }
+                main.destroy().expect("the window goes");
+            } else {
+                assert!(started.elapsed() < PATIENCE, "the machine's window never came");
             }
-            tauri::RunEvent::MainEventsCleared if with.is_some() => match window.try_recv() {
-                Ok(main) => {
-                    if let Some(with) = with.take() {
-                        with(app, &main);
-                    }
-                    main.destroy().expect("the window goes");
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => panic!("the machine's window never came"),
-            },
-            _ => {}
         }
         on_event(app, event);
     });
