@@ -31,7 +31,7 @@ import type { PaneActivity } from "../../domain/status";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
 import { createMailManager, type MailManager } from "./mailManager";
-import { createMailWake, ringsBell } from "./wakeChannel";
+import { createMailWake, typesInto } from "./wakeChannel";
 import { createMembershipWatch } from "./membershipWatch";
 import { createTeamPresence } from "./teamPresence";
 
@@ -320,7 +320,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
     // labelled channel. Having a renderer is not the same thing: kimi has
     // one and asks only as a turn starts.
     asksAtTurnEnd: (paneId) => collectsAtTurnEnd(statusOfPane(paneId)?.mail),
-    ringsBell: (paneId) => ringsBell(bell, paneId),
+    typesInto: (paneId, lost) => typesInto(bell, paneId, lost),
     // The lifecycle's fence at the hook's claim and at a hand-over coming
     // back: a pane it forgot, read with its workspace and team off the deck.
     forgotten: (paneId) => {

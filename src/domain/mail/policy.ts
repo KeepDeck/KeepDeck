@@ -78,10 +78,10 @@ export type MailHoldReason =
  * CONTEXT — a briefing — is neither. It states where a pane STANDS.
  *
  * It is never typed in: pasted, it reads as something the person wrote,
- * which is the exact opposite of the only thing it says. Nor is a nudge
- * typed for it ([`mayWakeFor`]); a pane woken without typing comes for it as
- * for any message, and takes it as context rather than as words to act on
- * (each CLI's renderer splits the two).
+ * which is the exact opposite of the only thing it says. It wakes a pane as
+ * any message does — only a typed nudge for it waits for the pane to be at
+ * its prompt ([`mayWakeFor`]) — and the agent takes it as context rather
+ * than as words to act on (each CLI's renderer splits the two).
  *
  * And it never expires, because it cannot go stale. A briefing is as true an
  * hour later as it was when the team formed — and an agent that takes no
@@ -95,20 +95,31 @@ export function isStandingContext(kind: MailKind): boolean {
 }
 
 /**
- * Whether the deck may wake a pane for `mail`, given whether that wake is
- * `typed` into its terminal.
+ * Whether the deck may wake a pane for `mail` now, given whether that wake
+ * is `typed` into its terminal and what the pane last said.
  *
  * Not for what the message says — for when it arrives. Every pane is handed
- * a briefing the moment it starts, so a typed nudge for one lands in a TUI
+ * a briefing the moment it starts, so a nudge typed for one lands in a TUI
  * still drawing itself: observed leaving KeepDeck's line in a starting Codex
- * composer, and in two freshly started teammates' at once. Such a pane
- * collects its briefing on its own first turn. A wake that types nothing —
- * a doorbell its agent's plugin answers, a Mod starting the turn from inside
- * — may come for anything: briefings once waited for it too, and an idle
- * opencode pane moved into a team sat an hour without knowing.
+ * composer, and in two freshly started teammates' at once. So a typed nudge
+ * for a briefing waits until the agent has said it is at its prompt — codex
+ * and kimi both say so once their TUI is up (OSC 7501), before anybody has
+ * written to them. A wake that types nothing — a doorbell its agent's plugin
+ * answers, a Mod starting the turn from inside — may come at once. Briefings
+ * once waited for a turn instead, and an idle opencode pane moved into a
+ * team sat an hour without knowing.
  */
-export function mayWakeFor(mail: Mail, typed: boolean): boolean {
-  return !typed || !isStandingContext(mail.kind);
+export function mayWakeFor(
+  mail: Mail,
+  typed: boolean,
+  activity: PaneActivity | undefined,
+): boolean {
+  return !typed || !isStandingContext(mail.kind) || atItsPrompt(activity);
+}
+
+/** The agent has said it sits at its prompt with nothing running. */
+function atItsPrompt(activity: PaneActivity | undefined): boolean {
+  return activity?.state === "ready" || activity?.state === "done";
 }
 
 /**
@@ -387,7 +398,8 @@ export function decideDelivery(
   // See [`parkedOnAPrompt`] for why this outranks everything below it.
   if (parkedOnAPrompt(activity)) return { kind: "hold", reason: "permission" };
   // No clause for the kind either: whether a pane should come for what
-  // waits does not depend on what it is (see [`isStandingContext`]).
+  // waits does not depend on what it is. Only WHEN a nudge may be typed for
+  // it does, and that is asked after this ([`mayWakeFor`]).
   // An agent with NO labelled channel gets the nudge and nothing else: it
   // has to come and ask through MCP, and the wake line says so in words.
   //

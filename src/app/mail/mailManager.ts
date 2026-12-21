@@ -193,10 +193,11 @@ export interface MailManagerDeps {
    * True means a running turn is worth waiting out — the answer given at
    * that boundary is labelled, and a paste is not. */
   asksAtTurnEnd?(paneId: string): boolean;
-  /** Whether `wake` rings a bell this pane's agent answers instead of typing
-   * into its terminal ([`mayWakeFor`]). Absent reads as typing, the floor
-   * every CLI meets. */
-  ringsBell?(paneId: string): boolean;
+  /** Whether `wake(paneId, lost)` types into the pane's terminal rather than
+   * ringing a bell its agent answers ([`mayWakeFor`]) — the channel's own
+   * answer, not a copy of it. Absent reads as typing, the floor every CLI
+   * meets. */
+  typesInto?(paneId: string, lost: boolean): boolean;
   /** Whether the lifecycle has forgotten this pane — its close under way,
    * the command to forget its queue maybe not carried yet. Its hook takes
    * nothing more. */
@@ -342,7 +343,7 @@ function earlier(a: number | null, b: number | null): number | null {
 export function createMailManager(deps: MailManagerDeps): MailManager {
   const limits = deps.limits ?? MAIL_LIMITS;
   const asksAtTurnEnd = deps.asksAtTurnEnd ?? (() => false);
-  const ringsBell = deps.ringsBell ?? (() => false);
+  const typesInto = deps.typesInto ?? (() => true);
   const now = deps.now ?? (() => Date.now());
   const schedule =
     deps.schedule ??
@@ -746,8 +747,8 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         const lost = lostWakes.has(paneId);
         // Stepped over, not a stop: the pane collects it on its own turn,
         // and what is behind it may still wake the pane.
-        if (!mayWakeFor(head, lost || !ringsBell(paneId))) {
-          log.debug("web:mail", `no nudge typed for it, the pane collects it itself: ${trace(head)}`);
+        if (!mayWakeFor(head, typesInto(paneId, lost), deps.activityOf(paneId))) {
+          log.debug("web:mail", `no nudge typed for it before the pane is at its prompt: ${trace(head)}`);
           index += 1;
           continue;
         }

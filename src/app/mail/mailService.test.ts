@@ -533,6 +533,27 @@ describe("mail service — a briefing follows membership", () => {
     expect(h.waitingFor("pane-2")).toEqual(["team"]);
   });
 
+  it("rings a bridge pane for its briefing at once, and types for a starting terminal pane only once it is up", () => {
+    // An idle opencode teammate moved into a team sat an hour without its
+    // briefing. A ring types nothing; a typed nudge waits for the TUI.
+    const bridge = { normalize: () => null, attribute: () => null, wake: "bridge" } as AgentStatus;
+    const rung = setup(() => bridge);
+    rung.reports("pane-1", { state: "started", since: 1 });
+    rung.reports("pane-2", { state: "started", since: 1 });
+    rung.rosterBecomes([lead(), impl()]);
+    expect([...rung.rung].sort()).toEqual(["pane-1", "pane-2"]);
+    expect(rung.woken).toEqual([]);
+
+    const typed = setup();
+    typed.reports("pane-1", { state: "started", since: 1 });
+    typed.reports("pane-2", { state: "started", since: 1 });
+    typed.rosterBecomes([lead(), impl()]);
+    expect(typed.woken).toEqual([]);
+    typed.reports("pane-2", { state: "ready", since: 2 });
+    expect(typed.woken).toEqual(["pane-2"]);
+    expect(typed.rung).toEqual([]);
+  });
+
   it("re-briefs the members already there when one joins, so the roster names the newcomer", () => {
     // A briefing states the roster, and a roster with a member missing sends
     // the lead writing to nobody: everyone already there hears of a join,

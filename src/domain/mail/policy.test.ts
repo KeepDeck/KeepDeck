@@ -137,12 +137,10 @@ describe("decideDelivery", () => {
     // CLI's input queue behind whatever the person was typing, and takes
     // their unsent text with it when it finally submits. The kind still
     // decides who is left owing an answer — it decides nothing here.
-    for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
-      expect(decideDelivery(working, true), kind).toEqual({
-        kind: "hold",
-        reason: "turn-boundary",
-      });
-    }
+    expect(decideDelivery(working, true)).toEqual({
+      kind: "hold",
+      reason: "turn-boundary",
+    });
   });
 
   it("waits only while a turn is RUNNING — nothing else brings a boundary", () => {
@@ -259,12 +257,25 @@ describe("decideHandover", () => {
     }
   });
 
-  it("types a nudge for anything but a briefing, and rings for anything", () => {
+  it("types a nudge for a briefing only once the pane is at its prompt", () => {
+    const started: PaneActivity = { state: "started", since: 1 };
+    const ready: PaneActivity = { state: "ready", since: 1 };
+    const briefing = mail({ kind: "team" });
+    // Traffic is typed for whatever the pane last said; a ring for anything.
     for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
-      expect(mayWakeFor(mail({ kind }), true), kind).toBe(true);
+      for (const activity of [undefined, started, working, ready, done]) {
+        expect(mayWakeFor(mail({ kind }), true, activity), `${kind} / ${String(activity?.state)}`).toBe(true);
+      }
     }
-    expect(mayWakeFor(mail({ kind: "team" }), true)).toBe(false);
-    expect(mayWakeFor(mail({ kind: "team" }), false)).toBe(true);
+    for (const activity of [undefined, started, working, ready, done]) {
+      expect(mayWakeFor(briefing, false, activity), String(activity?.state)).toBe(true);
+    }
+    // A briefing arrives as the TUI starts: typed only once it says it is up.
+    expect(mayWakeFor(briefing, true, undefined)).toBe(false);
+    expect(mayWakeFor(briefing, true, started)).toBe(false);
+    expect(mayWakeFor(briefing, true, working)).toBe(false);
+    expect(mayWakeFor(briefing, true, ready)).toBe(true);
+    expect(mayWakeFor(briefing, true, done)).toBe(true);
   });
 
   it("ends the nudging for every kind once the window has passed", () => {
