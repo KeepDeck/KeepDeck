@@ -694,7 +694,8 @@ fn the_turn_that_releases_a_written_body_asks_for_the_next_write_behind_others()
     {
         held.push(reserved);
     }
-    // One turn: the write's answer, then the window's look.
+    // One message: the write's answer, whose handling takes the window's
+    // turn, then the window's look, which asks nothing anew.
     assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
     let screen = feeder.screen.as_ref().expect("the screen");
     assert_eq!(
@@ -730,6 +731,90 @@ fn the_turn_that_releases_a_written_body_asks_for_the_next_write_behind_others()
     drop(held.remove(0));
     assert!(woken.try_recv().is_err(), "the other's new request waits behind");
     assert!(pump(&mut feeder, &inbound).1, "A's request, kept in its place, admitted");
+}
+
+/// What A's inbox holds now handled as messages, with none of the replies
+/// waiting ahead of it taken: a write's answer stays there.
+fn handled(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
+    for _ in 0..1_000 {
+        let Ok(message) = inbound.try_recv() else {
+            return;
+        };
+        assert!(feeder.handle(message) == Flow::On);
+    }
+    panic!("the inbox never emptied");
+}
+
+/// A record written lets the window take its turn in the handling of its
+/// answer, ahead of the output that waits in the inbox: the next write is
+/// out, taken by the tail the history had before that output, and it is
+/// the one write of A's out.
+#[test]
+fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
+    // A's history packed with no slot of A's own; the other terminal lets
+    // every slot go and asks for none: the budget is empty.
+    let WriteWaiting {
+        mut feeder,
+        inbound,
+        packer,
+        held,
+        _heard,
+        _dir,
+        ..
+    } = history_packed();
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    drop(held);
+    // The oldest body's write admitted, and what the window posted handled
+    // as the run loop would, with the write's answer not taken.
+    handled(&mut feeder, &inbound);
+    feeder.window_facts_changed();
+    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+    handled(&mut feeder, &inbound);
+    let Phase::Active {
+        attempt: oldest, ..
+    } = feeder.spilling.phase()
+    else {
+        panic!("the oldest body's write out, not {:?}", feeder.spilling.phase());
+    };
+    // The worker writes it; its answer waits ahead of the inbox, and the
+    // program's output comes next.
+    worker_done(&packer);
+    let protected = |feeder: &Feeder| {
+        let screen = feeder.screen.as_ref().expect("the screen");
+        screen.protected_tail(WINDOW_ROWS).expect("the tail")
+    };
+    let before = protected(&feeder);
+    assert!(feeder.receive(Inbound::Output(lines(6_000..6_030))) == Flow::On);
+    let after = protected(&feeder);
+    assert_ne!(before, after, "the output moves the protected tail");
+    let screen = feeder.screen.as_ref().expect("the screen");
+    assert_eq!(
+        screen.held_records().records.first().map(|record| record.first),
+        Some(LineNo(0)),
+        "the oldest block's record accepted"
+    );
+    assert_eq!(
+        body_holding(&screen.window_facts(WINDOW_ROWS), LineNo(0)),
+        None,
+        "its body released"
+    );
+    let Phase::Active { attempt, tail } = feeder.spilling.phase() else {
+        panic!(
+            "the next write out before the output, not {:?}",
+            feeder.spilling.phase()
+        );
+    };
+    assert_ne!(attempt, oldest, "a new attempt");
+    assert_eq!(tail, before, "taken by the tail from before the output");
+    // The continuation the window posted after finds the write out: no
+    // other is asked for.
+    handled(&mut feeder, &inbound);
+    assert_eq!(
+        feeder.spilling.phase(),
+        Phase::Active { tail, attempt },
+        "the one write of A's out"
+    );
+    assert!(!packer.is_waiting(feeder.sender, Kind::Write));
 }
 
 #[test]

@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -83,7 +84,10 @@ impl Feeder {
     /// touch the current VT cell or reservation.
     /// Synchronous take and finish outcomes are queued back into the same
     /// loop rather than recursing per skipped block or recorded result.
-    fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) {
+    /// Whether VT accepted the record of the attempt it finished; its job and
+    /// reservation are let go by then.
+    fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) -> bool {
+        let mut stored = false;
         let mut pending = VecDeque::from([(event, settlement)]);
         while let Some((event, mut settlement)) = pending.pop_front() {
             let Next { state, effects } = spilling::update(&self.spilling, event);
@@ -115,6 +119,10 @@ impl Feeder {
                             if AttemptId(reserve.id) == attempt {
                                 if let Some(receipt) = settlement.receipt.take() {
                                     let event = self.finish_spill(attempt, receipt, reserve);
+                                    stored |= matches!(
+                                        event,
+                                        Event::Finished { accepted: true, .. }
+                                    );
                                     pending.push_back((event, Settlement::default()));
                                 }
                             }
@@ -161,6 +169,7 @@ impl Feeder {
                 }
             }
         }
+        stored
     }
 
     /// Executes one `Take` decision for the body `target`, whose oldest held
@@ -307,6 +316,14 @@ impl Feeder {
 
     /// Translates one worker write result into the domain machine's event
     /// and lets it decide whether to finish, refuse, cancel or continue.
+    ///
+    /// A record VT accepted lets its job and reservation go: the window
+    /// takes its turn now, in this handling, ahead of the output that waits
+    /// in the inbox, rather than behind it on a continuation — its body
+    /// released and the next write asked for. The turn is the one a pending
+    /// continuation would take, which finds nothing to do then unless this
+    /// one made progress. A refusal, a failure, a stale or foreign answer
+    /// waits for that continuation as before.
     pub(super) fn spill_written(&mut self, result: SpillWriteResult) -> Flow {
         let SpillWriteResult {
             sender,
@@ -347,12 +364,15 @@ impl Feeder {
                 failure: WriteFailure::Stopped(Stop::Failed),
             },
         };
-        self.apply_spill_outcome(event, settlement);
+        let stored = self.apply_spill_outcome(event, settlement);
         self.window_facts_changed();
         #[cfg(feature = "bench-window")]
         {
             let accepted = self.window_written() > accepted_before;
             self.passage_answered(handled, accepted);
+        }
+        if stored && !self.closing.load(Ordering::Relaxed) {
+            return self.window_turn();
         }
         Flow::On
     }
