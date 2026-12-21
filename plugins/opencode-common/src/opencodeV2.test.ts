@@ -850,10 +850,15 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "should wait" }]);
     });
 
-    const ring = async () => {
+    /** Ring, and have it heard before this returns, whatever the real
+     * watcher does with the write: it can drop the event, and the heartbeat
+     * that finds the file then would move the clock these cases order things
+     * by. How a ring is noticed is doorbell.test.ts's. */
+    const ring = () => {
       const wake = join(dir, "mail.wake");
       writeFileSync(wake, "");
-      await until(() => !existsSync(wake));
+      for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
+      expect(existsSync(wake)).toBe(false);
     };
 
     it.each(["before", "after"])("opens the first conversation for a ring %s the first screen", async (when) => {
@@ -875,7 +880,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       if (when === "after") {
         await reported();
         expect(created).toEqual([]);
-        await ring();
+        ring();
       }
       await advance(HEARTBEAT_MS);
       await until(() => existsSync(join(dir, "show.json")));
@@ -883,7 +888,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       await reported();
       expect(asks()).toBe(0);
       // Repeated wake while navigation is pending cannot start another session.
-      await ring();
+      ring();
       await show({ route: "session", sessionID: "ses_made1" });
       await until(() => prompts.length > 0);
       await reported();
@@ -898,7 +903,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       await setup(context);
       await show({ route: "home" });
       pending.push({ v: 1, prompt: "first task" });
-      await ring();
+      ring();
       bus.push("session.created", { sessionID: "ses_user" });
       await until(() => posted().includes("session.bound"));
       const mine = { sessionID: "ses_user", prompt: { text: "hello" } };
@@ -915,7 +920,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, created } = createContext();
       await setup(context);
       await show({ route: "home" });
-      await ring();
+      ring();
       await show({ route: "other" });
       expect(created).toEqual([]);
       await show({ route: "home" });
@@ -929,13 +934,9 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, created } = createContext();
       const cleanup = await setup(context);
       await show({ route: "home" });
-      // Deliver the notification synchronously so cleanup runs while the
-      // opening is pending. The before/after cases exercise real delivery.
+      // The cleanup runs while the opening is pending.
       const timers = vi.getTimerCount();
-      const wake = join(dir, "mail.wake");
-      writeFileSync(wake, "");
-      for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
-      expect(existsSync(wake)).toBe(false);
+      ring();
       expect(vi.getTimerCount()).toBe(timers + 1);
       present(cleanup, "the cleanup")();
       expect(vi.getTimerCount()).toBe(0);
@@ -964,7 +965,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       }, 20);
       try {
         pending.push({ v: 1, context: "brief", prompt: "after /new" });
-        writeFileSync(join(dir, "mail.wake"), "");
+        ring();
         // The courier waits on its own clock for the session to come on
         // screen: once the TUI showed it, a heartbeat's time sees it there.
         await showed;
