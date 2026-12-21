@@ -7,7 +7,7 @@
      card and the ember canvas resolve one value instead of repeating it.
 
      Four are existing app tokens. Epic is chartPalette's spare violet
-     (SPARE_SLOTS[2]) written out, for the same reason chartPalette itself
+     (SPARE_SLOTS[1]) written out, for the same reason chartPalette itself
      writes out its chrome inks: the two live in different languages and cannot
      import each other — keep in sync with src/domain/usage/chartPalette.ts. */
   --rarity-uncommon: var(--kd-ok);
