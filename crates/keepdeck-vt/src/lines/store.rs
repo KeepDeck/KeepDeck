@@ -1218,7 +1218,11 @@ impl LineStore {
 
     /// The invariants the fuzzing checks: the sums agree with the lines,
     /// numbers rise, every block holds a line, no block holds more than a
-    /// block's lines, and only the last is open.
+    /// block's lines, and only the last is open. A block's lines are
+    /// numbered from its base by their index, so a record's lie in
+    /// `base..base + lines`, its fragments keep its base and only they share
+    /// its `made`: whatever stands between two fragments — lines a reprint
+    /// wrote anew — is numbered inside the record too, as numbers rise.
     #[cfg(test)]
     pub(crate) fn check(&self) -> Result<(), String> {
         use super::block::tests::{index_owners, recorded_index_ptr};
@@ -1227,6 +1231,12 @@ impl LineStore {
         let mut next = None;
         for (at, block) in self.blocks.iter().enumerate() {
             block.check(at, at + 1 == self.blocks.len())?;
+            if block.base.checked_add(block.len() as u64).is_none() {
+                return Err(format!(
+                    "block {at} lines from {} pass the last number",
+                    block.base
+                ));
+            }
             if next.is_some_and(|next| block.number(block.front) < next) {
                 return Err(format!("block {at}'s numbers go back"));
             }

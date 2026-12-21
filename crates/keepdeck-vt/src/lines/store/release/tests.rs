@@ -2,13 +2,13 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::{ReleaseReady, ReleaseRefusal};
-use crate::lines::block::tests::{index_owners, packed_owner};
+use crate::lines::block::tests::{index_owners, packed_owner, recorded_of};
 use crate::lines::pack::unpack_count;
 use crate::lines::store::tests::{
     close_reprint, line_texts, row_of, scanned, scanned_toward, SPILL,
 };
-use crate::lines::store::ScanStop;
-use crate::lines::tests::{pack_all, printed, texts};
+use crate::lines::store::{ScanStop, WindowAction, WindowOutcome};
+use crate::lines::tests::{pack_all, printed, styled_store, texts};
 use crate::lines::{Closed, LineNo, LineStore, Need, Toward};
 use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
@@ -113,6 +113,170 @@ fn split_store() -> LineStore {
     );
     assert_eq!(store.blocks.len(), 3, "two fragments and one plain line");
     store
+}
+
+/// Cuts held lines through `through` from the front as the window policy
+/// does, nothing protected.
+fn cut_front(store: &mut LineStore, action: fn(LineNo) -> WindowAction, through: u64) {
+    let tail = store
+        .protected_tail(store.width(), 0)
+        .expect("no row is protected");
+    let outcome = store.apply_window(action(LineNo(through)), 0, tail);
+    assert!(
+        matches!(outcome, WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)),
+        "the cut through {through} is applied: {outcome:?}"
+    );
+}
+
+#[test]
+fn a_record_s_lines_stay_in_its_bounds_with_other_blocks_between_its_fragments() {
+    let mut store = split_store();
+    let record = store.blocks[0].made;
+    let between = store.blocks[1].made;
+    let mades: Vec<u64> = store.blocks.iter().map(|block| block.made).collect();
+    assert_eq!(mades, [record, between, record], "a plain line between two fragments");
+    assert!(recorded_of(&store.blocks[1]).is_none());
+    let (base, lines) = (store.blocks[0].base, store.blocks[0].len() as u64);
+    let plain = &store.blocks[1];
+    assert!(
+        base <= plain.number(plain.front) && plain.end_number() <= base + lines,
+        "the line between is numbered inside the record"
+    );
+    store.check().expect("the split store is valid");
+
+    // Reprinted again, line 12 changed: a third fragment, and a new block
+    // between two of them besides the old one.
+    let end = store.high();
+    store.set_aside(end);
+    for (at, number) in (10..=20).enumerate() {
+        let row = match number {
+            12 => row_of(998),
+            15 => row_of(999),
+            _ => simple_row(number, cells_for(number)),
+        };
+        store.push(&[row], end + at as u64, Some(1));
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: end,
+            changed: vec![LineNo(12)],
+        }
+    );
+    assert_eq!(
+        store
+            .blocks
+            .iter()
+            .filter(|block| block.made == record)
+            .count(),
+        3,
+        "three fragments of one record"
+    );
+    store.check().expect("a second reprint leaves a valid store");
+
+    for width in [4, 2, 8] {
+        store.set_width(width).expect("the body is available");
+        store.check().expect("the resized store is valid");
+    }
+    cut_front(&mut store, |through| WindowAction::Trim { through }, 11);
+    store.check().expect("a trim inside the first fragment leaves a valid store");
+    cut_front(&mut store, |through| WindowAction::Evict { through }, 15);
+    store.check().expect("an eviction past the lines between leaves a valid store");
+    store.set_limit(2);
+    assert_eq!(store.fit(0), 0);
+    store.check().expect("the limit's cut leaves a valid store");
+    store.evict_all();
+    store.check().expect("the cleared store is valid");
+    assert_eq!(store.lines(), 0);
+}
+
+#[test]
+fn a_reprint_across_two_records_keeps_each_line_in_its_own() {
+    let (mut store, _) = accepted_store_sections(
+        8,
+        |number| (vec![simple_row(number, cells_for(number))], Some(1)),
+        SPILL,
+    );
+    for number in 256..=512 {
+        store.push(&[simple_row(number, cells_for(number))], number, Some(1));
+    }
+    pack_all(&mut store);
+    accept_record(&mut store, Reserve { id: SPILL.id + 1, ..SPILL });
+    let (first, second) = (store.blocks[0].made, store.blocks[1].made);
+    assert!(recorded_of(&store.blocks[1]).is_some(), "the second record");
+
+    // The last line of the first record and the first of the second
+    // changed: one new block holds both, across the records' border.
+    let end = store.high();
+    store.set_aside(end);
+    for (at, number) in (250..=262).enumerate() {
+        let row = match number {
+            255 | 256 => row_of(900 + number),
+            _ => simple_row(number, cells_for(number)),
+        };
+        store.push(&[row], end + at as u64, Some(1));
+    }
+    assert_eq!(
+        store.close_frame(10),
+        Closed::Matched {
+            next: end,
+            changed: vec![LineNo(255), LineNo(256)],
+        }
+    );
+    store.check().expect("a reprint across two records leaves a valid store");
+    let mades: Vec<u64> = store.blocks.iter().map(|block| block.made).collect();
+    assert_eq!(mades.len(), 3);
+    assert_eq!((mades[0], mades[2]), (first, second));
+    let across = &store.blocks[1];
+    assert!(![first, second].contains(&across.made));
+    assert_eq!(
+        (across.number(across.front), across.end_number()),
+        (255, 257)
+    );
+}
+
+#[test]
+fn check_finds_a_fragment_past_its_record() {
+    let mut store = split_store();
+    let len = store.blocks[2].len();
+    store.blocks[2].end = len + 1;
+    assert_eq!(
+        store.check(),
+        Err(format!("block 2 holds 16..{} of {len}", len + 1))
+    );
+}
+
+#[test]
+fn check_finds_lines_numbered_past_the_last_number() {
+    let mut store = styled_store(3);
+    store.blocks[0].base = u64::MAX - 1;
+    assert_eq!(
+        store.check(),
+        Err(format!("block 0 lines from {} pass the last number", u64::MAX - 1))
+    );
+}
+
+#[test]
+fn check_finds_a_made_shared_by_blocks_without_a_record() {
+    let mut store = styled_store(crate::lines::block::BLOCK_LINES as u64 + 10);
+    assert_eq!(store.blocks.len(), 2);
+    let made = store.blocks[0].made;
+    store.blocks[1].made = made;
+    assert_eq!(
+        store.check(),
+        Err(format!("block 0 made {made} is shared without a record"))
+    );
+}
+
+#[test]
+fn check_finds_a_plain_block_with_a_fragment_s_made() {
+    let mut store = split_store();
+    let made = store.blocks[0].made;
+    store.blocks[1].made = made;
+    assert_eq!(
+        store.check(),
+        Err(format!("block 15 made {made} does not share the recorded index"))
+    );
 }
 
 #[test]
