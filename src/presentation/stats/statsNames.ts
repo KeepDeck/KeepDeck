@@ -22,9 +22,9 @@ export function foldedName(row: Pick<BreakdownRow, "folded">): GroupName {
 
 /**
  * Model groups by the catalogue's name. Two groups can share one — two
- * providers serving the same model, or one model under two CLIs — and only
- * then does each name carry its provider (else its agent), so a list never
- * shows two identical lines.
+ * providers serving the same model, or one booked before per-model usage
+ * under its display name — and only then does each name carry its provider,
+ * else the agent that ran it last.
  */
 export function modelNames(rows: readonly BreakdownRow[]): Map<string, GroupName> {
   const nameOf = (row: BreakdownRow) => modelLabel(row.latest.model, row.latest.modelName);

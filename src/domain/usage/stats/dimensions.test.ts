@@ -3,12 +3,12 @@ import { usageEvent } from "../history/event.testSupport";
 import { dimensionKey } from "./dimensions";
 
 describe("breakdown keys", () => {
-  it("keeps two providers of one model apart, and one model under two CLIs apart", () => {
+  it("keeps two providers of one model apart, and one model under two CLIs together", () => {
     const zai = usageEvent({ agent: "opencode", model: "zai/glm-5.3", modelName: "GLM-5.3" });
     const own = usageEvent({ agent: "opencode", model: "opencode/glm-5.3", modelName: "GLM-5.3" });
     const other = usageEvent({ agent: "kimi", model: "zai/glm-5.3", modelName: "GLM-5.3" });
-    const keys = new Set([zai, own, other].map((row) => dimensionKey("model", row)));
-    expect(keys.size).toBe(3);
+    expect(dimensionKey("model", zai)).not.toBe(dimensionKey("model", own));
+    expect(dimensionKey("model", zai)).toBe(dimensionKey("model", other));
   });
 
   it("keys a session by agent and id — the same id under two CLIs is two sessions", () => {

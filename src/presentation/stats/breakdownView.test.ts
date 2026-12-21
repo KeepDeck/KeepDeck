@@ -102,6 +102,17 @@ describe("the Breakdown table", () => {
     ]);
   });
 
+  it("lists a model two agents ran once, its bar split between them and both their sessions under it", () => {
+    const rows = [
+      { agent: "claude", model: "openrouter/qwen", sessionId: "s1", paneName: "one", costUsd: 3 },
+      { agent: "codex", model: "openrouter/qwen", sessionId: "s2", paneName: "two", costUsd: 1 },
+    ];
+    const [group, ...sessions] = view(rows, { dimension: "model", open: "openrouter/qwen" }).rows;
+    expect(group).toMatchObject({ name: "openrouter/qwen", source: null, amount: "≈$4.00" });
+    expect(group?.split.map((part) => [part.agent, part.weight])).toEqual([["claude", 3], ["codex", 1]]);
+    expect(sessions.map((session) => session.name)).toEqual(["one", "two"]);
+  });
+
   it("opens a group into every one of its sessions, right under it, and closes it on a second click", () => {
     const rows = ["s1", "s2", "s3", "s4", "s5"].map((sessionId, i) => ({ sessionId, paneName: sessionId, costUsd: 9 - i }));
     const closed = view(rows);
@@ -121,14 +132,14 @@ describe("the Breakdown table", () => {
   });
 
   it("keys every row apart in the table's one list, a session under its group", () => {
-    // Grouped by model, a group's key is agent and model, a session's agent
-    // and session id: a model named like a session would share its key.
+    // Grouped by model, a group's key is the model, a session's its agent
+    // and id: a model keyed like a session would share its key.
     const rows = [
       { model: "m1", sessionId: "s1", costUsd: 2 },
-      { model: "s1", sessionId: "s2", costUsd: 1 },
+      { model: "codex\0s1", modelName: "twin", sessionId: "s2", costUsd: 1 },
     ];
-    const opened = view(rows, { dimension: "model", open: "codex\0m1" }).rows;
-    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["s1", false]]);
+    const opened = view(rows, { dimension: "model", open: "m1" }).rows;
+    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["twin", false]]);
     const keys = opened.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
   });

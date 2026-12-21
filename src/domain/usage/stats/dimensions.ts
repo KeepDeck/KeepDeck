@@ -22,8 +22,8 @@ export function dimensionKey(dimension: StatsDimension, row: UsageRow, teams: Te
       return row.agent;
     case "model":
       // The booked key carries its provider, so two providers serving one
-      // model stay two groups; the agent keeps two CLIs on one key apart.
-      return `${row.agent}\0${row.model ?? ""}`;
+      // model stay two groups. Which CLI ran it is the agent dimension's.
+      return row.model ?? "";
     case "session":
       return usageSessionKey(row);
   }
