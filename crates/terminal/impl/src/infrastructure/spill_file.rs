@@ -1,6 +1,12 @@
 //! One prepared history block in its own file inside an isolated directory.
 //! The directory keeps the registered records and their accounting; an
 //! individual file performs only its own file I/O.
+//!
+//! Each record is counted once from its registration to its removal: its
+//! length, which the quota goes by, and apart from it the room its file takes
+//! on the disk, read from the file's metadata once it is written. A record
+//! asked to go, or a failed write's leftover, counts until its file is gone.
+//! What was reserved for a write and not written counts nowhere here.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -137,19 +143,21 @@ pub(crate) enum CloseOutcome {
     Held,
 }
 
-/// One complete registered record: its file, active read holds, and whether
-/// the last fragment has asked for removal.
+/// One complete registered record: its file, active read holds, whether
+/// the last fragment has asked for removal, and the room its file takes.
 struct Registered {
     file: Arc<SpillFile>,
     reads: usize,
     removing: bool,
+    allocated: Option<u64>,
 }
 
 /// One failed write's leftover file, kept only so an explicit removal can
-/// retry its cleanup with the bytes actually written.
+/// retry its cleanup with the bytes actually written, and the room it takes.
 struct Leftover {
     path: PathBuf,
     bytes: u64,
+    allocated: Option<u64>,
 }
 
 /// A record in the registry: complete and readable, or a failed write's file
@@ -159,12 +167,58 @@ enum Record {
     Leftover(Leftover),
 }
 
+impl Record {
+    /// Its bytes as written.
+    fn len(&self) -> u64 {
+        match self {
+            Record::Complete(entry) => entry.file.descriptor.record_len,
+            Record::Leftover(leftover) => leftover.bytes,
+        }
+    }
+
+    /// The room its file takes on the disk, if that is known.
+    fn allocated(&self) -> Option<u64> {
+        match self {
+            Record::Complete(entry) => entry.allocated,
+            Record::Leftover(leftover) => leftover.allocated,
+        }
+    }
+
+    /// Whether its file is to go: asked for, or a leftover of a failed write.
+    fn pending(&self) -> bool {
+        match self {
+            Record::Complete(entry) => entry.removing,
+            Record::Leftover(_) => true,
+        }
+    }
+}
+
+/// What the history files of a session directory take, as its registry
+/// counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Usage {
+    /// How many files.
+    pub(crate) files: usize,
+    /// Their bytes as written.
+    pub(crate) bytes: u64,
+    /// Of those, the bytes of files that are to go and are not gone yet.
+    pub(crate) pending: u64,
+    /// The room they take on the disk; none while that of one is unknown.
+    pub(crate) allocated: Option<u64>,
+}
+
 /// The owner's registry and accounting, kept in one shared state so a read
 /// task can release its hold without borrowing the directory.
 #[derive(Default)]
 struct Registry {
     records: BTreeMap<FileKey, Record>,
     bytes: u64,
+    /// Of `bytes`, those of the records that are pending.
+    pending: u64,
+    /// The room taken by the records it is known of.
+    allocated: u64,
+    /// How many records take room unknown.
+    unmeasured: usize,
     lifecycle: Lifecycle,
     quota: Option<Arc<Quota>>,
 }
@@ -193,7 +247,10 @@ impl Registry {
     fn request_remove(&mut self, key: FileKey) -> Result<Removal, Error> {
         let should_remove = match self.records.get_mut(&key) {
             Some(Record::Complete(entry)) => {
-                entry.removing = true;
+                if !entry.removing {
+                    entry.removing = true;
+                    self.pending += entry.file.descriptor.record_len;
+                }
                 entry.reads == 0
             }
             Some(Record::Leftover(_)) => true,
@@ -228,26 +285,65 @@ impl Registry {
         let Some(record) = self.records.get(&key) else {
             return Ok(Removal::NotRequested);
         };
-        let (removed, record_len) = match record {
-            Record::Complete(entry) => (entry.file.remove(), entry.file.descriptor.record_len),
-            Record::Leftover(leftover) => (fs::remove_file(&leftover.path), leftover.bytes),
+        let removed = match record {
+            Record::Complete(entry) => entry.file.remove(),
+            Record::Leftover(leftover) => fs::remove_file(&leftover.path),
         };
         match removed {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(Error::Io(error)),
         }
-        self.records.remove(&key);
+        let Some(record) = self.records.remove(&key) else {
+            return Ok(Removal::NotRequested);
+        };
+        let record_len = record.len();
         self.bytes -= record_len;
+        if record.pending() {
+            self.pending -= record_len;
+        }
+        match record.allocated() {
+            Some(allocated) => self.allocated -= allocated,
+            None => self.unmeasured -= 1,
+        }
         if let Some(quota) = &self.quota {
             quota.release_used(record_len);
         }
         Ok(Removal::Removed)
     }
 
-    fn insert_leftover(&mut self, key: FileKey, path: PathBuf, bytes: u64) {
-        self.records.insert(key, Record::Leftover(Leftover { path, bytes }));
-        self.bytes += bytes;
+    /// `record` registered at `key` and counted once.
+    fn insert(&mut self, key: FileKey, record: Record) {
+        self.bytes += record.len();
+        if record.pending() {
+            self.pending += record.len();
+        }
+        match record.allocated() {
+            Some(allocated) => self.allocated += allocated,
+            None => self.unmeasured += 1,
+        }
+        self.records.insert(key, record);
+    }
+}
+
+/// The room the file at `path` takes on the disk, as its metadata tells it
+/// now: none when that cannot be read, or the file plainly is not laid out
+/// yet, its bytes in no block. A file the disk compresses may take less than
+/// its length.
+fn allocated(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(path).ok()?;
+        if metadata.blocks() == 0 && metadata.len() > 0 {
+            return None;
+        }
+        metadata.blocks().checked_mul(512)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
     }
 }
 
@@ -363,16 +459,16 @@ impl SpillDir {
                 if let Some(reservation) = reservation {
                     reservation.commit(record_len);
                 }
-                let mut registry = self.lock();
-                registry.records.insert(
+                let allocated = allocated(&file.path);
+                self.lock().insert(
                     key,
                     Record::Complete(Registered {
                         file: Arc::new(file),
                         reads: 0,
                         removing: false,
+                        allocated,
                     }),
                 );
-                registry.bytes += record_len;
                 Ok(())
             }
             write::Attempt::Refused(error) => {
@@ -392,7 +488,15 @@ impl SpillDir {
                 if let Some(reservation) = reservation {
                     reservation.commit(bytes);
                 }
-                self.lock().insert_leftover(key, path, bytes);
+                let allocated = allocated(&path);
+                self.lock().insert(
+                    key,
+                    Record::Leftover(Leftover {
+                        path,
+                        bytes,
+                        allocated,
+                    }),
+                );
                 Err(WriteError::Leftover {
                     write,
                     cleanup,
@@ -532,6 +636,18 @@ impl SpillDir {
     /// How many record bytes the registered files occupy.
     pub(crate) fn bytes(&self) -> u64 {
         self.lock().bytes
+    }
+
+    /// What the registered files take, from the counts kept: no file is
+    /// looked at.
+    pub(crate) fn usage(&self) -> Usage {
+        let registry = self.lock();
+        Usage {
+            files: registry.records.len(),
+            bytes: registry.bytes,
+            pending: registry.pending,
+            allocated: (registry.unmeasured == 0).then_some(registry.allocated),
+        }
     }
 
     /// Whether any complete record still has an active read hold.
