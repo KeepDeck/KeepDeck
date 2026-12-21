@@ -59,6 +59,87 @@ mod cut_trace {
         /// The decision with the most bytes waiting; none before the first.
         pub(super) peak: Option<Peak>,
         pub(super) holds: Holds,
+        pub(super) gathers: Gathers,
+    }
+
+    /// Why the window's facts are to be gathered anew.
+    #[derive(Clone, Copy)]
+    pub(super) enum Cause {
+        /// A record written was accepted.
+        Answer,
+        /// A body written was let go of by the turn before.
+        Release,
+        /// A write was started, and nothing that waits is overdue.
+        Start,
+        /// Anything else.
+        Other,
+    }
+
+    /// The causes since the facts were last gathered, and the gatherings
+    /// done, each counted once by all the causes it answered: the counts add
+    /// up to [`Totals::facts`].
+    #[derive(Default)]
+    pub(super) struct Gathers {
+        answer: bool,
+        release: bool,
+        start: bool,
+        other: bool,
+        /// After an answer, whatever else was to be answered: it is owed for
+        /// the answer alone.
+        pub(super) by_answer: u64,
+        /// At the budget's wake, with no other cause.
+        pub(super) by_wake: u64,
+        /// At the budget's wake, with another cause too.
+        pub(super) by_wake_joined: u64,
+        /// For a write started, with no other cause.
+        pub(super) by_start: u64,
+        /// For a write started in the turn that let a body go, with no cause
+        /// but those two.
+        pub(super) by_start_release: u64,
+        /// For a write started, with any other cause.
+        pub(super) by_start_joined: u64,
+        /// For a body let go of, with no other cause.
+        pub(super) by_release: u64,
+        /// The rest.
+        pub(super) by_other: u64,
+    }
+
+    impl Gathers {
+        pub(super) fn because(&mut self, cause: Cause) {
+            match cause {
+                Cause::Answer => self.answer = true,
+                Cause::Release => self.release = true,
+                Cause::Start => self.start = true,
+                Cause::Other => self.other = true,
+            }
+        }
+
+        /// The facts were gathered, by a turn the budget `woke` or not: every
+        /// cause so far is answered.
+        pub(super) fn gathered(&mut self, woke: bool) {
+            let answer = std::mem::take(&mut self.answer);
+            let release = std::mem::take(&mut self.release);
+            let start = std::mem::take(&mut self.start);
+            let other = std::mem::take(&mut self.other);
+            let count = if answer {
+                &mut self.by_answer
+            } else if woke {
+                if release || start || other {
+                    &mut self.by_wake_joined
+                } else {
+                    &mut self.by_wake
+                }
+            } else {
+                match (start, release, other) {
+                    (true, false, false) => &mut self.by_start,
+                    (true, true, false) => &mut self.by_start_release,
+                    (true, _, true) => &mut self.by_start_joined,
+                    (false, true, false) => &mut self.by_release,
+                    (false, _, _) => &mut self.by_other,
+                }
+            };
+            *count += 1;
+        }
     }
 
     /// The holds that kept output back: one lasts from the first bytes read
@@ -70,8 +151,9 @@ mod cut_trace {
         pub(super) episodes: u64,
         /// The bytes returned as they ended.
         pub(super) returned: u64,
-        /// Of them, those that kept as much as may be in flight at all: their
-        /// sender had to wait for the hold, not for the reading.
+        /// Of them, those that kept as much as may be in flight at all: a
+        /// sender with more to send would have waited for the hold itself.
+        /// Whether one came is not known here.
         pub(super) full: u64,
         /// Of them, those ended by the hold's timer, no body let go of.
         pub(super) stalled: u64,
@@ -404,6 +486,20 @@ impl Feeder {
         self.window.dirty = true;
         self.window.no_job.clear();
         self.window.output_due = None;
+        #[cfg(feature = "bench-window")]
+        self.gather_because(cut_trace::Cause::Other);
+    }
+
+    /// The facts are to be gathered anew for `cause`, in a bench build only.
+    #[cfg(feature = "bench-window")]
+    fn gather_because(&mut self, cause: cut_trace::Cause) {
+        self.window.cycle.gathers.because(cause);
+    }
+
+    /// The facts are to be gathered anew for a record accepted.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn gather_for_answer(&mut self) {
+        self.gather_because(cut_trace::Cause::Answer);
     }
 
     /// Defers an ordinary output-driven collection to the fixed interval.
@@ -489,11 +585,15 @@ impl Feeder {
             self.window.frame_deferred = false;
             self.window.dirty = true;
             self.window.output_due = None;
+            #[cfg(feature = "bench-window")]
+            self.gather_because(cut_trace::Cause::Other);
         }
         if self.window.width_deferred && !width_wait {
             self.window.width_deferred = false;
             self.window.dirty = true;
             self.window.output_due = None;
+            #[cfg(feature = "bench-window")]
+            self.gather_because(cut_trace::Cause::Other);
         }
         if self.window.output_due.is_some_and(|deadline| now >= deadline) {
             self.window_facts_changed();
@@ -602,8 +702,22 @@ impl Feeder {
         self.spill_window_choice(Some((target, first, tail)));
         self.window.wake = false;
         match self.spilling.phase() {
-            Phase::Active { .. } => self.window_progress(),
-            Phase::Idle if !self.window.no_job.contains(&target) => self.window_progress(),
+            Phase::Active { .. } => {
+                self.window_progress();
+                // Overdue, what waits less the body started may be decided on
+                // otherwise: that is a cause of its own.
+                #[cfg(feature = "bench-window")]
+                self.gather_because(if self.window.overload.overdue() {
+                    cut_trace::Cause::Other
+                } else {
+                    cut_trace::Cause::Start
+                });
+            }
+            Phase::Idle if !self.window.no_job.contains(&target) => {
+                self.window_progress();
+                #[cfg(feature = "bench-window")]
+                self.gather_because(cut_trace::Cause::Other);
+            }
             _ => {}
         }
     }
@@ -729,6 +843,7 @@ impl Feeder {
                 u64::try_from(facts_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
             );
             totals.bodies += bodies as u64;
+            self.window.cycle.gathers.gathered(woke);
         }
         facts.room = self.no_room();
         let memory = facts.memory();
@@ -774,6 +889,8 @@ impl Feeder {
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
                     self.step_overload(overload::Event::Released);
                     self.window_progress();
+                    #[cfg(feature = "bench-window")]
+                    self.gather_because(cut_trace::Cause::Release);
                     // The facts gathered this turn, less the body released,
                     // are the history's still: the next write is started on
                     // them now rather than a turn later. Anything else the
@@ -807,6 +924,8 @@ impl Feeder {
                         queue.push_back(Step::Terminal(terminal::Event::Limited));
                     }
                     self.window_progress();
+                    #[cfg(feature = "bench-window")]
+                    self.gather_because(cut_trace::Cause::Other);
                 }
             }
             Decision::MakeRoom { through } => {
@@ -887,6 +1006,8 @@ impl Feeder {
         }
         queue.push_back(Step::Terminal(terminal::Event::Limited));
         self.window_progress();
+        #[cfg(feature = "bench-window")]
+        self.gather_because(cut_trace::Cause::Other);
         Some(outcome)
     }
 
@@ -1111,7 +1232,7 @@ impl Feeder {
     /// thread's, never added to the feeder's. Then, under `peak_`, the
     /// decision so far with the most bytes waiting, as it counted them; and
     /// under `hold_`, the holds so far that kept output back, and the bytes
-    /// kept now.
+    /// kept now; and under `cause_`, the gatherings so far by their cause.
     #[cfg(feature = "bench-window")]
     pub(super) fn tell_cycle(&mut self, why: &str) {
         use crate::infrastructure::packer::write_cost;
@@ -1145,6 +1266,19 @@ impl Feeder {
             cycle.holds.stalled,
             self.unreturned,
         );
+        let gathers = &cycle.gathers;
+        let causes = format!(
+            "cause_answer={} cause_wake={} cause_wake_joined={} cause_start={} \
+             cause_start_release={} cause_start_joined={} cause_release={} cause_other={}",
+            gathers.by_answer,
+            gathers.by_wake,
+            gathers.by_wake_joined,
+            gathers.by_start,
+            gathers.by_start_release,
+            gathers.by_start_joined,
+            gathers.by_release,
+            gathers.by_other,
+        );
         let ms = |ns: u64| ns as f64 / 1e6;
         let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
         let (facts, facts_ns, bodies) =
@@ -1156,7 +1290,7 @@ impl Feeder {
             view.live().0.saturating_sub(view.first().0)
         });
         eprintln!(
-            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1} {peak} {holds}",
+            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1} {peak} {holds} {causes}",
             cut_trace::START.elapsed().as_secs_f64(),
             self.session.0,
             self.sender.generation,
@@ -1310,6 +1444,8 @@ impl Feeder {
         queue.extend(over.into_iter().map(Step::Copies));
         queue.push_back(Step::Terminal(terminal::Event::Limited));
         self.window_progress();
+        #[cfg(feature = "bench-window")]
+        self.gather_because(cut_trace::Cause::Other);
         Cleared::Applied {
             kept: clearing.kept,
         }

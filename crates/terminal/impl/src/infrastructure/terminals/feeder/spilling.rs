@@ -371,6 +371,10 @@ impl Feeder {
             let accepted = self.window_written() > accepted_before;
             self.passage_answered(handled, accepted);
         }
+        #[cfg(feature = "bench-window")]
+        if stored {
+            self.gather_for_answer();
+        }
         if stored && !self.closing.load(Ordering::Relaxed) {
             return self.window_turn();
         }

@@ -135,10 +135,25 @@
 //! it kept; a hold that found nothing to keep is not one, nor is a sender
 //! that waits for the feeder to read. `hold_returned_bytes` is what they gave
 //! back as they ended. Of those ended, `hold_full` kept as much as may be in
-//! flight at all, so the sender waited for the hold itself, and
-//! `hold_stalled` were ended by the timer, a second with no body written and
-//! let go of. `hold_kept_bytes` is what is kept as the line is told: `at=end`,
-//! a hold the closing cut short, counted in `hold_episodes` alone.
+//! flight at all: a sender with more to send would have waited for the hold
+//! itself, though whether one came, and how long it waited, is not measured;
+//! and `hold_stalled` were ended by the timer, a second with no body written
+//! and let go of. `hold_kept_bytes` is what is kept as the line is told:
+//! `at=end`, a hold the closing cut short, counted in `hold_episodes` alone.
+//!
+//! They tell too why the window's facts were gathered: every gathering is
+//! counted under one `cause_` field, by all that asked for it since the one
+//! before, and the eight add up to `facts`. `cause_answer`: a record written
+//! was accepted, whatever else asked. Else, at the budget's wake of a write,
+//! `cause_wake` with nothing else asking, `cause_wake_joined` with something.
+//! Else, a write was started while nothing was overdue: `cause_start` with
+//! nothing else asking, `cause_start_release` with the release of a body in
+//! that same turn alone, `cause_start_joined` with anything more. Else
+//! `cause_release`, such a release alone, and `cause_other`, the rest, a
+//! write started while overdue among them. Only `cause_start` and
+//! `cause_wake` are gatherings nothing else asked for, and at most so many
+//! would be saved: a change that would have waited for the output's interval
+//! asks for nothing while a gathering is due already, and is not told here.
 //!
 //! Until each terminal's first cut it writes `kd-budget` lines there too: how
 //! long the budget the terminals share stood each way, in ms, as sums from
