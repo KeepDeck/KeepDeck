@@ -276,6 +276,7 @@ describe("decideHandover", () => {
     expect(mayWakeFor(briefing, true, working)).toBe(false);
     expect(mayWakeFor(briefing, true, ready)).toBe(true);
     expect(mayWakeFor(briefing, true, done)).toBe(true);
+    expect(mayWakeFor(briefing, true, failed)).toBe(true);
   });
 
   it("ends the nudging for every kind once the window has passed", () => {

@@ -117,9 +117,11 @@ export function mayWakeFor(
   return !typed || !isStandingContext(mail.kind) || atItsPrompt(activity);
 }
 
-/** The agent has said it sits at its prompt with nothing running. */
+/** The agent has said it sits at its prompt with nothing running: up, or
+ * its last turn over — however it ended. */
 function atItsPrompt(activity: PaneActivity | undefined): boolean {
-  return activity?.state === "ready" || activity?.state === "done";
+  const state = activity?.state;
+  return state === "ready" || state === "done" || state === "failed";
 }
 
 /**
