@@ -179,6 +179,9 @@ describe("VirtualList", () => {
     it("does not pull the list back on a render the key took no part in", async () => {
       restore = pinListViewport("list", 200, 300, ROW);
       renderRevealing("row 3");
+      // The virtualizer sees a reveal home on the next frame; the person
+      // scrolls after it.
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       await act(async () => {
         list().scrollTop = 100 * ROW;
         list().dispatchEvent(new Event("scroll"));
@@ -561,6 +564,34 @@ describe("VirtualList's measured heights", () => {
     await act(async () => {});
     // Where the PERSON had it — not where it stood at the last arming.
     expect(present(tops().get("row 11"), "the entry for \"row 11\"") - list().scrollTop).toBe(before);
+  });
+
+  /** A scroll its event has not told of yet: WebKit scrolls off the main
+   * thread, and a render can land in between. */
+  const scrollUnheard = (top: number) => void (list().scrollTop = top);
+
+  it("never throws a running scroll back when the rows come again unchanged ahead of its event", async () => {
+    render(items);
+    await scrollTo(READ_AT);
+    scrollUnheard(READ_AT + 70);
+    render([...items]);
+    expect(list().scrollTop).toBe(READ_AT + 70);
+    // Told of it after all, it stands.
+    await scrollTo(READ_AT + 70);
+    render([...items]);
+    expect(list().scrollTop).toBe(READ_AT + 70);
+  });
+
+  it("carries a running scroll along with rows landing above ahead of its event", async () => {
+    render(items);
+    await scrollTo(READ_AT);
+    const before = present(tops().get("row 11"), "the entry for \"row 11\"");
+    scrollUnheard(READ_AT + 30);
+    render(["new 0", "new 1", ...items]);
+    await act(async () => {});
+    const after = present(tops().get("row 11"), "the entry for \"row 11\"");
+    expect(after).toBeGreaterThan(before);
+    expect(list().scrollTop).toBe(READ_AT + 30 + (after - before));
   });
 
   it("leaves the scroll alone when a page lands BELOW while the person is at the end", async () => {
