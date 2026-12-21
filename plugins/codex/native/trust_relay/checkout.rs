@@ -3,14 +3,19 @@
 //! (`resolve_root_git_project_for_trust`, rust-v0.179.0). It reads files and
 //! never runs git, so neither git's environment nor a layout git would accept
 //! but Codex would not can lead the relay to trust more than the server.
+//! KeepDeck's own `keepdeck_git::project::project_root` answers a nearby
+//! question by its own rules (a bare repository named `.git`, for one); only
+//! the server's rules may decide what the relay saves.
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The size Codex reads a git pointer file up to.
 const MAX_METADATA_FILE: u64 = 64 * 1024;
 
-/// Where the server looks for a folder's decision, in its order: the folder,
-/// its checkout, then the main checkout. All canonical.
+/// The folders whose saved decision the server applies to a folder, in its
+/// order, spelled as it spells them: the folder as asked, without `.` or
+/// `..`; its checkout, an ancestor of that; the main checkout, as the
+/// worktree's registration names it.
 #[derive(Debug, PartialEq)]
 pub(in super::super) struct Lineage {
     pub cwd: PathBuf,
@@ -18,19 +23,61 @@ pub(in super::super) struct Lineage {
     pub root: PathBuf,
 }
 
+impl Lineage {
+    /// The project keys the server looks up, in its order (config loader
+    /// decision_for_dir): each folder's canonical path, then its spelling.
+    /// A key matches only as written.
+    pub fn keys(&self) -> Vec<String> {
+        [&self.cwd, &self.checkout, &self.root]
+            .into_iter()
+            .flat_map(|path| {
+                let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+                let spelled = (&canonical != path).then(|| path.clone());
+                [Some(canonical), spelled]
+            })
+            .flatten()
+            .filter_map(|path| path.to_str().map(str::to_owned))
+            .collect()
+    }
+}
+
 /// The lineage of a folder that inherits its decision from another one: a
 /// subfolder of a checkout, or a registered linked worktree of a main one.
-/// None outside a repository, for a layout Codex does not accept, and for the
-/// main checkout itself, whose own entry is the one the TUI looks up.
+/// None for a relative path or a file, outside a repository, for a layout
+/// Codex does not accept, and for the main checkout itself, whose own entry
+/// is the one the TUI looks up.
 pub(in super::super) fn lineage(cwd: &Path) -> Option<Lineage> {
-    let cwd = cwd.canonicalize().ok()?;
+    if !cwd.is_absolute() {
+        return None;
+    }
+    let cwd = lexical(cwd);
+    if !fs::metadata(&cwd).ok()?.is_dir() {
+        return None;
+    }
     let checkout = find_checkout(&cwd)?;
-    let root = validate_checkout(&checkout)?.canonicalize().ok()?;
-    (root != cwd).then(|| Lineage {
-        checkout: checkout.canonicalize().unwrap_or(checkout),
+    let root = validate_checkout(&checkout)?;
+    (root.canonicalize().ok()? != cwd.canonicalize().ok()?).then_some(Lineage {
         cwd,
+        checkout,
         root,
     })
+}
+
+/// An absolute path without `.` and `..`, resolved by name as Codex's
+/// AbsolutePathBuf does, not through the file system.
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other.as_os_str()),
+        }
+    }
+    normal
 }
 
 /// A path's metadata through links, and whether the path is a link itself.
@@ -193,18 +240,45 @@ pub(in super::super) mod tests {
         assert_eq!(lineage(&worktree), of(&worktree, &worktree, &root));
         let sub = worktree.join("sub");
         assert_eq!(lineage(&sub), of(&sub, &worktree, &root));
+        assert_eq!(lineage(&sub.join("../sub/.")), of(&sub, &worktree, &root));
         assert_eq!(
             lineage(&root.join("sub")),
             of(&root.join("sub"), &root, &root)
         );
-        // /tmp is a link on macOS: the answer does not depend on the spelling.
-        assert_eq!(
-            lineage(&dir.path().join("worktree")),
-            of(&worktree, &worktree, &root)
-        );
         assert_eq!(lineage(&root), None);
+        assert_eq!(lineage(&root.join("sub/..")), None);
         assert_eq!(lineage(&parent), None);
         assert_eq!(lineage(&parent.join("missing")), None);
+        assert_eq!(lineage(Path::new("worktree")), None);
+        fs::write(worktree.join("file"), "").unwrap();
+        assert_eq!(lineage(&worktree.join("file")), None);
+        // /tmp is a link on macOS. The folder and its checkout keep the
+        // asked spelling; the main checkout is the registration's.
+        let spelled = dir.path().join("worktree/sub");
+        let found = lineage(&spelled).unwrap();
+        assert_eq!(found.cwd, spelled);
+        assert_eq!(found.checkout, dir.path().join("worktree"));
+        assert_eq!(found.root.canonicalize().unwrap(), root);
+    }
+
+    #[test]
+    fn the_server_looks_each_folder_up_canonical_first_then_as_spelled() {
+        let Repo {
+            dir,
+            root,
+            worktree,
+            ..
+        } = repo();
+        let spelled = dir.path().join("worktree");
+        let found = lineage(&spelled).unwrap();
+        // Git registers the main checkout by its real path: one key.
+        assert_eq!(found.root, root);
+        let expected = [&worktree, &spelled, &worktree, &spelled, &root].map(|path| text(path));
+        assert_eq!(found.keys(), expected);
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_str().unwrap().to_owned()
     }
 
     #[test]

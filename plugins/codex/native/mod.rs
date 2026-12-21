@@ -1,6 +1,8 @@
 //! Built-in adapter for the stock Codex TUI. A control connection creates
 //! the thread, then stays subscribed while the TUI resumes it. It never
-//! relays TUI messages or answers an approval.
+//! answers an approval. A pane in a linked worktree, or deeper in a
+//! repository, reaches the server through a trust relay (`trust_relay`),
+//! which rewrites one reply and passes every other message unchanged.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
@@ -216,9 +218,10 @@ mod trust_relay;
 /// through the trust relay (see `trust_relay`). Without one, it connects to
 /// the server directly, as before.
 fn relay(spec: &mut SpawnSpec, server: &str, profile: &Path) -> Option<trust_relay::Relay> {
-    let lineage = trust_relay::lineage(Path::new(spec.cwd.as_deref()?))?;
+    let cwd = Path::new(spec.cwd.as_deref()?);
+    trust_relay::lineage(cwd)?;
     let path = profile.join("codex.sock");
-    let started = trust_relay::start(&path, Path::new(server), lineage);
+    let started = trust_relay::start(&path, Path::new(server), cwd.canonicalize().ok()?);
     let relay = started
         .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
         .ok()?;

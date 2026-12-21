@@ -1,47 +1,43 @@
 //! The decision a folder inherits, read from a `config/read` result the way
-//! the Codex server decides a folder's trust (config/src/loader
-//! decision_for_dir, rust-v0.179.0): the folder's own entry, then its
-//! checkout's, then its main checkout's, each matched under any spelling of
-//! the same path. The server's sandbox and approval defaults skip the
-//! checkout; the two orders differ only for a subfolder of a linked worktree
-//! whose worktree has an entry of its own, and there this one may save
-//! untrusted where the defaults would ask: it fails closed.
+//! the Codex server decides a folder's trust (config loader
+//! decision_for_dir, rust-v0.179.0): the first saved decision under the
+//! folder's keys, then its checkout's, then its main checkout's, each key
+//! matched only as written. The server's sandbox and approval defaults skip
+//! the checkout; the two orders differ only for a subfolder of a linked
+//! worktree whose worktree has an entry of its own, and there this one may
+//! save untrusted where the defaults would ask: it fails closed.
 use super::checkout::Lineage;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+
+const UNTRUSTED: &str = "untrusted";
 
 /// Saves the decision the server would apply under `cwd`, the TUI's exact
-/// spelling of the pane's folder. A decision under that spelling stands,
-/// unless another spelling of the folder says untrusted. True when the
-/// result changed.
+/// spelling of the pane's folder, unless that spelling already says the
+/// same, or untrusted. True when the result changed.
 pub(super) fn inherit(result: &mut Value, cwd: &str, lineage: &Lineage) -> bool {
-    let Some(projects) = result
-        .get_mut("config")
-        .and_then(|config| config.get_mut("projects"))
-        .and_then(Value::as_object_mut)
+    let Some(config) = result.get_mut("config") else {
+        return false;
+    };
+    // With other markers the server's middle folder is not the checkout.
+    if !config["project_root_markers"].is_null()
+        && config["project_root_markers"] != json!([".git"])
+    {
+        return false;
+    }
+    let Some(projects) = config.get_mut("projects").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(found) = lineage
+        .keys()
+        .iter()
+        .find_map(|key| level(projects.get(key)))
+        .map(str::to_owned)
     else {
         return false;
     };
-    let decided: Vec<(PathBuf, &str)> = projects
-        .iter()
-        .filter_map(|(key, project)| {
-            Some((Path::new(key).canonicalize().ok()?, level(Some(project))?))
-        })
-        .collect();
-    let found = match level(projects.get(cwd)) {
-        Some(own) => match saved(&decided, &lineage.cwd) {
-            Some(UNTRUSTED) if own != UNTRUSTED => UNTRUSTED,
-            _ => return false,
-        },
-        None => match [&lineage.cwd, &lineage.checkout, &lineage.root]
-            .into_iter()
-            .find_map(|path| saved(&decided, path))
-        {
-            Some(found) => found,
-            None => return false,
-        },
+    if level(projects.get(cwd)).is_some_and(|own| own == found || own == UNTRUSTED) {
+        return false;
     }
-    .to_owned();
     match projects.get_mut(cwd).and_then(Value::as_object_mut) {
         Some(project) => {
             project.insert("trust_level".into(), json!(found));
@@ -53,31 +49,15 @@ pub(super) fn inherit(result: &mut Value, cwd: &str, lineage: &Lineage) -> bool 
     true
 }
 
-const UNTRUSTED: &str = "untrusted";
-
 fn level(project: Option<&Value>) -> Option<&str> {
     project?["trust_level"].as_str()
-}
-
-/// The decision saved for `path` under any of its spellings. Where two
-/// spellings disagree, untrusted wins.
-fn saved<'a>(decided: &[(PathBuf, &'a str)], path: &Path) -> Option<&'a str> {
-    let mut levels = decided
-        .iter()
-        .filter(|(key, _)| key == path)
-        .map(|(_, level)| *level);
-    let first = levels.next()?;
-    Some(if first == UNTRUSTED {
-        first
-    } else {
-        levels.find(|l| *l == UNTRUSTED).unwrap_or(first)
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::checkout::{lineage, tests::repo};
     use super::*;
+    use std::path::Path;
 
     fn text(path: &Path) -> &str {
         path.to_str().unwrap()
@@ -87,39 +67,39 @@ mod tests {
         json!({"config": {"model": "m", "projects": projects}, "origins": {}})
     }
 
+    /// The projects after `inherit` for a pane asking from `cwd`.
+    fn read(cwd: &Path, projects: Value) -> Value {
+        let mut read = result(projects);
+        inherit(&mut read, text(cwd), &lineage(cwd).unwrap());
+        read["config"]["projects"].take()
+    }
+
     #[test]
     fn the_main_checkouts_decision_is_saved_under_the_folder_that_has_none() {
         let repo = repo();
-        let lineage = lineage(&repo.worktree).unwrap();
         let (parent, root, worktree) = (text(&repo.parent), text(&repo.root), text(&repo.worktree));
         for level in ["trusted", "untrusted"] {
-            let mut read =
-                result(json!({parent: {"trust_level": "untrusted"}, root: {"trust_level": level}}));
-            assert!(inherit(&mut read, worktree, &lineage), "{level}");
-            assert_eq!(
-                read["config"]["projects"][worktree],
-                json!({"trust_level": level})
+            let projects = read(
+                &repo.worktree,
+                json!({parent: {"trust_level": "untrusted"}, root: {"trust_level": level}}),
             );
-            assert_eq!(
-                read["config"]["projects"][parent]["trust_level"],
-                "untrusted"
-            );
-            assert_eq!(read["config"]["model"], "m");
+            assert_eq!(projects[worktree], json!({"trust_level": level}));
+            assert_eq!(projects[parent]["trust_level"], "untrusted");
         }
-        // The checkout saved under another spelling of its path.
-        let spelled = repo.dir.path().join("repo");
-        let mut read = result(json!({text(&spelled): {"trust_level": "trusted"}}));
-        assert!(inherit(&mut read, worktree, &lineage));
-        assert_eq!(
-            read["config"]["projects"][worktree]["trust_level"],
-            "trusted"
-        );
+        let mut whole = result(json!({root: {"trust_level": "trusted"}}));
+        assert!(inherit(
+            &mut whole,
+            worktree,
+            &lineage(&repo.worktree).unwrap()
+        ));
+        assert_eq!(whole["config"]["model"], "m");
         // An entry without a decision keeps its other settings.
-        let mut read =
-            result(json!({worktree: {"note": "kept"}, root: {"trust_level": "trusted"}}));
-        assert!(inherit(&mut read, worktree, &lineage));
+        let projects = read(
+            &repo.worktree,
+            json!({worktree: {"note": "kept"}, root: {"trust_level": "trusted"}}),
+        );
         assert_eq!(
-            read["config"]["projects"][worktree],
+            projects[worktree],
             json!({"note": "kept", "trust_level": "trusted"})
         );
     }
@@ -127,74 +107,57 @@ mod tests {
     #[test]
     fn a_nearer_decision_wins_over_the_main_checkouts_as_on_the_server() {
         let repo = repo();
-        let sub = repo.worktree.join("sub");
-        let lineage = lineage(&sub).unwrap();
         let root = text(&repo.root);
-        // The pane's own folder under another spelling, then its checkout.
+        // A pane asking through a link: the folder's canonical entry first.
         let spelled = repo.dir.path().join("worktree/sub");
-        for (nearer, at) in [
-            (text(&spelled), "the folder"),
-            (text(&repo.worktree), "its checkout"),
-        ] {
-            let mut read = result(
-                json!({nearer: {"trust_level": "untrusted"}, root: {"trust_level": "trusted"}}),
-            );
-            assert!(inherit(&mut read, text(&sub), &lineage), "{at}");
-            assert_eq!(
-                read["config"]["projects"][text(&sub)]["trust_level"],
-                "untrusted",
-                "{at}"
-            );
-        }
-    }
-
-    #[test]
-    fn spellings_that_disagree_leave_the_folder_untrusted() {
-        let repo = repo();
-        let lineage = lineage(&repo.worktree).unwrap();
-        let spelled = repo.dir.path().join("repo");
-        for (first, second) in [("trusted", "untrusted"), ("untrusted", "trusted")] {
-            let mut read = result(json!({
-                text(&repo.root): {"trust_level": first},
-                text(&spelled): {"trust_level": second},
-            }));
-            assert!(inherit(&mut read, text(&repo.worktree), &lineage));
-            assert_eq!(
-                read["config"]["projects"][text(&repo.worktree)]["trust_level"],
-                "untrusted"
-            );
-        }
-    }
-
-    #[test]
-    fn a_folders_own_trust_gives_way_only_to_its_own_untrusted_spelling() {
-        let repo = repo();
-        let lineage = lineage(&repo.worktree).unwrap();
-        let worktree = text(&repo.worktree);
-        let spelled = repo.dir.path().join("worktree");
-        let mut read = result(json!({
-            worktree: {"trust_level": "trusted"},
-            text(&spelled): {"trust_level": "untrusted"},
-        }));
-        assert!(inherit(&mut read, worktree, &lineage));
-        assert_eq!(
-            read["config"]["projects"][worktree]["trust_level"],
-            "untrusted"
+        let sub = repo.worktree.join("sub");
+        let projects = read(
+            &spelled,
+            json!({text(&sub): {"trust_level": "untrusted"}, root: {"trust_level": "trusted"}}),
         );
-        // The main checkout's untrusted does not override the folder's own.
-        let projects = json!({worktree: {"trust_level": "trusted"}, text(&repo.root): {"trust_level": "untrusted"}});
-        let mut read = result(projects.clone());
-        assert!(!inherit(&mut read, worktree, &lineage));
-        assert_eq!(read, result(projects));
+        assert_eq!(projects[text(&spelled)]["trust_level"], "untrusted");
+        // A subfolder of an untrusted worktree.
+        let projects = read(
+            &sub,
+            json!({text(&repo.worktree): {"trust_level": "untrusted"}, root: {"trust_level": "trusted"}}),
+        );
+        assert_eq!(projects[text(&sub)]["trust_level"], "untrusted");
     }
 
     #[test]
-    fn a_folders_own_decision_or_an_undecided_lineage_leaves_the_reply_alone() {
+    fn a_decision_under_a_spelling_the_server_never_asks_counts_for_nothing() {
+        let repo = repo();
+        // The main checkout saved only through the /tmp link: the server
+        // looks up its canonical path and its registered spelling.
+        let alias = repo.dir.path().join("repo");
+        let projects = json!({text(&alias): {"trust_level": "trusted"}});
+        assert_eq!(read(&repo.worktree, projects.clone()), projects);
+    }
+
+    #[test]
+    fn the_servers_first_key_decides_but_never_lifts_the_folders_own_untrusted() {
+        let repo = repo();
+        let spelled = repo.dir.path().join("worktree");
+        let (canonical, asked) = (text(&repo.worktree), text(&spelled));
+        let projects = read(
+            &spelled,
+            json!({asked: {"trust_level": "trusted"}, canonical: {"trust_level": "untrusted"}}),
+        );
+        assert_eq!(projects[asked]["trust_level"], "untrusted");
+        let untouched =
+            json!({asked: {"trust_level": "untrusted"}, canonical: {"trust_level": "trusted"}});
+        assert_eq!(read(&spelled, untouched.clone()), untouched);
+        // The folder's own decision is nearer than the main checkout's.
+        let untouched = json!({canonical: {"trust_level": "trusted"}, text(&repo.root): {"trust_level": "untrusted"}});
+        assert_eq!(read(&repo.worktree, untouched.clone()), untouched);
+    }
+
+    #[test]
+    fn an_undecided_lineage_or_other_project_markers_leave_the_reply_alone() {
         let repo = repo();
         let lineage = lineage(&repo.worktree).unwrap();
         let (root, worktree) = (text(&repo.root), text(&repo.worktree));
         for projects in [
-            json!({worktree: {"trust_level": "untrusted"}, root: {"trust_level": "trusted"}}),
             json!({text(&repo.parent): {"trust_level": "untrusted"}}),
             json!({root: {"note": "no decision"}}),
             json!({}),
@@ -205,5 +168,14 @@ mod tests {
             assert_eq!(read, result(projects));
         }
         assert!(!inherit(&mut json!({}), worktree, &lineage));
+        for markers in [json!([".git"]), json!([".hg"]), json!([])] {
+            let mut read = result(json!({root: {"trust_level": "trusted"}}));
+            read["config"]["project_root_markers"] = markers.clone();
+            assert_eq!(
+                inherit(&mut read, worktree, &lineage),
+                markers == json!([".git"]),
+                "{markers}"
+            );
+        }
     }
 }

@@ -19,7 +19,7 @@
 pub(super) mod checkout;
 mod decision;
 
-pub(super) use checkout::{lineage, Lineage};
+pub(super) use checkout::lineage;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
@@ -55,9 +55,11 @@ impl Drop for Relay {
 }
 
 /// Listens at `path` and links each client to the server at `server`.
-pub(super) fn start(path: &Path, server: &Path, lineage: Lineage) -> io::Result<Relay> {
+/// Only `config/read` replies asked from the pane's folder `cwd`
+/// (canonical) are rewritten.
+pub(super) fn start(path: &Path, server: &Path, cwd: PathBuf) -> io::Result<Relay> {
     let listener = UnixListener::bind(path)?;
-    let lineage = Arc::new(lineage);
+    let cwd = Arc::new(cwd);
     let server = server.to_owned();
     let task = tokio::spawn(async move {
         let mut links = tokio::task::JoinSet::new();
@@ -73,9 +75,9 @@ pub(super) fn start(path: &Path, server: &Path, lineage: Lineage) -> io::Result<
                 }
             };
             while links.try_join_next().is_some() {}
-            let (server, lineage) = (server.clone(), lineage.clone());
+            let (server, cwd) = (server.clone(), cwd.clone());
             links.spawn(async move {
-                if let Err(error) = link(client, &server, &lineage).await {
+                if let Err(error) = link(client, &server, &cwd).await {
                     log::debug!("Codex trust relay link ended: {error}");
                 }
             });
@@ -87,7 +89,7 @@ pub(super) fn start(path: &Path, server: &Path, lineage: Lineage) -> io::Result<
     })
 }
 
-async fn link(client: UnixStream, server: &Path, lineage: &Lineage) -> io::Result<()> {
+async fn link(client: UnixStream, server: &Path, cwd: &Path) -> io::Result<()> {
     let server = UnixStream::connect(server).await?;
     let (client_read, mut client_write) = client.into_split();
     let (server_read, mut server_write) = server.into_split();
@@ -108,15 +110,16 @@ async fn link(client: UnixStream, server: &Path, lineage: &Lineage) -> io::Resul
             note(payload, &asked);
             None
         }) => ended,
-        ended = pump(&mut server_read, &mut client_write, |payload| answer(payload, &asked, lineage)) => ended,
+        ended = pump(&mut server_read, &mut client_write, |payload| answer(payload, &asked, cwd)) => ended,
     }
 }
 
 /// An HTTP head, up to and including its blank line.
 async fn head(from: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
+    let mut from = from.take(HANDSHAKE_LIMIT as u64);
     while !head.ends_with(b"\r\n\r\n") {
-        if from.read_until(b'\n', &mut head).await? == 0 || head.len() > HANDSHAKE_LIMIT {
+        if from.read_until(b'\n', &mut head).await? == 0 {
             return Err(io::Error::other("invalid WebSocket handshake"));
         }
     }
@@ -232,23 +235,28 @@ fn note(payload: &[u8], asked: &Mutex<HashMap<String, String>>) {
     }
 }
 
-fn answer(
-    payload: &[u8],
-    asked: &Mutex<HashMap<String, String>>,
-    lineage: &Lineage,
-) -> Option<Vec<u8>> {
+/// The reply to a noted `config/read`, rewritten when it was asked from the
+/// pane's folder. A message split into fragments passes unread; Codex sends
+/// each whole.
+fn answer(payload: &[u8], asked: &Mutex<HashMap<String, String>>, pane: &Path) -> Option<Vec<u8>> {
     if asked.lock().unwrap().is_empty() {
         return None;
     }
     let mut reply = serde_json::from_slice::<Value>(payload).ok()?;
+    // A request from the server may carry any id: it answers nothing.
+    if reply.get("method").is_some() {
+        return None;
+    }
     let cwd = asked
         .lock()
         .unwrap()
         .remove(&reply.get("id")?.to_string())?;
-    if Path::new(&cwd).canonicalize().ok()? != lineage.cwd {
+    if Path::new(&cwd).canonicalize().ok()? != pane {
         return None;
     }
-    decision::inherit(reply.get_mut("result")?, &cwd, lineage)
+    // Found again for the folder as the TUI spelled it, as the server does.
+    let lineage = lineage(Path::new(&cwd))?;
+    decision::inherit(reply.get_mut("result")?, &cwd, &lineage)
         .then(|| reply.to_string().into_bytes())
 }
 
@@ -294,7 +302,13 @@ mod tests {
                     let id = request["id"].clone();
                     Message::text(
                         match request["method"].as_str().unwrap() {
-                            "config/read" => json!({"id": id, "result": result(projects.clone())}),
+                            "config/read" => {
+                                if id == "ask-first" {
+                                    let ask = json!({"id": id, "method": "elicit"}).to_string();
+                                    socket.send(Message::text(ask)).unwrap();
+                                }
+                                json!({"id": id, "result": result(projects.clone())})
+                            }
                             "echo" => json!({"id": id, "result": request["params"]}),
                             "big" => json!({"id": id, "result": "a".repeat(20 << 20)}),
                             _ => json!({"id": "nobody", "result": result(projects.clone())}),
@@ -322,8 +336,12 @@ mod tests {
         let repo = repo();
         let sockets = tempfile::tempdir_in("/tmp").unwrap();
         let (server, relay) = (sockets.path().join("server"), sockets.path().join("relay"));
+        // The worktree is untrusted only under its spelling through the
+        // /tmp link: the server asks that key only of a pane asking so.
+        let linked_worktree = repo.dir.path().join("worktree");
         let projects = json!({
             text(&repo.parent): {"trust_level": "untrusted"},
+            text(&linked_worktree): {"trust_level": "untrusted"},
             text(&repo.root): {"trust_level": "trusted"},
         });
         let (offered, extensions) = mpsc::channel();
@@ -332,8 +350,9 @@ mod tests {
             let projects = projects.clone();
             move || serve(listener, projects, offered)
         });
-        let _relay = start(&relay, &server, lineage(&repo.worktree).unwrap()).unwrap();
-        let worktree = text(&repo.worktree).to_owned();
+        let _relay = start(&relay, &server, repo.worktree.join("sub")).unwrap();
+        let worktree = text(&repo.worktree.join("sub")).to_owned();
+        let linked = text(&linked_worktree.join("sub")).to_owned();
         let root = text(&repo.root).to_owned();
         let elsewhere = text(&repo.root.join("sub")).to_owned();
         tokio::task::spawn_blocking(move || {
@@ -354,6 +373,19 @@ mod tests {
             assert_eq!(pane["result"]["config"]["projects"][&root]["trust_level"], "trusted");
             let numbered = call(&mut socket, read(&worktree, json!(7)));
             assert_eq!(numbered["result"]["config"]["projects"][&worktree]["trust_level"], "trusted");
+            // The pane's folder through the link: its checkout's decision under
+            // that spelling, saved under the TUI's.
+            let linked_read = call(&mut socket, read(&linked, json!(12)));
+            assert_eq!(linked_read["result"]["config"]["projects"][&linked]["trust_level"], "untrusted");
+            // A server request under the pending id is not the reply.
+            socket.send(Message::text(read(&worktree, json!("ask-first")).to_string())).unwrap();
+            let asking = |socket: &mut tungstenite::WebSocket<StdStream>| loop {
+                if let Message::Text(text) = socket.read().unwrap() {
+                    return serde_json::from_str::<Value>(&text).unwrap();
+                }
+            };
+            assert_eq!(asking(&mut socket), json!({"id": "ask-first", "method": "elicit"}));
+            assert_eq!(asking(&mut socket)["result"]["config"]["projects"][&worktree]["trust_level"], "trusted");
             // Another folder, and a reply to a request that read nothing.
             assert_eq!(call(&mut socket, read(&elsewhere, json!(8)))["result"], result(projects.clone()));
             assert_eq!(call(&mut socket, json!({"id": 9, "method": "unasked"}))["result"], result(projects));
@@ -381,13 +413,7 @@ mod tests {
         let sockets = tempfile::tempdir_in("/tmp").unwrap();
         let (server, path) = (sockets.path().join("server"), sockets.path().join("relay"));
         let listener = StdListener::bind(&server).unwrap();
-        let here = sockets.path().canonicalize().unwrap();
-        let lineage = Lineage {
-            cwd: here.clone(),
-            checkout: here.clone(),
-            root: here,
-        };
-        let relay = start(&path, &server, lineage).unwrap();
+        let relay = start(&path, &server, sockets.path().canonicalize().unwrap()).unwrap();
         let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
         client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
         let (mut upstream, _) = tokio::task::spawn_blocking(move || listener.accept())
@@ -429,7 +455,7 @@ mod tests {
             return;
         };
         let relay = server.home.path().join("r");
-        let _relay = start(&relay, &server.socket, lineage(&repo.worktree).unwrap()).unwrap();
+        let _relay = start(&relay, &server.socket, repo.worktree.clone()).unwrap();
         let worktree = text(&repo.worktree).to_owned();
         let socket = server.socket.clone();
         let (direct, relayed) = tokio::task::spawn_blocking(move || {
