@@ -10,7 +10,7 @@ use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::boxes;
 use crate::domain::frame::{frame, FrameAsk, StageView};
 use crate::domain::lead::lead_others;
-use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
+use crate::domain::shape::tests::{focused, leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Kept, Shape, Side, Tree};
 use crate::domain::tile::tests::AT;
 use crate::domain::tile::{grids_at_reference, Reference3};
@@ -467,6 +467,42 @@ fn a_newcomer_to_focus_in_two_columns_stands_where_focus_would_lay_it() {
         );
         assert_eq!(got, focus(&team), "{n} and one more");
     }
+}
+
+#[test]
+fn a_newcomer_to_focus_on_a_member_that_is_not_the_lead_leaves_its_tile_whole() {
+    // 1 leads the team and stands among the others; Focus is on 2.
+    for n in 2..=15 {
+        let ids: Vec<u64> = (1..=n + 1).collect();
+        let team = members(&ids, Some(1));
+        let focus = |members: &[Member]| Shape::Custom(lead_others(PaneId(2), members));
+        let was = focus(&team[..n as usize]);
+        // A fork of the one Focus is on stands with the others too.
+        for arrivals in [no_arrivals(), arrived(n + 1, 2)] {
+            let got = reconcile(&was, &team, &arrivals, Some(&AT));
+            let before = spot_at_reference(&was, &team[..n as usize], PaneId(2));
+            assert_eq!(spot_at_reference(&got, &team, PaneId(2)), before, "{n}");
+            // A seventh other joins the column of six in half a tile.
+            if n != 7 {
+                assert_eq!(got, focus(&team), "{n} and one more");
+            }
+        }
+    }
+}
+
+#[test]
+fn with_focus_s_pane_gone_the_lead_s_place_is_held_again() {
+    // 1, the lead, over 3 and 4 beside Focus on 2: 2 leaves, 5 comes.
+    let column = split(Axis::Down, [1, 3, 4].map(|id| (1.0, leaf(id))).into());
+    let tree = split(Axis::Across, vec![(0.6, focused(2)), (0.4, column)]);
+    let halved = split(Axis::Across, vec![(1.0, leaf(4)), (1.0, leaf(5))]);
+    assert_eq!(
+        with(tree, &[1, 3, 4, 5], &no_arrivals()),
+        Shape::Custom(split(
+            Axis::Down,
+            vec![(1.0, leaf(1)), (1.0, leaf(3)), (1.0, halved)]
+        ))
+    );
 }
 
 #[test]

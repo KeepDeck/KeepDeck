@@ -10,7 +10,7 @@ use crate::domain::gesture::tests::{
     grid, holding, ids, lead_and_others, team, EPSILON, FIVE, WIDE,
 };
 use crate::domain::machine::State;
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::tests::{focused, leaf, split};
 use crate::domain::shape::{Axis, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 
@@ -311,7 +311,7 @@ fn the_analyst_beside_impl_2_stands_the_stack_in_three_rows_the_two_halving_the_
         custom(split(
             Axis::Across,
             vec![
-                (0.6, leaf(1)),
+                (0.6, focused(1)),
                 (
                     0.4,
                     split(Axis::Down, vec![(1.0, leaf(2)), (1.0, row), (1.0, leaf(4))]),
@@ -472,6 +472,15 @@ fn beside_where_the_moved_tile_stands_already_stays() {
         moved_on(&state, &asked, PaneId(5), How::Above),
         Moved::Stays
     );
+}
+
+#[test]
+fn beside_focus_s_tile_where_the_moved_one_stands_already_stays_both_ways() {
+    let two = split(Axis::Across, vec![(0.6, focused(1)), (0.4, leaf(2))]);
+    let state = holding(Shape::Custom(two), &[1, 2], CELL);
+    let moving = |source| zones(&state, &ask(&[1, 2], &[], source, WIDE)).expect("zones");
+    assert_eq!(*lands(&moving(2), 1, How::Right), Lands::Stays);
+    assert_eq!(*lands(&moving(1), 2, How::Left), Lands::Stays);
 }
 
 #[test]

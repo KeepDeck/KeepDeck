@@ -9,7 +9,7 @@ use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::{boxes, uncovered};
 use crate::domain::frame::{frame, Frame, FrameAsk, StageView};
 use crate::domain::reconcile::{reconcile, Member};
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::tests::{focused, leaf, split};
 use crate::domain::shape::{Axis, Shape, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 use crate::domain::tile::{grids_at_reference, Reference3};
@@ -37,7 +37,7 @@ fn the_lead_stands_at_the_left_at_three_fifths_and_the_others_stack_in_the_deck_
     let tree = lead_others(PaneId(1), &members(&[1, 3, 2], Some(1)));
     assert_eq!(
         tree,
-        split(Axis::Across, vec![(0.6, leaf(1)), (0.4, stack(&[3, 2]))])
+        split(Axis::Across, vec![(0.6, focused(1)), (0.4, stack(&[3, 2]))])
     );
 }
 
@@ -46,7 +46,10 @@ fn a_lead_anywhere_in_the_deck_stands_at_the_left() {
     let tree = lead_others(PaneId(5), &members(&[2, 3, 5, 4], Some(5)));
     assert_eq!(
         tree,
-        split(Axis::Across, vec![(0.6, leaf(5)), (0.4, stack(&[2, 3, 4]))])
+        split(
+            Axis::Across,
+            vec![(0.6, focused(5)), (0.4, stack(&[2, 3, 4]))]
+        )
     );
 }
 
@@ -55,7 +58,7 @@ fn one_other_is_its_own_leaf() {
     let tree = lead_others(PaneId(2), &members(&[1, 2], Some(2)));
     assert_eq!(
         tree,
-        split(Axis::Across, vec![(0.6, leaf(2)), (0.4, leaf(1))])
+        split(Axis::Across, vec![(0.6, focused(2)), (0.4, leaf(1))])
     );
 }
 
@@ -66,7 +69,7 @@ fn seven_stand_as_the_lead_and_a_stack_of_six() {
         tree,
         split(
             Axis::Across,
-            vec![(0.6, leaf(1)), (0.4, stack(&[2, 3, 4, 5, 6, 7]))]
+            vec![(0.6, focused(1)), (0.4, stack(&[2, 3, 4, 5, 6, 7]))]
         )
     );
 }
@@ -90,7 +93,7 @@ fn past_six_the_others_stand_in_two_columns_row_by_row_an_odd_last_one_across_bo
         eight,
         split(
             Axis::Across,
-            vec![(0.6, leaf(4)), (0.4, split(Axis::Down, rows))]
+            vec![(0.6, focused(4)), (0.4, split(Axis::Down, rows))]
         )
     );
     let nine = lead_others(PaneId(1), &members(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(1)));
@@ -99,7 +102,7 @@ fn past_six_the_others_stand_in_two_columns_row_by_row_an_odd_last_one_across_bo
         nine,
         split(
             Axis::Across,
-            vec![(0.6, leaf(1)), (0.4, split(Axis::Down, rows.into()))]
+            vec![(0.6, focused(1)), (0.4, split(Axis::Down, rows.into()))]
         )
     );
 }
@@ -128,7 +131,7 @@ fn the_others_keep_two_rows_in_the_least_window_up_to_thirteen_members() {
 
 #[test]
 fn a_lead_alone_stands_alone() {
-    assert_eq!(lead_others(PaneId(1), &members(&[1], Some(1))), leaf(1));
+    assert_eq!(lead_others(PaneId(1), &members(&[1], Some(1))), focused(1));
 }
 
 #[test]

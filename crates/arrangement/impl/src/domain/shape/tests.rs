@@ -3,7 +3,15 @@ use keepdeck_lifecycle_api::PaneId;
 use super::{Axis, Part, Side, Tree};
 
 pub(crate) fn leaf(pane: u64) -> Tree {
-    Tree::Leaf { pane: PaneId(pane) }
+    Tree::leaf(PaneId(pane))
+}
+
+/// The tile of `pane`, Focus's place.
+pub(crate) fn focused(pane: u64) -> Tree {
+    Tree::Leaf {
+        pane: PaneId(pane),
+        focused: true,
+    }
 }
 
 /// The split along `axis` of `parts`, each `(weight, tree)`.
@@ -49,7 +57,7 @@ impl Seeded {
 /// runs of them along an axis drawn, each part weighing 0.5 to 4.
 pub(crate) fn tree_of(panes: &[PaneId], seeded: &mut Seeded) -> Tree {
     if let [pane] = panes {
-        return Tree::Leaf { pane: *pane };
+        return Tree::leaf(*pane);
     }
     let k = 2 + seeded.below((panes.len() - 1).min(3));
     let mut cuts = seeded.shuffled(&(1..panes.len()).collect::<Vec<_>>());
@@ -510,5 +518,29 @@ fn a_pane_stands_on_a_line_of_its_own_after_the_anchor_s_group_weighing_as_it_do
         assert_eq!(alone.group_around(PaneId(anchor)), None, "{anchor}");
         alone.stand_after_group(PaneId(anchor), PaneId(5));
         assert_eq!(alone, pair, "{anchor}");
+    }
+}
+
+#[test]
+fn focus_s_mark_stays_on_its_place_when_panes_trade_and_goes_with_its_leaf_or_its_whole_tile() {
+    let column = split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(3))]);
+    let tree = split(Axis::Across, vec![(0.6, focused(1)), (0.4, column)]);
+    assert_eq!(tree.focus(), Some(PaneId(1)));
+    assert_eq!(lead_and_two().focus(), None);
+
+    let mut traded = tree.clone();
+    traded.swap(PaneId(1), PaneId(3));
+    assert_eq!(traded.focus(), Some(PaneId(3)), "whoever stands there");
+
+    let left = tree.keep(&|pane| pane != PaneId(1)).expect("two stay");
+    assert_eq!(left.focus(), None, "its pane gone");
+
+    for axis in [Axis::Across, Axis::Down] {
+        let mut shared = tree.clone();
+        shared.split_with(PaneId(1), PaneId(4), axis, Side::After);
+        assert_eq!(shared.focus(), None, "{axis:?}");
+        let mut other = tree.clone();
+        other.split_with(PaneId(2), PaneId(4), axis, Side::After);
+        assert_eq!(other.focus(), Some(PaneId(1)), "{axis:?}");
     }
 }

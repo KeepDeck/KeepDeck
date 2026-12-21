@@ -6,12 +6,15 @@
 //! - THE TEAM LEAD IS THE FIRST MEMBER THE ROLES PUT AT THE HEAD, in the deck's
 //!   order. A team with none has no lead.
 //! - THE CHOSEN PANE STANDS AT THE LEFT, `LEAD_SHARE` OF THE WIDTH, wherever it is
-//!   in the deck. The others take the rest in the deck's order — the hidden
+//!   in the deck, and its place is marked as Focus's, so a newcomer leaves it
+//!   whole ([`reconcile`]). The others take the rest in the deck's order — the hidden
 //!   ones too: the shape holds their places. One other is its own leaf.
 //! - THE OTHERS STAND IN ONE COLUMN, IN TWO PAST `COLUMN_MOST`, every row as
 //!   tall as the next. Two columns fill row by row, and an odd last one takes
 //!   its row whole. How many members a team may have is the deck's rule, not
 //!   this one: every team of two or more is laid.
+//!
+//! [`reconcile`]: super::reconcile
 
 #[cfg(test)]
 mod tests;
@@ -39,7 +42,7 @@ pub fn lead_of(members: &[Member]) -> Option<PaneId> {
         .map(|member| member.pane)
 }
 
-/// `lead` at the left, [`LEAD_SHARE`] of the width; the others of
+/// `lead` at the left, [`LEAD_SHARE`] of the width, its place Focus's; the others of
 /// `members`, in the deck's order, at the right — in one column, or two past
 /// [`COLUMN_MOST`]. With no others, the lead stands alone.
 pub fn lead_others(lead: PaneId, members: &[Member]) -> Tree {
@@ -50,7 +53,10 @@ pub fn lead_others(lead: PaneId, members: &[Member]) -> Tree {
         .filter(|&pane| pane != lead)
         .collect();
     let columns = if others.len() > COLUMN_MOST { 2 } else { 1 };
-    let lead = Tree::Leaf { pane: lead };
+    let lead = Tree::Leaf {
+        pane: lead,
+        focused: true,
+    };
     let Some(others) = Tree::of_rows(others.chunks(columns)) else {
         return lead;
     };

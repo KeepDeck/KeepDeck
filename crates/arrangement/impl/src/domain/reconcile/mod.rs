@@ -14,17 +14,19 @@
 //!   below, so a batch stands as one by one would.
 //! - FEWER THAN TWO PLACES, OR THE EVEN GRID AGAIN, IS THE EVEN GRID. Judged
 //!   after the leaving and after each newcomer.
+//! - ONE PLACE IS HELD: Focus's, whoever stands there, or, in an arrangement
+//!   with none, the lead's. No newcomer changes it.
 //! - A NEWCOMER STANDS AFTER THE NEWEST. Its anchor is the newest member
-//!   that is not the lead — panes are numbered as they come, so the
-//!   greatest — or, for a fork, its source, when the source has a place and
-//!   is not the lead. With the lead anywhere in the anchor's group, the
-//!   newcomer halves the anchor's tile, the other way from the group;
-//!   otherwise it stands in the group right after the anchor, weighing as
-//!   the anchor does. The lead's place never changes.
+//!   that is not held — panes are numbered as they come, so the greatest —
+//!   or, for a fork, its source, when the source has a place and is not
+//!   held. With the held place anywhere in the anchor's group, the newcomer
+//!   halves the anchor's tile, the other way from the group; otherwise it
+//!   stands in the group right after the anchor, weighing as the anchor
+//!   does.
 //! - A NEWCOMER MAKES NO TILE TOO SMALL. Judged at the reference, every
 //!   member on a tile: when the newcomer's tile, or a tile its standing
 //!   shrank, holds fewer than 20 columns or 2 rows, the newcomer halves the
-//!   largest tile but the lead's instead — by its cells, the first of equals
+//!   largest tile but the held one instead — by its cells, the first of equals
 //!   in the tree's order — the other way from its group. A fork stays by
 //!   its source. With no chrome or no cell to judge by, the rule above
 //!   alone; the place is written once and never judged again.
@@ -32,7 +34,7 @@
 //!   MORE ROOM. The newcomer stands on a new line right after the anchor's
 //!   group, weighing as that group does, unless the smallest tile would then
 //!   hold fewer cells than with the largest halved. No line is added in a
-//!   group that holds the lead: the lead's place never changes.
+//!   group with the held place in it.
 
 #[cfg(test)]
 mod tests;
@@ -115,23 +117,25 @@ fn stand(
     arrivals: &BTreeMap<PaneId, PaneId>,
     at: Option<&Reference3>,
 ) -> Tree {
-    let lead = |place: PaneId| {
-        members
+    let focus = tree.focus();
+    let held = |place: PaneId| match focus {
+        Some(focused) => place == focused,
+        None => members
             .iter()
-            .any(|member| member.pane == place && member.lead)
+            .any(|member| member.pane == place && member.lead),
     };
     let places = tree.places();
     let source = arrivals
         .get(&pane)
         .copied()
-        .filter(|&after| places.contains(&after) && !lead(after));
-    let Some(anchor) = source.or_else(|| newest(&places, &lead)) else {
+        .filter(|&after| places.contains(&after) && !held(after));
+    let Some(anchor) = source.or_else(|| newest(&places, &held)) else {
         return tree.clone();
     };
     let mut stood = tree.clone();
     let halves = tree
         .group_of(anchor)
-        .is_some_and(|group| group.places().into_iter().any(lead));
+        .is_some_and(|group| group.places().into_iter().any(held));
     if halves {
         stood.halve(anchor, pane);
     } else {
@@ -145,14 +149,14 @@ fn stand(
     if !too_small(at, &before, &stood, pane) {
         return stood;
     }
-    let Some(largest) = largest(&before, &places, &lead) else {
+    let Some(largest) = largest(&before, &places, &held) else {
         return stood;
     };
     let mut halved = tree.clone();
     halved.halve(largest, pane);
     let lined = tree
         .group_around(anchor)
-        .is_some_and(|around| !around.places().into_iter().any(lead));
+        .is_some_and(|around| !around.places().into_iter().any(held));
     if !lined || !too_small(at, &before, &halved, pane) {
         return halved;
     }
@@ -175,10 +179,10 @@ fn cells(grid: Grid) -> u32 {
     u32::from(grid.cols) * u32::from(grid.rows)
 }
 
-/// The newest of `places` that is not the lead: the greatest pane — or the
-/// greatest of all, when every place is the lead's.
-fn newest(places: &[PaneId], lead: &impl Fn(PaneId) -> bool) -> Option<PaneId> {
-    let others = places.iter().copied().filter(|&place| !lead(place)).max();
+/// The newest of `places` that is not `held`: the greatest pane — or the
+/// greatest of all, when every place is.
+fn newest(places: &[PaneId], held: &impl Fn(PaneId) -> bool) -> Option<PaneId> {
+    let others = places.iter().copied().filter(|&place| !held(place)).max();
     others.or_else(|| places.iter().copied().max())
 }
 
@@ -201,16 +205,16 @@ fn is_small(grid: Grid) -> bool {
     grid.cols < SMALLEST.cols || grid.rows < SMALLEST.rows
 }
 
-/// The largest tile of `places` but the lead's, by its cells in `grids` —
+/// The largest tile of `places` but the `held` one, by its cells in `grids` —
 /// the first of equals in the order of `places`.
 fn largest(
     grids: &BTreeMap<PaneId, Grid>,
     places: &[PaneId],
-    lead: &impl Fn(PaneId) -> bool,
+    held: &impl Fn(PaneId) -> bool,
 ) -> Option<PaneId> {
     let cells = |place: &PaneId| grids.get(place).copied().map_or(0, cells);
     let mut largest: Option<PaneId> = None;
-    for place in places.iter().filter(|&&place| !lead(place)) {
+    for place in places.iter().filter(|&&place| !held(place)) {
         if largest.is_none_or(|best| cells(place) > cells(&best)) {
             largest = Some(*place);
         }

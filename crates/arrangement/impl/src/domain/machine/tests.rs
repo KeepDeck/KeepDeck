@@ -10,7 +10,7 @@ use crate::domain::gesture::corner::{CornerAsk, CornerBy};
 use crate::domain::gesture::tests::{holding, lead_and_others, team as team_1, FIVE, WIDE};
 use crate::domain::lead::lead_others;
 use crate::domain::offers::{Offer, Offers};
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::tests::{focused, leaf, split};
 use crate::domain::shape::{Axis, Change, Kept, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 use crate::domain::zones::tests::{ask as zones_ask, LEAST_STAGE};
@@ -1408,7 +1408,7 @@ fn c_led() -> Shape {
     Shape::Custom(split(
         Axis::Across,
         vec![
-            (0.6, leaf(9)),
+            (0.6, focused(9)),
             (
                 0.4,
                 split(Axis::Down, vec![(1.0, leaf(10)), (1.0, leaf(11))]),
@@ -2337,7 +2337,7 @@ fn led(lead: u64, stack: Vec<Tree>) -> Shape {
     Shape::Custom(split(
         Axis::Across,
         vec![
-            (0.6, leaf(lead)),
+            (0.6, focused(lead)),
             (
                 0.4,
                 split(

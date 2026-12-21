@@ -74,7 +74,7 @@ pub fn is_even(tree: &Tree, members: &[PaneId]) -> bool {
 /// in each split.
 fn alike(tree: &Tree, even: &Tree) -> bool {
     match (tree, even) {
-        (Tree::Leaf { pane }, Tree::Leaf { pane: want }) => pane == want,
+        (Tree::Leaf { pane, .. }, Tree::Leaf { pane: want, .. }) => pane == want,
         (
             Tree::Split { axis, parts },
             Tree::Split {

@@ -34,7 +34,7 @@ pub fn fix(members: &[PaneId], shown: &[PaneId]) -> Option<Tree> {
         .collect();
     let mut tree = match seen.as_slice() {
         [] => None,
-        [one] => Some(Tree::Leaf { pane: *one }),
+        [one] => Some(Tree::leaf(*one)),
         _ => even_tree(&seen),
     };
     for (at, &pane) in members.iter().enumerate() {
@@ -42,7 +42,7 @@ pub fn fix(members: &[PaneId], shown: &[PaneId]) -> Option<Tree> {
             continue;
         }
         let Some(mut placed) = tree else {
-            tree = Some(Tree::Leaf { pane });
+            tree = Some(Tree::leaf(pane));
             continue;
         };
         match at.checked_sub(1) {
