@@ -757,11 +757,6 @@
   background: var(--kd-tile);
 }
 
-.stats__bd-row--folded .stats__bd-name b {
-  color: var(--kd-text-3);
-  font-weight: 400;
-}
-
 /* The share bar shrinks inside its own track, so the widest group can never
    spill into the next cell; the percentage keeps its room beside it. */
 .stats__bd-share {

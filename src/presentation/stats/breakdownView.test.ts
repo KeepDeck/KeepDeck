@@ -74,11 +74,20 @@ describe("the Breakdown table", () => {
     expect(shown.rows.map((row) => row.width)).toEqual([1, 1 / 3]);
   });
 
-  it("measures the groups' bars against the widest group, never the closing row", () => {
-    // Ten even groups: eight named, two folded into a closing row twice as wide.
-    const rows = Array.from({ length: 10 }, (_, i) => ({ workspaceName: `W${i}`, costUsd: 1 }));
-    const shown = view(rows).rows;
-    expect(shown.map((row) => [row.folded, row.width])).toEqual([...Array.from({ length: 8 }, () => [false, 1]), [true, 0]]);
+  it("lists every group of every dimension, however many, none folded into a closing row", () => {
+    const names = Array.from({ length: 30 }, (_, i) => `n${i}`);
+    const rows = names.map((name, i) => ({
+      workspaceName: name, agent: name, model: name, sessionId: name, paneName: name,
+      team: { kind: "member" as const, id: name, name, role: "lead" }, costUsd: 30 - i,
+    }));
+    for (const dimension of ["workspace", "team", "agent", "model", "session"] as const) {
+      for (const order of ["amount", "change"] as const) {
+        const shown = view(rows, { dimension, order }).rows;
+        expect(shown.map((row) => row.name), `${dimension} by ${order}`).toEqual(names);
+        // The last group opens like the first.
+        expect(shown[29]?.opens, dimension).toBe(dimension !== "session");
+      }
+    }
   });
 
   it("orders by the biggest rise when asked, groups without a change after, the closing row last", () => {
@@ -123,11 +132,11 @@ describe("the Breakdown table", () => {
     const [openGroup, ...sessions] = opened.rows;
     expect(openGroup?.open).toBe(true);
     expect(openGroup?.toggle).toBeNull();
-    // Every session, none folded into a closing row; no change is claimed
-    // under a group, and a session opens into nothing.
-    expect(sessions.map((session) => [session.name, session.child, session.folded, session.change, session.noChange, session.opens])).toEqual([
-      ["s1", true, false, null, null, false], ["s2", true, false, null, null, false], ["s3", true, false, null, null, false],
-      ["s4", true, false, null, null, false], ["s5", true, false, null, null, false],
+    // Every session; no change is claimed under a group, and a session opens
+    // into nothing.
+    expect(sessions.map((session) => [session.name, session.child, session.change, session.noChange, session.opens])).toEqual([
+      ["s1", true, null, null, false], ["s2", true, null, null, false], ["s3", true, null, null, false],
+      ["s4", true, null, null, false], ["s5", true, null, null, false],
     ]);
   });
 

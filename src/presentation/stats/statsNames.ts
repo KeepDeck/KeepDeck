@@ -85,7 +85,6 @@ export function shortSession(sessionId: string | undefined): string {
 /** Session groups by the pane they ran in, else the session's id; the
  * source says where and by which agent. */
 export function sessionName(row: BreakdownRow): GroupName {
-  if (row.folded > 0) return foldedName(row);
   const { latest } = row;
   return {
     name: latest.paneName || shortSession(latest.sessionId),

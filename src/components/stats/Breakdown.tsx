@@ -22,8 +22,8 @@ import {
 /** The Breakdown tab body: one table over any dimension. What it shows is
  * settled in presentation/stats/breakdownView.ts; the group the reader
  * opened is this table's own UI state, the dimension and order are the
- * app-level view's. An opened group lists every session it holds — a few
- * hundred rows — so the rows are windowed (VirtualList), as the tracker's
+ * app-level view's. The table lists every group, and an opened group
+ * every session it holds — hundreds of rows — so the rows are windowed (VirtualList), as the tracker's
  * are: a group's sessions unroll under it in the list's own fold, and the
  * opened group stays pinned over them while they scroll. */
 export function Breakdown({
@@ -155,7 +155,7 @@ function Row({
   );
   return (
     <div
-      className={`stats__bd-row${row.child ? " stats__bd-row--child" : ""}${row.folded ? " stats__bd-row--folded" : ""}`}
+      className={`stats__bd-row${row.child ? " stats__bd-row--child" : ""}`}
       role="row"
       aria-hidden={pinned || undefined}
     >
