@@ -641,6 +641,53 @@ describe("tools in terminals of a shared server", () => {
     expect(listed()).toBe(6);
   });
 
+  it("takes an empty list for no word on the deck: never the one offered, and never asked to fetch again", async () => {
+    const { host, attach } = await setup();
+    const offered = () => host.registered().tools.map((tool) => tool.name);
+    const listed = () => deck.requests("tools/list").length;
+    deck.answer((req) => req.method === "tools/list" ? listing() : undefined);
+    attach("ses_2");
+    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    expect(offered()).toEqual(["mail_send"]);
+    // A newer list asks the first terminal to fetch again, and not the one
+    // that listed nothing.
+    deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND, TASK_LIST) : undefined);
+    attach("ses_3");
+    await vi.waitFor(() => expect(listed()).toBe(4));
+    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    await settle();
+    expect(listed()).toBe(4);
+  });
+
+  it("has a terminal fetch one list at a time, and the one asked for meanwhile after it", async () => {
+    const { host, attach } = await setup();
+    const offered = () => host.registered().tools.map((tool) => tool.name);
+    const listed = () => deck.requests("tools/list").length;
+    const NOTE = { ...TASK_LIST, name: "note" };
+    let land = () => {};
+    const held = new Promise<void>((resolve) => (land = resolve));
+    let lists = 0;
+    // The second terminal lists the board; the first one's fetch again, the
+    // listing after it, is held; the third terminal's lists more.
+    deck.answer((req) => {
+      if (req.method !== "tools/list") return undefined;
+      lists += 1;
+      if (lists === 2) return held.then(() => listing(MAIL_SEND, TASK_LIST));
+      return lists === 1 ? listing(MAIL_SEND, TASK_LIST) : listing(MAIL_SEND, TASK_LIST, NOTE);
+    });
+    attach("ses_2");
+    await vi.waitFor(() => expect(listed()).toBe(3));
+    // A newer list asks both earlier terminals again: the first, its fetch on
+    // its way, asks nothing more until that one lands.
+    attach("ses_3");
+    await vi.waitFor(() => expect(listed()).toBe(5));
+    await settle();
+    expect(listed()).toBe(5);
+    land();
+    await vi.waitFor(() => expect(listed()).toBe(6));
+    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list", "note"]));
+  });
+
   it("keeps terminals with a list of their own from setting each other fetching", async () => {
     const { attach } = await setup();
     let lists = 0;

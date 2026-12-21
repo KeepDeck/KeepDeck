@@ -112,7 +112,9 @@ export async function servePanels(context, path) {
       } else if (frame.kind === "catalog") {
         peer.tools = deckCatalog(frame.reply);
         peer.library = frame.library === true;
-        peer.fetched = ++fetches;
+        // An empty list — a refused or failed listing — says nothing of what
+        // the deck offers: it is never the newest and asks no one to fetch.
+        peer.fetched = peer.tools.length > 0 ? ++fetches : 0;
         // The deck's list is the same for every caller but changes at run
         // time (a feature turned on, its socket up). The newest fetch is
         // what the deck offers now: a terminal holding another list fetches
@@ -121,7 +123,7 @@ export async function servePanels(context, path) {
         // different per terminal must not set them asking each other.
         const answersRefresh = peer.refreshing;
         peer.refreshing = false;
-        for (const other of answersRefresh ? [] : peers) {
+        for (const other of answersRefresh || peer.fetched === 0 ? [] : peers) {
           if (other === peer || other.fetched === 0 || other.socket.destroyed ||
               isDeepStrictEqual(other.tools, peer.tools)) continue;
           other.refreshing = true;
@@ -140,7 +142,7 @@ export async function servePanels(context, path) {
     });
   });
   listener.on("error", () => { for (const socket of sockets) socket.destroy(); });
-  /** The newest catalog any live terminal fetched — never the first one
+  /** The newest list any live terminal fetched — never the first one
    * admitted, which may have fetched before the deck listed everything. */
   function catalog() {
     const live = [...peers];
