@@ -26,7 +26,8 @@ use super::shape::{Axis, Part, Tree};
 pub const LEAD_SHARE: f64 = 0.6;
 
 /// The most others one column holds: with more, a column in the least window
-/// would leave each a line.
+/// would leave each a line. Two columns there are 17 cells wide each, and
+/// keep two lines each up to twelve others; with more, each has one.
 const COLUMN_MOST: usize = 6;
 
 /// The team's lead: its first member the roles put at the head, in the

@@ -207,10 +207,22 @@ impl Tree {
         let Tree::Split { parts, .. } = self else {
             return None;
         };
-        if parts.iter().any(|part| part.tree.is_leaf_of(pane)) {
+        if self.is_group_of(pane) {
             return Some(self);
         }
         parts.iter().find_map(|part| part.tree.group_of(pane))
+    }
+
+    /// The split `pane`'s group is a part of — or none: no leaf holds it, or
+    /// its group is the whole tree.
+    pub(crate) fn group_around(&self, pane: PaneId) -> Option<&Tree> {
+        let Tree::Split { parts, .. } = self else {
+            return None;
+        };
+        if parts.iter().any(|part| part.tree.is_group_of(pane)) {
+            return Some(self);
+        }
+        parts.iter().find_map(|part| part.tree.group_around(pane))
     }
 
     /// Halve `target`'s tile with `pane`: its leaf becomes a split the
@@ -276,6 +288,24 @@ impl Tree {
             .any(|part| part.tree.beside_in(anchor, pane, side))
     }
 
+    /// Stand `pane` on a line of its own, right after `anchor`'s group in
+    /// the group around it, weighing as `anchor`'s group does. With no group
+    /// around it, the tree stays as it is.
+    pub(crate) fn stand_after_group(&mut self, anchor: PaneId, pane: PaneId) {
+        let Tree::Split { parts, .. } = self else {
+            return;
+        };
+        if let Some(at) = parts.iter().position(|part| part.tree.is_group_of(anchor)) {
+            let weight = parts[at].weight;
+            let tree = Tree::Leaf { pane };
+            parts.insert(at + 1, Part { weight, tree });
+            return;
+        }
+        for part in parts {
+            part.tree.stand_after_group(anchor, pane);
+        }
+    }
+
     /// Trade the places of `a` and `b`: each stands on the other's leaf,
     /// every weight where it was. Both are to stand on leaves of the tree.
     pub(crate) fn swap(&mut self, a: PaneId, b: PaneId) {
@@ -330,6 +360,11 @@ impl Tree {
         parts
             .iter_mut()
             .any(|part| part.tree.split_in(target, two, axis))
+    }
+
+    /// Whether the tree is a split `pane`'s leaf is a part of.
+    fn is_group_of(&self, pane: PaneId) -> bool {
+        matches!(self, Tree::Split { parts, .. } if parts.iter().any(|part| part.tree.is_leaf_of(pane)))
     }
 
     fn is_leaf_of(&self, pane: PaneId) -> bool {

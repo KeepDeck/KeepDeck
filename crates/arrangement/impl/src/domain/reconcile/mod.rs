@@ -28,6 +28,11 @@
 //!   in the tree's order — the other way from its group. A fork stays by
 //!   its source. With no chrome or no cell to judge by, the rule above
 //!   alone; the place is written once and never judged again.
+//! - WHERE HALVING MAKES A TILE TOO SMALL TOO, A LINE OF ITS OWN MAY LEAVE
+//!   MORE ROOM. The newcomer stands on a new line right after the anchor's
+//!   group, weighing as that group does, unless the smallest tile would then
+//!   hold fewer cells than with the largest halved. No line is added in a
+//!   group that holds the lead: the lead's place never changes.
 
 #[cfg(test)]
 mod tests;
@@ -145,7 +150,29 @@ fn stand(
     };
     let mut halved = tree.clone();
     halved.halve(largest, pane);
-    halved
+    let lined = tree
+        .group_around(anchor)
+        .is_some_and(|around| !around.places().into_iter().any(lead));
+    if !lined || !too_small(at, &before, &halved, pane) {
+        return halved;
+    }
+    let mut own_line = tree.clone();
+    own_line.stand_after_group(anchor, pane);
+    if smallest(at, &own_line) < smallest(at, &halved) {
+        return halved;
+    }
+    own_line
+}
+
+/// The cells of the smallest tile of `tree` at the reference `at`.
+fn smallest(at: &Reference3, tree: &Tree) -> Option<u32> {
+    let grids = grids_at_reference(at, &Shape::Custom(tree.clone()), &tree.places());
+    grids.into_values().map(cells).min()
+}
+
+/// How many cells `grid` holds.
+fn cells(grid: Grid) -> u32 {
+    u32::from(grid.cols) * u32::from(grid.rows)
 }
 
 /// The newest of `places` that is not the lead: the greatest pane — or the
@@ -181,11 +208,7 @@ fn largest(
     places: &[PaneId],
     lead: &impl Fn(PaneId) -> bool,
 ) -> Option<PaneId> {
-    let cells = |place: &PaneId| {
-        grids
-            .get(place)
-            .map_or(0, |grid| u32::from(grid.cols) * u32::from(grid.rows))
-    };
+    let cells = |place: &PaneId| grids.get(place).copied().map_or(0, cells);
     let mut largest: Option<PaneId> = None;
     for place in places.iter().filter(|&&place| !lead(place)) {
         if largest.is_none_or(|best| cells(place) > cells(&best)) {

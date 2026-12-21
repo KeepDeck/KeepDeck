@@ -483,3 +483,32 @@ fn a_lone_leaf_split_becomes_the_two_along_the_axis_and_no_place_split_leaves_th
     tree.split_with(PaneId(9), PaneId(7), Axis::Down, Side::After);
     assert_eq!(tree, lead_and_two());
 }
+
+#[test]
+fn a_pane_stands_on_a_line_of_its_own_after_the_anchor_s_group_weighing_as_it_does() {
+    let pair = split(Axis::Across, vec![(1.0, leaf(2)), (4.0, leaf(3))]);
+    let lines = |lines: Vec<(f64, Tree)>| {
+        split(
+            Axis::Across,
+            vec![(3.0, leaf(1)), (2.0, split(Axis::Down, lines))],
+        )
+    };
+    let mut tree = lines(vec![(2.0, pair.clone()), (1.0, leaf(4))]);
+    assert_eq!(
+        tree.group_around(PaneId(3)).map(Tree::places),
+        Some([2, 3, 4].map(PaneId).to_vec())
+    );
+    tree.stand_after_group(PaneId(3), PaneId(5));
+    assert_eq!(
+        tree,
+        lines(vec![(2.0, pair.clone()), (2.0, leaf(5)), (1.0, leaf(4))])
+    );
+
+    // Its group is the whole tree, or it has no leaf: nowhere to stand.
+    for anchor in [3, 9] {
+        let mut alone = pair.clone();
+        assert_eq!(alone.group_around(PaneId(anchor)), None, "{anchor}");
+        alone.stand_after_group(PaneId(anchor), PaneId(5));
+        assert_eq!(alone, pair, "{anchor}");
+    }
+}

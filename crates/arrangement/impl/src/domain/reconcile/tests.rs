@@ -9,6 +9,7 @@ use super::{is_small, reconcile, Member};
 use crate::domain::chrome::Reference;
 use crate::domain::frame::tests::boxes;
 use crate::domain::frame::{frame, FrameAsk, StageView};
+use crate::domain::lead::lead_others;
 use crate::domain::shape::tests::{leaf, split, tree_of, Seeded};
 use crate::domain::shape::{Axis, Kept, Shape, Side, Tree};
 use crate::domain::tile::tests::AT;
@@ -362,12 +363,6 @@ fn a_newcomer_that_would_make_a_tile_too_small_halves_the_largest_but_the_lead_s
 fn a_newcomer_that_would_make_tiles_too_narrow_halves_the_largest_but_the_lead_s() {
     // The lead over a row of four of 22 columns at 800 × 500; a fifth in
     // the row would leave them 17. The first of the equals is halved, down.
-    let row = |ids: &[u64]| {
-        split(
-            Axis::Across,
-            ids.iter().map(|&id| (1.0, leaf(id))).collect(),
-        )
-    };
     let tree = split(Axis::Down, vec![(1.0, leaf(1)), (1.0, row(&[2, 3, 4, 5]))]);
     let got = with(tree, &[1, 2, 3, 4, 5, 6], &no_arrivals());
     let halved = split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(6))]);
@@ -437,6 +432,72 @@ fn a_newcomer_that_would_shrink_a_neighbour_too_small_halves_the_largest_but_the
             ],
         ))
     );
+}
+
+/// `ids` as a row across, each weighing 1.
+fn row(ids: &[u64]) -> Tree {
+    split(
+        Axis::Across,
+        ids.iter().map(|&id| (1.0, leaf(id))).collect(),
+    )
+}
+
+/// The lead on the left at 3 to 2, `lines` down on the right, each as tall
+/// as the next.
+fn lead_and_lines(lines: Vec<Tree>) -> Tree {
+    let lines = lines.into_iter().map(|line| (1.0, line)).collect();
+    split(
+        Axis::Across,
+        vec![(3.0, leaf(1)), (2.0, split(Axis::Down, lines))],
+    )
+}
+
+#[test]
+fn a_newcomer_to_focus_in_two_columns_stands_where_focus_would_lay_it() {
+    // An odd last one is halved; past full rows the newcomer opens the next.
+    for n in 8..=15 {
+        let ids: Vec<u64> = (1..=n + 1).collect();
+        let team = members(&ids, Some(1));
+        let focus = |members: &[Member]| Shape::Custom(lead_others(PaneId(1), members));
+        let got = reconcile(
+            &focus(&team[..n as usize]),
+            &team,
+            &no_arrivals(),
+            Some(&AT),
+        );
+        assert_eq!(got, focus(&team), "{n} and one more");
+    }
+}
+
+#[test]
+fn a_newcomer_halves_the_largest_when_a_line_of_its_own_leaves_a_smaller_tile() {
+    // Six lines of two rows each; a seventh would leave them a row each.
+    let lines = |second: Tree| {
+        let rest = [4, 5, 6, 7].map(leaf);
+        lead_and_lines([row(&[2, 8]), second].into_iter().chain(rest).collect())
+    };
+    let ids: Vec<u64> = (1..=9).collect();
+    assert_eq!(
+        with(lines(leaf(3)), &ids, &no_arrivals()),
+        Shape::Custom(lines(row(&[3, 9])))
+    );
+}
+
+#[test]
+fn a_newcomer_takes_no_line_of_its_own_while_halving_the_largest_makes_no_tile_too_small() {
+    // 2 was dragged down to a row of its own height: the smallest tile
+    // either way, so a line of its own would leave as large a smallest.
+    let over = |line: Tree| split(Axis::Down, vec![(0.05, leaf(2)), (1.0, line)]);
+    let halved = split(Axis::Down, vec![(1.0, leaf(3)), (1.0, leaf(7))]);
+    let line = std::iter::once(halved).chain([4, 5, 6].map(leaf));
+    let got = reconcile(
+        &Shape::Custom(over(row(&[3, 4, 5, 6]))),
+        &members(&[2, 3, 4, 5, 6, 7], None),
+        &no_arrivals(),
+        Some(&AT),
+    );
+    let line = split(Axis::Across, line.map(|tree| (1.0, tree)).collect());
+    assert_eq!(got, Shape::Custom(over(line)));
 }
 
 #[test]
