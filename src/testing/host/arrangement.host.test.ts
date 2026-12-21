@@ -395,15 +395,28 @@ describe("a tile's size, on the host", () => {
     expect(seqs).toHaveLength(sets.length);
     expect(seqs.every((seq, at) => at === 0 || seq > seqs[at - 1])).toBe(true);
     // Settled, nothing moves: no set goes out and the view is published no
-    // more.
-    const quiet = host().tape.length;
+    // more. The deck's last change is saved first, which the machine is told
+    // and answers with a snapshot; then a few round trips to the machine pass
+    // with nothing said, and then many more — a page that answers its own
+    // publish with another would speak in them. A set said again by a timer
+    // is startFacts.test.ts's.
+    const asked = { kind: "closeWorkspace" as const, workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } };
     let published = 0;
     const stop = d.runtime.orchestrator.subscribe(() => (published += 1));
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const saidIn = async (trips: number) => {
+      const from = host().tape.length;
+      published = 0;
+      for (let trip = 0; trip < trips; trip += 1) await d.preview(asked);
+      return { sets: callsOf(host(), "lifecycle_start_facts", from).length, opens: commandsHeard(host(), "openPane", from).length, published };
+    };
+    const nothing = { sets: 0, opens: 0, published: 0 };
+    await host().until("the machine is told the deck's newest state is saved", () => {
+      const saved = callsOf(host(), "lifecycle_deck_saved").at(-1);
+      return isJsonRecord(saved) && saved.revision === d.runtime.deckStore.revision();
+    });
+    await host().until("the page and the machine have said all they had to", async () => JSON.stringify(await saidIn(5)) === JSON.stringify(nothing));
+    expect(await saidIn(50)).toEqual(nothing);
     stop();
-    expect(callsOf(host(), "lifecycle_start_facts", quiet)).toEqual([]);
-    expect(commandsHeard(host(), "openPane", quiet)).toEqual([]);
-    expect(published).toBe(0);
 
     await enterTeamOf(d, ws, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
