@@ -537,13 +537,14 @@ impl Feeder {
 
     /// Defers an ordinary fact change (packing install, window redraw/scroll,
     /// ordinary read cancellation or removal result) to the same coalescing
-    /// deadline. A full collection already requested, geometry wait, deferred
-    /// frame/width wait, or pending continuation will cover it instead.
+    /// deadline. A full collection already requested, geometry wait or
+    /// deferred frame/width wait will cover it instead. A continuation posted
+    /// alone will not: a turn taken ahead of it, on a write's answer or wake,
+    /// may have looked already, and it then finds nothing to look at.
     pub(super) fn window_delay_changed(&mut self) {
         self.window.outdated();
         if self.screen.is_none()
             || self.window.dirty
-            || self.window.scheduled
             || self.window.geometry.is_some()
             || self.window.frame_deferred
             || self.window.width_deferred
@@ -632,8 +633,9 @@ impl Feeder {
                 // Geometry resolution gathers the latest facts and signals
                 // the window itself.
             } else if previous.is_some_and(|earlier| signal.ordinary_change(earlier)) {
+                // As in `window_delay_changed`: a continuation posted alone
+                // covers nothing.
                 if !self.window.dirty
-                    && !self.window.scheduled
                     && !self.window.frame_deferred
                     && !self.window.width_deferred
                 {

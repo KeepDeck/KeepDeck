@@ -7,7 +7,8 @@ use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
@@ -531,9 +532,10 @@ struct WriteWaiting {
     _dir: TemporaryDir,
 }
 
-/// A's history beyond its window packed, every slot of the budget the other
-/// terminal's, one more request of its waiting, and no request of A's.
-fn history_packed() -> WriteWaiting {
+/// A's history of its first `count` lines, no closed block of it packed, and
+/// every slot of the budget the other terminal's, one more request of its
+/// waiting ahead of A's packing.
+fn history_closed(count: usize) -> WriteWaiting {
     let dir = TemporaryDir::new();
     let packer = Arc::new(
         Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
@@ -550,21 +552,7 @@ fn history_packed() -> WriteWaiting {
     {
         held.push(reserved);
     }
-    // A's history beyond its window, each closed block packed here as the
-    // budget has no room for A's own packing, none of them written.
-    feeder.handle(Inbound::Output(lines(0..6_000)));
-    let screen = feeder.screen.as_mut().expect("the screen");
-    while let Some(job) = screen.take_pack_job() {
-        let _ = screen.install_packed(pack(&job));
-    }
-    // What A's packing waited for is packed: its own pack step finds no job
-    // and gives up its request, as it does when woken for one. The budget's
-    // queue holds no request of A's but the write's that follows.
-    feeder.pack();
-    assert!(
-        !packer.is_waiting(feeder.sender, Kind::Packing),
-        "A waits for no packing"
-    );
+    feeder.handle(Inbound::Output(lines(0..count)));
     WriteWaiting {
         feeder,
         inbound,
@@ -574,6 +562,30 @@ fn history_packed() -> WriteWaiting {
         _heard: heard,
         _dir: dir,
     }
+}
+
+/// Each closed block of A's packed here, as the budget has no room for A's
+/// own packing, none of them written. What that waited for is packed: A's own
+/// pack step finds no job and gives up its request, as it does when woken for
+/// one, and the budget's queue holds no request of A's but a write's.
+fn packed_here(feeder: &mut Feeder) {
+    let screen = feeder.screen.as_mut().expect("the screen");
+    while let Some(job) = screen.take_pack_job() {
+        let _ = screen.install_packed(pack(&job));
+    }
+    feeder.pack();
+    assert!(
+        !feeder.packer.is_waiting(feeder.sender, Kind::Packing),
+        "A waits for no packing"
+    );
+}
+
+/// A's history beyond its window packed, every slot of the budget the other
+/// terminal's, one more request of its waiting, and no request of A's.
+fn history_packed() -> WriteWaiting {
+    let mut waiting = history_closed(6_000);
+    packed_here(&mut waiting.feeder);
+    waiting
 }
 
 /// [`history_packed`], and A's write of its oldest body waiting for the
@@ -943,11 +955,107 @@ fn a_write_woken_with_nothing_changed_is_admitted_with_no_look_at_the_facts() {
     assert!(feeder.window.timers.next().is_some(), "the facts not looked at");
 }
 
+/// The window asked to look, and its turn taken ahead of the continuation
+/// posted for that, as a write's answer or its wake takes it: the
+/// continuation, taken out of the inbox and still to be handled, is left
+/// nothing to look at.
+fn looked_ahead(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
+    feeder.window_facts_changed();
+    feeder.window_after_event();
+    assert!(looks_again(inbound), "the continuation posted");
+    assert!(feeder.window_turn() == Flow::On);
+}
+
+/// The output's interval passed with nothing coming: what A's run loop does
+/// then. Nothing when no interval runs.
+fn interval_passes(feeder: &mut Feeder) {
+    if let Some(at) = feeder.window_output_deadline() {
+        thread::sleep(at.saturating_duration_since(Instant::now()));
+        feeder.window_after_event();
+    }
+}
+
+/// Output or a packing that comes once the window looked, ahead of the
+/// continuation posted for that look, gives it something to write. The
+/// continuation finds nothing to look at, and nothing else ever comes: the
+/// interval alone has the window look again.
+#[test]
+fn a_change_ahead_of_a_continuation_left_nothing_to_do_is_looked_at_in_the_end() {
+    for packing in [false, true] {
+        // The oldest block, of lines 0 to 255, lies inside the window's 5 000
+        // rows and packed; or outside them, its packing not come yet.
+        let mut waiting = history_closed(if packing { 5_300 } else { 5_100 });
+        let WriteWaiting {
+            feeder,
+            inbound,
+            packer,
+            held,
+            ..
+        } = &mut waiting;
+        let mut late = None;
+        if packing {
+            let screen = feeder.screen.as_mut().expect("the screen");
+            let mut jobs: Vec<_> = std::iter::from_fn(|| screen.take_pack_job()).collect();
+            // Handed out newest first.
+            late = jobs.pop();
+            for job in &jobs {
+                let _ = screen.install_packed(pack(job));
+            }
+        }
+        packed_here(feeder);
+        looked_ahead(feeder, inbound);
+        assert_eq!(feeder.spilling.phase(), Phase::Idle, "nothing to write, packing {packing}");
+        assert!(!packer.is_waiting(feeder.sender, Kind::Write));
+        let change = match late {
+            Some(job) => Inbound::Packed(PackedReply {
+                packed: pack(&job),
+                reservation: held.remove(0),
+            }),
+            None => Inbound::Output(lines(5_100..5_400)),
+        };
+        assert!(feeder.handle(change) == Flow::On);
+        assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+        assert_eq!(
+            feeder.spilling.phase(),
+            Phase::Idle,
+            "the continuation looked at nothing, packing {packing}"
+        );
+        interval_passes(feeder);
+        assert!(looks_again(inbound), "a look asked for, packing {packing}");
+        assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+        assert!(
+            packer.is_waiting(feeder.sender, Kind::Write),
+            "the block's write asked for, packing {packing}, not {:?}",
+            feeder.spilling.phase()
+        );
+    }
+}
+
+/// A continuation that does look, after a change that began the interval,
+/// looks for that change too: the interval asks for no second look.
+#[test]
+fn a_continuation_that_looks_leaves_no_look_to_the_interval() {
+    let mut waiting = history_closed(5_100);
+    let WriteWaiting { feeder, inbound, .. } = &mut waiting;
+    packed_here(feeder);
+    looked_ahead(feeder, inbound);
+    assert!(feeder.handle(Inbound::Output(lines(5_100..5_101))) == Flow::On);
+    assert!(feeder.window_output_deadline().is_some(), "the interval begun");
+    // The history's limit told anew asks for a look at once.
+    assert!(feeder.handle(Inbound::HistoryLimit(10_000)) == Flow::On);
+    unlooked(feeder);
+    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+    assert!(feeder.window.timers.next().is_none(), "the facts looked at");
+    assert!(feeder.window_output_deadline().is_none(), "no interval runs on");
+    assert!(!looks_again(inbound), "no second look");
+}
+
 /// A change that waits for the output's interval asks for no look yet, but
-/// the write woken meanwhile is decided on anew.
+/// the write woken meanwhile is decided on anew: with a continuation still to
+/// come, left nothing to look at, as with none.
 #[test]
 fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
-    for packing in [false, true] {
+    for (packing, queued) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut waiting = write_waiting();
         a_write_at_the_head(&mut waiting);
         let WriteWaiting {
@@ -963,6 +1071,9 @@ fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
         feeder.pack();
         // The decision is on the history with it, and then something changes.
         assert!(!look(feeder, inbound), "no slot for the write");
+        if queued {
+            looked_ahead(feeder, inbound);
+        }
         unlooked(feeder);
         let slot = held.remove(0);
         if packing {
@@ -978,11 +1089,11 @@ fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
         woken_alone(feeder, inbound);
         assert!(
             feeder.window.timers.next().is_none(),
-            "the facts looked at, packing {packing}"
+            "the facts looked at, packing {packing}, queued {queued}"
         );
         assert!(
             matches!(feeder.spilling.phase(), Phase::Active { .. }),
-            "admitted, packing {packing}, not {:?}",
+            "admitted, packing {packing}, queued {queued}, not {:?}",
             feeder.spilling.phase()
         );
     }
@@ -1123,23 +1234,14 @@ fn noise(from: usize, count: usize, seed: &mut u64) -> Vec<u8> {
 }
 
 /// About 20 MiB of A's history past its window — over the allowance, under
-/// the last limit — each block packed here, as the budget has no room for
-/// A's own packing, and hardly smaller packed.
+/// the last limit — each block [`packed_here`], and hardly smaller packed.
 fn past_the_allowance(feeder: &mut Feeder) {
     feeder.handle(Inbound::HistoryLimit(2_000_000));
     let mut seed = 0x9E37_79B9_7F4A_7C15;
     for from in (6_000..16_240).step_by(128) {
         feeder.handle(Inbound::Output(noise(from, 128, &mut seed)));
     }
-    let screen = feeder.screen.as_mut().expect("the screen");
-    while let Some(job) = screen.take_pack_job() {
-        let _ = screen.install_packed(pack(&job));
-    }
-    feeder.pack();
-    assert!(
-        !feeder.packer.is_waiting(feeder.sender, Kind::Packing),
-        "A waits for no packing"
-    );
+    packed_here(feeder);
 }
 
 /// A write the budget woke whose turn cuts the history instead — the
