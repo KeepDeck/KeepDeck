@@ -254,10 +254,7 @@ fn a_view_says_when_it_selects_and_what_the_pointer_shows_over_it() {
     point(&terminals, left(Action::Move, 1, none, 9.0, 2.0));
     point(&terminals, left(Action::Up, 1, none, 9.0, 2.0));
     terminals.input(A, paste("z", false));
-    let end = Instant::now() + WAIT;
-    while ears.pointed.len() < 4 && Instant::now() < end {
-        let _ = ears.next(A, QUIET);
-    }
+    ears.handled(&terminals);
     let hovered = |cursor, link| Out::Hovered {
         view: V,
         hover: Hover { cursor, link },
@@ -336,10 +333,7 @@ fn eviction_moves_a_selection_to_the_first_line_held_and_drops_one_it_took_whole
     let _ = ears.frame(A);
     assert_eq!(copy_view(&terminals, V), Copied::Nothing);
     assert_eq!(ears.pasteboard.texts(), ["line 2\nline 3"]);
-    let end = Instant::now() + WAIT;
-    while ears.pointed.len() < 2 && Instant::now() < end {
-        let _ = ears.next(A, QUIET);
-    }
+    ears.handled(&terminals);
     assert_eq!(
         ears.pointed,
         [
@@ -362,10 +356,7 @@ fn output_that_moves_the_text_under_a_still_pointer_takes_the_link_from_it() {
     point(&terminals, still);
     // Lines that push it up past the view's top.
     terminals.output(A, bytes("\r\n\r\n\r\n\r\n\r\nplain"));
-    let end = Instant::now() + WAIT;
-    while ears.pointed.len() < 2 && Instant::now() < end {
-        let _ = ears.next(A, QUIET);
-    }
+    ears.handled(&terminals);
     let hovered = |cursor, link| Out::Hovered {
         view: V,
         hover: Hover { cursor, link },

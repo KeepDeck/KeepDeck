@@ -144,6 +144,9 @@ impl PtyWriter for Pty {
 /// session of the view's number, and of the page.
 pub(super) struct Recorder(pub(super) Line);
 
+/// A view no test lays out.
+const UNLISTED: ViewId = ViewId(u64::MAX);
+
 /// Who a new page life and a layout are heard from.
 const PAGE: SessionId = SessionId(0);
 
@@ -175,6 +178,8 @@ impl TerminalDisplay for Recorder {
 pub(super) struct Pasteboard {
     written: Mutex<Vec<String>>,
     holds: Mutex<Holds>,
+    /// The threads that answer the reads asked so far.
+    reads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 /// What the pasteboard holds for a read: a text, and an image's file.
@@ -191,16 +196,32 @@ impl Clipboard for Pasteboard {
 
     fn text(&self, reply: Reply) {
         let text = lock(&self.holds).text.clone();
-        thread::spawn(move || reply(text));
+        self.answer(reply, text);
     }
 
     fn image_file(&self, reply: Reply) {
         let image = lock(&self.holds).image.clone();
-        thread::spawn(move || reply(image));
+        self.answer(reply, image);
     }
 }
 
 impl Pasteboard {
+    /// `reply` told `found` on a thread of its own.
+    fn answer(&self, reply: Reply, found: Option<String>) {
+        lock(&self.reads).push(thread::spawn(move || reply(found)));
+    }
+
+    /// Waits until every read asked so far is answered. Whether one was
+    /// asked since the last time.
+    fn answered(&self) -> bool {
+        let reads = std::mem::take(&mut *lock(&self.reads));
+        let asked = !reads.is_empty();
+        for read in reads {
+            read.join().expect("the read's thread");
+        }
+        asked
+    }
+
     /// The texts written so far.
     fn texts(&self) -> Vec<String> {
         lock(&self.written).clone()
@@ -250,21 +271,56 @@ impl Ears {
         loop {
             let left = end.checked_duration_since(Instant::now())?;
             let heard = self.heard.recv_timeout(left).ok()?;
-            match heard.said {
-                Said::Out(Out::Launched) => {
-                    self.launched.push(heard.session);
-                    continue;
-                }
-                Said::Out(out @ (Out::Selected { .. } | Out::Hovered { .. })) => {
-                    self.pointed.push(out);
-                    continue;
-                }
-                _ => {}
-            }
+            let Some(heard) = self.apart(heard) else {
+                continue;
+            };
             if heard.session == session {
                 return Some(heard);
             }
             self.kept.push(heard);
+        }
+    }
+
+    /// `heard`, unless it is one of the words kept apart, which it joins.
+    fn apart(&mut self, heard: Heard) -> Option<Heard> {
+        match heard.said {
+            Said::Out(Out::Launched) => self.launched.push(heard.session),
+            Said::Out(out @ (Out::Selected { .. } | Out::Hovered { .. })) => self.pointed.push(out),
+            _ => return Some(heard),
+        }
+        None
+    }
+
+    /// Everything given to the terminals so far is handled, and what they
+    /// said of it kept: each one let go has ended its feeder, and each one
+    /// open has answered a question asked after it all — the link in a view
+    /// no layout listed, which finds none and changes nothing. A read of
+    /// the pasteboard comes back through the inbox, so it is waited for and
+    /// the question asked again. Not what comes later by itself: a timer's
+    /// event, which [`Ears::silent`] listens for, what the gesture's thread
+    /// has still to send, or the chunk a search reads next.
+    fn handled(&mut self, terminals: &Terminals) {
+        loop {
+            let open: Vec<SessionId> = lock(&terminals.table).feeders.keys().copied().collect();
+            assert!(
+                running_comes_to(terminals, open.len()),
+                "each one let go ends"
+            );
+            for session in open {
+                let (done, answered) = mpsc::channel();
+                let point = CssPoint { x: 0.0, y: 0.0 };
+                terminals.link(session, UNLISTED, point, move |_| {
+                    let _ = done.send(());
+                });
+                answered.recv_timeout(WAIT).expect("the feeder answers");
+            }
+            if !self.pasteboard.answered() {
+                break;
+            }
+        }
+        while let Ok(heard) = self.heard.try_recv() {
+            let heard = self.apart(heard);
+            self.kept.extend(heard);
         }
     }
 
@@ -524,38 +580,22 @@ fn touch(delta: f64, phase: Phase, ms: u64) -> ScrollInput {
 }
 
 /// A gesture over `view` begun at `from` ms that moves `points` toward
-/// older output with `mods` held, `after` ms after it began: held until the
-/// page claims it for that view, then scrolled.
-fn up(
-    terminals: &Terminals,
-    ears: &mut Ears,
-    view: ViewId,
-    points: f64,
-    mods: Mods,
-    from: u64,
-    after: u64,
-) {
+/// older output with `mods` held, `after` ms after it began, then claimed
+/// by the page for that view: the claim is what scrolls it — that nothing
+/// does before is the gesture's own rule, tested beside it.
+fn up(terminals: &Terminals, view: ViewId, points: f64, mods: Mods, from: u64, after: u64) {
     terminals.scroll(touch(0.0, Phase::Began, from));
     terminals.scroll(ScrollInput {
         mods,
         ..touch(points, Phase::Changed, from + after)
     });
-    ears.silent(SessionId(view.0));
     terminals.claim(view, CssPoint { x: 1.0, y: 1.0 });
 }
 
 /// A gesture over A's view that moves 10 points — two rows — toward older
 /// output, `after` ms after it began at 1 s.
-fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
-    up(
-        terminals,
-        ears,
-        ViewId(A.0),
-        10.0,
-        Mods::default(),
-        1000,
-        after,
-    );
+fn two_rows_up(terminals: &Terminals, after: u64) {
+    up(terminals, ViewId(A.0), 10.0, Mods::default(), 1000, after);
 }
 
 fn wrote(bytes: &[u8]) -> Said {
@@ -853,15 +893,7 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     let _ = ears.frame(A);
     let _ = ears.frame(B);
     // Two rows up, at 33 points a second: no glide.
-    up(
-        &terminals,
-        &mut ears,
-        ViewId(B.0),
-        10.0,
-        Mods::default(),
-        1000,
-        300,
-    );
+    up(&terminals, ViewId(B.0), 10.0, Mods::default(), 1000, 300);
     let (scrolled, _) = ears.frame(B);
     assert!(scrolled.rows.iter().all(|row| row.cells.len() == 4));
     let top = scrolled.rows[0].id;
@@ -1008,7 +1040,7 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     // 100 points a second when it ends: fast enough to glide.
-    two_rows_up(&terminals, &mut ears, 100);
+    two_rows_up(&terminals, 100);
     let (scrolled, _) = ears.frame(A);
     assert_eq!(
         text(&scrolled).lines().next(),
@@ -1062,7 +1094,7 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     // 33 points a second: no glide.
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     let deck = Input::Paste {
         text: "x".into(),
@@ -1092,7 +1124,7 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(
         ears.expect(A).said,
         wrote(b"\x1b[A\x1b[A"),
@@ -1103,7 +1135,7 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
     // Back on the main screen, the program asks for the wheel (SGR).
     terminals.output(A, bytes("\x1b[?1049l\x1b[?1000h\x1b[?1006h"));
     let _ = ears.frame(A);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(
         ears.expect(A).said,
         wrote(b"\x1b[<64;1;1M"),
@@ -1124,7 +1156,7 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     laid_out(&terminals, &mut ears, &[A]);
     // Two rows' worth of points: ten rows with Option, 45 points a second
     // — too slow to glide.
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 1000, 1100);
+    up(&terminals, ViewId(A.0), 10.0, option, 1000, 1100);
     assert_eq!(
         text(&ears.frame(A).0).lines().next(),
         Some("line 16"),
@@ -1134,7 +1166,7 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     ears.silent(A);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 3000, 1100);
+    up(&terminals, ViewId(A.0), 10.0, option, 3000, 1100);
     assert_eq!(
         ears.expect(A).said,
         wrote(&b"\x1b[A".repeat(10)),
@@ -1149,7 +1181,7 @@ fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     terminals.scroll(touch(0.0, Phase::Ended, 1310));
     ears.silent(A);
@@ -1159,22 +1191,14 @@ fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
         shift: true,
         ..Mods::default()
     };
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, shift, 2000, 100);
+    up(&terminals, ViewId(A.0), 10.0, shift, 2000, 100);
     terminals.scroll(touch(0.0, Phase::Ended, 2110));
     ears.silent(A);
     // The program asks for the wheel; its output moves no pinned view.
     terminals.output(A, bytes("\x1b[?1000h\x1b[?1006h"));
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     // The same flick goes to the program alone.
-    up(
-        &terminals,
-        &mut ears,
-        ViewId(A.0),
-        10.0,
-        Mods::default(),
-        3000,
-        100,
-    );
+    up(&terminals, ViewId(A.0), 10.0, Mods::default(), 3000, 100);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<64;1;1M"));
     terminals.scroll(touch(0.0, Phase::Ended, 3110));
     ears.silent(A);
@@ -1201,7 +1225,7 @@ fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read(
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 100);
+    two_rows_up(&terminals, 100);
     let (scrolled, _) = ears.frame(A);
     assert_eq!(text(&scrolled).lines().next(), Some("line 24"));
     terminals.output(A, bytes(OPEN));
@@ -2017,7 +2041,7 @@ fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     let Input::Key { view, mut press } = key(A, PressKey::Char) else {
         unreachable!()
