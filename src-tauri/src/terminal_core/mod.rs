@@ -51,6 +51,7 @@ use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
+use keepdeck_terminal::infrastructure::packer::HistoryUsage;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
 use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
@@ -149,6 +150,18 @@ pub enum Released {
     /// The session had no terminal: a Bytes session, one released before,
     /// or none opened.
     Nothing,
+}
+
+/// What the history on the disk takes, as the page asks it: the directory
+/// still being prepared, unavailable — no line goes to the disk — or ready,
+/// with what the files of every session generation take, zero before any.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum HistoryStorage {
+    Preparing,
+    Unavailable,
+    Ready { usage: HistoryUsage },
 }
 
 /// Why a page life's claim was not answered: a code, for whoever words it.
@@ -463,6 +476,23 @@ impl TerminalCore {
         }
     }
 
+    /// What the history on the disk takes now: the directory's state and,
+    /// once ready, the worker's last published counts. Nothing here waits
+    /// for the disk, the worker or a feeder; before the page's claim there
+    /// are no files, so a ready directory counts zero.
+    pub fn history_usage(&self) -> HistoryStorage {
+        match self.history.status() {
+            history_owner::HistoryStatus::Preparing => HistoryStorage::Preparing,
+            history_owner::HistoryStatus::Unavailable => HistoryStorage::Unavailable,
+            history_owner::HistoryStatus::Ready => HistoryStorage::Ready {
+                usage: self
+                    .terminals()
+                    .map(|terminals| terminals.history_usage())
+                    .unwrap_or_else(HistoryUsage::empty),
+            },
+        }
+    }
+
     /// The window's terminals, taken out of the lock: a terminal's output
     /// may wait for its feeder, and a wait under the lock would hold every
     /// door — the release that ends such a wait too.
@@ -655,6 +685,14 @@ pub fn term_wheel(core: tauri::State<'_, TerminalCore>, view: ViewId, point: Css
 #[tauri::command]
 pub fn term_history_limit(core: tauri::State<'_, TerminalCore>, rows: usize) {
     core.set_history_limit(rows);
+}
+
+/// What the history on the disk takes: its directory's state and the counts
+/// of every session generation. A sync command: it reads published counts
+/// and waits for nothing.
+#[tauri::command]
+pub fn term_history_usage(core: tauri::State<'_, TerminalCore>) -> HistoryStorage {
+    core.history_usage()
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.

@@ -240,7 +240,10 @@ them:
   pointer's point; `term_history_limit` — the rows of history every
   terminal keeps, from then on and in each one opened after (the page sets
   it once it has claimed the terminals), the lines past it dropped at
-  once; `pty_release` — the terminal and its history freed, answered
+  once; `term_history_usage` — what the history on the disk takes, at once:
+  its directory being prepared, unavailable, or ready with the files of
+  every session generation (those of terminals gone and not yet removed
+  too) and their sum; `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release and the end of the page life the
   terminal was opened in are the two ways a history goes: a program's exit
   frees nothing. A door that names a view the page let go reaches no

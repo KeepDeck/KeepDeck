@@ -25,6 +25,14 @@ struct Slot {
     started: bool,
 }
 
+/// Where the directory stands, as the page hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryStatus {
+    Preparing,
+    Ready,
+    Unavailable,
+}
+
 /// Called once with the published run path after Ready is entered; never
 /// called for Unavailable or after shutdown.
 type ReadySink = Arc<dyn Fn(PathBuf) + Send + Sync>;
@@ -122,6 +130,18 @@ impl HistoryOwner {
         if let Some(path) = published {
             let ready: &(dyn Fn(PathBuf) + Send + Sync) = self.ready.as_ref();
             ready(path);
+        }
+    }
+
+    /// Where the directory stands, for the page: not started yet counts as
+    /// being prepared, as the app's setup starts it; closed, as unavailable.
+    pub(crate) fn status(&self) -> HistoryStatus {
+        let slot = self.lock();
+        match &slot.state {
+            HistoryState::Ready(_) => HistoryStatus::Ready,
+            HistoryState::Preparing => HistoryStatus::Preparing,
+            HistoryState::Unavailable if !slot.started => HistoryStatus::Preparing,
+            HistoryState::Unavailable | HistoryState::Closed => HistoryStatus::Unavailable,
         }
     }
 

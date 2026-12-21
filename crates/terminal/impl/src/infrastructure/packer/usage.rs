@@ -7,15 +7,19 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use keepdeck_lifecycle_api::SessionId;
+use serde::Serialize;
+use ts_rs::TS;
 
 use crate::domain::packing::Sender;
 use crate::infrastructure::render_loop::lock;
 use crate::infrastructure::spill_file::Usage;
 
 /// What one session generation's history files take.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct SessionUsage {
     pub session: SessionId,
+    #[ts(type = "number")]
     pub generation: u64,
     /// Its terminal is gone and its files are to go: they are still on the
     /// disk, as a read held them or their removal failed.
@@ -25,7 +29,8 @@ pub struct SessionUsage {
 
 /// Every session generation that has history files, and what they take in
 /// all: the sum of the same rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct HistoryUsage {
     pub sessions: Vec<SessionUsage>,
     pub total: Usage,
@@ -42,6 +47,16 @@ pub(super) struct Row {
 #[derive(Default)]
 pub(super) struct Published {
     rows: Mutex<BTreeMap<Sender, Row>>,
+}
+
+impl HistoryUsage {
+    /// No file at all.
+    pub fn empty() -> Self {
+        Self {
+            sessions: Vec::new(),
+            total: Usage::default(),
+        }
+    }
 }
 
 impl Published {

@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { SessionId } from "./generated/lifecycle/SessionId";
 import type { Copied } from "./generated/terminal/Copied";
 import type { CssPoint } from "./generated/terminal/CssPoint";
+import type { HistoryStorage } from "./generated/terminal/HistoryStorage";
 import type { Input } from "./generated/terminal/Input";
 import type { Layout } from "./generated/terminal/Layout";
 import type { Link } from "./generated/terminal/Link";
@@ -21,7 +22,8 @@ import type { ViewTerminal } from "./generated/terminal/ViewTerminal";
  * the window's terminals, the layout of its terminal views, the input to a
  * terminal, a view's selection and its search, the copy of its buffer or
  * of a view's selection, the link under a point of a view, the wheel's
- * claim of the window's scroll gesture and the history's limit. Their wire
+ * claim of the window's scroll gesture, the history's limit and what its
+ * files take on the disk. Their wire
  * types are generated from Rust (./generated/terminal).
  */
 
@@ -103,4 +105,12 @@ export function claimTerminalWheel(view: ViewId, point: CssPoint): Promise<void>
 /** How many rows of history every terminal keeps: the page's setting. */
 export function setTerminalHistory(rows: number): Promise<void> {
   return invoke("term_history_limit", { rows });
+}
+
+/** What the history on the disk takes: its directory still prepared,
+ * unavailable, or ready with the files of every session generation and
+ * their sum — `pending` is part of `bytes`, `allocated` is null while any
+ * file's room is unknown. Answered at once from the last published counts. */
+export function terminalHistoryUsage(): Promise<HistoryStorage> {
+  return invoke<HistoryStorage>("term_history_usage");
 }

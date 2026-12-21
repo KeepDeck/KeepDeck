@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use keepdeck_vt::record::{self, Descriptor, PreparedSpill, ReadDone};
+use serde::Serialize;
+use ts_rs::TS;
 use keepdeck_vt::{ReadJob, Reserve};
 
 mod quota;
@@ -193,16 +195,21 @@ impl Record {
     }
 }
 
-/// What history files take, as their registries count them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What history files take, as their registries count them. Counts go to
+/// the page as plain numbers: no count of bytes nears 2^53.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct Usage {
     /// How many files.
     pub files: usize,
     /// Their bytes as written.
+    #[ts(type = "number")]
     pub bytes: u64,
     /// Of those, the bytes of files that are to go and are not gone yet.
+    #[ts(type = "number")]
     pub pending: u64,
     /// The room they take on the disk; none while that of one is unknown.
+    #[ts(type = "number | null")]
     pub allocated: Option<u64>,
 }
 
