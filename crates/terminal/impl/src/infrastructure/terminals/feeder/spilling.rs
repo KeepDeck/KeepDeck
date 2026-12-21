@@ -170,17 +170,16 @@ impl Feeder {
             id: attempt.0,
         };
         let tail = self.window.current_tail();
-        let old_estimate = self.window.wait_estimate_for(target, keep, tail);
-        let mut estimate_seen = None;
+        let mut estimated = false;
         let outcome = {
             let screen = self.screen.as_mut().expect("screen checked above");
             let packer = &*self.packer;
             let sender = self.sender;
+            // A request already waiting is asked again where it waits: a new
+            // estimate updates it without losing its place, and the budget
+            // admits it only for the estimate asked now.
             screen.take_spill_job_for_with(reserve, target, keep, |estimate| {
-                estimate_seen = Some(estimate);
-                if old_estimate.is_some_and(|old| old != estimate) {
-                    packer.withdraw(sender, Kind::Write);
-                }
+                estimated = true;
                 packer.reserve(sender, Kind::Write, estimate, WaitPriority::Background)
             })
         };
@@ -191,11 +190,10 @@ impl Feeder {
                 Some((Event::NoJob { attempt }, Settlement::default()))
             }
             SpillOutcome::Waiting => {
-                match estimate_seen {
-                    Some(estimate) => {
-                        self.window.remember_wait(target, keep, tail, estimate);
-                    }
-                    None => self.window.clear_write_wait(),
+                if estimated {
+                    self.window.remember_wait(target, keep, tail);
+                } else {
+                    self.window.clear_write_wait();
                 }
                 Some((
                     Event::BudgetWaiting { attempt },

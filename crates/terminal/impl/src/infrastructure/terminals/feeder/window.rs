@@ -110,7 +110,6 @@ struct WriteWait {
     target: u64,
     keep: usize,
     tail: ProtectedTail,
-    estimate: u64,
 }
 
 /// Per-Pane window-policy state that does not belong to either pure machine:
@@ -174,32 +173,8 @@ impl WindowDriver {
         self.current.map(|choice| choice.tail)
     }
 
-    pub(super) fn wait_estimate_for(
-        &self,
-        target: u64,
-        keep: usize,
-        tail: Option<ProtectedTail>,
-    ) -> Option<u64> {
-        let wait = self.wait?;
-        let same = wait.target == target
-            && wait.keep == keep
-            && tail.is_some_and(|tail| wait.tail == tail);
-        same.then_some(wait.estimate)
-    }
-
-    pub(super) fn remember_wait(
-        &mut self,
-        target: u64,
-        keep: usize,
-        tail: Option<ProtectedTail>,
-        estimate: u64,
-    ) {
-        self.wait = tail.map(|tail| WriteWait {
-            target,
-            keep,
-            tail,
-            estimate,
-        });
+    pub(super) fn remember_wait(&mut self, target: u64, keep: usize, tail: Option<ProtectedTail>) {
+        self.wait = tail.map(|tail| WriteWait { target, keep, tail });
     }
 
     pub(super) fn clear_write_wait(&mut self) {
@@ -390,14 +365,12 @@ impl Feeder {
         }
     }
 
-    /// Selects one exact body and starts or refreshes its write attempt. An
-    /// unchanged waiting request is kept until admission; a changed target,
-    /// boundary or estimate withdraws it before the new request.
+    /// Selects one exact body and starts or refreshes its write attempt. The
+    /// waiting request is the body's: for the same body it keeps its place in
+    /// the queue while its keep, tail and estimate are asked again where it
+    /// waits; only another body withdraws it before the new request.
     fn start_window_write(&mut self, target: u64, keep: usize, tail: ProtectedTail) {
-        let same = self.window.wait.is_some_and(|wait| {
-            wait.target == target && wait.keep == keep && wait.tail == tail
-        });
-        if self.window.wait.is_some() && !same {
+        if self.window.wait.is_some_and(|wait| wait.target != target) {
             self.packer.withdraw(self.sender, Kind::Write);
             self.window.clear_write_wait();
         }
@@ -598,20 +571,20 @@ impl Feeder {
                         return;
                     }
                 };
-                if waiting_budget && !woke {
-                    if self.window.wait.is_some_and(|wait| {
+                // A request unchanged waits for its wake; one for the same
+                // body with a new keep or tail is asked again where it waits.
+                if waiting_budget
+                    && !woke
+                    && self.window.wait.is_some_and(|wait| {
                         wait.target == body.0 && wait.keep == keep && wait.tail == tail
-                    }) {
-                        return;
-                    }
-                    self.window_wait_clear();
-                    self.start_window_write(body.0, keep, tail);
-                } else {
-                    if !waiting_budget {
-                        self.window_wait_clear();
-                    }
-                    self.start_window_write(body.0, keep, tail);
+                    })
+                {
+                    return;
                 }
+                if !waiting_budget {
+                    self.window_wait_clear();
+                }
+                self.start_window_write(body.0, keep, tail);
             }
         }
     }

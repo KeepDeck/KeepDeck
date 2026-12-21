@@ -1034,7 +1034,11 @@ fn resume(next: &mut Spilling) {
 
 /// Applies one owner window-policy choice. A selected target starts one
 /// attempt for that exact identity and derived keep boundary; clearing it
-/// withdraws any waiting request without disturbing an accepted write.
+/// withdraws any waiting request without disturbing an accepted write. The
+/// request waiting for the budget is the target's: the same target keeps
+/// its place in the queue whatever its keep — the new attempt's take asks
+/// again with its keep and estimate, which updates the request where it
+/// waits — and only another target, or a run path not ready, withdraws it.
 fn window_choice(
     next: &mut Spilling,
     target: Option<u64>,
@@ -1047,8 +1051,8 @@ fn window_choice(
             if matches!(next.phase, Phase::Closed | Phase::Active { .. }) {
                 return;
             }
-            if let Phase::WaitingBudget { keep: old } = next.phase {
-                if old != keep || next.target != Some(target) {
+            if let Phase::WaitingBudget { .. } = next.phase {
+                if next.target != Some(target) || !ready {
                     effects.push(Effect::Withdraw);
                 }
             }
@@ -1092,3 +1096,6 @@ fn begin(next: &mut Spilling, keep: usize, target: u64, effects: &mut Vec<Effect
         target,
     });
 }
+
+#[cfg(test)]
+mod tests;

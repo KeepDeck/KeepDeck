@@ -12,10 +12,11 @@ use super::{Error, SpillDir, SpillFile};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-struct TemporaryDir(PathBuf);
+/// A directory of its own under the system's temporary one, gone with it.
+pub(crate) struct TemporaryDir(pub(crate) PathBuf);
 
 impl TemporaryDir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

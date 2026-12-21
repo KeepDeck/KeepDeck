@@ -10,15 +10,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{LineNo, RowId, Toward};
+use keepdeck_vt::{pack, LineNo, RowId, Toward};
 
 use super::{Feeder, Inbound};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
+use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
+use crate::domain::spilling::Phase;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
-use crate::infrastructure::packer::Packer;
+use crate::infrastructure::packer::{Packer, Reserved};
+use crate::infrastructure::spill_file::tests::TemporaryDir;
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
@@ -53,6 +56,11 @@ fn lay(shown: &Shown, listed: &[Hole]) {
 /// A's feeder with its screen built and shown in [`VIEW`], its inbox, and
 /// what its display is told after that view's first Frame.
 fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
+    feeder_over(Arc::new(Packer::start().expect("the packer's thread")))
+}
+
+/// The same, its history packed and written through `packer`.
+fn feeder_over(packer: Arc<Packer>) -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (inbox, inbound) = mpsc::channel();
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
@@ -66,7 +74,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
         Arc::new(Credit::default()),
         Common {
             theme: theme(),
-            packer: Arc::new(Packer::start().expect("the packer's thread")),
+            packer,
             out: Arc::new(|_, _| ()),
             clipboard: Arc::new(OrderedClipboard::over(Arc::new(Pasteboard::default()))),
             shown,
@@ -283,4 +291,113 @@ fn a_view_let_go_keeps_no_block_from_packing_while_its_screen_is_silent() {
         screen.take_pack_job().is_some(),
         "block 0, kept for the view no more"
     );
+}
+
+/// The other terminal the write budget is shared with in
+/// [`a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves`].
+const PACKER_OF_ALL: PackingSender = PackingSender {
+    session: SessionId(2),
+    generation: 0,
+};
+
+/// What A's feeder is handed, one message at a time, until its inbox is
+/// empty; whether any came, and whether a write was admitted — its attempt
+/// active — right after one of them.
+fn pump(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> (bool, bool) {
+    let (mut any, mut admitted) = (false, false);
+    for _ in 0..1_000 {
+        let Ok(message) = inbound.try_recv() else {
+            return (any, admitted);
+        };
+        any = true;
+        feeder.handle(message);
+        admitted |= matches!(feeder.spilling.phase(), Phase::Active { .. });
+    }
+    panic!("the inbox never emptied");
+}
+
+/// The other terminal takes each slot it is woken for, and asks for one
+/// more, which waits: whether it was woken.
+fn take_each_slot(packer: &Packer, woken: &Receiver<Kind>, held: &mut Vec<Reserved>) -> bool {
+    let mut any = false;
+    while woken.try_recv().is_ok() {
+        any = true;
+        if let Some(reserved) =
+            packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background)
+        {
+            held.push(reserved);
+        }
+        let more = packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background);
+        assert!(more.is_none(), "every slot is taken: it waits");
+    }
+    any
+}
+
+/// The window policy looks again now, and what that hands A is handled.
+fn look(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> bool {
+    feeder.window_facts_changed();
+    feeder.handle(Inbound::WindowContinue);
+    matches!(feeder.spilling.phase(), Phase::Active { .. }) || pump(feeder, inbound).1
+}
+
+#[test]
+fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let (mut feeder, inbound, _heard) = feeder_over(Arc::clone(&packer));
+    let wakes = feeder.inbox.clone();
+    packer.register(feeder.sender, move |kind| {
+        wakes.send(Inbound::Wake(kind)).is_ok()
+    });
+    let (wake, woken) = mpsc::channel();
+    packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
+    // The other terminal packs without end: it holds every slot of the
+    // budget, and one more request of its waits ahead of anything of A's.
+    let mut held = Vec::new();
+    while let Some(reserved) =
+        packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background)
+    {
+        held.push(reserved);
+    }
+    // A's history beyond its window, each closed block packed here as the
+    // budget has no room for A's own packing, none of them written.
+    feeder.handle(Inbound::Output(lines(0..6_000)));
+    let screen = feeder.screen.as_mut().expect("the screen");
+    while let Some(job) = screen.take_pack_job() {
+        let _ = screen.install_packed(pack(&job));
+    }
+    assert!(!look(&mut feeder, &inbound), "no slot for the write");
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the oldest body's write waits for the budget, not {:?}",
+        feeder.spilling.phase()
+    );
+    // Each round, A's output moves its protected tail — within its open
+    // block, so A packs nothing — the policy looks again, and the other
+    // terminal lets one slot go and takes the next it is woken for.
+    let (mut next, mut released, mut admitted) = (6_000, 0, false);
+    while !admitted {
+        assert!(
+            released < 4,
+            "the write admitted within a few releases, not lost behind each new request"
+        );
+        feeder.handle(Inbound::Output(lines(next..next + 4)));
+        next += 4;
+        admitted = look(&mut feeder, &inbound);
+        if admitted {
+            break;
+        }
+        drop(held.remove(0));
+        released += 1;
+        loop {
+            let (handled, now) = pump(&mut feeder, &inbound);
+            admitted |= now;
+            let served = take_each_slot(&packer, &woken, &mut held);
+            if admitted || !(handled || served) {
+                break;
+            }
+        }
+    }
 }
