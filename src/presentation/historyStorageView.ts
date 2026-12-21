@@ -9,13 +9,13 @@
  * go are part of the sum and marked; nothing here promises what a cleanup
  * would free.
  */
-import { paneNamedTitle, type Pane, type TitleAgent } from "../domain/deck";
+import { panePositionalTitle, type Pane, type TitleAgent } from "../domain/deck";
 import type { HistoryStorage } from "../ipc/generated/terminal/HistoryStorage";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { Usage } from "../ipc/generated/terminal/Usage";
 
-/** Who a session's terminal is the page's: an agent's pane by the title it
- * may be named under, or a plugin's terminal started in a workspace — or
+/** Who a session's terminal is the page's: an agent's pane by its
+ * positional title, or a plugin's terminal started in a workspace — or
  * unknown. */
 export type SessionOwner =
   | { kind: "pane"; title: string }
@@ -99,31 +99,45 @@ export function formatBytes(bytes: number): string {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${UNITS[unit]}`;
 }
 
-/** What naming a session's owner needs of the page: which pane's session it
- * is, which plugin's terminal, and the deck, agents and plugins to name them
- * by. */
+/** What naming sessions' owners needs of the page: the panes' sessions, the
+ * plugins' terminals, and the deck, agents and plugins to name them by. */
 export interface OwnerSources {
-  paneOf(session: SessionId): string | null;
+  /** Each session the panes hold, by pane id. */
+  paneSessions: ReadonlyMap<SessionId, string>;
+  /** Whose terminal a session is: a keyed lookup. */
   pluginOf(session: SessionId): { pluginId: string; workspace: string } | null;
   workspaces: readonly { id: string; name: string; panes: readonly Pane[] }[];
   agents: readonly TitleAgent[];
-  pluginName(pluginId: string): string;
+  plugins: readonly { id: string; name: string }[];
 }
 
-/** `session`'s owner as the page knows it now: a pane by its manual name or
- * "<Agent> N", a plugin's terminal by the plugin's and its workspace's
- * names — or unknown, which alone says nothing of whether it closed. */
-export function sessionOwnerIn(session: SessionId, sources: OwnerSources): SessionOwner {
-  const paneId = sources.paneOf(session);
-  if (paneId !== null) {
-    for (const workspace of sources.workspaces) {
-      const index = workspace.panes.findIndex((pane) => pane.id === paneId);
-      if (index >= 0) return { kind: "pane", title: paneNamedTitle(workspace.panes[index], index, sources.agents) };
-    }
-    return null;
+/** The owners of sessions as the page knows them now: a pane by "<Agent> N",
+ * a plugin's terminal by the plugin's and its workspace's names — or
+ * unknown, which alone says nothing of whether it closed. Each source is
+ * read once into an index here; every session after is a keyed lookup. */
+export function sessionOwners(sources: OwnerSources): (session: SessionId) => SessionOwner {
+  const labels = new Map(sources.agents.map((agent) => [agent.id, agent.label]));
+  const pluginNames = new Map(sources.plugins.map((plugin) => [plugin.id, plugin.name]));
+  const workspaceNames = new Map<string, string>();
+  const paneTitles = new Map<string, string>();
+  for (const workspace of sources.workspaces) {
+    workspaceNames.set(workspace.id, workspace.name);
+    workspace.panes.forEach((pane, index) =>
+      paneTitles.set(pane.id, panePositionalTitle(pane, index, labels.get(pane.agentType))),
+    );
   }
-  const plugin = sources.pluginOf(session);
-  if (plugin === null) return null;
-  const workspace = sources.workspaces.find((candidate) => candidate.id === plugin.workspace);
-  return { kind: "plugin", plugin: sources.pluginName(plugin.pluginId), workspace: workspace?.name ?? null };
+  return (session) => {
+    const paneId = sources.paneSessions.get(session);
+    if (paneId !== undefined) {
+      const title = paneTitles.get(paneId);
+      return title === undefined ? null : { kind: "pane", title };
+    }
+    const plugin = sources.pluginOf(session);
+    if (plugin === null) return null;
+    return {
+      kind: "plugin",
+      plugin: pluginNames.get(plugin.pluginId) ?? plugin.pluginId,
+      workspace: workspaceNames.get(plugin.workspace) ?? null,
+    };
+  };
 }

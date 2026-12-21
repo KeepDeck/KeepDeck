@@ -1,28 +1,27 @@
 import { useSyncExternalStore } from "react";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import { useInstalledPlugins } from "../plugins";
-import { sessionOwnerIn, type SessionOwner } from "../presentation/historyStorageView";
-import { paneOfSession } from "./ptyManager";
+import { sessionOwners, type SessionOwner } from "../presentation/historyStorageView";
+import { paneSessions } from "./ptyManager";
 import { useAgents } from "./useAgents";
 import { useRuntimePart } from "./runtimeContext";
 
-/** Who each session's terminal is the page's, read from the deck, the panes'
- * sessions, the plugins' terminals and the catalogs as they stand at this
- * render. */
-export function useSessionOwners(): (session: SessionId) => SessionOwner {
+/** How to name sessions' owners from the deck, the panes' sessions, the
+ * plugins' terminals and the catalogs as they stand at this render. Nothing
+ * is read until it is called: a hidden view never pays for it, and one call
+ * indexes every source once for all the sessions it then names. */
+export function useSessionOwners(): () => (session: SessionId) => SessionOwner {
   const deckStore = useRuntimePart("deckStore");
   const plugins = useRuntimePart("plugins");
   const { workspaces } = useSyncExternalStore(deckStore.subscribe, deckStore.getSnapshot);
   const installed = useInstalledPlugins(plugins.pluginHost);
   const { agents } = useAgents();
-  const pluginName = (pluginId: string) =>
-    installed.find((plugin) => plugin.manifest.id === pluginId)?.manifest.name ?? pluginId;
-  return (session) =>
-    sessionOwnerIn(session, {
-      paneOf: paneOfSession,
+  return () =>
+    sessionOwners({
+      paneSessions: paneSessions(),
       pluginOf: plugins.pluginTerminalOwner,
       workspaces,
       agents,
-      pluginName,
+      plugins: installed.map((plugin) => ({ id: plugin.manifest.id, name: plugin.manifest.name })),
     });
 }

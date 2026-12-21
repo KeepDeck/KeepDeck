@@ -6,11 +6,14 @@ import type { SettingsSectionProps } from "./sections";
 /**
  * Storage ([F6]): what the terminals' history takes on the disk — the total,
  * and a list by session to open. Asked of the core while the section is
- * shown and the window visible; what is said is the presentation's.
+ * shown and the window visible; what is said is the presentation's. Hidden,
+ * it renders nothing and names no session.
  */
 export function StorageSection({ active }: SettingsSectionProps) {
   const read = useHistoryStorage(active);
-  const view = storageView(read, useSessionOwners());
+  const owners = useSessionOwners();
+  if (!active) return null;
+  const view = storageView(read, owners());
 
   if (view.kind === "note") {
     return (
