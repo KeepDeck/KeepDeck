@@ -299,8 +299,9 @@ mod tests {
     }
 
     /// A stand-in server: answers `config/read` with `projects`, echoes
-    /// `echo` and binary frames, sends a 20 MiB reply for `big` and, for
-    /// `unasked`, a configuration under an id nobody asked with.
+    /// `echo` and binary frames, sends a reply past the read limit for
+    /// `big` and, for `unasked`, a configuration under an id nobody asked
+    /// with.
     fn serve(listener: StdListener, projects: Value, offered: mpsc::Sender<bool>) {
         let (stream, _) = listener.accept().unwrap();
         let mut socket =
@@ -322,7 +323,7 @@ mod tests {
                                 json!({"id": id, "result": result(projects.clone())})
                             }
                             "echo" => json!({"id": id, "result": request["params"]}),
-                            "big" => json!({"id": id, "result": "a".repeat(20 << 20)}),
+                            "big" => json!({"id": id, "result": "a".repeat(2 << 20)}),
                             _ => json!({"id": "nobody", "result": result(projects.clone())}),
                         }
                         .to_string(),
@@ -406,7 +407,7 @@ mod tests {
             let echoed = call(&mut socket, json!({"id": 10, "method": "echo", "params": {"long": long}}));
             assert_eq!(echoed["result"]["long"].as_str().map(str::len), Some(long.len()));
             let big = call(&mut socket, json!({"id": 11, "method": "big"}));
-            assert_eq!(big["result"].as_str().map(str::len), Some(20 << 20));
+            assert_eq!(big["result"].as_str().map(str::len), Some(2 << 20));
             socket.send(Message::binary(vec![1, 2, 3])).unwrap();
             assert_eq!(socket.read().unwrap(), Message::binary(vec![1, 2, 3]));
             socket.close(None).unwrap();
@@ -417,7 +418,12 @@ mod tests {
             !extensions.recv().unwrap(),
             "the relay passed an extension offer"
         );
-        fake.join().unwrap();
+        // The stand-in ends once the relay passes it the close, and the relay
+        // runs on this test's one thread: wait for it off that thread.
+        tokio::task::spawn_blocking(move || fake.join())
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
