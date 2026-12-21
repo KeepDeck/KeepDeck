@@ -1,31 +1,123 @@
-//! The room of the shared budget, at its bounds.
+//! The room of the shared budget, at its bounds, and who is let into it.
+
+use std::collections::BTreeSet;
 
 use super::*;
 
 const EMPTY: Load = Load { slots: 0, bytes: 0 };
 
-/// Session `session` asks `state` for `estimate` bytes: whether they were
-/// granted.
-fn ask(state: &mut Packing, session: u64, estimate: u64) -> bool {
-    let next = update(
-        state,
-        Event::Reserve {
-            sender: Sender {
-                session: SessionId(session),
-                generation: 0,
-            },
-            kind: Kind::Write,
-            estimate,
-            priority: Priority::Background,
-        },
-    );
-    if let Some(next) = next.state {
-        *state = next;
-    }
-    next.effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Reserved { .. }))
+/// The machine, each step of it checked: the limits hold, whoever may be
+/// granted now was woken, and no one is woken twice before it answers.
+#[derive(Default)]
+struct Rig {
+    state: Packing,
+    held: BTreeMap<u64, Reservation>,
+    /// Those woken who did not answer yet.
+    woken: BTreeSet<u64>,
 }
+
+fn sender(session: u64) -> Sender {
+    Sender {
+        session: SessionId(session),
+        generation: 0,
+    }
+}
+
+impl Rig {
+    /// Every slot taken, by the sessions from 0 on, a byte each.
+    fn full() -> Self {
+        let mut rig = Self::default();
+        for session in 0..MAX_RESERVATIONS as u64 {
+            assert!(rig.ask(session, 1).0, "a free slot");
+        }
+        rig
+    }
+
+    /// The effects of `event`, `by` its session: whether it was granted, and
+    /// the sessions woken, in order.
+    fn step(&mut self, by: Option<u64>, event: Event) -> (bool, Vec<u64>) {
+        if let Some(by) = by {
+            self.woken.remove(&by);
+        }
+        let next = update(&self.state, event);
+        if let Some(state) = next.state {
+            self.state = state;
+        }
+        let (mut granted, mut woken) = (false, Vec::new());
+        for effect in next.effects {
+            match effect {
+                Effect::Reserved {
+                    sender,
+                    reservation,
+                    ..
+                } => {
+                    assert_eq!(Some(sender.session.0), by, "granted to the one who asked");
+                    self.held.insert(sender.session.0, reservation);
+                    granted = true;
+                }
+                Effect::Wake { sender, .. } => {
+                    let session = sender.session.0;
+                    assert!(self.woken.insert(session), "{session} woken twice");
+                    woken.push(session);
+                }
+                Effect::Waiting { .. } => {}
+            }
+        }
+        let load = self.state.load();
+        assert!(load.slots <= MAX_RESERVATIONS);
+        assert!(load.bytes <= MAX_RESERVED_BYTES || load.slots == 1);
+        let admissible = self.state.admissible();
+        assert!(
+            self.state
+                .waiting
+                .in_order()
+                .take(admissible)
+                .all(|wait| self.woken.contains(&wait.sender.session.0)),
+            "whoever fits was woken"
+        );
+        (granted, woken)
+    }
+
+    fn ask_as(
+        &mut self,
+        session: u64,
+        estimate: u64,
+        kind: Kind,
+        priority: Priority,
+    ) -> (bool, Vec<u64>) {
+        let asked = Event::Reserve {
+            sender: sender(session),
+            kind,
+            estimate,
+            priority,
+        };
+        self.step(Some(session), asked)
+    }
+
+    fn ask(&mut self, session: u64, estimate: u64) -> (bool, Vec<u64>) {
+        self.ask_as(session, estimate, Kind::Write, Priority::Background)
+    }
+
+    /// A visible read asked for.
+    fn show(&mut self, session: u64, estimate: u64) -> (bool, Vec<u64>) {
+        self.ask_as(session, estimate, Kind::Read, Priority::Visible)
+    }
+
+    /// `sessions` ask for `estimate` bytes each, and all wait.
+    fn wait(&mut self, sessions: impl IntoIterator<Item = u64>, estimate: u64) {
+        for session in sessions {
+            assert_eq!(self.ask(session, estimate), (false, vec![]), "{session} waits");
+        }
+    }
+
+    fn release(&mut self, session: u64) -> Vec<u64> {
+        let reservation = self.held.remove(&session).expect("held");
+        self.step(None, Event::Release { reservation }).1
+    }
+}
+
+const GRANTED: (bool, Vec<u64>) = (true, Vec::new());
+const REFUSED: (bool, Vec<u64>) = (false, Vec::new());
 
 #[test]
 fn room_ends_at_the_last_slot_and_the_last_byte() {
@@ -70,16 +162,143 @@ fn requests_are_granted_one_after_another_as_the_load_counts_them_in() {
         vec![MAX_RESERVED_BYTES + 1, 1],
         vec![1, u64::MAX],
     ] {
-        let mut state = Packing::new();
-        let mut load = Some(state.load());
+        let mut rig = Rig::default();
+        let mut load = Some(rig.state.load());
         for (session, estimate) in estimates.iter().enumerate() {
             load = load.and_then(|load| load.with(*estimate));
-            let granted = ask(&mut state, session as u64, *estimate);
+            let (granted, _) = rig.ask(session as u64, *estimate);
             assert_eq!(granted, load.is_some(), "{estimates:?}, the request {session}");
             if let Some(load) = load {
-                assert_eq!(state.load(), load, "{estimates:?}, the request {session}");
+                assert_eq!(rig.state.load(), load, "{estimates:?}, the request {session}");
             }
         }
         assert_eq!(load, None, "{estimates:?}: the last one waits");
     }
+}
+
+#[test]
+fn everyone_who_fits_is_woken_and_an_answer_out_of_order_takes_no_place_ahead() {
+    let mut rig = Rig::full();
+    rig.wait([10, 11, 12], 1);
+    assert_eq!(rig.release(0), [10]);
+    assert_eq!(rig.release(1), [11], "the first is not woken again");
+    // The last asks first: both places are of those ahead of it.
+    assert_eq!(rig.ask(12, 1), REFUSED);
+    // The second answers before the first, which still has its place.
+    assert_eq!(rig.ask(11, 1), GRANTED);
+    assert_eq!(rig.ask(12, 1), REFUSED);
+    assert_eq!(rig.ask(10, 1), GRANTED);
+    assert_eq!(rig.release(2), [12]);
+    assert_eq!(rig.ask(12, 1), GRANTED);
+}
+
+#[test]
+fn a_silent_head_keeps_its_own_place_and_no_other() {
+    let mut rig = Rig::full();
+    rig.wait([10, 11], 1);
+    assert_eq!(rig.release(0), [10]);
+    assert_eq!(rig.release(1), [11]);
+    // The second goes on, asking again as it is done, while the first says
+    // nothing.
+    for _ in 0..3 {
+        assert_eq!(rig.ask(11, 1), GRANTED);
+        assert!(rig.release(11).is_empty(), "the first is not woken again");
+    }
+    assert_eq!(rig.ask(10, 1), GRANTED, "its place was kept");
+}
+
+#[test]
+fn as_many_are_woken_as_there_are_slots_however_many_wait() {
+    let mut rig = Rig::full();
+    rig.wait(10..110, 1);
+    for session in 0..MAX_RESERVATIONS as u64 {
+        assert_eq!(rig.release(session), [10 + session]);
+    }
+    assert_eq!(rig.state.load(), EMPTY, "a wake reserves nothing");
+    assert_eq!(rig.ask(10 + MAX_RESERVATIONS as u64, 1), REFUSED);
+}
+
+#[test]
+fn an_estimate_changed_ahead_moves_who_fits_behind_it() {
+    // The head asks for more than it was woken for: the one behind it, woken
+    // too, no longer fits, and keeps its place until it does.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, MAX_RESERVED_BYTES), GRANTED);
+    rig.wait([10], 4);
+    rig.wait([11], MAX_RESERVED_BYTES - 4);
+    rig.wait([12], 1);
+    assert_eq!(rig.release(0), [10, 11], "up to the last byte, and no further");
+    assert_eq!(rig.ask(10, 5), GRANTED);
+    assert_eq!(rig.ask(11, MAX_RESERVED_BYTES - 4), REFUSED);
+    assert_eq!(rig.ask(12, 1), REFUSED, "not past the one ahead, though it fits alone");
+    assert_eq!(rig.release(10), [11, 12]);
+    // The head asks for less: it is granted, and the next is woken.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, MAX_RESERVED_BYTES - 5), GRANTED);
+    rig.wait([10], 10);
+    rig.wait([11], 2);
+    assert_eq!(rig.ask(10, 3), (true, vec![11]));
+    assert_eq!(rig.ask(11, 2), GRANTED);
+}
+
+#[test]
+fn a_large_job_waits_for_an_empty_budget_and_none_pass_it() {
+    let large = MAX_RESERVED_BYTES + 1;
+    // At the head: woken once nothing is active, alone.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, 1), GRANTED);
+    rig.wait([10], large);
+    rig.wait([11], 1);
+    assert_eq!(rig.release(0), [10]);
+    assert_eq!(rig.ask(11, 1), REFUSED, "the empty budget is the large job's");
+    assert_eq!(rig.ask(10, large), GRANTED);
+    assert_eq!(rig.ask(11, 1), REFUSED);
+    assert_eq!(rig.release(10), [11]);
+    // Behind another that has not answered: not woken, and not granted.
+    let mut rig = Rig::default();
+    assert_eq!(rig.ask(0, MAX_RESERVED_BYTES), GRANTED);
+    rig.wait([10], 1);
+    rig.wait([11], large);
+    rig.wait([12], 1);
+    assert_eq!(rig.release(0), [10]);
+    assert_eq!(rig.ask(11, large), REFUSED, "nothing is active, but one is ahead");
+    assert_eq!(rig.ask(10, 1), GRANTED);
+    assert_eq!(rig.release(10), [11]);
+}
+
+#[test]
+fn a_visible_read_is_ahead_of_a_background_request_woken_before_it() {
+    let mut rig = Rig::full();
+    rig.wait([10], 1);
+    assert_eq!(rig.release(0), [10]);
+    assert_eq!(rig.show(20, 1), GRANTED, "the read takes the place");
+    assert_eq!(rig.ask(10, 1), REFUSED);
+    // The next slot is the next read's too, then the request's, which kept
+    // its place in its class.
+    rig.wait([11], 1);
+    assert_eq!(rig.show(21, 1), REFUSED);
+    assert_eq!(rig.release(1), [21]);
+    assert_eq!(rig.ask(10, 1), REFUSED);
+    assert_eq!(rig.release(2), [10]);
+    assert_eq!(rig.ask(10, 1), GRANTED, "beside the read, not answered yet");
+    assert_eq!(rig.show(21, 1), GRANTED);
+}
+
+#[test]
+fn a_place_given_up_goes_to_the_next_in_the_queue() {
+    let mut rig = Rig::full();
+    rig.wait([10, 11, 12, 13], 1);
+    assert_eq!(rig.release(0), [10]);
+    let withdrawn = Event::Withdraw {
+        sender: sender(10),
+        kind: Kind::Write,
+    };
+    assert_eq!(rig.step(Some(10), withdrawn), (false, vec![11]));
+    // One not woken leaves: no one is woken for it.
+    let gone = |session| Event::Gone {
+        sender: sender(session),
+    };
+    assert_eq!(rig.step(Some(12), gone(12)), REFUSED);
+    assert_eq!(rig.step(Some(11), gone(11)), (false, vec![13]));
+    assert_eq!(rig.ask(13, 1), GRANTED);
 }

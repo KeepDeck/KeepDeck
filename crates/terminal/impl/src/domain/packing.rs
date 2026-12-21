@@ -16,32 +16,31 @@
 //! Packing, writing and copying are always background; a read uses the
 //! [`Priority`] from `domain::reads`. A copy's reservation is for the part
 //! being read, not for the text gathered, which has a limit of its own. Each
-//! priority is a FIFO queue, and the selected next request is the front of
-//! the visible queue while it has anyone, otherwise the front of the
-//! background queue; lower entries in a class never overtake its head, and background never overtakes a waiting visible
-//! request. A repeated request of the same kind updates its estimate and
-//! priority without adding a duplicate; changing priority moves it to the
-//! end of the new class, preserving whether it was already notified.
+//! priority is a FIFO queue, and the visible queue is ahead of the background
+//! one. A request is admitted when it fits beside the active reservations and
+//! every request waiting ahead of it, counted in as if they were granted: it
+//! may be granted before one ahead has answered, but never in its place. The
+//! first request that does not fit so holds back all behind it. A repeated
+//! request of the same kind updates its estimate and priority without adding
+//! a duplicate; changing priority moves it to the end of the new class.
 //!
-//! Only one wake notification is outstanding at a time, and a wake reserves
-//! nothing. While a notified head has not answered, a newly higher-priority
-//! request is queued without another wake for the same free capacity; when
-//! the notified request answers, admission rules are applied again to the
-//! current queues. A response that is no longer the selected head, or no
-//! longer fits, is refused and its notification cleared; the next selected
-//! head is then considered once. A release, withdrawal or gone sender
-//! recomputes the selection. `Withdraw` removes only the named kind for that
-//! sender; `Gone` removes every kind of that exact opening and leaves active
-//! reservations until their tokens release.
+//! After every event each request that fits so is woken, in the queue's
+//! order, once until it answers; a wake reserves nothing. One that does not
+//! answer keeps room for itself alone, and those behind it go on in what is
+//! left. A visible request asked for after a wake is ahead of the background
+//! one woken and may take its room: the answer to that wake is then refused,
+//! its notification cleared and its place kept, and it is woken again when
+//! it fits. `Withdraw` removes only the named kind for that sender; `Gone`
+//! removes every kind of that exact opening and leaves active reservations
+//! until their tokens release.
 //!
-//! The selected head is admitted directly when its own reserve fits,
+//! A request that fits is granted directly when it is made, with no wake,
 //! including a visible read that overtakes waiting background work. A
 //! response to a wake is the next `Reserve` or `Withdraw`; a repeated
 //! `Reserve` clears the notification first, so a late wake cannot create a
-//! second reservation. With only packing requests (all background), this is
-//! the same FIFO wait and admission rule as before. The machine is pure and
-//! has no ports, channels, threads or timers: it owes no work, and every
-//! effect follows from the event that makes it due.
+//! second reservation. The machine is pure and has no ports, channels,
+//! threads or timers: it owes no work, and every effect follows from the
+//! event that makes it due.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -166,17 +165,15 @@ impl Waiting {
         self.queue_mut(wait.priority).push_back(wait);
     }
 
-    /// The one selected next request: visible ahead of background, FIFO
+    /// The requests in the queue's order: visible ahead of background, FIFO
     /// within either class.
-    fn front(&self) -> Option<&Wait> {
-        self.visible.front().or_else(|| self.background.front())
+    fn in_order(&self) -> impl Iterator<Item = &Wait> {
+        self.visible.iter().chain(&self.background)
     }
 
-    fn any_notified(&self) -> bool {
-        self.visible
-            .iter()
-            .chain(self.background.iter())
-            .any(|wait| wait.notified)
+    /// [`Self::in_order`], to be changed in place.
+    fn in_order_mut(&mut self) -> impl Iterator<Item = &mut Wait> {
+        self.visible.iter_mut().chain(&mut self.background)
     }
 }
 
@@ -265,10 +262,22 @@ impl Packing {
         }
     }
 
-    /// Whether `estimate` bytes may be granted now: there is a token to
-    /// issue, and room for them.
-    fn fits(&self, estimate: u64) -> bool {
-        self.next.is_some() && self.load().with(estimate).is_some()
+    /// The one admission rule: how many waiting requests, from the front of
+    /// the queue on, may be granted now, each beside the active reservations
+    /// and all those ahead of it. It looks no further than the first that
+    /// does not fit, so at no more than one above [`MAX_RESERVATIONS`].
+    fn admissible(&self) -> usize {
+        if self.next.is_none() {
+            return 0;
+        }
+        let mut load = self.load();
+        self.waiting
+            .in_order()
+            .map_while(|wait| {
+                load = load.with(wait.estimate)?;
+                Some(())
+            })
+            .count()
     }
 
     /// Grants `estimate` bytes to `sender` for `kind`, returning its token
@@ -303,46 +312,24 @@ pub(crate) enum Standing {
     Large,
     /// A slot is free, but the head's bytes do not fit beside those reserved.
     Bytes,
-    /// The head fits, and the one wake is out, not answered yet. `next`: the
-    /// request after the head would fit too, once the head has its place. At
-    /// least that one is held back by the answer alone; those behind it are
-    /// not looked at.
+    /// The head fits and is woken, its answer not come yet. `next`: the
+    /// request after it fits beside it, and is woken as well. The time the
+    /// answers take, then: no request that fits is held back by another's.
     Woken { next: bool },
 }
 
 #[cfg(feature = "bench-window")]
 impl Packing {
-    /// How the budget stands after an event, by the admission rule as it is;
-    /// no queue is walked.
+    /// How the budget stands after an event, by the admission rule as it is.
     pub(crate) fn standing(&self) -> Standing {
-        let Waiting {
-            visible,
-            background,
-        } = &self.waiting;
-        let Some(head) = self.waiting.front() else {
+        let Some(head) = self.waiting.in_order().next() else {
             return Standing::Nobody;
         };
-        if self.fits(head.estimate) {
-            // Only the front of a class is ever woken, and it stays there
-            // until it answers.
-            debug_assert!(
-                [visible.front(), background.front()]
-                    .into_iter()
-                    .flatten()
-                    .any(|wait| wait.notified),
-                "a head that fits is woken, or waits for the answer to a wake"
-            );
-            let next = if visible.is_empty() {
-                background.get(1)
-            } else {
-                visible.get(1).or_else(|| background.front())
+        let admissible = self.admissible();
+        if admissible > 0 {
+            return Standing::Woken {
+                next: admissible > 1,
             };
-            let next = self
-                .load()
-                .with(head.estimate)
-                .zip(next)
-                .is_some_and(|(load, next)| load.with(next.estimate).is_some());
-            return Standing::Woken { next };
         }
         if self.active.len() >= MAX_RESERVATIONS {
             Standing::Slots
@@ -400,8 +387,9 @@ pub enum Effect {
     /// A new waiting request of `kind` exists; no budget was reserved for
     /// it. A repeated request of the same kind does not repeat this effect.
     Waiting { sender: Sender, kind: Kind },
-    /// The selected waiting request of `kind` fits now and should retry its
-    /// reservation. Wake reserves nothing.
+    /// The waiting request of `kind` fits now and should retry its
+    /// reservation; an event may wake several, each once until it answers.
+    /// Wake reserves nothing.
     Wake { sender: Sender, kind: Kind },
 }
 
@@ -468,11 +456,12 @@ fn reserve(
             notified: false,
         });
     }
-    let selected = state
+    let admitted = state
         .waiting
-        .front()
-        .is_some_and(|wait| wait.sender == sender && wait.kind == kind);
-    if selected && state.fits(estimate) {
+        .in_order()
+        .take(state.admissible())
+        .any(|wait| wait.sender == sender && wait.kind == kind);
+    if admitted {
         if let Some(effect) = state.issue(sender, kind, estimate) {
             let _ = state.waiting.remove(sender, kind);
             effects.push(effect);
@@ -497,24 +486,19 @@ fn release(state: &mut Packing, reservation: Reservation) {
         .expect("a held reservation's bytes are part of the used sum");
 }
 
-/// Wakes the selected head once when it fits and nothing is notified yet;
-/// notification reserves nothing. With visible pending, background does not
-/// overtake it; within a class the front is never bypassed.
+/// Wakes every request that may be granted now and is not notified yet, in
+/// the queue's order; notification reserves nothing.
 fn settle(state: &mut Packing, effects: &mut Vec<Effect>) {
-    if state.waiting.any_notified() {
-        return;
+    let admissible = state.admissible();
+    for wait in state.waiting.in_order_mut().take(admissible) {
+        if !wait.notified {
+            wait.notified = true;
+            effects.push(Effect::Wake {
+                sender: wait.sender,
+                kind: wait.kind,
+            });
+        }
     }
-    let Some(head) = state.waiting.front() else {
-        return;
-    };
-    let (sender, kind, estimate) = (head.sender, head.kind, head.estimate);
-    if !state.fits(estimate) {
-        return;
-    }
-    if let Some(head) = state.waiting.get_mut(sender, kind) {
-        head.notified = true;
-    }
-    effects.push(Effect::Wake { sender, kind });
 }
 
 #[cfg(test)]

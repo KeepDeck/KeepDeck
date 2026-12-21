@@ -7,6 +7,7 @@ use std::time::Duration;
 use keepdeck_vt::{Cell, LineNo, Palette, Setup, Toward, VtEmulator};
 
 use super::*;
+use crate::domain::packing::MAX_RESERVED_BYTES;
 
 /// How long a reply may take before the test gives up on it.
 const REPLY: Duration = Duration::from_secs(10);
@@ -113,4 +114,35 @@ fn a_job_that_panics_loses_its_own_reply_and_the_next_is_packed() {
     em.install_packed(replies.recv_timeout(REPLY).expect("the next job's reply"));
     assert!(em.take_pack_job().is_none(), "the lost one stays out");
     drop(packer);
+}
+
+#[test]
+fn a_reservation_let_go_wakes_all_it_made_room_for_and_a_target_gone_passes_its_place_on() {
+    let packer = Packer::start().expect("the packer's thread");
+    let sender = |session| PackingSender {
+        session: SessionId(session),
+        generation: 0,
+    };
+    let half = MAX_RESERVED_BYTES / 2;
+    let ask = |session, estimate| {
+        packer.reserve(sender(session), Kind::Write, estimate, WaitPriority::Background)
+    };
+    let (wake, woken) = mpsc::channel();
+    for session in [1, 3] {
+        let wake = wake.clone();
+        packer.register(sender(session), move |_| wake.send(session).is_ok());
+    }
+    // The second one's feeder takes no wake any more.
+    packer.register(sender(2), |_| false);
+    let all = ask(0, MAX_RESERVED_BYTES).expect("an empty budget");
+    for session in [1, 2, 3] {
+        assert!(ask(session, half).is_none(), "{session} waits");
+    }
+    drop(all);
+    assert_eq!(woken.try_iter().collect::<Vec<_>>(), [1, 3]);
+    assert!(!packer.is_waiting(sender(2), Kind::Write), "withdrawn");
+    // The third answers first: the first one's half is still its own.
+    let third = ask(3, half).expect("its place");
+    let first = ask(1, half).expect("its place");
+    drop((first, third));
 }

@@ -144,9 +144,9 @@ fn each_moment_is_counted_once_however_many_wait_and_however_many_events_come() 
     assert!(rig.ask(0, 21, 1).is_none());
     // One slot goes: the head is woken, and takes the last one.
     rig.release(10, held.remove(0));
-    // Another goes before it answers: the next would fit as well now.
+    // Another goes before it answers: the next fits beside it, and is woken.
     rig.release(13, held.remove(0));
-    // The head answers, which wakes the next, and that one answers.
+    // The head answers, which wakes no one anew, and the next answers.
     assert!(rig.ask(20, 20, 1).is_some());
     assert!(rig.ask(21, 21, 1).is_some());
     let (first, second) = (rig.at(30), rig.at(35));
