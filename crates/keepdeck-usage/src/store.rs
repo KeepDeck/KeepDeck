@@ -34,12 +34,12 @@ pub const BUCKET_MS: f64 = 15.0 * 60.0 * 1000.0;
 /// events keep that edge exact. Older history is served as buckets.
 pub const RAW_WINDOW_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
 
-/// How long a booked call is remembered, and so how far back a call can
-/// still be booked. Three rules must agree on it, and do because they all
-/// read it here: a remembered call is pruned at this age, a call older than
-/// it is refused, and a followed file is read again from no earlier than it.
-/// A call whose memory had been pruned yet could still be booked would be
-/// booked twice. (User decision 2026-11-08: 90 days.)
+/// How far back a call can still be booked. Two rules must agree on it, and
+/// do because they both read it here: a call older than it is refused, and a
+/// followed file is read again from no earlier than it. It is also how long
+/// a booked call has to be remembered: one forgotten while it could still be
+/// booked would be booked twice. (User decision 2026-11-08: 90 days.) For
+/// now calls and totals are remembered for longer: see `UsageStore::prune`.
 pub const HORIZON_MS: f64 = 90.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
 /// How long before the deck first saw a session its running total may have
@@ -286,8 +286,8 @@ impl UsageStore {
     }
 
     /// The ledger as of `now`: buckets for history older than the raw window,
-    /// events raw inside it, each priced. Raw events and remembered calls
-    /// that have aged out are dropped here.
+    /// events raw inside it, each priced. Raw events that have aged out are
+    /// dropped here.
     pub fn ledger(&self, now: f64) -> Result<Ledger, String> {
         let cutoff = self.prune(now)?;
         let mut rows = Vec::new();
@@ -376,18 +376,15 @@ impl UsageStore {
     }
 
     /// Drop raw events that have aged out of the raw window — their buckets
-    /// already hold them — and calls past the horizon. Answers where the raw
-    /// window begins.
+    /// already hold them. Answers where the raw window begins.
+    ///
+    /// Remembered calls and totals stay, those past [`HORIZON_MS`] too: they
+    /// are the evidence old double counts of running totals are repaired
+    /// from. They are dropped at that age again once that repair is done.
     fn prune(&self, now: f64) -> Result<f64, String> {
         let cutoff = raw_cutoff(now);
         self.conn
             .execute("DELETE FROM event WHERE occurred_at < ?1", [cutoff])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM call WHERE at < ?1", [now - HORIZON_MS])
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM tally WHERE at < ?1", [now - HORIZON_MS])
             .map_err(|e| e.to_string())?;
         Ok(cutoff)
     }
@@ -1572,7 +1569,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_past_the_horizon_is_not_booked_and_is_forgotten_after_it() {
+    fn a_call_past_the_horizon_is_not_booked_and_stays_remembered() {
         let mut s = store();
         let old = NOW - HORIZON_MS - 1.0;
         assert!(s.book(&batch("s1", 0.0, vec![call("old", old, 1.0, 1.0)]), NOW).unwrap().is_empty());
@@ -1581,7 +1578,7 @@ mod tests {
         let later = NOW + 2.0 * DAY;
         s.ledger(later).unwrap();
         let remembered: i64 = s.conn.query_row("SELECT COUNT(*) FROM call", [], |r| r.get(0)).unwrap();
-        assert_eq!(remembered, 0, "a call past the horizon is pruned");
+        assert_eq!(remembered, 1, "kept while the repair of old totals is owed");
         assert!(s.book(&batch("s1", 0.0, vec![call("recent", recent, 1.0, 1.0)]), later).unwrap().is_empty(), "and cannot be booked again");
     }
 
@@ -1856,6 +1853,24 @@ mod tests {
         s.book(&old_count(vec![old_total(NOW - 300.0, 400.0)]), NOW + 100.0).unwrap();
         s.book(&old_count(vec![old_total(NOW + 200.0, 450.0)]), NOW + 300.0).unwrap();
         assert_eq!(input_in_all(&s, NOW + 400.0), 0.0, "the 50 may have been spent before the ledger kept totals");
+    }
+
+    #[test]
+    fn calls_and_totals_past_the_horizon_stay_stored_and_are_not_booked_again() {
+        let mut s = store();
+        let seen = NOW + 1_000.0;
+        let began = NOW + 500.0;
+        let b = batch("s1", seen, vec![call("msg_1", seen + 100.0, 60.0, 0.0), total(seen + 200.0, began, 100.0, 0.0)]);
+        s.book(&b, seen + 300.0).unwrap();
+        let later = seen + 91.0 * DAY;
+        assert_eq!(input_in_all(&s, later), 100.0);
+        let stored = |table: &str| -> i64 {
+            s.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((stored("call"), stored("tally")), (1, 1), "kept while the repair of old totals is owed");
+        assert!(s.book(&b, later).unwrap().is_empty(), "both reported again book nothing");
+        s.book(&batch("s1", seen, vec![total(later + 100.0, began, 130.0, 0.0)]), later + 200.0).unwrap();
+        assert_eq!(input_in_all(&s, later + 300.0), 130.0);
     }
 
     #[test]
