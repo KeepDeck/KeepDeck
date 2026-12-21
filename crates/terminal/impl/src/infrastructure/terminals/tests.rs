@@ -612,6 +612,15 @@ fn up(terminals: &Terminals, view: ViewId, points: f64, mods: Mods, from: u64, a
     terminals.claim(view, CssPoint { x: 1.0, y: 1.0 });
 }
 
+/// Every gesture made so far is handled by the gesture's thread, and what
+/// it asked of a view is in that terminal's inbox: a later one scrolled B's
+/// view two rows, which is shown. B is open and laid out, with a history.
+fn gestures_handled(terminals: &Terminals, ears: &mut Ears) {
+    up(terminals, ViewId(B.0), 10.0, Mods::default(), 100_000, 300);
+    let _ = ears.frame(B);
+    terminals.scroll(touch(0.0, Phase::Ended, 100_310));
+}
+
 /// A gesture over A's view that moves 10 points — two rows — toward older
 /// output, `after` ms after it began at 1 s.
 fn two_rows_up(terminals: &Terminals, after: u64) {
@@ -1139,8 +1148,11 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
 fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
     two_rows_up(&terminals, 300);
@@ -1149,8 +1161,9 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
         wrote(b"\x1b[A\x1b[A"),
         "no history: two lines of arrows"
     );
-    ears.silent(A);
     terminals.scroll(touch(0.0, Phase::Ended, 1310));
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // Back on the main screen, the program asks for the wheel (SGR).
     terminals.output(A, bytes("\x1b[?1049l\x1b[?1000h\x1b[?1006h"));
     let _ = ears.frame(A);
@@ -1160,7 +1173,8 @@ fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() 
         wrote(b"\x1b[<64;1;1M"),
         "one report, at the pointer's cell"
     );
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1171,8 +1185,11 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     };
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
     // Two rows' worth of points: ten rows with Option, 45 points a second
     // — too slow to glide.
     up(&terminals, ViewId(A.0), 10.0, option, 1000, 1100);
@@ -1182,7 +1199,8 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
         "ten rows above the screen"
     );
     terminals.scroll(touch(0.0, Phase::Ended, 2100));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
     up(&terminals, ViewId(A.0), 10.0, option, 3000, 1100);
@@ -1191,19 +1209,24 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
         wrote(&b"\x1b[A".repeat(10)),
         "no history: ten lines of arrows"
     );
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
     two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     terminals.scroll(touch(0.0, Phase::Ended, 1310));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // A flick fast enough to glide (100 points a second), with Shift held:
     // the screen reads none of it, so nothing scrolls and nothing glides.
     let shift = Mods {
@@ -1212,7 +1235,8 @@ fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     };
     up(&terminals, ViewId(A.0), 10.0, shift, 2000, 100);
     terminals.scroll(touch(0.0, Phase::Ended, 2110));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // The program asks for the wheel; its output moves no pinned view.
     terminals.output(A, bytes("\x1b[?1000h\x1b[?1006h"));
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
@@ -1220,7 +1244,8 @@ fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     up(&terminals, ViewId(A.0), 10.0, Mods::default(), 3000, 100);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<64;1;1M"));
     terminals.scroll(touch(0.0, Phase::Ended, 3110));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
