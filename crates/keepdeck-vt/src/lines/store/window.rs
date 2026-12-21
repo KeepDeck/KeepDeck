@@ -308,7 +308,7 @@ impl LineStore {
 
     /// The earliest fragment of any record represented in the protected
     /// suffix from `first` onward.
-    fn record_fragment_start(&self, first: usize) -> usize {
+    pub(super) fn record_fragment_start(&self, first: usize) -> usize {
         let mut first = first;
         let mut records: HashSet<u64> = self
             .blocks
@@ -324,6 +324,46 @@ impl LineStore {
             pending.push(made);
             if records.contains(&made) {
                 records.extend(pending.drain(..));
+                first = at;
+            }
+        }
+        first
+    }
+
+    /// The same, the walk back bounded by number: the records held from
+    /// `first` on — and those a walk joins to them — start at their bases,
+    /// so a block ending at or before the lowest of those holds none of them,
+    /// and neither does any older one, as numbers rise. Other made between
+    /// fragments do not stop the walk; joined, their bases lower the bound,
+    /// so a chain of records overlapping one another is followed whole.
+    /// O(T + C): T the blocks from `first` on, C those walked back; O(B) at
+    /// worst, a chain reaching the oldest block. Its memory is the set of
+    /// those records and the walked blocks not joined yet, O(T + C). The
+    /// candidate for [`LineStore::record_fragment_start`], checked against
+    /// it.
+    #[cfg(test)]
+    pub(super) fn record_fragment_start_bounded(&self, first: usize) -> usize {
+        let mut first = first;
+        let mut records: HashSet<u64> = HashSet::new();
+        let mut floor = u64::MAX;
+        for block in self.blocks.iter().skip(first) {
+            records.insert(block.made);
+            floor = floor.min(block.base);
+        }
+        let (mut pending, mut pending_floor) = (Vec::new(), u64::MAX);
+        let mut at = first;
+        while at > 0 {
+            at -= 1;
+            let block = &self.blocks[at];
+            if block.end_number() <= floor {
+                break;
+            }
+            pending.push(block.made);
+            pending_floor = pending_floor.min(block.base);
+            if records.contains(&block.made) {
+                records.extend(pending.drain(..));
+                floor = floor.min(pending_floor);
+                pending_floor = u64::MAX;
                 first = at;
             }
         }

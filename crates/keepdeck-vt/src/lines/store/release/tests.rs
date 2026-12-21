@@ -172,18 +172,29 @@ fn a_record_s_lines_stay_in_its_bounds_with_other_blocks_between_its_fragments()
         3,
         "three fragments of one record"
     );
+    assert_eq!(
+        store.record_blocks(record, base, lines as usize).count(),
+        3,
+        "found by number past the blocks between"
+    );
     store.check().expect("a second reprint leaves a valid store");
 
     for width in [4, 2, 8] {
         store.set_width(width).expect("the body is available");
         store.check().expect("the resized store is valid");
     }
+    // Lines 10 and 11 are the whole first fragment: a trim through 11 takes
+    // it all.
     cut_front(&mut store, |through| WindowAction::Trim { through }, 11);
-    store.check().expect("a trim inside the first fragment leaves a valid store");
+    assert_eq!(store.first(), Some(12));
+    store.check().expect("a trim of the first fragment leaves a valid store");
     cut_front(&mut store, |through| WindowAction::Evict { through }, 15);
+    assert_eq!(store.first(), Some(16));
     store.check().expect("an eviction past the lines between leaves a valid store");
+    // Two lines of one row each fit the limit: 19 and 20.
     store.set_limit(2);
     assert_eq!(store.fit(0), 0);
+    assert_eq!(store.first(), Some(19));
     store.check().expect("the limit's cut leaves a valid store");
     store.evict_all();
     store.check().expect("the cleared store is valid");
@@ -233,6 +244,20 @@ fn a_reprint_across_two_records_keeps_each_line_in_its_own() {
         (across.number(across.front), across.end_number()),
         (255, 257)
     );
+    // Each block is found by number, the one across the border too, and
+    // the records held from each block on begin where the whole pass says.
+    for at in 0..3 {
+        let block = &store.blocks[at];
+        let found: Vec<usize> = store
+            .record_blocks(block.made, block.base, block.len())
+            .collect();
+        assert_eq!(found, [at], "block {at}");
+        assert_eq!(
+            store.record_fragment_start_bounded(at),
+            store.record_fragment_start(at),
+            "from block {at}"
+        );
+    }
 }
 
 #[test]

@@ -474,6 +474,34 @@ impl LineStore {
         (number >= block.number(block.front)).then_some(at)
     }
 
+    /// The held blocks of the record `made`, its lines numbered from `base`
+    /// over `lines`, by index, oldest first, found by number rather than by
+    /// a pass over every block. The blocks ending at or before `base` are
+    /// skipped by halving, as numbers rise; the walk ends at the first block
+    /// starting past the record's numbers. Blocks between its fragments — a
+    /// reprint's lines, another record's — are passed over, and a fragment
+    /// whose start left keeps the record's base. O(log B + S), S the blocks
+    /// held within the record's numbers; no memory of its own. The candidate,
+    /// checked against the passes by `made` alone, for where those passes
+    /// look a record or an unrecorded block up: one block, the first found,
+    /// for the latter.
+    #[cfg(test)]
+    pub(super) fn record_blocks(
+        &self,
+        made: u64,
+        base: u64,
+        lines: usize,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let end = base.saturating_add(lines as u64);
+        let from = self.blocks.partition_point(|block| block.end_number() <= base);
+        self.blocks
+            .range(from..)
+            .zip(from..)
+            .take_while(move |(block, _)| block.number(block.front) < end)
+            .filter(move |(block, _)| block.made == made)
+            .map(|(_, at)| at)
+    }
+
     /// The oldest held line leaves, in O(1): its block with its last line.
     /// A Simple head laid out narrower than its `max_cells` subtracts its
     /// exact rows when its forms are cached, and otherwise keeps the removed
@@ -1411,6 +1439,34 @@ impl LineStore {
                     block.number(block.front),
                     block.made,
                     group.len()
+                ));
+            }
+        }
+        // The candidates that look by number agree with the passes over every
+        // block: each block's record, and where the fragments of the records
+        // held from each block on begin.
+        let mut held: std::collections::HashMap<u64, Vec<usize>> = Default::default();
+        for (at, block) in self.blocks.iter().enumerate() {
+            held.entry(block.made).or_default().push(at);
+        }
+        for (at, block) in self.blocks.iter().enumerate() {
+            let held = &held[&block.made];
+            let found: Vec<usize> = self
+                .record_blocks(block.made, block.base, block.len())
+                .collect();
+            if found != *held {
+                return Err(format!(
+                    "block {at} made {} is found at {found:?}, held at {held:?}",
+                    block.made
+                ));
+            }
+            let (bounded, whole) = (
+                self.record_fragment_start_bounded(at),
+                self.record_fragment_start(at),
+            );
+            if bounded != whole {
+                return Err(format!(
+                    "the records from block {at} begin at {bounded}, not {whole}"
                 ));
             }
         }
