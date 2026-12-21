@@ -18,8 +18,8 @@
 //! default; 1000000 for a million), set through `set_history_limit`;
 //! `--lines` each terminal is fed (as many as `--history` by default);
 //! `--terminals` (1), `--cols` (120) and `--rows` (40) of each; `--fill-secs`
-//! (600) and `--settle-secs` (60), how long the feeding and the history's
-//! background writes are waited for.
+//! (600), how long the feeding, each copy and the ED3 are waited for, and
+//! `--settle-secs` (60), how long each phase is waited for to settle.
 //!
 //! Each terminal is fed by a thread of its own in 64 KiB pieces made as they
 //! go, the stream never held whole, and shown in a view of its size on a
@@ -34,15 +34,29 @@
 //! at least twice the window), every terminal has files: an empty or partial
 //! reading is no end. Or the time runs out.
 //!
+//! Then each terminal's whole buffer is copied, one after another, to a
+//! clipboard of the bench's own, never the system's, which only counts the
+//! bytes it got; and every terminal is handed an ED3 at once, closed by a
+//! title of its own. Each phase — the fill, the full copy, ED3 — ends once
+//! the history files and the live allocations hold still. For each, the
+//! bench prints the live allocations (a counting allocator) at its start,
+//! at its peak and settled, and the RSS at its start, at its peak as sampled
+//! every 10 ms, and settled — beside the process's maximum RSS so far, which
+//! is the process's, not the phase's, and replaces none of them. A copy that
+//! is not a whole text — refused, unanswered, or other bytes on the
+//! clipboard than it said — is printed so and is the terminal's fault, never
+//! a full copy.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are
 //! not) stays lost whatever it says after, and a screen that fell stays
-//! fallen. Exit 0 when every terminal was fed, its history settled, and none
-//! lost lines, fell, lacks the files it should have, or has files whose
-//! removal failed; 1 when any did — each terminal's reasons are printed — or
-//! on an error (a terminal not opened, the feeding not done in time); 2 when
-//! the history's writes did not settle in time and nothing else went wrong.
+//! fallen. Exit 0 when every terminal was fed, every phase settled, and none
+//! lost lines, fell, lacks the files it should have, has files whose
+//! removal failed or failed its full copy; 1 when any did — each terminal's
+//! reasons are printed — or on an error (a terminal not opened, the feeding
+//! or the ED3 not read in time); 2 when a phase did not settle in time and
+//! nothing else went wrong.
 //! The last reading is printed either way. Run by hand; no threshold is
 //! checked.
 
@@ -53,12 +67,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply};
 use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use keepdeck_terminal::domain::frame::Frame;
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
@@ -70,12 +85,206 @@ use keepdeck_vt::Fact;
 
 use agent::{theme, Discard, Output};
 
+#[global_allocator]
+static COUNTING: memory::Counting = memory::Counting;
+
+/// What the process takes: its live allocations, counted by the allocator
+/// with their peak since a phase began — keepdeck-vt's history bench's
+/// counter, peak added, copied as benches of two crates share code only
+/// through a crate — and its RSS: now, its peak as sampled, and the
+/// process's maximum, which nothing resets.
+mod memory {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+    use std::sync::Arc;
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+
+    /// The system allocator, counting the bytes allocated and not yet freed,
+    /// and the most of them since [`reset_peak`].
+    pub struct Counting;
+
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    fn added(size: usize) {
+        let live = LIVE.fetch_add(size, Relaxed) + size;
+        PEAK.fetch_max(live, Relaxed);
+    }
+
+    // SAFETY: every call goes to the system allocator as it came; the
+    // counters only add and take away the sizes of what it gave and got back.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let at = System.alloc(layout);
+            if !at.is_null() {
+                added(layout.size());
+            }
+            at
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            let at = System.alloc_zeroed(layout);
+            if !at.is_null() {
+                added(layout.size());
+            }
+            at
+        }
+
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            System.dealloc(at, layout);
+            LIVE.fetch_sub(layout.size(), Relaxed);
+        }
+
+        unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            let moved = System.realloc(at, layout, size);
+            if !moved.is_null() {
+                if size >= layout.size() {
+                    added(size - layout.size());
+                } else {
+                    LIVE.fetch_sub(layout.size() - size, Relaxed);
+                }
+            }
+            moved
+        }
+    }
+
+    pub fn live() -> usize {
+        LIVE.load(Relaxed)
+    }
+
+    pub fn peak() -> usize {
+        PEAK.load(Relaxed)
+    }
+
+    /// The peak starts again from what is live now.
+    pub fn reset_peak() {
+        PEAK.store(live(), Relaxed);
+    }
+
+    /// The live allocations and the RSS, read together.
+    pub struct Now {
+        pub live: usize,
+        pub rss: Option<u64>,
+    }
+
+    pub fn now() -> Now {
+        Now {
+            live: live(),
+            rss: rss(),
+        }
+    }
+
+    /// The process's resident set now, in bytes; none where it cannot be
+    /// read.
+    #[cfg(target_os = "macos")]
+    pub fn rss() -> Option<u64> {
+        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        // SAFETY: proc_pidinfo writes at most `size` bytes into the buffer,
+        // a proc_taskinfo, and says how many it wrote.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        // SAFETY: written whole above.
+        Some(unsafe { info.assume_init() }.pti_resident_size)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn rss() -> Option<u64> {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: sysconf only reads a value.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        u64::try_from(page).ok().map(|page| pages * page)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub fn rss() -> Option<u64> {
+        None
+    }
+
+    /// The most the process's resident set has been since it started, in
+    /// bytes.
+    #[cfg(unix)]
+    pub fn max_rss() -> Option<u64> {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: getrusage writes a rusage into the buffer.
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: written above.
+        let most = u64::try_from(unsafe { usage.assume_init() }.ru_maxrss).ok()?;
+        // Bytes on macOS, KiB elsewhere.
+        Some(if cfg!(target_os = "macos") { most } else { most * 1024 })
+    }
+
+    #[cfg(not(unix))]
+    pub fn max_rss() -> Option<u64> {
+        None
+    }
+
+    /// The RSS read every 10 ms on a thread of its own, the most of it kept.
+    pub struct Sampler {
+        stop: Arc<AtomicBool>,
+        most: Arc<AtomicU64>,
+        thread: JoinHandle<bool>,
+    }
+
+    impl Sampler {
+        pub fn start() -> Self {
+            let stop = Arc::new(AtomicBool::new(false));
+            let most = Arc::new(AtomicU64::new(0));
+            let thread = thread::spawn({
+                let (stop, most) = (Arc::clone(&stop), Arc::clone(&most));
+                move || {
+                    let mut read = false;
+                    loop {
+                        if let Some(rss) = rss() {
+                            most.fetch_max(rss, Relaxed);
+                            read = true;
+                        }
+                        if stop.load(Relaxed) {
+                            return read;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            });
+            Self { stop, most, thread }
+        }
+
+        /// The most RSS seen; none when it could not be read.
+        pub fn stop(self) -> Option<u64> {
+            self.stop.store(true, Relaxed);
+            let read = self.thread.join().unwrap_or(false);
+            read.then(|| self.most.load(Relaxed))
+        }
+    }
+}
+
 /// The stream's seed; terminal `n` is fed from `SEED + n`.
 const SEED: u64 = 0x6b65_6570_6465_636b;
 /// How much each piece handed to a terminal holds, at least.
 const PIECE: usize = 64 << 10;
 /// The title that closes each terminal's stream; no line carries one.
 const END: &str = "keepdeck-history-window-end";
+/// The title that closes the ED3 each terminal is handed.
+const WIPED: &str = "keepdeck-history-window-wiped";
+/// How far the live allocations may move and still count as holding still.
+const LIVE_SLACK: usize = 256 << 10;
+/// How long a copied text may take to reach the clipboard after its answer.
+const COPY_LANDING: Duration = Duration::from_secs(5);
+const MIB: f64 = (1u64 << 20) as f64;
 /// How often what the history files take is read while it settles, and how
 /// long it must hold still.
 const POLL: Duration = Duration::from_millis(100);
@@ -144,10 +353,28 @@ impl Options {
     }
 }
 
+/// A title only the bench writes, closing what it handed a terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// The end of its stream.
+    End,
+    /// The end of the ED3 it was handed.
+    Wiped,
+}
+
+impl Mark {
+    fn title(self) -> &'static str {
+        match self {
+            Mark::End => END,
+            Mark::Wiped => WIPED,
+        }
+    }
+}
+
 /// What a terminal told the bench.
 enum Heard {
-    /// Its feeder read its stream to the end.
-    Done(SessionId),
+    /// Its feeder read everything up to the mark.
+    Marked(SessionId, Mark),
     /// A panic took its screen down.
     Fell(SessionId),
     /// Its history lost lines for want of memory or of room on the disk.
@@ -160,6 +387,8 @@ enum Heard {
 struct Faults {
     fell: bool,
     lost: bool,
+    /// Why its full copy is not one.
+    copy: Option<String>,
 }
 
 /// Every terminal's faults, from all it reported so far.
@@ -167,10 +396,10 @@ struct Faults {
 struct Watch(BTreeMap<u64, Faults>);
 
 impl Watch {
-    /// `heard` taken in; whether it was a terminal's closing title.
-    fn take(&mut self, heard: Heard) -> Option<SessionId> {
+    /// `heard` taken in; the mark it was, if one.
+    fn take(&mut self, heard: Heard) -> Option<(SessionId, Mark)> {
         match heard {
-            Heard::Done(session) => return Some(session),
+            Heard::Marked(session, mark) => return Some((session, mark)),
             Heard::Fell(session) => self.0.entry(session.0).or_default().fell = true,
             Heard::Lost(session) => self.0.entry(session.0).or_default().lost = true,
         }
@@ -191,6 +420,28 @@ impl Watch {
     fn lost(&self, session: SessionId) -> bool {
         self.0.get(&session.0).is_some_and(|faults| faults.lost)
     }
+
+    fn copy_failed(&mut self, session: SessionId, why: String) {
+        self.0.entry(session.0).or_default().copy = Some(why);
+    }
+
+    fn copy(&self, session: SessionId) -> Option<&str> {
+        self.0.get(&session.0).and_then(|faults| faults.copy.as_deref())
+    }
+}
+
+/// The clipboard the terminals copy to: the bench's own, never the system's.
+/// It keeps only how many bytes each text had, and lets the text go.
+struct Copies(Mutex<Sender<usize>>);
+
+impl Clipboard for Copies {
+    fn write(&self, text: String) {
+        let _ = self.0.lock().map(|tell| tell.send(text.len()));
+    }
+
+    fn text(&self, _: Reply) {}
+
+    fn image_file(&self, _: Reply) {}
 }
 
 /// The display the terminals are shown on: their Frames dropped.
@@ -312,10 +563,10 @@ fn has_files(usage: &HistoryUsage, session: SessionId) -> bool {
         .any(|row| row.session == session && row.usage.files > 0)
 }
 
-/// What the history files take, read until it holds still for [`STILL`]
-/// and, when `expected`, each of `sessions` has files — what the terminals
-/// report heard all the while: the last reading, when it last changed, and
-/// whether it settled within `limit`.
+/// What the history files take, read until it and the live allocations
+/// hold still for [`STILL`] and, when `expected`, each of `sessions` has
+/// files — what the terminals report heard all the while: the last reading,
+/// when it last moved, and whether it settled within `limit`.
 fn settled(
     terminals: &Terminals,
     sessions: &[SessionId],
@@ -326,13 +577,16 @@ fn settled(
 ) -> (HistoryUsage, Duration, bool) {
     let start = Instant::now();
     let mut last = terminals.history_usage();
+    let mut live = memory::live();
     let mut changed = Duration::ZERO;
     loop {
         thread::sleep(POLL);
         watch.drain(heard);
         let now = terminals.history_usage();
-        if now != last {
+        let live_now = memory::live();
+        if now != last || live_now.abs_diff(live) > LIVE_SLACK {
             last = now;
+            live = live_now;
             changed = start.elapsed();
         } else if start.elapsed() - changed >= STILL
             && (!expected || sessions.iter().all(|&session| has_files(&last, session)))
@@ -345,31 +599,177 @@ fn settled(
     }
 }
 
-/// Why `session` is no clean run, if it is not.
+/// Every terminal of `left` read up to `mark`, what they report heard on the
+/// way; a fallen one reads no more and is not waited for.
+fn marked(
+    watch: &mut Watch,
+    heard: &Receiver<Heard>,
+    sessions: &[SessionId],
+    mark: Mark,
+    start: Instant,
+    limit: Duration,
+) -> Result<(), String> {
+    let mut left: BTreeSet<u64> = sessions.iter().map(|session| session.0).collect();
+    loop {
+        left.retain(|&session| !watch.fell(SessionId(session)));
+        if left.is_empty() {
+            return Ok(());
+        }
+        match heard.recv_timeout(limit.saturating_sub(start.elapsed())) {
+            Ok(heard) => {
+                if let Some((session, seen)) = watch.take(heard) {
+                    if seen == mark {
+                        left.remove(&session.0);
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "terminal(s) {left:?} not read up to {:?} within {} s",
+                    mark.title(),
+                    limit.as_secs()
+                ))
+            }
+            Err(RecvTimeoutError::Disconnected) => return Err("the terminals closed".into()),
+        }
+    }
+}
+
+/// Each terminal's whole buffer copied, one after another, to the bench's
+/// clipboard: each copy's outcome printed, and any that is not a whole text
+/// — refused, or handed over in other bytes than the clipboard got — kept
+/// as the terminal's fault. Never reported as a full copy.
+fn copy_all(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    copies: &Receiver<usize>,
+    watch: &mut Watch,
+    limit: Duration,
+) {
+    for &session in sessions {
+        while copies.try_recv().is_ok() {}
+        let (answer, answered) = mpsc::channel();
+        let start = Instant::now();
+        terminals.copy(session, move |copied| {
+            let _ = answer.send(copied);
+        });
+        let copied = match answered.recv_timeout(limit) {
+            Ok(copied) => copied,
+            Err(_) => {
+                watch.copy_failed(session, format!("no answer within {} s", limit.as_secs()));
+                println!("copy, terminal {}: NO ANSWER", session.0);
+                continue;
+            }
+        };
+        let took = start.elapsed();
+        match copied {
+            Copied::Text { lines, bytes } => {
+                match copies.recv_timeout(COPY_LANDING) {
+                    Ok(got) if got == bytes as usize => println!(
+                        "copy, terminal {}: whole text, {lines} lines, {:.1} MB in {:.2} s",
+                        session.0,
+                        f64::from(bytes) / MB,
+                        took.as_secs_f64(),
+                    ),
+                    Ok(got) => {
+                        watch.copy_failed(
+                            session,
+                            format!("{bytes} bytes said, the clipboard got {got}"),
+                        );
+                        println!("copy, terminal {}: INCOMPLETE ({got} of {bytes} bytes)", session.0);
+                    }
+                    Err(_) => {
+                        watch.copy_failed(session, "the clipboard got no text".into());
+                        println!("copy, terminal {}: NO TEXT on the clipboard", session.0);
+                    }
+                }
+            }
+            refused => {
+                watch.copy_failed(session, format!("no whole text: {refused:?}"));
+                println!("copy, terminal {}: NOT A FULL COPY ({refused:?})", session.0);
+            }
+        }
+    }
+}
+
+/// Why `session` is no clean run, if it is not: files are read in what the
+/// fill left, stuck ones in any reading.
 fn reasons(
-    usage: &HistoryUsage,
+    filled: &HistoryUsage,
+    last: &HistoryUsage,
     watch: &Watch,
     session: SessionId,
     expected: bool,
-) -> Vec<&'static str> {
+) -> Vec<String> {
     let mut reasons = Vec::new();
     if watch.fell(session) {
-        reasons.push("its screen fell");
+        reasons.push("its screen fell".to_string());
     }
     if watch.lost(session) {
-        reasons.push("its history lost lines");
+        reasons.push("its history lost lines".to_string());
     }
-    if expected && !has_files(usage, session) {
-        reasons.push("no history files, though its lines are well beyond the window");
+    if expected && !has_files(filled, session) {
+        reasons.push("no history files, though its lines are well beyond the window".to_string());
     }
-    let stuck = usage
-        .sessions
-        .iter()
-        .any(|row| row.session == session && row.usage.stuck > 0);
+    let stuck = [filled, last].iter().any(|usage| {
+        usage
+            .sessions
+            .iter()
+            .any(|row| row.session == session && row.usage.stuck > 0)
+    });
     if stuck {
-        reasons.push("files whose removal failed");
+        reasons.push("files whose removal failed".to_string());
+    }
+    if let Some(copy) = watch.copy(session) {
+        reasons.push(format!("its full copy failed: {copy}"));
     }
     reasons
+}
+
+/// One phase's memory: taken at its start, watched to its settled end.
+struct Phase {
+    name: &'static str,
+    base: memory::Now,
+    rss: memory::Sampler,
+}
+
+impl Phase {
+    /// The base read, the live allocations' peak reset, and RSS sampled from
+    /// now on.
+    fn start(name: &'static str) -> Self {
+        let base = memory::now();
+        memory::reset_peak();
+        Self {
+            name,
+            base,
+            rss: memory::Sampler::start(),
+        }
+    }
+
+    /// The phase over, its work done and settled (or not, as `settled`
+    /// says): base, peak and settled value of the live allocations and of
+    /// the RSS — its peak as sampled — and the process's maximum RSS so far,
+    /// which no phase resets.
+    fn end(self, settled: bool) {
+        let peak = memory::peak();
+        let rss_peak = self.rss.stop();
+        let after = memory::now();
+        let mib = |bytes: Option<u64>| {
+            bytes.map_or("unknown".to_string(), |bytes| format!("{:.1} MiB", bytes as f64 / MIB))
+        };
+        println!(
+            "memory, {}{}: live allocations {} at the start, {} at the peak, {} settled; RSS {} at the start, {} at the sampled peak, {} settled; process max RSS {} (since the start)",
+            self.name,
+            if settled { "" } else { " (NOT settled)" },
+            mib(Some(self.base.live as u64)),
+            mib(Some(peak as u64)),
+            mib(Some(after.live as u64)),
+            mib(self.base.rss),
+            mib(rss_peak),
+            mib(after.rss),
+            mib(memory::max_rss()),
+        );
+    }
 }
 
 fn report(usage: &HistoryUsage) {
@@ -403,17 +803,21 @@ fn run(options: &Options) -> Result<Run, String> {
     let tell = Mutex::new(tell);
     let out = move |session: SessionId, out: Out| {
         let heard = match out {
-            Out::Fact(Fact::Title(title)) if title == END => Heard::Done(session),
+            Out::Fact(Fact::Title(title)) if title == END => Heard::Marked(session, Mark::End),
+            Out::Fact(Fact::Title(title)) if title == WIPED => {
+                Heard::Marked(session, Mark::Wiped)
+            }
             Out::Fell => Heard::Fell(session),
             Out::HistoryLost { lost: true } => Heard::Lost(session),
             _ => return,
         };
         let _ = tell.lock().map(|tell| tell.send(heard));
     };
+    let (copied, copies) = mpsc::channel();
     let terminals = Terminals::new_with_history(
         theme(),
         options.history,
-        Arc::new(Discard),
+        Arc::new(Copies(Mutex::new(copied))),
         out,
         Some(dir.0.clone()),
     )
@@ -432,7 +836,11 @@ fn run(options: &Options) -> Result<Run, String> {
         options.lines,
         dir.0.display(),
     );
+    let mut watch = Watch::default();
+    let mut still = true;
 
+    // The fill.
+    let phase = Phase::start("fill");
     let start = Instant::now();
     let handed: Result<Vec<(usize, usize)>, String> = thread::scope(|scope| {
         let feeding: Vec<_> = sessions
@@ -448,30 +856,7 @@ fn run(options: &Options) -> Result<Run, String> {
             .collect()
     });
     let handed = handed?;
-    let mut watch = Watch::default();
-    let mut left: BTreeSet<u64> = sessions.iter().map(|session| session.0).collect();
-    while !left.is_empty() {
-        // A fallen screen reads no more: its closing title never comes.
-        left.retain(|&session| !watch.fell(SessionId(session)));
-        if left.is_empty() {
-            break;
-        }
-        let limit = options.fill.saturating_sub(start.elapsed());
-        match heard.recv_timeout(limit) {
-            Ok(heard) => {
-                if let Some(session) = watch.take(heard) {
-                    left.remove(&session.0);
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(format!(
-                    "terminal(s) {left:?} not read to the end within {} s",
-                    options.fill.as_secs()
-                ))
-            }
-            Err(RecvTimeoutError::Disconnected) => return Err("the terminals closed".into()),
-        }
-    }
+    marked(&mut watch, &heard, &sessions, Mark::End, start, options.fill)?;
     let fill = start.elapsed();
     let bytes: usize = handed.iter().map(|(bytes, _)| bytes).sum();
     let lines: usize = handed.iter().map(|(_, lines)| lines).sum();
@@ -481,15 +866,15 @@ fn run(options: &Options) -> Result<Run, String> {
         fill.as_secs_f64(),
         bytes as f64 / MB / fill.as_secs_f64(),
     );
-
     // Plainly beyond the window: a terminal that keeps at least twice the
     // window's rows in lines, each a row at the least, must have written
     // some to the disk.
     let expected = options.lines.min(options.history) >= 2 * HISTORY_WINDOW_ROWS;
-    let (usage, changed, still) =
+    let (filled, changed, settled_fill) =
         settled(&terminals, &sessions, expected, &mut watch, &heard, options.settle);
     watch.drain(&heard);
-    if still {
+    still &= settled_fill;
+    if settled_fill {
         println!(
             "history writes settled: last change {:.2} s after the fill",
             changed.as_secs_f64()
@@ -502,10 +887,36 @@ fn run(options: &Options) -> Result<Run, String> {
             if expected { ", files awaited from every terminal" } else { "" },
         );
     }
-    report(&usage);
+    report(&filled);
+    phase.end(settled_fill);
+
+    // A full copy of each terminal, one after another.
+    let phase = Phase::start("full copy");
+    copy_all(&terminals, &sessions, &copies, &mut watch, options.fill);
+    let (_, _, settled_copy) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    still &= settled_copy;
+    phase.end(settled_copy);
+
+    // ED3 in every terminal at once.
+    let phase = Phase::start("ED3");
+    let start = Instant::now();
+    for &session in &sessions {
+        terminals.output(session, format!("\x1b[3J\x1b]2;{WIPED}\x07").into_bytes());
+    }
+    marked(&mut watch, &heard, &sessions, Mark::Wiped, start, options.fill)?;
+    println!("ED3 read by every feeder in {:.2} s", start.elapsed().as_secs_f64());
+    let (wiped, _, settled_wipe) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    watch.drain(&heard);
+    still &= settled_wipe;
+    println!("after ED3:");
+    report(&wiped);
+    phase.end(settled_wipe);
+
     let mut clean = true;
     for &session in &sessions {
-        let reasons = reasons(&usage, &watch, session, expected);
+        let reasons = reasons(&filled, &wiped, &watch, session, expected);
         if !reasons.is_empty() {
             clean = false;
             println!("terminal {}: NOT CLEAN — {}", session.0, reasons.join("; "));
