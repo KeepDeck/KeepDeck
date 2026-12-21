@@ -526,9 +526,18 @@ impl Feeder {
     /// waits once the flight is full, and leaves it at once when the window
     /// lets the output in — which needs no output to come.
     fn return_credit(&mut self) {
-        if self.unreturned > 0 && !self.window.holds_output() {
-            self.credit.read(std::mem::take(&mut self.unreturned));
+        if self.unreturned == 0 {
+            return;
         }
+        if self.window.holds_output() {
+            #[cfg(feature = "bench-window")]
+            self.window.output_kept();
+            return;
+        }
+        let read = std::mem::take(&mut self.unreturned);
+        #[cfg(feature = "bench-window")]
+        self.window.output_returned(read);
+        self.credit.read(read);
     }
 
     /// Takes the replies waiting ahead of the inbox now — once, not until

@@ -40,6 +40,7 @@ mod cut_trace {
 
     use crate::domain::window::Memory;
     use crate::infrastructure::packer::write_cost;
+    use crate::infrastructure::terminals::OUTPUT_IN_FLIGHT;
 
     pub(super) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -57,6 +58,40 @@ mod cut_trace {
         pub(super) cut: bool,
         /// The decision with the most bytes waiting; none before the first.
         pub(super) peak: Option<Peak>,
+        pub(super) holds: Holds,
+    }
+
+    /// The holds that kept output back: one lasts from the first bytes read
+    /// and not returned until they are, however many pieces and steps come
+    /// meanwhile. A hold with no bytes read in it is none.
+    #[derive(Default)]
+    pub(super) struct Holds {
+        keeping: bool,
+        pub(super) episodes: u64,
+        /// The bytes returned as they ended.
+        pub(super) returned: u64,
+        /// Of them, those that kept as much as may be in flight at all: their
+        /// sender had to wait for the hold, not for the reading.
+        pub(super) full: u64,
+        /// Of them, those ended by the hold's timer, no body let go of.
+        pub(super) stalled: u64,
+    }
+
+    impl Holds {
+        pub(super) fn kept(&mut self) {
+            if !std::mem::replace(&mut self.keeping, true) {
+                self.episodes += 1;
+            }
+        }
+
+        /// `read` bytes returned: those of a hold, or of a piece just read
+        /// that none kept, which count for nothing.
+        pub(super) fn returned(&mut self, read: usize) {
+            if std::mem::take(&mut self.keeping) {
+                self.returned += read as u64;
+                self.full += u64::from(read >= OUTPUT_IN_FLIGHT);
+            }
+        }
     }
 
     /// One decision of the window that weighed the waiting bytes: when, what
@@ -348,6 +383,18 @@ impl WindowDriver {
     pub(super) fn holds_output(&self) -> bool {
         self.overload.held()
     }
+
+    /// Output read is kept in flight by the hold.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn output_kept(&mut self) {
+        self.cycle.holds.kept();
+    }
+
+    /// `read` bytes leave the flight.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn output_returned(&mut self, read: usize) {
+        self.cycle.holds.returned(read);
+    }
 }
 
 impl Feeder {
@@ -490,6 +537,15 @@ impl Feeder {
             match effect {
                 overload::Effect::Look => self.window_facts_changed(),
             }
+        }
+        // Bytes still kept with nothing holding them: this step ended their
+        // hold.
+        #[cfg(feature = "bench-window")]
+        if matches!(event, overload::Event::Stalled { .. })
+            && self.unreturned > 0
+            && !self.window.holds_output()
+        {
+            self.window.cycle.holds.stalled += 1;
         }
         self.return_credit();
     }
@@ -1053,7 +1109,9 @@ impl Feeder {
     /// held — and the worker's spill writes, each so far and since the last
     /// line; the history's held lines now. The worker's time is its own
     /// thread's, never added to the feeder's. Then, under `peak_`, the
-    /// decision so far with the most bytes waiting, as it counted them.
+    /// decision so far with the most bytes waiting, as it counted them; and
+    /// under `hold_`, the holds so far that kept output back, and the bytes
+    /// kept now.
     #[cfg(feature = "bench-window")]
     pub(super) fn tell_cycle(&mut self, why: &str) {
         use crate::infrastructure::packer::write_cost;
@@ -1079,6 +1137,14 @@ impl Feeder {
                 memory.protected,
             )
         });
+        let holds = format!(
+            "hold_episodes={} hold_returned_bytes={} hold_full={} hold_stalled={} hold_kept_bytes={}",
+            cycle.holds.episodes,
+            cycle.holds.returned,
+            cycle.holds.full,
+            cycle.holds.stalled,
+            self.unreturned,
+        );
         let ms = |ns: u64| ns as f64 / 1e6;
         let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
         let (facts, facts_ns, bodies) =
@@ -1090,7 +1156,7 @@ impl Feeder {
             view.live().0.saturating_sub(view.first().0)
         });
         eprintln!(
-            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1} {peak}",
+            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1} {peak} {holds}",
             cut_trace::START.elapsed().as_secs_f64(),
             self.session.0,
             self.sender.generation,

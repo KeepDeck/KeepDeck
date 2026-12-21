@@ -129,6 +129,17 @@
 //! released a body, which looks at no limit first. `peak_overdue` tells
 //! whether the lower limit, for bytes that make no progress, held then too.
 //!
+//! The same lines tell, as sums over the terminal's life so far, how its
+//! output was held back for the writing to catch up. `hold_episodes` counts
+//! the holds that kept bytes already read in flight, one however many pieces
+//! it kept; a hold that found nothing to keep is not one, nor is a sender
+//! that waits for the feeder to read. `hold_returned_bytes` is what they gave
+//! back as they ended. Of those ended, `hold_full` kept as much as may be in
+//! flight at all, so the sender waited for the hold itself, and
+//! `hold_stalled` were ended by the timer, a second with no body written and
+//! let go of. `hold_kept_bytes` is what is kept as the line is told: `at=end`,
+//! a hold the closing cut short, counted in `hold_episodes` alone.
+//!
 //! Until each terminal's first cut it writes `kd-budget` lines there too: how
 //! long the budget the terminals share stood each way, in ms, as sums from
 //! `from` to `to` and, under `step_`, since the line before (see
