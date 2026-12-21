@@ -474,17 +474,27 @@ impl LineStore {
         (number >= block.number(block.front)).then_some(at)
     }
 
-    /// The held blocks of the record `made`, its lines numbered from `base`
-    /// over `lines`, by index, oldest first, found by number rather than by
-    /// a pass over every block. The blocks ending at or before `base` are
-    /// skipped by halving, as numbers rise; the walk ends at the first block
-    /// starting past the record's numbers. Blocks between its fragments — a
-    /// reprint's lines, another record's — are passed over, and a fragment
-    /// whose start left keeps the record's base. O(log B + S), S the blocks
-    /// held within the record's numbers; no memory of its own. The candidate,
-    /// checked against the passes by `made` alone, for where those passes
-    /// look a record or an unrecorded block up: one block, the first found,
-    /// for the latter.
+    /// The held blocks within the numbers of the record whose lines are
+    /// numbered from `base` over `lines` — its whole length, held or not —
+    /// by index: every fragment of it, one whose start left included, as a
+    /// fragment keeps the record's base, and whatever stands between them,
+    /// a reprint's lines or another record's. Found by number rather than by
+    /// a pass over every block: the blocks ending at or before `base` and
+    /// those starting at or past its end are skipped by halving, as numbers
+    /// rise. O(log B); a walk over it O(S), S the blocks it holds.
+    pub(super) fn record_span(&self, base: u64, lines: usize) -> Range<usize> {
+        let end = base.saturating_add(lines as u64);
+        let from = self.blocks.partition_point(|block| block.end_number() <= base);
+        let to = self
+            .blocks
+            .partition_point(|block| block.number(block.front) < end);
+        from..to.max(from)
+    }
+
+    /// The held blocks of the record `made` within [`Self::record_span`], by
+    /// index, oldest first; the one block of an unrecorded `made`. Checked
+    /// against the passes by `made` alone, for where those passes look a
+    /// record or an unrecorded block up.
     #[cfg(test)]
     pub(super) fn record_blocks(
         &self,
@@ -492,12 +502,10 @@ impl LineStore {
         base: u64,
         lines: usize,
     ) -> impl Iterator<Item = usize> + '_ {
-        let end = base.saturating_add(lines as u64);
-        let from = self.blocks.partition_point(|block| block.end_number() <= base);
+        let span = self.record_span(base, lines);
         self.blocks
-            .range(from..)
-            .zip(from..)
-            .take_while(move |(block, _)| block.number(block.front) < end)
+            .range(span.clone())
+            .zip(span)
             .filter(move |(block, _)| block.made == made)
             .map(|(_, at)| at)
     }

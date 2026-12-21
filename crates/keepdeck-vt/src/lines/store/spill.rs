@@ -769,7 +769,11 @@ impl LineStore {
     }
 
     /// Finishes a confirmed spill, recording its descriptor on the matching
-    /// held packed block.
+    /// held packed block. The descriptor was made from the job's base and
+    /// whole length, which the block keeps however much of its start left,
+    /// and which it must match to be recorded: the block is looked for among
+    /// those within those numbers alone, in O(log B + S). One set aside in
+    /// a pending frame is not held.
     pub(crate) fn finish_spill(&mut self, receipt: Receipt) -> Finished {
         let Receipt {
             identity,
@@ -778,9 +782,10 @@ impl LineStore {
         if !self.claim(&identity) {
             return Finished::Stale;
         }
+        let span = self.record_span(descriptor.base, usize::from(descriptor.lines));
         let Some(block) = self
             .blocks
-            .iter_mut()
+            .range_mut(span)
             .find(|block| block.made == identity.made)
         else {
             return Finished::Stale;

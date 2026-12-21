@@ -102,7 +102,13 @@ fn a_written_body_is_released_before_anything_else_is_decided() {
         .bodies
         .insert(body(0, BodyState::Written))
         .expect("a new body");
-    assert_eq!(decide(&facts), Decision::Release { body: BodyId(0) });
+    assert_eq!(
+        decide(&facts),
+        Decision::Release {
+            body: BodyId(0),
+            first: LineNo(0),
+        }
+    );
 }
 
 #[test]

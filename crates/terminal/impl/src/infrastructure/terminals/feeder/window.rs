@@ -671,13 +671,13 @@ impl Feeder {
         let decision = policy::decide(&facts);
         match decision {
             Decision::Wait => self.window_wait_clear(),
-            Decision::Release { body } => {
+            Decision::Release { body, first } => {
                 if !waiting_budget {
                     self.window_wait_clear();
                 }
                 let outcome = match (tail, self.screen.as_mut()) {
                     (Some(tail), Some(screen)) => Some(screen.apply_window(
-                        WindowAction::ReleaseBody { made: body.0 },
+                        WindowAction::ReleaseBody { made: body.0, first },
                         rows,
                         tail,
                     )),

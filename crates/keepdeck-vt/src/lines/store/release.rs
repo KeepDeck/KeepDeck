@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::super::block::Block;
 use super::super::LineNo;
 use super::spill::{keep_boundary, KeepBoundary};
@@ -68,7 +70,19 @@ impl LineStore {
         reserve: Reserve,
         protected: ProtectedTail,
     ) -> WindowOutcome {
-        let check = match self.release_check(reserve, protected) {
+        self.release_recorded_in(reserve, 0..self.blocks.len(), protected)
+    }
+
+    /// The same, the record's fragments looked for among the blocks `span`
+    /// alone, which must hold every one of them: each is checked before any
+    /// changes, and the blocks of others between them are passed over.
+    pub(super) fn release_recorded_in(
+        &mut self,
+        reserve: Reserve,
+        span: Range<usize>,
+        protected: ProtectedTail,
+    ) -> WindowOutcome {
+        let check = match self.release_check(reserve, span.clone(), protected) {
             Ok(check) => check,
             Err(refusal) => return release_outcome(refusal),
         };
@@ -84,7 +98,7 @@ impl LineStore {
             return WindowOutcome::Stale;
         }
         if packed_work || geometry_work {
-            for block in &mut self.blocks {
+            for block in self.blocks.range_mut(span) {
                 if block.recorded_descriptor(reserve).is_none() {
                     continue;
                 }
@@ -164,7 +178,7 @@ impl LineStore {
         reserve: Reserve,
         protected: ProtectedTail,
     ) -> Result<ReleaseReady, ReleaseRefusal> {
-        let check = self.release_check(reserve, protected)?;
+        let check = self.release_check(reserve, 0..self.blocks.len(), protected)?;
         let max_cells = check.geometry?;
         Ok(ReleaseReady {
             made: check.made,
@@ -172,9 +186,12 @@ impl LineStore {
         })
     }
 
+    /// Whether the record written as `reserve`, its fragments among the
+    /// blocks `span`, may let go of its body, and what that takes.
     fn release_check(
         &self,
         reserve: Reserve,
+        span: Range<usize>,
         protected: ProtectedTail,
     ) -> Result<ReleaseCheck, ReleaseRefusal> {
         if self.pending.is_some() {
@@ -184,7 +201,7 @@ impl LineStore {
         let mut geometry = Ok(0u32);
         let mut has_packed_body = false;
         let mut has_lines_geometry = false;
-        for block in &self.blocks {
+        for block in self.blocks.range(span) {
             let Some(descriptor) = block.recorded_descriptor(reserve) else {
                 continue;
             };

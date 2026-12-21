@@ -44,10 +44,11 @@ pub enum WindowAction {
     Release { reserve: Reserve },
     /// Release the resident bytes of the already written body whose stable
     /// identity (`made`) is the one reported by `WindowFacts`, together
-    /// with the geometry headers that can be compressed for it. VT resolves
-    /// that identity to its exact record and applies the same release rules
-    /// as [`WindowAction::Release`].
-    ReleaseBody { made: u64 },
+    /// with the geometry headers that can be compressed for it. `first` is
+    /// the body's oldest held line as the facts report it: VT finds the
+    /// record by that number, and applies the same release rules as
+    /// [`WindowAction::Release`].
+    ReleaseBody { made: u64, first: LineNo },
     /// Drop the held prefix through `through`, inclusive, after the policy
     /// explicitly chose a trim. VT never chooses a trim by itself.
     Trim { through: LineNo },
@@ -130,7 +131,9 @@ impl LineStore {
         }
         match action {
             WindowAction::Release { reserve } => self.release_recorded(reserve, current),
-            WindowAction::ReleaseBody { made } => self.release_recorded_body(made, current),
+            WindowAction::ReleaseBody { made, first } => {
+                self.release_recorded_body(made, first, current)
+            }
             WindowAction::Trim { through } => {
                 self.trim_prefix(through, current, TrimHolds::blocks)
             }
@@ -169,16 +172,28 @@ impl LineStore {
         Some(self.lines.saturating_sub(before))
     }
 
-    fn release_recorded_body(&mut self, made: u64, protected: ProtectedTail) -> WindowOutcome {
-        let reserve = self
-            .blocks
-            .iter()
-            .find(|block| block.made == made)
-            .and_then(|block| block.recorded_reserve());
-        match reserve {
-            Some(reserve) => self.release_recorded(reserve, protected),
-            None => WindowOutcome::Stale,
-        }
+    /// The written body `made` whose oldest held line is `first`, released
+    /// as [`LineStore::release_recorded`] releases a record: the block
+    /// holding `first` names the record, and its base and whole length bound
+    /// the blocks its fragments are among. Every fragment there is checked
+    /// before any changes, others' blocks between them passed over. Stale
+    /// when no block holds `first`, or another's or one with no record does.
+    /// O(log B + S), S the blocks within the record's numbers.
+    fn release_recorded_body(
+        &mut self,
+        made: u64,
+        first: LineNo,
+        protected: ProtectedTail,
+    ) -> WindowOutcome {
+        let Some(block) = self.holding(first.0).map(|at| &self.blocks[at]) else {
+            return WindowOutcome::Stale;
+        };
+        let reserve = block.recorded_reserve().filter(|_| block.made == made);
+        let Some(reserve) = reserve else {
+            return WindowOutcome::Stale;
+        };
+        let span = self.record_span(block.base, block.len());
+        self.release_recorded_in(reserve, span, protected)
     }
 
     /// Drops the held prefix through `through`, unless a block of it is held

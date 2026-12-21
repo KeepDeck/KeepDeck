@@ -505,8 +505,9 @@ pub enum Decision {
     /// write slot is unavailable or busy, or no executable action can reduce
     /// the waiting allowance without touching protected or immovable data.
     Wait,
-    /// Release this executable written old body's compressed bytes.
-    Release { body: BodyId },
+    /// Release this executable written old body's compressed bytes. `first`
+    /// is its oldest held line, where the owner finds the body by number.
+    Release { body: BodyId, first: LineNo },
     /// Start one write attempt for this executable unwritten old body.
     Write { body: BodyId },
     /// The waiting allowance is exceeded for too long and ordinary unloading
@@ -572,7 +573,10 @@ pub fn decide(facts: &Facts) -> Decision {
         .filter(|body| executable_release(body, first))
         .min_by_key(|body| (oldest_line(body), body.id));
     if let Some(body) = releasable {
-        return Decision::Release { body: body.id };
+        return Decision::Release {
+            body: body.id,
+            first: oldest_line(body),
+        };
     }
     let writable = if facts.write == WriteState::Ready {
         facts

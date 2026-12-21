@@ -128,6 +128,100 @@ fn cut_front(store: &mut LineStore, action: fn(LineNo) -> WindowAction, through:
     );
 }
 
+/// A written body named by its oldest held line is released in every
+/// fragment of its record at once, though its first fragment's start left
+/// and another block stands between them; that block keeps its own. A line
+/// held by a block of no record, or of another, or by none, names nothing,
+/// and nothing changes.
+#[test]
+fn a_body_released_by_its_first_line_goes_from_every_fragment_and_no_other_block() {
+    let mut store = split_store();
+    let (record, between) = (store.blocks[0].made, store.blocks[1].made);
+    let first = |store: &LineStore, at: usize| {
+        let block = &store.blocks[at];
+        LineNo(block.number(block.front))
+    };
+    let oldest = first(&store, 0).0;
+    cut_front(&mut store, |through| WindowAction::Evict { through }, oldest);
+    assert_eq!(store.blocks.len(), 3, "the first fragment keeps a line");
+    assert!(store.blocks[0].front > 0, "its start left");
+    let other = |store: &LineStore| {
+        let block = &store.blocks[1];
+        (
+            packed_owner(block).map(Arc::as_ptr),
+            block.closed_body().map(|body| body.as_ptr()),
+            recorded_of(block).is_none(),
+        )
+    };
+    let before = other(&store);
+    let tail = store
+        .protected_tail(store.width(), 0)
+        .expect("no row is protected");
+    let high = LineNo(store.high() + 5);
+    for (made, line) in [
+        (between, first(&store, 1)),
+        (record, first(&store, 1)),
+        (between, first(&store, 2)),
+        (record, high),
+    ] {
+        assert_eq!(
+            store.apply_window(WindowAction::ReleaseBody { made, first: line }, 0, tail),
+            WindowOutcome::Stale,
+            "body {made} by line {line:?}"
+        );
+        assert!(!store.blocks[0].body_released() && !store.blocks[2].body_released());
+    }
+
+    let line = first(&store, 0);
+    assert_eq!(
+        store.apply_window(WindowAction::ReleaseBody { made: record, first: line }, 0, tail),
+        WindowOutcome::Applied
+    );
+    assert!(store.blocks[0].body_released(), "the first fragment let go");
+    assert!(store.blocks[2].body_released(), "and the last");
+    assert_eq!(other(&store), before, "the block between keeps its own");
+    store.check().expect("the released store is valid");
+}
+
+/// A spill's receipt is recorded on its block found by the job's base and
+/// whole length, though the block's start left while the spill was out and
+/// other blocks stand after it; one for a block gone is stale.
+#[test]
+fn a_receipt_finds_its_block_by_number_after_its_start_left() {
+    let mut store = LineStore::new(usize::MAX, 8);
+    for number in 0..600 {
+        store.push(&[simple_row(number, 8)], number, Some(1));
+    }
+    pack_all(&mut store);
+    let made = store.blocks[0].made;
+    let job = store.take_spill_job(SPILL, 0).expect("the oldest block spills");
+    assert_eq!(job.made(), made);
+    cut_front(&mut store, |through| WindowAction::Evict { through }, 3);
+    assert_eq!(store.blocks[0].made, made, "the block keeps its other lines");
+    assert_eq!(store.blocks[0].front, 4, "its start left");
+    let receipt = prepare_spill(&job).expect("the spill prepares").confirm();
+    assert_eq!(store.finish_spill(receipt), Finished::Accepted);
+    assert!(recorded_of(&store.blocks[0]).is_some(), "the block is recorded");
+    assert!(recorded_of(&store.blocks[1]).is_none(), "no other is");
+    store.check().expect("the recorded store is valid");
+
+    let reserve = Reserve {
+        id: SPILL.id + 1,
+        ..SPILL
+    };
+    let job = store.take_spill_job(reserve, 0).expect("the next block spills");
+    let next = job.made();
+    let through = store.blocks[1].end_number() - 1;
+    assert_eq!(store.blocks[1].made, next);
+    cut_front(&mut store, |through| WindowAction::Evict { through }, through);
+    assert!(store.blocks.iter().all(|block| block.made != next), "its block left");
+    let receipt = prepare_spill(&job).expect("the spill prepares").confirm();
+    assert_eq!(store.finish_spill(receipt), Finished::Stale);
+    assert!(store.spill.is_none(), "the stale receipt frees the cell");
+    assert!(store.blocks.iter().all(|block| recorded_of(block).is_none()));
+    store.check().expect("the store is valid");
+}
+
 /// A record's fragments with a block between them are one record in the
 /// held records and one body in the window facts, both in the order of its
 /// first fragment, and the block between is its own.
