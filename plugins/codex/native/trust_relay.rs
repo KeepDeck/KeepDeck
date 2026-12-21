@@ -1,20 +1,31 @@
-//! WORKAROUND for openai/codex#69696. Remove this module, the plan's
-//! `client_endpoint` and its one call in `connect` once the remote TUI
-//! decides folder trust the way its server does.
+//! WORKAROUND for openai/codex#69696. Once the remote TUI decides folder
+//! trust the way its server does, remove this module (and its folder), its
+//! call and `Connection::_relay` in `connect`, and the plan's
+//! `client_endpoint` in the pty crate.
 //!
 //! The stock TUI attached with `--remote` checks folder trust only under the
 //! exact `--cd` path of the server's `config/read` reply. A linked worktree,
 //! or a folder inside a repository, has no entry of its own: the server
-//! trusts it through the repository's main checkout, but the TUI refuses it
+//! trusts it through its checkout or main checkout, but the TUI refuses it
 //! when any untrusted folder above it is listed. Such a pane's TUI connects
-//! through this relay. In that one reply it adds the main checkout's saved
-//! decision under the pane's own path, in memory and never in a file.
-//! Every other byte passes unchanged.
-use serde_json::{json, Value};
+//! through this relay. In that one reply it saves, under the pane's own path,
+//! the decision the server would apply there (`decision`, found as the
+//! server finds it: `checkout`), in memory and never in a file. Every other
+//! byte passes unchanged.
+//!
+//! The relay copies WebSocket frames itself instead of through tungstenite:
+//! a message library would re-encode every frame and hold a whole message,
+//! and a resumed conversation's history arrives as one frame of tens of MiB.
+pub(super) mod checkout;
+mod decision;
+
+pub(super) use checkout::{lineage, Lineage};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
@@ -24,26 +35,9 @@ use tokio::net::{UnixListener, UnixStream};
 /// It streams through without being held.
 const READ_LIMIT: u64 = 1 << 20;
 const HANDSHAKE_LIMIT: usize = 16 << 10;
-
-/// The pane's folder and the main checkout whose decision it inherits, both
-/// canonical.
-struct Trust {
-    cwd: PathBuf,
-    root: PathBuf,
-}
-
-/// The main checkout of the repository holding `cwd`, when it is not `cwd`
-/// itself. None outside a repository, or for a layout whose shared git
-/// directory is not a checkout's `.git` (a bare repository, a submodule):
-/// those keep the stock behaviour.
-pub(super) fn inherited_root(cwd: &Path) -> Option<PathBuf> {
-    let common = keepdeck_git::head::git_common_dir(cwd).ok()?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
-    let root = common.parent()?.canonicalize().ok()?;
-    (root != cwd.canonicalize().ok()?).then_some(root)
-}
+/// How long the server may take to answer the TUI's handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const CONFIG_READ: &[u8] = b"\"config/read\"";
 
 /// Lives as long as the pane's connection. Dropping it closes the listener
 /// and every link through it.
@@ -58,20 +52,27 @@ impl Drop for Relay {
 }
 
 /// Listens at `path` and links each client to the server at `server`.
-pub(super) fn start(path: &Path, server: &Path, cwd: &Path, root: PathBuf) -> io::Result<Relay> {
+pub(super) fn start(path: &Path, server: &Path, lineage: Lineage) -> io::Result<Relay> {
     let listener = UnixListener::bind(path)?;
-    let trust = Arc::new(Trust {
-        cwd: cwd.canonicalize()?,
-        root,
-    });
+    let lineage = Arc::new(lineage);
     let server = server.to_owned();
     let task = tokio::spawn(async move {
         let mut links = tokio::task::JoinSet::new();
-        while let Ok((client, _)) = listener.accept().await {
+        loop {
+            let client = match listener.accept().await {
+                Ok((client, _)) => client,
+                // Out of descriptors, or a client gone before it was taken:
+                // the pane's next connection may still succeed.
+                Err(error) => {
+                    log::warn!("Codex trust relay could not accept a client: {error}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
             while links.try_join_next().is_some() {}
-            let (server, trust) = (server.clone(), trust.clone());
+            let (server, lineage) = (server.clone(), lineage.clone());
             links.spawn(async move {
-                if let Err(error) = link(client, &server, &trust).await {
+                if let Err(error) = link(client, &server, &lineage).await {
                     log::debug!("Codex trust relay link ended: {error}");
                 }
             });
@@ -80,7 +81,7 @@ pub(super) fn start(path: &Path, server: &Path, cwd: &Path, root: PathBuf) -> io
     Ok(Relay { task })
 }
 
-async fn link(client: UnixStream, server: &Path, trust: &Trust) -> io::Result<()> {
+async fn link(client: UnixStream, server: &Path, lineage: &Lineage) -> io::Result<()> {
     let server = UnixStream::connect(server).await?;
     let (client_read, mut client_write) = client.into_split();
     let (server_read, mut server_write) = server.into_split();
@@ -91,16 +92,17 @@ async fn link(client: UnixStream, server: &Path, trust: &Trust) -> io::Result<()
     server_write
         .write_all(&without_extensions(&request)?)
         .await?;
-    client_write
-        .write_all(&head(&mut server_read).await?)
-        .await?;
+    let answered = tokio::time::timeout(HANDSHAKE_TIMEOUT, head(&mut server_read))
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+    client_write.write_all(&answered).await?;
     let asked = Mutex::new(HashMap::new());
     tokio::select! {
         ended = pump(&mut client_read, &mut server_write, |payload| {
             note(payload, &asked);
             None
         }) => ended,
-        ended = pump(&mut server_read, &mut client_write, |payload| answer(payload, &asked, trust)) => ended,
+        ended = pump(&mut server_read, &mut client_write, |payload| answer(payload, &asked, lineage)) => ended,
     }
 }
 
@@ -204,7 +206,7 @@ fn apply_mask(payload: &mut [u8], mask: Option<[u8; 4]>) {
 
 /// Remembers which request ids read the configuration, and for which folder.
 fn note(payload: &[u8], asked: &Mutex<HashMap<String, String>>) {
-    if !payload.windows(13).any(|w| w == b"\"config/read\"") {
+    if !payload.windows(CONFIG_READ.len()).any(|w| w == CONFIG_READ) {
         return;
     }
     let Ok(request) = serde_json::from_slice::<Value>(payload) else {
@@ -222,7 +224,7 @@ fn note(payload: &[u8], asked: &Mutex<HashMap<String, String>>) {
 fn answer(
     payload: &[u8],
     asked: &Mutex<HashMap<String, String>>,
-    trust: &Trust,
+    lineage: &Lineage,
 ) -> Option<Vec<u8>> {
     if asked.lock().unwrap().is_empty() {
         return None;
@@ -232,185 +234,30 @@ fn answer(
         .lock()
         .unwrap()
         .remove(&reply.get("id")?.to_string())?;
-    if Path::new(&cwd).canonicalize().ok()? != trust.cwd {
+    if Path::new(&cwd).canonicalize().ok()? != lineage.cwd {
         return None;
     }
-    inherit(reply.get_mut("result")?, &cwd, &trust.root).then(|| reply.to_string().into_bytes())
-}
-
-/// Saves the main checkout's decision under `cwd` in a `config/read` result,
-/// unless `cwd` has one of its own. True when the result changed.
-fn inherit(result: &mut Value, cwd: &str, root: &Path) -> bool {
-    let Some(projects) = result
-        .get_mut("config")
-        .and_then(|config| config.get_mut("projects"))
-        .and_then(Value::as_object_mut)
-    else {
-        return false;
-    };
-    if projects
-        .get(cwd)
-        .is_some_and(|project| project["trust_level"].is_string())
-    {
-        return false;
-    }
-    let level = projects
-        .iter()
-        .filter(|(path, _)| {
-            Path::new(path)
-                .canonicalize()
-                .is_ok_and(|path| path == root)
-        })
-        .find_map(|(_, project)| project["trust_level"].as_str())
-        .map(str::to_owned);
-    let Some(level) = level else { return false };
-    match projects.get_mut(cwd).and_then(Value::as_object_mut) {
-        Some(project) => {
-            project.insert("trust_level".into(), json!(level));
-        }
-        None => {
-            projects.insert(cwd.to_owned(), json!({ "trust_level": level }));
-        }
-    }
-    true
+    decision::inherit(reply.get_mut("result")?, &cwd, lineage)
+        .then(|| reply.to_string().into_bytes())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{real_client, RealServer};
     use super::super::{rpc, socket_config};
+    use super::checkout::tests::repo;
     use super::*;
+    use serde_json::json;
     use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
-    use std::process::Command;
     use std::sync::mpsc;
     use tungstenite::{client::IntoClientRequest, Message};
-
-    struct Repo {
-        dir: tempfile::TempDir,
-        parent: PathBuf,
-        root: PathBuf,
-        worktree: PathBuf,
-    }
-
-    fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .args([
-                "-c",
-                "user.name=KeepDeck",
-                "-c",
-                "user.email=test@keepdeck.invalid",
-                "-C",
-            ])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    }
-
-    /// `<parent>/repo` with one commit, `<parent>/worktree` linked to it, and
-    /// a `sub` folder in each. All paths canonical.
-    fn repo() -> Repo {
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
-        let parent = dir.path().canonicalize().unwrap();
-        let root = parent.join("repo");
-        std::fs::create_dir(&root).unwrap();
-        git(&root, &["init", "-q"]);
-        git(&root, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        git(
-            &root,
-            &["worktree", "add", "-q", "../worktree", "-b", "worktree"],
-        );
-        let worktree = parent.join("worktree");
-        std::fs::create_dir(root.join("sub")).unwrap();
-        std::fs::create_dir(worktree.join("sub")).unwrap();
-        Repo {
-            dir,
-            parent,
-            root,
-            worktree,
-        }
-    }
 
     fn text(path: &Path) -> &str {
         path.to_str().unwrap()
     }
 
-    #[test]
-    fn a_folder_inherits_from_its_repositorys_main_checkout_only_when_it_is_not_that_checkout() {
-        let repo = repo();
-        let root = Some(repo.root.clone());
-        assert_eq!(inherited_root(&repo.worktree), root);
-        assert_eq!(inherited_root(&repo.worktree.join("sub")), root);
-        assert_eq!(inherited_root(&repo.root.join("sub")), root);
-        // /tmp is a link on macOS: the answer does not depend on the spelling.
-        assert_eq!(inherited_root(&repo.dir.path().join("worktree")), root);
-        assert_eq!(inherited_root(&repo.root), None);
-        assert_eq!(inherited_root(&repo.parent), None);
-        assert_eq!(inherited_root(&repo.parent.join("missing")), None);
-    }
-
     fn result(projects: Value) -> Value {
         json!({"config": {"model": "m", "projects": projects}, "origins": {}})
-    }
-
-    #[test]
-    fn the_main_checkouts_decision_is_saved_under_the_folder_that_has_none() {
-        let repo = repo();
-        let (parent, root, worktree) = (text(&repo.parent), &repo.root, text(&repo.worktree));
-        for level in ["trusted", "untrusted"] {
-            let mut read = result(json!({
-                parent: {"trust_level": "untrusted"},
-                text(root): {"trust_level": level},
-            }));
-            assert!(inherit(&mut read, worktree, root), "{level}");
-            assert_eq!(
-                read["config"]["projects"][worktree],
-                json!({"trust_level": level})
-            );
-            assert_eq!(
-                read["config"]["projects"][parent]["trust_level"],
-                "untrusted"
-            );
-            assert_eq!(read["config"]["model"], "m");
-        }
-        // The checkout saved under another spelling of its path.
-        let spelled = repo.dir.path().join("repo");
-        let mut read = result(json!({text(&spelled): {"trust_level": "trusted"}}));
-        assert!(inherit(&mut read, worktree, root));
-        assert_eq!(
-            read["config"]["projects"][worktree]["trust_level"],
-            "trusted"
-        );
-        // An entry without a decision keeps its other settings.
-        let mut read = result(json!({
-            worktree: {"note": "kept"},
-            text(root): {"trust_level": "trusted"},
-        }));
-        assert!(inherit(&mut read, worktree, root));
-        assert_eq!(
-            read["config"]["projects"][worktree],
-            json!({"note": "kept", "trust_level": "trusted"})
-        );
-    }
-
-    #[test]
-    fn a_folders_own_decision_or_an_undecided_checkout_leaves_the_reply_alone() {
-        let repo = repo();
-        let (root, worktree) = (&repo.root, text(&repo.worktree));
-        for projects in [
-            json!({worktree: {"trust_level": "untrusted"}, text(root): {"trust_level": "trusted"}}),
-            json!({text(&repo.parent): {"trust_level": "untrusted"}}),
-            json!({text(root): {"note": "no decision"}}),
-            json!({}),
-            Value::Null,
-        ] {
-            let mut read = result(projects.clone());
-            assert!(!inherit(&mut read, worktree, root), "{projects}");
-            assert_eq!(read, result(projects));
-        }
-        assert!(!inherit(&mut json!({}), worktree, root));
     }
 
     /// A stand-in server: answers `config/read` with `projects`, echoes
@@ -474,7 +321,7 @@ mod tests {
             let projects = projects.clone();
             move || serve(listener, projects, offered)
         });
-        let _relay = start(&relay, &server, &repo.worktree, repo.root.clone()).unwrap();
+        let _relay = start(&relay, &server, lineage(&repo.worktree).unwrap()).unwrap();
         let worktree = text(&repo.worktree).to_owned();
         let root = text(&repo.root).to_owned();
         let elsewhere = text(&repo.root.join("sub")).to_owned();
@@ -523,7 +370,13 @@ mod tests {
         let sockets = tempfile::tempdir_in("/tmp").unwrap();
         let (server, path) = (sockets.path().join("server"), sockets.path().join("relay"));
         let listener = StdListener::bind(&server).unwrap();
-        let relay = start(&path, &server, sockets.path(), sockets.path().into()).unwrap();
+        let here = sockets.path().canonicalize().unwrap();
+        let lineage = Lineage {
+            cwd: here.clone(),
+            checkout: here.clone(),
+            root: here,
+        };
+        let relay = start(&path, &server, lineage).unwrap();
         let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
         client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
         let (mut upstream, _) = tokio::task::spawn_blocking(move || listener.accept())
@@ -550,80 +403,40 @@ mod tests {
         assert!(tokio::net::UnixStream::connect(&path).await.is_err());
     }
 
-    // Opt in with KEEPDECK_TEST_CODEX=/path/to/codex. The stock app-server
-    // in a disposable CODEX_HOME, with the user's layout: an untrusted parent
-    // folder, a trusted main checkout and a worktree of it. No model is
-    // contacted.
+    // Opt in with KEEPDECK_TEST_CODEX: the stock app-server with the user's
+    // layout, an untrusted parent folder, a trusted main checkout and a
+    // worktree of it.
     #[tokio::test]
     async fn a_real_codex_server_reads_a_trusted_worktree_through_the_relay() {
-        let Ok(binary) = std::env::var("KEEPDECK_TEST_CODEX") else {
+        let repo = repo();
+        let config = format!(
+            "model = \"gpt-5\"\n[projects.{:?}]\ntrust_level = \"untrusted\"\n[projects.{:?}]\ntrust_level = \"trusted\"\n",
+            text(&repo.parent),
+            text(&repo.root)
+        );
+        let Some(server) = RealServer::start(&config) else {
             return;
         };
-        let repo = repo();
-        let home = tempfile::tempdir_in("/tmp").unwrap();
-        std::fs::write(
-            home.path().join("config.toml"),
-            format!(
-                "model = \"gpt-5\"\n[projects.{:?}]\ntrust_level = \"untrusted\"\n[projects.{:?}]\ntrust_level = \"trusted\"\n",
-                text(&repo.parent),
-                text(&repo.root)
-            ),
-        )
-        .unwrap();
-        let (server, relay) = (home.path().join("s"), home.path().join("r"));
-        let mut process = std::process::Command::new(binary)
-            .args([
-                "app-server",
-                "--listen",
-                &format!("unix://{}", server.display()),
-            ])
-            .env("CODEX_HOME", home.path())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let _relay = start(&relay, &server, &repo.worktree, repo.root.clone()).unwrap();
+        let relay = server.home.path().join("r");
+        let _relay = start(&relay, &server.socket, lineage(&repo.worktree).unwrap()).unwrap();
         let worktree = text(&repo.worktree).to_owned();
-        let projects = tokio::task::spawn_blocking(move || {
+        let socket = server.socket.clone();
+        let (direct, relayed) = tokio::task::spawn_blocking(move || {
             let read = |path: &Path| {
-                let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-                let stream = loop {
-                    match StdStream::connect(path) {
-                        Ok(stream) if server.exists() => break stream,
-                        _ if std::time::Instant::now() < end => {
-                            std::thread::sleep(std::time::Duration::from_millis(100))
-                        }
-                        _ => panic!("no app-server socket"),
-                    }
-                };
-                stream
-                    .set_read_timeout(Some(std::time::Duration::from_secs(30)))
-                    .unwrap();
-                let (mut socket, _) = tungstenite::client::client_with_config(
-                    "ws://localhost/",
-                    stream,
-                    Some(socket_config()),
-                )
-                .unwrap();
-                let init = json!({"clientInfo": {"name": "keepdeck-test", "version": "0"}});
-                rpc(&mut socket, 1, "initialize", init).unwrap();
-                socket
-                    .send(Message::text(r#"{"method":"initialized"}"#))
-                    .unwrap();
                 let params = json!({"includeLayers": true, "cwd": worktree});
-                rpc(&mut socket, 2, "config/read", params).unwrap()["config"]["projects"].clone()
+                let reply = rpc(&mut real_client(path), 2, "config/read", params).unwrap();
+                reply["config"]["projects"].clone()
             };
-            (read(&server), read(&relay))
+            // The server first: the relay links only to a server that listens.
+            (read(&socket), read(&relay))
         })
         .await
         .unwrap();
         let worktree = text(&repo.worktree);
         assert!(
-            projects.0.get(worktree).is_none(),
+            direct.get(worktree).is_none(),
             "the server saves no entry of its own"
         );
-        assert_eq!(projects.1[worktree]["trust_level"], "trusted");
-        process.kill().unwrap();
-        process.wait().unwrap();
+        assert_eq!(relayed[worktree]["trust_level"], "trusted");
     }
 }
