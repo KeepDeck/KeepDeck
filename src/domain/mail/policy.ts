@@ -117,6 +117,26 @@ export function mayWakeFor(
   return !typed || !isStandingContext(mail.kind) || atItsPrompt(activity);
 }
 
+/**
+ * How long after a TUI says it is up before a line typed into it lands.
+ *
+ * kimi reports `idle` a moment before its editor takes keys, and a line
+ * typed in between is dropped without a trace: measured on 2.10.1, up to
+ * 45 ms on an idle machine and up to 100 ms under full CPU load. The deck
+ * then re-nudges only after its whole cadence. A second is a wide margin
+ * and nothing a person notices. codex reports it right before its first
+ * frame, and a line typed at once lands; it waits too.
+ */
+export const SETTLE_AFTER_READY_MS = 1_000;
+
+/**
+ * The earliest moment a nudge TYPED into the pane lands, asked `at`: now,
+ * unless the pane said it is up less than [`SETTLE_AFTER_READY_MS`] ago.
+ */
+export function typedNudgeAt(activity: PaneActivity | undefined, at: number): number {
+  return activity?.state === "ready" ? Math.max(at, activity.since + SETTLE_AFTER_READY_MS) : at;
+}
+
 /** The agent has said it sits at its prompt with nothing running: up, or
  * its last turn over — however it ended. */
 function atItsPrompt(activity: PaneActivity | undefined): boolean {

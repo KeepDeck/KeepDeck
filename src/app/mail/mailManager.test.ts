@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configureRoleCatalog, headAddress, MAIL_LIMITS, teamRoles, type MailSender, type TeamRole } from "../../domain/mail";
+import { configureRoleCatalog, headAddress, MAIL_LIMITS, SETTLE_AFTER_READY_MS, teamRoles, type MailSender, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { createMailManager } from "./mailManager";
 
@@ -102,6 +102,8 @@ function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; forgot
      * none. A pass that schedules nothing is a real answer: some holds wait
      * on a subscription and have no later moment to wake for. */
     pending: () => (timer ? timer.at - clock : null),
+    /** The manager's clock. */
+    now: () => clock,
     advance(ms: number) {
       clock += ms;
       // Fire whatever came due, letting each firing re-arm.
@@ -901,6 +903,21 @@ describe("createMailManager", () => {
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team"]);
   });
 
+  it("types a nudge into a pane that has just come up only once it takes keys, and rings at once", () => {
+    // kimi drops a line typed in the moment after it says it is up.
+    const h = harness();
+    h.reports(B.paneId, { state: "ready", since: h.now() });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([]);
+    h.advance(SETTLE_AFTER_READY_MS);
+    expect(h.woken).toEqual([B.paneId]);
+
+    const ringing = harness({ ringsBell: true });
+    ringing.reports(B.paneId, { state: "ready", since: ringing.now() });
+    ringing.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(ringing.woken).toEqual([B.paneId]);
+  });
+
   it("lets what queues behind a briefing wake a starting pane", () => {
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, { state: "started", since: 1 });
@@ -918,8 +935,9 @@ describe("createMailManager", () => {
     // A lost ring falls back to the terminal, which is typing: not yet.
     h.manager.wakeLost(B.paneId);
     expect(h.woken).toEqual([B.paneId]);
-    // Up: it is rung again, and a ring lost now is typed for.
-    h.reports(B.paneId, { state: "ready", since: 2 });
+    // Up (long enough to take keys): it is rung again, and a ring lost now
+    // is typed for.
+    h.reports(B.paneId, { state: "ready", since: h.now() - SETTLE_AFTER_READY_MS });
     expect(h.woken).toEqual([B.paneId, B.paneId]);
     h.manager.wakeLost(B.paneId);
     expect(h.lost).toEqual([B.paneId]);

@@ -39,6 +39,7 @@ import {
   isResponse,
   isStandingContext,
   mayWakeFor,
+  typedNudgeAt,
   overdueNotice,
   senderName,
   waitsForATurn,
@@ -764,6 +765,10 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         if (woken !== undefined && at - woken < RENUDGE_AFTER_MS) {
           return woken + RENUDGE_AFTER_MS;
         }
+        // A pane that has only just said it is up drops a line typed into it
+        // ([`typedNudgeAt`]): come back once it takes keys.
+        const lands = typesInto(paneId, lost) ? typedNudgeAt(deps.activityOf(paneId), at) : at;
+        if (lands > at) return lands;
         if (!deps.wake(paneId, lost)) {
           // WHY it refused is said by the channel, which is the only side
           // that knows — this end gets a bool.

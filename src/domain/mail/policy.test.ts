@@ -17,6 +17,8 @@ import {
   hasWaitedOut,
   isOverdue,
   mayWakeFor,
+  SETTLE_AFTER_READY_MS,
+  typedNudgeAt,
   isResponse,
   kindGuidance,
   overdueNotice,
@@ -277,6 +279,17 @@ describe("decideHandover", () => {
     expect(mayWakeFor(briefing, true, ready)).toBe(true);
     expect(mayWakeFor(briefing, true, done)).toBe(true);
     expect(mayWakeFor(briefing, true, failed)).toBe(true);
+  });
+
+  it("types into a pane that has just said it is up only once it takes keys", () => {
+    const up: PaneActivity = { state: "ready", since: 5_000 };
+    expect(typedNudgeAt(up, 5_000)).toBe(5_000 + SETTLE_AFTER_READY_MS);
+    expect(typedNudgeAt(up, 5_000 + SETTLE_AFTER_READY_MS - 1)).toBe(5_000 + SETTLE_AFTER_READY_MS);
+    expect(typedNudgeAt(up, 9_000)).toBe(9_000);
+    // Only the moment it came up: a turn that ended leaves the editor live.
+    for (const activity of [undefined, working, done, failed]) {
+      expect(typedNudgeAt(activity, 5_000), String(activity?.state)).toBe(5_000);
+    }
   });
 
   it("ends the nudging for every kind once the window has passed", () => {
