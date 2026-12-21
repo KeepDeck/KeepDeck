@@ -43,6 +43,7 @@
 //! whoever gave the clipboard, and where a Frame is drawn is whoever
 //! attached the display.
 
+mod cleanup;
 mod feeder;
 mod gesture;
 mod ordered_clipboard;
@@ -59,6 +60,7 @@ use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
 
+pub use self::cleanup::{Answered, Cleanup, CleanupReport};
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer, RetryAnswer};

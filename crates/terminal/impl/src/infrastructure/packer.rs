@@ -717,7 +717,6 @@ impl Packer {
     /// remaining files of closed ones — publish what remains, and then call
     /// `done`. `false`, and nothing called, when the worker takes no more
     /// jobs. Nothing here waits for the disk.
-    #[allow(dead_code)]
     pub(crate) fn retry_cleanup(&self, done: impl FnOnce() + Send + 'static) -> bool {
         self.submit(Priority::Background, Job::Retry(Box::new(done)))
     }
