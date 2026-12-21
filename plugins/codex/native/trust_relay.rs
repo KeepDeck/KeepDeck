@@ -279,21 +279,33 @@ mod tests {
         json!({"config": {"model": "m", "projects": projects}, "origins": {}})
     }
 
-    /// A stand-in server: answers `config/read` with `projects`, echoes
-    /// `echo` and binary frames, sends a 20 MiB reply for `big` and, for
-    /// `unasked`, a configuration under an id nobody asked with.
-    // tungstenite's own handshake callback type.
-    #[allow(clippy::result_large_err)]
-    fn serve(listener: StdListener, projects: Value, offered: mpsc::Sender<bool>) {
-        let (stream, _) = listener.accept().unwrap();
-        let callback = |request: &tungstenite::handshake::server::Request, response| {
-            offered
+    /// Tells whether the client's handshake offered an extension. A type, not
+    /// a closure: tungstenite fixes the callback's error type, and only a
+    /// trait's implementation is spared the lint on its size.
+    struct Offered(mpsc::Sender<bool>);
+
+    impl tungstenite::handshake::server::Callback for Offered {
+        fn on_request(
+            self,
+            request: &tungstenite::handshake::server::Request,
+            response: tungstenite::handshake::server::Response,
+        ) -> Result<tungstenite::handshake::server::Response, tungstenite::handshake::server::ErrorResponse>
+        {
+            self.0
                 .send(request.headers().contains_key("sec-websocket-extensions"))
                 .unwrap();
             Ok(response)
-        };
+        }
+    }
+
+    /// A stand-in server: answers `config/read` with `projects`, echoes
+    /// `echo` and binary frames, sends a 20 MiB reply for `big` and, for
+    /// `unasked`, a configuration under an id nobody asked with.
+    fn serve(listener: StdListener, projects: Value, offered: mpsc::Sender<bool>) {
+        let (stream, _) = listener.accept().unwrap();
         let mut socket =
-            tungstenite::accept_hdr_with_config(stream, callback, Some(socket_config())).unwrap();
+            tungstenite::accept_hdr_with_config(stream, Offered(offered), Some(socket_config()))
+                .unwrap();
         while let Ok(message) = socket.read() {
             let reply = match message {
                 Message::Binary(bytes) => Message::Binary(bytes),
