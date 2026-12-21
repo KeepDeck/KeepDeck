@@ -19,7 +19,10 @@
 //! `--lines` each terminal is fed (as many as `--history` by default);
 //! `--terminals` (1), `--cols` (120) and `--rows` (40) of each; `--fill-secs`
 //! (600), how long the feeding, each copy and the ED3 are waited for, and
-//! `--settle-secs` (60), how long each phase is waited for to settle.
+//! `--settle-secs` (60), how long each phase is waited for to settle;
+//! `--rate` (311000), the bytes of output a second each terminal is fed
+//! while the latencies are measured, `--probes` (300) a series and
+//! `--probe-ms` (25) between two probes.
 //!
 //! Each terminal is fed by a thread of its own in 64 KiB pieces made as they
 //! go, the stream never held whole, and shown in a view of its size on a
@@ -33,6 +36,18 @@
 //! when the stream is plainly beyond the window (the lines a terminal keeps
 //! at least twice the window), every terminal has files: an empty or partial
 //! reading is no end. Or the time runs out.
+//!
+//! Then, the history full, the latencies are measured under the same load
+//! for every window: each terminal fed its own seeded stream at `--rate`,
+//! probes go one every `--probe-ms` to each terminal in turn — first text
+//! typed into its view, which its PTY, a synthetic shell with echo on,
+//! writes back as output; then output handed to it directly. Each probe is a
+//! text no line carries, matched with the first Frame of its own view that
+//! shows it, as the display is given it on the feeder's thread: the time
+//! from the hand-over to that Frame, not to any pixel drawn. p50, p95, p99
+//! and the most are printed a series, with the probes skipped (a later one
+//! of the view shown first) and timed out (shown after 2 s, or never) told
+//! apart and kept out of the percentiles.
 //!
 //! Then each terminal's whole buffer is copied, one after another, to a
 //! clipboard of the bench's own, never the system's, which only counts the
@@ -68,6 +83,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -75,12 +91,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply};
 use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
-use keepdeck_terminal::domain::frame::Frame;
+use keepdeck_terminal::domain::frame::{CellText, CellWidth, Frame};
+use keepdeck_terminal::domain::keys::{Input, Writer};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
-use keepdeck_terminal::domain::terminal::Grid;
+use keepdeck_terminal::domain::terminal::{Grid, PtyWriter};
 use keepdeck_terminal::infrastructure::packer::HistoryUsage;
-use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, HISTORY_WINDOW_ROWS};
+use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
 use keepdeck_vt::Fact;
 
 use agent::{theme, Discard, Output};
@@ -285,6 +302,8 @@ const LIVE_SLACK: usize = 256 << 10;
 /// How long a copied text may take to reach the clipboard after its answer.
 const COPY_LANDING: Duration = Duration::from_secs(5);
 const MIB: f64 = (1u64 << 20) as f64;
+/// A probe shown later than this, or never, timed out.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How often what the history files take is read while it settles, and how
 /// long it must hold still.
 const POLL: Duration = Duration::from_millis(100);
@@ -304,6 +323,10 @@ struct Options {
     grid: Grid,
     fill: Duration,
     settle: Duration,
+    /// Output a terminal is fed a second while the latencies are measured.
+    rate: u64,
+    probes: u32,
+    every: Duration,
 }
 
 impl Options {
@@ -317,6 +340,9 @@ impl Options {
         let mut rows = 40;
         let mut fill = 600;
         let mut settle = 60;
+        let mut rate = 311_000;
+        let mut probes = 300;
+        let mut every = 25;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = |name: &str| -> Result<u64, String> {
@@ -333,15 +359,22 @@ impl Options {
                 "--rows" => rows = value("--rows")?,
                 "--fill-secs" => fill = value("--fill-secs")?,
                 "--settle-secs" => settle = value("--settle-secs")?,
+                "--rate" => rate = value("--rate")?,
+                "--probes" => probes = value("--probes")?,
+                "--probe-ms" => every = value("--probe-ms")?,
                 "--bench" => {}
                 other => return Err(format!("unknown option {other:?}")),
             }
         }
         let cols = u16::try_from(cols).map_err(|_| "--cols is too large".to_string())?;
         let rows = u16::try_from(rows).map_err(|_| "--rows is too large".to_string())?;
-        if cols < 20 || rows < 2 || terminals == 0 || history == 0 {
-            return Err("--cols ≥ 20, --rows ≥ 2, --terminals ≥ 1, --history ≥ 1".into());
+        if cols < 20 || rows < 2 || terminals == 0 || history == 0 || every == 0 {
+            return Err("--cols ≥ 20, --rows ≥ 2, --terminals ≥ 1, --history ≥ 1, --probe-ms ≥ 1".into());
         }
+        let probes = u32::try_from(probes)
+            .ok()
+            .filter(|&probes| probes < 1_000_000)
+            .ok_or("--probes must be below 1000000")?;
         Ok(Self {
             history,
             lines: lines.unwrap_or(history),
@@ -349,6 +382,9 @@ impl Options {
             grid: Grid { cols, rows },
             fill: Duration::from_secs(fill),
             settle: Duration::from_secs(settle),
+            rate,
+            probes,
+            every: Duration::from_millis(every),
         })
     }
 }
@@ -444,25 +480,6 @@ impl Clipboard for Copies {
     fn image_file(&self, _: Reply) {}
 }
 
-/// The display the terminals are shown on: their Frames dropped.
-struct Shown;
-
-impl TerminalDisplay for Shown {
-    fn connect(&self) {}
-
-    fn place(&self, _: Layout) {}
-
-    fn show(&self, _: ViewId, _: Arc<Frame>, _: FrameSource) {}
-
-    fn release(&self, _: ViewId) {}
-
-    fn forget(&self, _: ViewId) {}
-
-    fn drawn(&self, _: ViewId) -> Option<Drawn> {
-        None
-    }
-}
-
 /// A directory of the bench's own under the system's temporary one, as the
 /// history's owner makes it (only its user may enter), gone with it.
 struct HistoryDir(PathBuf);
@@ -496,8 +513,13 @@ impl Drop for HistoryDir {
     }
 }
 
-/// Each terminal opened and shown in a view of its size, side by side.
-fn open(terminals: &Terminals, options: &Options) -> Result<Vec<SessionId>, String> {
+/// Each terminal opened on a PTY that echoes, and shown in a view of its
+/// size, side by side.
+fn open(
+    terminals: &Terminals,
+    options: &Options,
+    echo: &Sender<(SessionId, Vec<u8>)>,
+) -> Result<Vec<SessionId>, String> {
     let sessions: Vec<SessionId> = (1..=options.terminals).map(SessionId).collect();
     let width = f64::from(options.grid.cols) * f64::from(CELL.width) / SCALE;
     let height = f64::from(options.grid.rows) * f64::from(CELL.height) / SCALE;
@@ -505,7 +527,7 @@ fn open(terminals: &Terminals, options: &Options) -> Result<Vec<SessionId>, Stri
     let mut views = Vec::with_capacity(sessions.len());
     for (at, &session) in sessions.iter().enumerate() {
         terminals
-            .open(session, options.grid, Box::new(Discard))
+            .open(session, options.grid, Box::new(Echo { session, tell: echo.clone() }))
             .map_err(|e| format!("terminal {}: not opened: {e:?}", session.0))?;
         let view = ViewId(session.0);
         shown.push(Placed {
@@ -797,6 +819,325 @@ fn report(usage: &HistoryUsage) {
     }
 }
 
+/// Which latency a probe measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Series {
+    /// Text typed into a view, written to the PTY, echoed back by it as
+    /// output, up to the first Frame of that view that shows it.
+    Input,
+    /// Output handed to a terminal, up to the first Frame of its view that
+    /// shows it.
+    Output,
+}
+
+impl Series {
+    fn letter(self) -> char {
+        match self {
+            Series::Input => 'I',
+            Series::Output => 'O',
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Series::Input => "input to its echo's Frame",
+            Series::Output => "output to its Frame",
+        }
+    }
+}
+
+/// A probe's text: `@`, the series' letter, its number in six digits, `@`.
+/// No line of the stream has an `@`.
+fn token(series: Series, n: u32) -> String {
+    format!("@{}{n:06}@", series.letter())
+}
+
+/// What the latency's scanner hears, in the order it happened.
+enum Probe {
+    /// Probe `n` of `series` handed to the view's terminal at `at`.
+    Sent { view: u64, series: Series, n: u32, at: Instant },
+    /// A Frame of `view` given to the display at `at`.
+    Shown { view: u64, at: Instant, frame: Arc<Frame> },
+    /// No probe comes any more: what is still awaited timed out.
+    Over,
+}
+
+/// The display the terminals are shown on: their Frames dropped — but,
+/// while probes run, each handed to the scanner with the moment the display
+/// was given it. That moment is when the feeder handed the Frame over, not
+/// when any pixel was drawn: no display draws here.
+struct Shown {
+    probing: AtomicBool,
+    tell: Mutex<Sender<Probe>>,
+}
+
+impl TerminalDisplay for Shown {
+    fn connect(&self) {}
+
+    fn place(&self, _: Layout) {}
+
+    fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
+        if !self.probing.load(Relaxed) {
+            return;
+        }
+        let at = Instant::now();
+        let _ = self.tell.lock().map(|tell| tell.send(Probe::Shown { view: view.0, at, frame }));
+    }
+
+    fn release(&self, _: ViewId) {}
+
+    fn forget(&self, _: ViewId) {}
+
+    fn drawn(&self, _: ViewId) -> Option<Drawn> {
+        None
+    }
+}
+
+/// A terminal's PTY as a shell with echo on: what is written to it comes
+/// back as the terminal's output, through a thread of the bench's, never
+/// the writer's (the feeder's) own.
+struct Echo {
+    session: SessionId,
+    tell: Sender<(SessionId, Vec<u8>)>,
+}
+
+impl PtyWriter for Echo {
+    fn write(&self, bytes: Vec<u8>) {
+        let _ = self.tell.send((self.session, bytes));
+    }
+
+    /// A size it drops, as the other benches' PTY does.
+    fn resize(&self, grid: Grid) {
+        Discard.resize(grid);
+    }
+}
+
+/// The text of `frame`'s lines: a row the next one continues is joined to
+/// it, its own cells only, so a probe wrapped over two rows reads whole.
+fn frame_text(frame: &Frame, out: &mut String) {
+    out.clear();
+    for row in &frame.rows {
+        let own = row
+            .end
+            .map_or(row.cells.len(), |end| (end.saturating_sub(row.start)) as usize);
+        for cell in row.cells.iter().take(own) {
+            match &cell.text {
+                CellText::Blank if cell.width == CellWidth::WideTail => {}
+                CellText::Blank => out.push(' '),
+                CellText::Char(c) => out.push(*c),
+                CellText::Cluster(cluster) => out.push_str(cluster),
+            }
+        }
+        if row.end.is_none() {
+            out.push('\n');
+        }
+    }
+}
+
+/// The probes `text` shows.
+fn tokens(text: &str) -> impl Iterator<Item = (Series, u32)> + '_ {
+    text.match_indices('@').filter_map(move |(at, _)| {
+        let probe = text.get(at + 1..at + 9).filter(|probe| probe.is_ascii())?;
+        let series = match probe.as_bytes()[0] {
+            b'I' => Series::Input,
+            b'O' => Series::Output,
+            _ => return None,
+        };
+        if !probe.ends_with('@') {
+            return None;
+        }
+        Some((series, probe[1..7].parse().ok()?))
+    })
+}
+
+/// One series' tally.
+#[derive(Default)]
+struct Tally {
+    sent: usize,
+    /// From each probe's hand-over to the first Frame that showed it.
+    seen: Vec<Duration>,
+    /// Never shown, while a later probe of its view was.
+    skipped: usize,
+    /// Shown after [`PROBE_TIMEOUT`], or never by the end.
+    timeouts: usize,
+}
+
+impl Tally {
+    fn report(&mut self, series: Series) {
+        self.seen.sort();
+        let at = |share: f64| -> String {
+            if self.seen.is_empty() {
+                return "—".into();
+            }
+            let rank = ((share * self.seen.len() as f64).ceil() as usize).clamp(1, self.seen.len());
+            format!("{:.2} ms", self.seen[rank - 1].as_secs_f64() * 1e3)
+        };
+        println!(
+            "latency, {}: {} probes, {} shown, {} skipped, {} timed out; p50 {}, p95 {}, p99 {}, max {}",
+            series.name(),
+            self.sent,
+            self.seen.len(),
+            self.skipped,
+            self.timeouts,
+            at(0.50),
+            at(0.95),
+            at(0.99),
+            at(1.0),
+        );
+    }
+}
+
+/// The scanner: each probe matched with the first Frame of its own view that
+/// shows it, until [`Probe::Over`].
+fn scan(probes: Receiver<Probe>) -> BTreeMap<Series, Tally> {
+    let mut tallies: BTreeMap<Series, Tally> = BTreeMap::new();
+    let mut awaited: BTreeMap<(u64, Series, u32), Instant> = BTreeMap::new();
+    let mut text = String::new();
+    while let Ok(probe) = probes.recv() {
+        match probe {
+            Probe::Sent { view, series, n, at } => {
+                tallies.entry(series).or_default().sent += 1;
+                awaited.insert((view, series, n), at);
+            }
+            Probe::Shown { view, at, frame } => {
+                frame_text(&frame, &mut text);
+                for (series, n) in tokens(&text) {
+                    let Some(sent) = awaited.remove(&(view, series, n)) else {
+                        continue;
+                    };
+                    let tally = tallies.entry(series).or_default();
+                    let took = at.saturating_duration_since(sent);
+                    if took > PROBE_TIMEOUT {
+                        tally.timeouts += 1;
+                    } else {
+                        tally.seen.push(took);
+                    }
+                    // The earlier probes of this view that no Frame showed.
+                    let passed: Vec<_> = awaited
+                        .range((view, series, 0)..(view, series, n))
+                        .map(|(key, _)| *key)
+                        .collect();
+                    tally.skipped += passed.len();
+                    for key in passed {
+                        awaited.remove(&key);
+                    }
+                }
+            }
+            Probe::Over => break,
+        }
+    }
+    for (_, series, _) in awaited.into_keys() {
+        tallies.entry(series).or_default().timeouts += 1;
+    }
+    tallies
+}
+
+/// Each terminal fed its own stream at `rate` bytes a second in 4 KiB
+/// pieces until `stop`: the same load whatever the window.
+fn background(terminals: &Terminals, session: SessionId, grid: Grid, rate: u64, stop: &AtomicBool) {
+    if rate == 0 {
+        return;
+    }
+    let mut output = Output::new(SEED + 1_000 + session.0, grid, true);
+    let start = Instant::now();
+    let mut sent = 0u64;
+    while !stop.load(Relaxed) {
+        let (piece, _) = output.take(4 << 10);
+        sent += piece.len() as u64;
+        terminals.output(session, piece);
+        let due = start + Duration::from_secs_f64(sent as f64 / rate as f64);
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// `probes` of `series`, one every `every`, each to the next terminal in
+/// turn, each told to the scanner just before it is handed over.
+fn probe(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    series: Series,
+    probes: u32,
+    every: Duration,
+    tell: &Sender<Probe>,
+) -> usize {
+    let mut refused = 0;
+    let start = Instant::now();
+    for n in 0..probes {
+        let session = sessions[n as usize % sessions.len()];
+        let text = token(series, n);
+        let at = Instant::now();
+        let _ = tell.send(Probe::Sent { view: session.0, series, n, at });
+        match series {
+            Series::Input => {
+                let input = Input::Text {
+                    text: format!("{text} "),
+                    submit: false,
+                    by: Writer::Person,
+                    view: Some(ViewId(session.0)),
+                };
+                if terminals.input(session, input) != Took::Taken {
+                    refused += 1;
+                }
+            }
+            Series::Output => terminals.output(session, format!("{text}\r\n").into_bytes()),
+        }
+        let due = start + every * (n + 1);
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+    refused
+}
+
+/// Both latency series under the background load: input first, then
+/// output, each awaited [`PROBE_TIMEOUT`] after its last probe.
+fn latencies(
+    terminals: &Terminals,
+    sessions: &[SessionId],
+    shown: &Shown,
+    echoes: &Receiver<(SessionId, Vec<u8>)>,
+    options: &Options,
+) {
+    let (tell, probes) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    *shown.tell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tell.clone();
+    shown.probing.store(true, Relaxed);
+    let (tallies, refused) = thread::scope(|scope| {
+        let scanner = scope.spawn(move || scan(probes));
+        scope.spawn(|| {
+            while !stop.load(Relaxed) {
+                if let Ok((session, bytes)) = echoes.recv_timeout(Duration::from_millis(50)) {
+                    terminals.output(session, bytes);
+                }
+            }
+        });
+        for &session in sessions {
+            let stop = &stop;
+            scope.spawn(move || background(terminals, session, options.grid, options.rate, stop));
+        }
+        let mut refused = 0;
+        for series in [Series::Input, Series::Output] {
+            refused += probe(terminals, sessions, series, options.probes, options.every, &tell);
+            thread::sleep(PROBE_TIMEOUT);
+        }
+        stop.store(true, Relaxed);
+        let _ = tell.send(Probe::Over);
+        (scanner.join().unwrap_or_default(), refused)
+    });
+    shown.probing.store(false, Relaxed);
+    println!(
+        "latency under {:.0} KB/s of output a terminal, {} probes a series, one every {} ms (Frames timed as handed to the display, not drawn):",
+        options.rate as f64 / 1e3,
+        options.probes,
+        options.every.as_millis(),
+    );
+    let mut tallies = tallies;
+    for series in [Series::Input, Series::Output] {
+        tallies.entry(series).or_default().report(series);
+    }
+    if refused > 0 {
+        println!("latency: {refused} typed probes found no terminal to take them");
+    }
+}
+
 fn run(options: &Options) -> Result<Run, String> {
     let dir = HistoryDir::new()?;
     let (tell, heard) = mpsc::channel();
@@ -823,9 +1164,16 @@ fn run(options: &Options) -> Result<Run, String> {
     )
     .map_err(|e| format!("the terminals: {e}"))?;
     terminals.set_history_limit(options.history);
-    terminals.attach(Arc::new(Shown));
+    let (unheard, _) = mpsc::channel();
+    let shown = Arc::new(Shown {
+        probing: AtomicBool::new(false),
+        tell: Mutex::new(unheard),
+    });
+    terminals.attach(Arc::clone(&shown) as Arc<dyn TerminalDisplay>);
     terminals.metrics(CELL, SCALE);
-    let sessions = open(&terminals, options)?;
+    let (echo, echoes) = mpsc::channel();
+    let sessions = open(&terminals, options, &echo)?;
+    drop(echo);
 
     println!(
         "window {HISTORY_WINDOW_ROWS} rows (as built); history {} rows; {} terminal(s) of {}×{}; {} lines each, seed {SEED:#x}; history in {}",
@@ -889,6 +1237,13 @@ fn run(options: &Options) -> Result<Run, String> {
     }
     report(&filled);
     phase.end(settled_fill);
+
+    // The latencies, the history full, under the same load for every window.
+    latencies(&terminals, &sessions, &shown, &echoes, options);
+    let (_, _, settled_latency) =
+        settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+    watch.drain(&heard);
+    still &= settled_latency;
 
     // A full copy of each terminal, one after another.
     let phase = Phase::start("full copy");
