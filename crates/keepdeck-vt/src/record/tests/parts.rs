@@ -113,29 +113,50 @@ fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
 }
 
 #[test]
-fn a_spill_s_sizes_reserve_what_its_parts_take_and_refuse_as_they_do() {
+fn a_spill_s_sizes_reserve_the_prefix_geometry_job_lines_and_packed_body() {
     let (_, packed, lines) = packed_record_block();
-    let parts = record_parts(7, 42, &lines, &packed).expect("parts");
+    let count = u64::try_from(lines.len()).expect("lines");
+    let line = u64::try_from(std::mem::size_of::<GeometryLine>()).expect("line size");
+    let packed_len = u64::try_from(packed.len()).expect("packed length");
+    let expected = 48 + 12 * count + line * count + packed_len;
     let sizes = spill_sizes(42, &lines, &packed).expect("sizes");
+    assert_eq!(sizes.write_reservation(), Ok(expected), "the take's estimate");
+    let parts = record_parts(7, 42, &lines, &packed).expect("parts");
     assert_eq!(
-        sizes.write_reservation(),
         write_reservation(parts.descriptor()),
-        "the same bytes as the prepared record's descriptor reserves"
+        Ok(expected),
+        "the prepared record's"
     );
+}
+
+#[test]
+fn a_spill_s_sizes_refuse_as_its_parts_do() {
+    let (_, packed, lines) = packed_record_block();
+    let last = u64::MAX - u64::try_from(lines.len()).expect("lines");
     let mut too_big = packed.clone();
     too_big[..4].copy_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
     let mut wrong = lines.clone();
-    wrong[1].width = 0;
-    let cases: [(u64, &[GeometryLine], &[u8]); 5] = [
-        (42, &lines, &packed[..3]),
-        (42, &lines, &too_big),
-        (42, &wrong, &packed),
-        (42, &[], &packed),
-        (u64::MAX, &lines, &packed),
+    wrong[0].width = 0;
+    let cases: [(&str, u64, &[GeometryLine], &[u8], Error); 5] = [
+        ("no length word", 42, &lines, &packed[..3], Error::Size),
+        ("a raw length past the limit", 42, &lines, &too_big, Error::TooLarge),
+        ("a line of no width", 42, &wrong, &packed, Error::Geometry(0)),
+        ("no line", 42, &[], &packed, Error::Size),
+        ("numbers past the last", last + 1, &lines, &packed, Error::Range),
     ];
-    for (at, (base, lines, packed)) in cases.into_iter().enumerate() {
-        let refused = record_parts(7, base, lines, packed).err();
-        assert!(refused.is_some(), "case {at} refused by the parts");
-        assert_eq!(spill_sizes(base, lines, packed).err(), refused, "case {at}");
+    for (case, base, lines, packed, error) in cases {
+        assert_eq!(
+            record_parts(7, base, lines, packed).err(),
+            Some(error),
+            "{case}: the parts"
+        );
+        assert_eq!(
+            spill_sizes(base, lines, packed).err(),
+            Some(error),
+            "{case}: the sizes"
+        );
     }
+    // The last numbers there are still a record.
+    assert!(record_parts(7, last, &lines, &packed).is_ok());
+    assert!(spill_sizes(last, &lines, &packed).is_ok());
 }
