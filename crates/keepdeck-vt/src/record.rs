@@ -279,14 +279,33 @@ pub fn full_read_reservation(descriptor: &Descriptor) -> Result<u64, Error> {
 /// bounds, section length and every sum are checked.
 pub fn write_reservation(descriptor: &Descriptor) -> Result<u64, Error> {
     let checked = checked_descriptor(descriptor)?;
-    let geometry_input = u64::from(checked.geom_len);
-    let geometry_job = geometry_lines_len(descriptor.lines)?;
-    let packed = u64::from(descriptor.packed_len);
+    write_bytes(checked.geom_len, descriptor.lines, descriptor.packed_len)
+}
+
+/// The sum [`write_reservation`] takes for checked sizes: the prefix, the
+/// geometry section of `geom_len`, the job's `lines` geometry lines and the
+/// packed body of `packed_len`, every sum checked.
+fn write_bytes(geom_len: u16, lines: u16, packed_len: u32) -> Result<u64, Error> {
+    let geometry_input = u64::from(geom_len);
+    let geometry_job = geometry_lines_len(lines)?;
+    let packed = u64::from(packed_len);
     prefix_len()?
         .checked_add(geometry_input)
         .and_then(|bytes| bytes.checked_add(geometry_job))
         .and_then(|bytes| bytes.checked_add(packed))
         .ok_or(Error::Size)
+}
+
+/// The sizes of a spill job's record from `base`, of `lines` and `packed`,
+/// checked as [`prepare_spill`] checks them, its refusals the same, with
+/// neither the geometry encoded nor a sum of the body or geometry taken:
+/// O(lines). What a take reserves before the job goes out to be prepared.
+pub(crate) fn spill_sizes(
+    base: u64,
+    lines: &[GeometryLine],
+    packed: &[u8],
+) -> Result<parts::Sizes, Error> {
+    parts::sizes_within(base, lines, packed, MAX_RAW_LEN)
 }
 
 fn prefix_len() -> Result<u64, Error> {

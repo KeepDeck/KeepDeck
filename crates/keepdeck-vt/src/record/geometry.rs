@@ -38,11 +38,23 @@ fn check_line(line: GeometryLine, at: usize) -> Result<(), Error> {
 /// without that bit at most `width * PIECE`. It does not serialize current
 /// rows, the hash or the compressed body.
 pub fn write_geometry(lines: &[GeometryLine]) -> Result<Vec<u8>, Error> {
+    let len = checked_geometry_len(lines)?;
+    Ok(encode_geometry(lines, len))
+}
+
+/// The length of the geometry section of `lines`, checked as
+/// [`write_geometry`] checks it, without encoding it: O(lines).
+pub(super) fn checked_geometry_len(lines: &[GeometryLine]) -> Result<u16, Error> {
     let count = u16::try_from(lines.len()).map_err(|_| Error::Size)?;
     let len = geometry_len(count)?;
     for (at, &line) in lines.iter().enumerate() {
         check_line(line, at)?;
     }
+    Ok(len)
+}
+
+/// The geometry section of `lines`, already checked to take `len` bytes.
+pub(super) fn encode_geometry(lines: &[GeometryLine], len: u16) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(usize::from(len));
     for line in lines {
         bytes.extend_from_slice(&line.cells.to_le_bytes());
@@ -51,7 +63,7 @@ pub fn write_geometry(lines: &[GeometryLine]) -> Result<Vec<u8>, Error> {
         bytes.push(0);
         bytes.extend_from_slice(&line.arrival.to_le_bytes());
     }
-    Ok(bytes)
+    bytes
 }
 
 /// Reads exactly one geometry section against verified prefix details and

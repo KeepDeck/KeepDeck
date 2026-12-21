@@ -111,3 +111,31 @@ fn parts_within_uses_its_limit_and_leaves_input_unchanged() {
         raw.as_slice()
     );
 }
+
+#[test]
+fn a_spill_s_sizes_reserve_what_its_parts_take_and_refuse_as_they_do() {
+    let (_, packed, lines) = packed_record_block();
+    let parts = record_parts(7, 42, &lines, &packed).expect("parts");
+    let sizes = spill_sizes(42, &lines, &packed).expect("sizes");
+    assert_eq!(
+        sizes.write_reservation(),
+        write_reservation(parts.descriptor()),
+        "the same bytes as the prepared record's descriptor reserves"
+    );
+    let mut too_big = packed.clone();
+    too_big[..4].copy_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
+    let mut wrong = lines.clone();
+    wrong[1].width = 0;
+    let cases: [(u64, &[GeometryLine], &[u8]); 5] = [
+        (42, &lines, &packed[..3]),
+        (42, &lines, &too_big),
+        (42, &wrong, &packed),
+        (42, &[], &packed),
+        (u64::MAX, &lines, &packed),
+    ];
+    for (at, (base, lines, packed)) in cases.into_iter().enumerate() {
+        let refused = record_parts(7, base, lines, packed).err();
+        assert!(refused.is_some(), "case {at} refused by the parts");
+        assert_eq!(spill_sizes(base, lines, packed).err(), refused, "case {at}");
+    }
+}

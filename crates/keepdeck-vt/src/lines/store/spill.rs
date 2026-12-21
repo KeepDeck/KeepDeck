@@ -481,13 +481,11 @@ impl LineStore {
         let Some((geometry, packed)) = block.spill_parts() else {
             return SpillOutcome::NoJob;
         };
-        let descriptor = match record::record_parts(
-            reserve.id,
-            base,
-            geometry.as_ref(),
-            packed.bytes.as_ref(),
-        ) {
-            Ok(parts) => *parts.descriptor(),
+        // The record's sizes, checked as its preparation checks them, but
+        // not its geometry encoded or the sums of its body and geometry
+        // taken: the worker does that once, for the job issued.
+        let sizes = match record::spill_sizes(base, geometry.as_ref(), packed.bytes.as_ref()) {
+            Ok(sizes) => sizes,
             Err(error) => {
                 let Some(next) = self.attempt.checked_add(1) else {
                     return SpillOutcome::NoJob;
@@ -510,7 +508,7 @@ impl LineStore {
                 return SpillOutcome::Refused(refusal);
             }
         };
-        let estimate = match record::write_reservation(&descriptor) {
+        let estimate = match sizes.write_reservation() {
             Ok(estimate) => estimate,
             Err(_) => return SpillOutcome::NoJob,
         };

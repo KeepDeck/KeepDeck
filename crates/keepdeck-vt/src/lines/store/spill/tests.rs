@@ -8,7 +8,8 @@ use crate::lines::pack::{pack, unpack, unpack_count, Unpacked};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore, LineText};
 use crate::record::{
-    check_prepared_spill, load, prepare_spill, write_geometry, Error, GeometryLine, PreparedSpill,
+    check_prepared_spill, load, prepare_spill, write_geometry, write_reservation, Error,
+    GeometryLine, PreparedSpill,
 };
 use crate::{
     Finished, LineNo, ProtectedTail, Receipt, Reserve, RowId, SpillJob, SpillOutcome, Toward,
@@ -594,6 +595,27 @@ fn a_targeted_take_finds_its_block_by_its_first_line_and_takes_no_other() {
     // The history set aside for a frame gives no block.
     store.set_aside(800);
     nothing(&mut store, (older, LineNo(5)), "the history pending");
+}
+
+#[test]
+fn a_take_reserves_what_the_record_prepared_for_its_job_takes() {
+    let mut store = store_of(800);
+    pack_all(&mut store);
+    let none = store.protected_tail(store.width(), 0).expect("no tail");
+    let body = held(&store, 1);
+    let (outcome, asked) = take_by_tail(&mut store, 95, body, 0, none);
+    let SpillOutcome::Issued { job, token } = outcome else {
+        panic!("the block taken");
+    };
+    assert!(asked);
+    let prepared = prepare_spill(&job).expect("prepared spill");
+    assert_eq!(
+        Ok(token),
+        write_reservation(prepared.parts().descriptor()),
+        "the estimate asked is the prepared record's, exactly"
+    );
+    drop(prepared);
+    assert_eq!(store.cancel_spill(job), Finished::Cancelled);
 }
 
 #[test]
