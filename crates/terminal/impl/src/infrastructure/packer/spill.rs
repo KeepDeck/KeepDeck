@@ -82,14 +82,15 @@ impl SpillDirs {
     /// `sender`'s row published as its directory counts it now.
     fn publish(&self, sender: Sender) {
         let dir = match self.entries.get(&sender) {
-            Some(Entry::Open(dir)) => Some((false, dir)),
-            Some(Entry::Closing(closing)) => Some((true, &closing.dir)),
-            Some(Entry::Retained(dir)) => Some((true, dir)),
+            Some(Entry::Open(dir)) => Some((false, false, dir)),
+            Some(Entry::Closing(closing)) => Some((true, false, &closing.dir)),
+            Some(Entry::Retained(dir)) => Some((true, true, dir)),
             Some(Entry::Closed) | None => None,
         };
         let row = dir
-            .map(|(leaving, dir)| Row {
+            .map(|(leaving, retained, dir)| Row {
                 leaving,
+                retained,
                 usage: dir.usage(),
             })
             .filter(|row| row.usage.files > 0);

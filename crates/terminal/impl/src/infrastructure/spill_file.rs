@@ -5,8 +5,10 @@
 //! Each record is counted once from its registration to its removal: its
 //! length, which the quota goes by, and apart from it the room its file takes
 //! on the disk, read from the file's metadata once it is written. A record
-//! asked to go, or a failed write's leftover, counts until its file is gone.
-//! What was reserved for a write and not written counts nowhere here.
+//! asked to go, or a failed write's leftover, counts until its file is gone:
+//! as held while a read keeps it, as stuck once removing it failed (a
+//! leftover is stuck from the start), each record in one of the two at a
+//! time. What was reserved for a write and not written counts nowhere here.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -146,11 +148,13 @@ pub(crate) enum CloseOutcome {
 }
 
 /// One complete registered record: its file, active read holds, whether
-/// the last fragment has asked for removal, and the room its file takes.
+/// the last fragment has asked for removal and whether removing its file
+/// failed, and the room its file takes.
 struct Registered {
     file: Arc<SpillFile>,
     reads: usize,
     removing: bool,
+    failed: bool,
     allocated: Option<u64>,
 }
 
@@ -186,13 +190,26 @@ impl Record {
         }
     }
 
-    /// Whether its file is to go: asked for, or a leftover of a failed write.
-    fn pending(&self) -> bool {
+    /// Why its file, which is to go, is still here: none while it is not to
+    /// go.
+    fn pending(&self) -> Option<Pending> {
         match self {
-            Record::Complete(entry) => entry.removing,
-            Record::Leftover(_) => true,
+            Record::Complete(entry) if !entry.removing => None,
+            Record::Complete(entry) if entry.failed => Some(Pending::Stuck),
+            Record::Complete(_) => Some(Pending::Held),
+            Record::Leftover(_) => Some(Pending::Stuck),
         }
     }
+}
+
+/// Why a file that is to go is still on the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pending {
+    /// Its removal waits for the reads that hold it.
+    Held,
+    /// Removing it failed: a failed write's leftover, or a removal that
+    /// could not delete the file.
+    Stuck,
 }
 
 /// What history files take, as their registries count them. Counts go to
@@ -205,9 +222,16 @@ pub struct Usage {
     /// Their bytes as written.
     #[ts(type = "number")]
     pub bytes: u64,
-    /// Of those, the bytes of files that are to go and are not gone yet.
+    /// Of those, the bytes of files that are to go and are not gone yet: the
+    /// sum of `held` and `stuck`.
     #[ts(type = "number")]
     pub pending: u64,
+    /// Of `pending`, those whose removal waits for a read.
+    #[ts(type = "number")]
+    pub held: u64,
+    /// Of `pending`, those whose removal failed.
+    #[ts(type = "number")]
+    pub stuck: u64,
     /// The room they take on the disk; none while that of one is unknown.
     #[ts(type = "number | null")]
     pub allocated: Option<u64>,
@@ -220,6 +244,8 @@ impl Default for Usage {
             files: 0,
             bytes: 0,
             pending: 0,
+            held: 0,
+            stuck: 0,
             allocated: Some(0),
         }
     }
@@ -233,6 +259,8 @@ impl Usage {
             files: self.files.saturating_add(other.files),
             bytes: self.bytes.saturating_add(other.bytes),
             pending: self.pending.saturating_add(other.pending),
+            held: self.held.saturating_add(other.held),
+            stuck: self.stuck.saturating_add(other.stuck),
             allocated: self
                 .allocated
                 .zip(other.allocated)
@@ -247,8 +275,10 @@ impl Usage {
 struct Registry {
     records: BTreeMap<FileKey, Record>,
     bytes: u64,
-    /// Of `bytes`, those of the records that are pending.
-    pending: u64,
+    /// Of `bytes`, those of the records whose removal waits for a read.
+    held: u64,
+    /// Of `bytes`, those of the records whose removal failed.
+    stuck: u64,
     /// The room taken by the records it is known of.
     allocated: u64,
     /// How many records take room unknown.
@@ -283,7 +313,7 @@ impl Registry {
             Some(Record::Complete(entry)) => {
                 if !entry.removing {
                     entry.removing = true;
-                    self.pending += entry.file.descriptor.record_len;
+                    self.held += entry.file.descriptor.record_len;
                 }
                 entry.reads == 0
             }
@@ -326,15 +356,27 @@ impl Registry {
         match removed {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::Io(error)),
+            Err(error) => {
+                if let Some(Record::Complete(entry)) = self.records.get_mut(&key) {
+                    if entry.removing && !entry.failed {
+                        entry.failed = true;
+                        let record_len = entry.file.descriptor.record_len;
+                        self.held -= record_len;
+                        self.stuck += record_len;
+                    }
+                }
+                return Err(Error::Io(error));
+            }
         }
         let Some(record) = self.records.remove(&key) else {
             return Ok(Removal::NotRequested);
         };
         let record_len = record.len();
         self.bytes -= record_len;
-        if record.pending() {
-            self.pending -= record_len;
+        match record.pending() {
+            Some(Pending::Held) => self.held -= record_len,
+            Some(Pending::Stuck) => self.stuck -= record_len,
+            None => {}
         }
         match record.allocated() {
             Some(allocated) => self.allocated -= allocated,
@@ -349,8 +391,10 @@ impl Registry {
     /// `record` registered at `key` and counted once.
     fn insert(&mut self, key: FileKey, record: Record) {
         self.bytes += record.len();
-        if record.pending() {
-            self.pending += record.len();
+        match record.pending() {
+            Some(Pending::Held) => self.held += record.len(),
+            Some(Pending::Stuck) => self.stuck += record.len(),
+            None => {}
         }
         match record.allocated() {
             Some(allocated) => self.allocated += allocated,
@@ -500,6 +544,7 @@ impl SpillDir {
                         file: Arc::new(file),
                         reads: 0,
                         removing: false,
+                        failed: false,
                         allocated,
                     }),
                 );
@@ -679,7 +724,9 @@ impl SpillDir {
         Usage {
             files: registry.records.len(),
             bytes: registry.bytes,
-            pending: registry.pending,
+            pending: registry.held + registry.stuck,
+            held: registry.held,
+            stuck: registry.stuck,
             allocated: (registry.unmeasured == 0).then_some(registry.allocated),
         }
     }

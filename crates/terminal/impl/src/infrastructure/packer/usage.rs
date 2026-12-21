@@ -24,6 +24,10 @@ pub struct SessionUsage {
     /// Its terminal is gone and its files are to go: they are still on the
     /// disk, as a read held them or their removal failed.
     pub leaving: bool,
+    /// Of a leaving one, its close was tried again and still left files: no
+    /// close is tried for them any more, and they stay until the instance's
+    /// cleanup. A leaving one not retained is still closing.
+    pub retained: bool,
     pub usage: Usage,
 }
 
@@ -40,6 +44,7 @@ pub struct HistoryUsage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Row {
     pub(super) leaving: bool,
+    pub(super) retained: bool,
     pub(super) usage: Usage,
 }
 
@@ -85,6 +90,7 @@ impl Published {
                     session: sender.session,
                     generation: sender.generation,
                     leaving: row.leaving,
+                    retained: row.retained,
                     usage: row.usage,
                 }
             })
