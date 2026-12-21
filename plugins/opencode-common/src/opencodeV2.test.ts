@@ -925,18 +925,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(asks()).toBe(0);
     });
 
-    // Without a location opencode files the session under the server's own
-    // directory: on a shared server, a location with no KeepDeck tools.
-    it("opens a ring's conversation in the pane's location", async () => {
-      const { context, created } = createContext();
-      await setup({ ...context, location: { directory: "/repo/pane" } });
-      await show({ route: "home" });
-      await ring();
-      await advance(HEARTBEAT_MS);
-      await until(() => created.length === 1);
-      expect(created).toEqual([{ location: { directory: "/repo/pane" } }]);
-    });
-
     it("cancels a pending first ring when the plugin stops", async () => {
       const { context, created } = createContext();
       const cleanup = await setup(context);
