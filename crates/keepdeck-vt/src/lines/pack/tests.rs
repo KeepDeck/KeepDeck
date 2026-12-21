@@ -76,21 +76,40 @@ fn a_new_protected_body_replaces_the_previous_protection() {
     let second_at = second.as_ptr();
     cache.protect(5, second, shapes());
     assert_eq!(cache.protected, Some(5));
+    // The previous protected body is ordinary now, and the most recently
+    // used of the ordinary ones: the oldest of the others left for the new.
+    assert!(cache.get(2).is_none(), "the oldest unprotected body left");
     assert!(
-        cache.get(1).is_none(),
-        "the previous protected body is now ordinary and oldest"
+        cache.resident(1).is_some(),
+        "the previous protected body stays with its shapes"
     );
     let got = cache.get(5).expect("the new protected body is present");
     assert_eq!(got.as_ptr(), second_at, "the new body moved without a copy");
     assert_eq!(got, b"second verified");
     assert_eq!(cache.bodies.len(), CACHED, "no fifth body was added");
-    let (_, bytes) = packed(6);
+    // Three more reads fill the places: the previous protected body leaves
+    // last of the ordinary ones, its shapes staying without it.
+    for made in [6, 7, 8] {
+        assert!(cache.get(1).is_some(), "body 1 stays before read {made}");
+        let (_, bytes) = packed(made);
+        assert!(matches!(
+            cache.take(made, Source::Packed(&bytes)),
+            Unpacked::Bytes(_)
+        ));
+    }
+    assert!(cache.get(1).is_none(), "the previous protected body left");
+    assert!(cache.peek_shapes(1).is_some(), "its shapes stay");
+    let (_, bytes) = packed(9);
     assert!(matches!(
-        cache.take(6, Source::Packed(&bytes)),
+        cache.take(9, Source::Packed(&bytes)),
         Unpacked::Bytes(_)
     ));
-    assert!(cache.get(5).is_some(), "the new protection keeps it");
-    assert!(cache.get(2).is_none(), "the oldest unprotected body leaves");
+    assert_eq!(
+        cache.get(5).map(<[u8]>::as_ptr),
+        Some(second_at),
+        "the new protection keeps the oldest body"
+    );
+    assert!(cache.get(6).is_none(), "the oldest unprotected body leaves");
     assert_eq!(cache.bodies.len(), CACHED);
 }
 

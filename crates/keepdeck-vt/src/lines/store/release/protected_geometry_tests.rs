@@ -202,7 +202,7 @@ pub(in crate::lines::store) fn pair_store(
 }
 
 #[test]
-fn stale_response_and_reprotected_record_keep_only_the_current_pair() {
+fn stale_response_and_reprotected_record_keep_each_pair_whole() {
     let reserve_a = Reserve {
         session: 221,
         generation: 222,
@@ -268,12 +268,15 @@ fn stale_response_and_reprotected_record_keep_only_the_current_pair() {
     )
     .expect("record B verifies");
     assert_eq!(store.finish_read(done), Finished::Installed);
-    assert!(store.cache.resident(made_a).is_none());
-    assert_eq!(
-        store.cache.get(made_a).map(|bytes| bytes.as_ptr()),
-        Some(body_a_ptr),
-        "record A's old bytes may stay in the LRU"
-    );
+    // A is ordinary now, its pair whole while its body stays: no other
+    // body came in to make it leave.
+    let (bytes, shapes) = store
+        .cache
+        .resident(made_a)
+        .expect("record A keeps its pair");
+    assert_eq!(bytes.as_ptr(), body_a_ptr);
+    assert_eq!(shapes.as_ptr(), shapes_a_ptr);
+    assert_eq!(shapes, expected_a.as_slice());
     let (bytes, shapes) = store.cache.resident(made_b).expect("record B protected");
     assert_eq!(shapes, expected_b.as_slice());
     let body_b_ptr = bytes.as_ptr();
@@ -284,6 +287,8 @@ fn stale_response_and_reprotected_record_keep_only_the_current_pair() {
     );
 
     store.cache.forget(made_a);
+    assert!(store.cache.resident(made_a).is_none(), "forget takes A's pair");
+    assert!(store.cache.get(made_a).is_none(), "and its body");
     let (bytes, shapes) = store
         .cache
         .resident(made_b)

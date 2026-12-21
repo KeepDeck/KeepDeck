@@ -15,6 +15,18 @@ pub(super) fn install(store: &mut LineStore, reserve: Reserve, sections: &Sectio
     assert_eq!(store.finish_read(done), Finished::Installed);
 }
 
+/// Three bodies of blocks the store does not hold, admitted as a read
+/// through the cache admits one, from `next` on: the four places then hold
+/// the protected body and these three, and every other body has left, its
+/// shapes kept without it.
+fn admit_others(store: &mut LineStore, next: &mut u64) {
+    for _ in 0..3 {
+        let body = format!("another block's body {next}").into_bytes();
+        store.cache.admit(*next, body.into_boxed_slice());
+        *next += 1;
+    }
+}
+
 fn scan_step(
     store: &mut LineStore,
     from: u64,
@@ -48,18 +60,20 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     store.release_body(reserve_b, 0).expect("record B releases");
     install(&mut store, reserve_a, &sections_a);
     install(&mut store, reserve_b, &sections_b);
-    assert!(
-        store.cache.get(made_a).is_some(),
-        "record A's bytes remain in the LRU"
-    );
-    assert!(
-        store.cache.resident(made_a).is_none(),
-        "record B replaced A's protected pair"
-    );
-    assert!(store.cache.get(made_b).is_some());
-    assert!(store.cache.resident(made_b).is_some());
-
+    assert!(store.cache.resident(made_a).is_some(), "A keeps its pair");
+    assert!(store.cache.resident(made_b).is_some(), "B protected");
     let mut seen = Vec::new();
+    let stop = scan_step(&mut store, 260, Toward::Older, &mut seen);
+    assert_eq!(stop, ControlFlow::Continue(()), "both pairs read with no need");
+    assert_eq!(seen, scanned_toward(&mut reference, 260, Toward::Older));
+
+    // Other reads fill the cache: A, no longer protected, leaves.
+    let mut next = made_a.max(made_b) + 1_000;
+    admit_others(&mut store, &mut next);
+    assert!(store.cache.get(made_a).is_none(), "A's body left");
+    assert!(store.cache.peek_shapes(made_a).is_some(), "A's shapes stay");
+    assert!(store.cache.resident(made_b).is_some(), "B stays protected");
+    seen.clear();
     let stop = scan_step(&mut store, 200, Toward::Older, &mut seen);
     assert_eq!(
         stop,
@@ -68,7 +82,7 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
             from: LineNo(200),
             toward: Toward::Older,
         }),
-        "a nonzero A scan needs A even while A's old bytes are cached"
+        "a scan in A needs A while only its shapes are cached"
     );
     assert!(
         seen.is_empty(),
@@ -96,6 +110,10 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     assert_eq!(seen, scanned_toward(&mut reference, 200, Toward::Older));
 
     let expected_newer = scanned_toward(&mut reference, 250, Toward::Newer);
+    admit_others(&mut store, &mut next);
+    assert!(store.cache.get(made_b).is_none(), "B's body left");
+    assert!(store.cache.peek_shapes(made_b).is_some(), "B's shapes stay");
+    assert!(store.cache.resident(made_a).is_some(), "A stays protected");
     seen.clear();
     let stop = scan_step(&mut store, 250, Toward::Newer, &mut seen);
     assert_eq!(
@@ -114,6 +132,10 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     assert_eq!(seen, expected_newer);
 
     let expected_older = scanned_toward(&mut reference, 260, Toward::Older);
+    admit_others(&mut store, &mut next);
+    assert!(store.cache.get(made_a).is_none(), "A's body left again");
+    assert!(store.cache.peek_shapes(made_a).is_some(), "A's shapes stay");
+    assert!(store.cache.resident(made_b).is_some(), "B stays protected");
     seen.clear();
     let stop = scan_step(&mut store, 260, Toward::Older, &mut seen);
     assert_eq!(
