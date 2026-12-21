@@ -384,8 +384,8 @@ fn a_reprint_across_two_records_keeps_each_line_in_its_own() {
             .collect();
         assert_eq!(found, [at], "block {at}");
         assert_eq!(
-            store.record_fragment_start_bounded(at),
             store.record_fragment_start(at),
+            store.record_fragment_start_whole(at),
             "from block {at}"
         );
     }

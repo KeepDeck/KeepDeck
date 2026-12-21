@@ -1470,8 +1470,8 @@ impl LineStore {
                 ));
             }
             let (bounded, whole) = (
-                self.record_fragment_start_bounded(at),
                 self.record_fragment_start(at),
+                self.record_fragment_start_whole(at),
             );
             if bounded != whole {
                 return Err(format!(

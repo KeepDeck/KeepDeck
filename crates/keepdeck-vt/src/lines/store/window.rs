@@ -322,53 +322,38 @@ impl LineStore {
     }
 
     /// The earliest fragment of any record represented in the protected
-    /// suffix from `first` onward. O(B log R): the set of the `R` records
-    /// held from `first` on and joined to them is built once, each later
-    /// join adding to it, and every block before `first` is walked and
-    /// looked up in it once. `R` stays the protected tail's few records
-    /// unless a chain of fragments joins more.
+    /// suffix from `first` onward, the walk back bounded by number: the
+    /// records held from `first` on — and those a walk joins to them —
+    /// start at their bases, so a block ending at or before the lowest of
+    /// those holds none of them, and neither does any older one, as numbers
+    /// rise. Other blocks between fragments do not stop the walk; joined,
+    /// their bases lower the bound. Only a record's fragments share a serial
+    /// (P4), so only recorded blocks are added to or looked up in the set:
+    /// a walk with none to join ends before it starts.
+    ///
+    /// The bound is not seen to drop: a block joined has a base below it
+    /// only when its record's numbers reach over the joining fragment while
+    /// the joining record's reach over it, and each block held every number
+    /// of its own when it was made, which two blocks never hold at once. The
+    /// `min` stays as a guard, for a state no test shows.
+    ///
+    /// Cost: O(T + C) blocks, T from `first` on and C walked back, with
+    /// O((Tr + Cr) log R) for the recorded ones among them and the R records
+    /// they join; memory O(R + Cr). Ordinarily T is the protected tail's few
+    /// blocks and C stops at its records' lowest base; at worst a chain of
+    /// records reaching the oldest block makes it O(B log B).
     pub(super) fn record_fragment_start(&self, first: usize) -> usize {
-        let mut first = first;
-        let mut records: BTreeSet<u64> = self
-            .blocks
-            .iter()
-            .skip(first)
-            .map(|block| block.made)
-            .collect();
-        let mut pending = Vec::new();
-        let mut at = first;
-        while at > 0 {
-            at -= 1;
-            let made = self.blocks[at].made;
-            pending.push(made);
-            if records.contains(&made) {
-                records.extend(pending.drain(..));
-                first = at;
-            }
-        }
-        first
-    }
-
-    /// The same, the walk back bounded by number: the records held from
-    /// `first` on — and those a walk joins to them — start at their bases,
-    /// so a block ending at or before the lowest of those holds none of them,
-    /// and neither does any older one, as numbers rise. Other made between
-    /// fragments do not stop the walk; joined, their bases lower the bound,
-    /// so a chain of records overlapping one another is followed whole.
-    /// O((T + C) log R): T the blocks from `first` on, C those walked back,
-    /// each looked up in or added to the ordered set of the R records joined
-    /// so far, R <= T + C; O(B log B) at worst, a chain reaching the oldest
-    /// block. Its memory is the set of those records and the walked blocks
-    /// not joined yet, O(T + C). The candidate for
-    /// [`LineStore::record_fragment_start`], checked against it.
-    #[cfg(test)]
-    pub(super) fn record_fragment_start_bounded(&self, first: usize) -> usize {
         let mut first = first;
         let mut records = BTreeSet::new();
         let mut floor = u64::MAX;
-        for block in self.blocks.iter().skip(first) {
-            records.insert(block.made);
+        for block in self.blocks.range(first..) {
+            if block.has_record() {
+                records.insert(block.made);
+            }
             floor = floor.min(block.base);
+        }
+        if records.is_empty() {
+            return first;
         }
         let (mut pending, mut pending_floor) = (Vec::new(), u64::MAX);
         let mut at = first;
@@ -378,12 +363,38 @@ impl LineStore {
             if block.end_number() <= floor {
                 break;
             }
-            pending.push(block.made);
             pending_floor = pending_floor.min(block.base);
+            if !block.has_record() {
+                continue;
+            }
+            pending.push(block.made);
             if records.contains(&block.made) {
                 records.extend(pending.drain(..));
                 floor = floor.min(pending_floor);
                 pending_floor = u64::MAX;
+                first = at;
+            }
+        }
+        first
+    }
+
+    /// The same by a pass over every block before `first`, whatever it
+    /// holds, each block's serial joined when an older one shares one of
+    /// those held from `first` on or joined: the reference
+    /// [`LineStore::record_fragment_start`] is checked against. O(B log B).
+    #[cfg(test)]
+    pub(super) fn record_fragment_start_whole(&self, first: usize) -> usize {
+        let mut first = first;
+        let mut records: BTreeSet<u64> =
+            self.blocks.iter().skip(first).map(|block| block.made).collect();
+        let mut pending = Vec::new();
+        let mut at = first;
+        while at > 0 {
+            at -= 1;
+            let made = self.blocks[at].made;
+            pending.push(made);
+            if records.contains(&made) {
+                records.extend(pending.drain(..));
                 first = at;
             }
         }
