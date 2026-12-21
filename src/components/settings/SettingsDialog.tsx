@@ -38,7 +38,10 @@ export function SettingsDialog({
   initialSectionId,
 }: SettingsDialogProps) {
   const { pluginHost, pluginRegistries } = useRuntimePart("plugins");
-  useEscape(onClose, canClose);
+  const surface = useRef<HTMLDivElement>(null);
+  // Given its own node, Esc leaves a section's confirmation stacked over the
+  // dialog to that confirmation: it cancels the question, not the settings.
+  useEscape(onClose, canClose, surface);
   const installed = useInstalledPlugins(pluginHost);
   const contributed = useContributions(pluginRegistries.settingsSections);
   const featureCatalog = buildAgentFeatureCatalog(installed);
@@ -104,6 +107,7 @@ export function SettingsDialog({
   return (
     <ModalOverlay>
       <div
+        ref={surface}
         className="form settings"
         role="dialog"
         aria-modal="true"

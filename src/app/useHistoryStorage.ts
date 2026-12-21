@@ -13,18 +13,31 @@ function subscribeVisibility(listener: () => void): () => void {
 
 const documentVisible = () => document.visibilityState === "visible";
 
+/** The latest answer, and whether it was asked at the generation given. */
+export interface StorageAnswer {
+  read: StorageRead;
+  /** Asked after the last move of `generation`: no cleanup since. */
+  fresh: boolean;
+}
+
 /**
  * What the history on the disk takes, asked of the core while `active` and
  * the document is visible: at once, then 2 s after each answer — one ask out
  * at a time. Hidden or inactive, the timer stops and a late answer is
- * dropped; on return it asks again at once, after any ask still out.
+ * dropped; on return it asks again at once, after any ask still out. A move
+ * of `generation` — a cleanup started or ended — drops the answers asked
+ * before it and asks again at once, the same way.
  */
 export function useHistoryStorage(
   active: boolean,
+  generation: number,
   read: () => Promise<HistoryStorage> = terminalHistoryUsage,
-): StorageRead {
+): StorageAnswer {
   const visible = useSyncExternalStore(subscribeVisibility, documentVisible);
-  const [state, setState] = useState<StorageRead>({ kind: "loading" });
+  const [state, setState] = useState<{ read: StorageRead; generation: number | null }>({
+    read: { kind: "loading" },
+    generation: null,
+  });
   /** The ask still out, whichever turn sent it. */
   const out = useRef<Promise<unknown> | null>(null);
 
@@ -35,10 +48,10 @@ export function useHistoryStorage(
     const ask = () => {
       const asked = read().then(
         (storage) => {
-          if (live) setState({ kind: "answered", storage });
+          if (live) setState({ read: { kind: "answered", storage }, generation });
         },
         () => {
-          if (live) setState({ kind: "failed" });
+          if (live) setState({ read: { kind: "failed" }, generation });
         },
       );
       out.current = asked;
@@ -54,7 +67,7 @@ export function useHistoryStorage(
       live = false;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [active, visible, read]);
+  }, [active, visible, generation, read]);
 
-  return state;
+  return { read: state.read, fresh: state.generation === generation };
 }
