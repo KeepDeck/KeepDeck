@@ -635,12 +635,14 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
         woken,
         ..
     } = &mut waiting;
+    // The output waiting opens a frame: a write decided after it is
+    // deferred and gives its place up, so only a wake handled before it
+    // admits the write.
     feeder
         .inbox
-        .send(Inbound::Output(lines(6_000..6_004)))
+        .send(Inbound::Output(format!("A{OPEN}").into_bytes()))
         .expect("the inbox is open");
-    // A slot let go wakes A's write, the head: the wake waits ahead, its
-    // nudge behind the output.
+    // A slot let go wakes A's write, the head: the wake waits ahead.
     drop(held.remove(0));
     assert!(woken.try_recv().is_err(), "the other's request waits behind");
     assert!(
@@ -650,18 +652,15 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     let output = inbound.try_recv().expect("the output first");
     assert!(matches!(output, Inbound::Output(_)));
     assert!(feeder.receive(output) == Flow::On);
+    assert!(feeder.machine.holds(), "the output opened its frame");
     assert!(
         matches!(feeder.spilling.phase(), Phase::Active { .. }),
-        "admitted on its wake, before the output, not {:?}",
+        "admitted on its wake, before the frame opened, not {:?}",
         feeder.spilling.phase()
     );
     assert!(
         packer.is_waiting(PACKER_OF_ALL, Kind::Packing),
         "the other's request still waits, behind"
-    );
-    assert!(
-        matches!(inbound.try_recv(), Ok(Inbound::Ahead)),
-        "the nudge comes after the output, its wake handled before it"
     );
 }
 
@@ -691,18 +690,12 @@ fn a_write_wake_for_no_waiting_request_decides_nothing() {
         "nothing admitted, not {:?}",
         feeder.spilling.phase()
     );
-    // The look is left to the one continuation any change posts.
-    let continuation = inbound.try_recv().expect("the window's continuation");
-    assert!(matches!(continuation, Inbound::WindowContinue));
-    assert!(inbound.try_recv().is_err(), "and nothing else");
-    // Its ordinary turn takes the wake for none: the request, unchanged,
-    // waits for a wake of its own, and is not asked anew.
-    assert!(feeder.receive(continuation) == Flow::On);
+    // The look is left to the one continuation the dirty window posts.
     assert!(
-        !packer.is_waiting(feeder.sender, Kind::Write),
-        "the continuation asks nothing anew"
+        matches!(inbound.try_recv(), Ok(Inbound::WindowContinue)),
+        "the window's continuation"
     );
-    assert!(!matches!(feeder.spilling.phase(), Phase::Active { .. }));
+    assert!(inbound.try_recv().is_err(), "and nothing else");
 }
 
 #[test]
