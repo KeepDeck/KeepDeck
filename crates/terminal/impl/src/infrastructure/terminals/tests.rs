@@ -6,6 +6,7 @@
 //! past the machines' timers for what must not come.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -299,6 +300,16 @@ impl Ears {
 /// handed out, written or shown — to make it fail, or slow — and what they
 /// hand out.
 fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (Terminals, Ears) {
+    terminals_in(1000, None, first)
+}
+
+/// The same, each screen keeping `history` rows of history, written to the
+/// disk under `path` when one is given.
+fn terminals_in(
+    history: usize,
+    path: Option<PathBuf>,
+    first: impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
     let line = Line {
         tell,
@@ -307,9 +318,15 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
     let outlet = line.clone();
     let pasteboard = Arc::new(Pasteboard::default());
     let clipboard = Arc::clone(&pasteboard);
-    let terminals = Terminals::new(theme(), 1000, clipboard, move |session, out| {
-        outlet.say(session, Said::Out(out));
-    })
+    let terminals = Terminals::new_with_history(
+        theme(),
+        history,
+        clipboard,
+        move |session, out| {
+            outlet.say(session, Said::Out(out));
+        },
+        path,
+    )
     .expect("the packer's thread");
     terminals.attach(Arc::new(Recorder(line.clone())));
     // The display's cell, which every view is counted in, and scrollbars

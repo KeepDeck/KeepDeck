@@ -11,9 +11,12 @@ use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
-use keepdeck_vt::{pack, LineNo, Reserve, RowId, Toward, WindowAction, WindowOutcome};
+use keepdeck_vt::{
+    pack, LineNo, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction, WindowFacts,
+    WindowOutcome,
+};
 
-use super::{Feeder, Flow, Inbound};
+use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
@@ -23,7 +26,9 @@ use crate::domain::packing::{
 use crate::domain::spilling::Phase;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
-use crate::infrastructure::packer::{Packer, Reserved, SpillWriteOutcome, SpillWriteResult};
+use crate::infrastructure::packer::{
+    Packer, Reserved, SpillReadData, SpillWriteOutcome, SpillWriteResult,
+};
 use crate::infrastructure::spill_file::tests::TemporaryDir;
 use crate::infrastructure::spill_file::WriteError;
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
@@ -781,4 +786,132 @@ fn a_cut_vt_makes_tells_the_page_once_that_the_history_lost_lines() {
         feeder.handle(Inbound::Output(lines(601..602)));
         assert!(history_lost(&outs).is_empty(), "{cut:?} told once");
     }
+}
+
+/// A's inbox handed to it in order, as its run loop hands it, each message
+/// once the packer's worker did every job given before — what it was asked
+/// to pack, write or read on the way — until neither holds more for A.
+/// `each` sees every message before A takes it.
+fn settled(feeder: &mut Feeder, inbound: &Receiver<Inbound>, mut each: impl FnMut(&Inbound)) {
+    for _ in 0..10_000 {
+        worker_done(&feeder.packer);
+        let Ok(message) = inbound.try_recv() else {
+            return;
+        };
+        each(&message);
+        assert!(feeder.receive(message) == Flow::On);
+    }
+    panic!("A never settled");
+}
+
+/// The body that holds `line` in memory, of those `facts` tell.
+fn body_holding(facts: &WindowFacts, line: LineNo) -> Option<u64> {
+    facts
+        .bodies
+        .iter()
+        .find(|body| body.refs.iter().any(|at| at.first <= line && line <= at.last))
+        .map(|body| body.id)
+}
+
+/// A's oldest block, far past its window, written to a real directory and
+/// let go of in memory by the window's policy alone, is read back from the
+/// disk when its view moves to it, and the view shows it once it is loaded.
+///
+/// Proven here, on that one block: its body in memory before; after, its
+/// record on the disk with its lines held and its body gone — a release,
+/// not a cut, as no line is lost and nothing lost is told; a scan of its
+/// first line needing that record read whole; the view's move asking that
+/// very read of the packer, the disk answering it with the body; the body
+/// installed, the line read from memory again; and the view's Frame of it
+/// shown only after that. Not proven here: the policy's decisions apart
+/// from what they did (the window's own tests), and search and copy (the
+/// terminals' test of an old hit on the disk).
+#[test]
+fn an_old_block_written_and_let_go_of_is_read_back_for_its_view() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let (told, outs) = mpsc::channel();
+    let (mut feeder, inbound, heard) = feeder_with(
+        Arc::clone(&packer),
+        Arc::new(move |_, out| {
+            let _ = told.send(out);
+        }),
+    );
+    packer.register(feeder.sender, feeder.waker());
+    let first = LineNo(0);
+    let mut output = b"old marker\r\n".to_vec();
+    output.extend(lines(1..WINDOW_ROWS + 1_000));
+    feeder.handle(Inbound::Output(output));
+    let screen = feeder.screen.as_mut().expect("the screen");
+    let old = body_holding(&screen.window_facts(WINDOW_ROWS), first)
+        .expect("the oldest block's body in memory");
+    assert!(screen.held_records().records.is_empty(), "nothing on the disk yet");
+
+    settled(&mut feeder, &inbound, |_| ());
+    let screen = feeder.screen.as_mut().expect("the screen");
+    let facts = screen.window_facts(WINDOW_ROWS);
+    assert!(
+        facts.bodies.iter().all(|body| body.id != old),
+        "the oldest block's body let go of"
+    );
+    assert_eq!(body_holding(&facts, first), None, "nothing holds its line in memory");
+    let held = screen.held_records();
+    let record = held.records.first().expect("the oldest block's record");
+    assert_eq!(record.first, first, "its record holds the history's first line");
+    let need = match screen.try_scan(first, Toward::Newer, |_, _| ControlFlow::Break(())) {
+        ControlFlow::Break(ScanStop::Need { need, from, .. }) if from == first => need,
+        other => panic!("the first line needs its record read, not {other:?}"),
+    };
+    assert_eq!(need.kind, ReadKind::Full, "the body, its text");
+    assert!(history_lost(&outs).is_empty(), "no line lost");
+    let _ = said(&heard);
+
+    // The view moves to the history's top: its Frame needs the record.
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 1_000_000.0,
+        at: Duration::ZERO,
+    }));
+    let mut read = None;
+    let mut before = Vec::new();
+    settled(&mut feeder, &inbound, |message| {
+        let Inbound::ReadFinished(result) = message else {
+            return;
+        };
+        if read.is_some() || result.request.job.reserve() != need.reserve {
+            return;
+        }
+        match &result.data {
+            Ok(SpillReadData::Full(done)) => read = Some(done.job().descriptor().base),
+            // Its rows' shapes alone, which a move may ask for first.
+            Ok(SpillReadData::Geometry(_)) => return,
+            Err(_) => panic!("the disk answers the read with the record"),
+        }
+        before = said(&heard);
+    });
+    assert_eq!(read, Some(first.0), "the record of the first line, read whole");
+    let old_shown =
+        |said: &Said| matches!(said, Said::Shown(frame) if text(frame).contains("old marker"));
+    assert!(!before.iter().any(old_shown), "nothing of it shown before it is read");
+    let mut lines_read = Vec::new();
+    let screen = feeder.screen.as_mut().expect("the screen");
+    let stop = screen.try_scan(first, Toward::Newer, |at, text| {
+        lines_read.push((at, text.text().to_string()));
+        ControlFlow::Break(())
+    });
+    assert_eq!(stop, ControlFlow::Break(ScanStop::Visitor), "its body installed");
+    assert_eq!(lines_read, [(first, "old marker".to_string())]);
+    let after = said(&heard);
+    let Some(Said::Shown(frame)) = after.iter().rev().find(|said| matches!(said, Said::Shown(_)))
+    else {
+        panic!("the view's Frame after the read, not {after:?}")
+    };
+    assert_eq!(
+        text(frame),
+        "old marker\nline 1\nline 2\nline 3\nline 4",
+        "the history's first lines, in their order"
+    );
+    assert!(history_lost(&outs).is_empty(), "no line lost");
 }

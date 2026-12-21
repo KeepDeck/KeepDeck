@@ -1,12 +1,15 @@
 //! A view's search on real threads: what its Frame tints, what the page is
-//! told, the selection a Find offers, and a long history read a chunk at a
-//! time while output is read between two chunks.
+//! told, the selection a Find offers, a long history read a chunk at a
+//! time while output is read between two chunks, and an old hit in a history
+//! written to the disk.
 
 use super::pointer::{left, point, shown};
 use super::*;
 use crate::domain::frame::SpanLook;
 use crate::domain::pointer::Action;
 use crate::domain::search::{Findings, Search, SearchOptions};
+use crate::infrastructure::spill_file::tests::TemporaryDir;
+use crate::infrastructure::terminals::HISTORY_WINDOW_ROWS;
 
 const V: ViewId = ViewId(A.0);
 
@@ -646,4 +649,73 @@ fn navigation_waits_for_the_closed_frame_before_revealing_the_next_hit() {
 #[test]
 fn navigation_waits_for_the_hold_timer_when_the_frame_is_not_closed() {
     search_navigation_held_through_part_of_frame_b(HeldClose::Timeout);
+}
+
+/// A history on a real disk, a marker on its oldest line, far past the
+/// window, and another on its newest: the old hit is found, the view moves
+/// back to it, and the whole buffer is copied across the window's boundary,
+/// every line as it was fed, by its number.
+///
+/// Proven here: the history wrote its files — what they take on the disk,
+/// looked at until it is some, for at most [`WAIT`] — the old hit counted and
+/// moved to, the Frame the view moves back to, and the copy's exact text.
+/// Not proven here: that the old block's body was let go of in memory and
+/// read back from the disk for the Frame — nothing the terminals hand out
+/// tells it, and the same text comes from memory too. The feeder's own test
+/// of a released block read back proves that, on one feeder.
+#[test]
+fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
+    let dir = TemporaryDir::new();
+    let (terminals, mut ears) = terminals_in(10_000, Some(dir.0.clone()), |_, _| ());
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    laid_out(&terminals, &mut ears, &[A]);
+    let past = HISTORY_WINDOW_ROWS + 1_000;
+    terminals.output(A, bytes("old marker\r\n"));
+    terminals.output(A, lines(1..past));
+    terminals.output(A, bytes("new marker"));
+    let _ = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).ends_with("new marker"))
+    });
+    // The worker counts each file as it writes it, on its own thread.
+    let end = Instant::now() + WAIT;
+    while terminals.history_usage().total.bytes == 0 {
+        assert!(Instant::now() < end, "the history wrote nothing to the disk");
+        thread::yield_now();
+    }
+
+    // The Find stands on the newest hit, on the screen.
+    terminals.search(A, V, find("marker", false));
+    let newest = found(counted("marker", 2, Some(1), false));
+    let _ = until(&mut ears, |said| *said == newest);
+    // The older one is the oldest line: the view moves back to the top.
+    terminals.search(A, V, Search::Older);
+    let older = found(counted("marker", 2, Some(2), false));
+    let heard = until(&mut ears, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))
+    });
+    let Some(Said::Shown(frame)) = heard.last() else {
+        unreachable!("until ends on the Frame it waits for")
+    };
+    assert_eq!(
+        text(frame),
+        "old marker\nline 1\nline 2\nline 3\nline 4",
+        "the history's first lines, in their order"
+    );
+    assert_eq!(tints(frame), [(0, 4, 10, theme().found_current)]);
+    if !heard.contains(&older) {
+        let _ = until(&mut ears, |said| *said == older);
+    }
+
+    let whole = String::from("old marker\n")
+        + &(1..past).map(|n| format!("line {n}\n")).collect::<String>()
+        + "new marker";
+    assert_eq!(
+        copy(&terminals, A),
+        Copied::Text {
+            lines: u32::try_from(past + 1).expect("a count of lines"),
+            bytes: u32::try_from(whole.len()).expect("a count of bytes"),
+        },
+        "every line, the window's and those past it"
+    );
+    assert_eq!(ears.pasteboard.texts(), [whole]);
 }
