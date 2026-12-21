@@ -70,6 +70,9 @@ describe("the Run log's terminals, on the host", () => {
     r.manager.removeRun(id);
     await host().until("the removed run's terminal is freed", () => r.freed.length === 4, 15_000);
     expect(r.opened() - r.freed.length).toBe(0);
+    // The freed fact and the release's answer travel apart: wait for the
+    // app's own answer before reading it.
+    await host().until("every release is answered", () => answersTo(host(), "pty_release").length === 4, 15_000);
     expect(answersTo(host(), "pty_release")).toEqual(["freed", "freed", "freed", "freed"]);
   });
 
@@ -85,6 +88,9 @@ describe("the Run log's terminals, on the host", () => {
     expect(answersTo(host(), "pty_stop")).toEqual(["exited"]);
     await host().until("its terminal is freed", () => r.freed.length === 1, 15_000);
     expect(doors(host())).toEqual(["open", "release"]);
+    // The freed fact and the release's answer travel apart (a CI run read
+    // the tape between them): wait for the app's own answer.
+    await host().until("its release is answered", () => answersTo(host(), "pty_release").length === 1, 15_000);
     expect(answersTo(host(), "pty_release")).toEqual(["freed"]);
   });
 });
