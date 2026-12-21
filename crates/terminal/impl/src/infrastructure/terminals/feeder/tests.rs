@@ -149,15 +149,16 @@ fn free_slots(packer: &Packer) -> usize {
 fn replies_are_handled_before_the_output_that_waited_ahead_of_them() {
     let packer = Arc::new(Packer::start().expect("the packer's thread"));
     let (mut feeder, inbound, _) = feeder_over(Arc::clone(&packer));
-    // Two closed blocks go to the packer, each with a slot of the budget,
-    // while two more pieces of output wait in the inbox.
-    feeder.handle(Inbound::Output(lines(0..600)));
+    // Two more pieces of output wait in the inbox before any reply can,
+    // then two closed blocks go to the packer, each with a slot of the
+    // budget.
     for piece in [600..601, 601..602] {
         feeder
             .inbox
             .send(Inbound::Output(lines(piece)))
             .expect("the inbox is open");
     }
+    feeder.handle(Inbound::Output(lines(0..600)));
     worker_done(&packer);
     // The first piece is read: both replies are handled before it, their
     // slots given back.
@@ -186,20 +187,27 @@ fn replies_are_handled_before_the_output_that_waited_ahead_of_them() {
 
 #[test]
 fn a_feeders_end_gives_back_the_slots_of_its_replies_waiting_and_late() {
-    // The replies wait ahead as the feeder ends.
+    // The replies wait ahead as the feeder ends. What they wait in outlives
+    // it here: only its closing gives their slots back.
     let packer = Arc::new(Packer::start().expect("the packer's thread"));
     let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
+    let ahead = Arc::clone(&feeder.ahead);
     feeder.handle(Inbound::Output(lines(0..600)));
     worker_done(&packer);
     drop(feeder);
-    assert_eq!(free_slots(&packer), MAX_RESERVATIONS);
-    // The replies come after it ended.
+    assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "the replies dropped");
+    assert!(!ahead.send(Inbound::Wake(Kind::Packing)), "a late reply refused");
+    drop(ahead);
+    // The replies come after it ended, and are dropped as they come.
     let packer = Arc::new(Packer::start().expect("the packer's thread"));
     let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
+    let ahead = Arc::clone(&feeder.ahead);
     feeder.handle(Inbound::Output(lines(0..600)));
     drop(feeder);
     worker_done(&packer);
-    assert_eq!(free_slots(&packer), MAX_RESERVATIONS);
+    assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "the late replies dropped");
+    assert!(!ahead.send(Inbound::Wake(Kind::Packing)), "a late reply refused");
+    drop(ahead);
 }
 
 #[test]
