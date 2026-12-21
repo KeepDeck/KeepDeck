@@ -2,6 +2,7 @@ import { asNonEmptyString, isJsonRecord, isQuestionState, reduceQuestionStatus, 
   type StatusReduction, type TailWatch,
   parseInstant,
 } from "@keepdeck/plugin-api";
+import { endAsyncQuestions, foldAsyncQuestions, isAsyncQuestions, type AsyncQuestions } from "./asyncQuestions";
 
 type Record = Readonly<{ [key: string]: unknown }>;
 export interface DecoderState {
@@ -9,7 +10,10 @@ export interface DecoderState {
   readonly program?: "working" | "blocked";
   readonly contextAt?: number;
   readonly mode?: string;
+  /** The questions the turn stands on, read from the rollout. */
   readonly questions?: QuestionState;
+  /** The ones it runs on beside, read from the hooks. */
+  readonly asyncQuestions?: AsyncQuestions;
 }
 
 /** Whether `value` is the state this decoder handed back last time — the
@@ -20,13 +24,15 @@ export function decoderState(value: unknown): DecoderState | undefined {
     (value.program === undefined || value.program === "working" || value.program === "blocked") &&
     (value.contextAt === undefined || typeof value.contextAt === "number") &&
     (value.mode === undefined || typeof value.mode === "string") &&
-    (value.questions === undefined || isQuestionState(value.questions))
+    (value.questions === undefined || isQuestionState(value.questions)) &&
+    (value.asyncQuestions === undefined || isAsyncQuestions(value.asyncQuestions))
   ) ? value : undefined;
 }
 
 // RequestUserInput itself is transient in 0.153.2. The direct function call is
 // persisted BEFORE executing/awaiting the tool, even with code mode enabled.
-// Only Plan mode blocks; Default and request_user_input_async do not. The
+// Only Plan mode blocks; Default does not, and request_user_input_async is
+// read from the hooks (asyncQuestions.ts). The
 // collaboration mode it is read against rides the shared `turn_context`
 // watch (turnContext.ts).
 export const codexQuestionWatches: readonly TailWatch[] = [
@@ -39,7 +45,15 @@ export const codexQuestionWatches: readonly TailWatch[] = [
     keep: ["type", "timestamp", "payload.type", "payload.call_id"], lane: "status" },
 ];
 
-export function codexQuestionStatus(previous: DecoderState | undefined, record: Record | null, edge: AgentStatusEvent | null): StatusReduction {
+/** Fold one report into the decoder: its rollout `record` or its `hook`, and
+ * the `edge` read from it. `receivedAt` stamps what a hook without an edge
+ * changes. */
+export function codexQuestionStatus(
+  previous: DecoderState | undefined,
+  { record = null, hook = null, edge, receivedAt }: {
+    record?: Record | null; hook?: Record | null; edge: AgentStatusEvent | null; receivedAt: number;
+  },
+): StatusReduction {
   let state = previous;
   const at = parseInstant(record?.timestamp);
   if (record?.type === "turn_context" && at !== null && at >= (state?.contextAt ?? -Infinity)) {
@@ -56,9 +70,38 @@ export function codexQuestionStatus(previous: DecoderState | undefined, record: 
     }
   }
   const reduced = reduceQuestionStatus(state?.questions, edge, call);
-  if (state?.program && reduced.state?.ended && reduced.state !== state.questions) {
-    state = { ...state, program: undefined };
-  }
+  const ends = reduced.state?.ended === true && reduced.state !== state?.questions;
+  if (state?.program && ends) state = { ...state, program: undefined };
   if (reduced.state !== state?.questions) state = { ...state, questions: reduced.state };
-  return { kind: "status-reduction", state, events: reduced.events };
+  const asked = state?.asyncQuestions;
+  const asks = ends ? endAsyncQuestions(asked) : hook ? foldAsyncQuestions(asked, hook) : asked;
+  if (asks !== asked) state = { ...state, asyncQuestions: asks };
+  const events = withAsyncWait(asked, state, reduced.events, receivedAt);
+  return { kind: "status-reduction", state, events };
+}
+
+/**
+ * The report's own edges, and what the open async questions add to them.
+ *
+ * Other edges put the pane back to work — an approval given, a tool done, a
+ * turn seen running — and know nothing of a question still open beside that
+ * work, so the wait is said again after each of them. While the terminal
+ * reports a prompt, that prompt is what the user is looking at: it stands,
+ * and the terminal's next "working" brings the question back.
+ */
+function withAsyncWait(
+  before: AsyncQuestions | undefined,
+  state: DecoderState | undefined,
+  events: readonly AgentStatusEvent[],
+  receivedAt: number,
+): readonly AgentStatusEvent[] {
+  const now = state?.asyncQuestions;
+  if (!now || state?.program === "blocked") return events;
+  const at = events[events.length - 1]?.at ?? receivedAt;
+  if (now.open.size > 0) {
+    const worksOn = events.some(({ kind }) => kind === "resumed" || kind === "turn-start" || kind === "turn-observed");
+    return worksOn || now.open !== before?.open ? [...events, { kind: "waiting", at, reason: "question" }] : events;
+  }
+  const allClosed = (before?.open.size ?? 0) > 0 && !state?.questions?.calls.size;
+  return allClosed ? [...events, { kind: "resumed", at, reason: "question" }] : events;
 }
