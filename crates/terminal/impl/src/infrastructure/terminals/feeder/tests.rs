@@ -100,7 +100,30 @@ fn feeder_over(packer: Arc<Packer>) -> (Feeder, Receiver<Inbound>, Receiver<Hear
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "the view's first Frame"
     );
+    // The first message saw the window's signal for the first time: its
+    // policy was asked to look, through one continuation posted to the
+    // inbox. It is handled here, as the run loop would, before any test
+    // begins: the inbox holds nothing then.
+    let first = inbound.try_recv().expect("the window's first continuation");
+    assert!(matches!(first, Inbound::WindowContinue), "the window's first look");
+    assert!(feeder.receive(first) == Flow::On);
+    assert!(!receive_all(&mut feeder, &inbound), "no reply waits yet");
     (feeder, inbound, heard)
+}
+
+/// Every message waiting in A's inbox handed to it in order, as its run
+/// loop hands them — the continuations it posts itself among them — until
+/// none waits: whether a nudge for replies came.
+fn receive_all(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> bool {
+    let mut nudged = false;
+    for _ in 0..1_000 {
+        let Ok(message) = inbound.try_recv() else {
+            return nudged;
+        };
+        nudged |= matches!(message, Inbound::Ahead);
+        assert!(feeder.receive(message) == Flow::On);
+    }
+    panic!("the inbox never emptied");
 }
 
 /// What the display was told of the views since it was last asked: the
@@ -126,12 +149,11 @@ fn worker_done(packer: &Packer) {
 }
 
 /// Every reply the packer owes A by now, handed to it as its run loop hands
-/// them: they wait ahead of the inbox, behind the one nudge there.
+/// them: they wait ahead of the inbox, and one nudge for them waits in it,
+/// after whatever the feeder posted itself before.
 fn replies(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
     worker_done(&feeder.packer);
-    let nudge = inbound.recv_timeout(WAIT).expect("a nudge for the replies");
-    assert!(matches!(nudge, Inbound::Ahead), "the replies wait ahead");
-    assert!(feeder.receive(nudge) == Flow::On);
+    assert!(receive_all(feeder, inbound), "the replies' nudge");
 }
 
 /// How many slots of `packer`'s budget another terminal finds free; it
@@ -166,14 +188,13 @@ fn replies_are_handled_before_the_output_that_waited_ahead_of_them() {
     assert!(matches!(first, Inbound::Output(_)));
     assert!(feeder.receive(first) == Flow::On);
     assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "no reply waits");
-    // The output keeps its order, and the nudge comes last, with nothing
-    // left for it.
+    // The output keeps its order. The nudge comes after it, with nothing
+    // left for it, and so does a continuation the replies may have the
+    // feeder post.
     let second = inbound.recv_timeout(WAIT).expect("the second piece");
     assert!(matches!(second, Inbound::Output(_)), "the output's order");
     assert!(feeder.receive(second) == Flow::On);
-    let nudge = inbound.recv_timeout(WAIT).expect("the nudge");
-    assert!(matches!(nudge, Inbound::Ahead));
-    assert!(feeder.receive(nudge) == Flow::On);
+    assert!(receive_all(&mut feeder, &inbound), "the nudge, after the output");
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(screen.take_pack_job().is_none(), "every closed block packed");
     let mut texts = Vec::new();
