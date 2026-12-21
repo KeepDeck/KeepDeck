@@ -52,12 +52,18 @@ export function createMailWake(
   deps: WakeChannelDeps,
 ): (paneId: string, lost: boolean) => boolean {
   return (paneId, lost) => {
-    const channel = deps.channelOf(paneId);
-    const rings =
-      !lost &&
-      (channel === "bridge" || (channel === "companion" && deps.hasCompanion(paneId)));
-    if (!rings) return deps.throughTerminal(paneId);
+    if (lost || !ringsBell(deps, paneId)) return deps.throughTerminal(paneId);
     deps.throughBridge(paneId);
     return true;
   };
+}
+
+/** Whether this pane's wake rings a bell its agent answers, rather than
+ * typing into its terminal — unless the last ring was lost. */
+export function ringsBell(
+  deps: Pick<WakeChannelDeps, "channelOf" | "hasCompanion">,
+  paneId: string,
+): boolean {
+  const channel = deps.channelOf(paneId);
+  return channel === "bridge" || (channel === "companion" && deps.hasCompanion(paneId));
 }

@@ -34,9 +34,11 @@ import {
   droppedNotice,
   forgottenNotice,
   closedNotice,
+  hasWaitedOut,
   isOverdue,
   isResponse,
   isStandingContext,
+  mayWakeFor,
   overdueNotice,
   senderName,
   waitsForATurn,
@@ -191,6 +193,10 @@ export interface MailManagerDeps {
    * True means a running turn is worth waiting out — the answer given at
    * that boundary is labelled, and a paste is not. */
   asksAtTurnEnd?(paneId: string): boolean;
+  /** Whether `wake` rings a bell this pane's agent answers instead of typing
+   * into its terminal ([`mayWakeFor`]). Absent reads as typing, the floor
+   * every CLI meets. */
+  ringsBell?(paneId: string): boolean;
   /** Whether the lifecycle has forgotten this pane — its close under way,
    * the command to forget its queue maybe not carried yet. Its hook takes
    * nothing more. */
@@ -336,6 +342,7 @@ function earlier(a: number | null, b: number | null): number | null {
 export function createMailManager(deps: MailManagerDeps): MailManager {
   const limits = deps.limits ?? MAIL_LIMITS;
   const asksAtTurnEnd = deps.asksAtTurnEnd ?? (() => false);
+  const ringsBell = deps.ringsBell ?? (() => false);
   const now = deps.now ?? (() => Date.now());
   const schedule =
     deps.schedule ??
@@ -699,17 +706,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     let index = 0;
     while (index < queue.length) {
       const head = queue[index];
-      const verdict = decideDelivery(head, deps.activityOf(paneId), asksAtTurnEnd(paneId));
-      // The message's own restriction, not the pane's: step over it and keep
-      // looking. It leaves through `takeAtTurnEnd` or not at all — and it
-      // schedules NOTHING, because standing context keeps no clock. There is
-      // no later moment at which this pass would decide differently about
-      // it, so waking a timer for one would be waking it to do nothing.
-      if (verdict.kind === "hold" && verdict.reason === "labelled-only") {
-        log.debug("web:mail", `waiting for the labelled channel: ${trace(head)}`);
-        index += 1;
-        continue;
-      }
+      const verdict = decideDelivery(deps.activityOf(paneId), asksAtTurnEnd(paneId));
       // Every remaining hold is a fact about the PANE — its turn is running,
       // or it is parked on a permission prompt — and both resolve through the
       // activity subscription, which is why neither arms a timer.
@@ -743,7 +740,15 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         // silenced the pane for everything BEHIND it, permanently. What a
         // newer message buys is a turn, and the turn's hand-over carries the
         // old one out with it.
-        if (isOverdue(head, at, limits)) {
+        if (hasWaitedOut(head, at, limits)) {
+          index += 1;
+          continue;
+        }
+        const lost = lostWakes.has(paneId);
+        // Stepped over, not a stop: the pane collects it on its own turn,
+        // and what is behind it may still wake the pane.
+        if (!mayWakeFor(head, lost || !ringsBell(paneId))) {
+          log.debug("web:mail", `no nudge typed for it, the pane collects it itself: ${trace(head)}`);
           index += 1;
           continue;
         }
@@ -759,7 +764,6 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         if (woken !== undefined && at - woken < RENUDGE_AFTER_MS) {
           return woken + RENUDGE_AFTER_MS;
         }
-        const lost = lostWakes.has(paneId);
         if (!deps.wake(paneId, lost)) {
           // WHY it refused is said by the channel, which is the only side
           // that knows — this end gets a bool.

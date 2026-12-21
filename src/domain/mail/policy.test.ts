@@ -14,7 +14,9 @@ import {
   droppedNotice,
   forgottenNotice,
   closedNotice,
+  hasWaitedOut,
   isOverdue,
+  mayWakeFor,
   isResponse,
   kindGuidance,
   overdueNotice,
@@ -93,55 +95,20 @@ describe("decideDelivery", () => {
     // An agent with no labelled channel gets the wake and nothing else, and
     // gets it at once: none of the deferrals below can ever be repaid at
     // that pane's boundaries.
-    expect(decideDelivery(mail(), working)).toEqual({ kind: "wake" });
+    expect(decideDelivery(working)).toEqual({ kind: "wake" });
   });
 
   it("wakes a pane parked on a question, which the message probably answers", () => {
-    expect(decideDelivery(mail(), asking)).toEqual({ kind: "wake" });
+    expect(decideDelivery(asking)).toEqual({ kind: "wake" });
   });
 
   it("wakes a finished pane, starting a new turn", () => {
-    expect(decideDelivery(mail(), done)).toEqual({ kind: "wake" });
-    expect(decideDelivery(mail(), failed)).toEqual({ kind: "wake" });
-  });
-
-  it("holds a briefing whatever the pane is doing — it may only arrive labelled", () => {
-    // A briefing is context, not a summons: pasted into a composer it reads
-    // as something the person typed, which contradicts the only thing it
-    // says. There is no receiver state that makes typing it in acceptable,
-    // so this outranks every rule below — including the ones that would
-    // otherwise deliver.
-    const briefing = mail({ kind: "team" });
-    for (const activity of [working, asking, done, failed, undefined]) {
-      expect(decideDelivery(briefing, activity), String(activity?.state)).toEqual({
-        kind: "hold",
-        reason: "labelled-only",
-      });
-    }
-    // And having a labelled channel does not change it: a nudge is a
-    // keystroke too, and spending one to make an agent come asking for pure
-    // context is the same intrusion in a thinner disguise. A starting agent
-    // gets its briefing from its own SessionStart instead.
-    for (const activity of [working, asking, done, failed, undefined]) {
-      expect(
-        decideDelivery(briefing, activity, true),
-        String(activity?.state),
-      ).toEqual({ kind: "hold", reason: "labelled-only" });
-    }
-  });
-
-  it("still wakes what a pane is meant to ACT on", () => {
-    // The counterpart, and the reason the rule above is about kinds rather
-    // than about the deck being the speaker: a task, an answer or a delivery
-    // report exists to move the receiver, and the wake is the only thing
-    // that rouses an idle CLI so it can come and be moved.
-    for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
-      expect(decideDelivery(mail({ kind }), done), kind).toEqual({ kind: "wake" });
-    }
+    expect(decideDelivery(done)).toEqual({ kind: "wake" });
+    expect(decideDelivery(failed)).toEqual({ kind: "wake" });
   });
 
   it("holds at a permission prompt — the one state where text answers a menu", () => {
-    expect(decideDelivery(mail(), approving)).toEqual({
+    expect(decideDelivery(approving)).toEqual({
       kind: "hold",
       reason: "permission",
     });
@@ -155,31 +122,7 @@ describe("decideDelivery", () => {
     // undelivered until a person typed into it by hand. Whether the nudge
     // can actually be typed is the channel's question, and the channel is
     // the one thing that can answer it.
-    expect(decideDelivery(mail(), undefined)).toEqual({ kind: "wake" });
-  });
-
-  it("answers from the pane and the message alone — no clock reaches it", () => {
-    // Age used to outrank every verdict here, and a message older than the
-    // window was destroyed: a teammate running a ten-minute build lost
-    // everything written to it, on the argument that a correction arriving
-    // after the action it meant to stop is worse than none. That argument is
-    // the RECEIVER's to make — it is the only party that knows what the
-    // message says — so the clock moved out of this decision entirely and
-    // became something the SENDER is told ([`isOverdue`]).
-    //
-    // Still worth asserting with the clock gone from the signature, because
-    // `mail.at` arrives on the message: reading it against `Date.now()` is
-    // the one way a clock could come back without anything to review.
-    const fresh = mail();
-    const old = mail({ at: 0 });
-    for (const activity of [working, asking, done, failed, approving, undefined]) {
-      for (const asks of [false, true]) {
-        expect(
-          decideDelivery(old, activity, asks),
-          `${String(activity?.state)} / asks=${asks}`,
-        ).toEqual(decideDelivery(fresh, activity, asks));
-      }
-    }
+    expect(decideDelivery(undefined)).toEqual({ kind: "wake" });
   });
 
   it("waits for a turn boundary whatever the message expects", () => {
@@ -195,7 +138,7 @@ describe("decideDelivery", () => {
     // their unsent text with it when it finally submits. The kind still
     // decides who is left owing an answer — it decides nothing here.
     for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
-      expect(decideDelivery(mail({ kind }), working, true), kind).toEqual({
+      expect(decideDelivery(working, true), kind).toEqual({
         kind: "hold",
         reason: "turn-boundary",
       });
@@ -207,17 +150,17 @@ describe("decideDelivery", () => {
     // agent fires no hook, so waiting on one is pure latency: measured at
     // exactly 45 seconds for a lead's three answers, which arrived 11
     // seconds after it had stopped.
-    expect(decideDelivery(mail(), working, true)).toEqual({
+    expect(decideDelivery(working, true)).toEqual({
       kind: "hold",
       reason: "turn-boundary",
     });
     for (const activity of [done, failed, asking, undefined]) {
-      expect(decideDelivery(mail(), activity, true), String(activity?.state)).toEqual({
+      expect(decideDelivery(activity, true), String(activity?.state)).toEqual({
         kind: "wake",
       });
     }
     // ...and a permission prompt outranks it, hook or not.
-    expect(decideDelivery(mail(), approving, true)).toEqual({
+    expect(decideDelivery(approving, true)).toEqual({
       kind: "hold",
       reason: "permission",
     });
@@ -287,7 +230,7 @@ describe("decideHandover", () => {
     // once, this made a reason to hold that the terminal path honoured and
     // this one — the path a briefing exclusively uses — silently ignored.
     expect(decideHandover(approving, "turn-boundary")).toBe("hold");
-    expect(decideDelivery(mail(), approving)).toEqual({
+    expect(decideDelivery(approving)).toEqual({
       kind: "hold",
       reason: "permission",
     });
@@ -316,17 +259,24 @@ describe("decideHandover", () => {
     }
   });
 
-  it("hands over the standing context the other channel refuses to touch", () => {
-    // The one place the two verdicts MUST differ: a briefing is held from the
-    // terminal forever and delivered here, because this is the moment it was
-    // waiting for — through either door, since neither is the terminal.
-    const briefing = mail({ kind: "team", at: 0 });
-    expect(decideHandover(done, "turn-boundary")).toBe("hand");
-    expect(decideHandover(done, "explicit-read")).toBe("hand");
-    expect(decideDelivery(briefing, done)).toEqual({
-      kind: "hold",
-      reason: "labelled-only",
-    });
+  it("types a nudge for anything but a briefing, and rings for anything", () => {
+    for (const kind of ["task", "question", "answer", "note", "undelivered"] as const) {
+      expect(mayWakeFor(mail({ kind }), true), kind).toBe(true);
+    }
+    expect(mayWakeFor(mail({ kind: "team" }), true)).toBe(false);
+    expect(mayWakeFor(mail({ kind: "team" }), false)).toBe(true);
+  });
+
+  it("ends the nudging for every kind once the window has passed", () => {
+    // A briefing keeps no clock for its sender, but a pane that has not come
+    // for it in the whole window is not listening to nudges either: it
+    // leaves with the pane's next turn.
+    const now = MAIL_LIMITS.undeliveredMs;
+    for (const kind of ["task", "note", "team"] as const) {
+      expect(hasWaitedOut(mail({ kind, at: 1 }), now), kind).toBe(false);
+      expect(hasWaitedOut(mail({ kind, at: 0 }), now), kind).toBe(true);
+    }
+    expect(isOverdue(mail({ kind: "team", at: 0 }), now)).toBe(false);
   });
 
   it("no longer refuses a message for its age, on either path", () => {
@@ -338,7 +288,7 @@ describe("decideHandover", () => {
     const old = mail({ at: 0 });
     const now = MAIL_LIMITS.undeliveredMs * 10;
     expect(decideHandover(done, "turn-boundary")).toBe("hand");
-    expect(decideDelivery(old, done)).toEqual({ kind: "wake" });
+    expect(decideDelivery(done)).toEqual({ kind: "wake" });
     expect(isOverdue(old, now)).toBe(true);
   });
 

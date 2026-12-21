@@ -37,7 +37,7 @@ function edgeOn(
   return sent[0]?.replyTo;
 }
 
-function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<string> } = {}) {
+function harness(options: { asksAtTurnEnd?: boolean; ringsBell?: boolean; forgotten?: ReadonlySet<string> } = {}) {
   let clock = 1_000;
   let wakeable = true;
   const activity = new Map<string, PaneActivity>();
@@ -67,6 +67,7 @@ function harness(options: { asksAtTurnEnd?: boolean; forgotten?: ReadonlySet<str
       return true;
     },
     asksAtTurnEnd: () => options.asksAtTurnEnd === true,
+    ringsBell: () => options.ringsBell === true,
     forgotten: (paneId) => options.forgotten?.has(paneId) ?? false,
     now: () => clock,
     schedule: (fn, ms) => {
@@ -871,23 +872,42 @@ describe("createMailManager", () => {
     expect(briefing.kind).toBe("team");
   });
 
-  it("never types a briefing into a pane, however ready that pane is", () => {
-    // A briefing states where a pane STANDS; it is context, not a summons.
-    // Pasted, it lands in the composer looking like the person typed it —
-    // which is the one reading that contradicts its own content. Observed
-    // live: a freshly started teammate sat with its briefing unsent in the
-    // input box. So it waits for the labelled channel however writable the
-    // pane is, and comes out only through the hand-over.
+  it("rings for a briefing as for any message, and hands it over itself", () => {
+    // Observed live: an idle opencode teammate moved into a team sat an hour
+    // without its briefing, until the person typed into it. A ring types
+    // nothing; the briefing still leaves only through the hand-over.
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
+    h.reports(B.paneId, done);
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
+      "team",
+    ]);
+  });
+
+  it("never types a nudge for a briefing, and lets what is behind it wake the pane", () => {
+    // Every pane is briefed as it starts: a typed nudge then lands in a TUI
+    // still drawing itself (observed in a starting Codex composer).
     const h = harness({ asksAtTurnEnd: true });
     h.reports(B.paneId, done);
     h.manager.announce(B.paneId, "team", "you are lead on api");
     h.advance(PAST_SPACING);
-    // Not even nudged: a briefing is context, not a summons, and it waits for
-    // the labelled channel however ready the pane is.
     expect(h.woken).toEqual([]);
-    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
-      "team",
-    ]);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "task", body: "take it" });
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team", "task"]);
+  });
+
+  it("types no nudge for a briefing once the pane's ring went unanswered", () => {
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
+    h.reports(B.paneId, done);
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    expect(h.woken).toEqual([B.paneId]);
+    // A lost ring falls back to the terminal, which is typing.
+    h.manager.wakeLost(B.paneId);
+    h.advance(PAST_SPACING);
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.lost).toEqual([]);
   });
 
   it("arms no timer for a briefing held at a permission prompt", () => {
@@ -1024,13 +1044,16 @@ describe("createMailManager", () => {
     // time a teammate's first task woke it, and it would be handed work with
     // no idea who was asking. A briefing cannot go stale, so it does not
     // keep a clock: it is still there for whatever turn finally happens.
-    const h = harness({ asksAtTurnEnd: true });
+    const h = harness({ asksAtTurnEnd: true, ringsBell: true });
     h.reports(B.paneId, done);
     h.manager.announce(B.paneId, "team", "you are lead on api");
+    h.advance(MAIL_LIMITS.undeliveredMs);
+    const nudged = h.woken.length;
+    expect(nudged).toBeGreaterThan(0);
+    // The nudging ends with the window, as for any message; the briefing
+    // stays for whatever turn finally happens.
     h.advance(MAIL_LIMITS.undeliveredMs * 12);
-    // Not even nudged: a briefing cannot go stale, so it does not wake the
-    // pane either — it is still there for whatever turn finally happens.
-    expect(h.woken).toEqual([]);
+    expect(h.woken).toHaveLength(nudged);
     expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual([
       "team",
     ]);

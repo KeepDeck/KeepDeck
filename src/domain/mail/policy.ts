@@ -61,10 +61,7 @@ export type MailHoldReason =
    * ends. Waiting costs nothing: the boundary is coming by definition, and
    * what it buys is a labelled envelope instead of a keystroke typed at
    * somebody mid-sentence. */
-  | "turn-boundary"
-  /** This message may only arrive labelled, and the labelled channel has
-   * not asked yet. See [`isStandingContext`]. */
-  | "labelled-only";
+  | "turn-boundary";
 
 /**
  * Whether this kind is standing CONTEXT rather than traffic between agents.
@@ -80,10 +77,11 @@ export type MailHoldReason =
  *
  * CONTEXT — a briefing — is neither. It states where a pane STANDS.
  *
- * It is never typed in. Pasted, it reads as something the person wrote,
- * which is the exact opposite of the only thing it says; and a nudge to make
- * the agent come asking for it is the same intrusion in a thinner disguise.
- * Both were observed leaving KeepDeck's own words in somebody's composer.
+ * It is never typed in: pasted, it reads as something the person wrote,
+ * which is the exact opposite of the only thing it says. Nor is a nudge
+ * typed for it ([`mayWakeFor`]); a pane woken without typing comes for it as
+ * for any message, and takes it as context rather than as words to act on
+ * (each CLI's renderer splits the two).
  *
  * And it never expires, because it cannot go stale. A briefing is as true an
  * hour later as it was when the team formed — and an agent that takes no
@@ -94,6 +92,23 @@ export type MailHoldReason =
  */
 export function isStandingContext(kind: MailKind): boolean {
   return kind === "team";
+}
+
+/**
+ * Whether the deck may wake a pane for `mail`, given whether that wake is
+ * `typed` into its terminal.
+ *
+ * Not for what the message says — for when it arrives. Every pane is handed
+ * a briefing the moment it starts, so a typed nudge for one lands in a TUI
+ * still drawing itself: observed leaving KeepDeck's line in a starting Codex
+ * composer, and in two freshly started teammates' at once. Such a pane
+ * collects its briefing on its own first turn. A wake that types nothing —
+ * a doorbell its agent's plugin answers, a Mod starting the turn from inside
+ * — may come for anything: briefings once waited for it too, and an idle
+ * opencode pane moved into a team sat an hour without knowing.
+ */
+export function mayWakeFor(mail: Mail, typed: boolean): boolean {
+  return !typed || !isStandingContext(mail.kind);
 }
 
 /**
@@ -312,7 +327,23 @@ export function isOverdue(
   now: number,
   limits: MailLimits = MAIL_LIMITS,
 ): boolean {
-  return !isStandingContext(mail.kind) && now - mail.at >= limits.undeliveredMs;
+  return !isStandingContext(mail.kind) && hasWaitedOut(mail, now, limits);
+}
+
+/**
+ * Whether the deck has nudged for `mail` as long as it ever will: the
+ * delivery window has passed since it was sent. Past it the deck has said
+ * all it can, and the message leaves with the pane's next turn. The same
+ * for every kind, standing context included: it keeps no clock for its
+ * SENDER ([`isOverdue`]), but a pane that has not come in that long is not
+ * listening to nudges.
+ */
+export function hasWaitedOut(
+  mail: Mail,
+  now: number,
+  limits: MailLimits = MAIL_LIMITS,
+): boolean {
+  return now - mail.at >= limits.undeliveredMs;
 }
 
 /**
@@ -335,13 +366,13 @@ function parkedOnAPrompt(activity: PaneActivity | undefined): boolean {
 }
 
 /**
- * What to do with `mail` RIGHT NOW, given what the receiver is doing.
+ * What to do with a waiting message RIGHT NOW, given what the receiver is
+ * doing. The message itself never enters into it.
  *
  * Called on every wake-up — a new message, a status change, a timer tick —
  * so it must answer from its arguments alone and never remember anything.
  */
 export function decideDelivery(
-  mail: Mail,
   activity: PaneActivity | undefined,
   /** Whether this pane's agent ASKS the deck for its mail when a turn ends.
    * False for a CLI with no such hook, and for one whose plugin does not
@@ -355,23 +386,8 @@ export function decideDelivery(
   // only party that can judge whether its contents still matter.
   // See [`parkedOnAPrompt`] for why this outranks everything below it.
   if (parkedOnAPrompt(activity)) return { kind: "hold", reason: "permission" };
-  // A message that may only arrive labelled never touches the terminal —
-  // not as content, and not as a nudge either. A briefing is pure context:
-  // spending a keystroke to make an agent take a turn and come asking for
-  // it is the same intrusion in a thinner disguise, and when the keystroke
-  // does not land it leaves KeepDeck's own words sitting in somebody's
-  // composer. Observed on two panes at once, which is how this rule got its
-  // teeth.
-  //
-  // What makes that safe rather than a hole is that it WAITS, without a
-  // clock. claude collects it during its own boot, from `SessionStart`. An
-  // agent that has no session until somebody speaks to it — kimi — collects
-  // it on the turn that first message opens, which is the moment it becomes
-  // useful anyway: standing arrives together with the first thing that
-  // needs it.
-  if (isStandingContext(mail.kind)) {
-    return { kind: "hold", reason: "labelled-only" };
-  }
+  // No clause for the kind either: whether a pane should come for what
+  // waits does not depend on what it is (see [`isStandingContext`]).
   // An agent with NO labelled channel gets the nudge and nothing else: it
   // has to come and ask through MCP, and the wake line says so in words.
   //
