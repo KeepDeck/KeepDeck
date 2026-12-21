@@ -16,7 +16,7 @@ use keepdeck_vt::{
     WindowFacts, WindowOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
+use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
@@ -26,6 +26,7 @@ use crate::domain::packing::{
 use crate::domain::spilling::Phase;
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
+use crate::domain::window::overload;
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadData, SpillWriteOutcome, SpillWriteResult,
 };
@@ -903,6 +904,125 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
         "the body released"
     );
     assert!(looks_again(inbound), "the release's look");
+}
+
+/// An overload begun behind the policy's back, on a history within its
+/// allowance: the next look at the facts ends it, so its timer tells whether
+/// there was one.
+fn unlooked(feeder: &mut Feeder) {
+    feeder.step_overload(overload::Event::Over);
+    assert!(feeder.window.timers.next().is_some(), "the overload's wait");
+}
+
+/// A's write, the budget's head, takes the slot let go: the wake waits ahead,
+/// and A handles it and nothing else.
+fn woken_alone(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
+    let wake = inbound.try_recv().expect("A's write woken");
+    assert!(matches!(wake, Inbound::Ahead), "the wake waits ahead");
+    assert!(feeder.receive(wake) == Flow::On);
+}
+
+#[test]
+fn a_write_woken_with_nothing_changed_is_admitted_with_no_look_at_the_facts() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder,
+        inbound,
+        held,
+        ..
+    } = &mut waiting;
+    unlooked(feeder);
+    drop(held.remove(0));
+    woken_alone(feeder, inbound);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "admitted, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(feeder.window.timers.next().is_some(), "the facts not looked at");
+}
+
+/// A change that waits for the output's interval asks for no look yet, but
+/// the write woken meanwhile is decided on anew.
+#[test]
+fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
+    for packing in [false, true] {
+        let mut waiting = write_waiting();
+        a_write_at_the_head(&mut waiting);
+        let WriteWaiting {
+            feeder,
+            inbound,
+            held,
+            ..
+        } = &mut waiting;
+        // One more block closes and is taken to be packed.
+        feeder.handle(Inbound::Output(lines(6_000..6_200)));
+        let screen = feeder.screen.as_mut().expect("the screen");
+        let job = screen.take_pack_job().expect("the block closed");
+        feeder.pack();
+        // The decision is on the history with it, and then something changes.
+        assert!(!look(feeder, inbound), "no slot for the write");
+        unlooked(feeder);
+        let slot = held.remove(0);
+        if packing {
+            feeder.handle(Inbound::Packed(PackedReply {
+                packed: pack(&job),
+                reservation: slot,
+            }));
+        } else {
+            feeder.handle(Inbound::Output(lines(6_200..6_201)));
+            drop(slot);
+        }
+        assert!(feeder.window.timers.next().is_some(), "no look yet");
+        woken_alone(feeder, inbound);
+        assert!(
+            feeder.window.timers.next().is_none(),
+            "the facts looked at, packing {packing}"
+        );
+        assert!(
+            matches!(feeder.spilling.phase(), Phase::Active { .. }),
+            "admitted, packing {packing}, not {:?}",
+            feeder.spilling.phase()
+        );
+    }
+}
+
+/// The body gone from VT, with the feeder not told as it always is: VT gives
+/// no job for it, and the policy decides anew in the next turn.
+#[test]
+fn a_write_woken_whose_body_is_gone_is_refused_and_another_decided_on() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        held,
+        ..
+    } = &mut waiting;
+    let screen = feeder.screen.as_mut().expect("the screen");
+    let tail = screen.protected_tail(WINDOW_ROWS).expect("the tail");
+    let gone = WindowAction::Evict {
+        through: LineNo(255),
+    };
+    let outcome = screen.apply_window(gone, WINDOW_ROWS, tail);
+    assert!(matches!(outcome, WindowOutcome::Applied), "{outcome:?}");
+    drop(held.remove(0));
+    woken_alone(feeder, inbound);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Idle),
+        "nothing taken, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(!packer.is_waiting(feeder.sender, Kind::Write), "its place given up");
+    assert!(looks_again(inbound), "a look asked for");
+    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+    assert!(
+        packer.is_waiting(feeder.sender, Kind::Write),
+        "the next body's write asked for, not {:?}",
+        feeder.spilling.phase()
+    );
 }
 
 /// Whether the window posted itself a look, by what A's inbox holds now,

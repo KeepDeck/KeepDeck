@@ -175,6 +175,23 @@ fn drained_or_with_a_body_let_go_of_a_hindered_hold_leaves_no_wait() {
 }
 
 #[test]
+fn a_hold_gave_way_once_hindered_or_past_its_wait_until_the_writing_goes_on() {
+    let mut overload = Overload::default();
+    for (event, gave_way) in [
+        (Event::Crowded, false),
+        (Event::Hindered, true),
+        (Event::Crowded, false),
+        (Event::Stalled { wait: 0 }, true),
+        (Event::Released, false),
+        (Event::Crowded, false),
+        (Event::Drained, false),
+    ] {
+        step(&mut overload, event);
+        assert_eq!(overload.gave_way(), gave_way, "after {event:?}");
+    }
+}
+
+#[test]
 fn only_a_body_let_go_of_gives_the_hold_a_wait_anew() {
     let mut overload = Overload::default();
     step(&mut overload, Event::Crowded);

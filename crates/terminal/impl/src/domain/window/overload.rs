@@ -116,6 +116,13 @@ impl Overload {
         matches!(self.intake, Intake::Held { .. })
     }
 
+    /// Whether the output is let in for want of writing, not because it caught
+    /// up: nothing could be written, or the hold's wait passed. The next look
+    /// at the window may hold it again.
+    pub fn gave_way(&self) -> bool {
+        matches!(self.intake, Intake::Hindered { .. } | Intake::Spent)
+    }
+
     /// The same overload with a wait that starts now.
     fn anew(self) -> Self {
         Self {

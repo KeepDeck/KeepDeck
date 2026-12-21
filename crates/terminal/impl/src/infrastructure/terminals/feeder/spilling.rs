@@ -234,7 +234,7 @@ impl Feeder {
             }
             SpillOutcome::Waiting => {
                 if estimated {
-                    self.window.remember_wait(target, tail);
+                    self.window.remember_wait(target, first, tail);
                 } else {
                     self.window.clear_write_wait();
                 }

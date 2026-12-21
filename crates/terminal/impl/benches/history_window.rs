@@ -153,9 +153,14 @@
 //! asking, stays 0: a build where it did counts them there. Else
 //! `cause_release`, such a release alone, and `cause_other`, the rest, a
 //! write started while overdue and the output's interval passed among them.
-//! Nothing else asked for those of `cause_wake`, and at most so many would be
-//! saved: a change that would have waited for the output's interval asks for
-//! nothing while a gathering is due already, and is not told here.
+//! Nothing else asked for those of `cause_wake` at once, but something may
+//! have changed since the last decision, and waited for the output's interval.
+//!
+//! `wake_again` counts the wakes that gathered nothing and are in none of
+//! those fields: the write was taken again as it was decided on, as nothing
+//! that decision went by had changed. `wake_again_ms` is what those turns
+//! took, whole: the protected tail found anew and the body's take, admitted
+//! or not, which `facts_ms` leaves out of a turn that gathers.
 //!
 //! Until each terminal's first cut it writes `kd-budget` lines there too: how
 //! long the budget the terminals share stood each way, in ms, as sums from

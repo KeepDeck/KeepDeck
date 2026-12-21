@@ -60,6 +60,10 @@ mod cut_trace {
         pub(super) peak: Option<Peak>,
         pub(super) holds: Holds,
         pub(super) gathers: Gathers,
+        /// Writes taken again at the budget's wake with no facts gathered,
+        /// and the time those turns took, the take in VT included.
+        pub(super) again: u64,
+        pub(super) again_ns: u64,
     }
 
     /// Why the window's facts are to be gathered anew.
@@ -382,7 +386,11 @@ struct GeometryWait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WriteWait {
     target: u64,
+    first: LineNo,
     tail: ProtectedTail,
+    /// Whether the last decision asked for this write and nothing it went by
+    /// changed since, so that a new one would ask for the same.
+    stands: bool,
 }
 
 /// Per-Pane window-policy state that does not belong to either pure machine:
@@ -450,8 +458,21 @@ impl WindowDriver {
         self.scheduled = false;
     }
 
-    pub(super) fn remember_wait(&mut self, target: u64, tail: ProtectedTail) {
-        self.wait = Some(WriteWait { target, tail });
+    pub(super) fn remember_wait(&mut self, target: u64, first: LineNo, tail: ProtectedTail) {
+        self.wait = Some(WriteWait {
+            target,
+            first,
+            tail,
+            stands: false,
+        });
+    }
+
+    /// Something the last decision went by changed, whenever the window is to
+    /// look at it: the write that waits is to be decided on anew.
+    fn outdated(&mut self) {
+        if let Some(wait) = &mut self.wait {
+            wait.stands = false;
+        }
     }
 
     pub(super) fn clear_write_wait(&mut self) {
@@ -485,6 +506,7 @@ impl Feeder {
     /// Marks a material fact change: clears targeted NoJob skips and
     /// coalesces one future evaluation behind already queued messages.
     pub(super) fn window_facts_changed(&mut self) {
+        self.window.outdated();
         self.window.dirty = true;
         self.window.no_job.clear();
         self.window.output_due = None;
@@ -518,6 +540,7 @@ impl Feeder {
     /// deadline. A full collection already requested, geometry wait, deferred
     /// frame/width wait, or pending continuation will cover it instead.
     pub(super) fn window_delay_changed(&mut self) {
+        self.window.outdated();
         if self.screen.is_none()
             || self.window.dirty
             || self.window.scheduled
@@ -545,6 +568,7 @@ impl Feeder {
     /// Records actual policy progress: an action changed window facts, so
     /// targeted NoJob skips may be retried once on the next bounded turn.
     fn window_progress(&mut self) {
+        self.window.outdated();
         self.window.dirty = true;
         self.window.no_job.clear();
     }
@@ -603,6 +627,7 @@ impl Feeder {
         if self.window.signal != Some(signal) {
             let previous = self.window.signal;
             self.window.signal = Some(signal);
+            self.window.outdated();
             if geometry {
                 // Geometry resolution gathers the latest facts and signals
                 // the window itself.
@@ -813,6 +838,10 @@ impl Feeder {
         self.window.output_due = None;
         let waiting_budget = matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
         let woke = self.window.wake;
+        if woke && self.write_again() {
+            return;
+        }
+        self.window.outdated();
 
         let rows = WINDOW_ROWS;
         // The facts gathered are timed from VT's pass, its protected tail
@@ -955,8 +984,55 @@ impl Feeder {
             }
             Decision::Write { body, first } => {
                 self.window_write(body, first, tail, waiting_budget, woke);
+                let stands = !self.window.dirty
+                    && memory.is_some_and(|memory| memory.retained == 0)
+                    && matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
+                if let Some(wait) = &mut self.window.wait {
+                    wait.stands = stands;
+                }
             }
         }
+    }
+
+    /// At the budget's wake, the write that waits taken again as it was
+    /// decided on, with no facts gathered: whether it was.
+    ///
+    /// Only while that decision stands ([`WriteWait::stands`]): the same facts
+    /// would have it made again, and tell the overload and the output's hold
+    /// the same. A copy takes hold of bodies with no word of it, so none may
+    /// be under way; and an overload overdue or a hold that gave way is for
+    /// the policy to look at. The protected tail is found anew, and VT checks
+    /// it and the body as it takes it. A write it refuses then is decided on
+    /// anew in the next turn.
+    fn write_again(&mut self) -> bool {
+        #[cfg(feature = "bench-window")]
+        let started = Instant::now();
+        let overload = &self.window.overload;
+        if overload.overdue() || overload.gave_way() || !self.copying.is_empty() {
+            return false;
+        }
+        let Some(wait) = self.window.wait.filter(|wait| wait.stands) else {
+            return false;
+        };
+        let screen = self.screen.as_ref();
+        let tail = screen.and_then(|screen| screen.protected_tail(WINDOW_ROWS).ok());
+        if tail != Some(wait.tail) {
+            return false;
+        }
+        self.start_window_write(wait.target, wait.first, wait.tail);
+        if !matches!(
+            self.spilling.phase(),
+            Phase::Active { .. } | Phase::WaitingBudget { .. }
+        ) {
+            self.window_facts_changed();
+        }
+        #[cfg(feature = "bench-window")]
+        {
+            let cycle = &mut self.window.cycle;
+            cycle.again += 1;
+            cycle.again_ns += cut_trace::nanos(started, Instant::now());
+        }
+        true
     }
 
     /// Carries out the decision to write `body`, its oldest held line
@@ -979,14 +1055,13 @@ impl Feeder {
         // a new tail is asked again where it waits. The tail goes to the take
         // as the facts gave it, which VT checks is still the current one
         // there.
-        if waiting_budget
-            && !woke
-            && self
-                .window
-                .wait
-                .is_some_and(|wait| wait.target == body.0 && wait.tail == tail)
-        {
-            return;
+        if waiting_budget && !woke {
+            let same = |wait: &&mut WriteWait| wait.target == body.0 && wait.tail == tail;
+            if let Some(wait) = self.window.wait.as_mut().filter(same) {
+                // The history's limit may have taken lines of the body.
+                wait.first = first;
+                return;
+            }
         }
         if !waiting_budget {
             self.window_wait_clear();
@@ -1240,7 +1315,8 @@ impl Feeder {
     /// thread's, never added to the feeder's. Then, under `peak_`, the
     /// decision so far with the most bytes waiting, as it counted them; and
     /// under `hold_`, the holds so far that kept output back, and the bytes
-    /// kept now; and under `cause_`, the gatherings so far by their cause.
+    /// kept now; under `cause_`, the gatherings so far by their cause; and
+    /// under `wake_again`, the writes woken that needed none.
     #[cfg(feature = "bench-window")]
     pub(super) fn tell_cycle(&mut self, why: &str) {
         use crate::infrastructure::packer::write_cost;
@@ -1274,10 +1350,12 @@ impl Feeder {
             cycle.holds.stalled,
             self.unreturned,
         );
+        let ms = |ns: u64| ns as f64 / 1e6;
         let gathers = &cycle.gathers;
         let causes = format!(
             "cause_answer={} cause_wake={} cause_wake_joined={} cause_start={} \
-             cause_start_release={} cause_start_joined={} cause_release={} cause_other={}",
+             cause_start_release={} cause_start_joined={} cause_release={} cause_other={} \
+             wake_again={} wake_again_ms={:.1}",
             gathers.by_answer,
             gathers.by_wake,
             gathers.by_wake_joined,
@@ -1286,8 +1364,9 @@ impl Feeder {
             gathers.by_start_joined,
             gathers.by_release,
             gathers.by_other,
+            cycle.again,
+            ms(cycle.again_ns),
         );
-        let ms = |ns: u64| ns as f64 / 1e6;
         let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
         let (facts, facts_ns, bodies) =
             (now.facts - told.facts, now.facts_ns - told.facts_ns, now.bodies - told.bodies);
@@ -1484,9 +1563,10 @@ impl Feeder {
         Some(NoRoom::Missing { room, bytes, held })
     }
 
-    /// A write-budget wake resumes only the waiting window request after a
-    /// fresh decision: whether it does. A late wake without a waiting
-    /// request is ignored.
+    /// A write-budget wake resumes only the waiting window request, after a
+    /// fresh decision or on the last one while it stands
+    /// ([`Feeder::write_again`]): whether it does. A late wake without a
+    /// waiting request is ignored.
     pub(super) fn window_write_wake(&mut self) -> bool {
         if !matches!(self.spilling.phase(), Phase::WaitingBudget { .. })
             || !self.packer.is_waiting(self.sender, Kind::Write)
