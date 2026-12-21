@@ -23,7 +23,7 @@ pub(super) use checkout::{lineage, Lineage};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{
@@ -39,14 +39,17 @@ const HANDSHAKE_LIMIT: usize = 16 << 10;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const CONFIG_READ: &[u8] = b"\"config/read\"";
 
-/// Lives as long as the pane's connection. Dropping it closes the listener
-/// and every link through it.
+/// Lives as long as the pane's connection. Dropping it removes its socket at
+/// once, so no client connects any more, and closes the listener and every
+/// link through it when the runtime next polls them.
 pub(super) struct Relay {
     task: tokio::task::JoinHandle<()>,
+    path: PathBuf,
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
         self.task.abort();
     }
 }
@@ -78,7 +81,10 @@ pub(super) fn start(path: &Path, server: &Path, lineage: Lineage) -> io::Result<
             });
         }
     });
-    Ok(Relay { task })
+    Ok(Relay {
+        task,
+        path: path.to_owned(),
+    })
 }
 
 async fn link(client: UnixStream, server: &Path, lineage: &Lineage) -> io::Result<()> {
