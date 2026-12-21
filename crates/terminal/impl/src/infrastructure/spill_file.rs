@@ -10,7 +10,7 @@
 //! leftover is stuck from the start), each record in one of the two at a
 //! time. What was reserved for a write and not written counts nowhere here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -283,6 +283,9 @@ struct Registry {
     allocated: u64,
     /// How many records take room unknown.
     unmeasured: usize,
+    /// The keys of the failed writes' leftovers among `records`, so a retry
+    /// of their cleanup looks at them alone.
+    leftovers: BTreeSet<FileKey>,
     lifecycle: Lifecycle,
     quota: Option<Arc<Quota>>,
 }
@@ -373,6 +376,9 @@ impl Registry {
         };
         let record_len = record.len();
         self.bytes -= record_len;
+        if matches!(record, Record::Leftover(_)) {
+            self.leftovers.remove(&key);
+        }
         match record.pending() {
             Some(Pending::Held) => self.held -= record_len,
             Some(Pending::Stuck) => self.stuck -= record_len,
@@ -399,6 +405,9 @@ impl Registry {
         match record.allocated() {
             Some(allocated) => self.allocated += allocated,
             None => self.unmeasured += 1,
+        }
+        if matches!(record, Record::Leftover(_)) {
+            self.leftovers.insert(key);
         }
         self.records.insert(key, record);
     }
@@ -729,6 +738,20 @@ impl SpillDir {
             stuck: registry.stuck,
             allocated: (registry.unmeasured == 0).then_some(registry.allocated),
         }
+    }
+
+    /// The full Reserves of the failed writes' leftovers still registered,
+    /// from their own index: no other record and no file is looked at.
+    pub(crate) fn leftovers(&self) -> Vec<Reserve> {
+        self.lock()
+            .leftovers
+            .iter()
+            .map(|key| Reserve {
+                session: key.session,
+                generation: key.generation,
+                id: key.id,
+            })
+            .collect()
     }
 
     /// Whether any complete record still has an active read hold.

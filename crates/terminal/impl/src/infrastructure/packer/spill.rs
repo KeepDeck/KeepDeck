@@ -308,6 +308,53 @@ impl SpillDirs {
         self.publish(sender);
     }
 
+    /// Tries once more to remove what this instance's histories left behind:
+    /// each open pair's failed writes' leftovers, and every closing or
+    /// retained pair's remaining files, which close again. Records of open
+    /// pairs that are still to go stay with their feeder, which asks again
+    /// itself. A leftover removed here keeps its one expected repeat, so a
+    /// late removal of it still hears it removed. Each pair touched publishes
+    /// what remains after.
+    pub(super) fn retry(&mut self) {
+        let senders: Vec<Sender> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| !matches!(entry, Entry::Closed))
+            .map(|(sender, _)| *sender)
+            .collect();
+        for sender in senders {
+            match self.entries.get(&sender) {
+                Some(Entry::Open(dir)) => {
+                    for reserve in dir.leftovers() {
+                        let _ = self.remove_record(sender, reserve, true);
+                    }
+                }
+                // A read ends within one worker job, so a closing pair
+                // still held here is one whose own retry is yet to come.
+                Some(Entry::Closing(closing)) if closing.dir.has_holds() => continue,
+                Some(Entry::Closing(_)) | Some(Entry::Retained(_)) => {
+                    let dir = match self.entries.remove(&sender) {
+                        Some(Entry::Closing(closing)) => closing.dir,
+                        Some(Entry::Retained(dir)) => dir,
+                        _ => unreachable!("the entry was just matched as closing or retained"),
+                    };
+                    self.close_again(sender, dir);
+                }
+                Some(Entry::Closed) | None => continue,
+            }
+            self.publish(sender);
+        }
+    }
+
+    /// Closes `dir` once more: closed when nothing is left, else retained.
+    fn close_again(&mut self, sender: Sender, mut dir: SpillDir) {
+        let entry = match dir.close() {
+            Ok(CloseOutcome::Closed) => Entry::Closed,
+            _ => Entry::Retained(dir),
+        };
+        self.entries.insert(sender, entry);
+    }
+
     fn clear_removal(&mut self, sender: Sender, reserve: Reserve) {
         let key = reserve_key(reserve);
         if let Some(state) = self.removals.get_mut(&sender) {

@@ -61,6 +61,8 @@ enum Job {
     Remove(RemoveWork),
     Read(ReadRequest, ReadEvents),
     Copy(CopyWork),
+    /// Tries again to remove what the histories left behind, then tells.
+    Retry(Box<dyn FnOnce() + Send>),
 }
 
 struct CopyWork {
@@ -225,6 +227,12 @@ impl Worker {
                 QueueEvent::Work(Job::Copy(work)) => {
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| self.read_copy(work)));
                 }
+                QueueEvent::Work(Job::Retry(done)) => {
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                        self.freeing(None, |worker| worker.spill.retry())
+                    }));
+                    let _ = panic::catch_unwind(AssertUnwindSafe(done));
+                }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
                         self.history = Some(path);
@@ -232,20 +240,26 @@ impl Worker {
                 }
                 QueueEvent::Close(sender) => {
                     self.waiting.remove(&sender);
-                    self.freeing(sender, |worker| worker.spill.close(sender));
+                    self.freeing(Some(sender), |worker| worker.spill.close(sender));
                 }
             }
         }
     }
 
-    /// Does `work`, for `sender`. If files are off the disk after it, whoever
-    /// else waits for room is told, and waits no more until its next write
-    /// fails; `sender` hears of its own files by their results.
-    fn freeing<T>(&mut self, sender: PackingSender, work: impl FnOnce(&mut Self) -> T) -> T {
+    /// Does `work`, for `sender` or for none. If files are off the disk after
+    /// it, whoever else waits for room is told, and waits no more until its
+    /// next write fails; `sender` hears of its own files by their results.
+    fn freeing<T>(
+        &mut self,
+        sender: Option<PackingSender>,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let used = self.spill.used_bytes();
         let done = work(self);
         if self.spill.used_bytes() < used {
-            self.waiting.remove(&sender);
+            if let Some(sender) = sender {
+                self.waiting.remove(&sender);
+            }
             for freed in std::mem::take(&mut self.waiting).into_values() {
                 freed();
             }
@@ -295,7 +309,7 @@ impl Worker {
     fn remove(&mut self, work: RemoveWork) {
         let RemoveWork { reserve, reply } = work;
         let sender = sender_for(reserve);
-        let outcome = self.freeing(sender, |worker| {
+        let outcome = self.freeing(Some(sender), |worker| {
             panic::catch_unwind(AssertUnwindSafe(|| worker.spill.remove(sender, reserve)))
                 .unwrap_or_else(|_| {
                     Err(SpillError::Io(io::Error::new(
@@ -365,7 +379,7 @@ impl Worker {
     ) {
         let reserve = job.reserve();
         let sender = sender_for(reserve);
-        self.freeing(sender, |worker| {
+        self.freeing(Some(sender), |worker| {
             let read = panic::catch_unwind(AssertUnwindSafe(|| worker.read_job(sender, kind, job)));
             let (data, removal) = match read {
                 Ok(outcome) => outcome,
@@ -696,6 +710,16 @@ impl Packer {
                 reply: Box::new(reply),
             }),
         )
+    }
+
+    /// Has the worker try once more to remove what this instance's histories
+    /// left behind — the failed writes' leftovers of open terminals and the
+    /// remaining files of closed ones — publish what remains, and then call
+    /// `done`. `false`, and nothing called, when the worker takes no more
+    /// jobs. Nothing here waits for the disk.
+    #[allow(dead_code)]
+    pub(crate) fn retry_cleanup(&self, done: impl FnOnce() + Send + 'static) -> bool {
+        self.submit(Priority::Background, Job::Retry(Box::new(done)))
     }
 
     /// Raises a still-waiting read to the visible queue. A started read has
