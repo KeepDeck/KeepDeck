@@ -81,10 +81,6 @@ export async function startDeckTools({ context }) {
   /** @type {DeckTool[]} */
   let tools = [];
   let listedAs = JSON.stringify(tools);
-  let listing = false;
-  /** A turn began while a listing was on its way: its answer may predate
-   * what that turn should be offered, so one more listing follows it. */
-  let again = false;
   let stopped = false;
   /** @type {string | undefined} */
   let reported;
@@ -121,24 +117,7 @@ export async function startDeckTools({ context }) {
     }
   };
 
-  /** One listing at a time, in order; a trigger that arrives meanwhile is
-   * kept, not dropped. */
-  const relist = async () => {
-    if (stopped) return;
-    if (listing) {
-      again = true;
-      return;
-    }
-    listing = true;
-    try {
-      do {
-        again = false;
-        await listOnce();
-      } while (again && !stopped);
-    } finally {
-      listing = false;
-    }
-  };
+  const relist = oneAtATime(listOnce, () => stopped);
 
   await registerTools(context, () => tools, (name, args, call) =>
     ask("tools/call", { name, arguments: args }, call.signal));
@@ -154,6 +133,31 @@ export async function startDeckTools({ context }) {
       for (const connection of open) connection.destroy();
       open.clear();
     },
+  };
+}
+
+/** `run`, one at a time and in order: a trigger that arrives while one is on
+ * its way is kept, not dropped — that one's answer may predate what the
+ * trigger asks for, so one more run follows it.
+ * @param {() => Promise<void>} run @param {() => boolean} stopped */
+export function oneAtATime(run, stopped) {
+  let running = false;
+  let again = false;
+  return async () => {
+    if (stopped()) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        await run();
+      } while (again && !stopped());
+    } finally {
+      running = false;
+    }
   };
 }
 

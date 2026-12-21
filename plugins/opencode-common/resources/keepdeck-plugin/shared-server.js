@@ -1,6 +1,7 @@
 // @ts-check
 // The server proposes calls. It never has a deck socket, credential or role.
 import { createServer } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools } from "./deck-tools.js";
@@ -9,7 +10,8 @@ import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
- * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, pending: Map<number,(reply?: unknown)=>void> }} Peer */
+ * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, fetched: number,
+ * refreshing: boolean, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
 /** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
  * @param {string} path */
@@ -20,6 +22,8 @@ export async function servePanels(context, path) {
   /** @type {Set<import("node:net").Socket>} */
   const sockets = new Set();
   let next = 0;
+  /** Stamps each catalog in the order the terminals fetched it. */
+  let fetches = 0;
   let closed = false;
   let catalogReady = false;
   const reload = async () => {
@@ -79,7 +83,7 @@ export async function servePanels(context, path) {
 
   const listener = createServer((socket) => {
     /** @type {Peer} */
-    const peer = { socket, session: null, revision: 0, tools: [], library: false, pending: new Map() };
+    const peer = { socket, session: null, revision: 0, tools: [], library: false, fetched: 0, refreshing: false, pending: new Map() };
     sockets.add(socket);
     readFrames(socket, (frame) => {
       if (frame.kind === "skills" && !peer.release) {
@@ -108,6 +112,23 @@ export async function servePanels(context, path) {
       } else if (frame.kind === "catalog") {
         peer.tools = deckCatalog(frame.reply);
         peer.library = frame.library === true;
+        // An empty list — a refused or failed listing — says nothing of what
+        // the deck offers: it is never the newest and asks no one to fetch.
+        peer.fetched = peer.tools.length > 0 ? ++fetches : 0;
+        // The deck's list is the same for every caller but changes at run
+        // time (a feature turned on, its socket up). The newest fetch is
+        // what the deck offers now: a terminal holding another list fetches
+        // again, so the calls its session is offered are ones it takes. The
+        // fetch a refresh asked for asks none in turn: a list that stayed
+        // different per terminal must not set them asking each other.
+        const answersRefresh = peer.refreshing;
+        peer.refreshing = false;
+        for (const other of answersRefresh || peer.fetched === 0 ? [] : peers) {
+          if (other === peer || other.fetched === 0 || other.socket.destroyed ||
+              isDeepStrictEqual(other.tools, peer.tools)) continue;
+          other.refreshing = true;
+          send(other.socket, { kind: "refresh" });
+        }
         void reload();
       } else if (frame.kind === "answer" && typeof frame.seq === "number" && frame.revision === peer.revision) {
         peer.pending.get(frame.seq)?.(frame.reply);
@@ -121,9 +142,12 @@ export async function servePanels(context, path) {
     });
   });
   listener.on("error", () => { for (const socket of sockets) socket.destroy(); });
+  /** The newest list any live terminal fetched — never the first one
+   * admitted, which may have fetched before the deck listed everything. */
   function catalog() {
     const live = [...peers];
-    const tools = live.find((peer) => peer.tools.length)?.tools ?? [];
+    const newest = live.filter((peer) => peer.fetched > 0).sort((a, b) => b.fetched - a.fetched)[0];
+    const tools = newest?.tools ?? [];
     return live.some((peer) => peer.library) ? [...tools, ...LIBRARY_TOOLS] : tools;
   }
   /** @param {Peer} peer @param {string} name */

@@ -3,7 +3,7 @@
 import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV } from "./deck-socket.js";
-import { NAMESPACE, request, toolKey } from "./deck-tools.js";
+import { NAMESPACE, oneAtATime, request, toolKey } from "./deck-tools.js";
 import { deckCatalog, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
 import { isRecord } from "./guards.js";
 import { channelPath, readFrames, send } from "./shared-channel.js";
@@ -94,7 +94,10 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
     cancel();
     if (connection) send(connection, { kind: "route", revision, session });
   };
-  async function catalog() {
+  /** One fetch at a time, so this terminal's lists reach the server in the
+   * order it asked for them. */
+  const catalog = oneAtATime(fetchCatalog, () => closed);
+  async function fetchCatalog() {
     const socket = connection;
     if (!socket || !admitted) return;
     try {
@@ -174,6 +177,8 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
         return;
       }
       if (!admitted) return;
+      // The server heard a newer list than this terminal's: fetch again.
+      if (frame.kind === "refresh") return void catalog();
       const seq = frame.seq;
       if (typeof seq !== "number") return;
       if (frame.kind === "receipt" && typeof frame.sessionID === "string") {
