@@ -769,14 +769,22 @@ fn a_search_s_hits_are_tinted_on_the_shown_rows_alone_under_the_selection_and_th
     let mut em = screen(6, 2, b"ab\r\nab ab\r\ncd ab\r\nzz");
     let found = found_on(&mut em, "ab");
     assert_eq!(found.count(), 4);
-    let found_hits = found.shown(&mut em, LineNo(1)..=LineNo(2));
+    // Lines 1 and 2 whole: the text's end, the start of line 3, is not in it.
+    let shown = TextPoint {
+        line: LineNo(1),
+        col: 0,
+    }..TextPoint {
+        line: LineNo(3),
+        col: 0,
+    };
+    let found_hits = found.tinted(&found.shown(&mut em, shown));
     let link = Highlight {
         kind: HighlightKind::Link,
         ..selection((1, 0), (1, 2))
     };
     let laid = [selection((2, 0), (2, 5)), link];
     let overlay = Overlay {
-        found: Some(&found_hits),
+        found: Some(found_hits.as_slice()),
         ..focused(&laid)
     };
     let f = build(em.view(), at(1, 0.0), 2, &theme(), &overlay).frame;
