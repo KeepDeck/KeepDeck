@@ -233,7 +233,7 @@ impl LineStore {
         };
         let geometry = match geometry {
             Ok(max_cells) => match usize::try_from(max_cells) {
-                Ok(max_cells) if max_cells <= self.width => Ok(max_cells),
+                Ok(cells) if cells <= self.width => Ok(max_cells),
                 _ => Err(ReleaseRefusal::Width),
             },
             Err(refusal) => Err(refusal),

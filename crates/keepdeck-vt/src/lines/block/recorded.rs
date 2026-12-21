@@ -164,14 +164,6 @@ impl Held {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn packed(&self) -> Option<&Arc<Packed>> {
-        match &self.body {
-            HeldBody::Packed(packed) => Some(packed),
-            HeldBody::Released => None,
-        }
-    }
-
     pub(super) fn release_body(&mut self) {
         self.body = HeldBody::Released;
     }
@@ -245,8 +237,10 @@ impl Held {
     }
 
     pub(super) fn set_rows(&mut self, index: usize, rows: u32) {
+        // The start read beside the lines borrowed: two fields, as in
+        // `into_slice`, where `offset` would borrow the whole block.
         match &mut self.lines {
-            HeldLines::Lines(lines) => lines[self.offset(index)].rows = rows,
+            HeldLines::Lines(lines) => lines[index - self.start].rows = rows,
             HeldLines::Simple { .. } => {}
         }
     }
