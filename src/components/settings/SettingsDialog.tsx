@@ -42,11 +42,11 @@ export function SettingsDialog({
   const installed = useInstalledPlugins(pluginHost);
   const contributed = useContributions(pluginRegistries.settingsSections);
   const featureCatalog = buildAgentFeatureCatalog(installed);
-  const appSections: { id: string; label: string; body: ReactNode }[] =
+  const appSections: { id: string; label: string; body: (active: boolean) => ReactNode }[] =
     SETTINGS_SECTIONS.map((s) => ({
       id: s.id,
       label: s.label,
-      body: <s.Component />,
+      body: (active) => <s.Component active={active} />,
     }));
   // One section per installed plugin, cli agents first (they are what the
   // deck runs) — mirroring the old list's grouping as nav order.
@@ -55,7 +55,7 @@ export function SettingsDialog({
     .map((plugin) => ({
       id: `plugin:${plugin.manifest.id}`,
       label: plugin.manifest.name,
-      body: (
+      body: () => (
         <PluginPage
           plugin={plugin}
           section={sectionFor(contributed, plugin.manifest.id)}
@@ -145,7 +145,7 @@ export function SettingsDialog({
               className="settings__section"
               hidden={s.id !== active.id}
             >
-              {s.body}
+              {s.body(s.id === active.id)}
             </div>
           ))}
         </div>

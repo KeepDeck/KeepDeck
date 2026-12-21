@@ -1133,6 +1133,9 @@ export function createPluginManager(
     /** Let go of every terminal a plugin kept in a workspace the lifecycle
      * forgot — the plugins' owner of the machine's commands carries it. */
     releasePluginTerminals: pluginSessions.releaseWorkspace,
+    /** Whose terminal a session is, for naming it — the plugin and the
+     * workspace it was started in. */
+    pluginTerminalOwner: pluginSessions.ownerOf,
     pluginHost,
     externalPluginInfo,
     bootstrapPlugins,
