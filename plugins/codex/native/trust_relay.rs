@@ -155,6 +155,11 @@ async fn pump(
             None
         };
         let whole_text = header[0] == 0x81;
+        if whole_text && length > READ_LIMIT {
+            // Passed unread: a configuration this large would reach the TUI as
+            // the server sent it, so say so.
+            log::debug!("Codex trust relay passes a {length}-byte message unread");
+        }
         if !whole_text || length > READ_LIMIT {
             to.write_all(&encode_header(header[0], length, mask))
                 .await?;

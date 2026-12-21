@@ -1,14 +1,19 @@
 //! The decision a folder inherits, read from a `config/read` result the way
-//! the Codex server reads its saved projects (config/src/loader decision_for_dir,
-//! rust-v0.179.0): the folder's own entry, then its checkout's, then its main
-//! checkout's, each matched under any spelling of the same path.
+//! the Codex server decides a folder's trust (config/src/loader
+//! decision_for_dir, rust-v0.179.0): the folder's own entry, then its
+//! checkout's, then its main checkout's, each matched under any spelling of
+//! the same path. The server's sandbox and approval defaults skip the
+//! checkout; the two orders differ only for a subfolder of a linked worktree
+//! whose worktree has an entry of its own, and there this one may save
+//! untrusted where the defaults would ask: it fails closed.
 use super::checkout::Lineage;
-use serde_json::{json, Map, Value};
-use std::path::Path;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// Saves the decision the server would apply under `cwd`, the TUI's exact
-/// spelling of the pane's folder, unless that spelling has one already. True
-/// when the result changed.
+/// spelling of the pane's folder. A decision under that spelling stands,
+/// unless another spelling of the folder says untrusted. True when the
+/// result changed.
 pub(super) fn inherit(result: &mut Value, cwd: &str, lineage: &Lineage) -> bool {
     let Some(projects) = result
         .get_mut("config")
@@ -17,25 +22,38 @@ pub(super) fn inherit(result: &mut Value, cwd: &str, lineage: &Lineage) -> bool 
     else {
         return false;
     };
-    if level(projects.get(cwd)).is_some() {
-        return false;
+    let decided: Vec<(PathBuf, &str)> = projects
+        .iter()
+        .filter_map(|(key, project)| {
+            Some((Path::new(key).canonicalize().ok()?, level(Some(project))?))
+        })
+        .collect();
+    let found = match level(projects.get(cwd)) {
+        Some(own) => match saved(&decided, &lineage.cwd) {
+            Some(UNTRUSTED) if own != UNTRUSTED => UNTRUSTED,
+            _ => return false,
+        },
+        None => match [&lineage.cwd, &lineage.checkout, &lineage.root]
+            .into_iter()
+            .find_map(|path| saved(&decided, path))
+        {
+            Some(found) => found,
+            None => return false,
+        },
     }
-    let Some(saved) = [&lineage.cwd, &lineage.checkout, &lineage.root]
-        .into_iter()
-        .find_map(|path| saved(projects, path).map(str::to_owned))
-    else {
-        return false;
-    };
+    .to_owned();
     match projects.get_mut(cwd).and_then(Value::as_object_mut) {
         Some(project) => {
-            project.insert("trust_level".into(), json!(saved));
+            project.insert("trust_level".into(), json!(found));
         }
         None => {
-            projects.insert(cwd.to_owned(), json!({ "trust_level": saved }));
+            projects.insert(cwd.to_owned(), json!({ "trust_level": found }));
         }
     }
     true
 }
+
+const UNTRUSTED: &str = "untrusted";
 
 fn level(project: Option<&Value>) -> Option<&str> {
     project?["trust_level"].as_str()
@@ -43,16 +61,16 @@ fn level(project: Option<&Value>) -> Option<&str> {
 
 /// The decision saved for `path` under any of its spellings. Where two
 /// spellings disagree, untrusted wins.
-fn saved<'a>(projects: &'a Map<String, Value>, path: &Path) -> Option<&'a str> {
-    let mut levels = projects
+fn saved<'a>(decided: &[(PathBuf, &'a str)], path: &Path) -> Option<&'a str> {
+    let mut levels = decided
         .iter()
-        .filter(|(key, _)| Path::new(key).canonicalize().is_ok_and(|key| key == path))
-        .filter_map(|(_, project)| level(Some(project)));
+        .filter(|(key, _)| key == path)
+        .map(|(_, level)| *level);
     let first = levels.next()?;
-    Some(if first == "untrusted" {
+    Some(if first == UNTRUSTED {
         first
     } else {
-        levels.find(|l| *l == "untrusted").unwrap_or(first)
+        levels.find(|l| *l == UNTRUSTED).unwrap_or(first)
     })
 }
 
@@ -146,6 +164,28 @@ mod tests {
                 "untrusted"
             );
         }
+    }
+
+    #[test]
+    fn a_folders_own_trust_gives_way_only_to_its_own_untrusted_spelling() {
+        let repo = repo();
+        let lineage = lineage(&repo.worktree).unwrap();
+        let worktree = text(&repo.worktree);
+        let spelled = repo.dir.path().join("worktree");
+        let mut read = result(json!({
+            worktree: {"trust_level": "trusted"},
+            text(&spelled): {"trust_level": "untrusted"},
+        }));
+        assert!(inherit(&mut read, worktree, &lineage));
+        assert_eq!(
+            read["config"]["projects"][worktree]["trust_level"],
+            "untrusted"
+        );
+        // The main checkout's untrusted does not override the folder's own.
+        let projects = json!({worktree: {"trust_level": "trusted"}, text(&repo.root): {"trust_level": "untrusted"}});
+        let mut read = result(projects.clone());
+        assert!(!inherit(&mut read, worktree, &lineage));
+        assert_eq!(read, result(projects));
     }
 
     #[test]
