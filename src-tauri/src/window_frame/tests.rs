@@ -258,24 +258,29 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
     // machine holds then is what it asked the window built from.
     let asked = Arc::new(Mutex::new(Vec::new()));
     let asking = Arc::clone(&asked);
-    let (main_thread, label, windows) = test_app::meet(
-        move |journal| {
-            let home = crate::paths::keepdeck_home().expect("the test's home");
-            std::fs::write(
-                home.join(WINDOW_FILE),
-                r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":false}"#,
-            )
-            .unwrap();
-            crate::tests::mock_app(journal, move |app| {
-                let saved = app.state::<WindowFrame>().state().borrow().value.saved;
-                asking.lock().unwrap().push((thread::current().id(), saved));
-                Vec::new()
-            })
-        },
-        |app, window| {
+    let home = crate::paths::keepdeck_home().expect("the test's home");
+    std::fs::write(
+        home.join(WINDOW_FILE),
+        r#"{"v":1,"rect":{"x":10.0,"y":20.0,"width":1000.0,"height":700.0},"fullscreen":false}"#,
+    )
+    .unwrap();
+    let journal = tempfile::tempdir().unwrap();
+    let app = crate::tests::mock_app(journal.path(), move |app| {
+        let saved = app.state::<WindowFrame>().state().borrow().value.saved;
+        asking.lock().unwrap().push((thread::current().id(), saved));
+        Vec::new()
+    });
+    let met = Arc::new(Mutex::new(None));
+    let meeting = Arc::clone(&met);
+    // Run to the loop's end, a second of its sleep: a build asked twice is
+    // queued behind the first, and only a later pass takes it.
+    test_app::run_with_main_window(
+        app,
+        move |app, window| {
             let windows: Vec<String> = app.webview_windows().into_keys().collect();
-            (thread::current().id(), window.label().to_owned(), windows)
+            *meeting.lock().unwrap() = Some((window.label().to_owned(), windows));
         },
+        |_, _| (),
     );
 
     let kept = Frame {
@@ -289,9 +294,10 @@ fn the_app_s_window_is_built_by_its_machine_from_the_frame_kept() {
     };
     assert_eq!(
         *asked.lock().unwrap(),
-        [(main_thread, kept)],
+        [(thread::current().id(), kept)],
         "read once, on the main thread, as the frame kept is built"
     );
+    let (label, windows) = met.lock().unwrap().take().expect("the window came");
     assert_eq!(label, MAIN);
     assert_eq!(windows, [MAIN], "the app's one window is the machine's");
 }

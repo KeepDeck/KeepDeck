@@ -42,8 +42,8 @@ pub fn page<R: Runtime>(_: &WebviewWindow<R>, view: Size) -> tauri::Result<Size>
 
 /// The window the app's machine built, once the machine says so — its
 /// phase has a view — from the slot the hook filled before it told the
-/// machine. Asked off the main thread, where the hook runs, once the app's
-/// setup has run.
+/// machine. Asked once the app's setup has run: off the main thread, where
+/// the hook runs, or on it once the hook has.
 pub fn main_window<R: Runtime>(app: &AppHandle<R>) -> WebviewWindow<R> {
     let mut states = app.state::<WindowFrame>().state();
     let told = tauri::async_runtime::block_on(async move {
@@ -68,6 +68,10 @@ pub fn main_window<R: Runtime>(app: &AppHandle<R>) -> WebviewWindow<R> {
 /// run too; a test's home (`paths::keepdeck_home`) is that thread's.
 /// Answered as soon as `read` is done: the test runtime's loop sleeps a
 /// second after each message it takes, and its end is waited for by nobody.
+/// So what the main thread is asked after the window was built is not seen
+/// here — a test of that runs the loop to its end
+/// ([`run_with_main_window`]) — and an app still up as the test process
+/// ends leaves its temporary folders behind.
 #[cfg(test)]
 pub fn meet<T: Send + 'static>(
     build: impl FnOnce(&std::path::Path) -> tauri::App<MockRuntime> + Send + 'static,
@@ -101,11 +105,18 @@ pub fn run_with_main_window(
     let mut with = Some(with);
     let started = std::time::Instant::now();
     app.run(move |app, event| {
+        if matches!(event, tauri::RunEvent::Ready) {
+            asked_for(app);
+        }
         if matches!(event, tauri::RunEvent::MainEventsCleared) && with.is_some() {
             // Once the hook, on this thread, has filled the slot, the
             // machine has only to say so: waited for here, not a pass of
-            // the loop later.
-            if app.state::<MainWindow<MockRuntime>>().get().is_some() {
+            // the loop later. A machine told with the slot unfilled is
+            // `main_window`'s to refuse.
+            let slotted = app.state::<MainWindow<MockRuntime>>().get().is_some();
+            let states = app.state::<WindowFrame>().state();
+            let told = states.borrow().value.phase().view.is_some();
+            if slotted || told {
                 let main = main_window(app);
                 if let Some(with) = with.take() {
                     with(app, &main);
@@ -116,5 +127,18 @@ pub fn run_with_main_window(
             }
         }
         on_event(app, event);
+    });
+}
+
+/// Waits until the window's machine has read the frame kept and asks for
+/// its window, so that the loop's first pass most often finds the build
+/// queued: missed by that pass, it waits out the loop's second.
+#[cfg(test)]
+fn asked_for(app: &AppHandle<MockRuntime>) {
+    use keepdeck_window::domain::machine::Phase;
+    let mut states = app.state::<WindowFrame>().state();
+    let _ = tauri::async_runtime::block_on(async move {
+        let read = states.wait_for(|at| at.value.phase != Phase::Loading);
+        tokio::time::timeout(PATIENCE, read).await.map(|_| ())
     });
 }
