@@ -60,7 +60,7 @@ use std::thread::{self, JoinHandle};
 
 use keepdeck_lifecycle_api::SessionId;
 
-pub use self::cleanup::{Answered, Cleanup, CleanupReport};
+pub use self::cleanup::{Answered, Cleanup, CleanupReport, SessionAnswer};
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer, RetryAnswer};
@@ -150,7 +150,9 @@ pub enum Took {
 }
 
 /// What a cleanup of one terminal's history came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Cleared {
     /// The oldest history whose records are all on the disk went, and its
     /// files are to go; the views are shown anew. `kept` when whole records
@@ -168,7 +170,9 @@ pub enum Cleared {
 }
 
 /// What an ask to remove a terminal's stuck history files again came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Retried {
     /// Each file whose removal got stuck is asked to go once more; no line
     /// of the history went for it.

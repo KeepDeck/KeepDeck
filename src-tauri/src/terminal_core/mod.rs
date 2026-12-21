@@ -52,7 +52,7 @@ use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::infrastructure::packer::HistoryUsage;
-use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
+use keepdeck_terminal::infrastructure::terminals::{Cleanup, CleanupReport, Out, Terminals, Took};
 use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
 use serde::Serialize;
@@ -162,6 +162,18 @@ pub enum HistoryStorage {
     Preparing,
     Unavailable,
     Ready { usage: HistoryUsage },
+}
+
+/// What a cleanup of the history the page asked came to: the terminals were
+/// not there to ask — before the page's claim, or shutting down — or the
+/// report of every terminal open then, with what remains on the disk when
+/// the worker could tell it.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum HistoryCleanup {
+    Unavailable,
+    Done { report: CleanupReport },
 }
 
 /// Why a page life's claim was not answered: a code, for whoever words it.
@@ -493,6 +505,26 @@ impl TerminalCore {
         }
     }
 
+    /// Cleans the history of every terminal up as `cleanup` says, and answers
+    /// what came of it once each was asked and the worker tried what was
+    /// left. Unavailable when there are no window's terminals to ask, or the
+    /// report never comes. Whoever reports only hands it over: no worker or
+    /// feeder waits here, and no lock is held across the wait.
+    pub async fn clean_history(&self, cleanup: Cleanup) -> HistoryCleanup {
+        let Some(terminals) = self.terminals() else {
+            return HistoryCleanup::Unavailable;
+        };
+        let (answer, answered) = oneshot::channel();
+        terminals.clean_history(cleanup, move |report| {
+            let _ = answer.send(report);
+        });
+        drop(terminals);
+        match answered.await {
+            Ok(report) => HistoryCleanup::Done { report },
+            Err(_) => HistoryCleanup::Unavailable,
+        }
+    }
+
     /// The window's terminals, taken out of the lock: a terminal's output
     /// may wait for its feeder, and a wait under the lock would hold every
     /// door — the release that ends such a wait too.
@@ -693,6 +725,18 @@ pub fn term_history_limit(core: tauri::State<'_, TerminalCore>, rows: usize) {
 #[tauri::command]
 pub fn term_history_usage(core: tauri::State<'_, TerminalCore>) -> HistoryStorage {
     core.history_usage()
+}
+
+/// Cleans the history of every terminal up — clears it, or only tries the
+/// files whose removal failed again, as the page says — and answers the
+/// report. Never an error: an async door that borrows the app's state answers
+/// a `Result`.
+#[tauri::command]
+pub async fn term_clean_history(
+    core: tauri::State<'_, TerminalCore>,
+    cleanup: Cleanup,
+) -> Result<HistoryCleanup, String> {
+    Ok(core.clean_history(cleanup).await)
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.

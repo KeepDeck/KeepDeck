@@ -8,14 +8,18 @@
 use std::sync::{Arc, Mutex};
 
 use keepdeck_lifecycle_api::SessionId;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::feeder::{ClearAnswer, Inbound, RetryAnswer};
 use super::{Cleared, Retried, Terminals};
 use crate::infrastructure::packer::{HistoryUsage, Packer};
 use crate::infrastructure::render_loop::lock;
 
-/// What a cleanup of every terminal does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a cleanup of every terminal does: always said, never assumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Cleanup {
     /// Each terminal drops its oldest history whose records are on the disk,
     /// and the stuck files are tried again.
@@ -26,21 +30,33 @@ pub enum Cleanup {
 }
 
 /// What one terminal answered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
 pub enum Answered {
-    Cleared(Cleared),
-    Retried(Retried),
+    Cleared { cleared: Cleared },
+    Retried { retried: Retried },
+}
+
+/// One terminal open when the cleanup asked, and its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
+pub struct SessionAnswer {
+    pub session: SessionId,
+    pub answer: Answered,
 }
 
 /// What a cleanup of every terminal came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "terminal/")]
 pub struct CleanupReport {
     /// Each terminal open when it was asked, with its answer.
-    pub answers: Vec<(SessionId, Answered)>,
-    /// At least one terminal left whole records on the disk older than its
-    /// protected tail, behind history in memory alone: a cleanup partial for
-    /// that reason of its own.
-    pub kept: bool,
+    pub answers: Vec<SessionAnswer>,
+    /// For a [`Cleanup::Clear`], whether at least one terminal left whole
+    /// records on the disk older than its protected tail, behind history in
+    /// memory alone: a cleanup partial for that reason of its own. None for
+    /// a [`Cleanup::Retry`], which asks nothing of it.
+    pub kept: Option<bool>,
     /// What the history files take after the worker's try, as it published
     /// it: what remains, with what waits for a read, what failed and what is
     /// retained. None when the worker takes no more work: nothing was tried
@@ -51,7 +67,7 @@ pub struct CleanupReport {
 /// The answers still to come, and who hears the report.
 struct Gathering {
     left: usize,
-    answers: Vec<(SessionId, Answered)>,
+    answers: Vec<SessionAnswer>,
     done: Option<Box<dyn FnOnce(CleanupReport) + Send>>,
 }
 
@@ -76,7 +92,7 @@ impl Terminals {
             .collect();
         let packer = Arc::clone(&self.common.packer);
         if open.is_empty() {
-            finish(packer, Vec::new(), Box::new(done));
+            finish(packer, cleanup, Vec::new(), Box::new(done));
             return;
         }
         let gathering = Arc::new(Mutex::new(Gathering {
@@ -87,15 +103,17 @@ impl Terminals {
         for (session, inbox) in open {
             let gathering = Arc::clone(&gathering);
             let packer = Arc::clone(&packer);
-            let tell = move |answered: Answered| heard(&gathering, packer, session, answered);
+            let tell = move |answer: Answered| {
+                heard(&gathering, packer, cleanup, SessionAnswer { session, answer })
+            };
             // A feeder gone since drops the ask, which answers closed.
             let _ = match cleanup {
                 Cleanup::Clear => inbox.send(Inbound::Clear(ClearAnswer::new(
-                    move |cleared| tell(Answered::Cleared(cleared)),
+                    move |cleared| tell(Answered::Cleared { cleared }),
                     Cleared::Closed,
                 ))),
                 Cleanup::Retry => inbox.send(Inbound::RetryRemovals(RetryAnswer::new(
-                    move |retried| tell(Answered::Retried(retried)),
+                    move |retried| tell(Answered::Retried { retried }),
                     Retried::Closed,
                 ))),
             };
@@ -107,12 +125,12 @@ impl Terminals {
 fn heard(
     gathering: &Mutex<Gathering>,
     packer: Arc<Packer>,
-    session: SessionId,
-    answered: Answered,
+    cleanup: Cleanup,
+    answer: SessionAnswer,
 ) {
     let last = {
         let mut gathering = lock(gathering);
-        gathering.answers.push((session, answered));
+        gathering.answers.push(answer);
         gathering.left = gathering.left.saturating_sub(1);
         if gathering.left > 0 {
             return;
@@ -123,7 +141,7 @@ fn heard(
             .map(|done| (std::mem::take(&mut gathering.answers), done))
     };
     if let Some((answers, done)) = last {
-        finish(packer, answers, done);
+        finish(packer, cleanup, answers, done);
     }
 }
 
@@ -132,14 +150,19 @@ fn heard(
 /// it takes no more work.
 fn finish(
     packer: Arc<Packer>,
-    answers: Vec<(SessionId, Answered)>,
+    cleanup: Cleanup,
+    answers: Vec<SessionAnswer>,
     done: Box<dyn FnOnce(CleanupReport) + Send>,
 ) {
-    let kept = answers.iter().any(|(_, answered)| {
-        matches!(
-            answered,
-            Answered::Cleared(Cleared::Applied { kept: true } | Cleared::Nothing { kept: true })
-        )
+    let kept = (cleanup == Cleanup::Clear).then(|| {
+        answers.iter().any(|answered| {
+            matches!(
+                answered.answer,
+                Answered::Cleared {
+                    cleared: Cleared::Applied { kept: true } | Cleared::Nothing { kept: true }
+                }
+            )
+        })
     });
     // Shared by the job and the refusal: whichever runs takes it.
     let pending = Arc::new(Mutex::new(Some((answers, done))));
