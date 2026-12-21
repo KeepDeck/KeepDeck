@@ -252,6 +252,10 @@ impl Feeder {
             Some(screen) => screen.finish_spill(receipt),
             None => Finished::Stale,
         };
+        #[cfg(feature = "bench-window")]
+        if status == Finished::Accepted {
+            self.cycle_written();
+        }
         Event::Finished {
             attempt,
             reserve,

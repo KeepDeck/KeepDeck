@@ -38,6 +38,33 @@ mod cut_trace {
     use std::time::Instant;
 
     pub(super) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+    /// What one terminal's write cycle cost so far, in fixed counters: the
+    /// window facts gathered — how often, how long, over how many bodies —
+    /// and the records it finished; with the totals of the last line told,
+    /// so each line tells its stretch too.
+    #[derive(Default)]
+    pub(super) struct Cycle {
+        pub(super) now: Totals,
+        pub(super) told: Totals,
+        /// Records finished and accepted.
+        pub(super) written: u64,
+        /// Whether a cut was told.
+        pub(super) cut: bool,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct Totals {
+        pub(super) facts: u64,
+        pub(super) facts_ns: u64,
+        pub(super) bodies: u64,
+        pub(super) jobs: u64,
+        pub(super) prepare_ns: u64,
+        pub(super) file_ns: u64,
+    }
+
+    /// How many finished records make one stretch.
+    pub(super) const STRETCH: u64 = 512;
 }
 
 /// Displayed history rows protected from memory pressure by the Pane window:
@@ -137,6 +164,9 @@ pub(super) struct WindowDriver {
     /// the next one tells what the history's limit took in between.
     #[cfg(feature = "bench-window")]
     traced: Option<LineNo>,
+    /// What the write cycle cost so far ([`Feeder::tell_cycle`]).
+    #[cfg(feature = "bench-window")]
+    cycle: cut_trace::Cycle,
 }
 
 impl WindowDriver {
@@ -162,6 +192,8 @@ impl WindowDriver {
                 std::sync::LazyLock::force(&cut_trace::START);
                 None
             },
+            #[cfg(feature = "bench-window")]
+            cycle: cut_trace::Cycle::default(),
         }
     }
 
@@ -454,10 +486,16 @@ impl Feeder {
         let woke = self.window.wake;
 
         let rows = WINDOW_ROWS;
+        // The facts gathered are timed from VT's pass, its protected tail
+        // included, to the domain's facts made of it.
+        #[cfg(feature = "bench-window")]
+        let facts_started = Instant::now();
         let mut raw = match &self.screen {
             Some(screen) => screen.window_facts(rows),
             None => return,
         };
+        #[cfg(feature = "bench-window")]
+        let bodies = raw.bodies.len();
         for body in &mut raw.bodies {
             if self.window.no_job.contains(&body.id) {
                 body.executable = false;
@@ -476,6 +514,15 @@ impl Feeder {
             WindowBoundary::NotReady | WindowBoundary::FrameOpen => None,
         };
         let mut facts = Facts::from_vt(raw);
+        #[cfg(feature = "bench-window")]
+        {
+            let totals = &mut self.window.cycle.now;
+            totals.facts += 1;
+            totals.facts_ns = totals.facts_ns.saturating_add(
+                u64::try_from(facts_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            );
+            totals.bodies += bodies as u64;
+        }
         facts.room = self.no_room();
         if let Some(memory) = facts.memory() {
             self.window.protected = tail.and_then(|tail| tail.first());
@@ -612,6 +659,61 @@ impl Feeder {
         Some(outcome)
     }
 
+    /// A record of the write cycle finished and accepted, in a bench build
+    /// only: every [`cut_trace::STRETCH`] of them, the cycle's cost told.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn cycle_written(&mut self) {
+        self.window.cycle.written += 1;
+        if self.window.cycle.written % cut_trace::STRETCH == 0 {
+            self.tell_cycle("written");
+        }
+    }
+
+    /// One `kd-write-cycle` line on the standard error: why it is told, the records finished, the window facts gathered
+    /// — calls, time, bodies they held — and the worker's spill writes, each
+    /// so far and since the last line; the history's held lines now. The
+    /// worker's time is its own thread's, never added to the feeder's.
+    #[cfg(feature = "bench-window")]
+    fn tell_cycle(&mut self, why: &str) {
+        use crate::infrastructure::packer::write_cost;
+        use std::sync::atomic::Ordering::Relaxed;
+        let cycle = &mut self.window.cycle;
+        cycle.now.jobs = write_cost::JOBS.load(Relaxed);
+        cycle.now.prepare_ns = write_cost::PREPARE_NS.load(Relaxed);
+        cycle.now.file_ns = write_cost::FILE_NS.load(Relaxed);
+        let (now, told) = (cycle.now, cycle.told);
+        cycle.told = now;
+        let written = cycle.written;
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let per = |ns: u64, n: u64| if n == 0 { 0.0 } else { ns as f64 / 1e3 / n as f64 };
+        let (facts, facts_ns, bodies) =
+            (now.facts - told.facts, now.facts_ns - told.facts_ns, now.bodies - told.bodies);
+        let (jobs, prepare_ns, file_ns) =
+            (now.jobs - told.jobs, now.prepare_ns - told.prepare_ns, now.file_ns - told.file_ns);
+        let held = self.screen.as_ref().map(|screen| {
+            let view = screen.view();
+            view.live().0.saturating_sub(view.first().0)
+        });
+        eprintln!(
+            "kd-write-cycle t={:.3} session={} generation={} at={why} written={written} held_lines={} facts={} facts_ms={:.1} facts_us_per_call={:.1} bodies_per_call={:.1} worker_writes={} worker_prepare_ms={:.1} worker_file_ms={:.1} stretch_facts={facts} stretch_facts_us_per_call={:.1} stretch_bodies_per_call={:.1} stretch_worker_writes={jobs} stretch_worker_prepare_us_per_write={:.1} stretch_worker_file_us_per_write={:.1}",
+            cut_trace::START.elapsed().as_secs_f64(),
+            self.session.0,
+            self.sender.generation,
+            held.map_or("-".to_string(), |held| held.to_string()),
+            now.facts,
+            ms(now.facts_ns),
+            per(now.facts_ns, now.facts),
+            if now.facts == 0 { 0.0 } else { now.bodies as f64 / now.facts as f64 },
+            now.jobs,
+            ms(now.prepare_ns),
+            ms(now.file_ns),
+            per(facts_ns, facts),
+            if facts == 0 { 0.0 } else { bodies as f64 / facts as f64 },
+            per(prepare_ns, jobs),
+            per(file_ns, jobs),
+        );
+    }
+
     /// One line on the standard error for a cut the policy chose and VT
     /// applied — `trim`, `make-room` or `evict` through `through` — in a
     /// bench build only: by what `facts` held when it was decided, every
@@ -633,6 +735,10 @@ impl Feeder {
             Some(WindowOutcome::AppliedNeed(_)) => "applied-need",
             Some(WindowOutcome::Deferred | WindowOutcome::Stale) | None => return,
         };
+        if !self.window.cycle.cut {
+            self.window.cycle.cut = true;
+            self.tell_cycle("first-cut");
+        }
         let first_after = self.screen.as_ref().map(|screen| screen.view().first());
         let since = std::mem::replace(&mut self.window.traced, first_after);
         let memory = facts.memory();

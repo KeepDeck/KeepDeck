@@ -24,6 +24,33 @@ mod queue;
 mod spill;
 mod usage;
 
+/// What the worker's spill writes cost, in a bench build only: the jobs it
+/// ran, the time each took to prepare its record (geometry and CRC) and to
+/// write it to its file — its own thread's time, summed over every
+/// terminal. Counted with one relaxed add each, nothing kept per job.
+#[cfg(feature = "bench-window")]
+pub(crate) mod write_cost {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+
+    pub(crate) static JOBS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PREPARE_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static FILE_NS: AtomicU64 = AtomicU64::new(0);
+
+    /// One job counted: begun at `started`, its record prepared at
+    /// `prepared` — none when preparing it failed — and done now.
+    pub(super) fn record(started: Instant, prepared: Option<Instant>) {
+        let done = Instant::now();
+        let prepared_at = prepared.unwrap_or(done);
+        let nanos = |from: Instant, to: Instant| {
+            u64::try_from(to.saturating_duration_since(from).as_nanos()).unwrap_or(u64::MAX)
+        };
+        JOBS.fetch_add(1, Relaxed);
+        PREPARE_NS.fetch_add(nanos(started, prepared_at), Relaxed);
+        FILE_NS.fetch_add(nanos(prepared_at, done), Relaxed);
+    }
+}
+
 pub use self::usage::{HistoryUsage, SessionUsage};
 
 use std::collections::BTreeMap;
@@ -276,8 +303,16 @@ impl Worker {
         } = work;
         let reserve = job.reserve();
         let sender = sender_for(reserve);
+        #[cfg(feature = "bench-window")]
+        let started = std::time::Instant::now();
+        #[cfg(feature = "bench-window")]
+        let mut prepared_at = None;
         let operation = panic::catch_unwind(AssertUnwindSafe(|| match prepare_spill(&job) {
             Ok(prepared) => {
+                #[cfg(feature = "bench-window")]
+                {
+                    prepared_at = Some(std::time::Instant::now());
+                }
                 let history = self.history.as_deref();
                 match self.spill.write(history, sender, &prepared) {
                     Ok(()) => SpillWriteOutcome::Written(prepared.confirm()),
@@ -286,6 +321,8 @@ impl Worker {
             }
             Err(refusal) => SpillWriteOutcome::Refused(refusal),
         }));
+        #[cfg(feature = "bench-window")]
+        write_cost::record(started, prepared_at);
         let outcome = match operation {
             Ok(outcome) => outcome,
             Err(_) => SpillWriteOutcome::Panicked,
