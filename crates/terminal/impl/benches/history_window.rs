@@ -47,7 +47,10 @@
 //! from the hand-over to that Frame, not to any pixel drawn. p50, p95, p99
 //! and the most are printed a series, with the probes skipped (a later one
 //! of the view shown first) and timed out (shown after 2 s, or never) told
-//! apart and kept out of the percentiles.
+//! apart and kept out of the percentiles. A series is a full sample only
+//! when every planned probe was sent, taken by its terminal and shown in
+//! time; else what it has is printed as an incomplete sample, with why, and
+//! the run fails.
 //!
 //! Then each terminal's whole buffer is copied, one after another, to a
 //! clipboard of the bench's own, never the system's, which only counts the
@@ -68,8 +71,9 @@
 //! not) stays lost whatever it says after, and a screen that fell stays
 //! fallen. Exit 0 when every terminal was fed, every phase settled, and none
 //! lost lines, fell, lacks the files it should have, has files whose
-//! removal failed or failed its full copy; 1 when any did — each terminal's
-//! reasons are printed — or on an error (a terminal not opened, the feeding
+//! removal failed or failed its full copy, and both latency series are full
+//! samples; 1 when any of that fails — the reasons are printed, a
+//! terminal's or a series' — or on an error (a terminal not opened, the feeding
 //! or the ED3 not read in time); 2 when a phase did not settle in time and
 //! nothing else went wrong.
 //! The last reading is printed either way. Run by hand; no threshold is
@@ -544,7 +548,8 @@ fn open(
             view,
             session,
             form: None,
-            input: at == 0,
+            // Every measured view takes the text typed into it.
+            input: true,
         });
     }
     terminals.layout(
@@ -963,7 +968,29 @@ struct Tally {
 }
 
 impl Tally {
-    fn report(&mut self, series: Series) {
+    /// The tally printed — what it has, marked incomplete when it is — and
+    /// why it is no full sample of `planned` probes, `refused` of them typed
+    /// to no terminal: none when every probe was sent and shown in time.
+    fn report(&mut self, series: Series, planned: u32, refused: usize) -> Vec<String> {
+        let mut why = Vec::new();
+        if planned == 0 {
+            why.push("no probe planned".to_string());
+        }
+        if self.sent < planned as usize {
+            why.push(format!("only {} of {planned} probes sent", self.sent));
+        }
+        if refused > 0 {
+            why.push(format!("{refused} typed probes found no terminal to take them"));
+        }
+        if self.skipped > 0 {
+            why.push(format!("{} skipped", self.skipped));
+        }
+        if self.timeouts > 0 {
+            why.push(format!("{} timed out", self.timeouts));
+        }
+        if self.seen.len() < planned as usize && why.is_empty() {
+            why.push(format!("only {} of {planned} probes shown", self.seen.len()));
+        }
         self.seen.sort();
         let at = |share: f64| -> String {
             if self.seen.is_empty() {
@@ -973,8 +1000,9 @@ impl Tally {
             format!("{:.2} ms", self.seen[rank - 1].as_secs_f64() * 1e3)
         };
         println!(
-            "latency, {}: {} probes, {} shown, {} skipped, {} timed out; p50 {}, p95 {}, p99 {}, max {}",
+            "latency, {}{}: {} probes, {} shown, {} skipped, {} timed out; p50 {}, p95 {}, p99 {}, max {}",
             series.name(),
+            if why.is_empty() { "" } else { " (INCOMPLETE SAMPLE)" },
             self.sent,
             self.seen.len(),
             self.skipped,
@@ -984,6 +1012,7 @@ impl Tally {
             at(0.99),
             at(1.0),
         );
+        why
     }
 }
 
@@ -1088,21 +1117,25 @@ fn probe(
 }
 
 /// Both latency series under the background load: input first, then
-/// output, each awaited [`PROBE_TIMEOUT`] after its last probe.
+/// output, each awaited [`PROBE_TIMEOUT`] after its last probe. Why they
+/// are no full sample — every planned probe sent, taken and shown in time
+/// — if they are not.
 fn latencies(
     terminals: &Terminals,
     sessions: &[SessionId],
     shown: &Shown,
-    echoes: &Receiver<(SessionId, Vec<u8>)>,
+    echoes: Receiver<(SessionId, Vec<u8>)>,
     options: &Options,
-) {
+) -> Vec<String> {
     let (tell, probes) = mpsc::channel();
     let stop = AtomicBool::new(false);
     *shown.tell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tell.clone();
     shown.probing.store(true, Relaxed);
     let (tallies, refused) = thread::scope(|scope| {
         let scanner = scope.spawn(move || scan(probes));
-        scope.spawn(|| {
+        let stop = &stop;
+        // The receiver moves to the echo's thread: it is not shared.
+        scope.spawn(move || {
             while !stop.load(Relaxed) {
                 if let Ok((session, bytes)) = echoes.recv_timeout(Duration::from_millis(50)) {
                     terminals.output(session, bytes);
@@ -1110,17 +1143,17 @@ fn latencies(
             }
         });
         for &session in sessions {
-            let stop = &stop;
             scope.spawn(move || background(terminals, session, options.grid, options.rate, stop));
         }
-        let mut refused = 0;
+        let mut refused = BTreeMap::new();
         for series in [Series::Input, Series::Output] {
-            refused += probe(terminals, sessions, series, options.probes, options.every, &tell);
+            let count = probe(terminals, sessions, series, options.probes, options.every, &tell);
+            refused.insert(series, count);
             thread::sleep(PROBE_TIMEOUT);
         }
         stop.store(true, Relaxed);
         let _ = tell.send(Probe::Over);
-        (scanner.join().unwrap_or_default(), refused)
+        (scanner.join(), refused)
     });
     shown.probing.store(false, Relaxed);
     println!(
@@ -1129,13 +1162,18 @@ fn latencies(
         options.probes,
         options.every.as_millis(),
     );
-    let mut tallies = tallies;
+    let mut why = Vec::new();
+    let mut tallies = tallies.unwrap_or_else(|_| {
+        why.push("the scanner failed: no probe was matched".to_string());
+        BTreeMap::new()
+    });
     for series in [Series::Input, Series::Output] {
-        tallies.entry(series).or_default().report(series);
+        let refused = refused.get(&series).copied().unwrap_or(0);
+        for reason in tallies.entry(series).or_default().report(series, options.probes, refused) {
+            why.push(format!("{}: {reason}", series.name()));
+        }
     }
-    if refused > 0 {
-        println!("latency: {refused} typed probes found no terminal to take them");
-    }
+    why
 }
 
 fn run(options: &Options) -> Result<Run, String> {
@@ -1239,7 +1277,7 @@ fn run(options: &Options) -> Result<Run, String> {
     phase.end(settled_fill);
 
     // The latencies, the history full, under the same load for every window.
-    latencies(&terminals, &sessions, &shown, &echoes, options);
+    let latency = latencies(&terminals, &sessions, &shown, echoes, options);
     let (_, _, settled_latency) =
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     watch.drain(&heard);
@@ -1269,7 +1307,10 @@ fn run(options: &Options) -> Result<Run, String> {
     report(&wiped);
     phase.end(settled_wipe);
 
-    let mut clean = true;
+    let mut clean = latency.is_empty();
+    if !clean {
+        println!("latency: NOT CLEAN — {}", latency.join("; "));
+    }
     for &session in &sessions {
         let reasons = reasons(&filled, &wiped, &watch, session, expected);
         if !reasons.is_empty() {
