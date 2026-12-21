@@ -244,6 +244,11 @@ impl Bodies {
     fn iter(&self) -> impl Iterator<Item = &Body> {
         self.entries.values()
     }
+
+    /// Takes the body `id` out, every reference of it.
+    fn remove(&mut self, id: BodyId) {
+        self.entries.remove(&id);
+    }
 }
 
 /// The state of the Pane's one write slot.
@@ -490,6 +495,13 @@ impl Facts {
             most: MOST_BEYOND_WINDOW_BYTES,
         })
     }
+
+    /// The same facts once `body`'s release, decided on them, was applied:
+    /// its bytes are resident no more, and nothing else a release changes is
+    /// among them — its lines, records and the protected tail stay.
+    pub fn released(&mut self, body: BodyId) {
+        self.bodies.remove(body);
+    }
 }
 
 impl From<keepdeck_vt::WindowFacts> for Facts {
@@ -676,6 +688,18 @@ fn executable_write(body: &Body, first: Option<LineNo>) -> bool {
 /// counts as immovable resident memory.
 fn outside(body: &Body, first: Option<LineNo>) -> bool {
     first.is_none_or(|first| body.refs.iter().all(|line| line.last < first))
+}
+
+/// What follows a release applied in the same turn, on the facts it was
+/// decided on, [`released`](Facts::released) of its body: the write the
+/// policy decides on them, if that is its decision. Any other — another
+/// release first among them — waits for the facts gathered anew, so nothing
+/// else is done on these.
+pub fn after_release(facts: &Facts) -> Option<(BodyId, LineNo)> {
+    match decide(facts) {
+        Decision::Write { body, first } => Some((body, first)),
+        _ => None,
+    }
 }
 
 /// The oldest held line referencing `body`, used to order candidates.

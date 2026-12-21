@@ -122,6 +122,69 @@ fn a_written_body_is_released_before_anything_else_is_decided() {
 }
 
 #[test]
+fn a_release_applied_is_followed_by_the_next_write_on_the_same_facts() {
+    let mut facts = bodies(WriteState::Ready, OLDEST, 16);
+    facts
+        .bodies
+        .insert(body(0, BodyState::Written))
+        .expect("a new body");
+    let before = facts.memory().expect("the boundary is ready").waiting();
+    assert_eq!(
+        decide(&facts),
+        Decision::Release {
+            body: BodyId(0),
+            first: LineNo(0),
+        }
+    );
+    facts.released(BodyId(0));
+    assert_eq!(
+        facts.memory().expect("the boundary is ready").waiting(),
+        before - MIB,
+        "the body released waits no more"
+    );
+    assert_eq!(
+        after_release(&facts),
+        Some((BodyId(OLDEST), LineNo(20))),
+        "the oldest body's write, by its first line"
+    );
+}
+
+#[test]
+fn after_a_release_nothing_but_a_write_is_done_on_the_same_facts() {
+    // Another written body: its release goes first, on the facts gathered
+    // anew.
+    let mut facts = bodies(WriteState::Ready, OLDEST, 16);
+    for n in [0, 1] {
+        facts
+            .bodies
+            .insert(body(n, BodyState::Written))
+            .expect("a new body");
+    }
+    facts.released(BodyId(0));
+    assert!(matches!(decide(&facts), Decision::Release { body: BodyId(1), .. }));
+    assert_eq!(after_release(&facts), None, "the other release waits");
+    // The slot busy or not open: no write.
+    for write in [WriteState::Busy(BodyId(OLDEST)), WriteState::Unavailable] {
+        let mut facts = bodies(write, OLDEST, 16);
+        facts
+            .bodies
+            .insert(body(0, BodyState::Written))
+            .expect("a new body");
+        facts.released(BodyId(0));
+        assert_eq!(after_release(&facts), None, "{write:?}");
+    }
+    // Past the third limit an eviction is decided: it waits as well.
+    let mut facts = bodies(WriteState::Ready, OLDEST, 70);
+    facts
+        .bodies
+        .insert(body(0, BodyState::Written))
+        .expect("a new body");
+    facts.released(BodyId(0));
+    assert!(matches!(decide(&facts), Decision::Evict { .. }));
+    assert_eq!(after_release(&facts), None, "the eviction waits");
+}
+
+#[test]
 fn up_to_the_allowance_nothing_goes_however_long_the_overload_lasts() {
     for late in [false, true] {
         for facts in waiting(16) {

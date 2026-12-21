@@ -27,7 +27,7 @@ use crate::domain::spilling::{self, Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
 use crate::domain::window::overload::{self, Overload};
-use crate::domain::window::{Decision, Facts, NoRoom, Room};
+use crate::domain::window::{BodyId, Decision, Facts, NoRoom, Room};
 use crate::infrastructure::terminals::Cleared;
 
 /// The cuts traced in a bench build ([`Feeder::trace_cut`]): their times
@@ -671,6 +671,15 @@ impl Feeder {
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
                     self.step_overload(overload::Event::Progress);
                     self.window_progress();
+                    // The facts gathered this turn, less the body released,
+                    // are the history's still: the next write is started on
+                    // them now rather than a turn later. Anything else the
+                    // policy decides on them waits for that turn.
+                    facts.released(body);
+                    facts.overdue = self.window.overload.overdue();
+                    if let Some((body, first)) = policy::after_release(&facts) {
+                        self.window_write(body, first, tail, waiting_budget, woke);
+                    }
                 }
             }
             Decision::Trim { through, .. } => {
@@ -715,30 +724,44 @@ impl Feeder {
                 queue.extend(self.give_up_copy().map(Step::Copies));
             }
             Decision::Write { body, first } => {
-                let Some(tail) = tail else {
-                    self.window_wait_clear();
-                    self.window.no_job(body.0);
-                    return;
-                };
-                // A request unchanged waits for its wake; one for the same
-                // body with a new tail is asked again where it waits. The
-                // tail goes to the take as the facts gave it, which VT checks
-                // is still the current one there.
-                if waiting_budget
-                    && !woke
-                    && self
-                        .window
-                        .wait
-                        .is_some_and(|wait| wait.target == body.0 && wait.tail == tail)
-                {
-                    return;
-                }
-                if !waiting_budget {
-                    self.window_wait_clear();
-                }
-                self.start_window_write(body.0, first, tail);
+                self.window_write(body, first, tail, waiting_budget, woke);
             }
         }
+    }
+
+    /// Carries out the decision to write `body`, its oldest held line
+    /// `first`, by the protected tail the facts gave, as the turn found the
+    /// write waiting for the budget or not, and woken or not.
+    fn window_write(
+        &mut self,
+        body: BodyId,
+        first: LineNo,
+        tail: Option<ProtectedTail>,
+        waiting_budget: bool,
+        woke: bool,
+    ) {
+        let Some(tail) = tail else {
+            self.window_wait_clear();
+            self.window.no_job(body.0);
+            return;
+        };
+        // A request unchanged waits for its wake; one for the same body with
+        // a new tail is asked again where it waits. The tail goes to the take
+        // as the facts gave it, which VT checks is still the current one
+        // there.
+        if waiting_budget
+            && !woke
+            && self
+                .window
+                .wait
+                .is_some_and(|wait| wait.target == body.0 && wait.tail == tail)
+        {
+            return;
+        }
+        if !waiting_budget {
+            self.window_wait_clear();
+        }
+        self.start_window_write(body.0, first, tail);
     }
 
     /// Carries out `cut`, which may take blocks a view shows: the views are

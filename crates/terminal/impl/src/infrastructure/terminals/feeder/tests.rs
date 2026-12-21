@@ -642,6 +642,81 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
     assert!(pump(feeder, inbound).1, "A's write admitted first");
 }
 
+/// The turn after a write is done releases its body and asks for the next
+/// write at once, on the facts gathered once: the budget's request is a new
+/// one, behind the other terminal's that waits, and asked only once.
+#[test]
+fn the_turn_that_releases_a_written_body_asks_for_the_next_write_behind_others() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let (mut feeder, inbound, _heard) = feeder_over(Arc::clone(&packer));
+    packer.register(feeder.sender, feeder.waker());
+    let (wake, woken) = mpsc::channel();
+    packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
+    feeder.handle(Inbound::Output(lines(0..6_000)));
+    let screen = feeder.screen.as_mut().expect("the screen");
+    while let Some(job) = screen.take_pack_job() {
+        let _ = screen.install_packed(pack(&job));
+    }
+    feeder.pack();
+    // The oldest body's write is admitted and goes out; the worker writes
+    // it, and its answer waits ahead of the inbox, not taken yet.
+    feeder.window_facts_changed();
+    feeder.handle(Inbound::WindowContinue);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "the oldest body's write admitted, not {:?}",
+        feeder.spilling.phase()
+    );
+    worker_done(&packer);
+    // The other terminal takes every slot left, and one more request of its
+    // waits: the slot the write lets go is that request's.
+    let mut held = Vec::new();
+    while let Some(reserved) =
+        packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background)
+    {
+        held.push(reserved);
+    }
+    // One turn: the write's answer, then the window's look.
+    assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
+    let screen = feeder.screen.as_ref().expect("the screen");
+    assert_eq!(
+        screen.held_records().records.first().map(|record| record.first),
+        Some(LineNo(0)),
+        "the oldest block's record accepted"
+    );
+    assert_eq!(
+        body_holding(&screen.window_facts(WINDOW_ROWS), LineNo(0)),
+        None,
+        "its body released in that turn"
+    );
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the next write asked for in the same turn, not {:?}",
+        feeder.spilling.phase()
+    );
+    // The slot the write let go is the other terminal's: it was woken, takes
+    // it, and asks for one more, behind A's request.
+    assert!(
+        take_each_slot(&packer, &woken, &mut held),
+        "the other terminal's request served first"
+    );
+    assert!(packer.is_waiting(feeder.sender, Kind::Write));
+    // The turns the window posted look again and ask nothing anew: the next
+    // slot let go is A's, ahead of the other terminal's new request.
+    let _ = pump(&mut feeder, &inbound);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "still waiting, not {:?}",
+        feeder.spilling.phase()
+    );
+    drop(held.remove(0));
+    assert!(woken.try_recv().is_err(), "the other's new request waits behind");
+    assert!(pump(&mut feeder, &inbound).1, "A's request, kept in its place, admitted");
+}
+
 #[test]
 fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     let mut waiting = write_waiting();
