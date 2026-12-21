@@ -1,6 +1,7 @@
 //! The window policy at its limits: 16, 24 and 64 MiB of bodies waiting
 //! outside the window, before and after the overload's wait, with the write
-//! slot ready, busy with an accepted write, or unavailable.
+//! slot ready, busy with an accepted write, or unavailable; and where a
+//! cleanup the person asks for stops.
 //!
 //! These are the policy's decisions on one set of facts. A slot's state does
 //! not tell whether the disk works: a busy slot is a write accepted with no
@@ -9,7 +10,7 @@
 //! line is a matter of progress over time, for the flow's control to show,
 //! not for these tests.
 
-use keepdeck_vt::{LineNo, ProtectedTail};
+use keepdeck_vt::{HeldRecord, LineNo, ProtectedTail};
 
 use super::*;
 
@@ -229,4 +230,130 @@ fn an_eviction_ends_before_the_protected_tail() {
     let memory = facts.memory().expect("the boundary is ready");
     assert_eq!((memory.waiting(), memory.protected), (65 * MIB, 100 * MIB));
     assert_eq!(decide(&facts), Decision::Wait, "the tail stays");
+}
+
+/// A record on the disk holding lines `first..=last`.
+fn record(first: u64, last: u64) -> HeldRecord {
+    HeldRecord {
+        first: LineNo(first),
+        last: LineNo(last),
+        bytes: 1,
+    }
+}
+
+/// The records `records`, the oldest first, and the first line in memory
+/// alone, if any.
+fn held(records: Vec<HeldRecord>, first_unrecorded: Option<u64>) -> HeldRecords {
+    HeldRecords {
+        records,
+        trim_before: None,
+        first_unrecorded: first_unrecorded.map(LineNo),
+    }
+}
+
+/// A tail whose rows end inside the block from `first` on.
+fn crossing(first: u64) -> ProtectedTail {
+    ProtectedTail::Crossing {
+        first: LineNo(first),
+    }
+}
+
+/// A cleanup goes up to the protected tail and no further: the record at
+/// it stays, a cut there is no partial one. With nothing protected, every
+/// record goes; with no record, nothing does.
+#[test]
+fn a_cleanup_stops_before_the_protected_tail() {
+    let records = || vec![record(0, 255), record(256, 511), record(512, 767)];
+    assert_eq!(
+        clearing(crossing(512), &held(records(), None)),
+        Clearing {
+            through: Some(LineNo(511)),
+            kept: false,
+        }
+    );
+    assert_eq!(
+        clearing(ProtectedTail::Between { first: None }, &held(records(), None)),
+        Clearing {
+            through: Some(LineNo(767)),
+            kept: false,
+        }
+    );
+    assert_eq!(
+        clearing(crossing(0), &held(records(), None)),
+        Clearing {
+            through: None,
+            kept: false,
+        },
+        "the tail holds every record"
+    );
+    assert_eq!(
+        clearing(crossing(512), &held(Vec::new(), Some(0))),
+        Clearing {
+            through: None,
+            kept: false,
+        },
+        "nothing on the disk"
+    );
+}
+
+/// A record that reaches the tail stays whole: the cut ends at the last
+/// record wholly below it, never inside a record — one whose fragments
+/// another record lies between included.
+#[test]
+fn a_cleanup_splits_no_record() {
+    assert_eq!(
+        clearing(crossing(512), &held(vec![record(0, 255), record(256, 700)], None)),
+        Clearing {
+            through: Some(LineNo(255)),
+            kept: false,
+        },
+        "the record reaching the tail stays"
+    );
+    // The first record's fragments hold 0–100 and 300–511; the second lies
+    // between them.
+    let joined = vec![record(0, 511), record(101, 299), record(512, 767)];
+    assert_eq!(
+        clearing(crossing(600), &held(joined.clone(), None)),
+        Clearing {
+            through: Some(LineNo(511)),
+            kept: false,
+        }
+    );
+    assert_eq!(
+        clearing(crossing(400), &held(joined, None)),
+        Clearing {
+            through: None,
+            kept: true,
+        },
+        "the joined record reaches the tail: nothing goes, records stay below it"
+    );
+}
+
+/// Nothing in memory alone goes: the cut ends before the oldest unrecorded
+/// line, and the records behind it that stay below the tail are told kept.
+#[test]
+fn a_cleanup_drops_nothing_in_memory_alone() {
+    assert_eq!(
+        clearing(crossing(1_024), &held(vec![record(0, 255), record(512, 767)], Some(256))),
+        Clearing {
+            through: Some(LineNo(255)),
+            kept: true,
+        }
+    );
+    assert_eq!(
+        clearing(crossing(1_024), &held(vec![record(256, 511)], Some(0))),
+        Clearing {
+            through: None,
+            kept: true,
+        },
+        "the oldest lines in memory alone"
+    );
+    assert_eq!(
+        clearing(crossing(1_024), &held(vec![record(0, 255), record(256, 511)], Some(512))),
+        Clearing {
+            through: Some(LineNo(511)),
+            kept: false,
+        },
+        "the lines in memory alone are newer than every record"
+    );
 }

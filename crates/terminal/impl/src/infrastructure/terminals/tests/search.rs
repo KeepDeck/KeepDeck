@@ -1,15 +1,21 @@
 //! A view's search on real threads: what its Frame tints, what the page is
 //! told, the selection a Find offers, a long history read a chunk at a
-//! time while output is read between two chunks, and an old hit in a history
-//! written to the disk.
+//! time while output is read between two chunks, an old hit in a history
+//! written to the disk, and the person's cleanup of such histories.
+
+use keepdeck_vt::record::MAX_LINES;
 
 use super::pointer::{left, point, shown};
 use super::*;
 use crate::domain::frame::SpanLook;
 use crate::domain::pointer::Action;
 use crate::domain::search::{Findings, Search, SearchOptions};
+use crate::infrastructure::packer::HistoryUsage;
 use crate::infrastructure::spill_file::tests::TemporaryDir;
-use crate::infrastructure::terminals::HISTORY_WINDOW_ROWS;
+use crate::infrastructure::spill_file::Usage;
+use crate::infrastructure::terminals::{
+    Answered, Cleanup, CleanupReport, Cleared, HISTORY_WINDOW_ROWS,
+};
 
 const V: ViewId = ViewId(A.0);
 
@@ -52,9 +58,15 @@ fn tints(frame: &Frame) -> Vec<(u16, u16, u16, Rgba)> {
 
 /// What A hands out, up to the first thing `last` picks.
 fn until(ears: &mut Ears, last: impl Fn(&Said) -> bool) -> Vec<Said> {
+    until_from(ears, A, last)
+}
+
+/// What `from` — a session, or the view of its number — hands out, up to
+/// the first thing `last` picks.
+fn until_from(ears: &mut Ears, from: SessionId, last: impl Fn(&Said) -> bool) -> Vec<Said> {
     let mut heard = Vec::new();
     loop {
-        let said = ears.expect(A).said;
+        let said = ears.expect(from).said;
         let done = last(&said);
         heard.push(said);
         if done {
@@ -651,6 +663,41 @@ fn navigation_waits_for_the_hold_timer_when_the_frame_is_not_closed() {
     search_navigation_held_through_part_of_frame_b(HeldClose::Timeout);
 }
 
+/// `session`'s output for the tests of a history on the disk: a marker on
+/// its oldest line, numbered lines up to `past`, and another marker on its
+/// newest, the screen's.
+fn marked(terminals: &Terminals, session: SessionId, past: usize) {
+    terminals.output(session, bytes("old marker\r\n"));
+    terminals.output(session, lines(1..past));
+    terminals.output(session, bytes("new marker"));
+}
+
+/// What the screen shows of [`marked`]'s output up to `past`.
+fn screen_of(past: usize) -> String {
+    let mut rows: Vec<String> = (past - 4..past).map(|n| format!("line {n}")).collect();
+    rows.push("new marker".into());
+    rows.join("\n")
+}
+
+/// What the history files take once `ready` says so of it: looked at a
+/// millisecond apart, as the worker counts each file on its own thread,
+/// for at most [`WAIT`].
+fn usage_until(
+    terminals: &Terminals,
+    what: &str,
+    ready: impl Fn(&HistoryUsage) -> bool,
+) -> HistoryUsage {
+    let end = Instant::now() + WAIT;
+    loop {
+        let usage = terminals.history_usage();
+        if ready(&usage) {
+            return usage;
+        }
+        assert!(Instant::now() < end, "{what}: {usage:?}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A history on a real disk, a marker on its oldest line, far past the
 /// window, and another on its newest: the person scrolls the view back to
 /// the oldest lines and down again, the old hit is found and the view moves
@@ -673,26 +720,15 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     let past = HISTORY_WINDOW_ROWS + 1_000;
-    terminals.output(A, bytes("old marker\r\n"));
-    terminals.output(A, lines(1..past));
-    terminals.output(A, bytes("new marker"));
+    marked(&terminals, A, past);
     let _ = until(&mut ears, |said| {
         matches!(said, Said::Shown(frame) if text(frame).ends_with("new marker"))
     });
-    // The worker counts each file as it writes it, on its own thread.
-    let end = Instant::now() + WAIT;
-    while terminals.history_usage().total.bytes == 0 {
-        assert!(Instant::now() < end, "the history wrote nothing to the disk");
-        thread::sleep(Duration::from_millis(1));
-    }
+    let _ = usage_until(&terminals, "the history wrote nothing to the disk", |usage| {
+        usage.total.bytes > 0
+    });
     let top = "old marker\nline 1\nline 2\nline 3\nline 4";
-    let bottom = format!(
-        "line {}\nline {}\nline {}\nline {}\nnew marker",
-        past - 4,
-        past - 3,
-        past - 2,
-        past - 1
-    );
+    let bottom = screen_of(past);
 
     // The person scrolls the view far past the top, which it stops at, and
     // as far down again, which brings it back to the screen: no glide, as
@@ -740,4 +776,245 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
         "every line, the window's and those past it"
     );
     assert_eq!(ears.pasteboard.texts(), [whole]);
+}
+
+/// A's second view, the one the cleanup's test scrolls.
+const SECOND: ViewId = ViewId(3);
+
+/// What the cleanup of every terminal's history reports.
+fn clean(terminals: &Terminals) -> CleanupReport {
+    let (done, report) = mpsc::channel();
+    terminals.clean_history(Cleanup::Clear, move |report| {
+        let _ = done.send(report);
+    });
+    report.recv_timeout(WAIT).expect("the cleanup reports")
+}
+
+/// What `session` answered a cleanup of every terminal.
+fn answered(report: &CleanupReport, session: SessionId) -> Option<Answered> {
+    let mut answers = report.answers.iter().filter(|each| each.session == session);
+    let answer = answers.next().map(|each| each.answer);
+    assert!(answers.next().is_none(), "{session:?} answers once");
+    answer
+}
+
+/// How many files of `session`'s history `usage` counts.
+fn files_of(usage: &HistoryUsage, session: SessionId) -> usize {
+    usage
+        .sessions
+        .iter()
+        .filter(|row| row.session == session)
+        .map(|row| row.usage.files)
+        .sum()
+}
+
+/// The total `usage` tells is the sum of its rows: no file counted twice,
+/// nor left out.
+fn assert_summed(usage: &HistoryUsage) {
+    let summed = usage.sessions.iter().map(|row| row.usage).fold(
+        (0, 0, 0, 0, 0),
+        |(files, bytes, pending, held, stuck), row| {
+            (
+                files + row.files,
+                bytes + row.bytes,
+                pending + row.pending,
+                held + row.held,
+                stuck + row.stuck,
+            )
+        },
+    );
+    let Usage {
+        files,
+        bytes,
+        pending,
+        held,
+        stuck,
+        ..
+    } = usage.total;
+    assert_eq!(
+        summed,
+        (files, bytes, pending, held, stuck),
+        "the total, its rows' sum: {usage:?}"
+    );
+}
+
+/// The Find of `query` the page asks for the `asked`-th time.
+fn find_again(query: &str, asked: u32) -> Search {
+    Search::Find {
+        query: query.into(),
+        options: SearchOptions::default(),
+        offered: false,
+        asked,
+    }
+}
+
+/// What the Find asked for the `asked`-th time tells once it read all,
+/// standing on the newest of `count` hits.
+fn counted_all(query: &str, asked: u32, count: u32) -> Findings {
+    Findings::Counted {
+        asked,
+        query: query.into(),
+        count,
+        current: Some(1),
+        scanning: false,
+        incomplete: false,
+    }
+}
+
+/// Two terminals' histories on a real disk, one shown in two views: the
+/// person's cleanup drops each one's old lines on the disk — gone from the
+/// search and from the scroll — keeps each one's tail and screen whole,
+/// and their files go; a cleanup again finds nothing and breaks nothing.
+///
+/// One whole block of each history lies past the window and the next one
+/// crosses into it: once a history wrote anything, that block is all it
+/// writes, and all a cleanup may drop — the tail stays in memory alone.
+///
+/// Proven here: both histories wrote that block, and the old marker of each
+/// is found before; each terminal answers the cleanup once, its lines
+/// cleared, none kept; after, the files' bytes come down to none, and
+/// nothing waits to go — the reads that might hold a file over — the total
+/// the sum of the rows each time; each Find finds the newest marker alone,
+/// on its screen as it was; A's second view, scrolled to the top before,
+/// shows no old line, and its top is the first line of the block after;
+/// A's copy is the tail exactly; a second cleanup leaves all of it as it
+/// was. Not proven here: a removal held by a read in flight as the cleanup
+/// comes — nothing here can hold a read open for it — and the domain's
+/// boundary, which its own tests of `clearing` prove.
+#[test]
+fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
+    let dir = TemporaryDir::new();
+    let (terminals, mut ears) = terminals_in(10_000, Some(dir.0.clone()), |_, _| ());
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    let second = SessionId(SECOND.0);
+    lay(&terminals, &[view(A, GRID), view(B, GRID), view(A, GRID).as_view(SECOND.0)]);
+    for shown in [A, B, second] {
+        let _ = ears.frame(shown);
+    }
+    let block = usize::from(MAX_LINES);
+    let past = HISTORY_WINDOW_ROWS + block + block / 2;
+    let screen = screen_of(past);
+    for session in [A, B] {
+        marked(&terminals, session, past);
+    }
+    for shown in [A, B, second] {
+        let _ = until_from(&mut ears, shown, |said| {
+            matches!(said, Said::Shown(frame) if text(frame) == screen)
+        });
+    }
+    let before = usage_until(&terminals, "both histories write", |usage| {
+        [A, B].iter().all(|&session| files_of(usage, session) > 0)
+    });
+    for session in [A, B] {
+        assert_eq!(files_of(&before, session), 1, "{session:?}'s one block past the window");
+    }
+    assert_summed(&before);
+    for session in [A, B] {
+        let view = ViewId(session.0);
+        terminals.search(session, view, find("marker", false));
+        let both = Said::Out(Out::Found {
+            view,
+            findings: counted("marker", 2, Some(1), false),
+        });
+        let _ = until_from(&mut ears, session, |said| *said == both);
+        terminals.search(session, view, Search::End);
+        let ended = Said::Out(Out::Found {
+            view,
+            findings: Findings::Ended { asked: 1 },
+        });
+        let _ = until_from(&mut ears, session, |said| *said == ended);
+    }
+    // The person scrolls A's second view to the top, and leaves it there:
+    // the gesture, which has phases, does not end.
+    let top = "old marker\nline 1\nline 2\nline 3\nline 4";
+    up(&terminals, &mut ears, SECOND, 1_000_000.0, Mods::default(), 1000, 100);
+    let heard = until_from(&mut ears, second, |said| {
+        matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))
+    });
+    let Some(Said::Shown(frame)) = heard.last() else {
+        unreachable!("until ends on the Frame it waits for")
+    };
+    assert_eq!(text(frame), top, "the history's first lines, in their order");
+    // Nothing shown before the cleanup is heard after it.
+    for shown in [A, B, second] {
+        ears.silent(shown);
+    }
+
+    let report = clean(&terminals);
+    let applied = Answered::Cleared {
+        cleared: Cleared::Applied { kept: false },
+    };
+    assert_eq!(report.answers.len(), 2, "each terminal answers");
+    for session in [A, B] {
+        assert_eq!(answered(&report, session), Some(applied), "{session:?}");
+    }
+    assert_eq!(report.kept, Some(false));
+    assert_summed(report.usage.as_ref().expect("the worker's usage"));
+    let after = usage_until(&terminals, "the cleared files go", |usage| {
+        usage.total.files == 0 && usage.total.pending == 0
+    });
+    assert_eq!(after.total.bytes, 0, "nothing left on the disk");
+    assert!(before.total.bytes > after.total.bytes);
+    assert_summed(&after);
+
+    // Each Find finds the newest marker alone, where the screen shows it.
+    for session in [A, B] {
+        let view = ViewId(session.0);
+        terminals.search(session, view, find_again("marker", 2));
+        let newest = Said::Out(Out::Found {
+            view,
+            findings: counted_all("marker", 2, 1),
+        });
+        let heard = until_from(&mut ears, session, |said| {
+            matches!(said, Said::Shown(frame) if !tints(frame).is_empty())
+        });
+        let Some(Said::Shown(frame)) = heard.last() else {
+            unreachable!("until ends on the Frame it waits for")
+        };
+        assert_eq!(text(frame), screen, "{session:?}'s screen as it was");
+        assert_eq!(tints(frame), [(4, 4, 10, theme().found_current)]);
+        if !heard.contains(&newest) {
+            let _ = until_from(&mut ears, session, |said| *said == newest);
+        }
+    }
+    // A's second view, scrolled to the top again, finds the block after.
+    let first = (block..block + 5)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    terminals.scroll(touch(1_000_000.0, Phase::Changed, 1200));
+    let heard = until_from(&mut ears, second, |said| {
+        matches!(said, Said::Shown(frame) if text(frame) == first)
+    });
+    assert!(
+        !heard
+            .iter()
+            .any(|said| matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))),
+        "no old line shown after the cleanup: {heard:?}"
+    );
+    let tail = (block..past)
+        .map(|n| format!("line {n}\n"))
+        .collect::<String>()
+        + "new marker";
+    let copied = Copied::Text {
+        lines: u32::try_from(past - block + 1).expect("a count of lines"),
+        bytes: u32::try_from(tail.len()).expect("a count of bytes"),
+    };
+    assert_eq!(copy(&terminals, A), copied, "A's tail, every line of it");
+
+    // A cleanup again: nothing is on the disk to drop, and nothing moves.
+    let again = clean(&terminals);
+    let nothing = Answered::Cleared {
+        cleared: Cleared::Nothing { kept: false },
+    };
+    assert_eq!(again.answers.len(), 2, "each terminal answers");
+    for session in [A, B] {
+        assert_eq!(answered(&again, session), Some(nothing), "{session:?}");
+    }
+    let usage = again.usage.expect("the worker's usage");
+    assert_eq!(usage.total, after.total, "nothing more counted, nor less");
+    assert_summed(&usage);
+    assert_eq!(copy(&terminals, A), copied, "A's tail as it was");
+    assert_eq!(ears.pasteboard.texts(), [tail.clone(), tail]);
 }
