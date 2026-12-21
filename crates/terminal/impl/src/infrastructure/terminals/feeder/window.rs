@@ -569,19 +569,32 @@ impl Feeder {
     /// One bounded window-policy evaluation on an internal continuation.
     /// Exact facts are gathered only here, after material facts changed or a
     /// budget wake arrived; one decision is carried out per turn.
+    ///
+    /// A write the budget woke and the turn did not ask for — the decision
+    /// deferred for the frame, the width or the geometry, or another than
+    /// the write — gives up its place at the end of the turn: as the queue's
+    /// head it would hold every other request until it answered. The
+    /// decision that next asks for the write asks anew, behind those that
+    /// wait. A turn no wake came for gives up nothing.
     pub(super) fn settle_window(&mut self, queue: &mut VecDeque<Step>) {
+        self.decide_window(queue);
+        if self.window.wake {
+            self.window_wait_clear();
+        }
+    }
+
+    /// The turn's one decision on the facts as they stand, carried out.
+    fn decide_window(&mut self, queue: &mut VecDeque<Step>) {
         if !self.window.dirty {
             return;
         }
         if self.window.geometry.is_some() || self.screen.is_none() {
             self.window.dirty = false;
-            self.window_deferred();
             return;
         }
         if terminal::unsettled(&self.machine) {
             self.window.dirty = false;
             self.window.width_deferred = true;
-            self.window_deferred();
             return;
         }
         if self.machine.holds()
@@ -592,7 +605,6 @@ impl Feeder {
         {
             self.window.dirty = false;
             self.window.frame_deferred = true;
-            self.window_deferred();
             return;
         }
         self.window.dirty = false;
@@ -1193,15 +1205,5 @@ impl Feeder {
         let mut queue = VecDeque::new();
         self.settle_window(&mut queue);
         self.run_steps(queue)
-    }
-
-    /// A decision deferred for the frame, the width or the geometry gives
-    /// up the write the budget woke: as the queue's head it would hold every
-    /// other request until then. The decision once they settle asks for the
-    /// write anew.
-    fn window_deferred(&mut self) {
-        if self.window.wake {
-            self.window_wait_clear();
-        }
     }
 }

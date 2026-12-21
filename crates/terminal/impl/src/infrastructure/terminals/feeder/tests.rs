@@ -739,6 +739,106 @@ fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_c
     assert!(matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }));
 }
 
+/// `count` wide lines of A's output from line `from` on, each 2 048
+/// characters long — its number, then letters drawn from `seed` — which
+/// packing hardly shrinks.
+fn noise(from: usize, count: usize, seed: &mut u64) -> Vec<u8> {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = Vec::with_capacity(count * 2_050);
+    for n in from..from + count {
+        bytes.extend(format!("{n:08} ").as_bytes());
+        for _ in 0..2_039 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            bytes.push(LETTERS[usize::try_from(*seed >> 58).expect("six bits")]);
+        }
+        bytes.extend(b"\r\n");
+    }
+    bytes
+}
+
+/// A write the budget woke whose turn cuts the history instead — the
+/// overload overdue, and no one body's write enough to bring what waits
+/// back within the allowance — gives the queue up in that very turn: the
+/// other terminal, waiting behind it, is woken at once, and A's write,
+/// asked for anew, waits behind it.
+#[test]
+fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
+    let mut waiting = write_waiting();
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        mut feeder,
+        inbound,
+        packer,
+        mut held,
+        woken,
+        _heard,
+        _dir,
+    } = waiting;
+    // About 20 MiB of A's history past its window — over the allowance,
+    // under the last limit — each block packed here, as the budget has no
+    // room for A's own packing, and hardly smaller packed.
+    feeder.handle(Inbound::HistoryLimit(2_000_000));
+    let mut seed = 0x9E37_79B9_7F4A_7C15;
+    for from in (6_000..16_240).step_by(128) {
+        feeder.handle(Inbound::Output(noise(from, 128, &mut seed)));
+    }
+    let screen = feeder.screen.as_mut().expect("the screen");
+    while let Some(job) = screen.take_pack_job() {
+        let _ = screen.install_packed(pack(&job));
+    }
+    feeder.pack();
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Packing),
+        "A waits for no packing"
+    );
+    // The policy looks: the write keeps its place at the head, with no
+    // room, and the overload's wait begins; its timer is stepped to its
+    // time, the overload overdue.
+    assert!(!look(&mut feeder, &inbound), "no slot for the write");
+    assert!(matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }));
+    let at = feeder.window.timers.next().expect("the overload's wait");
+    let passed = feeder.window.timers.due(at).expect("it passes at its time");
+    feeder.step_overload(passed);
+    let first = feeder.screen.as_ref().expect("the screen").view().first();
+
+    // A slot let go wakes A's write, the head; the other terminal's request
+    // waits behind it.
+    drop(held.remove(0));
+    assert!(woken.try_recv().is_err(), "the other terminal waits behind A");
+    let wake = inbound.try_recv().expect("A's write woken");
+    assert!(matches!(wake, Inbound::Ahead), "the wake waits ahead");
+    assert!(feeder.receive(wake) == Flow::On);
+    let now = feeder.screen.as_ref().expect("the screen").view().first();
+    assert!(now > first, "the woken turn cut the history: {first:?}, then {now:?}");
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "A's write gave its place up"
+    );
+    assert_eq!(
+        woken.try_recv(),
+        Ok(Kind::Packing),
+        "the other terminal woken in that turn"
+    );
+
+    // A's next turns ask for the write anew: behind the other terminal,
+    // woken first, though a slot is free.
+    assert!(!receive_all(&mut feeder, &inbound), "A is not woken");
+    assert!(
+        packer.is_waiting(feeder.sender, Kind::Write),
+        "A asks for its write anew"
+    );
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the write waits, not {:?}",
+        feeder.spilling.phase()
+    );
+    let taken = packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background);
+    assert!(taken.is_some(), "the other terminal takes the slot it was woken for");
+    assert!(inbound.try_recv().is_err(), "no slot is left for A");
+}
+
 /// What A's feeder handed out since: whether its history lost lines, each
 /// time it told.
 fn history_lost(outs: &Receiver<Out>) -> Vec<Out> {
