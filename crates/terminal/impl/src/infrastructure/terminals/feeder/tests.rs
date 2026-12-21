@@ -12,8 +12,8 @@ use std::time::Duration;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
 use keepdeck_vt::{
-    pack, LineNo, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction, WindowFacts,
-    WindowOutcome,
+    pack, LineNo, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction,
+    WindowFacts, WindowOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
@@ -589,43 +589,57 @@ fn a_write_at_the_head(waiting: &mut WriteWaiting) {
     assert!(waiting.inbound.try_recv().is_err(), "A is not woken yet");
 }
 
+/// The protected tail of A's history at its window's rows, and the one
+/// its write waiting for the budget was asked by.
+fn tails(feeder: &Feeder) -> (ProtectedTail, ProtectedTail) {
+    let screen = feeder.screen.as_ref().expect("the screen");
+    let tail = screen.protected_tail(WINDOW_ROWS).expect("the tail");
+    let Phase::WaitingBudget { tail: asked } = feeder.spilling.phase() else {
+        panic!("the write waits for the budget, not {:?}", feeder.spilling.phase());
+    };
+    (tail, asked)
+}
+
 #[test]
 fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
+    let mut waiting = write_waiting();
+    // With 5 rows on the screen, the history holds all lines but the last
+    // 4. Up to line 6_025 it holds 6_022, and the window's 5_000 rows begin
+    // inside the block of lines 768 to 1_023; the lines come within A's
+    // open block, which ends at 6_144, so A packs nothing.
+    waiting.feeder.handle(Inbound::Output(lines(6_000..6_026)));
+    assert!(!look(&mut waiting.feeder, &waiting.inbound), "no slot yet");
+    let crossing_768 = ProtectedTail::Crossing {
+        first: LineNo(768),
+    };
+    assert_eq!(tails(&waiting.feeder), (crossing_768, crossing_768));
+    // The other terminal's request ahead is served: A's write is the head.
+    a_write_at_the_head(&mut waiting);
     let WriteWaiting {
-        mut feeder,
+        feeder,
         inbound,
-        packer,
-        mut held,
+        held,
         woken,
-        _heard,
-        _dir,
-    } = write_waiting();
-    // Each round, A's output moves its protected tail — within its open
-    // block, so A packs nothing — the policy looks again, and the other
-    // terminal lets one slot go and takes the next it is woken for.
-    let (mut next, mut released, mut admitted) = (6_000, 0, false);
-    while !admitted {
-        assert!(
-            released < 4,
-            "the write admitted within a few releases, not lost behind each new request"
-        );
-        feeder.handle(Inbound::Output(lines(next..next + 4)));
-        next += 4;
-        admitted = look(&mut feeder, &inbound);
-        if admitted {
-            break;
-        }
-        drop(held.remove(0));
-        released += 1;
-        loop {
-            let (handled, now) = pump(&mut feeder, &inbound);
-            admitted |= now;
-            let served = take_each_slot(&packer, &woken, &mut held);
-            if admitted || !(handled || served) {
-                break;
-            }
-        }
-    }
+        ..
+    } = &mut waiting;
+    // Four lines more, 6_026 held: the window begins in the next block,
+    // and the write is asked again by that tail while it waits.
+    feeder.handle(Inbound::Output(lines(6_026..6_030)));
+    assert!(!look(feeder, inbound), "still no slot");
+    let crossing_1024 = ProtectedTail::Crossing {
+        first: LineNo(1_024),
+    };
+    assert_eq!(
+        tails(feeder),
+        (crossing_1024, crossing_1024),
+        "the same body's write asked by the tail it moved to"
+    );
+    // Asked again where it waits, it is still the head: the slot let go
+    // next is A's, and the other's request waits behind. A write given up
+    // and asked anew would wait behind the other's request instead.
+    drop(held.remove(0));
+    assert!(woken.try_recv().is_err(), "the other's request waits behind");
+    assert!(pump(feeder, inbound).1, "A's write admitted first");
 }
 
 #[test]
