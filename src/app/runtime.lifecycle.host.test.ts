@@ -54,10 +54,13 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     const { paneId } = await d.agentUp();
     await d.closeAgent(paneId);
     await host().until("the close is settled", () => d.settled());
-    // Every snapshot carries the command until it settles: it is applied
-    // and answered once all the same.
+    // Every snapshot carries the command until it settles, and it is applied
+    // and answered once all the same. How many snapshots carried it is the
+    // machine's timing — one, when the deck is quick — so it is not counted
+    // here: that a command named again is taken once is the snapshot's own
+    // rule, tested beside it (lifecycleSnapshot.test.ts).
     const heard = host().tape.filter(({ way, line }) => way === "← host" && line.includes('"kind":"removePane"')).length;
-    expect(heard).toBeGreaterThan(1);
+    expect(heard).toBeGreaterThanOrEqual(1);
     expect(answersTo(commandId(host(), "removePane"))).toHaveLength(1);
     await host().until("the deck's revision is said saved", () => {
       const said = sent("lifecycle_deck_saved");
