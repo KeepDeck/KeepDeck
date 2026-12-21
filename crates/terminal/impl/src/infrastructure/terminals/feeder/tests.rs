@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
-use keepdeck_vt::{pack, LineNo, Reserve, RowId, Toward};
+use keepdeck_vt::{pack, LineNo, Reserve, RowId, Toward, WindowAction, WindowOutcome};
 
 use super::{Feeder, Flow, Inbound};
 use crate::domain::display::ScrollerStyle;
@@ -32,7 +32,7 @@ use crate::infrastructure::terminals::tests::{
     holes, lines, terminals_of, text, theme, view, Heard, Hole, Line, Pasteboard, Recorder, Said,
     A, CELL, CLOSE, GRID, OPEN, SCALE, WAIT,
 };
-use crate::infrastructure::terminals::{Common, Credit};
+use crate::infrastructure::terminals::{Common, Credit, Out};
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -695,4 +695,37 @@ fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_c
         feeder.spilling.phase()
     );
     assert!(matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }));
+}
+
+#[test]
+fn a_cut_that_drops_lines_tells_the_page_the_history_lost_them() {
+    for cut in [
+        WindowAction::Trim {
+            through: LineNo(9),
+        },
+        WindowAction::Evict {
+            through: LineNo(9),
+        },
+    ] {
+        let (mut feeder, inbound, heard) = feeder();
+        feeder.handle(Inbound::Output(lines(0..600)));
+        replies(&mut feeder, &inbound);
+        assert!(
+            !said(&heard).contains(&Said::Out(Out::HistoryLost { lost: true })),
+            "nothing lost yet"
+        );
+        // The cut as the window's policy has it made, with no row protected.
+        let screen = feeder.screen.as_mut().expect("the screen");
+        let tail = screen.protected_tail(0).expect("the tail at the width");
+        let outcome = screen.apply_window(cut, 0, tail);
+        assert!(
+            matches!(outcome, WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)),
+            "{cut:?} applied: {outcome:?}"
+        );
+        feeder.handle(Inbound::Output(lines(600..601)));
+        assert!(
+            said(&heard).contains(&Said::Out(Out::HistoryLost { lost: true })),
+            "{cut:?} told"
+        );
+    }
 }

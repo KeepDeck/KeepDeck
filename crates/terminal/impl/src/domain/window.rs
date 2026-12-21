@@ -47,6 +47,8 @@
 //! read caches and index remain counted separately.
 
 pub mod overload;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 

@@ -110,3 +110,6 @@ pub fn update(state: &Overload, event: Event) -> Next<Overload, Effect> {
         (Event::Over | Event::Within | Event::Progress | Event::Passed { .. }, _) => stay(),
     }
 }
+
+#[cfg(test)]
+mod tests;
