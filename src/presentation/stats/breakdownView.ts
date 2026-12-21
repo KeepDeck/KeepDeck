@@ -39,6 +39,9 @@ export const DIMENSION_LABELS: Record<StatsDimension, string> = {
   session: "Session",
 };
 const DIMENSIONS: readonly StatsDimension[] = ["workspace", "team", "agent", "model", "session"];
+/** Inside one picked workspace a group per workspace would only repeat the
+ * scope: one row, to be opened for what it holds. */
+const DIMENSIONS_IN_WORKSPACE = DIMENSIONS.filter((id) => id !== "workspace");
 
 /** Said under team groups: history booked before teams were recorded has
  * its teams inferred, and the rows say so. */
@@ -123,6 +126,8 @@ export function breakdownView(
   input: {
     period: StatsPeriod;
     now: number;
+    /** The reader's pick. By workspace inside one workspace shows that
+     * workspace's sessions; the pick itself stands for when the scope goes. */
     dimension: StatsDimension;
     order: BreakdownOrder;
     /** The group the reader opened, if any. */
@@ -138,7 +143,9 @@ export function breakdownView(
     measure: StatsMeasure;
   },
 ): BreakdownView {
-  const { period, now, dimension, order, open, colors, teams, measure } = input;
+  const { period, now, order, open, colors, teams, measure } = input;
+  const dimensions = input.workspace === null ? DIMENSIONS : DIMENSIONS_IN_WORKSPACE;
+  const dimension = dimensions.includes(input.dimension) ? input.dimension : "session";
   const scoped = rowsOf(rows, input.workspace);
   const spans = statsSpans(period, now);
   const current = rowsIn(scoped, spans.current);
@@ -200,7 +207,7 @@ export function breakdownView(
   return {
     dimensions: {
       label: "Group by",
-      items: DIMENSIONS.map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === dimension })),
+      items: dimensions.map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === dimension })),
     },
     orders: {
       label: "Order",

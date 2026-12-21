@@ -252,6 +252,29 @@ describe("a Breakdown narrowed to one workspace", () => {
     );
     expect(shown.rows.map((row) => [row.name, row.shareText])).toEqual([["claude", "100%"]]);
   });
+
+  it("shows its sessions at once where groups by workspace would be one row to open, and offers no such grouping", () => {
+    const rows = [
+      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 3 },
+      { workspaceName: "KeepDeck", sessionId: "s2", paneName: "two", costUsd: 1 },
+      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 1, occurredAt: LAST_WEEK },
+      { workspaceName: "Docs", sessionId: "s3", paneName: "three", costUsd: 9 },
+    ];
+    const shown = view(rows, { dimension: "workspace", workspace: "KeepDeck", held: new Set(["s1"]) });
+    // Rows of their own, not an opened group's: each against itself before.
+    expect(shown.rows.map((row) => [row.name, row.child, row.opens, row.shareText, row.change?.text ?? row.noChange, row.reveal !== null])).toEqual([
+      ["one", false, false, "75%", "↑ 200%", true],
+      ["two", false, false, "25%", "—", false],
+    ]);
+    expect(shown.columns.name).toBe("Session");
+    expect(shown.dimensions.items.map((item) => [item.id, item.active])).toEqual([
+      ["team", false], ["agent", false], ["model", false], ["session", true],
+    ]);
+    // The scope gone, the same pick groups by workspace again.
+    const every = view(rows, { dimension: "workspace" });
+    expect(every.rows.map((row) => row.name)).toEqual(["Docs", "KeepDeck"]);
+    expect(every.dimensions.items.find((item) => item.active)?.id).toBe("workspace");
+  });
 });
 
 describe("the group pinned over the table", () => {
