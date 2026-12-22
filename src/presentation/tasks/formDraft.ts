@@ -45,9 +45,10 @@ function holdsWork(draft: TaskDraft, empty: TaskDraft): boolean {
 }
 
 /** `kept`, or an empty one, begun as work or an epic with `title`; "" leaves
- * the title it has. */
+ * the title it has. What waits for no next task (`draftOpened`) is not begun
+ * on. */
 export function draftBegun(kept: TaskDraft | null, begun: { as: TaskKind; title: string }, empty: TaskDraft): TaskDraft {
-  const draft = kept ?? empty;
+  const draft = draftOpened(kept, null, empty) ?? empty;
   return { ...draft, kind: begun.as, title: begun.title === "" ? draft.title : begun.title };
 }
 

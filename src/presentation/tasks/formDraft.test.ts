@@ -34,6 +34,8 @@ describe("a draft on a board that publishes its defaults", () => {
     const empty = emptyDraft(publishedFacts().defaultPriority);
     expect(draftBegun(null, { as: "epic", title: "Ship" }, empty)).toEqual({ ...empty, kind: "epic", title: "Ship" });
     expect(draftBegun({ ...empty, body: "Why" }, { as: "task", title: "Ship" }, empty)).toEqual({ ...empty, body: "Why", title: "Ship" });
+    // An epic the form was once opened in, with nothing typed, is not this one's.
+    expect(draftBegun({ ...empty, parent: "task-3" }, { as: "task", title: "Ship" }, empty)).toEqual({ ...empty, title: "Ship" });
     expect(draftBegun({ ...empty, title: "Kept" }, { as: "task", title: "" }, empty).title).toBe("Kept");
     expect([titleWriting(null), titleWriting({ ...empty, title: " " }), titleWriting({ ...empty, title: " Ship " })]).toEqual([null, null, "Ship"]);
   });
