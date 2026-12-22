@@ -90,9 +90,8 @@ fn removals_nobody_repeats_leave_nothing_remembered() {
     }
 }
 
-/// The record `id` written and taken to be read, and its removal asked for
-/// meanwhile: it comes as the read ends, and its terminal is to repeat it.
-fn removed_after_a_read(dirs: &mut SpillDirs, id: u64) {
+/// The record `id` written and taken to be read.
+fn taken_to_be_read(dirs: &mut SpillDirs, id: u64) -> SpillRead {
     let reserve = reserve(id);
     let mut emulator = emulator_with_packed_block(0);
     let spill = emulator.take_spill_job(reserve, 0).expect("a packed block to spill");
@@ -100,7 +99,14 @@ fn removed_after_a_read(dirs: &mut SpillDirs, id: u64) {
     dirs.write(None, SENDER, &prepared).expect("the record written");
     assert_eq!(emulator.finish_spill(prepared.confirm()), Finished::Accepted);
     let job = emulator.take_read_job(reserve).expect("the record's read job");
-    let read = dirs.take_read(SENDER, job).expect("the record held");
+    dirs.take_read(SENDER, job).expect("the record held")
+}
+
+/// The record `id` written and taken to be read, and its removal asked for
+/// meanwhile: it comes as the read ends, and its terminal is to repeat it.
+fn removed_after_a_read(dirs: &mut SpillDirs, id: u64) {
+    let reserve = reserve(id);
+    let read = taken_to_be_read(dirs, id);
     let asked = dirs.remove(SENDER, reserve).expect("the removal asked for");
     assert_eq!(asked, Removal::Deferred);
     assert_eq!(remembered(dirs), (1, 0));
@@ -133,4 +139,57 @@ fn a_removal_that_waited_for_a_read_is_confirmed_to_its_one_repeat() {
         Err(Error::Io(error)) => assert_eq!(error.kind(), io::ErrorKind::NotConnected),
         other => panic!("nothing is removed once closed: {other:?}"),
     }
+}
+
+/// Whether what is left of [`SENDER`], closed, is retained, and how many files
+/// that is, as published; none once nothing is.
+fn left(dirs: &SpillDirs) -> Option<(bool, usize)> {
+    let sessions = dirs.published().snapshot().sessions;
+    let row = sessions.first()?;
+    assert!(row.leaving, "its terminal is gone");
+    Some((row.retained, row.usage.files))
+}
+
+fn write_one(dirs: &mut SpillDirs, id: u64) {
+    with_prepared(emulator_with_packed_block(0), reserve(id), |prepared| {
+        dirs.write(None, SENDER, prepared).expect("the record written");
+    });
+}
+
+#[test]
+fn a_close_that_failed_under_a_read_is_tried_again_once_the_read_ends() {
+    let root = TemporaryDir::new();
+    let (mut dirs, quota) = opened(&root);
+    write_one(&mut dirs, 1);
+    let read = taken_to_be_read(&mut dirs, 2);
+    out_of_reach(&root, reserve(0), || dirs.close(SENDER));
+    assert_eq!(left(&dirs), Some((false, 2)));
+    dirs.close(SENDER);
+    dirs.retry();
+    assert_eq!(left(&dirs), Some((false, 2)), "nothing tried under the read");
+
+    let outcome = read.read();
+    assert!(outcome.read.is_ok(), "the held record is read");
+    dirs.operation_done(SENDER, reserve(2), &outcome.removal);
+    assert!(matches!(dirs.entries.get(&SENDER), Some(Entry::Closed)));
+    assert_eq!(left(&dirs), None);
+    assert_eq!(quota.used_bytes(), OTHERS);
+}
+
+#[test]
+fn files_a_close_left_twice_go_only_with_a_clean_up() {
+    let root = TemporaryDir::new();
+    let (mut dirs, quota) = opened(&root);
+    write_one(&mut dirs, 1);
+    out_of_reach(&root, reserve(0), || dirs.close(SENDER));
+    assert_eq!(left(&dirs), Some((true, 1)));
+    dirs.close(SENDER);
+    assert_eq!(left(&dirs), Some((true, 1)), "not tried by another close");
+    out_of_reach(&root, reserve(0), || dirs.retry());
+    assert_eq!(left(&dirs), Some((true, 1)), "a clean-up failed");
+
+    dirs.retry();
+    assert!(matches!(dirs.entries.get(&SENDER), Some(Entry::Closed)));
+    assert_eq!(left(&dirs), None);
+    assert_eq!(quota.used_bytes(), OTHERS);
 }

@@ -4,11 +4,10 @@
 //! path, and remains owned here for as long as its operations or held reads
 //! need it. A closed exact pair leaves a marker, so a late write for an old
 //! generation never creates its directory again. Closing is idempotent: it
-//! stops new work, asks the existing owner to close, waits while reads are
-//! held, and retries once after all operations have ended, even with no new
-//! event. An error does not mean there are no holds; a remainder that still
-//! cannot be closed stays owned and accounted here until instance cleanup,
-//! without any I/O on drop.
+//! stops new work and asks the existing owner to close. When that is tried
+//! again, and when what is left is let be, the domain says ([`closing`]); a
+//! remainder that still cannot be closed stays owned and accounted here until
+//! instance cleanup, without any I/O on drop.
 //!
 //! After each operation the pair it touched publishes what its files take
 //! ([`Published`]), whether open, closing or retained, from its directory's
@@ -20,10 +19,12 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use keepdeck_fsm::Work;
 use keepdeck_vt::record::{self, PreparedSpill};
 use keepdeck_vt::{ReadJob, Reserve};
 
 use super::usage::{Published, Row};
+use crate::domain::closing::{self, Effect, Event, Outcome, Phase};
 use crate::domain::packing::Sender;
 #[cfg(feature = "bench-window")]
 use crate::infrastructure::spill_file::trial;
@@ -55,13 +56,38 @@ struct Removals {
 enum Entry {
     Open(SpillDir),
     Closing(Closing),
-    Retained(SpillDir),
     Closed,
 }
 
+/// A directory whose pair is closed, and which is not gone.
 struct Closing {
     dir: SpillDir,
-    idle_retry_used: bool,
+    phase: Phase,
+}
+
+impl Closing {
+    fn on(&mut self, event: Event) {
+        if let Some(phase) = closing::update(&self.phase, event).state {
+            self.phase = phase;
+        }
+    }
+
+    /// Carries out what its phase owes, until it owes nothing.
+    fn carry_out(&mut self) {
+        while let Some(Work::Run(Effect::Remove(attempt))) =
+            closing::work(&self.phase).into_iter().next()
+        {
+            let outcome = match self.dir.close() {
+                Ok(CloseOutcome::Closed) => Outcome::Gone,
+                // An error can still leave held reads behind; only the owner
+                // knows whether they are gone.
+                Ok(CloseOutcome::Held) | Err(_) => Outcome::Left {
+                    held: self.dir.has_holds(),
+                },
+            };
+            self.on(Event::Tried(attempt, outcome));
+        }
+    }
 }
 
 impl SpillDirs {
@@ -92,8 +118,9 @@ impl SpillDirs {
     fn publish(&self, sender: Sender) {
         let dir = match self.entries.get(&sender) {
             Some(Entry::Open(dir)) => Some((false, false, dir)),
-            Some(Entry::Closing(closing)) => Some((true, false, &closing.dir)),
-            Some(Entry::Retained(dir)) => Some((true, true, dir)),
+            Some(Entry::Closing(closing)) => {
+                Some((true, closing.phase == Phase::Retained, &closing.dir))
+            }
             Some(Entry::Closed) | None => None,
         };
         let row = dir
@@ -113,7 +140,7 @@ impl SpillDirs {
     }
 
     /// Writes `prepared` into `sender`'s directory, creating it on the first
-    /// write. A pair already closing, retained or closed never opens again.
+    /// write. A pair already closing or closed never opens again.
     /// A leftover whose cleanup failed is already registered by the owner
     /// with its actual bytes (including zero); this worker also initiates
     /// its removal immediately instead of waiting for a separate request.
@@ -140,9 +167,7 @@ impl SpillDirs {
         if self.entries.contains_key(&sender) {
             let result = match self.entries.get_mut(&sender) {
                 Some(Entry::Open(dir)) => dir.write(prepared),
-                Some(Entry::Closing(_)) | Some(Entry::Retained(_)) | Some(Entry::Closed) => {
-                    Err(WriteError::Closed)
-                }
+                Some(Entry::Closing(_)) | Some(Entry::Closed) => Err(WriteError::Closed),
                 None => unreachable!("the entry was just checked as present"),
             };
             return self.after_write(sender, reserve, result);
@@ -291,7 +316,7 @@ impl SpillDirs {
                 state.confirmed.remove(&key);
             }
         }
-        self.retry_if_idle(sender);
+        self.close_on(sender, |held| Event::Released { held });
         // A removal the read left to its end may have come now.
         self.publish(sender);
     }
@@ -307,23 +332,25 @@ impl SpillDirs {
                 self.entries.insert(sender, Entry::Closed);
             }
             Some(Entry::Open(_)) => {
-                let Some(Entry::Open(mut dir)) = self.entries.remove(&sender) else {
+                let Some(Entry::Open(dir)) = self.entries.remove(&sender) else {
                     unreachable!("the entry was just matched as open")
                 };
-                let outcome = dir.close();
-                self.after_close(sender, dir, outcome);
+                let phase = Phase::begun();
+                self.entries
+                    .insert(sender, Entry::Closing(Closing { dir, phase }));
+                self.carry_out(sender);
             }
-            Some(Entry::Closing(_)) => self.retry_if_idle(sender),
-            Some(Entry::Retained(_)) | Some(Entry::Closed) => {}
+            Some(Entry::Closing(_)) => self.close_on(sender, |held| Event::Released { held }),
+            Some(Entry::Closed) => {}
         }
         self.publish(sender);
     }
 
     /// Tries once more to remove what this instance's histories left behind:
-    /// each open pair's failed writes' leftovers, and every closing or
-    /// retained pair's remaining files, which close again. Records of open
-    /// pairs that are still to go stay with their feeder, which asks again
-    /// itself. Each pair touched publishes what remains after.
+    /// each open pair's failed writes' leftovers, and every closing pair's
+    /// remaining files, as its closing allows. Records of open pairs that are
+    /// still to go stay with their feeder, which asks again itself. Each
+    /// pair touched publishes what remains after.
     pub(super) fn retry(&mut self) {
         let senders: Vec<Sender> = self
             .entries
@@ -338,16 +365,8 @@ impl SpillDirs {
                         let _ = self.remove_record(sender, reserve);
                     }
                 }
-                // A read ends within one worker job, so a closing pair
-                // still held here is one whose own retry is yet to come.
-                Some(Entry::Closing(closing)) if closing.dir.has_holds() => continue,
-                Some(Entry::Closing(_)) | Some(Entry::Retained(_)) => {
-                    let dir = match self.entries.remove(&sender) {
-                        Some(Entry::Closing(closing)) => closing.dir,
-                        Some(Entry::Retained(dir)) => dir,
-                        _ => unreachable!("the entry was just matched as closing or retained"),
-                    };
-                    self.close_again(sender, dir);
+                Some(Entry::Closing(_)) => {
+                    self.close_on(sender, |held| Event::Cleaned { held });
                 }
                 Some(Entry::Closed) | None => continue,
             }
@@ -355,13 +374,25 @@ impl SpillDirs {
         }
     }
 
-    /// Closes `dir` once more: closed when nothing is left, else retained.
-    fn close_again(&mut self, sender: Sender, mut dir: SpillDir) {
-        let entry = match dir.close() {
-            Ok(CloseOutcome::Closed) => Entry::Closed,
-            _ => Entry::Retained(dir),
+    /// `sender`'s closing, if it is under way, hears `event`, told whether
+    /// reads hold its directory, and does what it then owes.
+    fn close_on(&mut self, sender: Sender, event: impl FnOnce(bool) -> Event) {
+        if let Some(Entry::Closing(closing)) = self.entries.get_mut(&sender) {
+            closing.on(event(closing.dir.has_holds()));
+        }
+        self.carry_out(sender);
+    }
+
+    /// What `sender`'s closing owes done; a directory that is gone leaves the
+    /// closed marker.
+    fn carry_out(&mut self, sender: Sender) {
+        let Some(Entry::Closing(closing)) = self.entries.get_mut(&sender) else {
+            return;
         };
-        self.entries.insert(sender, entry);
+        closing.carry_out();
+        if closing.phase == Phase::Gone {
+            self.entries.insert(sender, Entry::Closed);
+        }
     }
 
     fn clear_removal(&mut self, sender: Sender, reserve: Reserve) {
@@ -369,66 +400,6 @@ impl SpillDirs {
         if let Some(state) = self.removals.get_mut(&sender) {
             state.pending.remove(&key);
             state.confirmed.remove(&key);
-        }
-    }
-
-    fn after_close(
-        &mut self,
-        sender: Sender,
-        dir: SpillDir,
-        outcome: Result<CloseOutcome, Error>,
-    ) {
-        if matches!(outcome, Ok(CloseOutcome::Closed)) {
-            self.entries.insert(sender, Entry::Closed);
-            return;
-        }
-        // An error can still leave held reads behind; only the owner knows
-        // whether they are gone, so keep it until operations end.
-        if dir.has_holds() {
-            self.entries.insert(
-                sender,
-                Entry::Closing(Closing {
-                    dir,
-                    idle_retry_used: false,
-                }),
-            );
-            return;
-        }
-        self.finish_closing(
-            sender,
-            Closing {
-                dir,
-                idle_retry_used: false,
-            },
-        );
-    }
-
-    fn retry_if_idle(&mut self, sender: Sender) {
-        let Some(Entry::Closing(closing)) = self.entries.get(&sender) else {
-            return;
-        };
-        if closing.idle_retry_used || closing.dir.has_holds() {
-            return;
-        }
-        let Some(Entry::Closing(closing)) = self.entries.remove(&sender) else {
-            unreachable!("the entry was just matched as closing")
-        };
-        self.finish_closing(sender, closing);
-    }
-
-    fn finish_closing(&mut self, sender: Sender, mut closing: Closing) {
-        if closing.idle_retry_used {
-            self.entries.insert(sender, Entry::Retained(closing.dir));
-            return;
-        }
-        closing.idle_retry_used = true;
-        match closing.dir.close() {
-            Ok(CloseOutcome::Closed) => {
-                self.entries.insert(sender, Entry::Closed);
-            }
-            _ => {
-                self.entries.insert(sender, Entry::Retained(closing.dir));
-            }
         }
     }
 }
