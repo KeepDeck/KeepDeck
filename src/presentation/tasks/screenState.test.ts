@@ -77,6 +77,22 @@ describe("screenState", () => {
     expect(show("team-2", [])).toMatchObject({ query: narrowed.query });
   });
 
+  it("a task handed over closes the card it was asked from, or the window of the one found, and nothing the person has gone on to", () => {
+    const card = { type: "transferred", id: "task-4", from: "card" } as const;
+    expect(screenReducer(open, { ...card, open: "task-4" }, null)).toMatchObject({ focus: null, focusOn: { at: "row", key: "task-4" } });
+    expect(screenReducer(open, { ...card, open: "task-2" }, null)).toEqual({ state: open });
+    const over = (id: string, layer: CardLayer | null): ScreenState => ({ ...open, layer: { task: null, layer: { kind: "found", id, layer }, back: "ship" } });
+    const found = { type: "transferred", id: "task-4", from: "found", open: "task-4" } as const;
+    const confirm = over("task-4", { kind: "transfer", team: "team-2" });
+    const done = screenReducer(confirm, found, null);
+    expect(done.state.layer).toBeNull();
+    // The card under it was not what it was asked from.
+    expect(done.focus).toBeUndefined();
+    for (const state of [over("task-2", { kind: "transfer", team: "team-2" }), over("task-4", { kind: "duplicate" }), open]) {
+      expect(screenReducer(state, found, null)).toEqual({ state });
+    }
+  });
+
   it("a created task moves nobody who left the form, or types on in it", () => {
     const created = { type: "created", id: "task-4", epic: null } as const;
     const left = { ...open, composing: false };

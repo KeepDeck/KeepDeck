@@ -326,6 +326,18 @@ describe("the board dialog over the feed", () => {
     await settle();
   });
 
+  it("a transfer answered late leaves open the card the person has gone on to", async () => {
+    let answer: (asked: Asked) => void = () => {};
+    const { feed, send } = mounted(() => new Promise((done) => (answer = done)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    act(() => dialog().transfer("task-1", "team-2"));
+    act(() => dialog().select("task-2"));
+    await act(async () => answer(applied()));
+    expect(dialog().openId).toBe("task-2");
+  });
+
   it("a transfer whose team is gone asks nothing: an Escape is the card's then", async () => {
     focus = on("task-1");
     const { feed, send, onClose, disband } = mounted();

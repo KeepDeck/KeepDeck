@@ -464,6 +464,11 @@ export function useBoardDialog(
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
   const openUid = open?.head.uid ?? null;
+  // For an answer that comes late: what is open by then.
+  const openNow = useRef(openId);
+  useLayoutEffect(() => {
+    openNow.current = openId;
+  });
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
@@ -803,7 +808,7 @@ export function useBoardDialog(
     copying,
     transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
-     * its panel closes, and of one only found the confirm. The confirm waits
+     * its card closes, or of one only found the confirm. The confirm waits
      * for the answer: a refusal is said in it. */
     transfer: (taskId: string, toTeam: string) => {
       const from = onBoard(taskId)?.head.teamId ?? teamId;
@@ -812,7 +817,10 @@ export function useBoardDialog(
         from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run(taskId === openId ? { type: "close", open: taskId } : { type: "closeLayer" })));
+      const askedFrom = foundLayer?.id === taskId ? "found" : "card";
+      void sendTransfer(() =>
+        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
+      );
     },
     /** The draft as the form shows it, put on the team on screen. Made, what
      * was sent goes from the draft, and what was typed since stays. One task

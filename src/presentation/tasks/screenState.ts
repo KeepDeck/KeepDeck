@@ -171,6 +171,9 @@ export type ScreenAction =
   /** The task sent from the form was made, under `epic` or none;
    * `typedOn`: the form holds more, typed since. */
   | { type: "created"; id: string; epic: string | null; typedOn: boolean }
+  /** The task `id` was handed over, asked `from` its card or the window of
+   * one found. `open` is the task open by then. */
+  | { type: "transferred"; id: string; from: "card" | "found"; open: string | null }
   /** A task made on the board of `team` is to be seen in its list: whatever
    * of the query hides it goes (`queryShowing`). */
   | { type: "show"; team: string; task: Filtered; searched: { text: string; found: boolean | null } }
@@ -293,6 +296,13 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
       // The epic's card has its own to say; the task's says what comes next.
       return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? action.id : null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+    }
+    case "transferred": {
+      // Late, it closes only what it was asked from: the person may be in
+      // another by then.
+      if (action.from === "card") return action.open === action.id ? step(state, { type: "close", open: action.id }) : { state };
+      const found = foundOn(state);
+      return found?.id === action.id && found.layer?.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
     }
     case "show": {
       // Another team's list hides nothing of this one's.
