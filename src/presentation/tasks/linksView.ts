@@ -180,8 +180,9 @@ export function linksViewOf(task: TaskView, links: Links | null, board: HeldBoar
     ...(links?.canAddBlocker ? [{ id: "blocker", label: WORDS.blocker, opens: "blocked-by" as const }] : []),
     ...(links?.canAddDependant ? [{ id: "dependant", label: WORDS.dependant, opens: "blocks" as const }] : []),
   ];
-  const ready = facts.issuable ? WORDS.ready : null;
   const closable = isOpen && counts.subtasks > 0 && linked.subtasks.open.length === 0 ? WORDS.closable(counts.subtasks) : null;
+  // With all under it closed there is nothing to start.
+  const ready = facts.issuable && closable === null ? WORDS.ready : null;
 
   return {
     line: tabs.length === 0 && items.length === 0 && ready === null ? null : { closable, tabs, ready, add: { label: WORDS.add, items } },

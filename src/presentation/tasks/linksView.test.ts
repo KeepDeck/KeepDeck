@@ -171,6 +171,7 @@ describe("the open list", () => {
     expect(viewOn(one, [open, done]).rows[0].kind).toBe("progress");
     expect(viewOn(one, [open, done]).line?.closable).toBeNull();
     expect(viewOn(one, [done, dropped]).line?.closable).toBe("All 2 subtasks are closed. This one can be closed.");
+    expect(viewOn({ ...one, facts: { ...one.facts, issuable: true } }, [done]).line?.ready).toBeNull();
     expect(viewOn(one, [done]).line?.closable).toBe("Its one subtask is closed. This one can be closed.");
     expect(viewOn(as(epic, 1, "done"), [done]).line?.closable).toBeNull();
     expect(viewOn(one, []).line?.closable).toBeNull();
