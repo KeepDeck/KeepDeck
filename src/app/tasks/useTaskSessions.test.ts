@@ -56,6 +56,9 @@ describe("the sessions that name the open task", () => {
     expect(found()).toEqual([]);
     await land(0, (ask) => ask.answer([mention("s2")]));
     expect(found()).toEqual(["claude:s2"]);
+    // From one open card to the next: the next declares its own need.
+    show("task-2");
+    expect(ensureFresh).toHaveBeenCalledTimes(2);
   });
 
   it("are asked for again as the index changes, what was found staying up meanwhile", async () => {

@@ -25,12 +25,11 @@ export function useTaskSessions(taskId: string | null, { records, index }: TaskS
   const [found, setFound] = useState<{ taskId: string; mentions: readonly SessionMention[] } | null>(null);
   const keys = useMemo(() => records.map(({ agent, sessionId }) => ({ agent, sessionId })), [records]);
 
-  // The card declares its need as a sessions browser does; when a scan runs
-  // is the index's to say.
-  const open = taskId !== null;
+  // Each card opened declares its need, as a sessions browser does; when a
+  // scan runs is the index's to say.
   useEffect(() => {
-    if (open) ensureFresh();
-  }, [open, ensureFresh]);
+    if (taskId !== null) ensureFresh();
+  }, [taskId, ensureFresh]);
 
   useEffect(() => {
     if (taskId === null || keys.length === 0) {
