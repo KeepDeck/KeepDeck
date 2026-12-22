@@ -576,6 +576,38 @@
   display: block;
 }
 
+.tasks__tip-title {
+  white-space: normal;
+}
+
+/* A task's key in a text: a chip that opens the task, on one line. The key
+   stands on the text's own baseline, and the chip takes no more height than
+   the line has: its border is let out of the count. */
+.tasks__ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: -1px 1px;
+  padding: 0 5px 0 4px;
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-mark);
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tasks__ref > .status-ring-box {
+  align-self: center;
+}
+
+.tasks__ref:hover {
+  border-color: var(--kd-text-3);
+}
+
 /* What says a row is an epic: its chip — the tag, in the epic's violet. */
 .kd-tag.tasks__epic-chip {
   flex: none;

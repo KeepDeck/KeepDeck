@@ -63,6 +63,24 @@ describe("Markdown", () => {
     expect(onOpenUrl).toHaveBeenCalledWith("https://a.dev/plan.png");
   });
 
+  it("draws a reference by the surface's own component, in prose and not in code or a link", () => {
+    const refs = {
+      keysIn: (text: string) => [...text.matchAll(/#\d+/g)].map((found) => ({ key: found[0], from: found.index, to: found.index + found[0].length })),
+      Ref: ({ refKey }: { refKey: string }) => createElement("mark", null, refKey),
+    };
+    const drawn = (text: string) => {
+      render(text, { refs });
+      return [...host.querySelectorAll("mark")].map((ref) => ref.textContent);
+    };
+    expect(drawn("See #1, **#2** and _then #3_.")).toEqual(["#1", "#2", "#3"]);
+    // The text around them is whole.
+    expect(host.textContent).toBe("See #1, #2 and then #3.");
+    expect(drawn("| a |\n| - |\n| #4 |")).toEqual(["#4"]);
+    expect(drawn("# Of #5\n\n- #6")).toEqual(["#5", "#6"]);
+    expect(drawn("`#7`\n\n```\n#8\n```\n\n[#9](https://a.dev/#10) https://a.dev/#11")).toEqual([]);
+    expect(drawn("nothing here")).toEqual([]);
+  });
+
   it("draws the same text once, however often its surface renders", () => {
     const strong = vi.fn(() => null);
     const components = { strong };

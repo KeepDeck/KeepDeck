@@ -1,8 +1,16 @@
-import { memo, type MouseEvent } from "react";
+import { memo, type ComponentType, type MouseEvent } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { cutRefs, REF_ELEMENT, type FoundRef } from "./markdownRefs";
 
 export type { Components } from "react-markdown";
+
+/** Words of a text that name something the surface knows: what finds them,
+ * and what draws one. Code and links are left as they are. */
+export interface MarkdownRefs {
+  keysIn(text: string): FoundRef[];
+  Ref: ComponentType<{ refKey: string }>;
+}
 
 export interface MarkdownProps {
   text: string;
@@ -11,6 +19,9 @@ export interface MarkdownProps {
   /** What this surface draws its own way. The same object every time, or
    * each render of the caller draws the text again. */
   components?: Components;
+  /** The same object every time too: what a reference shows of the moment
+   * reaches `Ref` by a context of the surface's. */
+  refs?: MarkdownRefs;
   className?: string;
 }
 
@@ -29,7 +40,7 @@ export interface MarkdownProps {
  * Parsing a long text takes milliseconds, so it is `memo`: a surface that
  * renders on every keystroke draws the same text once.
  */
-export const Markdown = memo(function Markdown({ text, onOpenUrl, components, className }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, onOpenUrl, components, refs, className }: MarkdownProps) {
   const follow = (event: MouseEvent<HTMLElement>) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (!link) return;
@@ -38,9 +49,10 @@ export const Markdown = memo(function Markdown({ text, onOpenUrl, components, cl
     // The right button comes here too; it asks for a menu, not for the page.
     if (event.button !== RIGHT_BUTTON && /^https?:\/\//i.test(href)) onOpenUrl(href);
   };
+  const parts = refs ? { ...components, [REF_ELEMENT]: refs.Ref } : components;
   return (
     <div className={className} onClick={follow} onAuxClick={follow}>
-      <ReactMarkdown remarkPlugins={PLUGINS} components={components}>
+      <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={refs && [[cutRefs, refs.keysIn]]} components={parts}>
         {text}
       </ReactMarkdown>
     </div>

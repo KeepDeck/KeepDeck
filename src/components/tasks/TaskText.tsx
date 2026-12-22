@@ -1,9 +1,15 @@
 import { createContext, useContext } from "react";
-import { Markdown, type Components } from "@keepdeck/ui-kit/Markdown";
+import { Markdown, type Components, type MarkdownRefs } from "@keepdeck/ui-kit/Markdown";
+import { taskKeysIn } from "../../presentation/tasks";
+import { TaskRef } from "./TaskRef";
+
+/** The task keys in a text. One object for good, or every text on the card
+ * is parsed again (`Markdown`). */
+export const TASK_REFS: MarkdownRefs = { keysIn: taskKeysIn, Ref: TaskRef };
 
 /** A brief or a comment, drawn as Markdown on the card's own scale. */
 export function TaskText({ text, className, onOpenUrl }: { text: string; className: string; onOpenUrl(url: string): void }) {
-  return <Markdown text={text} className={`tasks__text ${className} kd-selectable`} components={TASK_TEXT_PARTS} onOpenUrl={onOpenUrl} />;
+  return <Markdown text={text} className={`tasks__text ${className} kd-selectable`} components={TASK_TEXT_PARTS} refs={TASK_REFS} onOpenUrl={onOpenUrl} />;
 }
 
 const InLink = createContext(false);

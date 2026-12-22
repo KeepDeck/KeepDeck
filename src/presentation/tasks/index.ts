@@ -2,6 +2,7 @@ export * from "./words";
 export * from "./moment";
 export * from "./taskKeys";
 export * from "./taskRowView";
+export * from "./taskRef";
 export * from "./queryView";
 export * from "./listView";
 export * from "./boardSettings";

@@ -28,6 +28,7 @@ import {
 } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { notReadWords } from "./refusalWords";
+import { taskRefOf, type TaskRefView } from "./taskRef";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
@@ -143,6 +144,9 @@ export interface TaskDetailView {
    * when one is open — not on every render of the panel. The labels' depends
    * on what is `typed` in it. */
   palette(kind: PaletteKind, typed?: TypedLabel): PaletteView;
+  /** The task a text on the card names by `key`, or null for a key that
+   * stays the text it is (`taskRefOf`). */
+  refOf(key: string): TaskRefView | null;
   /** Whether a task could be added on each side — its row's + is offered
    * then, and the menu's item is not refused. */
   canAddBlocker: boolean;
@@ -441,6 +445,7 @@ export function taskDetailViewOf(
       removeLabel: TASK_DETAIL_WORDS.removeBlocker(blocker.id),
     })),
     blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
+    refOf: (key) => taskRefOf(key, task, board, teams),
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind, typed = NO_LABEL_TYPED) => {

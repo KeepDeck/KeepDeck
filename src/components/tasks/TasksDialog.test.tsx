@@ -10,7 +10,7 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
-import { TASK_TEXT_PARTS } from "./TaskText";
+import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
@@ -1039,8 +1039,9 @@ describe("TasksDialog", () => {
       },
     });
     focus = on("task-1");
-    await shown(shownAt(1, 9), rig);
+    const { publish } = await shown(shownAt(1, 9), rig);
     return {
+      publish,
       brief: present(document.querySelector(".tasks__body"), "the brief"),
       comment: present(document.querySelector(".tasks__comment-body"), "the comment"),
     };
@@ -1081,6 +1082,30 @@ describe("TasksDialog", () => {
     expect(parts(".tasks__card-story")).toEqual(["tasks__card-props", "tasks__card-text"]);
     expect(parts(".tasks__card-props")).toEqual(["tasks__keys", "tasks__props"]);
     expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main", "tasks__epic"]);
+  });
+
+  it("makes a door of a task named in a brief or a comment, and draws it anew with the board, parsing nothing again", async () => {
+    const found = vi.spyOn(TASK_REFS, "keysIn");
+    onTestFinished(() => found.mockRestore());
+    const { publish } = await shownSaying("After task-2, not task-1 or task-999.", "Waits on `task-2`, see task-2");
+    const doors = (box: string) => [...document.querySelectorAll<HTMLButtonElement>(`${box} .tasks__ref`)];
+    // The open task's own key and one the board does not hold stay words.
+    expect(doors(".tasks__body").map((door) => door.textContent)).toEqual(["task-2"]);
+    expect(document.querySelector(".tasks__body")?.textContent).toBe("After task-2, not task-1 or task-999.");
+    expect(doors(".tasks__comment-body")).toHaveLength(1);
+
+    const door = () => present(doors(".tasks__body")[0], "the key in the brief");
+    const label = door().getAttribute("aria-label");
+    expect(label).toMatch(/^task-2 · /);
+    const parsed = found.mock.calls.length;
+    expect(parsed).toBeGreaterThan(0);
+    publish(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, status: "cancelled" } } : task))));
+    expect(door().getAttribute("aria-label")).toMatch(/^task-2 · Cancelled · /);
+    expect(door().getAttribute("aria-label")).not.toBe(label);
+    expect(found.mock.calls.length).toBe(parsed);
+
+    act(() => door().click());
+    expect(focus).toEqual(on("task-2"));
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {

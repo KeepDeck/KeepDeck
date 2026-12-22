@@ -35,6 +35,7 @@ import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
 import { PickWindow } from "./PickWindow";
+import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
 import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
@@ -175,6 +176,7 @@ export function TaskDetail({
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view), [view]);
+  const refs = useMemo(() => ({ refOf: view.refOf, onOpen: onSelect }), [view, onSelect]);
   const renderRow = (row: CardRow) => {
     switch (row.kind) {
       case "story":
@@ -552,20 +554,22 @@ export function TaskDetail({
           drawn, however long the thread grows. A new task starts at the
           top, its thread read later than it opened or not; at the thread's
           foot, a new comment keeps it in sight. */}
-      <VirtualList
-        key={view.id}
-        items={rows}
-        itemKey={cardRowKey}
-        estimate={cardRowEstimate}
-        render={renderRow}
-        className="tasks__detail-body"
-        item={{ className: "tasks__card-row" }}
-        easeKey={view.activity.open}
-        followEnd={view.detailsRead}
-        onFootChange={onFootChange}
-        revealKey={revealKey}
-        revealAt="start"
-      />
+      <TaskRefs value={refs}>
+        <VirtualList
+          key={view.id}
+          items={rows}
+          itemKey={cardRowKey}
+          estimate={cardRowEstimate}
+          render={renderRow}
+          className="tasks__detail-body"
+          item={{ className: "tasks__card-row" }}
+          easeKey={view.activity.open}
+          followEnd={view.detailsRead}
+          onFootChange={onFootChange}
+          revealKey={revealKey}
+          revealAt="start"
+        />
+      </TaskRefs>
       <div className="tasks__detail-composer">
         {/* On the seam, over the list's foot: it moves nothing. The box is
             always there, so a reader hears the button arrive. */}
@@ -622,7 +626,7 @@ function AddButton({ label, onClick }: { label: string; onClick(): void }) {
 function FeedChangeLine({ change }: { change: FeedChange }) {
   return (
     <div className="tasks__log">
-      <span className="tasks__log-who">{change.who}</span> <span className="tasks__log-text">{change.text}</span>{" "}
+      <span className="tasks__log-who">{change.who}</span> <span className="tasks__log-text"><TaskLine text={change.text} /></span>{" "}
       <span className="tasks__log-age">
         · <MomentText moment={change.at} />
       </span>
