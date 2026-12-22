@@ -17,7 +17,7 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the deck holds a connection open before giving up on the webview.
 ///
@@ -37,13 +37,25 @@ pub(super) const HOOK_WAIT: Duration = Duration::from_millis(2_500);
 /// Keying on the correlation alone would have quietly dropped that.
 type Who = (String, String);
 
-/// Everyone currently parked.
-#[derive(Default)]
+/// Everyone currently parked, and how long an ask is held.
 pub(super) struct Waiters {
     parked: Mutex<HashMap<Who, SyncSender<String>>>,
+    patience: Duration,
 }
 
 impl Waiters {
+    /// Nobody parked yet; an ask is held for `patience`, counted from its
+    /// arrival — [`HOOK_WAIT`] in the app.
+    pub(super) fn new(patience: Duration) -> Self {
+        Self { parked: Mutex::default(), patience }
+    }
+
+    /// What is left of the patience of an ask that came at `arrived`: none
+    /// once it is spent.
+    pub(super) fn left(&self, arrived: Instant) -> Option<Duration> {
+        self.patience.checked_sub(arrived.elapsed()).filter(|left| !left.is_zero())
+    }
+
     /// Take the slot for `pane`/`id`, or `None` if somebody already holds it.
     ///
     /// Separate from waiting on purpose, and the separation is the guarantee.
@@ -130,7 +142,7 @@ mod tests {
 
     #[test]
     fn an_answer_reaches_the_thread_that_asked() {
-        let waiters = Arc::new(Waiters::default());
+        let waiters = Arc::new(Waiters::new(HOOK_WAIT));
         let answering = Arc::clone(&waiters);
         let parked = waiters.park("pane-1", "corr-1").expect("the slot is free");
         std::thread::spawn(move || {
@@ -151,20 +163,20 @@ mod tests {
     fn nobody_answering_is_none_rather_than_an_empty_answer() {
         // An empty answer means "nothing was waiting for you" and loses
         // nothing; a timeout means the deck already handed messages over.
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(HOOK_WAIT);
         let parked = waiters.park("pane-1", "corr-2").unwrap();
         assert_eq!(parked.wait(Duration::from_millis(50)), None);
     }
 
     #[test]
     fn resolving_an_unknown_correlation_reports_that_it_landed_nowhere() {
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(HOOK_WAIT);
         assert!(!waiters.resolve("pane-1", "nobody-is-here", "answer".into()));
     }
 
     #[test]
     fn a_timed_out_waiter_leaves_nothing_behind_for_the_next_question() {
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(HOOK_WAIT);
         assert_eq!(
             waiters.park("pane-1", "corr-3").unwrap().wait(Duration::from_millis(20)),
             None
@@ -179,7 +191,7 @@ mod tests {
     fn one_panes_answer_cannot_be_taken_by_another_pane() {
         // The property the file lane had by writing into the asking pane's
         // own directory. Keyed on the correlation alone, this would deliver.
-        let waiters = Arc::new(Waiters::default());
+        let waiters = Arc::new(Waiters::new(HOOK_WAIT));
         let answering = Arc::clone(&waiters);
         let parked = waiters.park("pane-1", "shared-corr").unwrap();
         let thief = std::thread::spawn(move || {
@@ -195,7 +207,7 @@ mod tests {
         // Refused rather than swapped in — and refused BEFORE the deck is
         // told, which is what stops the second ask's answer being handed to
         // the first one.
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(HOOK_WAIT);
         let first = waiters.park("pane-1", "corr-4").expect("the slot is free");
         assert!(
             waiters.park("pane-1", "corr-4").is_none(),
