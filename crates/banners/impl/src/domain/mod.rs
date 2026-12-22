@@ -16,6 +16,16 @@ pub struct Banner {
     pub id: String,
     pub title: String,
     pub body: Option<String>,
+    /// What it is about: a later banner on the same matter has the same tag.
+    pub tag: Option<String>,
+}
+
+impl Banner {
+    /// It says of the same matter what `other` does, word for word. Without a
+    /// tag nothing is known of the matter, and nothing is a copy.
+    fn copies(&self, other: &Banner) -> bool {
+        self.tag.is_some() && (&self.tag, &self.title, &self.body) == (&other.tag, &other.title, &other.body)
+    }
 }
 
 /// Whether the app may show banners.
@@ -25,6 +35,44 @@ pub enum Answer {
     Denied,
     /// Nobody has answered within the limit.
     Unanswered,
+    /// The same banner waits for the answer already, and is the one to show.
+    Copy,
+}
+
+/// The request to macOS for the permission, as one more banner comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    /// None is open: none was made, or macOS has answered it.
+    Closed,
+    /// Open, and waited for.
+    Open,
+    /// Open past its limit: the person left the question alone.
+    Overdue,
+}
+
+/// What a banner that comes to the question does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    /// Makes the request, and waits for its answer.
+    Asks,
+    /// Waits for the answer to the request that is open.
+    Joins,
+    /// Hears this at once.
+    Hears(Answer),
+}
+
+/// What `banner` does as it comes to a request that stands at `request`, with
+/// `waiting` waiting for its answer. One request is open at a time, and the
+/// person who left the question alone is not asked again until macOS has
+/// answered. A copy of one that waits does not wait beside it: after "Allow"
+/// both would show.
+pub fn arrival<'a>(request: Request, waiting: impl IntoIterator<Item = &'a Banner>, banner: &Banner) -> Arrival {
+    match request {
+        Request::Closed => Arrival::Asks,
+        Request::Overdue => Arrival::Hears(Answer::Unanswered),
+        Request::Open if waiting.into_iter().any(|one| banner.copies(one)) => Arrival::Hears(Answer::Copy),
+        Request::Open => Arrival::Joins,
+    }
 }
 
 /// What became of a banner handed over.
@@ -38,9 +86,9 @@ pub enum Added {
 
 /// Where banners go. Both calls wait for their answer, no longer than `limit`.
 pub trait Center {
-    /// Whether the app may show banners: the person is asked if they never
+    /// Whether the app may show `banner`: the person is asked if they never
     /// were.
-    fn ask(&self, limit: Duration) -> Answer;
+    fn ask(&self, banner: &Banner, limit: Duration) -> Answer;
 
     /// Hand `banner` over to be shown.
     fn add(&self, banner: &Banner, limit: Duration) -> Added;
@@ -50,12 +98,12 @@ pub trait Center {
 /// permission nothing is handed over. One handed over and not refused counts
 /// as told: told again, it could show twice.
 pub fn send(center: &impl Center, banner: &Banner) -> bool {
-    match center.ask(QUESTION_LIMIT) {
+    match center.ask(banner, QUESTION_LIMIT) {
         Answer::Allowed => match center.add(banner, ADD_LIMIT) {
             Added::Taken | Added::Silent => true,
             Added::Refused => false,
         },
-        Answer::Denied | Answer::Unanswered => false,
+        Answer::Denied | Answer::Unanswered | Answer::Copy => false,
     }
 }
 

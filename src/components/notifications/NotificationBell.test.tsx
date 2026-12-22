@@ -13,7 +13,7 @@ import { NotificationBell } from "./NotificationBell";
 import { present } from "@keepdeck/plugin-api/testing";
 
 vi.mock("../../ipc/notify", () => ({
-  sendSystemNotification: vi.fn(),
+  sendSystemNotification: vi.fn(async () => true),
   ensureNotificationPermission: vi.fn(() => Promise.resolve(true)),
 }));
 
@@ -28,7 +28,9 @@ describe("NotificationBell", () => {
   let center: NotificationCenter;
   const onOpen = vi.fn(() => true);
   const onOpenRow = vi.fn();
-  const notify = (input: NotifyInput) => center.notify(input);
+  const notify = (input: NotifyInput) => {
+    void center.notify(input);
+  };
   const mount = (rows: readonly NeedsYouRow[], feedOn = true) =>
     act(() => {
       root.render(

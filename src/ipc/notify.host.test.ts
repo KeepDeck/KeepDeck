@@ -6,9 +6,9 @@ import { showBanner } from "./notify";
 describe("a banner on the host", () => {
   const host = useHost();
 
-  it("is not shown, with a text and without, and nobody was told", async () => {
+  it("is not shown, with a text and a tag and without, and nobody was told", async () => {
     host();
-    await expect(showBanner("b-1", "Review", "task-7 waits")).resolves.toBe(false);
-    await expect(showBanner("b-2", "Review")).resolves.toBe(false);
+    await expect(showBanner({ id: "b-1", title: "Review", body: "task-7 waits", tag: "task-7" })).resolves.toBe(false);
+    await expect(showBanner({ id: "b-2", title: "Review" })).resolves.toBe(false);
   });
 });

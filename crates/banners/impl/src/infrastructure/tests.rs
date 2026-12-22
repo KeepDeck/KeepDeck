@@ -83,12 +83,12 @@ const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 #[test]
 fn a_banner_is_handed_over_under_its_id_with_its_title_and_text_to_show_at_once() {
-    let whole = request(&Banner { id: "b-1".into(), title: "Review".into(), body: Some("task-7 waits".into()) });
+    let whole = request(&Banner { id: "b-1".into(), title: "Review".into(), body: Some("task-7 waits".into()), tag: None });
     assert_eq!(whole.identifier().to_string(), "b-1");
     assert_eq!(whole.content().title().to_string(), "Review");
     assert_eq!(whole.content().body().to_string(), "task-7 waits");
     assert!(whole.trigger().is_none());
-    let bare = request(&Banner { id: "b-2".into(), title: "Done".into(), body: None });
+    let bare = request(&Banner { id: "b-2".into(), title: "Done".into(), body: None, tag: None });
     // The generated accessor panics on nil, which no text is.
     // SAFETY: the content's own accessor, which answers a string or nil.
     let none: Option<Retained<NSString>> = unsafe { msg_send![&*bare.content(), body] };

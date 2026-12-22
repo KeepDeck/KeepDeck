@@ -51,7 +51,7 @@ function fakeHistory(initial: UsageHistorySnapshot) {
 
 function fakeDeps(over: Partial<AchievementNotifierDeps> = {}) {
   const saved: string[] = [];
-  const notify = vi.fn<(input: NotifyInput) => boolean>(() => true);
+  const notify = vi.fn<(input: NotifyInput) => Promise<boolean>>(async () => true);
   const history = fakeHistory(ledger([]));
   const deps: AchievementNotifierDeps = {
     loadNotified: async () => null,
@@ -239,7 +239,7 @@ describe("createAchievementNotifier", () => {
 
   it("keeps undelivered awards unrecorded so re-enabling announces them", async () => {
     const { deps, saved, notify, history } = fakeDeps();
-    notify.mockReturnValue(false); // notifications disabled
+    notify.mockResolvedValue(false); // notifications disabled
     history.set(ledger([event()]));
     const notifier = createAchievementNotifier(deps);
     await settle();
@@ -251,7 +251,7 @@ describe("createAchievementNotifier", () => {
       expect(JSON.parse(json).notified).toEqual([]);
     }
 
-    notify.mockReturnValue(true); // user re-enables notifications
+    notify.mockResolvedValue(true); // user re-enables notifications
     history.set(ledger([event(), event()]));
     await settle();
     const titles = notify.mock.calls.map(
@@ -260,6 +260,30 @@ describe("createAchievementNotifier", () => {
     expect(titles.filter((t) => t.includes("Hello, Agent")).length).toBe(2);
     await settle();
     expect(saved.length).toBeGreaterThan(0);
+    notifier.dispose();
+  });
+
+  it("records an award once its banner was shown, not as it is handed over", async () => {
+    // The person has yet to answer whether KeepDeck may show banners.
+    const answers: ((told: boolean) => void)[] = [];
+    const { deps, saved, notify, history } = fakeDeps({
+      loadNotified: async () => JSON.stringify({ version: 3, notified: [] }),
+    });
+    notify.mockImplementation(() => new Promise((answer) => answers.push(answer)));
+    history.set(ledger([event()]));
+    const notifier = createAchievementNotifier(deps);
+    await settle();
+    expect(answers).toHaveLength(2);
+    expect(saved.flatMap(notifiedOf)).toEqual([]);
+
+    // Hello, Agent was shown; Day One macOS refused: it alone is owed still.
+    answers[0]?.(true);
+    answers[1]?.(false);
+    await settle();
+    expect(notifiedOf(saved[saved.length - 1])).toEqual(["sessions-1"]);
+    notify.mockClear();
+    history.set(ledger([event()]));
+    expect(notify.mock.calls.map(([input]) => input.tag)).toEqual(["achievement:streakDays-1"]);
     notifier.dispose();
   });
 
@@ -749,7 +773,7 @@ describe("the floor of awards won", () => {
         event({ eventId: "b", occurredAt: Date.parse("2026-04-10T06:00:00Z"), tokens: { input: 600_000 } }),
       ];
       const { deps, saved, history } = fakeDeps({
-        notify: vi.fn(() => false),
+        notify: vi.fn(async () => false),
         loadNotified: async () => JSON.stringify({ version: 2, notified: [] }),
       });
       const published: string[][] = [];
@@ -769,7 +793,7 @@ describe("the floor of awards won", () => {
   });
 
   it("keeps a won, unannounced badge — still owed its announcement once notifications are back", async () => {
-    const off = fakeDeps({ notify: vi.fn(() => false), loadNotified: async () => JSON.stringify({ version: 3, notified: [] }) });
+    const off = fakeDeps({ notify: vi.fn(async () => false), loadNotified: async () => JSON.stringify({ version: 3, notified: [] }) });
     off.history.set(ledger([event({ costUsd: 60 })]));
     const first = createAchievementNotifier(off.deps);
     await settle();
@@ -795,7 +819,7 @@ describe("the floor of awards won", () => {
     ];
     let file = "";
     await inZoneAsync("Europe/Moscow", async () => {
-      const muted = fakeDeps({ notify: vi.fn(() => false), loadNotified: async () => JSON.stringify({ version: 3, notified: [] }) });
+      const muted = fakeDeps({ notify: vi.fn(async () => false), loadNotified: async () => JSON.stringify({ version: 3, notified: [] }) });
       muted.history.set(ledger(rows));
       const notifier = createAchievementNotifier(muted.deps);
       await settle();

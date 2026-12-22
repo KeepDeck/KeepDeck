@@ -68,7 +68,7 @@ function fakeJournal(initial: WindowReportsSnapshot) {
 }
 
 function fakeDeps(over: Partial<WindowExhaustionNotifierDeps> = {}) {
-  const notify = vi.fn<(input: NotifyInput) => boolean>(() => true);
+  const notify = vi.fn<(input: NotifyInput) => Promise<boolean>>(async () => true);
   const journal = fakeJournal({ ready: false, byKey: new Map() });
   const deps: WindowExhaustionNotifierDeps = {
     settingsReady: async () => {},
@@ -208,18 +208,35 @@ describe("createWindowExhaustionNotifier", () => {
 
   it("retries an undelivered alarm until a channel accepts it", async () => {
     const { deps, notify, journal } = fakeDeps();
-    notify.mockReturnValue(false);
+    notify.mockResolvedValue(false);
     journal.set(snapshotOf(series(1)));
     notifier = createWindowExhaustionNotifier(deps);
     await settle();
     expect(notify).toHaveBeenCalledTimes(1);
     journal.set(snapshotOf(series(1))); // still undelivered — retry
+    await settle();
     expect(notify).toHaveBeenCalledTimes(2);
-    notify.mockReturnValue(true);
+    notify.mockResolvedValue(true);
     journal.set(snapshotOf(series(1))); // delivered — armed at last
+    await settle();
     expect(notify).toHaveBeenCalledTimes(3);
     journal.set(snapshotOf(series(1)));
     expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it("sounds an alarm once while its banner waits for an answer, and anew when it was not shown", async () => {
+    let answer = (_told: boolean) => {};
+    const { deps, notify, journal } = fakeDeps();
+    notify.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    journal.set(snapshotOf(series(1)));
+    notifier = createWindowExhaustionNotifier(deps);
+    await settle();
+    journal.set(snapshotOf(series(1)));
+    expect(notify).toHaveBeenCalledTimes(1);
+    answer(false);
+    await settle();
+    journal.set(snapshotOf(series(1)));
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it("folds nothing after dispose", async () => {

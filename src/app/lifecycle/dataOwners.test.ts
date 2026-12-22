@@ -7,7 +7,7 @@ import { createPluginsOwner } from "./plugins";
 
 describe("the notices' owner", () => {
   it("leaves one notice per worktree a cleanup could not delete, replaced rather than stacked", async () => {
-    const notify = vi.fn(() => true);
+    const notify = vi.fn(async () => true);
     const owner = createNoticesOwner({ notify });
     const cmd: Cmd = { kind: "worktreeNotDeleted", workspace: "ws-a", path: "/wt/1", reason: "busy" };
     expect(await carry(owner, cmd)).toEqual({ kind: "applied", revision: null });

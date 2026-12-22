@@ -7,6 +7,11 @@ use super::*;
 const LONG: Duration = Duration::from_secs(30);
 const SHORT: Duration = Duration::from_millis(50);
 
+/// The banner `id` on a matter of its own.
+fn banner(id: &str) -> Banner {
+    Banner { id: id.into(), title: "Review".into(), body: None, tag: Some(id.into()) }
+}
+
 fn no_request(_: Question) {
     panic!("a second request while one is open");
 }
@@ -26,9 +31,12 @@ fn whoever_asks_while_a_request_is_open_joins_it_and_all_hear_its_answer() {
         let question = Question::default();
         let (made, requests) = mpsc::channel();
         thread::scope(|scope| {
-            let first = scope.spawn(|| question.ask(LONG, move |open| made.send(open).expect("the test hears it")));
+            let first = scope.spawn(|| question.ask(&banner("b-1"), LONG, move |open| made.send(open).expect("the test hears it")));
             let open = requests.recv().expect("the first one asks macOS");
-            let joined = [(); 2].map(|()| scope.spawn(|| question.ask(LONG, no_request)));
+            let joined = ["b-2", "b-3"].map(|id| {
+                let question = &question;
+                scope.spawn(move || question.ask(&banner(id), LONG, no_request))
+            });
             until_waiting(&question, 3);
             open.answered(answer);
             assert_eq!(first.join().expect("the first"), answer);
@@ -39,6 +47,31 @@ fn whoever_asks_while_a_request_is_open_joins_it_and_all_hear_its_answer() {
     }
 }
 
+/// An award offered again and again until it is marked as told.
+#[test]
+fn a_copy_of_a_banner_that_waits_hears_so_at_once_and_other_words_on_the_matter_wait() {
+    let question = Question::default();
+    let award = banner("award");
+    let (made, requests) = mpsc::channel();
+    thread::scope(|scope| {
+        let first = scope.spawn(|| question.ask(&award, LONG, move |open| made.send(open).expect("the test hears it")));
+        let open = requests.recv().expect("the first one asks macOS");
+        until_waiting(&question, 1);
+        for id in ["again", "and again"] {
+            assert_eq!(question.ask(&Banner { id: id.into(), ..award.clone() }, LONG, no_request), Answer::Copy);
+        }
+        let other = Banner { id: "other".into(), body: Some("other words".into()), ..award.clone() };
+        let other = scope.spawn({
+            let question = &question;
+            move || question.ask(&other, LONG, no_request)
+        });
+        until_waiting(&question, 2);
+        open.answered(Answer::Allowed);
+        assert_eq!(first.join().expect("the first"), Answer::Allowed);
+        assert_eq!(other.join().expect("other words"), Answer::Allowed);
+    });
+}
+
 #[test]
 fn past_the_limit_nobody_waits_and_macos_is_not_asked_again_until_it_answers() {
     let question = Question::default();
@@ -46,14 +79,18 @@ fn past_the_limit_nobody_waits_and_macos_is_not_asked_again_until_it_answers() {
     let keep = |asked: Question| {
         open.replace(Some(asked));
     };
-    assert_eq!(question.ask(SHORT, keep), Answer::Unanswered);
+    assert_eq!(question.ask(&banner("b-1"), SHORT, keep), Answer::Unanswered);
 
     let started = Instant::now();
-    assert_eq!(question.ask(LONG, no_request), Answer::Unanswered);
+    for id in ["b-2", "b-3"] {
+        assert_eq!(question.ask(&banner(id), LONG, no_request), Answer::Unanswered);
+    }
     assert!(started.elapsed() < LONG / 2, "heard at once");
+    assert_eq!(question.asked().waiting.len(), 0, "whoever has heard so is not kept");
 
     open.take().expect("the first one asked macOS").answered(Answer::Allowed);
-    assert_eq!(question.ask(LONG, |asked| asked.answered(Answer::Allowed)), Answer::Allowed, "a late answer lets the next one ask");
+    let next = question.ask(&banner("b-4"), LONG, |asked| asked.answered(Answer::Allowed));
+    assert_eq!(next, Answer::Allowed, "a late answer lets the next one ask");
 }
 
 /// The limit is the request's: who joins it late waits only what is left.
@@ -62,11 +99,14 @@ fn whoever_joins_waits_no_longer_than_the_request_is_waited_for() {
     let question = Question::default();
     let (made, requests) = mpsc::channel();
     thread::scope(|scope| {
-        let first = scope.spawn(|| question.ask(Duration::from_millis(500), move |open| made.send(open).expect("the test hears it")));
+        let first = scope.spawn(|| {
+            question.ask(&banner("b-1"), Duration::from_millis(500), move |open| made.send(open).expect("the test hears it"))
+        });
         let _open = requests.recv().expect("the first one asks macOS");
         let started = Instant::now();
-        assert_eq!(question.ask(LONG, no_request), Answer::Unanswered);
+        assert_eq!(question.ask(&banner("b-2"), LONG, no_request), Answer::Unanswered);
         assert!(started.elapsed() < LONG / 2, "waited past the request's limit");
         assert_eq!(first.join().expect("the first"), Answer::Unanswered);
     });
+    assert_eq!(question.asked().waiting.len(), 0, "neither is kept");
 }

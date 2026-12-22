@@ -19,13 +19,19 @@ use crate::window_frame::MAIN;
 const OPENED_EVENT: &str = "deck://banner-opened";
 
 /// Show a banner, heard by `id` when it is opened, and whether the person was
-/// told by it. Waits on a thread of its own: macOS answers in its own time,
-/// and the first time the person does.
+/// told by it. `tag` names what it is about. Waits on a thread of its own:
+/// macOS answers in its own time, and the first time the person does.
 #[tauri::command]
-pub async fn banner_show<R: Runtime>(app: AppHandle<R>, id: String, title: String, body: Option<String>) -> bool {
+pub async fn banner_show<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    title: String,
+    body: Option<String>,
+    tag: Option<String>,
+) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let banner = keepdeck_banners::domain::Banner { id, title, body };
+        let banner = keepdeck_banners::domain::Banner { id, title, body, tag };
         let shown = tauri::async_runtime::spawn_blocking(move || {
             keepdeck_banners::infrastructure::show(&banner, move |id| opened(&app, id))
         });
@@ -36,7 +42,7 @@ pub async fn banner_show<R: Runtime>(app: AppHandle<R>, id: String, title: Strin
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, id, title, body);
+        let _ = (app, id, title, body, tag);
         false
     }
 }

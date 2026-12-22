@@ -21,8 +21,6 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: app.listen }));
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("./log", () => ({ log: logged }));
 
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
 describe("the grant the settings page asks for", () => {
   beforeEach(() => {
     resetNotifyIpc();
@@ -71,14 +69,13 @@ describe("a banner", () => {
     logged.warn.mockClear();
   });
 
-  it("goes out by the app, under its id", async () => {
+  it("goes out by the app, under its id, and was told once the app says so", async () => {
     app.invoke.mockResolvedValue(true);
-    sendSystemNotification("b-1", "Review", "task-7 waits");
-    sendSystemNotification("b-2", "Done");
-    await flush();
+    await expect(sendSystemNotification({ id: "b-1", title: "Review", body: "task-7 waits", tag: "task-7" })).resolves.toBe(true);
+    await expect(sendSystemNotification({ id: "b-2", title: "Done" })).resolves.toBe(true);
     expect(app.invoke.mock.calls).toEqual([
-      ["banner_show", { id: "b-1", title: "Review", body: "task-7 waits" }],
-      ["banner_show", { id: "b-2", title: "Done", body: null }],
+      ["banner_show", { id: "b-1", title: "Review", body: "task-7 waits", tag: "task-7" }],
+      ["banner_show", { id: "b-2", title: "Done", body: null, tag: null }],
     ]);
     expect(os.requestPermission).not.toHaveBeenCalled();
   });
@@ -86,10 +83,9 @@ describe("a banner", () => {
   it.each([
     ["was not shown", () => app.invoke.mockResolvedValue(false), 0],
     ["failed", () => app.invoke.mockRejectedValue(new Error("no such command")), 1],
-  ])("that %s goes no other way: a denial is not gone round", async (_, answer, warned) => {
+  ])("that %s told nobody and goes no other way: a denial is not gone round", async (_, answer, warned) => {
     answer();
-    sendSystemNotification("b-1", "Review", "task-7 waits");
-    await flush();
+    await expect(sendSystemNotification({ id: "b-1", title: "Review", body: "task-7 waits" })).resolves.toBe(false);
     expect(app.invoke).toHaveBeenCalledTimes(1);
     expect(os.sendNotification).not.toHaveBeenCalled();
     expect(logged.warn).toHaveBeenCalledTimes(warned);

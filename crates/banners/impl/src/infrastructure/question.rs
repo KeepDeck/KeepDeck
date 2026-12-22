@@ -1,12 +1,13 @@
 //! The question whether the app may show banners, asked of macOS by one
 //! request at a time: what macOS does with a second one while the person has
-//! not answered the first is not known.
+//! not answered the first is not known. What a banner does as it comes is the
+//! domain's to say ([`arrival`]); here are the lock, the clock and the wait.
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::domain::Answer;
+use crate::domain::{arrival, Answer, Arrival, Banner, Request};
 
 #[derive(Clone, Default)]
 pub(super) struct Question(Arc<Mutex<Asked>>);
@@ -16,31 +17,43 @@ struct Asked {
     /// Until when the request macOS has not answered yet is waited for; none
     /// while no request is open.
     open_until: Option<Instant>,
-    /// Everyone waiting for that answer.
-    waiting: Vec<Sender<Answer>>,
+    /// Everyone waiting for that answer. Whoever stops waiting leaves.
+    waiting: Vec<Waiting>,
+    /// How many have ever waited, which numbers them.
+    waited: u64,
+}
+
+struct Waiting {
+    number: u64,
+    banner: Banner,
+    tell: Sender<Answer>,
 }
 
 impl Question {
-    /// macOS's answer. The first to ask makes the `request`, and whoever asks
-    /// within `limit` of it waits with them. Past that everyone hears
-    /// `Unanswered`, and so does, at once, whoever asks before macOS has
-    /// answered: the person who left the question alone is not asked again.
-    pub(super) fn ask(&self, limit: Duration, request: impl FnOnce(Question)) -> Answer {
-        let (tell, heard) = mpsc::channel();
+    /// macOS's answer for `banner`. A banner that finds no request open makes
+    /// the `request`, waited for no longer than `limit`; one that joins it
+    /// waits for what is left of that.
+    pub(super) fn ask(&self, banner: &Banner, limit: Duration, request: impl FnOnce(Question)) -> Answer {
+        let now = Instant::now();
         let mut asked = self.asked();
-        let open_until = asked.open_until;
-        let until = open_until.unwrap_or_else(|| Instant::now() + limit);
-        asked.open_until = Some(until);
-        asked.waiting.push(tell);
+        let does = arrival(asked.request(now), asked.waiting.iter().map(|one| &one.banner), banner);
+        if let Arrival::Hears(answer) = does {
+            return answer;
+        }
+        let until = *asked.open_until.get_or_insert(now + limit);
+        asked.waited += 1;
+        let number = asked.waited;
+        let (tell, heard) = mpsc::channel();
+        asked.waiting.push(Waiting { number, banner: banner.clone(), tell });
         // Let go before the request: its answer may come within the call.
         drop(asked);
-        if open_until.is_none() {
+        if does == Arrival::Asks {
             request(self.clone());
         }
-        // Nothing is left to wait once the request's limit has passed.
-        heard
-            .recv_timeout(until.saturating_duration_since(Instant::now()))
-            .unwrap_or(Answer::Unanswered)
+        heard.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|_| {
+            self.asked().waiting.retain(|one| one.number != number);
+            Answer::Unanswered
+        })
     }
 
     /// macOS has answered, however late: everyone waiting hears it, and the
@@ -49,14 +62,24 @@ impl Question {
         let mut asked = self.asked();
         asked.open_until = None;
         for waiting in asked.waiting.drain(..) {
-            // One whose limit has passed hears nothing any more.
-            let _ = waiting.send(answer);
+            // One whose limit has just passed hears nothing any more.
+            let _ = waiting.tell.send(answer);
         }
     }
 
     /// Nothing panics while it is held, and nothing half done could be left.
     fn asked(&self) -> MutexGuard<'_, Asked> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Asked {
+    fn request(&self, now: Instant) -> Request {
+        match self.open_until {
+            None => Request::Closed,
+            Some(until) if now < until => Request::Open,
+            Some(_) => Request::Overdue,
+        }
     }
 }
 

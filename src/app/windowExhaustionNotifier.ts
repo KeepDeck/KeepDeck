@@ -26,9 +26,8 @@ export interface WindowExhaustionNotifierDeps {
    * settings are in flight, and a boot alarm must not banner past a user
    * who disabled notifications. */
   settingsReady(): Promise<void>;
-  /** Returns whether a delivery channel accepted it (see
-   * [`notificationCenter.notify`]). */
-  notify(input: NotifyInput): boolean;
+  /** Whether the user was told (see [`notificationCenter.notify`]). */
+  notify(input: NotifyInput): Promise<boolean>;
   journal: {
     getSnapshot(): WindowReportsSnapshot;
     subscribe(listener: () => void): () => void;
@@ -52,6 +51,17 @@ export function createWindowExhaustionNotifier(
   let ready = false;
   let disposed = false;
 
+  /** Forget the alarm for `key`, which nobody was told of, so the next fold
+   * sounds it anew. This deliberately edits the domain's record from the
+   * shell — delivery is the shell's fact, and deleting the WHOLE record is
+   * lossless retry semantics: a re-fire re-derives it entirely from that
+   * fold's own inputs. */
+  const disarm = (key: string) => {
+    const armed = new Map(alerts);
+    armed.delete(key);
+    alerts = armed;
+  };
+
   const check = () => {
     if (disposed || !ready) return;
     const journal = deps.journal.getSnapshot();
@@ -62,28 +72,27 @@ export function createWindowExhaustionNotifier(
       journal.byKey,
       now(),
     );
-    const applied = new Map(fold.alerts);
+    // Armed as it is handed over: the answer can take a while, and the folds
+    // until then must not sound the same alarm again.
+    alerts = fold.alerts;
     for (const notice of fold.notices) {
-      const delivered = deps.notify({
-        title: notice.title,
-        body: notice.body,
-        icon: "⏳",
-        severity: "warning",
-        // The click lands on the provider cards — the burn curves and the
-        // full caption behind this alarm.
-        source: { type: "stats", tab: "limits" },
-        // Namespaced like every host tag (achievement:, pane:, app:) — the
-        // raw journal key stays the DOMAIN identity; the tag is delivery's.
-        tag: `exhaustion:${notice.key}`,
-      });
-      // Delivery accounting: rebuild the fold's memory minus the keys no
-      // channel accepted, so the next fold retries them. This deliberately
-      // edits the domain's record from the shell — delivery is the shell's
-      // fact, and deleting the WHOLE record is lossless retry semantics:
-      // a re-fire re-derives it entirely from that fold's own inputs.
-      if (!delivered) applied.delete(notice.key);
+      void deps
+        .notify({
+          title: notice.title,
+          body: notice.body,
+          icon: "⏳",
+          severity: "warning",
+          // The click lands on the provider cards — the burn curves and the
+          // full caption behind this alarm.
+          source: { type: "stats", tab: "limits" },
+          // Namespaced like every host tag (achievement:, pane:, app:) — the
+          // raw journal key stays the DOMAIN identity; the tag is delivery's.
+          tag: `exhaustion:${notice.key}`,
+        })
+        .then((told) => {
+          if (!told) disarm(notice.key);
+        });
     }
-    alerts = applied;
   };
 
   const unsubscribe = deps.journal.subscribe(check);

@@ -13,7 +13,7 @@ const WEDNESDAY = Date.parse("2026-11-11T12:00:00Z");
 const lastWeekRow = (over: Parameters<typeof usageEvent>[0] = {}) =>
   usageEvent({ occurredAt: Date.parse("2026-11-04T12:00:00Z"), costUsd: 5, ...over });
 
-function rig({ stored = null as string | null, rows = [lastWeekRow()] as UsageRow[], delivered = true } = {}) {
+function rig({ stored = null as string | null, rows = [lastWeekRow()] as UsageRow[], told = async () => true } = {}) {
   let snapshot: UsageHistorySnapshot = {
     ready: true,
     complete: true,
@@ -35,7 +35,7 @@ function rig({ stored = null as string | null, rows = [lastWeekRow()] as UsageRo
     settingsReady: () => Promise.resolve(),
     notify: (input) => {
       notified.push(input);
-      return delivered;
+      return told();
     },
     history: {
       getSnapshot: () => snapshot,
@@ -117,11 +117,38 @@ describe("the weekly digest", () => {
   });
 
   it("keeps an undelivered digest due — turning notifications back on tells it", async () => {
-    const { notified, saved, settle, change } = rig({ delivered: false });
+    const { notified, saved, settle, change } = rig({ told: async () => false });
     await settle();
     expect(notified).toHaveLength(1);
     await settle();
     expect(saved).toEqual([]);
+    change({});
+    expect(notified).toHaveLength(2);
+  });
+
+  it("remembers a week once its banner was shown, not as it is handed over", async () => {
+    let answer = (_told: boolean) => {};
+    const { saved, settle } = rig({ told: () => new Promise((resolve) => (answer = resolve)) });
+    await settle();
+    expect(saved).toEqual([]);
+    answer(true);
+    await settle();
+    expect(saved).toHaveLength(1);
+  });
+
+  it("keeps the later week when an earlier one is answered after it", async () => {
+    const answers: ((told: boolean) => void)[] = [];
+    const { notified, saved, settle, advance, change } = rig({
+      rows: [lastWeekRow(), usageEvent({ occurredAt: WEDNESDAY - 1, costUsd: 2 })],
+      told: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    await settle();
+    advance(at("2026-11-16T09:00:00Z"));
+    answers[1]?.(true);
+    await settle();
+    answers[0]?.(true);
+    await settle();
+    expect(saved).toHaveLength(1);
     change({});
     expect(notified).toHaveLength(2);
   });
@@ -145,7 +172,7 @@ describe("the weekly digest", () => {
   });
 
   it("stops listening when disposed", async () => {
-    const { notifier, notified, settle, change } = rig({ delivered: false });
+    const { notifier, notified, settle, change } = rig({ told: async () => false });
     await settle();
     notifier.dispose();
     change({});

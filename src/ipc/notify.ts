@@ -52,19 +52,30 @@ export function onBannerOpened(handler: (id: string) => void): Promise<() => voi
   return listen<string>(BANNER_OPENED_EVENT, ({ payload }) => handler(payload));
 }
 
+/** A system banner. */
+export interface SystemBanner {
+  /** What it is told by when opened. */
+  id: string;
+  title: string;
+  body?: string;
+  /** What it is about. While the person has not answered whether KeepDeck may
+   * show banners, the same words on the same matter wait only once. */
+  tag?: string;
+}
+
 /** Show a banner, and whether the person was told by it: false where macOS
  * shows none — a denied permission, a dev build. Answers once macOS has, and
  * the first time once the person has. */
-export function showBanner(id: string, title: string, body?: string): Promise<boolean> {
-  return invoke<boolean>("banner_show", { id, title, body: body ?? null });
+export function showBanner({ id, title, body, tag }: SystemBanner): Promise<boolean> {
+  return invoke<boolean>("banner_show", { id, title, body: body ?? null, tag: tag ?? null });
 }
 
-/** Post a system banner under `id`, which it is told by when opened.
- * Fire-and-forget: a failure is logged, never thrown, and a refusal is logged
- * by the app — the in-app center is the fallback record. */
-export function sendSystemNotification(id: string, title: string, body?: string): void {
-  showBanner(id, title, body).catch((e) => {
+/** [`showBanner`] that never throws: one that failed told nobody, and is
+ * logged; a refusal is logged by the app. */
+export function sendSystemNotification(banner: SystemBanner): Promise<boolean> {
+  return showBanner(banner).catch((e) => {
     log.warn("web:notify", `banner failed: ${errorMessage(e)}`);
+    return false;
   });
 }
 

@@ -48,7 +48,7 @@ define_class!(
 );
 
 fn shown(id: &str) -> Retained<Shown> {
-    let banner = Banner { id: id.into(), title: "Review".into(), body: None };
+    let banner = Banner { id: id.into(), title: "Review".into(), body: None, tag: None };
     let this = Shown::alloc().set_ivars(super::super::request(&banner));
     // SAFETY: NSObject's init, which the class inherits.
     unsafe { msg_send![super(this), init] }

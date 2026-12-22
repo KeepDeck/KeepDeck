@@ -68,10 +68,10 @@ impl SystemCenter {
 }
 
 impl Center for SystemCenter {
-    fn ask(&self, limit: Duration) -> Answer {
-        let answer = self.question.ask(limit, request_permission);
+    fn ask(&self, banner: &Banner, limit: Duration) -> Answer {
+        let answer = self.question.ask(banner, limit, request_permission);
         if answer != Answer::Allowed {
-            log::info!("banners: not shown: the permission is {answer:?}");
+            log::info!("banners: not shown: {answer:?}");
         }
         answer
     }

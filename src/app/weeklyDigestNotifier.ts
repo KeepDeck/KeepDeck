@@ -22,8 +22,8 @@ export interface WeeklyDigestDeps {
   /** Resolves when user settings are loaded: a delivery decision here is
    * persisted, so it must not race the user's notification preferences. */
   settingsReady(): Promise<void>;
-  /** Returns whether a delivery channel accepted it. */
-  notify(input: NotifyInput): boolean;
+  /** Whether the user was told (see [`notificationCenter.notify`]). */
+  notify(input: NotifyInput): Promise<boolean>;
   history: {
     getSnapshot(): UsageHistorySnapshot;
     subscribe(listener: () => void): () => void;
@@ -55,6 +55,8 @@ export function createWeeklyDigestNotifier(deps: WeeklyDigestDeps): { dispose():
   let disposed = false;
   let writes: Promise<void> = Promise.resolve();
 
+  const isTold = (week: LocalDayNumber) => lastWeek != null && lastWeek >= week;
+
   const record = (week: LocalDayNumber) => {
     lastWeek = week;
     const json = JSON.stringify({ version: DIGEST_VERSION, week });
@@ -72,21 +74,25 @@ export function createWeeklyDigestNotifier(deps: WeeklyDigestDeps): { dispose():
     if (!snapshot.ready || !snapshot.complete) return;
     const now = deps.now();
     const due = weekSpans(now, 1).monday;
-    if (lastWeek !== null && lastWeek >= due) return;
+    if (isTold(due)) return;
     const digest = weeklyDigestView(snapshot.ledger.events, now);
     if (digest === null) {
       record(due);
       return;
     }
-    const delivered = deps.notify({
-      title: digest.title,
-      body: digest.body,
-      source: { type: "stats", tab: "weekly", week: digest.week },
-      tag: `digest:${digest.week}`,
-    });
-    // An undelivered digest (notifications off) stays due — turning them
-    // back on tells it rather than losing it.
-    if (delivered) record(due);
+    void deps
+      .notify({
+        title: digest.title,
+        body: digest.body,
+        source: { type: "stats", tab: "weekly", week: digest.week },
+        tag: `digest:${digest.week}`,
+      })
+      .then((told) => {
+        // One not told (notifications off, a banner denied) stays due —
+        // turning them back on tells it rather than losing it. The answer can
+        // be late: a later week told meanwhile stands.
+        if (told && !disposed && !isTold(due)) record(due);
+      });
   };
 
   const unsubscribe = deps.history.subscribe(check);
