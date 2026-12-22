@@ -5,6 +5,7 @@ mod support;
 
 use std::path::Path;
 
+use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
 use keepdeck_usage::model::CallTokens;
 use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
@@ -94,6 +95,30 @@ async fn a_store_goes_forward_back_and_forward_again() {
     assert_eq!((kept, booked), (4, 4), "that another build had booked was noticed and settled");
     let copy = dir.path().join("usage.sqlite.v4.bak");
     assert_eq!(older_shows(&older_opens(&copy)), (100.0, 1), "the copy is the store as that build left it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_restore_puts_back_is_the_older_builds_own_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let mut then = older_opens(&path);
+    older_books(&mut then, "a", AT, 100.0);
+    drop(then);
+    let app = App::start(&path).await;
+    app.reported("s", AT + 2.0, vec![call("b", AT + 1.0, tokens(10.0))]).await;
+    drop(app);
+    // It lets go of the store a moment after it is told to stop.
+    let backup = Path::new("usage.sqlite.v4.bak");
+    let restored = loop {
+        match restore(dir.path(), backup) {
+            Err(NotRestored::InUse) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            done => break done.unwrap(),
+        }
+    };
+    assert_eq!(restored.since, Some(1));
+    assert_eq!(keepdeck_sqlite::compare(&dir.path().join(backup), &path), Ok(None));
+    assert_eq!(older_shows(&older_opens(&path)), (100.0, 1));
+    assert_eq!(older_shows(&older_opens(&restored.aside.unwrap())), (110.0, 2));
 }
 
 #[tokio::test(start_paused = true)]

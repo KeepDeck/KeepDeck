@@ -12,6 +12,7 @@
 //! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at;
+//! - [`restore`] — how a restore that was cut short is ended;
 //! - [`rows`] — the ledger as the page reads it.
 
 pub mod booking;
@@ -23,4 +24,5 @@ pub mod model;
 pub mod port;
 pub mod prices;
 pub mod pricing;
+pub mod restore;
 pub mod rows;

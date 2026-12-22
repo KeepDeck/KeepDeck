@@ -4,6 +4,7 @@
 pub(super) mod fixtures;
 mod handler;
 mod prices;
+pub mod restore;
 mod schema;
 mod store;
 
@@ -16,6 +17,9 @@ use keepdeck_sqlite::Error;
 use crate::domain::ledger::{update, work, Ask, Event, State, Trouble, TroubleCode};
 use crate::infrastructure::LOG;
 use handler::Handler;
+
+/// The store's name in the KeepDeck home.
+pub(super) const STORE_FILE: &str = "usage.sqlite";
 
 /// The machine, for the doors: they tell it what happened, ask it from when
 /// a file is read again, and read what is booked off its state.

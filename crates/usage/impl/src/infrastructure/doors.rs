@@ -7,15 +7,13 @@ use std::sync::Arc;
 
 use keepdeck_fsm_runtime::request::Response;
 
-use super::ledger::{self, LedgerMachine};
+use super::ledger::{self, LedgerMachine, STORE_FILE};
 use super::publisher::{publish, Page, Told};
 use super::wire::CallReport;
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
 use crate::domain::ledger::{Event, Session};
 use crate::domain::port::PriceList;
-
-const STORE_FILE: &str = "usage.sqlite";
 
 pub struct Usage {
     ledger: LedgerMachine,

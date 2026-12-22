@@ -18,7 +18,7 @@ use keepdeck_sqlite::{keep_copy, Error, NotKept, Result};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::store::{connect, data_version, has_table, Store};
-use super::{prices, trouble, LOG};
+use super::{prices, restore, trouble, LOG};
 use crate::domain::catalogue::SeedHistory;
 use crate::domain::ledger::{NoBackup, Trouble, TroubleCode};
 use crate::infrastructure::migrations;
@@ -30,11 +30,12 @@ pub const SCHEMA_VERSION: i64 = 4;
 const TRIES: u32 = 3;
 
 /// Open the store at `path`, made if there is none, and bring it to what this
-/// build needs. Beside it, why it was left as it is, if it was.
+/// build needs, a restore that was cut short ended first. Beside it, why it was left as it is, if it was.
 pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::result::Result<(Store, Option<NoBackup>), Trouble> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| refused(error.to_string()))?;
     }
+    restore::finish(path).map_err(trouble)?;
     if fs::metadata(path).map_or(0, |file| file.len()) == 0 {
         let kept = kept_beside(path).map_err(|error| refused(error.to_string()))?;
         if !kept.is_empty() {
@@ -59,7 +60,7 @@ fn refused(why: String) -> Trouble {
 
 /// The copies kept of the store, and what was put aside from its place: by
 /// their names, `<store>.*.bak`.
-fn kept_beside(path: &Path) -> std::io::Result<Vec<String>> {
+pub(super) fn kept_beside(path: &Path) -> std::io::Result<Vec<String>> {
     let store = format!("{}.", path.file_name().unwrap_or_default().to_string_lossy());
     let mut names = Vec::new();
     for file in fs::read_dir(path.parent().unwrap_or(Path::new(".")))? {
