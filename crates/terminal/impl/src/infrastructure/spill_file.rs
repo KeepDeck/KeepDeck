@@ -572,7 +572,10 @@ impl SpillDir {
             Some(quota) => match quota.reserve(record.record_len(), &self.path) {
                 Ok(reservation) => Some(reservation),
                 Err(ReserveError::Quota { missing }) => {
-                    return Err(WriteError::Quota { missing })
+                    return Err(WriteError::Quota {
+                        needed: record.record_len(),
+                        missing,
+                    })
                 }
                 Err(ReserveError::NoSpace { missing }) => {
                     return Err(WriteError::NoSpace { missing })

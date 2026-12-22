@@ -108,14 +108,26 @@ impl Quota {
     }
 
     /// Whether `bytes` more fit the quota beside what is on the disk and
-    /// reserved, and what is missing when they do not: more than all of that
-    /// for a record too large for an empty quota.
+    /// reserved, and what is missing when they do not.
     fn fits(&self, state: &State, bytes: u64) -> Result<(), ReserveError> {
-        let charged = u128::from(state.used) + u128::from(state.reserved) + u128::from(bytes);
-        match lacking(charged, self.limit) {
+        match self.lacks(state, bytes) {
             None => Ok(()),
             Some(missing) => Err(ReserveError::Quota { missing }),
         }
+    }
+
+    /// What the quota lacks to fit `bytes` more, if they do not fit: more
+    /// than all it holds for a record too large for an empty one.
+    fn lacks(&self, state: &State, bytes: u64) -> Option<u64> {
+        let charged = u128::from(state.used) + u128::from(state.reserved) + u128::from(bytes);
+        lacking(charged, self.limit)
+    }
+
+    /// What the quota lacks now to fit `bytes` more, 0 when they fit: as a
+    /// reservation counts it, but the disk is not asked and nothing is
+    /// reserved, so another may take the room next.
+    pub(crate) fn missing(&self, bytes: u64) -> u64 {
+        self.lacks(&self.lock(), bytes).unwrap_or(0)
     }
 
     fn settle(&self, reserved: u64, actual: u64) {

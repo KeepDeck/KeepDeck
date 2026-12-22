@@ -24,7 +24,7 @@ use crate::domain::layout::ViewId;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
-use crate::domain::spilling::Phase;
+use crate::domain::spilling::{Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::views;
 use crate::domain::window::overload;
@@ -33,7 +33,7 @@ use crate::infrastructure::packer::{
 };
 use crate::infrastructure::spill_file::tests::TemporaryDir;
 use crate::infrastructure::render_loop::lock;
-use crate::infrastructure::spill_file::WriteError;
+use crate::infrastructure::spill_file::{Quota, WriteError};
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
@@ -78,13 +78,22 @@ fn feeder_over(packer: Arc<Packer>) -> (Feeder, Receiver<Inbound>, Receiver<Hear
 
 /// The same, what it hands out handed to `out`.
 fn feeder_with(packer: Arc<Packer>, out: Outs) -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
+    feeder_of(A, packer, out)
+}
+
+/// The same, `session`'s.
+fn feeder_of(
+    session: SessionId,
+    packer: Arc<Packer>,
+    out: Outs,
+) -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
     let (inbox, inbound) = mpsc::channel();
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
     shown.attach(Arc::new(Recorder::on(Line::to(tell))));
-    lay(&shown, &listed(A));
+    lay(&shown, &listed(session));
     let mut feeder = Feeder::new(
-        A,
+        session,
         GRID,
         Box::new(NoPty),
         inbox,
@@ -107,7 +116,7 @@ fn feeder_with(packer: Arc<Packer>, out: Outs) -> (Feeder, Receiver<Inbound>, Re
     })));
     feeder.handle(Inbound::View(views::Event::Scroller(ScrollerStyle::Legacy)));
     feeder.handle(Inbound::View(views::Event::Laid(vec![
-        listed(A)[0].listed()
+        listed(session)[0].listed()
     ])));
     assert!(
         matches!(said(&heard)[..], [Said::Shown(_)]),
@@ -1657,4 +1666,169 @@ fn an_old_block_written_and_let_go_of_is_read_back_for_its_view() {
         "the history's first lines, in their order"
     );
     assert!(history_lost(&outs).is_empty(), "no line lost");
+}
+
+/// The bytes a [`small_quota`] has room for: more than the records of these
+/// tests take, until others take the rest.
+const SMALL_QUOTA: u64 = 1 << 20;
+
+/// A packer writing under `dir`, its files under a quota of [`SMALL_QUOTA`].
+fn small_quota(dir: &TemporaryDir) -> (Arc<Packer>, Arc<Quota>) {
+    let quota = Arc::new(Quota::with_available(SMALL_QUOTA, 0, |_| Ok(u64::MAX)));
+    let packer = Packer::start_with_history_and_quota(Some(dir.0.clone()), Arc::clone(&quota));
+    (Arc::new(packer.expect("the packer's thread")), quota)
+}
+
+/// A terminal whose history past its window is on the disk.
+struct OnDisk {
+    feeder: Feeder,
+    inbound: Receiver<Inbound>,
+    outs: Receiver<Out>,
+    _heard: Receiver<Heard>,
+}
+
+/// `session`'s terminal, the records of its lines from 0, 256 and 512 on
+/// written through `packer`: the first of blank lines, so the smallest.
+fn on_disk(session: SessionId, packer: &Arc<Packer>) -> OnDisk {
+    let (told, outs) = mpsc::channel();
+    let out: Outs = Arc::new(move |_, out| {
+        let _ = told.send(out);
+    });
+    let (mut feeder, inbound, _heard) = feeder_of(session, Arc::clone(packer), out);
+    packer.register(feeder.sender, feeder.waker());
+    let output = [b"\r\n".repeat(256), lines(256..6_000)].concat();
+    feeder.handle(Inbound::Output(output));
+    settled(&mut feeder, &inbound, |_| ());
+    feeder.window_facts_changed();
+    feeder.handle(Inbound::WindowContinue);
+    settled(&mut feeder, &inbound, |_| ());
+    let terminal = OnDisk {
+        feeder,
+        inbound,
+        outs,
+        _heard,
+    };
+    assert_eq!(terminal.records(), [0, 256, 512].map(LineNo));
+    terminal
+}
+
+impl OnDisk {
+    /// The first line of each record held.
+    fn records(&self) -> Vec<LineNo> {
+        let screen = self.feeder.screen.as_ref().expect("the screen");
+        let held = screen.held_records().records;
+        held.iter().map(|record| record.first).collect()
+    }
+
+    /// The first line held.
+    fn first(&self) -> LineNo {
+        self.feeder.screen.as_ref().expect("the screen").view().first()
+    }
+
+    /// The block from line 768 on leaves the window, and its write is refused
+    /// by the quota, which others filled: what its record takes, and the
+    /// messages that wait then, the window's look among them, kept back.
+    fn refused(&mut self) -> (u64, Vec<Inbound>) {
+        let OnDisk {
+            feeder, inbound, ..
+        } = self;
+        feeder.handle(Inbound::Output(lines(6_000..6_256)));
+        feeder.window_facts_changed();
+        feeder.handle(Inbound::WindowContinue);
+        for _ in 0..1_000 {
+            if let Phase::Paused { stop, .. } = feeder.spilling.phase() {
+                let Stop::Quota { needed, missing } = stop else {
+                    panic!("the quota refuses the write, not {stop:?}");
+                };
+                assert_eq!(missing, needed, "no room at all");
+                worker_done(&feeder.packer);
+                let kept: Vec<Inbound> = inbound.try_iter().collect();
+                let look = |message: &Inbound| matches!(message, Inbound::WindowContinue);
+                assert!(kept.iter().any(look), "the window's look is to come");
+                return (needed, kept);
+            }
+            worker_done(&feeder.packer);
+            let message = inbound.try_recv().expect("the write's refusal");
+            assert!(feeder.receive(message) == Flow::On);
+        }
+        panic!("the write was never refused");
+    }
+
+    /// The messages `kept` back handed to it now.
+    fn handed(&mut self, kept: Vec<Inbound>) {
+        for message in kept {
+            assert!(self.feeder.receive(message) == Flow::On);
+        }
+    }
+}
+
+/// Another terminal's room is found by the window's look itself when the word
+/// of it waits behind that look: the write refused goes out, and no history
+/// is dropped for a room no longer missing.
+#[test]
+fn room_another_freed_is_found_by_a_look_ahead_of_its_word_and_no_line_is_lost() {
+    let dir = TemporaryDir::new();
+    let (packer, quota) = small_quota(&dir);
+    let mut other = on_disk(SessionId(2), &packer);
+    let mut terminal = on_disk(A, &packer);
+    let _rest = quota
+        .reserve(SMALL_QUOTA - quota.used_bytes(), &dir.0)
+        .expect("the rest of the quota");
+    let (needed, kept) = terminal.refused();
+    // The other terminal's history is wiped, its files with it.
+    other.feeder.handle(Inbound::Output(b"\x1b[3J".to_vec()));
+    worker_done(&packer);
+    assert_eq!(quota.missing(needed), 0, "room enough");
+    let word = terminal.inbound.try_recv().expect("the word of it");
+    assert!(matches!(word, Inbound::RoomFreed));
+
+    terminal.handed(kept);
+    assert_eq!(terminal.first(), LineNo(0), "nothing dropped");
+    assert!(
+        !matches!(terminal.feeder.spilling.phase(), Phase::Paused { .. }),
+        "writing goes on before the word"
+    );
+    terminal.handed(vec![word]);
+    settled(&mut terminal.feeder, &terminal.inbound, |_| ());
+    assert_eq!(terminal.records(), [0, 256, 512, 768].map(LineNo));
+    assert_eq!(terminal.first(), LineNo(0));
+    assert_eq!(history_lost(&terminal.outs), []);
+}
+
+/// The history dropped for the quota is what it lacks at the window's look:
+/// all the write needs when nobody freed any, and no more than the rest when
+/// others freed a part.
+#[test]
+fn history_goes_only_for_what_the_quota_lacks_at_the_look() {
+    for left in [None, Some(1)] {
+        let dir = TemporaryDir::new();
+        let (packer, quota) = small_quota(&dir);
+        let mut terminal = on_disk(A, &packer);
+        let room = SMALL_QUOTA - quota.used_bytes();
+        let others = quota.reserve(room, &dir.0).expect("the rest of the quota");
+        let (needed, kept) = terminal.refused();
+        let screen = terminal.feeder.screen.as_ref().expect("the screen");
+        let records = screen.held_records().records;
+        assert!(records[0].bytes < needed, "one record is not all it needs");
+        let missing = left.unwrap_or(needed);
+        // The others keep all of it, or all but what leaves `missing`.
+        others.commit(room - (needed - missing));
+        assert_eq!(quota.missing(needed), missing);
+        let mut freed = 0;
+        let gone = records
+            .iter()
+            .take_while(|record| {
+                let more = freed < missing;
+                freed += record.bytes;
+                more
+            })
+            .count();
+
+        terminal.handed(kept);
+        settled(&mut terminal.feeder, &terminal.inbound, |_| ());
+        let all = [0, 256, 512, 768].map(LineNo);
+        let held = &all[gone..];
+        assert_eq!(terminal.records(), held, "{left:?} bytes left missing");
+        assert_eq!(terminal.first(), held[0], "{left:?} bytes left missing");
+    }
 }

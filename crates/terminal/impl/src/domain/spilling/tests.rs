@@ -1,6 +1,6 @@
 //! The spill-write machine's request for the write budget: the target's,
 //! kept in its place while the target stays, whatever its first line or
-//! tail.
+//! tail. And a pause for the quota as it is counted anew.
 
 use keepdeck_vt::LineNo;
 
@@ -84,4 +84,137 @@ fn another_target_withdraws_the_request_before_it_is_taken() {
         matches!(effects[..], [Effect::Withdraw, Effect::Take { target: 8, .. }]),
         "the first target's request withdrawn, then the second taken: {effects:?}"
     );
+}
+
+/// `state` moved on by `event`; the effects it asks for.
+fn step(state: &mut Spilling, event: Event) -> Vec<Effect> {
+    let Next {
+        state: next,
+        effects,
+    } = update(state, event);
+    if let Some(next) = next {
+        *state = next;
+    }
+    effects
+}
+
+/// A write begun; its attempt.
+fn begun(state: &mut Spilling) -> AttemptId {
+    let choice = Event::WindowChoice {
+        target: Some(7),
+        first: LineNo(0),
+        tail: from(300),
+        ready: true,
+    };
+    step(state, choice);
+    let Phase::Active { attempt, .. } = state.phase() else {
+        panic!("an active attempt, not {:?}", state.phase());
+    };
+    attempt
+}
+
+/// A write begun and stopped by `stop`; what is asked for besides the
+/// attempt's cancelling.
+fn stopped(state: &mut Spilling, stop: Stop) -> Vec<Effect> {
+    let attempt = begun(state);
+    let failure = WriteFailure::Stopped(stop);
+    let mut effects = step(state, Event::Failed { attempt, failure });
+    assert_eq!(effects.remove(0), Effect::Cancel { attempt });
+    assert_eq!(
+        state.phase(),
+        Phase::Paused {
+            stop,
+            rested: false
+        }
+    );
+    effects
+}
+
+/// The quota lacks `missing` bytes of a record's 10.
+fn lacks(missing: u64) -> Stop {
+    Stop::Quota {
+        needed: 10,
+        missing,
+    }
+}
+
+#[test]
+fn a_pause_for_the_quota_goes_by_what_it_lacks_now_and_ends_once_the_record_fits() {
+    let mut state = Spilling::new();
+    assert_eq!(stopped(&mut state, lacks(8)), []);
+    assert_eq!(step(&mut state, Event::QuotaNow { missing: 3 }), []);
+    assert_eq!(
+        state.phase(),
+        Phase::Paused {
+            stop: lacks(3),
+            rested: false
+        }
+    );
+    assert_eq!(step(&mut state, Event::QuotaNow { missing: 0 }), []);
+    assert_eq!(state.phase(), Phase::Idle);
+    // Another terminal took the room first: refused once more, by what it
+    // lacks then.
+    assert_eq!(stopped(&mut state, lacks(5)), []);
+}
+
+#[test]
+fn the_quota_counted_anew_changes_no_other_pause_or_phase() {
+    let mut active = Spilling::new();
+    begun(&mut active);
+    let mut closed = Spilling::new();
+    stopped(&mut closed, lacks(8));
+    step(&mut closed, Event::Closed);
+    let others = [
+        Stop::NoSpace { missing: Some(8) },
+        Stop::NoSpace { missing: None },
+        Stop::Refused,
+        Stop::Failed,
+    ];
+    let paused = others.map(|stop| {
+        let mut state = Spilling::new();
+        stopped(&mut state, stop);
+        state
+    });
+    let states = [Spilling::new(), waiting(7, from(300)), active, closed];
+    for state in states.into_iter().chain(paused) {
+        for missing in [0, 3] {
+            let event = Event::QuotaNow { missing };
+            assert_eq!(update(&state, event), stay(), "{:?}", state.phase());
+        }
+    }
+}
+
+#[test]
+fn a_stuck_record_is_tried_once_more_for_room_freed_and_not_for_the_quota_counted_anew() {
+    let reserve = Reserve {
+        session: 1,
+        generation: 0,
+        id: 0,
+    };
+    let mut state = Spilling::new();
+    let attempt = begun(&mut state);
+    let stored = Event::Finished {
+        attempt,
+        reserve,
+        accepted: true,
+    };
+    step(&mut state, stored);
+    step(&mut state, Event::LastFragmentGone { reserve });
+    let outcome = RemovalOutcome::Refused;
+    step(&mut state, Event::RemovalResult { reserve, outcome });
+    assert!(state.stuck());
+
+    assert_eq!(stopped(&mut state, lacks(8)), []);
+    assert_eq!(step(&mut state, Event::QuotaNow { missing: 0 }), []);
+    assert_eq!(stopped(&mut state, lacks(8)), [], "no word came");
+    assert_eq!(step(&mut state, Event::QuotaNow { missing: 0 }), []);
+    assert_eq!(stopped(&mut state, Stop::NoSpace { missing: Some(8) }), []);
+    // Another terminal freed room, but not enough of the quota's.
+    assert_eq!(step(&mut state, Event::RoomFreed), []);
+    assert_eq!(state.phase(), Phase::Idle);
+    assert_eq!(stopped(&mut state, lacks(8)), [Effect::Remove { reserve }]);
+    step(&mut state, Event::RemovalResult { reserve, outcome });
+    assert!(state.stuck(), "and stuck again");
+    assert_eq!(step(&mut state, Event::QuotaNow { missing: 0 }), []);
+    assert_eq!(stopped(&mut state, lacks(8)), [], "once for that word");
 }

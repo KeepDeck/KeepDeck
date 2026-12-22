@@ -489,6 +489,8 @@ pub struct Packer {
     history_ready: AtomicBool,
     /// What the worker last published of the files.
     usage: Arc<Published>,
+    /// The quota the worker writes the files under.
+    quota: Arc<Quota>,
     stop: Once,
 }
 
@@ -533,6 +535,7 @@ impl Packer {
     fn start_with_spill(history: Option<PathBuf>, spill: SpillDirs) -> io::Result<Packer> {
         let history_ready = history.is_some();
         let usage = spill.published();
+        let quota = spill.quota();
         let queue = Arc::new(Queue::with_history(history));
         let worker = Worker {
             queue: Arc::clone(&queue),
@@ -549,6 +552,7 @@ impl Packer {
             budget: Arc::new(Budget::default()),
             history_ready: AtomicBool::new(history_ready),
             usage,
+            quota,
             stop: Once::new(),
         })
     }
@@ -558,6 +562,12 @@ impl Packer {
     /// worker.
     pub fn history_usage(&self) -> HistoryUsage {
         self.usage.snapshot()
+    }
+
+    /// What the quota shared by every terminal lacks now to fit `needed` bytes
+    /// more, 0 when they fit: it waits for neither the disk nor the worker.
+    pub(crate) fn quota_missing(&self, needed: u64) -> u64 {
+        self.quota.missing(needed)
     }
 
     /// Publishes the ready run path to the one worker once, waking it even

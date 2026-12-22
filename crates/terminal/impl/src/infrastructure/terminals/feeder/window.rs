@@ -843,6 +843,8 @@ impl Feeder {
         if woke && self.write_again() {
             return;
         }
+        // Before the facts: a pause it ends leaves the write to this turn.
+        self.spill_quota_now();
         self.window.outdated();
 
         let rows = WINDOW_ROWS;
@@ -1547,7 +1549,7 @@ impl Feeder {
             return None;
         };
         let (room, bytes) = match stop {
-            Stop::Quota { missing } => (Room::Quota, missing),
+            Stop::Quota { missing, .. } => (Room::Quota, missing),
             Stop::NoSpace {
                 missing: Some(missing),
             } => (Room::Disk, missing),

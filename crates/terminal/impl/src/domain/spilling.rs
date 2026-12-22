@@ -50,6 +50,12 @@
 //! those stuck are tried once more, once for that signal however many came
 //! meanwhile: whatever kept them may have passed as well.
 //!
+//! That word may come behind the decision to drop history for the quota, so
+//! what the quota lacks is counted anew right before it
+//! ([`Event::QuotaNow`]): a pause it no longer asks for ends, any other goes
+//! by the count of now. It says nothing of the records stuck, which wait for
+//! the word itself.
+//!
 //! History dropped for room on the disk ([`Event::MadeRoom`]) may give it
 //! none: others may take it, or keep it for themselves. A later refusal that
 //! lacks no less tells so, and dropping more is futile until a record is
@@ -100,8 +106,8 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     /// The quota shared by every terminal lacked `missing` bytes to fit a
-    /// record.
-    Quota { missing: u64 },
+    /// record that takes `needed`.
+    Quota { needed: u64, missing: u64 },
     /// The disk had no room for a record: it lacked `missing` bytes of what
     /// the record takes with what is kept free, or, with none named, filled up
     /// as it was written.
@@ -193,6 +199,9 @@ pub enum Event {
     Closed,
     /// Another terminal's files were confirmed off the disk.
     RoomFreed,
+    /// The quota, counted anew, lacks `missing` bytes to fit the record the
+    /// pause names, 0 when it fits.
+    QuotaNow { missing: u64 },
     /// History was dropped for the room the pause names.
     MadeRoom,
     /// The person asked for a cleanup of the history: a pause ends, and the
@@ -834,6 +843,18 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             next.target = None;
         }
         Event::RoomFreed => room_freed(&mut next),
+        Event::QuotaNow { missing: now } => {
+            if let Phase::Paused {
+                stop: Stop::Quota { missing, .. },
+                ..
+            } = &mut next.phase
+            {
+                *missing = now;
+                if now == 0 {
+                    resume(&mut next);
+                }
+            }
+        }
         Event::MadeRoom => {
             if let Phase::Paused {
                 stop: Stop::NoSpace { missing },

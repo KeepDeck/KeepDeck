@@ -78,6 +78,11 @@ impl SpillDirs {
         }
     }
 
+    /// The quota every directory is under.
+    pub(super) fn quota(&self) -> Arc<Quota> {
+        Arc::clone(&self.quota)
+    }
+
     /// Where what each pair's files take is published.
     pub(super) fn published(&self) -> Arc<Published> {
         Arc::clone(&self.published)

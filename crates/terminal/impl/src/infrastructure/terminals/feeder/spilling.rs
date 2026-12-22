@@ -406,6 +406,22 @@ impl Feeder {
         Flow::On
     }
 
+    /// What the quota lacks is counted anew for the write it refused: others
+    /// may have freed room since, the word of it still behind in the inbox,
+    /// or taken some, which no word tells. History is dropped only for what
+    /// it lacks now.
+    pub(super) fn spill_quota_now(&mut self) {
+        let Phase::Paused {
+            stop: Stop::Quota { needed, .. },
+            ..
+        } = self.spilling.phase()
+        else {
+            return;
+        };
+        let missing = self.packer.quota_missing(needed);
+        self.spill_event(Event::QuotaNow { missing });
+    }
+
     /// The program's output came: writing paused for long enough is tried
     /// again.
     pub(super) fn spill_output(&mut self) {
@@ -524,9 +540,10 @@ fn removal_outcome(outcome: &Result<Removal, Error>) -> RemovalOutcome {
 fn io_failure(error: &WriteError) -> WriteFailure {
     match error {
         WriteError::Closed => WriteFailure::Closed,
-        WriteError::Quota { missing } => {
-            WriteFailure::Stopped(Stop::Quota { missing: *missing })
-        }
+        WriteError::Quota { needed, missing } => WriteFailure::Stopped(Stop::Quota {
+            needed: *needed,
+            missing: *missing,
+        }),
         WriteError::NoSpace { missing } => WriteFailure::Stopped(Stop::NoSpace {
             missing: Some(*missing),
         }),

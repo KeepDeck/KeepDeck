@@ -12,8 +12,8 @@ use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Towa
 use super::read::{full_at, geometry_at, Address, Source};
 use super::write::{attempt_through, measure, Attempt, Measured};
 use super::{
-    block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
-    SpillFile, Usage, WriteError,
+    block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, ReserveError,
+    SpillDir, SpillFile, Usage, WriteError,
 };
 
 mod segment;
@@ -542,6 +542,28 @@ fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
     );
     let done = written.file.read(written.job).expect("the kept record");
     assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+}
+
+#[test]
+fn what_the_quota_lacks_is_counted_as_a_reservation_counts_it_and_the_disk_is_not_asked() {
+    let asked = Arc::new(AtomicU64::new(0));
+    let probe = Arc::clone(&asked);
+    let quota = Arc::new(Quota::with_available(100, 0, move |_| {
+        probe.fetch_add(1, Ordering::Relaxed);
+        Ok(u64::MAX)
+    }));
+    let path = Path::new("unused");
+    quota.reserve(60, path).expect("room").commit(50);
+    let _writing = quota.reserve(30, path).expect("room beside the first");
+    let before = asked.load(Ordering::Relaxed);
+    for (bytes, missing) in [(20, 0), (21, 1), (200, 180)] {
+        assert_eq!(quota.missing(bytes), missing, "{bytes} bytes more");
+    }
+    assert!(matches!(
+        quota.reserve(21, path),
+        Err(ReserveError::Quota { missing: 1 })
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), before, "the disk not asked");
 }
 
 /// What the other terminals' files take of the quota [`left_over`] is under:
