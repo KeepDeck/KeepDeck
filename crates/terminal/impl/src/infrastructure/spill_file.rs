@@ -29,7 +29,7 @@ mod quota;
 mod read;
 mod segment;
 #[cfg(feature = "bench-window")]
-mod trial;
+pub(crate) mod trial;
 mod write;
 pub(crate) use quota::Quota;
 pub(crate) use write::WriteError;
@@ -390,6 +390,8 @@ impl Registry {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
+                    #[cfg(feature = "bench-window")]
+                    trial::not_removed(&error);
                     if let Some(Record::Complete(entry)) = self.records.get_mut(&key) {
                         if entry.removing && !entry.failed {
                             entry.failed = true;
@@ -406,8 +408,11 @@ impl Registry {
             return Ok(Removal::NotRequested);
         };
         #[cfg(feature = "bench-window")]
-        if let Some(segments) = &mut self.segments {
-            segments.let_go(record.path());
+        {
+            cost::record_removed();
+            if let Some(segments) = &mut self.segments {
+                segments.let_go(record.path());
+            }
         }
         let record_len = record.len();
         if matches!(record, Record::Leftover(_)) {
@@ -776,7 +781,11 @@ impl SpillDir {
         match fs::remove_dir(&self.path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::Io(error)),
+            Err(error) => {
+                #[cfg(feature = "bench-window")]
+                trial::not_removed(&error);
+                return Err(Error::Io(error));
+            }
         }
         self.lock().lifecycle = Lifecycle::Closed;
         Ok(CloseOutcome::Closed)

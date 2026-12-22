@@ -1,6 +1,7 @@
 //! A trial of segments against a file for each record, in a bench build and
 //! only in a directory created for it: its records are appended to shared
-//! files, and registered, held, read and removed as any others.
+//! files, and registered, held, read and removed as any others. The two are
+//! compared in a process that began a [`Trial`], and nowhere else.
 //!
 //! A segment's file is kept while anything registered lies in it, and goes
 //! with the last of them, whole: until then every byte of it counts against
@@ -10,12 +11,68 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::read::Address;
 use super::segment::{AppendError, Segment};
 use super::write::{write_sections, Attempt, Measured};
-use super::{cost, Error, Quota, SpillDir, SpillFile};
+use super::{cost, Error, Quota, SpillDir, SpillFile, WriteError};
+
+/// How the whole process keeps its history's files, for a bench to compare
+/// one way with the other: begun by the bench itself, in so many words, as
+/// nothing in this crate begins one.
+pub struct Trial {
+    /// The most bytes of a segment; none for a file for each record.
+    pub segments: Option<u64>,
+    /// Ends the process, told what went wrong: a run whose writes paused or
+    /// whose files stayed compares nothing. It is called on the worker's
+    /// thread, which outlives a panic.
+    pub fail: fn(&str) -> !,
+}
+
+static TRIAL: OnceLock<Trial> = OnceLock::new();
+
+impl Trial {
+    /// Begins it, once in a process and before any terminal is opened.
+    pub fn begin(self) {
+        assert!(TRIAL.set(self).is_ok(), "a trial is under way already");
+    }
+}
+
+/// Creates a session's directory the way the trial under way has it, or as
+/// ever.
+pub(crate) fn create(
+    root: &Path,
+    session: u64,
+    generation: u64,
+    quota: Arc<Quota>,
+) -> Result<SpillDir, Error> {
+    match TRIAL.get().and_then(|trial| trial.segments) {
+        Some(capacity) => {
+            SpillDir::create_in_segments(root, session, generation, quota, capacity)
+        }
+        None => SpillDir::create_with_quota(root, session, generation, quota),
+    }
+}
+
+/// A record was not written: the end of a trial, but for a write that came
+/// after its terminal closed.
+pub(crate) fn not_written(error: &WriteError) {
+    if !matches!(error, WriteError::Closed) {
+        fail("a record was not written", error);
+    }
+}
+
+/// A file or a session's directory was not removed: the end of a trial.
+pub(super) fn not_removed(error: &io::Error) {
+    fail("a file was not removed", error);
+}
+
+fn fail(what: &str, error: &dyn std::fmt::Debug) {
+    if let Some(trial) = TRIAL.get() {
+        (trial.fail)(&format!("{what}: {error:?}"));
+    }
+}
 
 /// A segment's file.
 struct Shared {

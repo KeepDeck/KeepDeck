@@ -199,6 +199,25 @@
 //! but in whichever job it came due. A job under way at a reading is not
 //! counted yet, though its parts already done are.
 //!
+//! `records_removed` counts the records let go of, whether or not a file went
+//! with each: `file_remove` counts the files.
+//!
+//! `KEEPDECK_BENCH_SEGMENTS`, read as the bench runs, compares two ways to
+//! keep the same records in one binary: `0`, a file for each record, as the
+//! app does; `1`, segments of 1 MiB, records appended one after another and
+//! the file removed with the last of them. A `kd-trial` line tells which. Any
+//! other value is an error; without the variable the bench runs as it always
+//! did, on a file for each record, with no such line. Under either value the
+//! process is aborted, with a `kd-trial failed` line on the standard error,
+//! as soon as a record is not written — no quota, room or reading of the free
+//! space, a file not created, a write cut short, a record longer than a
+//! segment — or a file is not removed, or anything panics: past that the
+//! writes would pause and the run compare nothing. An aborted run leaves its
+//! history directory, told in the first lines, behind. The files on the disk
+//! are `file_create` less `file_remove`, in both ways: the `history files`
+//! readings count records, and in segments their bytes hold those of the
+//! records gone from a file that stays.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are
@@ -237,6 +256,7 @@ use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, 
 use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
+use keepdeck_terminal::infrastructure::Trial;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
 use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
 
@@ -480,7 +500,13 @@ struct Options {
     /// Only the reference: the fill, through the real feeder and through a
     /// VT alone, compared.
     reference: bool,
+    /// Whether the records go to segments, when the two ways to keep them
+    /// are compared; none when they are not.
+    segments: Option<bool>,
 }
+
+/// The most bytes of a segment, when they are compared.
+const SEGMENT: u64 = 1 << 20;
 
 impl Options {
     /// The options after `--`; what cargo itself passes (`--bench`) is
@@ -553,8 +579,44 @@ impl Options {
             ed3: u32::try_from(ed3).map_err(|_| "--ed3 is too large".to_string())?,
             ed3_every: Duration::from_millis(ed3_every),
             reference,
+            segments: segments()?,
         })
     }
+}
+
+/// What `KEEPDECK_BENCH_SEGMENTS` asks for.
+fn segments() -> Result<Option<bool>, String> {
+    let Some(given) = std::env::var_os("KEEPDECK_BENCH_SEGMENTS") else {
+        return Ok(None);
+    };
+    match given.to_str() {
+        Some("0") => Ok(Some(false)),
+        Some("1") => Ok(Some(true)),
+        _ => Err(format!("KEEPDECK_BENCH_SEGMENTS is 0 or 1, not {given:?}")),
+    }
+}
+
+/// The comparison begun, for the rest of the process: the records in
+/// segments or each in a file, and the first failure the end of it.
+fn compare(segments: bool) {
+    std::panic::set_hook(Box::new(|panicked| abort(&panicked.to_string())));
+    let segments = segments.then_some(SEGMENT);
+    Trial {
+        segments,
+        fail: abort,
+    }
+    .begin();
+    match segments {
+        None => println!("kd-trial segments=0"),
+        Some(bytes) => println!("kd-trial segments=1 segment_bytes={bytes}"),
+    }
+}
+
+/// The end of a comparison that compares nothing any more. Not a panic: the
+/// worker that writes the files goes on after one.
+fn abort(why: &str) -> ! {
+    eprintln!("kd-trial failed: {why}");
+    std::process::abort()
 }
 
 /// A title only the bench writes, closing what it handed a terminal.
@@ -2157,6 +2219,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(segments) = options.segments {
+        compare(segments);
+    }
     match run(&options) {
         Ok(Run::Clean) => ExitCode::SUCCESS,
         Ok(Run::Faulty) => ExitCode::FAILURE,

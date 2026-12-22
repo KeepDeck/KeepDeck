@@ -65,6 +65,8 @@ struct Sums {
     prepare_ns: u64,
     file_ns: u64,
     files: [Spent; cost::NAMES.len()],
+    /// The records let go of, whether or not a file went with each.
+    records_removed: u64,
 }
 
 impl Sums {
@@ -74,6 +76,7 @@ impl Sums {
             prepare_ns: self.prepare_ns - earlier.prepare_ns,
             file_ns: self.file_ns - earlier.file_ns,
             files: array::from_fn(|at| self.files[at].since(earlier.files[at])),
+            records_removed: self.records_removed - earlier.records_removed,
         }
     }
 
@@ -82,8 +85,8 @@ impl Sums {
     }
 
     /// The sums as `name=value` words: the time busy, each kind's jobs and
-    /// time, the writes' two parts, then each file operation's calls and
-    /// time. Times are in ms.
+    /// time, each file operation's calls and time, the writes' two parts,
+    /// then the records removed. Times are in ms.
     fn fields(&self) -> String {
         let ms = |ns: u64| ns as f64 / 1e6;
         let mut told = format!("busy_ms={:.1}", ms(self.busy_ns()));
@@ -98,9 +101,10 @@ impl Sums {
         }
         let _ = write!(
             told,
-            " write_prepare_ms={:.1} write_file_ms={:.1}",
+            " write_prepare_ms={:.1} write_file_ms={:.1} records_removed={}",
             ms(self.prepare_ns),
             ms(self.file_ns),
+            self.records_removed,
         );
         told
     }
@@ -123,6 +127,7 @@ impl WorkerCost {
                 prepare_ns: write_cost::PREPARE_NS.load(Relaxed),
                 file_ns: write_cost::FILE_NS.load(Relaxed),
                 files: cost::spent(),
+                records_removed: cost::records_removed(),
             },
         }
     }
@@ -154,6 +159,7 @@ mod tests {
         let mut before = Sums::default();
         before.kinds[Kind::Write as usize] = spent(1, 5);
         before.files[cost::FileOp::Create as usize] = spent(1, 2);
+        before.records_removed = 1;
         let mut after = before;
         after.kinds[Kind::Pack as usize] = spent(4, 20);
         after.kinds[Kind::Write as usize] = spent(3, 35);
@@ -162,6 +168,7 @@ mod tests {
         after.file_ns = 25_000_000;
         after.files[cost::FileOp::Create as usize] = spent(3, 12);
         after.files[cost::FileOp::Remove as usize] = spent(2, 9);
+        after.records_removed = 8;
 
         let told = after.since(&before).fields();
         let words: Vec<&str> = told.split(' ').collect();
@@ -179,6 +186,7 @@ mod tests {
             "file_create_ms=10.0",
             "file_remove=2",
             "file_remove_ms=9.0",
+            "records_removed=7",
         ] {
             assert!(words.contains(&word), "{word} in {told}");
         }
