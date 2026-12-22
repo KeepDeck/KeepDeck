@@ -420,6 +420,35 @@ fn a_comma_between_two_links_leaves_each_its_own() {
     }
 }
 
+#[test]
+fn what_is_left_of_an_address_whose_start_is_not_held_opens_nothing() {
+    // The first line fills the 18 columns, and both are in the history.
+    let bytes = b"https://a.com/1234\r\n,/etc/passwd /b/c\r\ny\r\nz";
+    let mut em = screen(18, 2, bytes);
+    let target = |em: &mut VtEmulator, row, col, pad| {
+        let found = on_cell(em, row, col, pad);
+        found.map(|found| found.link.target)
+    };
+    for pad in [0, PAD] {
+        let whole = target(&mut em, 1, 1, pad);
+        assert_eq!(whole.as_deref(), Some("https://a.com/1234,/etc/passwd"));
+    }
+
+    em.set_history_limit(1);
+    assert_eq!(em.view().first(), LineNo(1), "the start left");
+    for pad in [0, PAD] {
+        for col in 0..12 {
+            let rest = target(&mut em, 0, col, pad);
+            assert_eq!(rest, None, "cell {col}, slack {pad}");
+        }
+        // Past a space it is no rest of anything.
+        for col in 13..17 {
+            let own = target(&mut em, 0, col, pad);
+            assert_eq!(own.as_deref(), Some("/b/c"), "cell {col}, slack {pad}");
+        }
+    }
+}
+
 /// The first cell of a frame.
 const CORNER: CssPoint = CssPoint { x: 1.0, y: 1.0 };
 
