@@ -1,9 +1,9 @@
 use std::ops::ControlFlow;
 
 use super::release::protected_geometry_tests::{pair_store, shaped_pair_store};
-use super::release::tests::Sections;
+use super::release::tests::{let_go, Sections};
 use super::tests::scanned_toward;
-use super::{LineStore, ScanStop};
+use super::{LineStore, ScanStop, WindowOutcome};
 use crate::lines::{LineNo, Need, Toward};
 use crate::record::load;
 use crate::{Finished, Reserve};
@@ -56,8 +56,8 @@ fn released_scan_requires_the_protected_pair_and_resumes_in_both_directions() {
     let made_b = store.blocks[1].made;
     let mut reference = shaped_pair_store();
 
-    store.release_body(reserve_a, 0).expect("record A releases");
-    store.release_body(reserve_b, 0).expect("record B releases");
+    assert_eq!(let_go(&mut store, reserve_a), WindowOutcome::Applied);
+    assert_eq!(let_go(&mut store, reserve_b), WindowOutcome::Applied);
     install(&mut store, reserve_a, &sections_a);
     install(&mut store, reserve_b, &sections_b);
     assert!(store.cache.resident(made_a).is_some(), "A keeps its pair");

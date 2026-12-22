@@ -1,7 +1,6 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use super::{ReleaseReady, ReleaseRefusal};
 use crate::lines::block::tests::{index_owners, packed_owner, recorded_of};
 use crate::lines::pack::unpack_count;
 use crate::lines::store::tests::{
@@ -77,6 +76,37 @@ pub(in crate::lines::store) fn accepted_store_sections(
 
 fn store_of_rows(width: usize, line: impl FnMut(u64) -> (Vec<Row>, Option<u32>)) -> LineStore {
     accepted_store_sections(width, line, SPILL).0
+}
+
+/// Record `reserve` let go of as the window lets go of it, no row protected.
+pub(in crate::lines::store) fn let_go(store: &mut LineStore, reserve: Reserve) -> WindowOutcome {
+    let_go_past(store, reserve, 0)
+}
+
+/// The same with the newest `rows` rows protected.
+fn let_go_past(store: &mut LineStore, reserve: Reserve, rows: usize) -> WindowOutcome {
+    let tail = store
+        .protected_tail(store.width(), rows)
+        .expect("the rows are counted");
+    store.apply_window(WindowAction::Release { reserve }, rows, tail)
+}
+
+/// Blocks `blocks` of `store` keep their record's body and their lines' forms.
+fn assert_kept(store: &LineStore, blocks: &[usize]) {
+    for &at in blocks {
+        let block = &store.blocks[at];
+        assert!(!block.body_released(), "block {at} keeps its body");
+        assert_eq!(block.simple_max_cells(), None, "and its lines' forms");
+    }
+}
+
+/// Blocks `blocks` of `store` let go of both, their lines `max_cells` at most.
+fn assert_gone(store: &LineStore, blocks: &[usize], max_cells: u32) {
+    for &at in blocks {
+        let block = &store.blocks[at];
+        assert!(block.body_released(), "block {at} let go of its body");
+        assert_eq!(block.simple_max_cells(), Some(max_cells), "block {at}");
+    }
 }
 
 fn simple_accepted() -> LineStore {
@@ -436,43 +466,41 @@ fn check_finds_a_plain_block_with_a_fragment_s_made() {
 }
 
 #[test]
-fn a_whole_simple_record_is_ready_with_its_max_cells() {
-    let store = simple_accepted();
+fn a_whole_simple_record_lets_go_of_its_body_and_forms_and_keeps_its_max_cells() {
+    let mut store = simple_accepted();
     let owners = index_owners(&store.blocks[0]);
-    let packed = Arc::strong_count(packed_owner(&store.blocks[0]).expect("packed body"));
     let unpacked = unpack_count();
-    assert_eq!(
-        store.check_release(SPILL, 0),
-        Ok(ReleaseReady {
-            made: store.blocks[0].made,
-            max_cells: 7,
-        })
-    );
+    assert_kept(&store, &[0]);
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
+    assert_gone(&store, &[0], 7);
     assert_eq!(index_owners(&store.blocks[0]), owners);
-    assert_eq!(
-        Arc::strong_count(packed_owner(&store.blocks[0]).expect("packed body")),
-        packed
-    );
     assert_eq!(unpack_count(), unpacked);
     assert!(store.read.is_none());
     store.check().expect("the store is valid");
 }
 
 #[test]
-fn two_fragments_are_checked_together_with_their_max_cells() {
-    let store = split_store();
+fn two_fragments_are_let_go_together_with_the_max_cells_of_both() {
+    let mut store = split_store();
     assert_eq!(store.blocks[0].made, store.blocks[2].made);
-    assert_eq!(
-        store.check_release(SPILL, 0),
-        Ok(ReleaseReady {
-            made: store.blocks[0].made,
-            max_cells: 7,
-        })
-    );
+    let widest = |at: usize| {
+        let block = &store.blocks[at];
+        let cells = (block.front..block.end).map(|index| block.shape(index).cells());
+        cells.max().expect("a held line")
+    };
+    assert_eq!((widest(0), widest(2)), (5, 7));
+    let owners = index_owners(&store.blocks[0]);
+    let unpacked = unpack_count();
+    assert_kept(&store, &[0, 2]);
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
+    assert_gone(&store, &[0, 2], 7);
+    assert_eq!(index_owners(&store.blocks[0]), owners);
+    assert_eq!(index_owners(&store.blocks[2]), owners);
+    assert_eq!(unpack_count(), unpacked);
 }
 
 #[test]
-fn a_window_over_one_fragment_refuses_the_whole_record() {
+fn a_window_over_one_fragment_keeps_the_whole_record_until_it_goes() {
     let mut store = split_store();
     assert_eq!(
         store.rows_at(8).expect("the body is available"),
@@ -480,53 +508,57 @@ fn a_window_over_one_fragment_refuses_the_whole_record() {
         "five, one plain and five rows"
     );
     store.show(1, 8, 6..7).expect("the body is available");
-    assert_eq!(store.check_release(SPILL, 0), Err(ReleaseRefusal::Window));
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Deferred);
+    assert_kept(&store, &[0, 2]);
+    store.forget_view(1);
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
+    assert_gone(&store, &[0, 2], 7);
 }
 
 #[test]
-fn keep_counts_held_lines_across_number_gaps() {
-    let mut store = store_of_rows(8, |number| {
-        (vec![simple_row(number, cells_for(number))], Some(1))
-    });
-    let numbers: Vec<u64> = (10..=20).chain(30..=40).collect();
-    close_reprint(&mut store, &numbers, &mut |number| {
-        (vec![simple_row(number, cells_for(number))], 1)
-    });
-    assert_eq!(store.blocks.len(), 2);
-    assert_eq!(store.lines(), 22);
-    store.push(&[simple_row(100, 8)], 100, Some(1));
-    assert_eq!(store.lines(), 23);
-    let expected = Ok(ReleaseReady {
-        made: store.blocks[0].made,
-        max_cells: 7,
-    });
-    for keep in [0, 1] {
-        assert_eq!(store.check_release(SPILL, keep), expected, "keep {keep}");
+fn a_protected_tail_counts_held_rows_across_number_gaps() {
+    let stored = || {
+        let mut store = store_of_rows(8, |number| {
+            (vec![simple_row(number, cells_for(number))], Some(1))
+        });
+        let numbers: Vec<u64> = (10..=20).chain(30..=40).collect();
+        close_reprint(&mut store, &numbers, &mut |number| {
+            (vec![simple_row(number, cells_for(number))], 1)
+        });
+        assert_eq!(store.blocks.len(), 2);
+        assert_eq!(store.lines(), 22);
+        store.push(&[simple_row(100, 8)], 100, Some(1));
+        assert_eq!(store.rows_at(8), Ok(23), "a row a line");
+        store
+    };
+    for rows in [0, 1] {
+        let mut store = stored();
+        let outcome = let_go_past(&mut store, SPILL, rows);
+        assert_eq!(outcome, WindowOutcome::Applied, "{rows} rows");
+        assert_gone(&store, &[0, 1], 7);
     }
-    for keep in [2, 12, 23] {
-        assert_eq!(
-            store.check_release(SPILL, keep),
-            Err(ReleaseRefusal::Keep),
-            "keep {keep}"
-        );
+    for rows in [2, 12, 23] {
+        let mut store = stored();
+        let outcome = let_go_past(&mut store, SPILL, rows);
+        assert_eq!(outcome, WindowOutcome::Stale, "{rows} rows");
+        assert_kept(&store, &[0, 1]);
     }
 }
 
 #[test]
 fn another_generation_does_not_match_the_record() {
-    let store = simple_accepted();
+    let mut store = simple_accepted();
     let foreign = Reserve {
         generation: SPILL.generation + 1,
         ..SPILL
     };
-    assert_eq!(
-        store.check_release(foreign, 0),
-        Err(ReleaseRefusal::Missing)
-    );
+    assert_eq!(let_go(&mut store, foreign), WindowOutcome::Stale);
+    assert_kept(&store, &[0]);
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
 }
 
 #[test]
-fn an_active_read_refuses_until_it_is_cancelled() {
+fn an_active_read_keeps_the_record_until_it_is_cancelled() {
     let mut store = simple_accepted();
     let owners = index_owners(&store.blocks[0]);
     let packed = Arc::strong_count(packed_owner(&store.blocks[0]).expect("packed body"));
@@ -534,11 +566,9 @@ fn an_active_read_refuses_until_it_is_cancelled() {
     let job = store
         .take_read_job(SPILL)
         .expect("the record issues a read");
-    assert_eq!(
-        store.check_release(SPILL, 0),
-        Err(ReleaseRefusal::ReadActive)
-    );
-    assert!(store.read.is_some(), "the check leaves the read cell");
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Deferred);
+    assert_kept(&store, &[0]);
+    assert!(store.read.is_some(), "the read cell stays");
     assert!(store.take_read_job(SPILL).is_none());
     assert_eq!(index_owners(&store.blocks[0]), owners);
     assert_eq!(
@@ -548,26 +578,16 @@ fn an_active_read_refuses_until_it_is_cancelled() {
     assert_eq!(unpack_count(), unpacked);
     assert!(store.cancel_read(job));
     assert!(store.read.is_none());
-    assert_eq!(
-        store.check_release(SPILL, 0),
-        Ok(ReleaseReady {
-            made: store.blocks[0].made,
-            max_cells: 7,
-        })
-    );
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
+    assert_gone(&store, &[0], 7);
     assert_eq!(index_owners(&store.blocks[0]), owners);
 }
 
 #[test]
-fn complex_lines_refuse_the_record() {
+fn complex_lines_let_go_of_the_body_and_keep_their_forms_and_rows() {
     let arrival = store_of_rows(8, |number| {
         (vec![row_of(number)], Some(if number == 7 { 2 } else { 1 }))
     });
-    assert_eq!(
-        arrival.check_release(SPILL, 0),
-        Err(ReleaseRefusal::Arrival)
-    );
-
     let unit = store_of_rows(8, |number| {
         let rows = if number == 7 {
             printed("中".as_bytes(), 8, 8)
@@ -576,8 +596,6 @@ fn complex_lines_refuse_the_record() {
         };
         (rows, Some(1))
     });
-    assert_eq!(unit.check_release(SPILL, 0), Err(ReleaseRefusal::Unit));
-
     let rows = store_of_rows(4, |number| {
         let rows = if number == 7 {
             printed(b"abcdefgh", 4, 20)
@@ -586,7 +604,20 @@ fn complex_lines_refuse_the_record() {
         };
         (rows, Some(1))
     });
-    assert_eq!(rows.check_release(SPILL, 0), Err(ReleaseRefusal::Rows));
+    let lines = |store: &LineStore| {
+        let block = &store.blocks[0];
+        let line = |index| (block.shape(index), block.rows(index));
+        (block.front..block.end).map(line).collect::<Vec<_>>()
+    };
+    for (what, mut store) in [("arrival", arrival), ("unit", unit), ("rows", rows)] {
+        let before = lines(&store);
+        assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied, "{what}");
+        let block = &store.blocks[0];
+        assert!(block.body_released(), "{what}");
+        assert_eq!(block.simple_max_cells(), None, "{what}");
+        assert_eq!(lines(&store), before, "{what}");
+        store.check().expect("the store is valid");
+    }
 }
 
 #[test]
@@ -607,10 +638,8 @@ fn release_body_drops_packed_until_a_verified_read_restores_it() {
     let weak = Arc::downgrade(packed_owner(&store.blocks[0]).expect("packed owner"));
     assert!(weak.upgrade().is_some());
 
-    let ready = store
-        .release_body(reserve, 0)
-        .expect("the simple record releases");
-    assert_eq!(ready, ReleaseReady { made, max_cells: 7 });
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
+    assert_gone(&store, &[0], 7);
     assert!(
         weak.upgrade().is_none(),
         "the original Packed has no strong owner"
@@ -689,7 +718,7 @@ fn release_body_drops_every_fragment_owner_and_keeps_the_shared_index() {
     let first = Arc::downgrade(packed_owner(&store.blocks[0]).expect("first fragment owner"));
     let second = Arc::downgrade(packed_owner(&store.blocks[2]).expect("second fragment owner"));
 
-    assert!(store.release_body(SPILL, 0).is_ok());
+    assert_eq!(let_go(&mut store, SPILL), WindowOutcome::Applied);
     assert!(
         first.upgrade().is_none(),
         "the first fragment dropped its owner"
@@ -716,7 +745,7 @@ fn a_released_missing_body_does_not_pull_cut_or_transfer() {
         reserve,
     );
     let made = store.blocks[0].made;
-    store.release_body(reserve, 0).expect("the record releases");
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
     let lines = store.lines();
     let rows = store.rows_at(8).expect("the body is available");
     let high = store.high();
@@ -748,13 +777,14 @@ fn a_restored_body_split_seals_before_the_cache_leaves() {
         reserve,
     );
     let made = store.blocks[0].made;
-    store
-        .release_body(reserve, 0)
-        .expect("the simple record releases");
-    store.set_width(4).expect("the body is available");
-    let full_rows = store.rows_at(4).expect("the body is available");
+    let full_rows = store.rows_at(4).expect("the forms are held");
     let full_arrival = store.arrival();
     let full_lines = store.lines();
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
+    // Its lines' forms went with the body, and at 4 columns they tell its rows.
+    let need = Need::geometry(reserve);
+    assert_eq!(store.set_width(4), Err(need));
+    assert_eq!(store.rows_at(4), Err(need));
 
     let job = store
         .take_read_job(reserve)
@@ -762,6 +792,8 @@ fn a_restored_body_split_seals_before_the_cache_leaves() {
     let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
         .expect("the original sections verify");
     assert_eq!(store.finish_read(done), Finished::Installed);
+    assert_eq!(store.rows_at(4), Ok(full_rows), "laid out by the read");
+    assert_eq!((store.arrival(), store.lines()), (full_arrival, full_lines));
 
     let tail = store.split_last(1).expect("the last row splits");
     assert_eq!((tail.number, tail.arrival), (256, None));
@@ -822,10 +854,8 @@ fn a_refused_release_keeps_the_packed_owner() {
     let weak = Arc::downgrade(packed_owner(&store.blocks[0]).expect("packed owner"));
     let job = store.take_read_job(reserve).expect("an active read");
 
-    assert_eq!(
-        store.release_body(reserve, 0),
-        Err(ReleaseRefusal::ReadActive)
-    );
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Deferred);
+    assert_kept(&store, &[0]);
     assert!(
         weak.upgrade().is_some(),
         "the refusal keeps the packed owner"
@@ -837,6 +867,6 @@ fn a_refused_release_keeps_the_packed_owner() {
     );
     assert!(store.cancel_read(job));
     assert_eq!(scanned(&mut store), expected);
-    assert!(store.release_body(reserve, 0).is_ok());
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
     assert!(weak.upgrade().is_none());
 }

@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use super::tests::{accept_record, accepted_store_sections, simple_row, Sections};
+use super::tests::{accept_record, accepted_store_sections, let_go, simple_row, Sections};
 use crate::lines::block::tests::recorded_of;
 use crate::lines::line::{pack_cells, Shape};
 use crate::lines::pack::{pack, PackJob, Source};
 use crate::lines::store::tests::row_of;
+use crate::lines::store::WindowOutcome;
 use crate::lines::tests::pack_all;
 use crate::lines::{Closed, GeometryLine, LineNo, LineStore};
 use crate::record::load;
@@ -75,7 +76,7 @@ fn verified_geometry_is_protected_with_its_body_and_survives_fills() {
             "source geometry line {index}"
         );
     }
-    store.release_body(reserve, 0).expect("the record releases");
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
     assert!(store.cache.resident(made).is_none());
     let job = store.take_read_job(reserve).expect("the released read job");
     let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
@@ -149,9 +150,7 @@ fn a_fragment_indexes_protected_shapes_by_the_original_record() {
         .collect();
     assert!(!fragment_shapes.is_empty(), "the fragments hold lines");
 
-    store
-        .release_body(reserve, 0)
-        .expect("the fragments release");
+    assert_eq!(let_go(&mut store, reserve), WindowOutcome::Applied);
     let job = store.take_read_job(reserve).expect("the fragment read job");
     let done = load(job, &sections.prefix, &sections.geometry, &sections.body)
         .expect("the original sections verify");
@@ -225,7 +224,7 @@ fn stale_response_and_reprotected_record_keep_each_pair_whole() {
         "the records have different shapes"
     );
 
-    store.release_body(reserve_a, 0).expect("record A releases");
+    assert_eq!(let_go(&mut store, reserve_a), WindowOutcome::Applied);
     let job = store.take_read_job(reserve_a).expect("record A read job");
     let done = load(
         job,
@@ -260,7 +259,7 @@ fn stale_response_and_reprotected_record_keep_each_pair_whole() {
     assert_eq!(shapes, expected_a.as_slice());
     assert!(store.cache.resident(made_b).is_none());
 
-    store.release_body(reserve_b, 0).expect("record B releases");
+    assert_eq!(let_go(&mut store, reserve_b), WindowOutcome::Applied);
     let job = store.take_read_job(reserve_b).expect("record B read job");
     let done = load(
         job,

@@ -1,6 +1,5 @@
 use super::release::protected_geometry_tests::{pair_store, shaped_pair_store};
-use super::release::tests::{accept_record, accepted_store_sections, simple_row, Sections};
-use super::release::ReleaseRefusal;
+use super::release::tests::{accept_record, accepted_store_sections, let_go, simple_row, Sections};
 use super::scan_protected_tests::install;
 use super::tests::{assert_same_rows_from, line_texts};
 use super::{HeightStep, LineStore, ProtectedTail, WindowOutcome};
@@ -30,11 +29,12 @@ fn show_keeps_its_old_window_for_a_need_and_replaces_it_after_a_read() {
     let made_b = store.blocks[1].made;
     store.show(1, 8, 0..2).expect("the old window");
     assert_eq!(
-        store.check_release(A, 0),
-        Err(ReleaseRefusal::Window),
+        let_go(&mut store, A),
+        WindowOutcome::Deferred,
         "the old window shows A"
     );
-    store.release_body(B, 0).expect("record B releases");
+    assert!(!store.blocks[0].body_released(), "A keeps its body");
+    assert_eq!(let_go(&mut store, B), WindowOutcome::Applied);
     assert!(store.cache.get(made_b).is_none());
 
     assert_eq!(
@@ -43,26 +43,33 @@ fn show_keeps_its_old_window_for_a_need_and_replaces_it_after_a_read() {
         "showing the released B needs B's body"
     );
     assert_eq!(
-        store.check_release(A, 0),
-        Err(ReleaseRefusal::Window),
+        let_go(&mut store, A),
+        WindowOutcome::Deferred,
         "the failed show keeps the old window on A"
     );
+    assert!(!store.blocks[0].body_released(), "A keeps its body");
 
     install(&mut store, B, &sections_b);
     store.show(1, 8, 256..258).expect("the new window");
-    assert!(
-        store.check_release(A, 0).is_ok(),
+    assert_eq!(
+        let_go(&mut store, A),
+        WindowOutcome::Applied,
         "the old window on A is replaced"
     );
     assert_eq!(
-        store.check_release(B, 0),
-        Err(ReleaseRefusal::Window),
+        let_go(&mut store, B),
+        WindowOutcome::Deferred,
         "the new window shows B"
+    );
+    assert!(
+        store.cache.resident(made_b).is_some(),
+        "B keeps what was read"
     );
 
     store.show(1, 8, 10..10).expect("an empty range");
-    assert!(
-        store.check_release(B, 0).is_ok(),
+    assert_eq!(
+        let_go(&mut store, B),
+        WindowOutcome::Applied,
         "an empty range removes the view's window"
     );
     store.check().expect("the store stays valid");
@@ -72,8 +79,8 @@ fn show_keeps_its_old_window_for_a_need_and_replaces_it_after_a_read() {
 #[test]
 fn count_indices_and_rows_match_the_reference_on_another_width() {
     let (mut store, sections_a, sections_b) = pair_store(A, B);
-    store.release_body(A, 0).expect("record A releases");
-    store.release_body(B, 0).expect("record B releases");
+    assert_eq!(let_go(&mut store, A), WindowOutcome::Applied);
+    assert_eq!(let_go(&mut store, B), WindowOutcome::Applied);
     install(&mut store, A, &sections_a);
     install(&mut store, B, &sections_b);
 
