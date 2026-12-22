@@ -204,7 +204,9 @@ function progressRow({ summary, composition, parts, label }: EpicMarkView): Link
   return { kind: "progress", key: "links:progress", className: "tasks__links-progress", progress: { summary, composition, parts, label } };
 }
 
-/** The list `kind` with what is folded in it. */
+/** The list `kind` with what is folded in it. To unfold it is to read it: a
+ * list open by itself is chosen by that, and stays when what holds the task
+ * comes or goes. */
 function listRows(kind: LinkKind, { open, closed }: InLinkOrder, choice: LinksChoice, board: HeldBoard): LinkRowView[] {
   const whole = open.length <= SHOWN_WHOLE || choice.whole.has(kind);
   const shown = whole ? open : open.slice(0, SHOWN_FIRST);
@@ -220,8 +222,8 @@ function listRows(kind: LinkKind, { open, closed }: InLinkOrder, choice: LinksCh
   });
   return [
     ...shown.map(row),
-    ...(whole ? [] : [fold("open", WORDS.moreOpen(open.length - shown.length), false, { ...choice, whole: toggled(choice.whole, kind) })]),
-    ...(closed.length === 0 ? [] : [fold("closed", WORDS.closed(closed.length), closedShown, { ...choice, closed: toggled(choice.closed, kind) })]),
+    ...(whole ? [] : [fold("open", WORDS.moreOpen(open.length - shown.length), false, { ...choice, tab: kind, whole: toggled(choice.whole, kind) })]),
+    ...(closed.length === 0 ? [] : [fold("closed", WORDS.closed(closed.length), closedShown, { ...choice, tab: kind, closed: toggled(choice.closed, kind) })]),
     ...(closedShown ? closed.map(row) : []),
   ];
 }

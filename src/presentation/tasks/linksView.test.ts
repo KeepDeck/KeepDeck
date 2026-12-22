@@ -136,6 +136,17 @@ describe("the open list", () => {
     expect(said(viewOn(both, blockers, { ...chosen, tab: "unblocks" }))).toEqual(["1 closed"]);
   });
 
+  it("keeps the list being read once something in it was unfolded, though the task comes to wait on another", () => {
+    const subtasks = [...range(2, 10).map((n) => task(n, "todo", { epic: "task-1" })), task(11, "done", { epic: "task-1" })];
+    const of = (blockers: TaskView[], choice?: LinksChoice) => {
+      const one = as(epic, 1, "in-progress", { blockedBy: blockers.map((each) => each.head.id), openBlockers: blockers.map((each) => each.head.id) });
+      return viewOn(one, [...subtasks, ...blockers], choice).line?.tabs.find((tab) => tab.open)?.kind;
+    };
+    const unread = viewOn(as(epic, 1, "in-progress"), subtasks);
+    expect(of([task(12)])).toBe("waits");
+    for (const words of ["3 more open", "1 closed"]) expect(of([task(12)], unfolded(unread, words))).toBe("subtasks");
+  });
+
   it("strikes a resolved blocker, and nothing else that is closed", () => {
     const done = task(2, "done");
     const struck = (kind: "waits" | "unblocks", one: TaskView) =>
