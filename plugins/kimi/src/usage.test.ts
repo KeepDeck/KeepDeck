@@ -100,7 +100,9 @@ describe("normalizeKimiWire", () => {
           id: "/s/agents/main/wire.jsonl#120",
           at: AT,
           provider: "kimi-code",
-          // The model the record itself names, by its bare id.
+          // The model the record itself names, by its bare id. kimi has written
+          // no request since 2.6.0: in a session begun before that, the last one
+          // may name another model than the call ran on.
           model: "k3",
           tokens: { input: 1200, cacheRead: 40_000, cacheWrite: 900, output: 300 },
         },
@@ -117,12 +119,6 @@ describe("normalizeKimiWire", () => {
     expect(bookedModel("kimi-code/k3.1-pro")).toBe("k3.1-pro");
     // The provider is named once, so it is taken off once.
     expect(bookedModel("kimi-code/kimi-code/k3")).toBe("kimi-code/k3");
-  });
-
-  it("books the model the record names, not the one an older request went to", () => {
-    // kimi has written no request since 2.6.0: in a session begun before
-    // that, the last one may name another model than the call ran on.
-    expect(bookedModel("kimi-code/k3.1-pro", REQUEST)).toBe("k3.1-pro");
   });
 
   it("books a name of the user's own config under the model the last request went to", () => {
