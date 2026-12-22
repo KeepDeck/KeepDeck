@@ -180,23 +180,26 @@ mod tests {
         assert!(Arc::ptr_eq(&rows[3].pane, &rows[4].pane), "one pane that stayed as it was is held once");
     }
 
-    /// A number was given again under another name: what was used before that
-    /// is an earlier workspace's.
+    /// A number was given again under another name while that was still done:
+    /// what was used before is an earlier workspace's. Later on a new name is
+    /// the same workspace renamed.
     #[test]
     fn a_row_says_whose_workspace_it_was_when_it_happened() {
         let mut disk = Disk::default();
-        let names = ["A", "B"];
-        for hour in 1..=names.len() {
-            let at = MADE + hour as f64 * 60.0 * MINUTE;
+        let then = [("A", MADE + 60.0 * MINUTE), ("B", MADE + 120.0 * MINUTE), ("C", 1_800_000_000_000.0)];
+        for (hour, _) in then.iter().enumerate() {
+            let at = MADE + (hour + 1) as f64 * 60.0 * MINUTE;
             disk.book("s", at, vec![call(&format!("{hour}"), at, 1.0)]);
         }
-        assert_eq!(disk.buckets.len(), names.len());
-        for (bucket, name) in disk.buckets.values_mut().zip(names) {
+        assert_eq!(disk.buckets.len(), then.len());
+        for (bucket, (name, at)) in disk.buckets.values_mut().zip(then) {
+            bucket.last_at = at;
             bucket.place = Place { workspace_id: "ws-3".into(), workspace_cwd: "/w".into(), workspace_name: name.into(), ..place() };
         }
         let workspaces: Vec<Identity> = figures(&disk).rows.iter().map(|row| (*row.workspace).clone()).collect();
         let (id, folder) = ("ws-3".to_string(), "/w".to_string());
-        assert_eq!(workspaces, [Identity::Earlier { id: id.clone(), folder: folder.clone(), name: "A".into() }, Identity::Number { id, folder }]);
+        let number = Identity::Number { id: id.clone(), folder: folder.clone() };
+        assert_eq!(workspaces, [Identity::Earlier { id, folder, name: "A".into() }, number.clone(), number]);
     }
 
     #[test]
