@@ -663,7 +663,7 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
     let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
     let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "saving"];
+    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
     expected.sort_unstable();
     assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
     assert_eq!(delta["kind"], serde_json::json!("delta"));
