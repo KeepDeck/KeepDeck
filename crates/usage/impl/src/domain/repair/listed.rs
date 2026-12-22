@@ -108,3 +108,39 @@ fn row(contents: &Contents, session: &Session, line: &Line) -> Row {
         place: bucket.map(|bucket| bucket.place.clone()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::bucket::BUCKET_MS;
+    use crate::domain::catalogue::{aliases, makers};
+    use crate::domain::ledger::disk::{session, Disk};
+    use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
+
+    /// The list has a price for the model that answered, under its own name.
+    #[test]
+    fn a_plans_model_is_listed_under_the_plans_name() {
+        let rates = Rates { input: 1.0, output: 1.0, cache_read: None, cache_write: None, cache_write_1h: None };
+        let answered = PriceRow {
+            model: "moonshotai/kimi-k2.7-code-highspeed".into(),
+            from: 0.0,
+            name: Some("Kimi K2.7 Code HighSpeed".into()),
+            price: Price { rates, tiers: Vec::new(), modes: BTreeMap::new() },
+        };
+        let disk = Disk { journal: Journal::new([answered], makers().to_vec(), aliases().clone()), ..Disk::default() };
+        // 2026-12-22, when the plan stood for it.
+        let row = of("kimi-code/kimi-for-coding-highspeed", (1_797_940_800_000.0 / BUCKET_MS) as i64, &disk);
+        assert_eq!((row.model_name.as_deref(), row.cost_usd), (Some("Kimi for Coding Highspeed"), Some(1.0)), "at the price of the one that answered");
+    }
+
+    #[test]
+    fn a_line_that_names_no_model_is_listed_without_a_name() {
+        assert_eq!(of("anthropic/", 0, &Disk::default()).model_name, None);
+    }
+
+    /// The row of a million tokens that `model` put out.
+    fn of(model: &str, quarter: i64, disk: &Disk) -> Row {
+        let tokens = TokenCounts { output: Some(1_000_000.0), ..TokenCounts::default() };
+        row(&disk.contents(), &session("s"), &Line { model: model.into(), quarter, tokens, run: Run { first_at: 0.0, last_at: 0.0, calls: 1 } })
+    }
+}

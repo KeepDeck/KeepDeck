@@ -86,7 +86,8 @@ mod tests {
     fn a_length_is_written_in_minutes_and_read_back_to_the_millisecond() {
         assert_eq!((in_minutes(18_000_000), of_minutes(300.0)), (300.0, 18_000_000));
         assert_eq!((in_minutes(90_000), of_minutes(1.5)), (1.5, 90_000));
-        for length in [1, 59_999, 604_799_999, 2_678_400_001] {
+        // 59 comes back a hair short of itself.
+        for length in [1, 59, 59_999, 604_799_999, 2_678_400_001] {
             assert_eq!(of_minutes(in_minutes(length)), length);
         }
     }

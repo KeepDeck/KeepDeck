@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { UsageRepairNotNow } from "../../ipc/generated/usage/UsageRepairNotNow";
 import type { UsageRepairOutcome } from "../../ipc/generated/usage/UsageRepairOutcome";
 import { picksOf, REPAIR, repairLink, repairNotice, repairView, tickedOffers, type RepairAttempt } from "./repairView";
-import { repairRow, repairsOf } from "./repairView.testSupport";
+import { HALF_PAST_TWO, repairRow, repairsOf } from "./repairView.testSupport";
 
 const ALL: ReadonlySet<string> = new Set();
 const OTHER = { agent: "claude", id: "ffffffff-1111-2222-3333-444455556666" };
@@ -57,6 +57,11 @@ describe("a line to decide on", () => {
       cost: "≈$0.25 less",
       why: "These 12 calls were counted twice.",
     });
+  });
+
+  it("ends when the row says so, however long that is", () => {
+    const [line] = viewOf(repairsOf({ offered: [repairRow({ end: HALF_PAST_TWO + 20 * 60_000 })] })).offered;
+    expect(line?.about).toContain("14:30–14:50");
   });
 
   it("does without what is not known", () => {
