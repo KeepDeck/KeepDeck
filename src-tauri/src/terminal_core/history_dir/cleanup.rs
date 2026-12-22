@@ -2,8 +2,9 @@
 //! our own exact root layout is considered: a privily owned `run-<id>` or
 //! `.staging-<id>` directory, its existing owner-only `lock` file carrying
 //! the complete marker for that id, and a successfully acquired non-blocking
-//! lock on that file. Links are never followed and unconfirmed objects are
-//! left untouched for a later retry.
+//! lock on that file. Links are never followed. Below a confirmed run each
+//! entry is confirmed by itself: what is not is left untouched, and keeps only
+//! the directories that hold it, not the history beside it.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -38,22 +39,29 @@ pub(super) fn reap(root_dir: &File) {
     if !can_clean(root_dir) {
         return;
     }
+    sweep(root_dir, |name| {
+        if let Some(id) = id_after(name, RUN_PREFIX) {
+            reap_run(root_dir, name, id)
+        } else if let Some(id) = id_after(name, STAGING_PREFIX) {
+            reap_staging(root_dir, name, id)
+        } else {
+            false
+        }
+    });
+}
+
+/// Gives each name in `dir` to `remove`, which tells whether it removed that
+/// entry. A walk whose entries go may miss others, so it is made again, but
+/// only after one that removed some: what stays never keeps it going.
+fn sweep(dir: &File, mut remove: impl FnMut(&OsStr) -> bool) {
     loop {
         let mut removed = false;
-        let walked = fsb::walk_names_in(root_dir, |name| {
-            if let Some(id) = id_after(name, RUN_PREFIX) {
-                if reap_run(root_dir, name, id) {
-                    removed = true;
-                }
-            } else if let Some(id) = id_after(name, STAGING_PREFIX) {
-                if reap_staging(root_dir, name, id) {
-                    removed = true;
-                }
-            }
+        let walked = fsb::walk_names_in(dir, |name| {
+            removed |= remove(name);
             Ok(ControlFlow::Continue(()))
         });
         if walked.is_err() || !removed {
-            break;
+            return;
         }
     }
 }
@@ -169,140 +177,42 @@ fn verify_block_file(session: &File, name: &OsStr) -> Option<File> {
         .then_some(file)
 }
 
-fn verify_session_contents(session: &File) -> bool {
-    let mut valid = true;
-    let walked = fsb::walk_names_in(session, |name| {
-        if !valid {
-            return Ok(ControlFlow::Break(()));
+/// Removes the confirmed blocks of `session`, and nothing else in it.
+fn clear_session(session: &File) {
+    sweep(session, |name| {
+        if !is_block_file_name(name) {
+            return false;
         }
-        if !is_block_file_name(name) || verify_block_file(session, name).is_none() {
-            valid = false;
-            return Ok(ControlFlow::Break(()));
-        }
-        Ok(ControlFlow::Continue(()))
+        let Some(block) = verify_block_file(session, name) else {
+            return false;
+        };
+        let removed = fsb::remove_at(session, name, false).is_ok();
+        drop(block);
+        removed
     });
-    matches!(walked, Ok(())) && valid
 }
 
-fn verify_run_contents(run: &File, lock: &File) -> bool {
-    let mut valid = true;
-    let mut lock_seen = false;
-    let walked = fsb::walk_names_in(run, |name| {
-        if !valid {
-            return Ok(ControlFlow::Break(()));
-        }
-        if name == OsStr::new(LOCK_FILE) {
-            if !entry_matches(run, name, lock) {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            }
-            lock_seen = true;
-            return Ok(ControlFlow::Continue(()));
-        }
-        if !is_session_dir_name(name) {
-            valid = false;
-            return Ok(ControlFlow::Break(()));
+/// Clears the confirmed sessions of `run`, each while the run's lock file is
+/// still the one held, and removes those left empty: the system refuses to
+/// remove a directory that holds anything.
+fn clear_run(run: &File, lock: &File) {
+    sweep(run, |name| {
+        if !is_session_dir_name(name) || !entry_matches(run, OsStr::new(LOCK_FILE), lock) {
+            return false;
         }
         let Some(session) = open_private_dir(run, name) else {
-            valid = false;
-            return Ok(ControlFlow::Break(()));
+            return false;
         };
-        if !verify_session_contents(&session) {
-            valid = false;
-            return Ok(ControlFlow::Break(()));
-        }
-        Ok(ControlFlow::Continue(()))
+        clear_session(&session);
+        entry_matches(run, name, &session) && fsb::remove_at(run, name, true).is_ok()
     });
-    matches!(walked, Ok(())) && valid && lock_seen
 }
 
-fn clear_session(session: &File) -> bool {
-    loop {
-        let mut removed = false;
-        let mut valid = true;
-        let walked = fsb::walk_names_in(session, |name| {
-            if !valid {
-                return Ok(ControlFlow::Break(()));
-            }
-            if !is_block_file_name(name) {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            }
-            let Some(block) = verify_block_file(session, name) else {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            };
-            if fsb::remove_at(session, name, false).is_err() {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            }
-            drop(block);
-            removed = true;
-            Ok(ControlFlow::Continue(()))
-        });
-        if !valid || walked.is_err() {
-            return false;
-        }
-        if !removed {
-            return true;
-        }
-    }
-}
-
-fn clear_run(root_dir: &File, name: &OsStr, run: &File, lock: &File) -> bool {
-    loop {
-        if !entry_matches(run, OsStr::new(LOCK_FILE), lock) {
-            return false;
-        }
-        let mut removed = false;
-        let mut valid = true;
-        let walked = fsb::walk_names_in(run, |entry| {
-            if !valid {
-                return Ok(ControlFlow::Break(()));
-            }
-            if entry == OsStr::new(LOCK_FILE) {
-                if !entry_matches(run, entry, lock) {
-                    valid = false;
-                    return Ok(ControlFlow::Break(()));
-                }
-                return Ok(ControlFlow::Continue(()));
-            }
-            if !is_session_dir_name(entry) {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            }
-            let Some(session) = open_private_dir(run, entry) else {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            };
-            if !verify_session_contents(&session)
-                || !clear_session(&session)
-                || !entry_matches(run, entry, &session)
-                || fsb::remove_at(run, entry, true).is_err()
-            {
-                valid = false;
-                return Ok(ControlFlow::Break(()));
-            }
-            removed = true;
-            Ok(ControlFlow::Continue(()))
-        });
-        if !valid || walked.is_err() {
-            return false;
-        }
-        if !removed {
-            break;
-        }
-    }
-    entry_matches(root_dir, name, run)
-}
-
+/// Clears a run confirmed by its held lock, and removes it once nothing but
+/// that lock is left in it. Whether it is gone: with anything else left, the
+/// lock file stays too, for a later startup to confirm the run by.
 fn finish_verified_run(root_dir: &File, name: &OsStr, run: &File, lock: &File) -> bool {
-    if !verify_run_contents(run, lock) {
-        return false;
-    }
-    if !clear_run(root_dir, name, run, lock) {
-        return false;
-    }
+    clear_run(run, lock);
     if !only_lock(run)
         || !entry_matches(root_dir, name, run)
         || !entry_matches(run, OsStr::new(LOCK_FILE), lock)
