@@ -100,8 +100,10 @@ describe("decideDelivery", () => {
     expect(decideDelivery(working)).toEqual({ kind: "wake" });
   });
 
-  it("wakes a pane parked on a question, which the message probably answers", () => {
-    expect(decideDelivery(asking)).toEqual({ kind: "wake" });
+  it("holds at a question — a typed line would answer it for the user", () => {
+    for (const asksAtTurnEnd of [false, true]) {
+      expect(decideDelivery(asking, asksAtTurnEnd)).toEqual({ kind: "hold", reason: "question" });
+    }
   });
 
   it("wakes a finished pane, starting a new turn", () => {
@@ -154,7 +156,7 @@ describe("decideDelivery", () => {
       kind: "hold",
       reason: "turn-boundary",
     });
-    for (const activity of [done, failed, asking, undefined]) {
+    for (const activity of [done, failed, undefined]) {
       expect(decideDelivery(activity, true), String(activity?.state)).toEqual({
         kind: "wake",
       });
@@ -333,6 +335,15 @@ describe("decideHandover", () => {
     const turn: PaneActivity = { state: "working", since: 2 * window };
     expect(nudgingIsOver(mail({ kind: "task", at: 0 }), 2 * window + 1, turn)).toBe(true);
     expect(nudgingIsOver(mail({ kind: "task", at: 0 }), window, done)).toBe(true);
+  });
+
+  it("opens the nudging window again when the user is done with a prompt", () => {
+    const window = MAIL_LIMITS.undeliveredMs;
+    const over = 3 * window;
+    expect(nudgingIsOver(mail({ at: 0 }), over + window - 1, done, over)).toBe(false);
+    expect(nudgingIsOver(mail({ at: 0 }), over + window, done, over)).toBe(true);
+    // A prompt answered before the mail was sent shortens nothing.
+    expect(nudgingIsOver(mail({ at: over }), over + window - 1, done, 1)).toBe(false);
   });
 
   it("no longer refuses a message for its age, on either path", () => {

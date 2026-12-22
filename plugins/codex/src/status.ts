@@ -16,6 +16,7 @@ import {
 } from "@keepdeck/plugin-api";
 import { codexRecords } from "./tail";
 import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
+import { answersRunningTurn } from "./asyncQuestions";
 import { codexModeEdge } from "./mode";
 import { releasedSince } from "./version";
 
@@ -222,7 +223,8 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
  *
  * UserPromptSubmit/Stop remain low-latency bookends. Blocking questions need
  * the rollout's mode plus correlated function_call/output, decoded separately
- * in questions.ts. The transient RequestUserInput event is not persisted.
+ * in questions.ts; the ones a turn runs on beside come through these hooks
+ * (asyncQuestions.ts). The transient RequestUserInput event is not persisted.
  *
  * The real gap is that codex never reports an approval ANSWER. Measured
  * sequence for one escalated command:
@@ -266,7 +268,9 @@ const readCodexStatus = (
   }
   switch (decoded.event.hook_event_name) {
     case "UserPromptSubmit":
-      return state?.program === "working" ? null : { kind: "turn-start", at };
+      // An answer to a question the turn runs on beside starts nothing.
+      return state?.program === "working" || answersRunningTurn(state?.asyncQuestions, decoded.event)
+        ? null : { kind: "turn-start", at };
     case "PreModelRequest":
       // Automatic turns can start without a prompt. Sampling repeats for
       // tools and retries, and must never reset a live turn or its question.
@@ -315,7 +319,12 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : null;
   const state = decoderState(context?.state);
-  const reduction = codexQuestionStatus(state, record, readCodexStatus(payload, at, state, context));
+  const reduction = codexQuestionStatus(state, {
+    record,
+    hook: decoded?.source === "hook" ? decoded.event : null,
+    edge: readCodexStatus(payload, at, state, context),
+    receivedAt: at,
+  });
   // A turn's settings also say the mode it runs in (mode.ts).
   const mode = record ? codexModeEdge(record) : null;
   return mode ? { ...reduction, events: [...reduction.events, mode] } : reduction;
@@ -328,7 +337,7 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
   const state = decoderState(previous);
   const program = state?.program;
   const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"]) =>
-    codexQuestionStatus({ ...state, program: next }, null, edge);
+    codexQuestionStatus({ ...state, program: next }, { edge, receivedAt: at });
   switch (report.state) {
     case "working":
       if (program === "working") return null;
