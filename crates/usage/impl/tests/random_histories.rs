@@ -830,9 +830,10 @@ async fn lived(number: u64, steps: usize) -> Result<Ended, Red> {
     }
 }
 
-/// The shortest whole, and how to have each of the others again.
+/// The shortest whole, and how to have each of the others again. One that
+/// only met a limit has nothing to tell.
 fn told(mut reds: Vec<Red>) -> String {
-    reds.sort_by_key(|red| red.told.len());
+    reds.sort_by_key(|red| (red.told.is_empty(), red.told.len()));
     let Some((shortest, others)) = reds.split_first() else { return String::new() };
     let others: Vec<String> = others.iter().map(|red| format!("({}, {}) {}", red.number, red.steps, red.why)).collect();
     format!("{} red. The shortest, {}:\n{}\nthe others, by number and steps: {}", others.len() + 1, shortest.why, shortest.told.join("\n"), others.join("; "))
