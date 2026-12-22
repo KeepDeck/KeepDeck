@@ -18,6 +18,7 @@ import {
   menuActionDisabled,
   cardRowKey,
   commentRowKey,
+  LINKS_ROW_KEY,
   refusalRowKey,
   cardRows,
   SESSIONS_ROW_KEY,
@@ -125,6 +126,8 @@ interface TaskDetailProps {
   onToggleActivity(): void;
   /** A line of the links was pressed: what is chosen of them now. */
   onChooseLinks(choice: LinksChoice): void;
+  /** How many times the links were asked to be shown from outside the card. */
+  linksShown: number;
   /** The act refused last and where it is said, or null. */
   refusal: RefusalView | null;
   onDismissRefusal(): void;
@@ -191,6 +194,7 @@ export function TaskDetail({
   onRename,
   onToggleActivity,
   onChooseLinks,
+  linksShown,
   refusal,
   onDismissRefusal,
   lead,
@@ -229,6 +233,16 @@ export function TaskDetail({
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
   const tell = <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />;
   const card = useRef<HTMLElement>(null);
+  // Asked of the card that is open already, wherever it was scrolled to; one
+  // opened by the asking starts with them in view.
+  const linksSeen = useRef(linksShown);
+  useEffect(() => {
+    if (linksSeen.current === linksShown) return;
+    linksSeen.current = linksShown;
+    const line = card.current?.querySelector(".tasks__links");
+    if (line) line.scrollIntoView({ block: "nearest" });
+    else show(LINKS_ROW_KEY);
+  }, [linksShown, show]);
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {

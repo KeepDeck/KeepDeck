@@ -59,6 +59,7 @@ function drawn(
         onPress: vi.fn(),
         onHover: vi.fn(),
         onSelect: vi.fn(),
+        onOpen: vi.fn(),
         onFold: vi.fn(),
         onLabel: vi.fn(),
         covered: false,
@@ -103,18 +104,16 @@ describe("TaskList", () => {
     expect(host.querySelector(".tasks__row-team")).toBeNull();
   });
 
-  it("emits a row's id on a click, a label to filter by, a blocker to open, and a heading's status on a fold", () => {
+  it("emits a row's id on a click, a label to filter by, and a heading's status on a fold", () => {
     const onSelect = vi.fn();
     const onFold = vi.fn();
     const onLabel = vi.fn();
     drawn(waiting(), { onSelect, onFold, onLabel });
     act(() => present(host.querySelectorAll<HTMLButtonElement>(".tasks__row-open")[1], "the second row's control").click());
     expect(onSelect).toHaveBeenCalledWith("task-2");
-    // A label narrows the view; a blocker opens the task that holds it.
+    // A label narrows the view.
     act(() => present(host.querySelector<HTMLButtonElement>(".tasks__row .kd-tag:not(.kd-tag--outline)"), "element \".tasks__row .kd-tag:not(.kd-tag--outline)\"").click());
     expect(onLabel).toHaveBeenCalledWith("docs");
-    act(() => present(host.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "element \".tasks__row .tasks__tag--blocking\"").click());
-    expect(onSelect).toHaveBeenLastCalledWith("task-1");
     const heading = present([...host.querySelectorAll<HTMLButtonElement>(".tasks__list-item .tasks__group")].find(
       (h) => h.textContent?.startsWith("To do"),
     ), "task group containing \"To do\"");
@@ -123,16 +122,18 @@ describe("TaskList", () => {
     expect(onFold).toHaveBeenCalledWith("todo");
   });
 
-  it("a sign that folds many blockers opens the first and names every one in its tip; the label says its whole word in its own", () => {
+  it("a sign that folds many blockers opens its row's own task on them, and lists every one in its box, each opened by its own press; the label says its whole word in its tip", () => {
     const { tasks, board } = waiting();
     // task-2 as if both tasks of the board held it.
     const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, blockedBy: ["task-1", "task-2"] } } : task));
-    const onSelect = vi.fn();
-    drawn({ tasks: held, board }, { onSelect });
+    const onOpen = vi.fn();
+    drawn({ tasks: held, board }, { onOpen });
     const sign = present(host.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "the blockers' sign");
     expect(host.querySelectorAll(".tasks__row .tasks__tag--blocking")).toHaveLength(1);
     expect(sign.textContent).toBe("waits on task-1 +1");
     expect(sign.getAttribute("aria-label")).toBe("Waits on: task-1 · to do, task-2 · to do");
+    act(() => sign.click());
+    expect(onOpen).toHaveBeenLastCalledWith("task-2", { kind: "waits", closed: false });
     vi.useFakeTimers();
     try {
       act(() => void present(sign.closest(".kd-tip__anchor"), "the tip's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
@@ -140,9 +141,13 @@ describe("TaskList", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["Waits on", "task-1 · to do", "task-2 · to do"]);
-    act(() => sign.click());
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith("task-1");
+    const box = present(document.querySelector('.kd-tip [role="group"]'), "the blockers' box");
+    expect(document.getElementById(box.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Waits on");
+    const rows = [...box.querySelectorAll("button")];
+    expect(rows.map((row) => [row.querySelector(".tasks__row-title")?.textContent, row.tabIndex])).toEqual([["Write the whole brief", -1], ["Review the brief", -1]]);
+    act(() => rows[1].click());
+    expect(onOpen).toHaveBeenLastCalledWith("task-2");
+    expect(document.querySelector(".kd-tip")).toBeNull();
     expect(host.querySelector(".tasks__row-label")?.getAttribute("title")).toBe("docs");
   });
 

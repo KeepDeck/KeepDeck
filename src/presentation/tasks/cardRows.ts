@@ -88,6 +88,9 @@ const runRowKey = (run: FeedRun) => `run:${run.key}`;
 /** The sessions' own row: open in `openLines`, all of them are shown. */
 export const SESSIONS_ROW_KEY: CardRow["kind"] = "sessions";
 
+/** The row of the line of links, as `cardRowKey` names it. */
+export const LINKS_ROW_KEY = "links";
+
 /** The row of the comment `n`, as `cardRowKey` names it. */
 export function commentRowKey(n: number): string {
   return `comment:${n}`;
@@ -123,7 +126,7 @@ export function refusalRowKey(field: CardField): CardRow["kind"] | null {
     case "epic-task":
     case "blocked-by":
     case "blocks":
-      return "links";
+      return LINKS_ROW_KEY;
     case "epic":
     case "label":
     case "artifact":

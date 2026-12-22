@@ -30,6 +30,18 @@ export interface LinksChoice {
 
 export const NOTHING_CHOSEN: LinksChoice = { tab: null, whole: new Set(), closed: new Set() };
 
+/** A list a card is opened to show, and whether it is for the closed tasks
+ * in it. */
+export interface LinksShown {
+  kind: LinkKind;
+  closed: boolean;
+}
+
+/** `choice` with the list `shown` open; what else is unfolded stays so. */
+export function showing(choice: LinksChoice, { kind, closed }: LinksShown): LinksChoice {
+  return { ...choice, tab: kind, closed: closed ? new Set([...choice.closed, kind]) : choice.closed };
+}
+
 /** One kind of link, as the line names it. */
 export interface LinkTabView {
   kind: LinkKind;

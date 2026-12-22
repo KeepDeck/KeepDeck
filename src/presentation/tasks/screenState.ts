@@ -18,7 +18,7 @@ import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, t
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { NOTHING_CHOSEN, type LinksChoice } from "./linksView";
+import { NOTHING_CHOSEN, showing, type LinksChoice, type LinksShown } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
 import type { RestoreView } from "./words";
 
@@ -95,6 +95,9 @@ export interface ScreenState {
   /** What the person chose of a card's links, and that task's uid — read
    * through [`linksOn`]: another card opens as it does by itself. */
   links: { task: string; choice: LinksChoice } | null;
+  /** How many times a card was opened to show a list of its links: another
+   * number asks the one that is open already to bring them into view. */
+  linksShown: number;
   /** What the views narrow to, and the list it was set on, a team's or that
    * of all (`choiceKey`) —
    * read through [`queryOn`]: another team's board shows unnarrowed, its
@@ -138,6 +141,7 @@ export const INITIAL_SCREEN: ScreenState = {
   queryFoldTurns: 0,
   activityOpen: false,
   links: null,
+  linksShown: 0,
   trail: null,
   stepTo: null,
   returned: null,
@@ -157,6 +161,10 @@ export type ScreenAction =
   /** A row was clicked, or walked to by a key, a `step`; `open` is the task
    * open now, if any. `from` the card when it was there that the person asked. */
   | { type: "row"; id: string; open: string | null; from?: "card"; step?: true }
+  /** A task named in the list, by a sign on a row or in the sign's box, was
+   * pressed: it opens, and one that is open stays. `show`: what of its links
+   * the press was about. */
+  | { type: "open"; task: { id: string; uid: string }; show?: LinksShown }
   /** A link on the card of the task `from` was pressed: its task opens. */
   | { type: "follow"; from: string; to: string }
   /** Back or forward along the trail, to its stop `at` (`trailTarget`), left
@@ -261,6 +269,11 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       if (focus === null) return step(state, { type: "close", open: action.open });
       const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
       return { state: { ...state, composing: false, composeOver: null, layer: null, stepTo: action.step ? action.id : null }, focus, focusOn };
+    }
+    case "open": {
+      const { task, show } = action;
+      const shows = show && { links: { task: task.uid, choice: showing(linksOn(state, task.uid), show) }, linksShown: state.linksShown + 1 };
+      return { state: { ...state, ...shows, composing: false, composeOver: null, layer: null, stepTo: null }, focus: task.id, focusOn: { at: "card", id: task.id } };
     }
     case "follow":
       // The open task's own number leads nowhere.

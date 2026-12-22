@@ -7,6 +7,7 @@ import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import { NOT_NARROWED } from "./queryView";
+import { holderOf } from "./words";
 
 const NOW = 100_000;
 /** A list narrowed to nothing, no work moved under its epics. */
@@ -94,6 +95,7 @@ describe("a row's own fields", () => {
 describe("a row's blockers, folded into two signs at most", () => {
   // The last life: task-2 and task-9 to do, task-5 parked, task-8 done, task-3 cancelled.
   const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+  const titleOf = (id: string) => present(taskByKey(board, id), id).head.title;
   /** The signs of a task the board says is blocked by `blockedBy`. */
   const signs = (...blockedBy: string[]) => {
     const task = present(taskByKey(board, "task-4"), "task-4");
@@ -110,42 +112,46 @@ describe("a row's blockers, folded into two signs at most", () => {
     expect(row.blockerSigns.map((sign) => [sign.kind, sign.text])).toEqual([["resolved", "task-8"]]);
   });
 
-  it("one open blocker: named, in the failed hue, opened by a press", () => {
+  it("one open blocker: named, in the failed hue; a press shows what the task waits on", () => {
     expect(signs("task-2")).toEqual([
       {
         kind: "open",
-        opens: "task-2",
+        shows: { kind: "waits", closed: false },
         text: "waits on task-2",
         ring: null,
         className: "kd-tag kd-tag--outline tasks__tag--blocking",
         wordsClassName: null,
-        tip: { head: "Waits on", lines: ["task-2 · to do"] },
+        head: "Waits on",
+        rows: [{ id: "task-2", title: titleOf("task-2"), ring: statusRing("todo"), holder: holderOf(present(taskByKey(board, "task-2"), "task-2").head.assignee, board.facts.person) }],
         label: "Waits on: task-2 · to do",
       },
     ]);
   });
 
-  it("many open: one sign, the first named and opened, the rest counted — and every one told by the tip", () => {
+  it("many open: one sign, the first named, the rest counted — and every one in its box", () => {
     expect(signs("task-2", "task-5", "task-9")).toMatchObject([
       {
-        opens: "task-2",
         text: "waits on task-2 +2",
-        tip: { lines: ["task-2 · to do", "task-5 · backlog", "task-9 · to do"] },
+        rows: ["task-2", "task-5", "task-9"].map((id) => ({ id, title: titleOf(id) })),
         label: "Waits on: task-2 · to do, task-5 · backlog, task-9 · to do",
       },
     ]);
   });
 
   it("only resolved: one struck chip, with the ring of the blocker it names", () => {
-    expect(signs("task-8", "task-3")).toEqual([
+    expect(signs("task-8", "task-3")).toMatchObject([
       {
         kind: "resolved",
-        opens: "task-8",
+        shows: { kind: "waits", closed: true },
         text: "task-8 +1",
         ring: statusMark("done"),
         className: "kd-tag kd-tag--outline tasks__tag--resolved",
         wordsClassName: null,
-        tip: { head: "Resolved — holds nothing", lines: ["task-8 · done", "task-3 · cancelled"] },
+        head: "Resolved — holds nothing",
+        rows: [
+          { id: "task-8", ring: statusRing("done") },
+          { id: "task-3", ring: statusRing("cancelled") },
+        ],
         label: "Resolved — holds nothing: task-8 · done, task-3 · cancelled",
       },
     ]);

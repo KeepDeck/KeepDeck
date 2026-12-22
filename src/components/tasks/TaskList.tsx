@@ -1,4 +1,4 @@
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { useId, type PointerEvent as ReactPointerEvent } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { MenuButton } from "@keepdeck/ui-kit/MenuButton";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
@@ -30,6 +30,7 @@ import {
   type RowGrip,
   type DragState,
   type DropEcho,
+  type LinksShown,
   type ListHeading,
   type ListItem,
   type ListRow,
@@ -56,6 +57,9 @@ interface TaskListProps {
   returnTo: ListPlace | null;
   onPlace(place: ListPlace): void;
   onSelect(id: string): void;
+  /** A blocker was pressed in the box of a row's sign, or the sign, which
+   * opens the row's own task to `show` them. */
+  onOpen(id: string, show?: LinksShown): void;
   onFold(status: TaskStatus): void;
   /** An epic's chevron, with the epic's uid: its tasks folded away, or shown. */
   onFoldEpic(uid: string): void;
@@ -79,7 +83,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -164,7 +168,7 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
                 onClick: () => onSelect(item.line.id),
               }}
               onLabel={onLabel}
-              onSelect={onSelect}
+              onOpen={onOpen}
               agentAt={agentAt}
               covered={covered}
             />
@@ -253,7 +257,7 @@ export function TaskRowLine({
   line,
   open,
   onLabel,
-  onSelect,
+  onOpen,
   agentAt,
   covered = false,
 }: {
@@ -265,7 +269,7 @@ export function TaskRowLine({
     onClick(): void;
   };
   onLabel?(label: string): void;
-  onSelect?(id: string): void;
+  onOpen?: TaskListProps["onOpen"];
   agentAt(role: string, teamId: string): AgentAt;
   /** Its labels and signs lie under a panel. */
   covered?: boolean;
@@ -337,9 +341,9 @@ export function TaskRowLine({
           <span className="kd-tag tasks__row-control tasks__row-more">{line.moreLabels.text}</span>
         ))}
       {line.blockerSigns.map((sign) =>
-        onSelect ? (
-          <Tooltip key={sign.kind} className="tasks__row-control" tip={<TipLines lines={[sign.tip.head, ...sign.tip.lines]} />} delayMs={BAR_TIP_DELAY_MS}>
-            <button type="button" tabIndex={tabIndex} className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
+        onOpen ? (
+          <Tooltip key={sign.kind} className="tasks__row-control" hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+            <button type="button" tabIndex={tabIndex} className={sign.className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
               <BlockerSignFace sign={sign} />
             </button>
           </Tooltip>
@@ -362,6 +366,29 @@ export function TaskRowLine({
         </span>
       </Tooltip>
     </>
+  );
+}
+
+/** Every blocker a sign folds, each opened by a press. The pointer's alone:
+ * by the keyboard the sign's own press leads to the same list, on the card. */
+function BlockersBox({ sign, onOpen }: { sign: BlockerSign; onOpen(id: string): void }) {
+  const headId = useId();
+  return (
+    <div role="group" aria-labelledby={headId}>
+      <p id={headId} className="tasks__blockers-head">
+        {sign.head}
+      </p>
+      {sign.rows.map((row) => (
+        <button key={row.id} type="button" tabIndex={-1} className="tasks__link-open" onClick={() => onOpen(row.id)}>
+          <StatusRing {...row.ring} />
+          <code className="tasks__row-id">{row.id}</code>
+          <span className="tasks__row-title" dir="auto">
+            {row.title}
+          </span>
+          <Holder holder={row.holder} />
+        </button>
+      ))}
+    </div>
   );
 }
 

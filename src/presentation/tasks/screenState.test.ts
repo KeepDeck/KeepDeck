@@ -37,6 +37,25 @@ describe("screenState", () => {
     expect(closed.state.wide).toBe(false);
   });
 
+  it("a task named in the list by a sign opens over the form, and stays when it is open already", () => {
+    const opens: ScreenAction = { type: "open", task: { id: "task-1", uid: "uid-1" } };
+    const opened = screenReducer({ ...open, composeOver: "task-2" }, opens, null);
+    expect(opened).toMatchObject({ focus: "task-1", focusOn: { at: "card", id: "task-1" }, state: { composing: false, composeOver: null, wide: true, links: null, linksShown: 0 } });
+    expect(screenReducer(opened.state, opens, null).focus).toBe("task-1");
+  });
+
+  it("a sign's press shows what its task waits on, what else was unfolded there staying so, and asks for it again at each press", () => {
+    const unfolded = { tab: "none" as const, whole: new Set(["waits" as const]), closed: new Set(["subtasks" as const]) };
+    const state: ScreenState = { ...INITIAL_SCREEN, links: { task: "uid-1", choice: unfolded } };
+    const press = (from: ScreenState, uid: string, closed: boolean) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: { kind: "waits", closed } }, null).state;
+    const open = press(state, "uid-1", false);
+    expect([linksOn(open, "uid-1"), open.linksShown]).toEqual([{ ...unfolded, tab: "waits" }, 1]);
+    const resolved = press(open, "uid-1", true);
+    expect([linksOn(resolved, "uid-1"), resolved.linksShown]).toEqual([{ ...unfolded, tab: "waits", closed: new Set(["subtasks", "waits"]) }, 2]);
+    // Another task's card: nothing of this one's choice is taken along.
+    expect(linksOn(press(state, "uid-2", false), "uid-2")).toEqual({ ...NOTHING_CHOSEN, tab: "waits" });
+  });
+
   it("composing puts the open task away, and gives it back when the form is left", () => {
     const composing = screenReducer({ ...open, composing: false }, { type: "compose", open: "task-1", team: "team-1" }, null);
     expect(composing).toEqual({ state: { ...open, composing: true, composeOver: "task-1", wide: false }, focus: null, focusOn: { at: "form" } });

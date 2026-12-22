@@ -853,6 +853,31 @@
   }
 }
 
+/* The box of a blockers' sign: a list the pointer goes to and presses,
+   taller than the window it scrolls. */
+.kd-tip.tasks__blockers {
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  white-space: normal;
+  pointer-events: auto;
+}
+
+.tasks__blockers-head {
+  margin: 2px 10px 4px;
+  color: var(--kd-text-3);
+}
+
+.tasks__blockers .tasks__link-open {
+  width: 100%;
+  border-radius: var(--kd-radius-mark);
+}
+
+.tasks__blockers .tasks__link-open:hover {
+  background-color: var(--kd-hover);
+}
+
 /* A tip keeps its text on one line: a title takes the lines it needs. */
 .tasks__tip-title {
   white-space: normal;

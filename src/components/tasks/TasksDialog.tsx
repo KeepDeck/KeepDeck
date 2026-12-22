@@ -187,6 +187,7 @@ function WorkspaceBoard({
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
       onChooseLinks={board.chooseLinks}
+      linksShown={board.linksShown}
       refusal={view.refusal}
       onDismissRefusal={board.dismissRefusal}
       lead={lead}
@@ -328,6 +329,7 @@ function WorkspaceBoard({
                   echo={board.dropEcho}
                   folds={board.folds}
                   onSelect={board.select}
+                  onOpen={board.openTask}
                   onFold={board.fold}
                   onFoldEpic={board.foldEpic}
                   onLabel={board.pickLabel}

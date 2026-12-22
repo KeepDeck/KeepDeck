@@ -1,3 +1,4 @@
+import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
@@ -6,6 +7,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
+import type { LinksShown } from "./linksView";
 import { placeWords } from "./foundView";
 import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
@@ -159,12 +161,20 @@ export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: re
   };
 }
 
+/** A blocker in the box of its sign: a press opens it. */
+export interface BlockerRow {
+  id: string;
+  title: string;
+  ring: StatusRingProps;
+  holder: HolderView;
+}
+
 /** Blockers of a row folded into one sign: the first named, the rest
- * counted, every one told by its tip. */
+ * counted, every one listed in its box. */
 export interface BlockerSign {
   kind: "open" | "resolved";
-  /** The first of them — the task a press opens. */
-  opens: string;
+  /** What the card of the row's own task shows once a press opened it. */
+  shows: LinksShown;
   /** `waits on task-1 +2`; `task-1 +2` once they are resolved. */
   text: string;
   /** Where the first stands, on a resolved sign: struck through beside a
@@ -173,31 +183,34 @@ export interface BlockerSign {
   className: string;
   /** Its words' own class, or null. */
   wordsClassName: string | null;
-  tip: { head: string; lines: string[] };
-  /** The tip whole, for a reader. */
+  /** The box's heading. */
+  head: string;
+  rows: BlockerRow[];
+  /** The box whole, for a reader. */
   label: string;
 }
 
 /** A row's blockers as its signs: the open ones — what holds it — before
  * the resolved. A kind with no blocker has no sign. */
-function blockerSignsOf(blockers: readonly TaskHead[], open: readonly TaskStatus[]): BlockerSign[] {
-  const chips = blockers.map((blocker) => ({ ...blockerChipOf(blocker, open), status: blocker.status }));
+function blockerSignsOf(blockers: readonly TaskHead[], { open, person }: Pick<BoardFacts, "open" | "person">): BlockerSign[] {
+  const chips = blockers.map((blocker) => ({ ...blockerChipOf(blocker, open), blocker }));
   return (["open", "resolved"] as const).flatMap((kind): BlockerSign[] => {
     const folded = chips.filter((chip) => chip.resolved === (kind === "resolved"));
     const [first] = folded;
     if (first === undefined) return [];
     const named = folded.length === 1 ? first.id : `${first.id} +${folded.length - 1}`;
-    const tip = { head: BLOCKER_SIGN_WORDS[kind], lines: folded.map((chip) => chip.text) };
+    const head = BLOCKER_SIGN_WORDS[kind];
     return [
       {
         kind,
-        opens: first.id,
+        shows: { kind: "waits", closed: kind === "resolved" },
         text: kind === "open" ? `waits on ${named}` : named,
-        ring: kind === "open" ? null : statusMark(first.status),
+        ring: kind === "open" ? null : statusMark(first.blocker.status),
         className: first.className,
         wordsClassName: null,
-        tip,
-        label: `${tip.head}: ${tip.lines.join(", ")}`,
+        head,
+        rows: folded.map(({ blocker }) => ({ id: blocker.id, title: blocker.title, ring: statusRing(blocker.status), holder: holderOf(blocker.assignee, person) })),
+        label: `${head}: ${folded.map((chip) => chip.text).join(", ")}`,
       },
     ];
   });
@@ -236,7 +249,7 @@ export function statusMark(status: TaskStatus): StatusRingProps {
 /** What a row carrying all it can — an epic with both signs — leaves out
  * where the list is narrow, so its title is still read (tasks.css): only
  * what it says another way. The bar beside its count, and the words of the
- * resolved sign beside its ring, told whole by its tip. */
+ * resolved sign beside its ring, told whole by its box. */
 const ROW_SPARE = "tasks__row-spare";
 
 /** One task as a list row says it, over what the board publishes: its
@@ -247,7 +260,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
-  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open).filter((sign) => !closed || sign.kind === "resolved");
+  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts).filter((sign) => !closed || sign.kind === "resolved");
   const full = epic !== null && signs.length === 2;
   const labels = labelsUnder(task.labels, query);
   const more = labels.slice(1);

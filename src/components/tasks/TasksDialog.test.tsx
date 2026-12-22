@@ -2596,6 +2596,65 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-1"));
   });
 
+  it("opens a row's own task on what it waits on by its sign, and the blocker by the sign's box — never putting the open one away", async () => {
+    focus = on("task-2");
+    await shown(shownAt(1, 9));
+    const waits = () => present([...document.querySelectorAll<HTMLButtonElement>(".tasks__link-tab")].find((tab) => tab.textContent?.startsWith("Waits on")), "the links' tab");
+    const sign = () => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign");
+    act(() => waits().click());
+    expect(waits().getAttribute("aria-expanded")).toBe("false");
+    act(() => sign().click());
+    expect([focus, waits().getAttribute("aria-expanded")]).toEqual([on("task-2"), "true"]);
+
+    // The box over it: Escape is its own, and the card's only after it.
+    const box = () => document.querySelector(".tasks__blockers");
+    const rests = () => {
+      vi.useFakeTimers();
+      act(() => void present(sign().closest(".kd-tip__anchor"), "the sign's place").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+      act(() => void vi.advanceTimersByTime(500));
+      vi.useRealTimers();
+    };
+    rests();
+    expect(box()).not.toBeNull();
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect([box(), focus]).toEqual([null, on("task-2")]);
+    act(() => void present(sign().closest(".kd-tip__anchor"), "the sign's place").dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+    rests();
+    act(() => present(box()?.querySelector("button"), "the blocker").click());
+    expect([box(), focus]).toEqual([null, on("task-1")]);
+    rests();
+    act(() => present(box()?.querySelector("button"), "the blocker").click());
+    expect(focus).toEqual(on("task-1"));
+  });
+
+  it("brings the links of the open card into view for its row's sign, wherever the card was scrolled to", async () => {
+    // A card that shows five of its rows at a time.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    focus = on("task-2");
+    const comments = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, read) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (read.kind !== "details" || answered.answer.kind !== "details") return new Promise(() => {});
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+      },
+    });
+    await shown(shownAt(1, 9), rig);
+    await flush();
+    const list = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    act(() => {
+      list.scrollTop = 1_600;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(document.querySelector(".tasks__links")).toBeNull();
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign").click());
+    await flush();
+    // The page's own word that it scrolled.
+    act(() => void list.dispatchEvent(new Event("scroll")));
+    expect(document.querySelector(".tasks__links")).not.toBeNull();
+  });
+
   it("takes a task out of the epic by its ×, and says why not under the links, though they were scrolled away", async () => {
     // A card that shows five of its rows at a time.
     restoreCard();
