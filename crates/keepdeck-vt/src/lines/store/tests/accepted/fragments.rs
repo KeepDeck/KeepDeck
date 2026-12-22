@@ -1,18 +1,20 @@
 use std::sync::Arc;
 
+use super::super::super::body;
 use super::super::{
-    assert_same_rows, assert_same_rows_from, close_reprint, fragment_stores, fragment_stores_with,
-    line_texts, reference_line, scanned,
+    assert_same_rows, assert_same_rows_from, cached, close_reprint, fragment_stores,
+    fragment_stores_with, line_texts, reference_line, scanned, scanned_toward,
 };
 use super::{assert_same_reading, confirm_record, RESERVE};
 use crate::lines::block::tests::{
     held_lines_len, held_start, index_owners, packed_bytes, packed_owner, recorded_index_ptr,
     recorded_of,
 };
-use crate::lines::block::{Builder, Input};
-use crate::lines::tests::{printed, with_background};
-use crate::lines::{Closed, LineStore};
-use crate::{Row, TermColor};
+use crate::lines::block::{Block, Builder, Input};
+use crate::lines::pack::Unpacked;
+use crate::lines::tests::{pack_all, printed, with_background};
+use crate::lines::{Closed, LineNo, LineStore, Toward};
+use crate::{Row, RowId, TermColor};
 
 fn edge_text(number: u64) -> String {
     let phase = usize::try_from(number % 4).expect("row phase fits");
@@ -325,4 +327,86 @@ fn two_nonsibling_fragments_read_like_plain_history() {
     assert!(accepted.take_spill_job(RESERVE, 0).is_none());
     accepted.check().expect("the fragment store is valid");
     plain.check().expect("the plain twin is valid");
+}
+
+/// Lines `indices` of `block` read from its body: their numbers and texts.
+fn body_texts(block: &Block, bytes: &Unpacked<'_>, indices: &[usize]) -> Vec<(u64, String)> {
+    let view = bytes.view();
+    let text = |index| body::line(block, &view, None, index).0.text.to_string();
+    indices
+        .iter()
+        .map(|&index| (block.number(index), text(index)))
+        .collect()
+}
+
+/// Line `number` as a walk of rows begun at it gives it: its number and text.
+fn walked_text(store: &LineStore, number: u64) -> (u64, String) {
+    let top = RowId {
+        line: LineNo(number),
+        sub: 0,
+    };
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let (line, _) = store
+        .display_from(top, 2)
+        .expect("the line is held")
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .expect("a line to walk");
+    let cells = rows.iter().flat_map(|row| row.cells());
+    let text = cells.filter_map(|cell| cell.ascii()).map(char::from);
+    (line, text.collect())
+}
+
+/// A packed body keeps the lines that left the block, so a held line is found
+/// in it by its place in the whole block and not among the lines still held.
+#[test]
+fn a_packed_block_whose_start_left_reads_each_line_as_its_own_both_ways() {
+    let mut store = edge_store();
+    pack_all(&mut store);
+    let gone: usize = (0..10).map(|number| edge_line(number).len()).sum();
+    let arrived = usize::try_from(store.arrival()).expect("the arrival fits");
+    store.set_limit(arrived - gone);
+    assert_eq!(store.fit(0), 0);
+    assert_eq!(store.blocks.len(), 1);
+    let block = &store.blocks[0];
+    assert_eq!((block.base, block.front, block.end), (0, 10, 256));
+
+    let middle = 133;
+    let ways: [(Toward, Vec<usize>); 2] = [
+        (Toward::Newer, (middle..256).collect()),
+        (Toward::Older, (10..=middle).rev().collect()),
+    ];
+    let original = |indices: &[usize]| -> Vec<(u64, String)> {
+        let numbers = indices.iter().map(|&index| index as u64);
+        numbers.map(|number| (number, edge_text(number))).collect()
+    };
+
+    for (toward, indices) in &ways {
+        let block = &store.blocks[0];
+        let bytes = body::peek(&store.cache, block).expect("the body is available");
+        let texts = body_texts(block, &bytes, indices);
+        assert_eq!(texts, original(indices), "around the cache, {toward:?}");
+    }
+    assert!(!cached(&store), "a read around the cache leaves it empty");
+
+    for (toward, indices) in &ways {
+        let want = original(indices);
+        let LineStore { blocks, cache, .. } = &mut store;
+        let bytes = body::take(cache, &blocks[0]).expect("the body is available");
+        let texts = body_texts(&blocks[0], &bytes, indices);
+        assert_eq!(texts, want, "through the cache, {toward:?}");
+        assert!(cached(&store), "a read through the cache fills it");
+
+        let block = &store.blocks[0];
+        let bytes = body::peek(&store.cache, block).expect("the body is available");
+        let texts = body_texts(block, &bytes, indices);
+        assert_eq!(texts, want, "from the cache, {toward:?}");
+
+        let scanned = scanned_toward(&mut store, middle as u64, *toward);
+        assert_eq!(scanned, want, "scanned, {toward:?}");
+        let numbers = indices.iter().map(|&index| index as u64);
+        let walked: Vec<_> = numbers.map(|number| walked_text(&store, number)).collect();
+        assert_eq!(walked, want, "walked, {toward:?}");
+    }
+    store.check().expect("the store is valid after the reads");
 }
