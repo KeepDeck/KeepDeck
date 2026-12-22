@@ -253,6 +253,16 @@ describe("TaskList", () => {
     expect(work.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup).toBe("done");
   });
 
+  it("names the team of a work in its heading, where the list has several", () => {
+    // Life 3 at 4: task-1 to do, under the epic task-6.
+    const teams = [{ id: "team-1", name: "api" }, { id: "team-2", name: "web" }];
+    const named = () => [...host.querySelectorAll(".tasks__list-item button.tasks__work")].map((work) => work.querySelector(".tasks__work-team")?.textContent);
+    drawn(teamAt(3, 4), {}, null, teams);
+    expect(named()).toEqual(["api"]);
+    drawn(teamAt(3, 4));
+    expect(named()).toEqual([undefined]);
+  });
+
   it("pins the heading of the work being read under its group's, for the pointer alone", async () => {
     // Life 3 at 4: task-1 to do, under the epic task-6.
     const onOpen = vi.fn();

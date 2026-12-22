@@ -315,7 +315,7 @@ describe("VirtualList", () => {
       expect(list().scrollTop).toBe(5 * ROW);
     });
 
-    it("reveals upward to just below a pinned heading, never under it", () => {
+    it("reveals upward to just below a pinned heading, never under it, and is not let under it by the renders after", async () => {
       restore = pinListViewport("list", 200, 300, ROW);
       const renderPinned = (revealKey: string | null) =>
         act(() =>
@@ -336,6 +336,11 @@ describe("VirtualList", () => {
       scrolled();
       renderPinned("row 20");
       // Row 20 starts at 400; the heading covers the box's top 30px.
+      expect(list().scrollTop).toBe(20 * ROW - 30);
+      // The virtualizer looks again on the next frames where it brought it.
+      scrolled();
+      renderPinned("row 20");
+      for (let frame = 0; frame < 3; frame++) await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       expect(list().scrollTop).toBe(20 * ROW - 30);
     });
 
@@ -884,6 +889,7 @@ describe("VirtualList's measured heights", () => {
     const withoutHeld = items.filter((item) => item !== "row 10");
     render(withoutHeld);
     await act(async () => {});
+    expect(list().scrollTop).toBe(10 * MEASURED);
     const anchor = present(tops().get("row 11"), "the entry for \"row 11\"") - list().scrollTop;
 
     render(["new 0", "new 1", ...withoutHeld]);
