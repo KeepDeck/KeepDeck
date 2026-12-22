@@ -5,6 +5,9 @@
   "packageManager": "pnpm@10.28.0",
   "description": "Desktop deck for a fleet of coding agents.",
   "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
     "dev": "vite",
     "build": "pnpm lint && pnpm typecheck && pnpm build:web",
