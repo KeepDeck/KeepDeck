@@ -324,7 +324,7 @@ export function TaskDetail({
                         still reads, but has nothing to open. */}
                     <button
                       type="button"
-                      className="tasks__link"
+                      className={artifact.className}
                       disabled={!artifact.known}
                       title={artifact.openTitle}
                       onClick={() => onOpenArtifact(artifact.slug)}

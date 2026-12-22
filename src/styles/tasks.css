@@ -364,8 +364,10 @@
   background-color: var(--kd-hover);
 }
 
+/* The open task's row: the fill alone is too near the tile to be found. */
 .tasks__row--open {
   background-color: var(--kd-selected);
+  box-shadow: inset 2px 0 0 var(--kd-text-3);
 }
 
 /* The row's own control: priority, status, id and title — the part a
@@ -599,7 +601,7 @@
 }
 
 .tasks__row--cancelled .tasks__row-title {
-  color: var(--kd-text-4);
+  color: var(--kd-text-3);
   text-decoration: line-through;
 }
 
@@ -916,7 +918,7 @@
 }
 
 .tasks__epic-task--cancelled .tasks__row-title {
-  color: var(--kd-text-4);
+  color: var(--kd-text-3);
   text-decoration: line-through;
 }
 
@@ -1102,8 +1104,13 @@
 }
 
 .tasks__link:disabled {
-  color: var(--kd-text-4);
+  color: var(--kd-text-3);
   cursor: default;
+}
+
+/* An attached artifact no longer published. */
+.tasks__link--gone {
+  text-decoration: line-through;
 }
 
 /* What was said: a tile in the timeline. */

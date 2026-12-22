@@ -138,7 +138,7 @@ export interface TaskDetailView {
   copies: CopyRow[];
   /** Attached artifacts, titled when the registry knows them; a slug the
    * registry no longer holds is still shown — the task said so. */
-  artifacts: { slug: string; title: string; known: boolean; openTitle: string; detachLabel: string }[];
+  artifacts: { slug: string; title: string; known: boolean; className: string; openTitle: string; detachLabel: string }[];
   /** The task's labels, each with the name of its × . */
   labels: { label: string; removeLabel: string }[];
   /** The team's other labels — what the add field offers first. Free text
@@ -453,6 +453,8 @@ export function taskDetailViewOf(
         slug,
         title: known?.title ?? slug,
         known: known !== undefined,
+        // Struck where it is gone; with the feature off nobody knows.
+        className: registry !== null && known === undefined ? "tasks__link tasks__link--gone" : "tasks__link",
         openTitle: artifactTitle(registry === null ? TASK_DETAIL_WORDS.artifactsOff : known ? TASK_DETAIL_WORDS.openArtifact : TASK_DETAIL_WORDS.artifactGone, slug, known),
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };

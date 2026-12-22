@@ -356,8 +356,8 @@ describe("the panel's artifacts and labels", () => {
     // The last life: task-5 carries kd-tasks and gone.
     const { panel } = lastOpened("task-5", { artifacts: registry });
     expect(panel.artifacts).toEqual([
-      { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
-      { slug: "gone", title: "gone", known: false, openTitle: "No longer published — gone", detachLabel: "Detach gone" },
+      { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, className: "tasks__link", openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
+      { slug: "gone", title: "gone", known: false, className: "tasks__link tasks__link--gone", openTitle: "No longer published — gone", detachLabel: "Detach gone" },
     ]);
     expect(panel.canAttach).toBe(true);
     expect(panel.palette("artifact").sections).toEqual([
@@ -375,6 +375,7 @@ describe("the panel's artifacts and labels", () => {
       [false, "Artifacts are off — kd-tasks"],
       [false, "Artifacts are off — gone"],
     ]);
+    expect(panel.artifacts.map((artifact) => artifact.className)).toEqual(["tasks__link", "tasks__link"]);
     expect(panel.canAttach).toBe(false);
     expect(panel.attachEmpty).toEqual({ text: "Artifacts are off", title: "Turn on Fleet artifacts in Settings → General" });
   });

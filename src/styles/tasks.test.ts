@@ -112,6 +112,10 @@ describe("Tasks text never widens its box", () => {
     expect([tick.top, tick.width]).toEqual(["calc(var(--tasks-row-line) / 2)", "calc(var(--tasks-row-lead) / 2 - 1px)"]);
   });
 
+  it("the open row is marked by a bar in a readable ink, not by its fill alone", () => {
+    expect(ruleBody(readStyles("tasks.css"), ".tasks__row--open")["box-shadow"]).toBe("inset 2px 0 0 var(--kd-text-3)");
+  });
+
   it("the small controls of the card are pressed on 24px, a tag's × clear of the words before it", () => {
     const base = readStyles("base.css");
     expect(ruleBody(base, ".ui-remove::after").inset).toBe("calc((var(--ui-remove-size) - 24px) / 2)");
