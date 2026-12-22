@@ -2,7 +2,7 @@ import { memo, useCallback } from "react";
 import { agentSessionCapabilities, type AgentInfo } from "../../domain/agents";
 import type { RowStatus, UnifiedSessionRow } from "../../domain/journal";
 import { rowKeyOf } from "../../domain/journal/sessionRow";
-import { formatAge } from "../../domain/usage/format";
+import { formatAge } from "../../presentation/format";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { Marked } from "../../ui/Marked";
 import { snippetParts } from "../../presentation/history/snippetParts";

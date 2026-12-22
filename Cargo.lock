@@ -2902,6 +2902,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3060,11 +3061,13 @@ dependencies = [
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
+ "keepdeck-limits",
  "keepdeck-mcp-connections",
  "keepdeck-proc",
  "keepdeck-pty",
  "keepdeck-pty-sessions",
  "keepdeck-roles",
+ "keepdeck-sqlite",
  "keepdeck-tasks",
  "keepdeck-terminal",
  "keepdeck-terminal-api",
@@ -3080,6 +3083,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "rfd",
+ "rusqlite",
  "semver",
  "serde",
  "serde_json",
@@ -3140,6 +3144,13 @@ dependencies = [
  "serde",
  "tempfile",
  "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-calendar"
+version = "0.1.0"
+dependencies = [
+ "jiff",
 ]
 
 [[package]]
@@ -3212,6 +3223,23 @@ dependencies = [
  "keepdeck-purity",
  "serde",
  "serde_json",
+ "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-limits"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-calendar",
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "ts-rs",
 ]
 
@@ -3294,6 +3322,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-sqlite"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fs",
+ "log",
+ "rusqlite",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "keepdeck-tasks"
 version = "0.1.0"
 dependencies = [
@@ -3302,6 +3341,7 @@ dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-purity",
+ "keepdeck-sqlite",
  "libsqlite3-sys",
  "log",
  "regex",
@@ -3358,10 +3398,30 @@ dependencies = [
 name = "keepdeck-usage"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-calendar",
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "keepdeck-sqlite",
+ "keepdeck-usage-0-38-9",
+ "log",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "ts-rs",
+ "ureq 2.12.1",
+]
+
+[[package]]
+name = "keepdeck-usage-0-38-9"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

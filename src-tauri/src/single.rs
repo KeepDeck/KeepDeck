@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// The lifecycle journal's root in a home: the folder whose claim is the
 /// copy's. Spelled here only.
-const JOURNAL_FOLDER: &str = "lifecycle";
+pub(crate) const JOURNAL_FOLDER: &str = "lifecycle";
 
 /// A home this copy owns, for as long as the claim is held — and its
 /// lifecycle journal, read once, under the claim: the read removes what it

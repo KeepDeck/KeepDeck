@@ -3,7 +3,7 @@
  * which time, at which comment, and what came of it. Facts of the log, said
  * once: a comment is named by its number, and is not called a report.
  */
-import { formatAge, formatElapsed } from "../../domain/usage";
+import { formatAge, formatElapsed } from "../format";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { MoveKind } from "../../ipc/generated/tasks/MoveKind";
 import { momentOf, type Moment } from "./moment";

@@ -48,8 +48,8 @@ import type { PaneIdle } from "../../domain/deck";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import { AgentTerminal } from "./AgentTerminal";
 import {
-  createUsageManager,
-  type UsageManager,
+  createPaneUsage,
+  type PaneUsageStore,
   createAgentStatusTracker,
   type AgentStatusTracker,
 } from "../../app/testing";
@@ -62,10 +62,10 @@ import { edgeTimes, usageResult, statusEdge } from "../../testing/values.test-su
 /** The runtime slice AgentPane actually reads (its activity and ctx%
  * selectors). Fresh stores per test — the factories' whole point. */
 let statusTracker: AgentStatusTracker = createAgentStatusTracker();
-let usage: UsageManager = createUsageManager();
+let usage: PaneUsageStore = createPaneUsage();
 beforeEach(() => {
   statusTracker = createAgentStatusTracker();
-  usage = createUsageManager();
+  usage = createPaneUsage();
 });
 
 const baseProps = {
@@ -109,7 +109,7 @@ function PaneUnderTest(
   return createElement(
     AppRuntimeProvider,
     {
-      runtime: { statusTracker, usageManager: usage },
+      runtime: { statusTracker, paneUsage: usage },
     },
     createElement(AgentPane, {
       ...props,

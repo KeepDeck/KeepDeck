@@ -1,7 +1,7 @@
 import { useId, useRef, type CSSProperties } from "react";
-import type { BurnPoint } from "../../domain/usage/windowBurn";
-import { burnAnnouncement } from "../../presentation/burnInspection";
 import { limitsTooltipView, type LimitsChartView } from "../../presentation/stats/limitsChartView";
+import { burnAnnouncement } from "../../presentation/usage/burnInspection";
+import type { BurnPoint } from "../../presentation/usage/burnPlot";
 import { BurnTooltip } from "../usage/windowBurn/BurnTooltip";
 import { InspectionStatus } from "../usage/windowBurn/InspectionStatus";
 import { useBurnInspection } from "../usage/windowBurn/useBurnInspection";
@@ -90,7 +90,11 @@ export function LimitsWindowChart({ view, color }: { view: LimitsChartView; colo
               </span>
             </>
           )}
-          <span className={`stats__limits-now-label stats__limits-now-label--${view.now.side}`} style={{ left: at(view.now.x) }} aria-hidden="true">
+          <span
+            className={`stats__limits-now-label stats__limits-now-label--${view.now.side}${view.now.low ? " stats__limits-now-label--low" : ""}`}
+            style={{ left: at(view.now.x) }}
+            aria-hidden="true"
+          >
             {view.now.label}
           </span>
           {sample && (

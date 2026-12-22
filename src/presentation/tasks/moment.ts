@@ -1,4 +1,4 @@
-import { formatAge, formatStep } from "../../domain/usage";
+import { formatAge, formatStep } from "../format";
 
 /** When something on the board happened, as every surface of the tracker
  * says it. */

@@ -100,17 +100,30 @@ describe("normalizeKimiWire", () => {
           id: "/s/agents/main/wire.jsonl#120",
           at: AT,
           provider: "kimi-code",
-          // The bare id the request went to, not kimi's alias for it.
-          model: "k3-256k",
+          // The model the record itself names, by its bare id. kimi has written
+          // no request since 2.6.0: in a session begun before that, the last one
+          // may name another model than the call ran on.
+          model: "k3",
           tokens: { input: 1200, cacheRead: 40_000, cacheWrite: 900, output: 300 },
         },
       ],
     });
   });
 
-  it("books under kimi's alias only before any request has named the model", () => {
-    const calls = normalizeKimiWire(tailed(RECORD, "calls"), AT)?.calls;
-    expect(calls?.[0]?.model).toBe("kimi-code/k3");
+  /** The model a record naming `model` is booked under, after `request`. */
+  const bookedModel = (model: string, request?: Record<string, unknown>) =>
+    normalizeKimiWire(tailed({ ...RECORD, model }, "calls", request), AT)?.calls?.[0]?.model;
+
+  it("books kimi's own model by its bare id: the host names the provider before it", () => {
+    expect(bookedModel("kimi-code/k3")).toBe("k3");
+    expect(bookedModel("kimi-code/k3.1-pro")).toBe("k3.1-pro");
+    // The provider is named once, so it is taken off once.
+    expect(bookedModel("kimi-code/kimi-code/k3")).toBe("kimi-code/k3");
+  });
+
+  it("books a name of the user's own config under the model the last request went to", () => {
+    expect(bookedModel("my-kimi", REQUEST)).toBe("k3-256k");
+    expect(bookedModel("my-kimi")).toBe("my-kimi");
   });
 
   it("books no call without its place or its time", () => {

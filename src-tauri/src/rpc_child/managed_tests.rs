@@ -70,8 +70,9 @@ fn held_service() {
     thread::park();
 }
 
-struct Screen;
-impl Screens for Screen {
+/// A screen for every session, with nobody at it.
+pub(crate) struct AnyScreen;
+impl Screens for AnyScreen {
     fn open(&self, _: SessionId, _: u16, _: u16) -> Result<(), NoScreen> {
         Ok(())
     }
@@ -140,7 +141,7 @@ async fn pane(sessions: &SessionMachine, plan: &SharedService, root: &Path) -> S
         mode: SessionMode::Pane,
     };
     sessions
-        .open(attempt, tag, Some(pane), spec, |_| true, Arc::new(Screen))
+        .open(attempt, tag, Some(pane), spec, |_| true, Arc::new(AnyScreen))
         .await
         .unwrap()
 }

@@ -2,7 +2,7 @@
 name = "keepdeck-fs"
 version = "0.1.0"
 edition = "2021"
-description = "The filesystem rules KeepDeck's features share: the path-segment wall, the sorted listing and the sweep of directories, the durable atomic write, and the kept generations of a document — its quarantine and its pre-update copy."
+description = "The filesystem rules KeepDeck's features share: the path-segment wall, the sorted listing and the sweep of directories, the durable atomic write, the kept generations of a document — its quarantine and its pre-update copy —, the copies kept until a person removes them, and the append-only JSONL log."
 
 [dependencies]
 log = "0.4"

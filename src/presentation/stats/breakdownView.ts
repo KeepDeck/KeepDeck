@@ -1,23 +1,28 @@
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
-import { formatAge, formatLocalDay, formatShare, formatTokens } from "../../domain/usage";
-import type { UsageRow } from "../../domain/usage/history/event";
-import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
-import { earliestOccurredAt } from "../../domain/usage/history/ledger";
-import { breakdown, rowsIn, rowsOf, statsTotals, type BreakdownRow } from "../../domain/usage/stats/fold";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
+import type { SessionClaimKey, TitleAgent } from "../../domain/deck";
+import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
+import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
+import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import { formatAge } from "../format";
+import { formatShare, formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
-import { changeView, type ChangeView } from "./overviewView";
-import { displayAmount, measureNote } from "./statsMeasures";
-import type { SessionClaimKey } from "../../domain/deck";
-import { teamProvenance, type TeamHistory, type TeamProvenance } from "../../domain/usage/stats/teams";
-import { agentName, modelNames, sessionName, teamName, workspaceName, type GroupName } from "./statsNames";
+import { noUsageLine } from "./comparisonWords";
+import { groupNames } from "./groupNames";
+import { partCost } from "./statsCost";
+import { changeView, sumAmount, type ChangeView } from "./statsMeasures";
+import type { GroupName } from "./statsNames";
+import { groupId, groupKey, groupKeyId } from "./usageGroups";
+import { groupingIn, groupingsIn, type Answered } from "./usageQuestions";
+import { workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
 /**
- * The Breakdown tab, settled: one table, any dimension, in the reader's
- * measure, each group against the same group in the days just before; a
- * group opens into its sessions, listed right under it in the table's one
- * list of rows.
+ * The Breakdown tab, settled: one table, any grouping, in the reader's
+ * measure, each group against itself in the time before; a group opens into
+ * its sessions, listed right under it in the table's one list of rows. It
+ * says what the core answered and adds nothing up.
  * The component renders the rows and emits the reader's picks.
  */
 
@@ -27,32 +32,24 @@ export type BreakdownOrder = "amount" | "change";
 
 /** How Breakdown groups and orders until the reader picks otherwise: by
  * workspace, the biggest first. */
-export const DEFAULT_BREAKDOWN_DIMENSION: StatsDimension = "workspace";
+export const DEFAULT_BREAKDOWN_DIMENSION: UsageGrouping = "workspace";
 export const DEFAULT_BREAKDOWN_ORDER: BreakdownOrder = "amount";
 
-/** Exhaustive: a new dimension names itself or fails to compile. */
-export const DIMENSION_LABELS: Record<StatsDimension, string> = {
+/** Exhaustive: a new grouping names itself or fails to compile. */
+const DIMENSION_LABELS: Record<UsageGrouping, string> = {
   workspace: "Workspace",
   team: "Team",
   agent: "Agent",
   model: "Model",
   session: "Session",
 };
-const DIMENSIONS: readonly StatsDimension[] = ["workspace", "team", "agent", "model", "session"];
-/** Inside one picked workspace a group per workspace would only repeat the
- * scope: one row, to be opened for what it holds. */
-const DIMENSIONS_IN_WORKSPACE = DIMENSIONS.filter((id) => id !== "workspace");
 
-/** Said under team groups: history booked before teams were recorded has
- * its teams inferred, and the rows say so. */
-const TEAM_NOTE =
-  "Teams of usage booked before teams were recorded are inferred from the session journal or the worktree branch, and marked so.";
-const ORDER_LABELS: Record<StatsMeasure, Record<BreakdownOrder, string>> = {
+const ORDER_LABELS: Record<UsageMeasure, Record<BreakdownOrder, string>> = {
   spend: { amount: "By cost", change: "By change" },
   tokens: { amount: "By tokens", change: "By change" },
 };
 /** The amount column's heading, by measure. */
-const AMOUNT_COLUMNS: Record<StatsMeasure, string> = { spend: "Cost", tokens: "Tokens" };
+const AMOUNT_COLUMNS: Record<UsageMeasure, string> = { spend: "Cost", tokens: "Tokens" };
 
 /** A row's height: 38px of content, 5px of padding above and below, a 1px
  * rule — the list's first-paint guess, and the room the pinned group
@@ -73,19 +70,21 @@ export interface BreakdownRowView extends GroupName {
   /** The bar, split by agent — weights, not widths. */
   split: { agent: string; color: string; weight: number }[];
   amount: string;
+  /** What was read back from the cache: its tokens, or their cost. */
+  cacheReads: string;
   /** Null under a session of an opened group. */
   change: ChangeView | null;
   /** Said when there is no change to show for a group that could have one. */
   noChange: string | null;
   output: string;
   last: string;
-  /** A session a pane still holds: the door to that pane. */
+  /** The door to a session's pane, for as long as one holds it. */
   reveal: { session: SessionClaimKey; label: string } | null;
   /** Whether the row opens into its sessions, whether it is open, and
    * which group is open once it is clicked — none, if it was this one. */
   opens: boolean;
   open: boolean;
-  toggle: string | null;
+  toggle: UsageGroupKey | null;
 }
 
 /** A row's identity, for the list that windows the table. */
@@ -110,175 +109,138 @@ export function openGroupOf(rows: readonly BreakdownRowView[], index: number): B
 /** One row of choices: what it picks, and each choice. */
 export interface ChoicesView<T extends string> {
   label: string;
-  items: { id: T; label: string; active: boolean }[];
+  items: { id: T; label: string; active: boolean; disabled: boolean }[];
 }
 
 export interface BreakdownView {
-  dimensions: ChoicesView<StatsDimension>;
+  dimensions: ChoicesView<UsageGrouping>;
   orders: ChoicesView<BreakdownOrder>;
-  columns: { name: string; share: string; amount: string; change: string; output: string; last: string };
+  columns: { name: string; share: string; amount: string; cacheReads: string; change: string; output: string; last: string };
+  /** Said in place of the table when the period holds no usage. */
+  empty: string | null;
+  /** What the rows are groups by: a list of others is another list. */
+  grouping: UsageGrouping;
+  /** The opened group whose sessions are among the rows. */
+  opened: string | null;
   rows: BreakdownRowView[];
-  notes: string[];
 }
 
+/** What the core answered of the table, all of one reply. */
+export interface BreakdownAnswers {
+  totals: Answered<"totals">;
+  table: Answered<"groups">;
+  /** The sessions of the opened group; null while none is open. */
+  opened: Answered<"groups"> | null;
+  menu: Answered<"menu">;
+}
+
+/** The table says what the answers were asked, for the reader may have
+ * picked something else since; the choices above it say the pick. */
 export function breakdownView(
-  rows: readonly UsageRow[],
+  { totals, table, opened, menu }: BreakdownAnswers,
   input: {
-    period: StatsPeriod;
-    now: number;
-    /** The reader's pick. By workspace inside one workspace shows that
+    /** The reader's picks. By workspace inside one workspace shows that
      * workspace's sessions; the pick itself stands for when the scope goes. */
-    dimension: StatsDimension;
+    dimension: UsageGrouping;
     order: BreakdownOrder;
-    /** The group the reader opened, if any. */
-    open: string | null;
+    workspace: WorkspaceIdentity | null;
+    deck: readonly DeckWorkspace[];
+    agents: readonly TitleAgent[];
     colors: ReadonlyMap<string, string>;
-    perModelSince: number | null;
-    /** What the session journal says about teams. */
-    teams: TeamHistory;
-    /** The workspace the reader narrowed to, or null for every one. */
-    workspace: string | null;
-    /** Whether a pane still holds a session. */
-    held(session: SessionClaimKey): boolean;
-    measure: StatsMeasure;
+    /** The reader's clock, by which "last" grows older. */
+    now: number;
   },
 ): BreakdownView {
-  const { period, now, order, open, colors, teams, measure } = input;
-  const dimensions = input.workspace === null ? DIMENSIONS : DIMENSIONS_IN_WORKSPACE;
-  const dimension = dimensions.includes(input.dimension) ? input.dimension : "session";
-  const scoped = rowsOf(rows, input.workspace);
-  const spans = statsSpans(period, now);
-  const current = rowsIn(scoped, spans.current);
-  const prior = spans.prior === null ? [] : rowsIn(scoped, spans.prior);
-  const keyOf = (row: UsageRow) => dimensionKey(dimension, row, teams);
-  // Every group and, under an opened one, every session: the table is where
-  // the short lists elsewhere lead, so it folds nothing away.
-  const groups = sortGroups(breakdown(current, prior, keyOf, Infinity, measure), order);
-  const names = nameGroups(dimension, groups, teams, teamProvenance(current, teams));
+  const { workspace, deck, agents, colors, now } = input;
+  const { measure, span, by } = table.question;
+  const { comparable } = table.found;
+  const today = totals.last;
+  const naming = { workspaces: workspaceNames(menu.found.workspaces.map((line) => line.workspace), deck, today), agents, today };
+  const order = comparable ? input.order : "amount";
+  const within = opened?.question.within ?? null;
+  const openedId = within === null ? null : groupKeyId(within);
+
   /** A list's rows, each bar measured against the list's own widest; a
    * session's row is keyed under its group's. */
-  const listView = (list: readonly BreakdownRow[], nameOf: (group: BreakdownRow) => GroupName, parent: string | null) => {
-    const widest = widestShare(list);
-    return list.map((group) => rowView(group, nameOf, parent, widest));
+  const listView = (groups: readonly UsageGroup[], parent: string | null): BreakdownRowView[] => {
+    const nameOf = groupNames(groups, naming);
+    const widest = widestShare(groups);
+    return groups.map((group) => {
+      const id = groupId(group.of);
+      const key = groupKey(group.of);
+      const open = key !== null && id === openedId;
+      const change = group.comparison?.kind === "changed" ? changeView(group.comparison.by, measure) : null;
+      return {
+        key: parent === null ? id : `${parent}\0${id}`,
+        child: parent !== null,
+        ...nameOf(group),
+        width: (group.share ?? 0) / widest,
+        shareText: group.share === null ? "—" : formatShare(group.share),
+        split: group.agents.map(({ agent, amount }) => ({ agent, color: seriesColorFor(colors, agent), weight: amount ?? 0 })),
+        amount: sumAmount(group.sum, measure),
+        cacheReads: readsAmount(group.sum, measure),
+        change,
+        noChange: parent === null && comparable && change === null ? "—" : null,
+        output: formatTokens(group.sum.classes.output.tokens),
+        last: formatAge(group.lastAt, now),
+        reveal: group.of.kind === "session" ? { session: { agent: group.of.agent, sessionId: group.of.id }, label: "Open ↗" } : null,
+        opens: key !== null,
+        open,
+        toggle: open ? null : key,
+      };
+    });
   };
-  const sessionsOf = (groupKey: string) =>
-    listView(
-      breakdown(current.filter((row) => keyOf(row) === groupKey), [], (row) => dimensionKey("session", row), Infinity, measure),
-      sessionName,
-      groupKey,
-    );
-  const rowView = (
-    group: BreakdownRow,
-    nameOf: (group: BreakdownRow) => GroupName,
-    parent: string | null,
-    widest: number,
-  ): BreakdownRowView => {
-    const child = parent !== null;
-    const opens = !child && dimension !== "session";
-    const isOpen = opens && group.key === open;
-    const comparable = !child && spans.prior !== null;
-    // A session row — of the session dimension or under an opened group —
-    // opens its pane while a pane still holds it.
-    const session = child || dimension === "session"
-      ? { agent: group.latest.agent, sessionId: group.latest.sessionId }
-      : null;
-    return {
-      key: parent === null ? group.key : `${parent}\0${group.key}`,
-      child,
-      ...nameOf(group),
-      width: group.share / widest,
-      shareText: formatShare(group.share),
-      split: Object.keys(group.byAgent)
-        .sort()
-        .map((agent) => ({ agent, color: seriesColorFor(colors, agent), weight: group.byAgent[agent] ?? 0 })),
-      amount: displayAmount(group, measure),
-      change: comparable && group.change !== null ? changeView(group.change, measure) : null,
-      noChange: comparable && group.change === null ? "—" : null,
-      output: formatTokens(group.outputTokens),
-      last: formatAge(group.latest.occurredAt, now),
-      reveal: session !== null && input.held(session) ? { session, label: "Open ↗" } : null,
-      opens,
-      open: isOpen,
-      toggle: isOpen ? null : group.key,
-    };
-  };
-  const totals = statsTotals(current);
-  const modelNote = dimension === "model" ? perModelNote(input.perModelSince, earliestOccurredAt(current), measure) : null;
+
+  const active = groupingIn(workspace, input.dimension);
   return {
     dimensions: {
       label: "Group by",
-      items: dimensions.map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === dimension })),
+      items: groupingsIn(workspace).map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === active, disabled: false })),
     },
     orders: {
       label: "Order",
-      items: (["amount", "change"] as const).map((id) => ({ id, label: ORDER_LABELS[measure][id], active: id === order })),
+      items: (["amount", "change"] as const).map((id) => ({
+        id,
+        label: ORDER_LABELS[measure][id],
+        active: id === order,
+        disabled: id === "change" && !comparable,
+      })),
     },
     columns: {
-      name: dimension === "session" ? "Session" : `${DIMENSION_LABELS[dimension]} ▸ Session`,
+      name: by === "session" ? "Session" : `${DIMENSION_LABELS[by]} ▸ Session`,
       share: "Share",
       amount: AMOUNT_COLUMNS[measure],
+      cacheReads: "Cache reads",
       change: "vs before",
       output: "Output",
       last: "Last",
     },
+    empty: table.used ? null : noUsageLine(span),
+    grouping: by,
+    opened: openedId,
     // An opened group's sessions follow it: one list, which the table windows.
-    rows: listView(groups, (row) => names.get(row.key) ?? { name: row.key, source: null }, null)
-      .flatMap((row) => (row.open ? [row, ...sessionsOf(row.key)] : [row])),
-    notes: [
-      measureNote(totals, measure),
-      ...(modelNote === null ? [] : [modelNote]),
-      ...(dimension === "team" && [...teamProvenance(current, teams).values()].some((p) => p !== "recorded") ? [TEAM_NOTE] : []),
-    ],
+    rows: listView(inOrder(table.found.groups, order), null)
+      .flatMap((row) => (row.open && opened !== null ? [row, ...listView(opened.found.groups, row.key)] : [row])),
   };
 }
 
-/** What a session books under the model it ran on, by measure. */
-const BOOKED: Record<StatsMeasure, string> = { spend: "cost", tokens: "tokens" };
-
-/** The note under the model groups when the period reaches back past the
- * ledger's switch to booking per model, or null when it does not: rows on
- * either side of it name models differently, so one model can be listed
- * twice. It names what the table counts — cost, or tokens. */
-export function perModelNote(
-  perModelSince: number | null,
-  firstOccurredAt: number | null,
-  measure: StatsMeasure,
-): string | null {
-  if (perModelSince === null || firstOccurredAt === null) return null;
-  if (firstOccurredAt >= perModelSince) return null;
-  return (
-    `Since ${formatLocalDay(perModelSince, true)}, an agent that reports each model's own ` +
-    `tokens is listed by model id, and a session's ${BOOKED[measure]} under the model it ran on. ` +
-    "Earlier usage keeps the model names shown at the time."
-  );
+/** Cache reads in the measure. Where nothing of the group has a known price,
+ * not even none of them is free. */
+function readsAmount({ all, classes }: UsageSum, measure: UsageMeasure): string {
+  if (measure === "tokens") return formatTokens(classes.cacheReads.tokens);
+  return all.costUsd === null ? "—" : partCost(classes.cacheReads);
 }
 
 /** The share a list's bars are measured against: its widest own group's.
  * No share in the list exceeds it, so no bar outruns its track. */
-function widestShare(list: readonly BreakdownRow[]): number {
-  return list.reduce((widest, group) => Math.max(widest, group.share), 1e-9);
+function widestShare(groups: readonly UsageGroup[]): number {
+  return groups.reduce((widest, { share }) => Math.max(widest, share ?? 0), 1e-9);
 }
 
-/** By amount is the fold's own order; by change ranks the biggest rise
- * first, groups with no change after them. */
-function sortGroups(groups: BreakdownRow[], order: BreakdownOrder): BreakdownRow[] {
+/** The core tells the groups by amount; by change ranks the biggest rise
+ * first, groups with no change after them, still by amount. */
+function inOrder(groups: readonly UsageGroup[], order: BreakdownOrder): readonly UsageGroup[] {
   if (order === "amount") return groups;
-  const rank = (group: BreakdownRow) => group.change ?? -Infinity;
-  return [...groups].sort((left, right) => rank(right) - rank(left));
-}
-
-function nameGroups(
-  dimension: StatsDimension,
-  groups: readonly BreakdownRow[],
-  teams: TeamHistory,
-  provenance: ReadonlyMap<string, TeamProvenance>,
-): Map<string, GroupName> {
-  if (dimension === "model") return modelNames(groups);
-  const nameOf = {
-    workspace: workspaceName,
-    team: (group: BreakdownRow) => teamName(group, teams, provenance.get(group.key)),
-    agent: agentName,
-    session: sessionName,
-  }[dimension];
-  return new Map(groups.map((group) => [group.key, nameOf(group)]));
+  const rank = ({ comparison }: UsageGroup) => (comparison?.kind === "changed" ? comparison.by : -Infinity);
+  return [...groups].sort((left, right) => (rank(left) === rank(right) ? 0 : rank(right) - rank(left)));
 }

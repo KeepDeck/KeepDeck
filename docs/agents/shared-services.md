@@ -63,7 +63,7 @@ The [API revision history](../../packages/plugin-api/src/manifest/version.ts) an
 
 | Case | Observed result | Evidence |
 | --- | --- | --- |
-| Manifest below the floor or above the host | API 85 and 95 fail before the loader runs. | [Sample host scenarios](../../integration/sharedPlugin.host.test.ts) |
+| Manifest below the floor or above the host | One below the floor and one above the host's own fail before the loader runs. | [Sample host scenarios](../../integration/sharedPlugin.host.test.ts) |
 | API 90 client migrating to the current host | An old-style plan still connects without `service.validate`. Since API 91 declaring `service.connect` requires a service on every local launch. Returning `null` leaves no direct or bare plan. Remove the hook for a direct-only plugin. | [Sample](../../integration/sharedPlugin.host.test.ts), [planner](../../src/app/spawnSpecs/plan.service.test.ts) |
 | API 92 library MCP and API 93 native configuration | Library selection belongs to each pane. A sample with `clientConfig` and no adapter fails. Codex supplies its own adapter. | [OpenCode hooks](../../plugins/opencode-common/src/register.test.ts), [Codex hooks](../../plugins/codex/src/index.test.ts), [sample](../../integration/sharedPlugin.host.test.ts) |
 | API 94 fork preparation | Both OpenCode manifests require 94 for cancellation and rollback. Codex still declares 93. The planner preserves a 93 plugin's own handoff while releasing the host's preparation separately. | [Fork](../../integration/sharedOpenCodeFork.host.test.ts), [planner](../../src/app/spawnSpecs/plan.service.test.ts) |

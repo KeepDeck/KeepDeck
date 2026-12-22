@@ -61,36 +61,58 @@ export function claudeSubagentDirectory(store: string): string {
  * travels; the usage history books a message once by its id and takes only
  * what each restatement grew.
  */
-export const claudeUsageWatches: readonly TailWatch[] = [
-  {
-    match: [
-      { key: "type", equals: "assistant" },
-      { key: "message.id" },
-      { key: "message.usage" },
-    ],
-    keep: ["message.id", "message.model", "message.usage"],
-    lane: "calls",
-  },
-  // claude's own running count of the session's spend, model by model —
-  // the only place the calls no row records leave their tokens: compaction,
-  // "while you were away" summaries, prompt suggestions, titles. Written when
-  // a process leaves the session (it exits, /clear, a switch, /bg).
-  {
-    match: [{ key: "type", equals: "cost-state" }, { key: "modelUsage" }],
-    keep: ["startTime", "modelUsage"],
-    lane: "calls",
-  },
-  // The latest dated row, held for the count after it: a cost-state row
-  // carries no time, and the work it closes ended at the row before it. An
-  // assistant row is the call watch's, so this holds the turn's last
-  // bookkeeping row (its duration, its stop hook) — the moment work ended.
-  {
-    match: [{ key: "timestamp" }],
-    keep: ["timestamp"],
-    lane: "calls",
-    context: true,
-  },
-];
+export const CLAUDE_CALLS: TailWatch = {
+  match: [
+    { key: "type", equals: "assistant" },
+    { key: "message.id" },
+    { key: "message.usage" },
+  ],
+  keep: ["message.id", "message.model", "message.usage"],
+  lane: "calls",
+};
+
+/**
+ * claude's own running count of the session's spend, model by model — the only
+ * place the calls no row records leave their tokens: compaction, "while you
+ * were away" summaries, prompt suggestions, titles. Written when a process
+ * leaves the session (it exits, /clear, a switch, /bg).
+ */
+export const CLAUDE_TOTALS: TailWatch = {
+  match: [{ key: "type", equals: "cost-state" }, { key: "modelUsage" }],
+  keep: ["startTime", "modelUsage", "totalDuration"],
+  lane: "calls",
+};
+
+/**
+ * The latest dated row, held for the count after it: a cost-state row carries
+ * no time, and the work it closes ended at the row before it. An assistant row
+ * is the call watch's, so this holds the turn's last bookkeeping row (its
+ * duration, its stop hook) — the moment work ended. The one after the count
+ * tells by when it was written: claude writes its last answers and the count
+ * in no order, so an answer dated between the two may be in it or not.
+ */
+export const CLAUDE_DATES: TailWatch = {
+  match: [{ key: "timestamp" }],
+  keep: ["timestamp"],
+  lane: "calls",
+  context: true,
+};
+
+/**
+ * The latest row that says a process of the session started, held for the count
+ * after it: the hook that ran then names how. Not `compact`: the same process
+ * goes on.
+ */
+const CLAUDE_STARTS: readonly TailWatch[] = ["startup", "resume", "clear", "fork"].map((how) => ({
+  match: [{ key: "attachment.hookName", equals: `SessionStart:${how}` }],
+  keep: ["timestamp"],
+  lane: "calls",
+  context: true,
+  name: "started",
+}));
+
+/** What a pane's tail carries of a transcript, the first match first. */
+export const claudeUsageWatches: readonly TailWatch[] = [CLAUDE_CALLS, CLAUDE_TOTALS, CLAUDE_DATES, ...CLAUDE_STARTS];
 
 /** The model claude names on a message it wrote itself — an API error, an
  * interruption — rather than one a model answered: no call was made. */
@@ -203,15 +225,19 @@ function costStateTokens(usage: Record<string, unknown>): CallTokens {
  * claude's running totals out of one `cost-state` row: one per model, the
  * count that began at the row's `startTime` (a session's line of processes —
  * resumed ones continue it, `/clear` starts a new one), dated by the latest
- * row before it. The main loop counts under `claude-opus-5-5[1m]`, a side job
+ * row before it. `process` is what is told of the one that wrote it. The
+ * main loop counts under `claude-opus-5-5[1m]`, a side job
  * under the bare id: one model, so one total.
  */
-function claudeTotals(carried: CarriedRecord): UsageCall[] {
-  const began = asFiniteNumber(carried.record.startTime);
-  const models = carried.record.modelUsage;
-  const stamp = carried.context ? asNonEmptyString(carried.context.timestamp) : undefined;
-  const at = stamp === undefined ? Number.NaN : Date.parse(stamp);
-  if (began === undefined || !isJsonRecord(models) || !Number.isFinite(at)) return [];
+export function claudeTotals(
+  record: Record<string, unknown>,
+  dated: Record<string, unknown> | null,
+  process: Omit<NonNullable<UsageCall["tally"]>, "began"> = {},
+): UsageCall[] {
+  const began = asFiniteNumber(record.startTime);
+  const models = record.modelUsage;
+  const at = dated ? dateOf(dated) : undefined;
+  if (began === undefined || !isJsonRecord(models) || at === undefined) return [];
   const totals = new Map<string, CallTokens>();
   for (const [name, usage] of Object.entries(models)) {
     if (!isJsonRecord(usage)) continue;
@@ -226,8 +252,41 @@ function claudeTotals(carried: CarriedRecord): UsageCall[] {
     provider: "anthropic",
     model,
     tokens,
-    tally: { began },
+    tally: { began, ...process },
   }));
+}
+
+/** What a `cost-state` row tells of the process that wrote it, read then. */
+function processOf(carried: CarriedRecord, read: number): Omit<NonNullable<UsageCall["tally"]>, "began"> {
+  const latest = carried.next ? dateOf(carried.next) : read;
+  const until = ranUntil(carried) ?? latest;
+  const running = asFiniteNumber(carried.record.totalDuration);
+  const row = carried.context?.started;
+  const started = isJsonRecord(row) ? dateOf(row) : undefined;
+  return {
+    ...(until !== undefined ? { until } : {}),
+    ...(latest !== undefined ? { latest } : {}),
+    ...(running !== undefined ? { running } : {}),
+    ...(started !== undefined ? { started } : {}),
+  };
+}
+
+/**
+ * The earliest a `cost-state` row can have been written: an answer dated after
+ * the row before it and up to then may be in its counts. claude's processes
+ * ran for `totalDuration` since `startTime`; every pause between two of them
+ * makes that too early. None where it lies before the row before it: then only
+ * the latest is known, the dated row after it or, when the file ended there,
+ * the time it was read with.
+ */
+function ranUntil({ record, context }: CarriedRecord): number | undefined {
+  const written = (asFiniteNumber(record.startTime) ?? Number.NaN) + (asFiniteNumber(record.totalDuration) ?? Number.NaN);
+  return context && written >= (dateOf(context) ?? Number.NaN) ? written : undefined;
+}
+
+/** The date a row held by [`CLAUDE_DATES`] states, unix ms. */
+function dateOf(row: Record<string, unknown>): number | undefined {
+  return asFiniteNumber(Date.parse(asNonEmptyString(row.timestamp) ?? ""));
 }
 
 function sumTokens(a: CallTokens, b: CallTokens): CallTokens {
@@ -285,7 +344,10 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
   if (!isJsonRecord(payload)) return null;
   const carried = carriedRecord(payload);
   if (carried) {
-    const calls = "modelUsage" in carried.record ? claudeTotals(carried) : claudeCalls(carried);
+    const calls =
+      "modelUsage" in carried.record
+        ? claudeTotals(carried.record, carried.context, processOf(carried, at))
+        : claudeCalls(carried);
     return { account: null, pane: null, calls };
   }
   const line = payload.statusline;

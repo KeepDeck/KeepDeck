@@ -1,19 +1,19 @@
 import { useMemo } from "react";
-import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
-import type { UsageLedger } from "../../domain/usage/history/ledger";
+import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
 import {
   achievementSections,
   type AchievementCardView,
 } from "../../presentation/stats/achievementView";
-import { useKeptAchievements } from "../../app/useKeptAchievements";
 import { Tooltip } from "../../ui/Tooltip";
+import { useWindowHidden } from "../../ui/useWindowHidden";
 import { AchievementEmbers } from "./AchievementEmbers";
+import { useBadgeRest } from "./useBadgeRest";
 
 /** The achievements tab: the sections and cards its view model settles
  * (presentation/stats/achievementView.ts), rendered. */
-export function Achievements({ ledger }: { ledger: UsageLedger }) {
-  const kept = useKeptAchievements();
-  const sections = useMemo(() => achievementSections(usageAchievementLadders(ledger.events, kept)), [ledger, kept]);
+export function Achievements({ awards }: { awards: UsageAwards }) {
+  const windowHidden = useWindowHidden();
+  const sections = useMemo(() => achievementSections(awards), [awards]);
   return (
     <>
       {sections.map((section) => (
@@ -21,7 +21,7 @@ export function Achievements({ ledger }: { ledger: UsageLedger }) {
           <h3>{section.title}</h3>
           <div className="stats__achievements">
             {section.cards.map((card) => (
-              <AchievementCard key={card.id} card={card} />
+              <AchievementCard key={card.id} card={card} windowHidden={windowHidden} />
             ))}
           </div>
         </section>
@@ -34,7 +34,8 @@ export function Achievements({ ledger }: { ledger: UsageLedger }) {
  * swept by the cursor must not strobe forty tips. */
 const TIP_DELAY_MS = 450;
 
-function AchievementCard({ card }: { card: AchievementCardView }) {
+function AchievementCard({ card, windowHidden }: { card: AchievementCardView; windowHidden: boolean }) {
+  const { observe, rests } = useBadgeRest(windowHidden);
   // The card IS the tip's anchor: the shared Tooltip portals the detail
   // layer, so the scroller can no longer clip it — the flip-above
   // measurement and the paint-order lift died with the in-flow tip.
@@ -42,7 +43,7 @@ function AchievementCard({ card }: { card: AchievementCardView }) {
     <Tooltip
       className={`stats__achievement stats__achievement--${card.rarity}${
         card.locked ? " stats__achievement--locked" : ""
-      }${card.future ? " stats__achievement--future" : ""}`}
+      }${card.future ? " stats__achievement--future" : ""}${rests ? " stats__achievement--resting" : ""}`}
       delayMs={TIP_DELAY_MS}
       tip={
         <span
@@ -82,8 +83,12 @@ function AchievementCard({ card }: { card: AchievementCardView }) {
         }}
         aria-hidden
       />
-      <span className="stats__achievement-dress stats__achievement-layer" aria-hidden />
-      {card.embers ? <AchievementEmbers /> : null}
+      <span
+        ref={card.embers ? undefined : observe}
+        className="stats__achievement-dress stats__achievement-layer"
+        aria-hidden
+      />
+      {card.embers ? <AchievementEmbers rests={rests} observe={observe} /> : null}
       <span className="stats__achievement-icon" aria-hidden>
         {card.icon}
       </span>

@@ -34,6 +34,8 @@ interface UseRowAnchoringInput<Row> {
   /** Told how far a compensation moved the scroll — a fold in flight
    * moves its walk with it. */
   onShift?: (by: number) => void;
+  /** Told after each write of the scroll here (`RowWindow.movedItself`). */
+  movedItself: () => void;
 }
 
 /** Keep the first visible row at its viewport offset when the list grows
@@ -71,6 +73,7 @@ export function useRowAnchoring<Row>({
   holdKey = null,
   holdWalk,
   onShift,
+  movedItself,
 }: UseRowAnchoringInput<Row>): void {
   // The insertion-above correction — TWO SEPARATE EFFECTS, never one:
   // ARMING remembers the first fully visible row and its offset (it
@@ -152,6 +155,7 @@ export function useRowAnchoring<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
     rowVirtualizer,
     startOf,
     windowRowsOf,
@@ -166,6 +170,7 @@ export function useRowAnchoring<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
     rowVirtualizer,
     startOf,
     windowRowsOf,
@@ -182,6 +187,7 @@ export function useRowAnchoring<Row>({
       holdKey,
       holdWalk,
       onShift,
+      movedItself,
       startOf,
       heardOf,
       arm,
@@ -203,6 +209,7 @@ export function useRowAnchoring<Row>({
       const held = heldScroll(scrollTop, heldStart);
       if (held !== scrollTop && !holdWalk?.(scrollTop, held)) {
         list.scrollTop = held;
+        movedItself();
         list.dispatchEvent(new Event("scroll"));
       }
       arm(list, holdKey, heldStart);
@@ -226,6 +233,7 @@ export function useRowAnchoring<Row>({
         });
         if (target !== scrollTop) {
           list.scrollTop = target;
+          movedItself();
           onShift?.(list.scrollTop - scrollTop);
           // A programmatic scrollTop assignment fires a scroll event
           // in a real browser — dispatch it ourselves so the

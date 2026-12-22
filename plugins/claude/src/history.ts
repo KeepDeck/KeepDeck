@@ -28,7 +28,7 @@ import {
  * plugin knows about claude's format lives in the dialect below: what one
  * line MEANS. No sizes, no line splitting, no JSON, no accumulation.
  */
-const ROOT = "~/.claude/projects";
+export const CLAUDE_PROJECTS = "~/.claude/projects";
 
 /** A store file whose NAME is not a session id: the CLI moves a colliding
  * task file aside as `<id>.orphaned-<epoch>-<hex>.jsonl`. The enumeration
@@ -143,7 +143,7 @@ export function claudeHistory(ctx: HistoryPorts): AgentHistory {
   return sessionHistory("claude", ctx.log, {
     async enumerate(unreadable) {
       // The root throws: a store that is not there is the core's to read.
-      const slugs = await ctx.services.fs.readDir(ROOT);
+      const slugs = await ctx.services.fs.readDir(CLAUDE_PROJECTS);
       const stubs: AgentSessionStub[] = [];
       for (const slug of slugs) {
         if (slug.kind !== "dir") continue;

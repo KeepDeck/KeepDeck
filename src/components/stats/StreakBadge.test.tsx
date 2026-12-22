@@ -3,14 +3,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** The chip asks for ONE number and draws it. What counts as an active day,
- * and how the clock is floored, belong to `useStreakDays` and the witness
- * behind it and are tested there — mounting a whole runtime here would test
- * that composition a second time, badly. So the hook is the seam. */
-const streak = vi.hoisted(() => ({ days: 0 }));
-vi.mock("../../app/useStreakDays", () => ({
-  useStreakDays: () => streak.days,
-}));
+/** The chip asks for ONE number and draws it. What counts as an active day is
+ * the core's, and when it is asked `useStreak`'s, tested there. */
+const streak = vi.hoisted(() => ({ days: 0 as number | null }));
+vi.mock("../../app/useUsageFigures", () => ({ useStreak: () => streak.days }));
 
 import { StreakBadge } from "./StreakBadge";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -29,11 +25,15 @@ describe("StreakBadge", () => {
     act(() => root.unmount());
   });
 
-  const render = (days: number) => {
+  const render = (days: number | null) => {
     streak.days = days;
     act(() => root.render(createElement(StreakBadge)));
     return host.querySelector(".stats__streak");
   };
+
+  it("is not there without a streak, nor until it is known", () => {
+    expect([render(0), render(null)]).toEqual([null, null]);
+  });
 
   it("says the count in words as well as digits", () => {
     const chip = present(render(4), "the rendered output");
@@ -70,6 +70,27 @@ describe("StreakBadge", () => {
 
     expect(present(render(31), "the rendered output").className).toContain("stats__streak--blaze");
     expect(present(render(101), "the rendered output").className).toContain("stats__streak--inferno");
+  });
+
+  it("moves no shape inside a drawing: that draws the page anew every frame", () => {
+    for (const [days, parts] of [[8, ["fire", "core"]], [31, ["fire", "core"]], [101, ["fire", "core", "hot"]]] as const) {
+      const chip = present(render(days), "the rendered output");
+      for (const part of parts) {
+        const moving = present(chip.querySelector(`.stats__streak-${part}`), `the ${part} at ${days} days`);
+        expect(moving.parentElement?.closest("svg")).toBeNull();
+      }
+    }
+  });
+
+  it("holds its fire while the window is hidden", () => {
+    const chip = present(render(8), "the rendered output");
+    expect(chip.className).not.toContain("stats__streak--resting");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(chip.className).toContain("stats__streak--resting");
+    hidden.mockRestore();
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(chip.className).not.toContain("stats__streak--resting");
   });
 
   it("says nothing at all rather than announcing a zero", () => {

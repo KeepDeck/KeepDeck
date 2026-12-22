@@ -1,4 +1,4 @@
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import type { ArtifactMetaRow } from "../../domain/artifacts/rowRef";
 import type { ArtifactVersionRow } from "../../domain/artifacts/model";
 

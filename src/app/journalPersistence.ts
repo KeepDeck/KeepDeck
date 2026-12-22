@@ -20,7 +20,16 @@ interface LoadedJournal {
   compact: boolean;
 }
 
+/** What the journal's file held when the app started. */
+export interface StoredJournal {
+  records: JournalRecords;
+  /** It has lines of a newer build, which this one cannot read. */
+  foreign: boolean;
+}
+
 export interface JournalPersistence {
+  /** The file as it was read; null when it could not be. */
+  read: Promise<StoredJournal | null>;
   dispose(): void;
 }
 
@@ -106,9 +115,9 @@ export function createJournalPersistence(
   const unsubscribeDeck = deck.subscribe(drain);
   const unsubscribePersistence = persistence.subscribe(drain);
 
-  void loadJournal()
+  const read = loadJournal()
     .then((lines) => {
-      if (disposed) return;
+      if (disposed) return null;
       const { events, garbage, foreign } = decodeJournalLines(lines);
       if (garbage > 0 || foreign > 0) {
         log.warn(
@@ -126,18 +135,21 @@ export function createJournalPersistence(
         compact: shouldCompactJournal(lines.length, recordCount, foreign),
       };
       drain();
+      return { records, foreign: foreign > 0 };
     })
     .catch((error) => {
-      if (disposed) return;
+      if (disposed) return null;
       log.warn(
         "web:journal",
         `journal load failed: ${errorMessage(error)}`,
       );
       loaded = { records: {}, compact: false };
       drain();
+      return null;
     });
 
   return {
+    read,
     dispose() {
       if (disposed) return;
       disposed = true;

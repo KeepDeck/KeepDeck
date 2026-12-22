@@ -6,8 +6,7 @@ import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
 import type { AcceptedBinding } from "./sessionBinding";
-import { createUsageManager } from "./usageManager";
-import { createUsageSightings } from "./usageSightings";
+import { createPaneUsage } from "./paneUsage";
 
 /** The core as this lane reaches it: every command said in order, each
  * answered at once — or held until the test answers it. */
@@ -65,7 +64,7 @@ vi.mock("../ipc/usage", () => ({
   retargetSessionFile: () => core.call("retarget"),
   linkSessionFile: (_paneId: string, path: string) => core.call(`link ${path}`),
 }));
-vi.mock("../ipc/usageLedger", () => ({ usageSince: () => core.call("since") }));
+vi.mock("../ipc/usageBooking", () => ({ usageSince: () => core.call("since") }));
 vi.mock("./spawnSpecs", () => ({
   peekPaneSpawnSpec: () => core.plan,
   subscribeSpawnSpecs: (listener: () => void) => {
@@ -122,8 +121,8 @@ describe("the session-file tail lane", () => {
         },
       },
       declarations: { current: () => new Map([["codex", usage]]), subscribe: () => () => {} },
-      usage: createUsageManager(),
-      sightings: createUsageSightings(() => 0),
+      usage: createPaneUsage(),
+      limits: { claim: () => {}, anew: () => {} },
       tailOf: () => told.dialect,
       companionOf: () => ({ covers: ["status-records"] }),
     });

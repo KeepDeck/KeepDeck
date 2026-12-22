@@ -1,10 +1,14 @@
-import { useCallback, type RefObject } from "react";
-import { elementScroll, useVirtualizer, type VirtualItem, type VirtualizerOptions } from "@tanstack/react-virtual";
+import { useCallback, useRef, type RefObject } from "react";
+import {
+  elementScroll,
+  observeElementOffset,
+  useVirtualizer,
+  type VirtualItem,
+  type VirtualizerOptions,
+} from "@tanstack/react-virtual";
 import { correctedScroll } from "./rowAnchor";
+import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
 import { useRowAnchoring } from "./useRowAnchoring";
-
-/** Rows drawn beyond the visible edge, so a scroll never shows a gap. */
-export const OVERSCAN_ROWS = 6;
 
 export interface RowWindowInput<Row> {
   /** The full list, stable by identity between renders — the anchoring
@@ -21,7 +25,6 @@ export interface RowWindowInput<Row> {
   estimate: number | ((row: Row) => number);
   /** The scroll container: the list itself, or the panel around it. */
   scrollRef: RefObject<HTMLElement | null>;
-  overscan?: number;
   /** Room at the top a layer covers (a pinned heading): a row revealed
    * upward stops below it, not under it. */
   coveredTop?: number;
@@ -57,6 +60,9 @@ export interface RowWindow {
    * and the correction cancels the person's wheel in flight (reviewer-3,
    * task-249). On: no correction; off: the virtualizer's own rule. */
   holdSizeCorrections(on: boolean): void;
+  /** To be told after each write of the scroll that is the list's own, not
+   * the person's: it says nothing of how fast they scroll. */
+  movedItself(): void;
   /** ONE callback for every row's ref — a fresh arrow per row would ride
    * the props and fell every row's memo on every parent render. The row
    * is resolved by its `data-index`. */
@@ -71,7 +77,7 @@ export interface RowWindow {
 
 /** The virtualizer's scroll writes: a reveal goes where it says, a size
  * correction from where the list stands (`correctedScroll`). */
-const scrollToFn: VirtualizerOptions<HTMLElement, HTMLElement>["scrollToFn"] = (heard, options, instance) => {
+const writeScroll: VirtualizerOptions<HTMLElement, HTMLElement>["scrollToFn"] = (heard, options, instance) => {
   const list = instance.scrollElement;
   if (!list || !options.adjustments) return elementScroll(heard, options, instance);
   const top = correctedScroll(options.adjustments, {
@@ -99,20 +105,37 @@ export function useRowWindow<Row>({
   keyOf,
   estimate,
   scrollRef,
-  overscan = OVERSCAN_ROWS,
   coveredTop = 0,
   holdKey = null,
   holdWalk,
   onShift,
 }: RowWindowInput<Row>): RowWindow {
-  const virtualizer = useVirtualizer({
+  /** The scroll in progress, none at rest: how many rows are kept spare
+   * (`spareRows.ts`). Read as the window is drawn — the virtualizer draws it
+   * again for every row that comes into reach, and once a scroll stops. */
+  const scrollRun = useRef<ScrollRun | null>(null);
+  const movedItself = useCallback(() => {
+    if (scrollRef.current) scrollRun.current = movedItselfTo(scrollRun.current, scrollRef.current.scrollTop);
+  }, [scrollRef]);
+  const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (typeof estimate === "number" ? estimate : estimate(rows[index])),
-    overscan,
+    overscan: scrollRun.current?.spare ?? SPARE_ROWS,
+    observeElementOffset: (instance, heard) =>
+      observeElementOffset(instance, (offset, isScrolling) => {
+        const { count } = instance.options;
+        scrollRun.current = isScrolling
+          ? scrolledTo(scrollRun.current, offset, performance.now(), count > 0 ? instance.getTotalSize() / count : 0)
+          : null;
+        heard(offset, isScrolling);
+      }),
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
     scrollPaddingStart: coveredTop,
-    scrollToFn,
+    scrollToFn: (heard, options, instance) => {
+      writeScroll(heard, options, instance);
+      movedItself();
+    },
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
@@ -126,6 +149,7 @@ export function useRowWindow<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
   });
   const measure = useCallback(
     (element: HTMLElement | null) => virtualizer.measureElement(element),
@@ -158,6 +182,7 @@ export function useRowWindow<Row>({
       }
       return { rows: laid, total: virtualizer.getTotalSize() };
     },
+    movedItself,
     measure,
     reveal,
     revealEnd,

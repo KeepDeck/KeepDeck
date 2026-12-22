@@ -1,5 +1,5 @@
 {
-  "comment": "Model ids a CLI books that the model's maker lists under another id of the SAME model — never a similar or newer one: each alias names the maker key it is, and how that is known. Consulted only for usage a provider that is no maker served (a coding plan, a gateway) when no maker lists the id itself; a maker's own id is its own. Read by crates/keepdeck-usage (catalogue); edit here only.",
+  "comment": "Model ids a CLI books that the model's maker does not list. A row is one of two kinds. (1) `model` and `why`: the maker lists the SAME model under another id — never a similar or newer one. (2) `name` and `models`: a plan's own id, which serves another model from time to time; each entry says from which day (midnight UTC) it is which model, oldest first, and how that is known. Before the first day it has no price. When the plan moves on, add an entry; never change an old one. Consulted only for usage a provider that is no maker served (a coding plan, a gateway) when no maker lists the id itself; a maker's own id is its own. Read by crates/usage (catalogue); edit here only.",
   "aliases": [
     {
       "id": "deepseek-v4.1-flash",
@@ -15,6 +15,38 @@
       "id": "k3-256k",
       "model": "moonshotai/kimi-k3",
       "why": "k3-256k is Kimi K3 held to a 256K context window: models.dev kimi-code-plan-cn/k3-256k has base_model moonshotai/kimi-k3, 'the 256K-context version of Kimi K3'; Moonshot lists no separate model or price for it."
+    },
+    {
+      "id": "k3.1-pro",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "why": "Kimi Code's plan serves Kimi K3.1 Pro as k3.1-pro: models.dev kimi-code-plan-cn/k3.1-pro and kimi-code-plan-global/k3.1-pro have canonical_model_id moonshotai/kimi-k3.1-pro."
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "model": "moonshotai/kimi-k3.1-pro-highspeed",
+      "why": "Kimi Code's plan serves Kimi K3.1 Pro Highspeed as k3.1-pro-highspeed: models.dev kimi-code-plan-cn/k3.1-pro-highspeed has canonical_model_id moonshotai/kimi-k3.1-pro-highspeed. Not the plain kimi-k3.1-pro: Moonshot lists the highspeed one at twice its input and output price."
+    },
+    {
+      "id": "kimi-for-coding",
+      "name": "Kimi for Coding",
+      "models": [
+        {
+          "from": "2026-09-11",
+          "model": "moonshotai/kimi-k2.8-preview",
+          "why": "Kimi Code's plan serves Kimi K2.8 Preview as kimi-for-coding since its release: models.dev gives both Kimi plans' kimi-for-coding the base moonshotai/kimi-k2.8-preview (b7ac42d6), released 2026-09-11, and Kimi's release notes name the same day. Moonshot lists no price for it."
+        }
+      ]
+    },
+    {
+      "id": "kimi-for-coding-highspeed",
+      "name": "Kimi for Coding Highspeed",
+      "models": [
+        {
+          "from": "2026-06-12",
+          "model": "moonshotai/kimi-k2.7-code-highspeed",
+          "why": "Kimi Code's plan serves Kimi K2.7 Code Highspeed as kimi-for-coding-highspeed: models.dev gives 2026-06-12 as the release date of the plan's entry and of the model alike."
+        }
+      ]
     }
   ]
 }

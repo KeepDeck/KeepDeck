@@ -3,7 +3,7 @@
  * person is named, which hue a status wears. One home, so the list, the
  * detail and the team card cannot disagree.
  */
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";

@@ -27,8 +27,12 @@
 //!   it completes on the next poll).
 
 #[cfg(test)]
+mod claude_session_tests;
+#[cfg(test)]
 mod context_tests;
 mod dialects;
+#[cfg(test)]
+mod end_tests;
 mod reader;
 mod route;
 #[cfg(test)]
@@ -40,17 +44,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::bridge::{Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
 use crate::fswatch;
 
 use dialects::{
-    calls_since, drop_superseded, last_of_each, last_status_of_each, sibling_paths, TailLane,
+    calls_since, drop_superseded, last_of_each, last_status_of_each, reaches, sibling_paths, TailLane,
     TailWatch, TailedEvent,
 };
-use reader::{drain_file, TailCursor};
+use reader::{drain_file, Ended, FileRead, Pace, TailCursor};
 use route::{batch_status, route, wrap, Origin, Routed};
 
 /// One followed session: where every source file is up to and how to
@@ -246,35 +250,44 @@ impl Drop for TailPoller {
 struct DrainReplay {
     root: bool,
     any: bool,
+    /// A linked file was read for the first time: what is in it was written
+    /// before, most of it, and none of it is a replay.
+    linked: bool,
 }
 
-fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
-    let (mut events, root_rotated) = drain_file(&state.path, &mut state.root, &state.watches, true);
+/// `has_read` hears of every chunk of any of the files. How it ended is the
+/// root's end, and failed where any other file, or the list of them, did: one
+/// that is gone changes nothing.
+fn drain_all(state: &mut TailState, has_read: &mut dyn FnMut(usize)) -> (Vec<TailedEvent>, DrainReplay, Ended) {
+    let FileRead { mut events, rotated: root_rotated, mut ended } = drain_file(&state.path, &mut state.root, &state.watches, true, has_read);
+    let (siblings, all_listed) = state.siblings.as_deref().map_or((Vec::new(), true), sibling_paths);
+    if !all_listed {
+        ended = Ended::Failed;
+    }
     // A sibling directory may hold the root file itself (kimi's `agents/`
     // holds `main/wire.jsonl` beside its subagents'): it is read once, as the
     // root.
-    let mut contributors: Vec<PathBuf> = state
-        .siblings
-        .as_deref()
-        .map(sibling_paths)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|path| *path != state.path)
-        .collect();
+    let mut contributors: Vec<PathBuf> = siblings.into_iter().filter(|path| *path != state.path).collect();
     for path in &state.linked {
         if !contributors.contains(path) {
             contributors.push(path.clone());
         }
     }
     let mut any = root_rotated;
+    let mut linked = false;
     for path in contributors {
+        let first = !state.subagents.get(&path).is_some_and(|cursor| cursor.offset > 0);
         let cursor = state.subagents.entry(path.clone()).or_default();
         if root_rotated {
             *cursor = TailCursor::default();
         }
         // `root: false` — a subagent's abort is its own, never the pane's.
-        let (appended, sub_rotated) = drain_file(&path, cursor, &state.watches, false);
+        let FileRead { events: appended, rotated: sub_rotated, ended: sub_ended } = drain_file(&path, cursor, &state.watches, false, has_read);
+        if sub_ended == Ended::Failed {
+            ended = Ended::Failed;
+        }
         any = any || sub_rotated;
+        linked = linked || (first && !appended.is_empty() && state.linked.contains(&path));
         events.extend(appended);
     }
     (
@@ -282,7 +295,9 @@ fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
         DrainReplay {
             root: root_rotated,
             any,
+            linked,
         },
+        ended,
     )
 }
 
@@ -352,12 +367,18 @@ fn spawn_tailer(
                 }
                 let Ok(mut s) = state.lock() else { break };
                 s.heed(&asked);
-                let (events, replay) = drain_all(&mut s);
+                let (events, replay, _) = drain_all(&mut s, &mut |_| {});
                 // Calls first, each one carried — never collapsed with the
-                // gauges below. A rotated file re-read whole carries only
-                // what is newer than where the ledger stopped.
+                // gauges below. What was in a file already carries only what
+                // is newer than where the ledger stopped; a line just written
+                // goes to the ledger whatever its date, for the clock may
+                // have been set back since.
                 let (calls, events) = split_calls(events);
-                for call in calls_since(calls, s.since) {
+                for call in calls {
+                    let was_there = if call.root { replay.root } else { replay.any || replay.linked };
+                    if was_there && !reaches(&call, s.since) {
+                        continue;
+                    }
                     let catch_up = if call.root { replay.root } else { replay.any };
                     deliver(wrap(&s.origin(), call, catch_up));
                 }
@@ -413,13 +434,20 @@ fn spawn_tailer(
     Ok(())
 }
 
+/// All that is in the files, read now: the calls the ledger has not booked,
+/// everything else, and how it ended.
+fn read_all(s: &mut TailState, has_read: &mut dyn FnMut(usize)) -> (Vec<TailedEvent>, Vec<TailedEvent>, Ended) {
+    let (drained, _, ended) = drain_all(s, has_read);
+    let (calls, others) = split_calls(drained);
+    (calls_since(calls, s.since), others, ended)
+}
+
 /// What a tail reads first, as it arms: the last reading of each gauge, every
 /// call since the ledger stopped booking the session, and the file's latest
 /// turn boundaries as one reconcile — all a catch-up, which may never outrank
 /// a live reading. How many of each it carried.
 fn catch_up(s: &mut TailState, say: &dyn Fn(Report)) -> (usize, usize) {
-    let (drained, _) = drain_all(s);
-    let (calls, drained) = split_calls(drained);
+    let (calls, drained, _) = read_all(s, &mut |_| {});
     let reconcile: Vec<Report> = last_status_of_each(&drained, &s.watches)
         .into_iter()
         .map(|event| wrap(&s.origin(), event, true))
@@ -429,7 +457,7 @@ fn catch_up(s: &mut TailState, say: &dyn Fn(Report)) -> (usize, usize) {
     // Calls are not — every one since the ledger stopped is a call it has not
     // booked, so each travels; the ledger books each once.
     let mut events = last_of_each(drained, &s.watches);
-    events.extend(calls_since(calls, s.since));
+    events.extend(calls);
     let count = events.len();
     for event in events {
         // Through the SAME router as the live path. Opted-in decoder
@@ -446,7 +474,8 @@ fn catch_up(s: &mut TailState, say: &dyn Fn(Report)) -> (usize, usize) {
     (count, reconciled)
 }
 
-/// Everything the webview says about one tail as it arms it.
+/// Everything the webview says about one tail as it arms it, or about a file
+/// whose end it wants read.
 ///
 /// One argument rather than five, because it is one thing: where the session
 /// is written, who it belongs to, and what its agent asked to have carried
@@ -465,6 +494,50 @@ pub struct TailArming {
     /// usage ledger's answer for this session. Absent carries every call.
     #[serde(default)]
     since: Option<f64>,
+}
+
+impl TailArming {
+    /// Nothing of it read yet, for `pane_id`.
+    fn state(self, pane_id: String) -> TailState {
+        TailState {
+            path: PathBuf::from(self.path),
+            pane_id,
+            agent: self.agent,
+            session: self.session,
+            root: TailCursor::default(),
+            watches: self.watches,
+            siblings: self.siblings.map(PathBuf::from),
+            linked: Vec::new(),
+            subagents: HashMap::new(),
+            since: self.since,
+        }
+    }
+}
+
+/// What the end of a session's file says.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct EndRead {
+    ended: Ended,
+    /// What a tail that arms there would report of its calls, in that form.
+    reports: Vec<serde_json::Value>,
+}
+
+/// Read a session's files ONCE for the calls the ledger has not booked, with
+/// nobody following them: what its agent wrote as it went. Whose pane it was
+/// makes no difference, so there is none. It takes its time, a large file
+/// most of a minute.
+#[tauri::command]
+pub async fn usage_read_end(tail: TailArming) -> Result<EndRead, String> {
+    let read = tauri::async_runtime::spawn_blocking(move || read_end(tail, thread::sleep));
+    read.await.map_err(|error| error.to_string())
+}
+
+fn read_end(tail: TailArming, sleep: impl FnMut(Duration)) -> EndRead {
+    let mut state = tail.state(String::new());
+    let mut pace = Pace::new(sleep);
+    let (calls, _, ended) = read_all(&mut state, &mut |bytes| pace.has_read(bytes));
+    pace.rest();
+    EndRead { ended, reports: calls.into_iter().map(|call| wrap(&state.origin(), call, true).payload).collect() }
 }
 
 /// Follow one pane's session file, emitting its current usage state right
@@ -490,25 +563,13 @@ fn arm_tail(
     tail: TailArming,
     deliver: impl Fn(Report) + Send + 'static,
 ) -> Result<(), String> {
-    let path = tail.path;
-    let agent = tail.agent;
+    let state = tail.state(pane_id.clone());
     let asked = Arc::new(Mutex::new(Asked {
-        root: PathBuf::from(&path),
-        watches: tail.watches.clone(),
+        root: state.path.clone(),
+        watches: state.watches.clone(),
         linked: Vec::new(),
     }));
-    let state = Arc::new(Mutex::new(TailState {
-        path: PathBuf::from(&path),
-        pane_id: pane_id.clone(),
-        agent: agent.clone(),
-        session: tail.session,
-        root: TailCursor::default(),
-        watches: tail.watches,
-        siblings: tail.siblings.map(PathBuf::from),
-        linked: Vec::new(),
-        subagents: HashMap::new(),
-        since: tail.since,
-    }));
+    let state = Arc::new(Mutex::new(state));
 
     let voice = Arc::new(Voice::default());
     // The pane's tail before it reads a byte, replacing — and so silencing —
@@ -527,8 +588,9 @@ fn arm_tail(
         // broken" and "tail never armed" cost a blind debugging session once.
         let size = std::fs::metadata(&s.path).map(|m| m.len()).ok();
         log::info!(
-            "usage tail: pane={named} agent={agent} file={:?} at={}/{} catch-up={caught_up} reconcile={reconciled}",
-            PathBuf::from(&path).file_name().unwrap_or_default(),
+            "usage tail: pane={named} agent={} file={:?} at={}/{} catch-up={caught_up} reconcile={reconciled}",
+            s.agent,
+            s.path.file_name().unwrap_or_default(),
             s.root.offset,
             size.map_or_else(|| "?".to_string(), |size| size.to_string()),
         );
@@ -613,7 +675,7 @@ pub fn usage_read_store_cold(path: String, watches: Vec<TailWatch>) -> Option<Co
     // A cold read needs no TailState: one cursor from zero, because this
     // file IS the whole session it describes.
     let mut cursor = TailCursor::default();
-    let (drained, _) = drain_file(&path, &mut cursor, &watches, true);
+    let drained = drain_file(&path, &mut cursor, &watches, true, &mut |_| {}).events;
     let records: Vec<ColdRecord> = last_of_each(drained, &watches)
         .into_iter()
         .map(|event| ColdRecord {
@@ -622,6 +684,27 @@ pub fn usage_read_store_cold(path: String, watches: Vec<TailWatch>) -> Option<Co
         })
         .collect();
     (!records.is_empty()).then_some(ColdRead { records, mtime_ms })
+}
+
+/// One row of a store, as the declaration asked for it.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct StoreRow {
+    /// Which of the watches it is carried by.
+    watch: usize,
+    record: serde_json::Value,
+}
+
+/// Read a store ONCE and hand over EVERY row the declaration names, in the
+/// order of the file: what a question about all of a session is answered
+/// from, where a cold read's last of each does not do. The file is only read.
+/// One that is gone, or holds none of them, is an empty answer.
+#[tauri::command(async)]
+pub fn usage_read_every_row(path: String, watches: Vec<TailWatch>) -> Vec<StoreRow> {
+    let drained = drain_file(&PathBuf::from(path), &mut TailCursor::default(), &watches, true, &mut |_| {}).events;
+    drained
+        .into_iter()
+        .filter_map(|mut event| Some(StoreRow { watch: event.slot?, record: event.payload["record"].take() }))
+        .collect()
 }
 
 // The TUI-resume fallback resolver used to be a command here. It named an
@@ -654,6 +737,7 @@ mod tests {
             lane: TailLane::Usage,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }]
     }
@@ -665,6 +749,7 @@ mod tests {
             lane,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }
     }
@@ -708,7 +793,7 @@ mod tests {
     /// here either has no subagents dir or wants them too — `drain_all`
     /// answers both.
     fn drain(state: &mut TailState) -> Vec<TailedEvent> {
-        drain_all(state).0
+        drain_all(state, &mut |_| {}).0
     }
 
     /// The pre-split wire wrapper, kept as a test-local shim so the suite's
@@ -773,7 +858,7 @@ mod tests {
         watches.push(marker_watch());
         state.watches = watches;
 
-        let (drained, _) = drain_all(&mut state);
+        let (drained, _, _) = drain_all(&mut state, &mut |_| {});
         let marker = drained
             .iter()
             .find(|event| event.payload["lane"] == "status")
@@ -795,12 +880,12 @@ mod tests {
         let path = dir.join("rollout-rot.jsonl");
         fs::write(&path, format!("{CLAUDE_ASSISTANT_LINE}\n")).unwrap();
         let mut state = tail(path.clone());
-        let (_, replay) = drain_all(&mut state);
+        let (_, replay, _) = drain_all(&mut state, &mut |_| {});
         assert!(!replay.root, "first drain is a plain read");
 
         // Replace the file with SHORTER content — len < offset.
         fs::write(&path, "{}\n").unwrap();
-        let (_, replay) = drain_all(&mut state);
+        let (_, replay, _) = drain_all(&mut state, &mut |_| {});
         assert!(replay.root, "a shrunken file is a rotation, not appends");
         fs::remove_dir_all(&dir).ok();
     }
@@ -822,13 +907,13 @@ mod tests {
         .unwrap();
 
         let mut state = tail_with_siblings(path.clone(), subagents.clone());
-        let (first, _) = drain_all(&mut state);
+        let (first, _, _) = drain_all(&mut state, &mut |_| {});
         assert_eq!(first.len(), 2, "root row + subagent row");
-        assert!(drain_all(&mut state).0.is_empty(), "all consumed");
+        assert!(drain_all(&mut state, &mut |_| {}).0.is_empty(), "all consumed");
 
         // The root rotates (shorter file, same subagent content).
         fs::write(&path, "{}\n").unwrap();
-        let (replayed_events, replay) = drain_all(&mut state);
+        let (replayed_events, replay, _) = drain_all(&mut state, &mut |_| {});
         assert!(replay.root);
         assert!(replay.any);
         assert!(
@@ -856,11 +941,11 @@ mod tests {
         .unwrap();
 
         let mut state = tail_with_siblings(path.clone(), subagents.clone());
-        drain_all(&mut state);
+        drain_all(&mut state, &mut |_| {});
 
         // Only the SUBAGENT file shrinks; the root is untouched.
         fs::write(&sub, format!("{CLAUDE_ASSISTANT_LINE}\n")).unwrap();
-        let (events, replay) = drain_all(&mut state);
+        let (events, replay, _) = drain_all(&mut state, &mut |_| {});
         assert!(replay.any, "the subagent's replay must be marked");
         assert!(!replay.root, "the root lane stays live — its Esc must land");
         assert!(events.iter().all(|event| !event.root));
@@ -1084,7 +1169,7 @@ mod tests {
 
         let mut state = tail_with_siblings(path, subagents.clone());
         state.watches = claude_calls();
-        let (drained, _) = drain_all(&mut state);
+        let (drained, _, _) = drain_all(&mut state, &mut |_| {});
         assert_eq!(drained.len(), 2);
         assert!(
             drained
@@ -1111,7 +1196,7 @@ mod tests {
         // the point: it appears when the first subagent starts.
         let mut state = tail_with_siblings(path, subagents.clone());
         state.watches = claude_calls();
-        drain_all(&mut state);
+        drain_all(&mut state, &mut |_| {});
 
         fs::create_dir_all(&subagents).unwrap();
         let subagent = CLAUDE_ASSISTANT_LINE
@@ -1119,10 +1204,10 @@ mod tests {
             .replace(r#""output_tokens":30"#, r#""output_tokens":5"#);
         fs::write(subagents.join("agent-late.jsonl"), format!("{subagent}\n")).unwrap();
 
-        let (appended, _) = drain_all(&mut state);
+        let (appended, _, _) = drain_all(&mut state, &mut |_| {});
         assert_eq!(appended.len(), 1);
         assert_eq!(appended[0].payload["record"]["message.id"], "msg-late");
-        assert!(drain_all(&mut state).0.is_empty());
+        assert!(drain_all(&mut state, &mut |_| {}).0.is_empty());
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -1172,7 +1257,7 @@ mod tests {
     fn reports_carry_the_agent_tag_and_the_catch_up_mark() {
         let watches = any_typed_record();
         let carry = |line: &[u8]| {
-            watched_events(line, &watches, &mut None)
+            watched_events(line, &watches, &mut Context::default())
                 .into_iter()
                 .next()
                 .expect("carried")
@@ -1637,6 +1722,73 @@ mod tests {
         release.join().unwrap();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(*late.lock().unwrap(), Vec::<serde_json::Value>::new(), "said after its let-go returned");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The calls a poll carries of a tail armed with a start at 200, by the
+    /// time each states, until `n` have come.
+    fn polled(tail: TailState, n: usize, then: impl FnOnce()) -> Vec<u64> {
+        let state = Arc::new(Mutex::new(TailState { watches: kimi_calls(), since: Some(200.0), ..tail }));
+        drain_all(&mut state.lock().unwrap(), &mut |_| {});
+        let (tx, rx) = mpsc::channel();
+        let asked = asked_of(&state.lock().unwrap());
+        then();
+        let tail = follow_with(state, asked, Duration::from_millis(10), move |report| {
+            let _ = tx.send(report.payload["event"]["record"]["usage"]["output"].as_u64().unwrap());
+        })
+        .unwrap();
+        let mut said: Vec<u64> = (0..n).map(|_| rx.recv_timeout(Duration::from_secs(5)).expect("a call")).collect();
+        thread::sleep(Duration::from_millis(100));
+        drop(tail);
+        said.extend(rx.try_iter());
+        said
+    }
+
+    /// A call that states the time `at`, which is its output too.
+    fn call_at(at: u64) -> String {
+        format!("{{\"type\":\"usage.record\",\"usage\":{{\"inputOther\":1,\"output\":{at}}},\"time\":{at}}}\n")
+    }
+
+    fn append(path: &std::path::Path, line: &str) {
+        OpenOptions::new().append(true).open(path).unwrap().write_all(line.as_bytes()).unwrap();
+    }
+
+    // The clock can be set back while a pane is followed: its agent then
+    // dates what it does now before the instant the tail was armed with.
+    #[test]
+    fn a_line_just_written_is_carried_whatever_its_date() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        fs::write(&path, call_at(300)).unwrap();
+        let said = polled(tail(path.clone()), 2, || append(&path, &(call_at(100) + &call_at(400))));
+        assert_eq!(said, [100, 400]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    // A fork's file holds its source's calls: which of them count is the
+    // ledger's to say.
+    #[test]
+    fn a_file_that_appears_once_it_is_followed_is_carried_whole() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        let said = polled(tail(path.clone()), 2, || fs::write(&path, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [100, 300]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn of_a_file_that_was_there_only_what_is_newer_than_the_start_is_carried() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        // Written anew, and shorter.
+        fs::write(&path, call_at(100) + &call_at(300) + &call_at(301)).unwrap();
+        let said = polled(tail(path.clone()), 1, || fs::write(&path, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [300]);
+        // Named by a record, and read for the first time.
+        let linked = dir.join("child.jsonl");
+        let named = TailState { linked: vec![linked.clone()], ..tail(path.clone()) };
+        let said = polled(named, 1, || fs::write(&linked, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [300]);
         fs::remove_dir_all(&dir).ok();
     }
 }

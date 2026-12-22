@@ -18,7 +18,7 @@
 //! takes its allowed domains and `fsWrite` its roots as arguments.
 
 #[cfg(all(test, unix))]
-mod managed_tests;
+pub(crate) mod managed_tests;
 #[cfg(unix)]
 mod socket;
 

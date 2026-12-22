@@ -1,8 +1,8 @@
 /**
  * The legendary badge's embers as a field, without the canvas: where each
  * ember lights, how it drifts, breathes and goes out, how the gold reads,
- * and when the field may run. The component owns the canvas, the observers
- * and the frame loop, and asks this for every number it draws.
+ * and when the field may run. The component owns the canvas and the frame
+ * loop, and asks this for every number it draws.
  *
  * Not a flare and not a shimmer. Nothing travels — the whole journey is a
  * handful of pixels, which reads as the card giving off light rather than
@@ -116,10 +116,17 @@ export function fieldSize(
   return { width, height };
 }
 
-/** Whether the field runs: two independent reasons to hold still — nobody
- * is looking at it, or the reader asked for less motion. */
-export function fieldRuns(offscreen: boolean, reducedMotion: boolean): boolean {
-  return !offscreen && !reducedMotion;
+/** Whether a badge rests, its embers and its stylesheet's motion alike:
+ * nobody can see it — it is scrolled out of the gallery, or the whole window
+ * is hidden. */
+export function badgeRests(offscreen: boolean, windowHidden: boolean): boolean {
+  return offscreen || windowHidden;
+}
+
+/** Whether the field runs: two independent reasons to hold still — the
+ * badge rests, or the reader asked for less motion. */
+export function fieldRuns(rests: boolean, reducedMotion: boolean): boolean {
+  return !rests && !reducedMotion;
 }
 
 export type Rgb = readonly [number, number, number];

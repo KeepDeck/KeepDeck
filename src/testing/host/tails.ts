@@ -29,9 +29,10 @@ export const narrowings = (host: Host, paneId: string, mark = 0): unknown[] => f
 /** The stores the page linked into the pane's tail, from `mark` on. */
 export const linked = (host: Host, paneId: string, mark = 0): unknown[] => forPane(host, "usage_link_session_file", paneId, mark).map((args) => field(args, "path"));
 
-/** Whether the app has followed the pane's file: a watch it answered, from
- * `mark` on. */
-export const followed = (host: Host, paneId: string, mark = 0): boolean => repliedTo(host, "usage_watch_session_file", mark).some((args) => field(args, "paneId") === paneId);
+/** Whether the app has followed the pane's file, the one at `path` where it
+ * is named: a watch it answered, from `mark` on. */
+export const followed = (host: Host, paneId: string, mark = 0, path?: string): boolean =>
+  repliedTo(host, "usage_watch_session_file", mark).some((args) => field(args, "paneId") === paneId && (path === undefined || field(field(args, "tail"), "path") === path));
 
 /** How many searches for the pane's file, from `mark` on, the page has been
  * answered with none — said in its log as it ends each, following nothing

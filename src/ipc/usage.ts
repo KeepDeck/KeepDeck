@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { TailWatch } from "@keepdeck/plugin-api";
+import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
 
 /**
@@ -87,6 +87,33 @@ export function unwatchSessionFile(paneId: string): Promise<void> {
 // browser, and a store's layout is the agent's to know. What the host asks
 // now is the dialect — see `SessionTailDialect.follow`.
 
+/** What is at the end of a session's files, read once with nobody following
+ * them. */
+export interface EndRead {
+  /** All there is was read; the session's own file is not there; or one of
+   * them could not be read, or not to its end. */
+  ended: "whole" | "gone" | "failed";
+  /** The calls, as a tail that arms there would report them. */
+  reports: unknown[];
+}
+
+/** Read the calls of a session's files from `tail.since` on, and nothing
+ * else of them. It takes its time. */
+export function readSessionEnd(tail: TailArming): Promise<EndRead> {
+  return invoke("usage_read_end", { tail });
+}
+
+/** Every row of one store its declaration names, in the file's order; none of
+ * a file that is gone. The file is only read. */
+export function readEveryRow(path: string, watches: readonly TailWatch[]): Promise<StoreRow[]> {
+  return invoke("usage_read_every_row", { path, watches });
+}
+
+/** The file a session's totals were saved in, if they were. */
+export function savedTotals(sessionId: string): Promise<string | null> {
+  return invoke("usage_saved_totals", { sessionId });
+}
+
 /** One record a cold read carried, with the instant it claims for itself. */
 export interface ColdRecord {
   event: unknown;
@@ -114,15 +141,4 @@ export function readStoreCold(
   watches: readonly TailWatch[],
 ): Promise<ColdRead | null> {
   return invoke("usage_read_store_cold", { path, watches });
-}
-
-/** The persisted usage snapshot (last-known account windows), or null on
- * first run. Schema belongs to `src/domain/usage` (the deck.json rule). */
-export function loadUsageCache(): Promise<string | null> {
-  return invoke("usage_cache_load");
-}
-
-/** Persist the usage snapshot (already serialized by the domain). */
-export function saveUsageCache(json: string): Promise<void> {
-  return invoke("usage_cache_save", { json });
 }

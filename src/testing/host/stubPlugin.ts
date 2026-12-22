@@ -21,12 +21,16 @@ import {
   type AgentHistory,
   type PluginContext,
   type SessionDialect,
+  type SessionFiles,
+  type SessionRow,
   type LimitsRead,
   type UsageCall,
+  type UsageWindow,
   type AgentLiveSession,
   type AgentStatus,
   type AgentStatusEvent,
   type AgentUsage,
+  type CallTokens,
   type JsonlRequest,
   type StatusWaitReason,
   type SessionTailDialect,
@@ -142,6 +146,13 @@ export interface StubAgentControl {
   /** Its turns' records carry its calls too: a calls watch among its status
    * watches. Read at activation. */
   statusWatchesCalls: boolean;
+  /** Its file's `calls` records are its calls, each one carried however often
+   * the file is read — as the agents that keep a transcript declare theirs.
+   * Read at activation. */
+  callsTailed: boolean;
+  /** Its file can prove what was counted twice: each `proof` record of it
+   * holds one row of the proof. Read at activation. */
+  proves: boolean;
   /** The agent can run with its permission prompts off: its manifest
    * declares YOLO. Read when the plugin is installed. */
   yolo: boolean;
@@ -186,20 +197,56 @@ function stubEvent(said: StubSaid, at: number, turnStart: string): AgentStatusEv
   }
 }
 
-/** The account a stub states — in a report, a record or a limits read: one
- * window, used this much, as of `at`. */
-function stubAccount(limits: unknown, at: number): AccountUsage | null {
-  if (!isJsonRecord(limits) || typeof limits.usedPct !== "number") return null;
-  return reportedLimits([{ usedPct: limits.usedPct, resetsAt: null, windowMinutes: null }], at);
+/** One window as a stub states it: used this much, and — when it says — when
+ * it resets, how long it is and which of the account's meters it is. */
+function stubWindow(said: unknown): UsageWindow[] {
+  if (!isJsonRecord(said) || typeof said.usedPct !== "number") return [];
+  return [
+    {
+      usedPct: said.usedPct,
+      resetsAt: typeof said.resetsAt === "number" ? said.resetsAt : null,
+      windowMinutes: typeof said.windowMinutes === "number" ? said.windowMinutes : null,
+      ...(typeof said.meter === "string" && { meter: said.meter }),
+    },
+  ];
 }
 
-/** The calls a stub names, each by its id: one token each way, made at the
- * record's own time. */
+/** The account a stub states — in a report, a record or a limits read — as
+ * of `at`: its `windows`, or the one window it is itself. */
+function stubAccount(limits: unknown, at: number): AccountUsage | null {
+  if (!isJsonRecord(limits)) return null;
+  const windows = (Array.isArray(limits.windows) ? limits.windows : [limits]).flatMap(stubWindow);
+  return windows.length > 0 ? reportedLimits(windows, at) : null;
+}
+
+/** What a stub's call says it spent: a class it does not name, nothing. */
+function stubTokens(said: Record<string, unknown>): CallTokens {
+  const count = (kind: string) => (typeof said[kind] === "number" ? said[kind] : 0);
+  return {
+    input: count("input"),
+    cacheRead: count("cacheRead"),
+    cacheWrite: count("cacheWrite"),
+    cacheWrite1h: count("cacheWrite1h"),
+    output: count("output"),
+    reasoning: count("reasoning"),
+  };
+}
+
+function isSessionRow(row: unknown): row is SessionRow {
+  return isJsonRecord(row) && (row.kind === "start" || row.kind === "total");
+}
+
+/** The calls a stub names, made at the record's own time: each by its id
+ * alone — one token each way — or with the `tokens` it spent; one that says
+ * when it `began` is no call but the running total since then. */
 function stubCalls(calls: unknown, at: number): UsageCall[] | undefined {
   if (!Array.isArray(calls)) return undefined;
-  return calls
-    .filter((id): id is string => typeof id === "string")
-    .map((id) => ({ id, at, provider: "stub", model: "stub-1", tokens: { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 } }));
+  return calls.flatMap((said: unknown) => {
+    const call = typeof said === "string" ? { id: said, tokens: { input: 1, output: 1 } } : said;
+    if (!isJsonRecord(call) || typeof call.id !== "string" || !isJsonRecord(call.tokens)) return [];
+    const total = typeof call.began === "number" ? { tally: { began: call.began } } : {};
+    return [{ id: call.id, at, provider: "stub", model: "stub-1", tokens: stubTokens(call.tokens), ...total }];
+  });
 }
 
 /** The stub's usage report — through the bridge, or as a record of its
@@ -286,7 +333,7 @@ const stubTail = (turnStart: string, find: (sessionId: string) => Promise<string
     const at = parseInstant(record.at);
     return at === null ? null : stubEvent(record, at, turnStart);
   },
-  ignores: (record) => record.type === "usage",
+  ignores: (record) => record.type === "usage" || record.type === "calls" || record.type === "proof",
 });
 
 /** The stub plugin, as the plugin manager installs a built-in. */
@@ -347,6 +394,11 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     const path = join(control.storeDir, `${sessionId}.jsonl`);
     return !control.lookupMisses && existsSync(path) ? path : null;
   };
+  /** All of that store, by conversation. */
+  const storeFiles = (): Promise<SessionFiles> => {
+    const names = control.lookupMisses || !existsSync(control.storeDir) ? [] : readdirSync(control.storeDir).filter((name) => name.endsWith(".jsonl"));
+    return Promise.resolve({ bySession: new Map(names.map((name) => [name.slice(0, -".jsonl".length), [join(control.storeDir, name)]])), complete: true });
+  };
   // The registry a CLI keeps of its own runs: read, never guessed — and
   // refusing, when it cannot say, rather than answering empty.
   const liveSessions = {
@@ -374,9 +426,19 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
       const sweep = control.sweep;
       const usage: AgentUsage = {
         normalize: stubUsage,
+        ...(control.proves && {
+          proof: {
+            watches: [{ match: [{ key: "type", equals: "proof" }], keep: ["row"], lane: "calls" }],
+            files: storeFiles,
+            read: (rows) => rows.map(({ record }) => record.row).filter(isSessionRow),
+          },
+        }),
         ...(control.tailed && {
           tail: {
-            watches: [{ match: [{ key: "type", equals: "usage" }], keep: ["type", "usedPct", "sessionId", "limits", "calls", "links"], lane: "usage" }],
+            watches: [
+              { match: [{ key: "type", equals: "usage" }], keep: ["type", "usedPct", "sessionId", "limits", "calls", "links"], lane: "usage" },
+              ...(control.callsTailed ? [{ match: [{ key: "type", equals: "calls" }], keep: ["type", "calls"], lane: "calls" as const }] : []),
+            ],
             // A store its records name is where its search finds it.
             locate: find,
             ...(sweep !== null && { sweep: () => Promise.resolve(sweep) }),

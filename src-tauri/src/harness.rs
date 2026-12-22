@@ -187,7 +187,8 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, waits)
+    let outside = crate::Outside { prices: None, waits };
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, outside)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),

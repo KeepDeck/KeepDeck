@@ -1,5 +1,5 @@
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import { formatAge, isJustNow } from "../../domain/usage";
+import { formatAge, isJustNow } from "../format";
 import type { HeldBoard } from "./boardView";
 import { momentOf } from "./moment";
 import { STATUS_LABEL, authorName } from "./words";

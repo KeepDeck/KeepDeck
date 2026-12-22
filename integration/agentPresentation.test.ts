@@ -4,6 +4,7 @@ import { claudePresentation } from "../plugins/claude/src/presentation";
 import { codexPresentation } from "../plugins/codex/src/presentation";
 import { kimiPresentation } from "../plugins/kimi/src/presentation";
 import { opencodePresentations } from "../plugins/opencode-common/src/presentation";
+import { cleanAutoTitle } from "../src/domain/deck";
 import { activityBadge } from "../src/presentation/activityBadge";
 import { SPARE_SLOTS } from "../src/presentation/usagePalette";
 
@@ -38,6 +39,15 @@ describe("the bundled agents' presentation", () => {
         expect(words.get(code) ?? label, code).toBe(label);
         words.set(code, label);
       }
+    }
+  });
+
+  it.each([
+    ["claude", "✳ ✻ ◐ ◑ ⠂ ⠐"],
+    ["codex", "⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏"],
+  ])("%s has its title read without the frames of its own spinner", (agent, frames) => {
+    for (const frame of frames.split(" ")) {
+      expect(cleanAutoTitle(`${frame} Fix the feed`, PRESENTATIONS[agent]?.oscLeadingGlyphs), frame).toBe("Fix the feed");
     }
   });
 

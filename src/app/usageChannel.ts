@@ -3,13 +3,16 @@ import type {
   AgentUsage,
 } from "@keepdeck/plugin-api";
 import type { DeckStore } from "./deckStore";
-import { createUsageCallBook } from "./usageCallBook";
-import { bookUsageCalls } from "./usageHistoryManager";
-import type { UsageManager } from "./usageManager";
-import { createUsageSightings } from "./usageSightings";
-import { createUsageLimitsLane } from "./usageChannelLimits";
+import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
+import { usageBookCalls, usageBound, usageReported } from "../ipc/usageBooking";
+import { createUsageCallsLane } from "./usageChannelCalls";
+import type { LimitsFeed } from "./limitsFeed";
+import type { LimitsIntake } from "./limitsIntake";
+import { createLimitsReaderLane } from "./limitsReader";
+import type { PaneUsageStore } from "./paneUsage";
 import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 import type { PaneAttribution } from "./paneAttribution";
+import { createReportTimes } from "./reportTimes";
 import type { SessionBinding } from "./sessionBinding";
 import { createUsageReportsLane } from "./usageChannelReports";
 import type {
@@ -37,9 +40,10 @@ export interface UsageDeclarationsPort {
 export function createUsageChannel(
   deck: DeckStore,
   agents: UsageDeclarationsPort,
-  usage: UsageManager,
+  usage: PaneUsageStore,
   attribution: PaneAttribution,
   bindings: SessionBinding,
+  limits: { feed: LimitsFeed; intake: LimitsIntake },
 ): UsageChannel {
   const declarationListeners = new Set<() => void>();
   let usageByAgent = readDeclarations();
@@ -88,19 +92,27 @@ export function createUsageChannel(
     deck,
     declarations,
     usage,
+    limits: limits.intake,
     attribution,
     bindings,
-    sightings: createUsageSightings(),
     tailOf,
     companionOf,
   };
-  const calls = createUsageCallBook(context, { book: bookUsageCalls });
+  const calls = createUsageCallsLane(context, { bound: usageBound, book: usageBookCalls });
   const tails = createUsageTailsLane(context);
+  const reportTimes = createReportTimes(usageReported);
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link }),
-    createUsageLimitsLane(context),
+    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard }),
+    reportTimes,
+    createLimitsReaderLane(context, {
+      feed: limits.feed,
+      source: limitsSource,
+      runs: limitsAgentRuns,
+      hidden: limitsPageHidden,
+      readEnded: limitsReadEnded,
+    }),
     createUsageMaintenanceLane(context),
   ];
   const unsubscribeAgents = agents.subscribe(contributionsChanged);

@@ -49,8 +49,11 @@
   pointer-events: none;
 }
 
+/* The coal's haze: over the coal, whose own glow is a layer too and would
+   otherwise be drawn on top of it. */
 .stats__streak-glow--wide {
   inset: -70%;
+  z-index: 1;
 }
 
 /* ember (3+): a breathing coal — no flame yet. */
@@ -59,7 +62,24 @@
   height: 9px;
   border-radius: 50%;
   background: radial-gradient(circle at 42% 35%, #ffd28a 0%, #f08c34 45%, #b13c1e 100%);
-  animation: streak-coal 2.8s ease-in-out infinite;
+}
+
+/* Its glow breathes as the legendary badge's does (stats-achievements.css):
+   two still shadows, the stronger on a layer whose opacity moves. A coal
+   that holds still has no glow at all. */
+@media (prefers-reduced-motion: no-preference) {
+  .stats__streak-coal {
+    box-shadow: 0 0 4px 1px rgba(240, 140, 52, 0.45);
+  }
+
+  .stats__streak-coal::before {
+    content: "";
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    box-shadow: 0 0 9px 2.5px rgba(255, 178, 92, 0.8);
+    animation: streak-coal 2.8s ease-in-out infinite;
+  }
 }
 
 /* THE flame ramp — every color of the fire, in one place. The SVG defines
@@ -89,22 +109,33 @@
 .stats__streak-fire {
   position: relative;
   display: block;
-  overflow: visible;
   animation: streak-sway 2.6s ease-in-out infinite alternate;
   transform-origin: 50% 96%;
 }
 
-.stats__streak-core {
-  animation: streak-core 1.05s ease-in-out infinite alternate;
-  transform-origin: 50% 92%;
-  transform-box: fill-box;
+.stats__streak-fire > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
+/* Both cores grow from near their own foot: 92% down the outer one and 90%
+   down the inner, which is 20.58 and 20.04 of the drawing's 26. */
+.stats__streak-core {
+  animation: streak-core 1.05s ease-in-out infinite alternate;
+  transform-origin: 50% 79.15%;
+}
+
+/* The hot core shrinks first where the outer one grows: it is one turn ahead.
+   Said as a head start and not as `alternate-reverse`, which WebKit does not
+   hand to the system: the page would draw the whole mark anew every frame. */
 .stats__streak-hot {
   fill: #fff7d6;
-  animation: streak-core 0.72s ease-in-out infinite alternate-reverse;
-  transform-origin: 50% 90%;
-  transform-box: fill-box;
+  animation: streak-core 0.72s ease-in-out -0.72s infinite alternate;
+  transform-origin: 50% 77.08%;
 }
 
 /* The streak carries stats__streak--{none,ember,flame,blaze,inferno} for
@@ -169,10 +200,10 @@
 @keyframes streak-coal {
   0%,
   100% {
-    box-shadow: 0 0 4px 1px rgba(240, 140, 52, 0.45);
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 0 9px 2.5px rgba(255, 178, 92, 0.8);
+    opacity: 1;
   }
 }
 
@@ -233,7 +264,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .stats__streak-glow,
-  .stats__streak-coal,
   .stats__streak-fire,
   .stats__streak-core,
   .stats__streak-hot,
@@ -242,4 +272,11 @@
   .stats__streak--inferno b {
     animation: none !important;
   }
+}
+
+/* The whole window is hidden: the fire holds where it is. Every layer of it,
+   since the pause is not inherited. */
+.stats__streak--resting *,
+.stats__streak--resting *::before {
+  animation-play-state: paused !important;
 }

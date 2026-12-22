@@ -7,6 +7,16 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   97 — `TailWatch.name`: a context record of its own beside the others.
+ *        `UsageCall.tally.running`, `started` and `latest`: how long the
+ *        processes of a running total ran, when the last one started, and the
+ *        latest the total can have been written. Additive.
+ *   96 — `CarriedRecord.next`: the context record after a call that states no
+ *        time of its own. `UsageCall.tally.until`: up to when a call dated
+ *        after a running total may be in it. Additive.
+ *   95 — `AgentUsage.proof`: how the host reads all of one session's running
+ *        totals and process starts out of the agent's own files. Built-ins
+ *        only. Additive.
  *   94 — Local built-in fork preparation can observe cancellation and
  *        register a rollback scoped to an unbound launch attempt.
  *   93 — Per-pane clientConfig for built-in native service adapters.
@@ -44,7 +54,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 94;
+export const API_VERSION = 97;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

@@ -29,7 +29,7 @@ describe("a pane's reports through the bridge, on the host", () => {
   });
   const usage = (usedPct: number) => ({ type: "usage.report", payload: { usedPct } });
   /** The pane's usage as the page holds it. */
-  const usageOf = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
+  const usageOf = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
   /** What the deck still owes the journal on disk. */
   const unwritten = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.tail;
   /** A stub agent added to the deck's first workspace, its process running

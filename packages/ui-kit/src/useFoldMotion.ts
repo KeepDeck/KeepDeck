@@ -61,6 +61,8 @@ export interface FoldMotionInput<T> {
   scrollRef: RefObject<HTMLElement | null>;
   /** How far beyond the view rows are mounted, in pixels. */
   overscan: number;
+  /** Told after each step of the walk (`RowWindow.movedItself`). */
+  movedItself: () => void;
 }
 
 export interface FoldMotion<T> {
@@ -90,7 +92,7 @@ export interface FoldMotion<T> {
  * The layout itself is never animated: the virtualizer, its measurements
  * and the anchoring see only final rows.
  */
-export function useFoldMotion<T>({ items, eased, readLayout, folds, scrollRef, overscan }: FoldMotionInput<T>): FoldMotion<T> {
+export function useFoldMotion<T>({ items, eased, readLayout, folds, scrollRef, overscan, movedItself }: FoldMotionInput<T>): FoldMotion<T> {
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const motion = useRef<Motion<T> | null>(null);
   // The layout and items last drawn — the "before" of the next fold.
@@ -154,11 +156,11 @@ export function useFoldMotion<T>({ items, eased, readLayout, folds, scrollRef, o
 
   const settle = useCallback(() => {
     if (!motion.current) return;
-    finishWalk(motion.current, scrollRef.current);
+    finishWalk(motion.current, scrollRef.current, movedItself);
     motion.current = null;
     setRunning(null);
     draw();
-  }, [scrollRef]);
+  }, [scrollRef, movedItself]);
 
   // The clock: one frame at a time while a motion lasts.
   useEffect(() => {
@@ -187,7 +189,7 @@ export function useFoldMotion<T>({ items, eased, readLayout, folds, scrollRef, o
       if (running.walk) {
         running.walk.startedAt ??= time;
         const walked = easeFold((time - running.walk.startedAt) / FOLD_MOTION_MS);
-        walkTo(running, list, walked);
+        walkTo(running, list, walked, movedItself);
         if (walked < 1 && !running.released) done = false;
       }
       if (done) motion.current = null;
@@ -206,7 +208,7 @@ export function useFoldMotion<T>({ items, eased, readLayout, folds, scrollRef, o
       for (const name of events) list?.removeEventListener(name, release);
       preference?.removeEventListener?.("change", reduce);
     };
-  }, [running, scrollRef, settle]);
+  }, [running, scrollRef, settle, movedItself]);
 
   // What is drawn: the motion in flight, with this render's fold merged in
   // as it will be once started (so the first frame is the fold's own).
@@ -280,7 +282,7 @@ function proposalFrom<T>(before: { items: readonly T[]; layout: Layout }, layout
 
 /** Move the person's scroll walk on to `eased` — unless the person has
  * scrolled since the clock last wrote, in which case it is theirs. */
-function walkTo<T>(motion: Motion<T>, list: HTMLElement | null, eased: number): void {
+function walkTo<T>(motion: Motion<T>, list: HTMLElement | null, eased: number, movedItself: () => void): void {
   if (!list || !motion.walk || motion.released) return;
   if (motion.written !== null && Math.abs(list.scrollTop - motion.written) > 1) {
     motion.released = true;
@@ -289,11 +291,12 @@ function walkTo<T>(motion: Motion<T>, list: HTMLElement | null, eased: number): 
   const top = walkAt(motion.walk.from, motion.walk.to, eased);
   list.scrollTop = top;
   motion.written = list.scrollTop;
+  movedItself();
   // As a browser would, so the virtualizer and the anchoring hear it.
   list.dispatchEvent(new Event("scroll"));
 }
 
 /** Land a fold's walk where it was going, at once. */
-function finishWalk<T>(motion: Motion<T> | null, list: HTMLElement | null): void {
-  if (motion) walkTo(motion, list, 1);
+function finishWalk<T>(motion: Motion<T> | null, list: HTMLElement | null, movedItself: () => void): void {
+  if (motion) walkTo(motion, list, 1, movedItself);
 }

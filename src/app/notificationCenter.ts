@@ -118,8 +118,8 @@ export function createNotificationCenter(): NotificationCenter {
    * per-plugin mutes; decides the OS banner via the domain rule. The entry
    * is in the list once the call returns; the promise says whether the user
    * was TOLD — false means they could not have seen it (disabled, muted, a
-   * banner macOS did not show), which the achievements notifier uses to
-   * defer its congratulated-set write instead of losing the award forever.
+   * banner macOS did not show), which the notice carrier passes on, so
+   * that an award is told again later instead of being lost forever.
    * In the list it is told at once; by a banner alone, once macOS has
    * answered — the first time, once the person has. Never rejects. */
   async function notify(input: NotifyInput): Promise<boolean> {
@@ -160,7 +160,7 @@ export function createNotificationCenter(): NotificationCenter {
     };
     // Honest delivery accounting: the answer states whether the user was
     // actually reached, channel by channel — callers that PERSIST a delivery
-    // decision (the achievement notifier) depend on it.
+    // decision (the core, by the notice carrier) depend on it.
     let delivered = false;
     let shown: Promise<boolean> | null = null;
     if (prefs.mode !== "system") {

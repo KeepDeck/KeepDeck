@@ -66,4 +66,11 @@ describe("Statistics' door to a session's pane", () => {
     expect(closed.held({ agent: "claude", sessionId: "s-1" })).toBe(false);
     expect(render(WORKSPACES, { p1: "/gone" }).held).not.toBe(held);
   });
+
+  it("brings a pane in front by one function for good, wherever the pane is by then", () => {
+    const { sessions, calls, render } = door();
+    expect(render([{ id: "ws-3", panes: [live] }]).reveal).toBe(sessions.reveal);
+    sessions.reveal({ agent: "claude", sessionId: "s-1" });
+    expect(calls).toEqual(["close", "show ws-3/p1"]);
+  });
 });

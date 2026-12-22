@@ -14,7 +14,7 @@ import { activityBadge } from "./activityBadge";
 import { badgeCount } from "./countWords";
 import type { HeldBoard } from "./tasks/boardView";
 import { paneTaskOf } from "./tasks/paneTaskView";
-import { formatAge } from "../domain/usage";
+import { formatAge } from "./format";
 
 /** A row's state — one that needs a person (`needsPerson`). */
 export type NeedsYouTone = PaneActivity["state"];

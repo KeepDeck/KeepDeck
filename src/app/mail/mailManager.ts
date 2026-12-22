@@ -1,6 +1,6 @@
 /**
  * The owner of live mail state — one per app, outside React, the sibling of
- * `usageManager` and `agentStatusTracker`.
+ * `paneUsage` and `agentStatusTracker`.
  *
  * Everything that DECIDES lives in `src/domain/mail`; this holds what the
  * decisions need and nothing else: a queue per receiver, and what each pane

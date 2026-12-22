@@ -1,4 +1,12 @@
-import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
+
+/**
+ * The Statistics period, on the READER'S calendar: today, the last 7, 30
+ * or 90 calendar days with today among them, or the whole ledger. Calendar
+ * days rather than a rolling window, so "7 days" starts at a midnight the
+ * reader can name and the chart's first bar is a whole day.
+ */
+export type StatsPeriod = 1 | 7 | 30 | 90 | "all";
 
 /** The period switcher's order and labels — exhaustive by construction: a
  * new StatsPeriod member fails to compile until it names itself, so a
@@ -15,13 +23,20 @@ export const PERIOD_LABELS: Record<StatsPeriod, string> = {
 };
 
 /** The period inside a sentence — "no usage in 7 days", "no usage today". */
-export const PERIOD_PHRASES: Record<StatsPeriod, string> = {
-  1: "today",
-  7: "in 7 days",
-  30: "in 30 days",
-  90: "in 90 days",
-  all: "at all",
-};
+export function periodPhrase(span: UsagePeriod): string {
+  switch (span.kind) {
+    case "today":
+      return "today";
+    case "last":
+      return `in ${span.days} days`;
+    case "all":
+      return "at all";
+    case "week":
+      return span.of === null ? "this week" : "that week";
+    case "weeks":
+      return `in ${span.count} weeks`;
+  }
+}
 
 /** The period Statistics opens on until the reader picks another. */
 export const DEFAULT_STATS_PERIOD: StatsPeriod = 7;

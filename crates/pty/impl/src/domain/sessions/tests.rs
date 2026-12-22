@@ -106,7 +106,7 @@ fn a_page_gone_stops_every_live_session_of_either_mode() {
     sessions = register(&sessions, 3, SessionMode::Pane);
     sessions = register(&sessions, 4, SessionMode::Bytes);
     sessions = step(&sessions, Event::Stop { id: 3 }).0;
-    sessions = step(&sessions, Event::Exited { id: 4 }).0;
+    sessions = step(&sessions, Event::Exited { id: 4, served_on: false }).0;
     let (gone, effects) = step(&sessions, Event::PageGone);
     assert_eq!(effects, [Effect::Term { id: 1 }, Effect::Term { id: 2 }]);
     for id in [1, 2, 3] {
@@ -123,14 +123,27 @@ fn a_page_gone_stops_every_live_session_of_either_mode() {
 fn an_exit_during_the_grace_is_exited_and_after_the_kill_forced() {
     let (stopping, _) = step(&registered(), Event::Stop { id: 1 });
     assert_eq!(
-        phase(&step(&stopping, Event::Exited { id: 1 }).0),
+        phase(&step(&stopping, Event::Exited { id: 1, served_on: false }).0),
         Phase::Over(Over::Exited)
     );
     let (killing, _) = step(&stopping, Event::Grace { id: 1 });
     assert_eq!(
-        phase(&step(&killing, Event::Exited { id: 1 }).0),
+        phase(&step(&killing, Event::Exited { id: 1, served_on: false }).0),
         Phase::Over(Over::Forced)
     );
+    assert!(!stopping.rows[&1].has_written_all() && !killing.rows[&1].has_written_all());
+    assert!([&stopping, &killing].iter().all(|asked| step(asked, Event::Exited { id: 1, served_on: false }).0.rows[&1].has_written_all()));
+}
+
+#[test]
+fn an_exit_whose_shared_server_goes_on_is_over_and_has_not_written_all() {
+    let (stopping, _) = step(&registered(), Event::Stop { id: 1 });
+    let (killing, _) = step(&stopping, Event::Grace { id: 1 });
+    for (asked, over) in [(&registered(), Over::Exited), (&stopping, Over::Exited), (&killing, Over::Forced)] {
+        let ended = step(asked, Event::Exited { id: 1, served_on: true }).0;
+        assert_eq!(phase(&ended), Phase::Over(over));
+        assert!(!ended.rows[&1].has_written_all());
+    }
 }
 
 #[test]
@@ -155,12 +168,13 @@ fn a_kill_that_could_not_be_sent_is_unconfirmed_at_once_and_a_silent_one_at_the_
     );
     // The handler's late word changes nothing; a late exit is noted.
     assert_eq!(step(&silent, Event::Killed { id: 1, sent: true }).0, silent);
-    let late = step(&silent, Event::Exited { id: 1 }).0;
+    let late = step(&silent, Event::Exited { id: 1, served_on: false }).0;
     assert_eq!(
         phase(&late),
         Phase::Over(Over::Unconfirmed { exited_late: true })
     );
     assert!(!late.rows[&1].live(), "no input, no reports");
+    assert!(!silent.rows[&1].has_written_all() && !late.rows[&1].has_written_all(), "nor is a late one seen in time");
 }
 
 #[test]
@@ -169,7 +183,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
     let (again, effects) = step(&stopping, Event::Stop { id: 1 });
     assert!(effects.is_empty(), "no second TERM");
     assert_eq!(again, stopping);
-    let over = step(&stopping, Event::Exited { id: 1 }).0;
+    let over = step(&stopping, Event::Exited { id: 1, served_on: false }).0;
     for event in [
         Event::Stop { id: 1 },
         Event::Grace { id: 1 },
@@ -191,7 +205,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
 
 #[test]
 fn a_session_seen_first_as_over_stays_a_row_with_its_end() {
-    let (over, _) = step(&registered(), Event::Exited { id: 1 });
+    let (over, _) = step(&registered(), Event::Exited { id: 1, served_on: false });
     assert_eq!(over.rows[&1].phase, Phase::Over(Over::Exited));
     assert_eq!(over.rows[&1].tag, "pane-1");
 }
@@ -428,7 +442,7 @@ fn a_caller_in_no_terminal_or_in_one_that_is_not_live_is_outside() {
     let sessions = two_panes();
     let (stopping, _) = step(&sessions, Event::Stop { id: 1 });
     let (killing, _) = step(&stopping, Event::Grace { id: 1 });
-    let over = step(&killing, Event::Exited { id: 1 }).0;
+    let over = step(&killing, Event::Exited { id: 1, served_on: false }).0;
     for door in DOORS {
         // A leftover of a closed pane: in no pane's terminal.
         assert_eq!(
@@ -529,7 +543,7 @@ fn a_session_holds_its_secrets_only_while_it_is_live() {
         PaneSecrets::default(),
         "stopping"
     );
-    let over = step(&live, Event::Exited { id: 1 }).0;
+    let over = step(&live, Event::Exited { id: 1, served_on: false }).0;
     assert_eq!(over.rows[&1].secrets, PaneSecrets::default(), "over");
 }
 

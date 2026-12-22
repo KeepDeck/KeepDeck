@@ -1,14 +1,13 @@
 import { listed } from "../../domain/listed";
-import { formatShare } from "../../domain/usage";
-import type { UsageRow } from "../../domain/usage/history/event";
-import { dimensionKey } from "../../domain/usage/stats/dimensions";
-import { breakdown, rowsIn, statsTotals } from "../../domain/usage/stats/fold";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
-import { displayAmount } from "./statsMeasures";
-import { PERIOD_PHRASES } from "./statsPeriods";
-import { TAB_SPECS } from "./statsTabs";
+import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import { formatShare } from "../usage/format";
+import { sumAmount } from "./statsMeasures";
+import type { GroupName } from "./statsNames";
+import { periodPhrase } from "./statsPeriods";
+import { panelSpec, TAB_SPECS } from "./statsTabs";
+import type { Answered } from "./usageQuestions";
+import { wholeName, workspaceKey, workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
 /**
  * The workspace scope: one menu beside the period switcher — the two
@@ -20,13 +19,21 @@ import { TAB_SPECS } from "./statsTabs";
  * switcher does, and keeps the pick.
  */
 
-/** The option value of "every workspace" — no workspace name can be it. */
-const EVERY = "\0every";
+/** The option value of "every workspace" — no `workspaceKey` is it. */
+const EVERY = "every";
+
+interface Choice extends GroupName {
+  value: string;
+  /** The name in one line, as the closed control says it. */
+  whole: string;
+  /** What picking it narrows to. */
+  workspace: UsedWorkspace | null;
+}
 
 export type ScopeOptionView =
-  | { kind: "every"; value: string; name: string; amount: string }
-  | { kind: "used"; value: string; name: string; amount: string; share: string; bar: number }
-  | { kind: "silent"; value: string; name: string; note: string };
+  | (Choice & { kind: "every"; amount: string })
+  | (Choice & { kind: "used"; amount: string; share: string; bar: number })
+  | (Choice & { kind: "silent"; note: string });
 
 export interface StatsScopeView {
   /** The control's accessible name. */
@@ -43,41 +50,62 @@ export interface StatsScopeView {
   note: string;
 }
 
+/** `menu` is what the core said last of the workspaces used; none on a tab
+ * that does not ask for them, and before the first answer. */
 export function statsScopeView(
-  rows: readonly UsageRow[],
-  input: { tab: StatsTab; period: StatsPeriod; now: number; workspace: string | null; measure: StatsMeasure },
+  menu: Answered<"menu"> | null,
+  input: { tab: StatsTab; repairing?: boolean; picked: UsedWorkspace | null; deck: readonly DeckWorkspace[] },
 ): StatsScopeView {
-  const { tab, period, now, workspace, measure } = input;
-  const inPeriod = rowsIn(rows, statsSpans(period, now).current);
-  const ranked = breakdown(inPeriod, [], (row) => dimensionKey("workspace", row), Infinity, measure);
-  const options: ScopeOptionView[] = [
-    { kind: "every", value: EVERY, name: "All workspaces", amount: displayAmount(statsTotals(inPeriod), measure) },
-    ...ranked.map((group): ScopeOptionView => ({
-      kind: "used",
-      value: group.key,
-      name: group.latest.workspaceName,
-      amount: displayAmount(group, measure),
-      share: formatShare(group.share),
-      bar: group.share,
-    })),
-  ];
-  if (workspace !== null && !ranked.some((group) => group.key === workspace)) {
-    options.push({ kind: "silent", value: workspace, name: workspace, note: `no usage ${PERIOD_PHRASES[period]}` });
+  const { tab, repairing = false, picked, deck } = input;
+  const value = picked === null ? EVERY : workspaceKey(picked.identity);
+  const used = menu?.found.workspaces ?? [];
+  const silent = picked === null || used.some((line) => workspaceKey(line.workspace.identity) === value) ? [] : [picked];
+  const names = workspaceNames([...used.map((line) => line.workspace), ...silent], deck, menu?.last ?? "");
+  const choice = (workspace: UsedWorkspace): Choice => {
+    const key = workspaceKey(workspace.identity);
+    const name = names.get(key) ?? { name: workspace.name, source: null };
+    return { value: key, ...name, whole: wholeName(name), workspace };
+  };
+  const every = { value: EVERY, name: "All workspaces", source: null, whole: "All workspaces", workspace: null };
+  const options: ScopeOptionView[] = [{ kind: "every", ...every, amount: menu === null ? "" : sumAmount(menu.found.sum, menu.question.measure) }];
+  if (menu !== null) {
+    for (const { workspace, sum, share } of used) {
+      options.push({
+        kind: "used",
+        ...choice(workspace),
+        amount: sumAmount(sum, menu.question.measure),
+        share: share === null ? "" : formatShare(share),
+        bar: share ?? 0,
+      });
+    }
   }
-  const idle = TAB_SPECS[tab].scoped !== true;
+  for (const workspace of silent) {
+    options.push({ kind: "silent", ...choice(workspace), note: menu === null ? "" : `no usage ${periodPhrase(menu.question.span)}` });
+  }
+  const idle = panelSpec(tab, repairing).scoped !== true;
   return {
     label: "Scope",
-    value: workspace ?? EVERY,
+    value,
     options,
     idle,
-    clear: workspace === null || idle ? null : "Show every workspace",
+    clear: picked === null || idle ? null : "Show every workspace",
     note: SCOPE_NOTE,
   };
 }
 
+/** The picked workspace as the newest answer knows it: its name, folder and
+ * days can be others than when it was picked. The same object while nothing
+ * about it changed. */
+export function pickedNow(menu: Answered<"menu"> | null, picked: UsedWorkspace | null): UsedWorkspace | null {
+  if (picked === null) return null;
+  const key = workspaceKey(picked.identity);
+  const told = menu?.found.workspaces.find((line) => workspaceKey(line.workspace.identity) === key)?.workspace;
+  return told === undefined || JSON.stringify(told) === JSON.stringify(picked) ? picked : told;
+}
+
 /** The workspace an option stands for — none for every workspace. */
-export function scopeWorkspace(value: string): string | null {
-  return value === EVERY ? null : value;
+export function scopeWorkspace({ options }: StatsScopeView, value: string): UsedWorkspace | null {
+  return options.find((option) => option.value === value)?.workspace ?? null;
 }
 
 const tabList = (tabs: readonly StatsTab[]) =>

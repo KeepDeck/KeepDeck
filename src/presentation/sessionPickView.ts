@@ -1,7 +1,7 @@
 import type { ResumeBlock, SessionPickRow } from "../domain/agents";
 import { baseName } from "../domain/deck";
 import { rowKeyOf } from "../domain/journal/sessionRow";
-import { formatAge } from "../domain/usage/format";
+import { formatAge } from "./format";
 import { resumeBlockReason } from "./sessionResumeView";
 
 /** One item of the "Start from" picker's list: a session, the loading tail

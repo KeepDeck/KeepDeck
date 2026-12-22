@@ -161,7 +161,6 @@ function App({ runtime }: { runtime: AppRuntime }) {
     statsOpen,
     statsTab,
     statsSessions,
-    statsTeams,
     statsView,
     unavailableReasons,
     updateState,
@@ -408,7 +407,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               tab={statsTab}
               onSelectTab={selectStatsTab}
               view={statsView}
-              teams={statsTeams}
+              workspaces={deck.workspaces}
               sessions={statsSessions}
               onClose={closeStats}
               canClose={canCloseDialog}

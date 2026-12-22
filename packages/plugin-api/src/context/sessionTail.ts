@@ -190,11 +190,19 @@ export interface TailWatch {
    * The host holds the latest such record of each file and attaches its
    * fields to every later `calls` record of the SAME file as their
    * `context` ([`carriedRecord`]), so a normalizer reading one call knows
-   * what it ran on without keeping state of its own. Reading a file again
+   * what it ran on without keeping state of its own. A record that states no
+   * time gets the first one after it too, as its `next`. Reading a file again
    * from `since`, the host first restores the last context record before
    * that point, so the first call read is qualified like any other.
    */
   readonly context?: true;
+  /**
+   * Of a `context` record: a name of its own. The host holds the latest one of
+   * each name apart, and attaches its fields as `context.<name>`, beside
+   * those of the record without a name. A row it matches is still there for
+   * the watches that follow, and it is nobody's `next`.
+   */
+  readonly name?: string;
   /**
    * A `calls` record that names another store of the same session — a
    * subagent thread codex writes to a rollout of its own.

@@ -19,7 +19,6 @@ import { useMenuHotkeys } from "./useMenuHotkeys";
 import { useTasksMenuItem } from "./useTasksMenuItem";
 import { useModalRouter } from "./useModalRouter";
 import { useStatsSessions } from "./useStatsSessions";
-import { teamHistory } from "../domain/usage/stats/teams";
 import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
 import { useBoardFolds } from "./tasks/useBoardFolds";
@@ -405,12 +404,6 @@ export function useAppController(runtime: AppRuntime) {
   const handleSelectWorkspace = (id: string) => {
     runtime.application.selectWorkspace(id);
   };
-  /** The session journal's teams, keyed by each workspace slot's current
-   * name — read once per change of the journal or the workspaces. */
-  const statsTeams = useMemo(
-    () => teamHistory(deck.journal.records, new Map(deck.workspaces.map((ws) => [ws.id, ws.name]))),
-    [deck.journal.records, deck.workspaces],
-  );
   const statsSessions = useStatsSessions({
     storeId: runtime.sessionIndex.storeId,
     workspaces: deck.workspaces,
@@ -673,7 +666,6 @@ export function useAppController(runtime: AppRuntime) {
     statsOpen: modal.statsOpen,
     statsTab: modal.statsTab,
     statsSessions,
-    statsTeams,
     statsView,
     unavailableReasons,
     updateState,

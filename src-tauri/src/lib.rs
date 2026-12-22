@@ -54,6 +54,7 @@ mod journal;
 mod exec_once;
 mod keyed_locks;
 mod lifecycle;
+mod limits;
 mod session_machine;
 mod service_client;
 
@@ -68,14 +69,14 @@ mod state;
 mod terminal_core;
 #[cfg(any(test, feature = "host-harness"))]
 mod test_app;
-mod jsonl_log;
-mod price_catalogue;
-mod usage_ledger;
-mod usage_reports;
+mod usage;
+mod usage_restore;
 mod window_frame;
 mod worktree;
 mod worktree_arm;
 
+use keepdeck_usage::domain::port::PriceList;
+use keepdeck_usage::infrastructure::price_list::ModelsDev;
 use serde::Serialize;
 use tauri::Manager as _;
 
@@ -111,6 +112,7 @@ fn app_info<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> AppInfo {
 
 // The shim entry points main() consults before booting Tauri (mcp/shim.rs).
 pub use mcp::shim::{run as run_mcp_shim, shim_mode as mcp_shim_mode};
+pub use usage_restore::run_usage_restore_if_requested;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -150,6 +152,7 @@ pub fn run() {
     // without it the window would stay blank.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
+    let outside = Outside { prices: Some(std::sync::Arc::new(ModelsDev::default())), waits: WAITS };
     compose(builder, move |app| {
         logging::install_panic_hook();
         logging::banner();
@@ -206,11 +209,8 @@ pub fn run() {
         // goes before the webview restores a pane: each one's plugin
         // declares what it still needs the moment it starts.
         plantings_migration::run();
-        // Model prices: the journal the usage ledger is priced from asks
-        // the catalogue once a day, off the main thread.
-        price_catalogue::start(app.handle());
         Ok(())
-    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, WAITS)
+    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, outside)
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -248,6 +248,7 @@ fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunE
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
     ) {
         stop_children(app);
+        app.state::<usage::UsageState>().settle();
     }
 }
 
@@ -288,12 +289,20 @@ const WAITS: Waits = Waits {
     tail_poll: session_tail::POLL_INTERVAL,
 };
 
+/// What the app is given of the world it runs in, the harness and the tests
+/// saying their own.
+struct Outside {
+    /// The makers' prices; without a list nothing is asked of the network.
+    prices: Option<std::sync::Arc<dyn PriceList>>,
+    waits: Waits,
+}
+
 /// The app's own composition: the state it manages, what its setup starts
 /// for the commands to reach — the bridge, the gates, the sessions and
 /// lifecycle machines — and its one list of commands. Built on the window's
 /// builder by [`run`], whose `shell` runs first in setup: what only the
 /// windowed app does — its banner and notifications, the updater, the legacy
-/// migrations, the price catalogue. `home` is the settings folder this copy
+/// migrations. `home` is the settings folder this copy
 /// owns — its claim and its lifecycle journal — taken before anything else
 /// ran ([`single`]): there is no app without it. `window` says how the
 /// window's terminal display is attached: below the page in the windowed
@@ -302,9 +311,9 @@ const WAITS: Waits = Waits {
 /// app; on the test runtime, which has none, the harness's own list.
 /// `page` measures the part of the window's web view its page is laid out
 /// in: AppKit's content layout rect in the windowed app; the whole view on
-/// the test runtime, whose window has no title bar. `waits` is how
-/// long the app waits for what it does not hear of: the app's own, but on
-/// the harness, whose tests say theirs.
+/// the test runtime, whose window has no title bar. `outside` is the list
+/// of prices it asks and how long it waits for what it does not hear of: the
+/// app's own, but on the harness, whose tests say theirs.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
@@ -321,11 +330,11 @@ fn compose<R: tauri::Runtime>(
         + Send
         + Sync
         + 'static,
-    waits: Waits,
+    outside: Outside,
 ) -> tauri::Builder<R> {
+    let Outside { prices, waits } = outside;
     builder
         .manage(history::HistoryIndex::default())
-        .manage(usage_ledger::UsageLedgerState::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
         .manage(worktree::RepoLocks::default())
@@ -373,7 +382,8 @@ fn compose<R: tauri::Runtime>(
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
             // state, so the order of `manage` calls cannot make either lose it.
-            session_machine::link(&sessions, lifecycle.requester());
+            let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
+            session_machine::link(&sessions, lifecycle.requester(), usage.on_pane_over());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
@@ -394,6 +404,7 @@ fn compose<R: tauri::Runtime>(
             // The role catalog, read at once: the page waits for it before
             // anything that reads roles starts.
             let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
+            let limits = tauri::async_runtime::block_on(async { limits::LimitsState::start() });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
@@ -421,6 +432,8 @@ fn compose<R: tauri::Runtime>(
             app.manage(core);
             app.manage(sessions);
             app.manage(roles);
+            app.manage(limits);
+            app.manage(usage);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
             // so it opens only now. The lock and the door live as managed
@@ -531,18 +544,33 @@ fn compose<R: tauri::Runtime>(
             state::settings_save,
             state::settings_quarantine,
             state::settings_snapshot,
-            state::usage_cache_load,
-            state::usage_cache_save,
-            state::achievements_load,
-            state::achievements_save,
-            state::digest_load,
-            state::digest_save,
-            usage_ledger::usage_ledger,
-            usage_ledger::usage_book_calls,
-            usage_ledger::usage_since,
-            usage_reports::usage_reports_load,
-            usage_reports::usage_reports_append,
-            usage_reports::usage_reports_compact,
+            usage::usage_subscribe,
+            usage::usage_ask,
+            usage::usage_page_listens,
+            usage::usage_awards_shown,
+            usage::usage_digest_shown,
+            usage::usage_reported,
+            usage::usage_bound,
+            usage::usage_teams_known,
+            usage::usage_book_calls,
+            usage::usage_since,
+            usage::usage_backups,
+            usage::usage_saved_totals,
+            usage::usage_page_reads,
+            usage::usage_files_read,
+            usage::usage_end_answered,
+            usage::usage_repair_apply,
+            usage::usage_repair_keep,
+            usage::usage_repair_undo,
+            limits::limits_subscribe,
+            limits::limits_source,
+            limits::limits_agent_runs,
+            limits::limits_page_hidden,
+            limits::limits_claim,
+            limits::limits_pane_anew,
+            limits::limits_read_ended,
+            limits::limits_announced,
+            limits::limits_peaks,
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,
@@ -617,6 +645,8 @@ fn compose<R: tauri::Runtime>(
             session_tail::usage_link_session_file,
             session_tail::usage_unwatch_session_file,
             session_tail::usage_read_store_cold,
+            session_tail::usage_read_every_row,
+            session_tail::usage_read_end,
             rpc_child::plugin_rpc_request,
             rpc_child::plugin_rpc_stop,
             plugin_permissions::plugin_permissions_resolve,
@@ -699,7 +729,7 @@ mod tests {
             window,
             screens,
             page,
-            Waits { window_quiet: std::time::Duration::from_millis(50), ..WAITS },
+            Outside { prices: None, waits: Waits { window_quiet: std::time::Duration::from_millis(50), ..WAITS } },
         )
         .build(test_app::context())
         .expect("the app builds on the test runtime")
@@ -1025,6 +1055,10 @@ mod tests {
         "TasksState",
         // `let roles = … roles::RolesState::start() …; app.manage(roles);`
         "RolesState",
+        // `let limits = … limits::LimitsState::start() …; app.manage(limits);`
+        "LimitsState",
+        // `let usage = … usage::UsageState::start(prices) …; app.manage(usage);`
+        "UsageState",
         // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
         "Arrangement",
         // `window_frame::start(app, …)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, …)`

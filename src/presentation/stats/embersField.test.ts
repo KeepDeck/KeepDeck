@@ -84,7 +84,7 @@ describe("fieldSize", () => {
 });
 
 describe("fieldRuns", () => {
-  it("holds still offscreen, or for a reader who asked for less motion", () => {
+  it("holds still at rest, or for a reader who asked for less motion", () => {
     expect(fieldRuns(false, false)).toBe(true);
     expect(fieldRuns(true, false)).toBe(false);
     expect(fieldRuns(false, true)).toBe(false);

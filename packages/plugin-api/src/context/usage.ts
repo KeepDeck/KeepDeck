@@ -103,11 +103,13 @@ export const PERIOD_MINUTES = {
 } as const;
 
 /**
- * Where a window lies — the contract's one definition of it, read by the
- * host to place a window on the calendar and open to every plugin: from the
- * start the plugin stated, else its length back from the reset. None without
- * a reset, without a start or a length, or when the start is not before the
- * reset — a window of no time has nowhere to be drawn.
+ * Where a window lies — the contract's definition of it: from the start the
+ * plugin stated, else its length back from the reset. None without a reset,
+ * without a start or a length, or when the start is not before the reset — a
+ * window of no time has nowhere to be drawn.
+ *
+ * @deprecated The host places the windows itself and calls it no more. It
+ * stays for plugins built against it.
  */
 export function windowBounds(
   window: Pick<UsageWindow, "resetsAt" | "startsAt" | "windowMinutes">,
@@ -283,8 +285,20 @@ export interface UsageCall {
    * of one count. The host books what the total adds over the calls it
    * booked for the session in between, never less than nothing; a count
    * that began before the deck saw the session only sets where it stands.
+   *
+   * `until` (unix ms) is up to when a call dated after `at` may be in the
+   * total: an agent that ends writes its last calls and its total in no
+   * order. The host counts such a call as held if the total has room for it.
+   * Absent, no call dated after the total is in it.
+   *
+   * `running` is how long the processes of the count ran by then, in ms,
+   * `started` the date of the last record before the total that says one of
+   * them started, and `latest` the latest the total can have been written:
+   * `until` can be hours before that. A process that is killed leaves no
+   * total, and by these three the host tells the calls no total will ever
+   * hold. Without `running` it takes them for held.
    */
-  tally?: { began: number };
+  tally?: { began: number; until?: number; latest?: number; running?: number; started?: number };
 }
 
 /** What one bridge report normalizes into. `account: null` means the report
@@ -404,6 +418,66 @@ export interface UsageTail {
   sweep?(): Promise<readonly string[]>;
 }
 
+/** One row out of a session's own file, as the declaration asked for it. */
+export interface StoreRow {
+  /** Which of the watches it is carried by. */
+  readonly watch: number;
+  /** The fields that watch named, under the names it named them. */
+  readonly record: Record<string, unknown>;
+}
+
+/** What a process of the session counted when it left. */
+export interface SessionTotal {
+  /** When the count began, unix ms. */
+  began: number;
+  /** One for each model: the calls [`AgentUsage.normalize`] makes of this
+   * row, without `until`. */
+  counts: UsageCall[];
+  /** The date of the last dated row before it, of any kind; null when that
+   * is missing or cannot be read. */
+  behind: number | null;
+  /** The same of the next one behind it in the file, not in time. */
+  next: number | null;
+  /** How long the processes of the count ran by then, in ms. */
+  running: number | null;
+}
+
+/** A row that says the session was started, or something like it: what counts
+ * as a start is the host's to say. */
+export interface SessionStart {
+  at: number | null;
+  /** How, in the agent's own word; empty where it says none. */
+  name: string;
+}
+
+export type SessionRow = ({ kind: "total" } & SessionTotal) | ({ kind: "start" } & SessionStart);
+
+/** Where an agent's sessions have their files. */
+export interface SessionFiles {
+  /** By a session's id, those that can be its own, the likeliest first. */
+  readonly bySession: ReadonlyMap<string, readonly string[]>;
+  /** Every folder they can be in was listed: a session that is not here has
+   * none any more. */
+  readonly complete: boolean;
+}
+
+/**
+ * For an agent that reports running totals ([`UsageCall.tally`]): how all of
+ * them, and each start of a process, are read out of a session's own file.
+ *
+ * The host asks for it where its books hold more than the totals explain:
+ * only the file tells a call counted twice from one a killed process made.
+ */
+export interface UsageProof {
+  /** Which rows are needed. Every one is handed over, and one row to one
+   * watch: the first that matches. */
+  readonly watches: readonly TailWatch[];
+  /** The files of every session there is. */
+  files(): Promise<SessionFiles>;
+  /** What the rows of one file say, in its order. */
+  read(rows: readonly StoreRow[]): SessionRow[];
+}
+
 /** The usage half of an agent contribution.
  *
  * BUILT-IN (in-process) agents only for now: the external tier does not
@@ -417,6 +491,8 @@ export interface AgentUsage {
   /** Follow the session file named by this agent's bindings (the binding's
    * transcriptPath is the file), carrying the records this declares. */
   tail?: UsageTail;
+  /** Reads a session's running totals whole, for one that reports any. */
+  proof?: UsageProof;
   /** Account limits: the host calls `read` on a slow interval while one of
    * this agent's panes is live (and once at boot), and hands what came back
    * to `normalize`. `read` is the plugin's own fetch, through its services —
@@ -507,7 +583,11 @@ export interface CarriedRecord {
    * file (the model codex's calls run on, kimi's real model id) — null when
    * the file has shown none yet. */
   context: Record<string, unknown> | null;
-  /** The record's own time, unix ms, when it carries one. */
+  /** The fields of the first `context` watch record AFTER it in the same
+   * file, for a `calls` record that states no time of its own: it was written
+   * by then. Null when there was none yet as the file was read. */
+  next: Record<string, unknown> | null;
+  /** The record's own time, unix ms; for one that states none, the file's. */
   at: number | undefined;
   /** Where it sits in its store. */
   ref: RecordRef | null;
@@ -528,6 +608,7 @@ export function carriedRecord(payload: unknown): CarriedRecord | null {
     record: event.record,
     lane: lane === "status" || lane === "usage" || lane === "calls" ? lane : null,
     context: isJsonRecord(event.context) ? event.context : null,
+    next: isJsonRecord(event.next) ? event.next : null,
     at: instantOf(payload.sourceAt),
     ref: file !== undefined && offset !== undefined ? { file, offset } : null,
   };

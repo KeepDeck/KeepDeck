@@ -8,6 +8,7 @@ import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
 import { field } from "../testing/host/tails";
+import { limitsClaim } from "../ipc/limits";
 import { TAIL_RETRY_MS } from "./usageChannelTails";
 
 /**
@@ -28,8 +29,13 @@ describe("the usage channel, on the host", () => {
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
   const usage = (payload: Record<string, unknown>) => ({ type: "usage.report", payload });
-  const paneUsage = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
-  const account = (d: Deck) => d.runtime.usageManager.getSnapshot().accounts.get("stub");
+  const paneUsage = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
+  /** The stub's account as the page is told of it. */
+  const account = (d: Deck) => d.runtime.limits.getSnapshot()?.agents.find((known) => known.agent === "stub");
+  const pcts = (d: Deck) => {
+    const known = account(d)?.account;
+    return known?.kind === "reported" ? known.windows.map((window) => window.usedPct) : null;
+  };
   const tailsOf = (paneId: string, mark = 0) => tails.tailsOf(host(), paneId, mark);
   const unwatches = (paneId: string, mark = 0) => tails.unwatches(host(), paneId, mark);
   const followed = (paneId: string) => tails.followed(host(), paneId);
@@ -52,7 +58,9 @@ describe("the usage channel, on the host", () => {
       const d = await open();
       const { paneId } = await d.agentUp();
       expect(await d.report(paneId, usage({ limits: { usedPct: 30 } }))).toBe(204);
-      expect(account(d)).toMatchObject({ kind: "reported", sourcePaneId: paneId, windows: [expect.objectContaining({ usedPct: 30 })] });
+      await until("the page is told of it", () => account(d) !== undefined);
+      expect(pcts(d)).toEqual([30]);
+      expect(callsOf(host(), "limits_claim")).toEqual([{ claim: expect.objectContaining({ agent: "stub", pane: paneId, replay: false }) }]);
     });
 
     it("carries a record of the pane's file into its numbers", async () => {
@@ -72,7 +80,7 @@ describe("the usage channel, on the host", () => {
       await d.type(paneId, 'record {"type":"usage","calls":["call-1"]}');
       await until("its calls are booked", () => callsOf(host(), "usage_book_calls", mark).length > 0);
       expect(callsOf(host(), "usage_book_calls", mark)).toEqual([
-        { entry: expect.objectContaining({ batch: expect.objectContaining({ agent: "stub", sessionId: session, calls: [expect.objectContaining({ id: "call-1" })] }) }) },
+        { reports: [expect.objectContaining({ agent: "stub", named: session, held: "s-moved", calls: [expect.objectContaining({ id: "call-1" })] })] },
       ]);
     });
 
@@ -81,9 +89,11 @@ describe("the usage channel, on the host", () => {
       const { paneId } = await d.agentUp();
       expect(await d.report(paneId, usage({ usedPct: 20, limits: { usedPct: 30 } }))).toBe(204);
       expect(paneUsage(d, paneId)).toBeDefined();
+      await until("the page is told of the account", () => account(d) !== undefined);
       await d.closeAgent(paneId);
       expect(paneUsage(d, paneId)).toBeUndefined();
-      expect(account(d)).toMatchObject({ windows: [expect.objectContaining({ usedPct: 30 })] });
+      expect(callsOf(host(), "limits_pane_anew")).toContainEqual({ pane: paneId });
+      expect(pcts(d)).toEqual([30]);
     });
   });
 
@@ -249,14 +259,26 @@ describe("the usage channel, on the host", () => {
 
   describe("the account's limits", () => {
     const limits = (usedPct: number, sourceAt = Date.now()): LimitsRead => ({ body: JSON.stringify({ usedPct }), sourceAt });
+    let probes = 0;
+    /** Wait until the limits' machine has decided on all the page told it by
+     * this call, and asked the page for what it made of that: it takes what
+     * it is told in order and asks before it goes on, so a claim for an agent
+     * nobody runs, told last, shows only after it. A round trip would not do:
+     * a read is asked for by the app itself. */
+    const limitsDecided = async (d: Deck) => {
+      const agent = `probe-${(probes += 1)}`;
+      const account = { kind: "unavailable" as const, reportedAt: Date.now() };
+      await limitsClaim({ agent, pane: null, account, witness: { kind: "notNeeded" }, replay: false, takenAt: null });
+      await until("the limits have what was told last", () => d.runtime.limits.getSnapshot()?.agents.some((known) => known.agent === agent) === true);
+    };
 
     it("reads its plugin's limits at boot, and an agent starting right after asks nothing more", async () => {
       let reads = 0;
       const d = await open({ limitsRead: () => ((reads += 1), Promise.resolve(limits(25))) });
       await until("the boot read is in", () => account(d) !== undefined);
-      expect(account(d)).toMatchObject({ kind: "reported", windows: [expect.objectContaining({ usedPct: 25 })] });
+      expect(pcts(d)).toEqual([25]);
       await d.agentUp();
-      await roundTrip();
+      await limitsDecided(d);
       expect(reads).toBe(1);
     });
 
@@ -265,7 +287,7 @@ describe("the usage channel, on the host", () => {
       const d = await open({
         limitsRead: () => ((reads += 1), reads === 1 ? Promise.reject(new Error("HTTP 401")) : Promise.resolve(limits(25))),
       });
-      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits boot fetch failed").length === 1);
+      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits cannot be read: HTTP 401").length === 1);
       await d.agentUp();
       await until("a live pane's read", () => reads === 2);
       await until("its answer is in", () => account(d) !== undefined);
@@ -295,18 +317,18 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is out", () => answers.length === 1);
       // A live pane asks while the boot read is out: it waits for it.
       await d.agentUp();
-      await roundTrip();
+      await limitsDecided(d);
       expect(answers).toHaveLength(1);
       answers[0]?.reject(new Error("HTTP 401"));
       await until("the live read follows", () => answers.length === 2);
       // The page shown again while that read is out asks nothing more.
       document.dispatchEvent(new Event("visibilitychange"));
-      await roundTrip();
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       const seen = Date.now() - 2_000;
       answers[1]?.resolve(limits(20, seen));
-      await until("it is in", () => field(account(d), "reportedAt") === seen);
-      await roundTrip();
+      await until("it is in", () => account(d)?.reportedAt === seen);
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       expect(most).toBe(1);
     });
@@ -327,9 +349,10 @@ describe("the usage channel, on the host", () => {
       const path = sweptFile({ type: "usage", limits: { usedPct: 40 }, timestamp: written.toISOString() });
       const d = await open({ sweep: [path] });
       await until("the account is read from it", () => account(d) !== undefined);
-      expect(account(d)).toMatchObject({ kind: "reported", reportedAt: written.getTime(), windows: [expect.objectContaining({ usedPct: 40 })] });
+      expect(account(d)?.reportedAt).toBe(written.getTime());
+      expect(pcts(d)).toEqual([40]);
       // No pane: nothing to book it to but the account.
-      expect(d.runtime.usageManager.getSnapshot().panes.size).toBe(0);
+      expect(d.runtime.paneUsage.getSnapshot().panes.size).toBe(0);
       expect(callsOf(host(), "usage_read_store_cold")).toEqual([{ path, watches: [expect.objectContaining({ lane: "usage" })] }]);
       // Once a launch: its plugin coming back declares the sweep again, and
       // nothing is read again.
@@ -345,7 +368,7 @@ describe("the usage channel, on the host", () => {
       const age = Math.floor(statSync(path).mtimeMs);
       const d = await open({ sweep: [path] });
       await until("the account is read from it", () => account(d) !== undefined);
-      expect(Math.floor(Number(field(account(d), "reportedAt")))).toBe(age);
+      expect(Math.floor(account(d)?.reportedAt ?? 0)).toBe(age);
     });
   });
 });

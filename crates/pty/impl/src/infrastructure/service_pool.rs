@@ -296,8 +296,10 @@ impl Lease {
     }
 
     /// Cleanup of an abandoned preparation is bounded even when the page
-    /// disappears before it can request the actual terminal.
-    pub(super) async fn finish(self) {
+    /// disappears before it can request the actual terminal. Whether the
+    /// server goes on without this client, as [`Lease::release`] says it; one
+    /// kept for the next client does.
+    pub(super) async fn finish(self) -> bool {
         if self.transfer.is_some() {
             tokio::spawn(async move {
                 if let Some((_, signal)) = &self.transfer {
@@ -305,8 +307,9 @@ impl Lease {
                 }
                 self.release().await;
             });
+            true
         } else {
-            self.release().await;
+            self.release().await
         }
     }
 
@@ -328,11 +331,14 @@ impl Lease {
     }
 
     /// The delivery thread waits for cleanup before announcing Exited.
-    pub async fn release(mut self) {
+    /// Whether a server goes on: this one, for its other clients, or already
+    /// the next.
+    pub async fn release(mut self) -> bool {
         self.released = true;
         let mut states = self.group.machine.state();
         self.group.machine.send(Event::Release(self.ticket));
-        drop(states.wait_for(|at| at.value.retired(self.ticket)).await);
+        let retired = states.wait_for(|at| at.value.retired(self.ticket)).await;
+        retired.map_or(true, |at| at.value.runs())
     }
 }
 

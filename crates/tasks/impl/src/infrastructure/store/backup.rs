@@ -9,10 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use diesel::prelude::*;
-use diesel::sql_types::Text;
+use keepdeck_sqlite::Depth;
 
-use super::db;
 use super::error::{refused, DiskStep, Result, StoreError};
 
 pub const BACKUP_DIR: &str = "backups";
@@ -109,27 +107,23 @@ pub fn take_before(db_path: &Path, dir: &Path, migration: &str) -> Result<PathBu
 /// A checked copy put at `path`, its name: a backup, or the copy taken
 /// before a step.
 fn place(copy: &Path, path: &Path) -> Result<()> {
-    std::fs::rename(copy, path).map_err(|e| refused(DiskStep::PlaceCopy, path, &e))
+    Ok(keepdeck_sqlite::place_copy(copy, path)?)
 }
 
 /// A consistent copy of the database at `db_path`, written beside `name`
-/// in `dir` as a `.tmp` — on a connection of its own, so the store's
-/// writes are never held up. Not yet checked: what it becomes is the
-/// caller's, once it passes (`verify`).
+/// in `dir` as a `.tmp`, the store's writes never held up. Not yet checked:
+/// what it becomes is the caller's, once it passes (`verify`).
 fn snapshot(db_path: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
     super::make_folder(dir)?;
     let tmp = dir.join(format!("{name}.tmp"));
-    let _ = std::fs::remove_file(&tmp);
-    let mut source = db::open_read_only(db_path)?;
-    diesel::sql_query("VACUUM INTO ?").bind::<Text, _>(tmp.to_string_lossy().into_owned()).execute(&mut source)?;
-    drop(source);
+    keepdeck_sqlite::copy(db_path, &tmp)?;
     Ok(tmp)
 }
 
 /// Whether a copy passes the check — damaged (Corrupt), or not checkable
 /// now (Busy, Io) said apart.
 fn check(copy: &Path) -> Result<()> {
-    db::open_read_only(copy).and_then(|mut conn| db::quick_check(&mut conn))
+    Ok(keepdeck_sqlite::check(copy, Depth::Quick)?)
 }
 
 /// Whether a candidate copy just written passes the check — and, when it
@@ -172,4 +166,30 @@ pub fn verified(dir: &Path) -> Result<Vec<Backup>> {
         .into_iter()
         .filter(|backup| check(&backup.path).is_ok())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_is_missing_unreadable_or_none_says_which_and_leaves_no_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, backups) = (dir.path().join("tasks.db"), dir.path().join(BACKUP_DIR));
+        // Not there: the disk's refusal at opening it, the place first in its
+        // words — and nothing is made where it was to be.
+        match take(&db, &backups, 1) {
+            Err(StoreError::Io { step: DiskStep::OpenToRead, detail }) => assert!(detail.starts_with(&db.display().to_string()), "{detail}"),
+            other => panic!("expected the refusal to open, got {other:?}"),
+        }
+        assert!(!db.exists());
+        // There, but not a database.
+        std::fs::write(&db, b"garbage that is not sqlite at all, for sure").unwrap();
+        assert!(matches!(take(&db, &backups, 2), Err(StoreError::Corrupt { .. })));
+        // There, and not this person's to read.
+        std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(matches!(take(&db, &backups, 3), Err(StoreError::Io { step: DiskStep::Database, .. })));
+        assert_eq!(list(&backups).unwrap(), []);
+    }
 }

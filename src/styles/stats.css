@@ -46,6 +46,13 @@
   padding-right: 12px;
 }
 
+/* What was picked before, while the new pick is answered: quieter only when
+   that takes long enough to be seen. */
+.stats__tabpanel--old {
+  opacity: 0.6;
+  transition: opacity 0.12s 0.25s;
+}
+
 /* A tab that scrolls its own rows takes the room left under a warning: the
    panel lays it out rather than scrolling it by the warning's height. */
 .stats__tabpanel--fill {
@@ -156,6 +163,11 @@
   white-space: nowrap;
 }
 
+.stats__scope-name small {
+  margin-left: 6px;
+  color: var(--kd-text-3);
+}
+
 .stats__scope-bar {
   height: 4px;
   overflow: hidden;
@@ -236,13 +248,39 @@
   font-size: var(--kd-font-small);
 }
 
-/* The Overview's headline band: one tile, the spend leading and the plain
-   figures beside it — EVERY block in the dialog sits on the concept's tile,
-   a step down from the dialog's float surface, no border. Depth by
-   lightness, the chrome's rule. */
+.stats__backups {
+  flex: none;
+  max-height: 40%;
+  margin-top: 12px;
+  overflow-y: auto;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.stats__backups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stats__backups li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.stats__backups li button {
+  margin-left: auto;
+}
+
+/* The Overview's band: one tile of five equal cells, all of it leading and
+   what it is made of beside it — EVERY block in the dialog sits on the
+   concept's tile, a step down from the dialog's float surface, no border.
+   Depth by lightness, the chrome's rule. */
 .stats__band {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin-bottom: 12px;
   border-radius: var(--kd-radius-tile);
   background: var(--kd-tile);
@@ -251,7 +289,6 @@
 .stats__figure {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 4px;
   min-width: 0;
   padding: 14px 18px;
@@ -268,11 +305,13 @@
   text-transform: uppercase;
 }
 
-/* The spend leads on the scale's top step; the plain figures sit a step
-   below it — the hierarchy stays inside the three sizes the chrome has. */
+/* The first leads on the scale's top step; the others sit a step below it —
+   the hierarchy stays inside the three sizes the chrome has. One line height
+   for both, so the five stand on one line. */
 .stats__figure-value {
   color: var(--kd-text);
   font-size: var(--kd-font-normal);
+  line-height: 22px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -290,6 +329,9 @@
 }
 
 .stats__change {
+  /* The arrow stays with its number. */
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -407,6 +449,17 @@
   white-space: nowrap;
 }
 
+/* What the bars do not show apart, under a thin line across the card. */
+.stats__chart-tip-row--apart {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--kd-seam);
+}
+
 /* What a price does not cover in the step — said, never drawn as $0. */
 .stats__chart-tip-note {
   grid-column: 1 / -1;
@@ -414,19 +467,35 @@
   color: var(--kd-text-3);
 }
 
-.stats__coverage {
-  margin: 8px 2px 20px;
-  color: var(--kd-text-3);
-  font-size: var(--kd-font-small);
-  line-height: 1.4;
-}
-
 .stats__section + .stats__section {
   margin-top: 22px;
 }
 
-/* The Overview's three short lists under the chart: where, on what, and how
-   close the limits are — name and money, the rank being the picture. */
+/* The Overview's three short lists under the chart, in one tile: where, on
+   what, and how close the limits are — name and money, the rank being the
+   picture. The limits are wider, or a narrow window leaves their bars no
+   room. A seam is as tall as the tallest list, and the tile's padding keeps
+   it off the edges. */
+.stats__lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr);
+  margin-top: 12px;
+  padding: 12px 0;
+  border-radius: var(--kd-radius-tile);
+  background: var(--kd-tile);
+}
+
+.stats__lists > .stats__top {
+  padding: 0 14px;
+  border-radius: 0;
+  background: none;
+}
+
+.stats__lists > .stats__top + .stats__top {
+  border-left: 1px solid var(--kd-seam);
+}
+
+/* The week's short lists, a card each. */
 .stats__glance {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -507,15 +576,12 @@
   color: var(--kd-text-3);
 }
 
-/* The window line's columns, read by the lines under it too: an age starts
-   under the provider's name, a forecast under the bar — set once, they
-   cannot drift apart. */
+/* The window line's columns, read by a forecast under the bar too — set
+   once, they cannot drift apart. */
 .stats__glance-provider {
-  --glance-name: 82px;
+  --glance-name: 110px;
   --glance-label: 34px;
   --glance-gap: 8px;
-  --glance-dot: 13px;
-  --glance-dot-gap: 6px;
 }
 
 .stats__glance-provider + .stats__glance-provider {
@@ -531,17 +597,17 @@
   color: var(--kd-text-2);
 }
 
-/* A reset window dims, its line's report age aside: that belongs to the
-   provider, and an old report must stay as loud as it was. */
-.stats__glance-window--expired > :not(.stats__glance-agent--age) {
+/* A reset window dims, the provider's name and its report's age aside: they
+   are of every window, and an old report must stay as loud as it was. */
+.stats__glance-window--expired > :not(.stats__glance-agent) {
   opacity: 0.55;
 }
 
 .stats__glance-agent {
   display: inline-flex;
   align-items: center;
-  gap: var(--glance-dot-gap);
-  overflow: hidden;
+  gap: 6px;
+  min-width: 0;
   color: var(--kd-text);
   font-weight: 600;
   white-space: nowrap;
@@ -549,8 +615,14 @@
 
 .stats__glance-agent svg {
   flex: none;
-  width: var(--glance-dot);
-  height: var(--glance-dot);
+  width: 13px;
+  height: 13px;
+}
+
+.stats__glance-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stats__glance-label {
@@ -578,17 +650,12 @@
   line-height: 1.35;
 }
 
-/* A provider's stale report age, starting where its name does; the
-   stale level colours it. */
+/* A provider's stale report age, beside its name and never cut; the stale
+   level colours it. */
 .stats__glance-age {
-  padding-left: calc(var(--glance-dot) + var(--glance-dot-gap));
+  flex: none;
+  font-size: var(--kd-font-small);
   font-weight: 400;
-}
-
-.stats__glance-age--line {
-  display: block;
-  padding-bottom: 5px;
-  line-height: 1.35;
 }
 
 .stats__section h3 {
@@ -604,21 +671,12 @@
    FIXED numeric tracks, so the columns line up down the table (a
    content-sized track would let each row pick its own positions).
    The tab is a column as tall as its panel: the table's rows scroll in
-   their own window while the choices, the column heads and the notes
-   stay put. */
+   their own window while the choices and the column heads stay put. */
 .stats__bd-panel {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
-}
-
-/* The notes stand at the panel's foot, wherever the table ends: a group
-   opened or closed, or another period, moves the rows — never the words
-   under them. */
-.stats__bd-notes {
-  flex: none;
-  margin-top: auto;
 }
 
 .stats__bd-head {
@@ -653,6 +711,13 @@
   color: var(--kd-text);
 }
 
+.stats__choices button:disabled {
+  background: transparent;
+  color: var(--kd-text-3);
+  opacity: 0.4;
+  cursor: default;
+}
+
 .stats__bd {
   display: flex;
   flex-direction: column;
@@ -675,7 +740,7 @@
 
 .stats__bd-row {
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.6fr) 84px 64px 64px 88px 56px;
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.4fr) 84px 84px 64px 64px 72px 56px;
   align-items: center;
   gap: 12px;
   min-height: 38px;
@@ -806,18 +871,139 @@
   font-weight: 600;
 }
 
-/* A narrow window keeps what a row is for — its name, share and money —
-   and the glance's three lists stack. */
+.stats__repair-notice {
+  display: flex;
+  gap: 8px;
+}
+
+.stats__repairs {
+  align-self: flex-start;
+  margin-top: 8px;
+  font-size: var(--kd-font-small);
+}
+
+/* Usage that was counted twice, in the place of a tab. */
+.stats__repair {
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
+.stats__repair h3 {
+  margin: 16px 0 6px;
+  color: var(--kd-text);
+}
+
+.stats__repair-line,
+.stats__repair-decided {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: var(--kd-radius-tile);
+  background: var(--kd-tile);
+}
+
+.stats__repair-line label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stats__repair b {
+  color: var(--kd-text);
+}
+
+.stats__repair-line table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+}
+
+.stats__repair-line th {
+  padding: 3px 0;
+  color: var(--kd-text-3);
+  font-weight: 400;
+  text-align: left;
+}
+
+.stats__repair-line td,
+.stats__repair-line th + th {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats__repair-line > p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+
+.stats__repair-total {
+  color: var(--kd-text);
+  font-weight: 600;
+}
+
+.stats__repair-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.stats__repair-decided {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 12px;
+}
+
+/* A narrow window keeps what a row is for — its name, share, amount, cache
+   reads and change —
+   the short lists stack, and the band's cells become lines: name left,
+   figure in the middle, the small text right. */
 @media (max-width: 980px) {
   .stats__bd-row {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px 64px;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px 84px 64px;
   }
 
-  .stats__bd-row > :nth-child(n + 5) {
+  .stats__bd-row > :nth-child(n + 6) {
     display: none;
   }
 
-  .stats__glance {
+  .stats__glance,
+  .stats__lists,
+  .stats__band {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats__figure {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 12px;
+    padding: 7px 14px;
+  }
+
+  .stats__figure + .stats__figure {
+    border-top: 1px solid var(--kd-seam);
+    border-left: 0;
+  }
+
+  .stats__figure > .stats__figure-caption {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .stats__lists {
+    padding: 0;
+  }
+
+  .stats__lists > .stats__top {
+    padding: 12px 0;
+    margin: 0 12px;
+  }
+
+  .stats__lists > .stats__top + .stats__top {
+    border-top: 1px solid var(--kd-seam);
+    border-left: 0;
   }
 }

@@ -560,6 +560,30 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect((await reportedSteps()).map((step) => step.id)).toEqual(["msg_a@100", "msg_a@300"]);
     });
 
+    it("gives a step the same call id in the process that takes over from one replaced, and none to a step it did not hear begin", async () => {
+      const step = (bus: ReturnType<typeof createBus>) => {
+        bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_a", model: probe, started: 100 });
+        bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) });
+      };
+      const first = createContext();
+      const stop = await setup(first.context);
+      first.bus.push("session.created", { sessionID: "ses_a" });
+      step(first.bus);
+      expect((await reportedSteps()).map((one) => one.id)).toEqual(["msg_a@100"]);
+      stop?.();
+      // The plugin loaded fresh, in a process of its own, knowing nothing of
+      // what the one before it said.
+      vi.resetModules();
+      const { setupV2 } = await import("../resources/keepdeck-plugin/opencode-v2.js");
+      ({ drained } = await import("../resources/keepdeck-plugin/keepdeck-bridge.js"));
+      const second = createContext();
+      const cleanup = await setupV2(second.context);
+      if (typeof cleanup === "function") cleanups.push(cleanup);
+      second.bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_begun_before", tokens: tokens(7) });
+      step(second.bus);
+      expect((await reportedSteps()).map((one) => one.id)).toEqual(["msg_a@100", "msg_a@100"]);
+    });
+
     it("leaves a step of the conversation it moved away from out of the new one", async () => {
       const { context, bus } = createContext();
       await setup(context);

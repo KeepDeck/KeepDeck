@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { sessionClaimant, type Pane, type SessionClaimKey } from "../domain/deck";
 import type { StatsSessions } from "./useStatsView";
 
@@ -10,8 +10,8 @@ import type { StatsSessions } from "./useStatsView";
  * holds any longer (it closed while the row was on screen) opens nothing.
  *
  * `held` stays the same function until the panes, or which of them are
- * blocked, change: the Breakdown folds the whole ledger anew for a new one,
- * and the app renders many times a second while agents work.
+ * blocked, change, and `reveal` always: Breakdown draws its rows anew for a
+ * new one, and the app renders many times a second while agents work.
  */
 export function useStatsSessions(deps: {
   storeId?: (agent: string) => string;
@@ -26,13 +26,14 @@ export function useStatsSessions(deps: {
     [workspaces, blocked, storeId],
   );
   const held = useCallback((session: SessionClaimKey) => claimantOf(session) !== null, [claimantOf]);
-  return {
-    held,
-    reveal: (session) => {
-      const claimant = claimantOf(session);
-      if (claimant === null) return;
-      deps.closeStats();
-      deps.showPane(claimant.wsId, claimant.pane.id);
-    },
-  };
+  const latest = useRef({ claimantOf, closeStats: deps.closeStats, showPane: deps.showPane });
+  latest.current = { claimantOf, closeStats: deps.closeStats, showPane: deps.showPane };
+  const reveal = useCallback((session: SessionClaimKey) => {
+    const { claimantOf, closeStats, showPane } = latest.current;
+    const claimant = claimantOf(session);
+    if (claimant === null) return;
+    closeStats();
+    showPane(claimant.wsId, claimant.pane.id);
+  }, []);
+  return { held, reveal };
 }

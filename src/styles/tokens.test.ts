@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
-import * as chart from "../domain/usage/chartPalette";
+import * as chart from "../presentation/stats/chartPalette";
 import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { readStyles, ruleBody, STYLES_DIR, stripComments } from "./testSupport";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -211,7 +211,6 @@ describe("the design tokens", () => {
   it("draw the chart's chrome in the chrome's tokens", () => {
     const pairs: [string, string][] = [
       [chart.CHART_TICK_INK, "--kd-text-4"],
-      [chart.CHART_LEGEND_INK, "--kd-text-3"],
       [chart.CHART_ITEM_INK, "--kd-text-2"],
       [chart.CHART_LABEL_INK, "--kd-text-4"],
       [chart.CHART_TOOLTIP_BG, "--kd-float"],

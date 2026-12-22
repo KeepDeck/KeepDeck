@@ -106,7 +106,7 @@ function mergeNeeds(a: Need | null, b: Need): Need {
 
 /**
  * The single owner of the session-search index's freshness policy — the
- * sibling of `usageManager` and `agentStatusTracker`. Surfaces (the history
+ * sibling of `paneUsage` and `agentStatusTracker`. Surfaces (the history
  * browser, the spawn dialog's picker) only declare a need via
  * `ensureFresh`; which stores to walk, when to coalesce two needs into one
  * pass, how to chain a wider need behind a running narrow one, and how long

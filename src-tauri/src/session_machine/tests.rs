@@ -5,6 +5,7 @@
 
 use super::{link, OpenError, SessionMachine, Stopped};
 use crate::lifecycle::{AppDoors, Lifecycle};
+use crate::rpc_child::managed_tests::AnyScreen;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::terminal_core::recording::RecordingWindow;
@@ -17,14 +18,15 @@ use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
+use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
+use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
 use std::time::Duration;
 
-fn ws() -> WorkspaceId {
+pub(crate) fn ws() -> WorkspaceId {
     WorkspaceId("ws-a".into())
 }
 
@@ -53,27 +55,27 @@ fn deck(cwd: &str) -> DeckFacts {
     }
 }
 
-/// The stores' doors, unasked here: no test of this module cleans.
+/// The stores' doors, with nothing behind them to clean.
 struct NoStores;
 
 impl crate::lifecycle::StoreDoors for NoStores {
     fn disarm(&self, _dir: &Dir) -> Result<(), String> {
-        unreachable!("no cleanup in these tests")
+        Ok(())
     }
     fn forget(&self, _workspace: &WorkspaceId) -> Result<(), String> {
-        unreachable!("no cleanup in these tests")
+        Ok(())
     }
     fn retain(&self, _workspaces: &[WorkspaceId]) -> Result<(), String> {
-        unreachable!("no cleanup in these tests")
+        Ok(())
     }
     fn discard(&self, _plugin: &str, _paths: &[String]) -> Result<(), String> {
-        unreachable!("no cleanup in these tests")
+        Ok(())
     }
 }
 
-struct Rig {
-    sessions: SessionMachine,
-    lifecycle: Lifecycle,
+pub(crate) struct Rig {
+    pub(crate) sessions: SessionMachine,
+    pub(crate) lifecycle: Lifecycle,
     cwd: String,
     _journal: tempfile::TempDir,
     _work: tempfile::TempDir,
@@ -97,24 +99,33 @@ async fn rig() -> Rig {
 
 /// The same, a session asked to stop given `grace` before it is made to.
 async fn rig_stopping_after(grace: Duration) -> Rig {
+    rig_with(grace, |_| |_, _| {}).await
+}
+
+/// The same, `pane_over` of its lifecycle told of each pane's end.
+pub(crate) async fn rig_told<F: Fn(PaneId, bool) + Send + 'static>(pane_over: impl FnOnce(Requester) -> F) -> Rig {
+    rig_with(STOP_GRACE, pane_over).await
+}
+
+async fn rig_with<F: Fn(PaneId, bool) + Send + 'static>(grace: Duration, pane_over: impl FnOnce(Requester) -> F) -> Rig {
     let journal = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let cwd = work.path().to_string_lossy().into_owned();
     let sessions = SessionMachine::start(grace);
     let doors = AppDoors::new(sessions.clone(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
-    link(&sessions, lifecycle.requester());
+    link(&sessions, lifecycle.requester(), pane_over(lifecycle.requester()));
     let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded, starts: None }).await;
     assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     Rig { sessions, lifecycle, cwd, _journal: journal, _work: work }
 }
 
 impl Rig {
-    fn lifecycle(&self) -> Requester {
+    pub(crate) fn lifecycle(&self) -> Requester {
         self.lifecycle.requester()
     }
 
-    async fn permit(&self, pane: u64) -> PermitId {
+    pub(crate) async fn permit(&self, pane: u64) -> PermitId {
         let lease = LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Pane { pane: PaneId(pane) }, dir: Some(Dir::new(&self.cwd)) };
         match self.lifecycle().request(|ask| Event::Lease { ask, lease }).await {
             Response::Replied(Answer::Leased { permit }) => permit,
@@ -138,7 +149,11 @@ impl Rig {
     }
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
-        let (owner, spec) = (LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script));
+        self.open_as(permit, pane, self.spec(script), core(&self.sessions)).await
+    }
+
+    async fn open_as(&self, permit: PermitId, pane: u64, spec: SpawnSpec, screens: Arc<dyn Screens>) -> Result<SessionId, OpenError> {
+        let owner = LaunchOwner::Pane { pane: PaneId(pane) };
         super::open(
             &self.sessions,
             &self.lifecycle(),
@@ -146,14 +161,14 @@ impl Rig {
             owner,
             spec,
             |_| true,
-            core(&self.sessions),
+            screens,
         )
         .await
     }
 
     /// Open a session and wait until it has printed `READY` — the point past
     /// which a trap it set is in place.
-    async fn open_ready(&self, permit: PermitId, pane: u64, script: &str) -> SessionId {
+    pub(crate) async fn open_ready(&self, permit: PermitId, pane: u64, script: &str) -> SessionId {
         use base64::Engine as _;
         let (tell, heard) = std::sync::mpsc::channel::<String>();
         let on_event = move |event| {
@@ -206,7 +221,7 @@ async fn a_watcher_that_ends_tells_the_lifecycle_the_sessions_are_gone() {
     let doors = AppDoors::new(SessionMachine::start(STOP_GRACE), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
     let watched = SessionMachine::start(STOP_GRACE);
-    link(&watched, lifecycle.requester());
+    link(&watched, lifecycle.requester(), |_, _| {});
     drop(watched);
     for _ in 0..200 {
         if lifecycle.requester().machine().state().borrow().value.sessions_down {
@@ -234,6 +249,67 @@ async fn a_launch_with_its_permit_runs_and_its_stop_answers_once_it_is_over() {
         }),
         "no input after the end"
     );
+}
+
+/// The pane's next process starts once the lifecycle has heard the end of the
+/// one before. Whoever is told of that end is told ahead of it, or would take
+/// it for the end of the next.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_s_end_is_told_before_the_lifecycle_hears_of_it() {
+    let (tell, told) = std::sync::mpsc::channel();
+    let pane_over = |lifecycle: Requester| {
+        move |pane: PaneId, seen: bool| {
+            // Time enough for a lifecycle that was told first.
+            std::thread::sleep(Duration::from_millis(100));
+            let knows = lifecycle.machine().state().borrow().value.sessions.values().any(|row| row.ended);
+            tell.send((pane, seen, knows)).unwrap();
+        }
+    };
+    let rig = rig_told(pane_over).await;
+    let permit = rig.permit(1).await;
+    let session = rig.open(permit, 1, "sleep 30").await.expect("started");
+    assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
+    rig.seen(session, true).await;
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [(PaneId(1), true, false)]);
+}
+
+/// The server may still write for the first of its panes that closes.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_s_end_is_not_told_as_seen_while_its_shared_server_goes_on() {
+    let (tell, told) = std::sync::mpsc::channel();
+    let rig = rig_told(|_| move |pane, seen| tell.send((pane, seen)).unwrap()).await;
+    let client = || SpawnSpec {
+        service: Some(SharedService {
+            client_config: None,
+            client_arg_index: Some(2),
+            channel_env: None,
+            handoff: None,
+            client_endpoint: None,
+            plugin: "example".into(),
+            inherit_env: None,
+            key: "v1".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), r#"echo '{"url":"http://127.0.0.1:1234"}'; read line"#.into()],
+            env: Vec::new(),
+            ready: Readiness::JsonLine { field: "url".into(), password_env: "CLIENT_PASSWORD".into(), probe: None },
+            client_flag: "client".into(),
+        }),
+        secrets: SpawnSecrets { mcp: Some("made-up-mcp".into()), bridge: Some("made-up-bridge".into()) },
+        mode: SessionMode::Pane,
+        ..rig.spec("sleep 30")
+    };
+    let mut panes = Vec::new();
+    for pane in [1, 2] {
+        let permit = rig.permit(pane).await;
+        panes.push(rig.open_as(permit, pane, client(), Arc::new(AnyScreen)).await.expect("started"));
+    }
+    for session in panes {
+        assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
+        rig.seen(session, true).await;
+    }
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [(PaneId(1), false), (PaneId(2), true)]);
 }
 
 #[cfg(unix)]

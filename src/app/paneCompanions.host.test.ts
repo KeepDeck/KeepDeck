@@ -34,7 +34,7 @@ describe("a companion in a pane's process, on the host", () => {
     return paneId;
   }
   const activity = (d: Deck, paneId: string) => d.runtime.statusTracker.getSnapshot().panes.get(paneId)?.state;
-  const usedPct = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct;
+  const usedPct = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct;
   const hello = { type: "companion.hello" };
   const turn = (event: string) => ({ type: "status", event, at: new Date().toISOString() });
 

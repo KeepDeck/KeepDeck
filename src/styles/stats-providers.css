@@ -286,6 +286,11 @@
   transform: translate(-100%, -50%);
 }
 
+.stats__limits-now-label--low {
+  top: auto;
+  bottom: 2px;
+}
+
 .stats__limits-now-label--after {
   padding-left: 6px;
 }

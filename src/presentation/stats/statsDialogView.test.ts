@@ -1,23 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { TEST_NOW, usageEvent } from "../../domain/usage/history/event.testSupport";
-import { inZone } from "../../domain/usage/time.testSupport";
-import { statsHeaderView, statsPanelView, type StatsHistoryState } from "./statsDialogView";
-
-/** A ledger with one row a moment ago — in this period, in workspace A. */
-const ROWS = [usageEvent({ occurredAt: TEST_NOW - 60_000, workspaceName: "A" })];
-const SCOPE = { period: 7 as const, now: TEST_NOW, workspace: null };
-const history = (over: Partial<StatsHistoryState> = {}): StatsHistoryState => ({
-  ready: true,
-  error: null,
-  rows: ROWS,
-  ...over,
-});
+import { statusOf } from "./ledgerStatus.testSupport";
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { figuresPanelView, limitsPanelView, statsHeaderView, statsRange, type StatsFigures } from "./statsDialogView";
+import { achievementsReply, breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 describe("statsHeaderView", () => {
-  const NOW = Date.parse("2026-11-10T21:45:00+02:00");
-
   it("offers every calendar period in order with the selected one pressed", () => {
-    const view = statsHeaderView("overview", 30, NOW, "spend");
+    const view = statsHeaderView("overview", 30, "spend");
     expect(view.period.label).toBe("Statistics period");
     expect(view.period.choices.map((period) => [period.label, period.active, period.value])).toEqual([
       ["Today", false, 1],
@@ -30,35 +20,27 @@ describe("statsHeaderView", () => {
   });
 
   it("offers what the numbers count first, idle only where a tab counts in neither", () => {
-    const view = statsHeaderView("overview", 7, NOW, "tokens");
+    const view = statsHeaderView("overview", 7, "tokens");
     expect(view.measure.choices.map((choice) => [choice.label, choice.active, choice.value])).toEqual([
       ["Spend", false, "spend"],
       ["Tokens", true, "tokens"],
     ]);
     expect(view.measure.idle).toBe(false);
     // Badges count by their own rules: the choice stands, idle.
-    expect(statsHeaderView("achievements", 7, NOW, "tokens").measure).toMatchObject({ idle: true });
+    expect(statsHeaderView("achievements", 7, "tokens").measure).toMatchObject({ idle: true });
     // Limits are the provider's percent, and its bars count tokens: idle too.
-    expect(statsHeaderView("limits", 7, NOW, "spend").measure).toMatchObject({ idle: true });
+    expect(statsHeaderView("limits", 7, "spend").measure).toMatchObject({ idle: true });
   });
 
-  it("names the calendar days the period covers", () => {
-    inZone("Asia/Nicosia", () => {
-      expect(statsHeaderView("overview", 7, NOW, "spend").range).toBe("Nov 4 – Nov 10");
-      expect(statsHeaderView("overview", 1, NOW, "spend").range).toBe("Today, Nov 10");
-      expect(statsHeaderView("overview", "all", NOW, "spend").range).toBe("All time");
-    });
-  });
-
-  it("idles the switcher on a tab that never reads it, and says what its numbers run on", () => {
-    const view = statsHeaderView("limits", 7, NOW, "spend");
-    expect(view.period.idle).toBe(true);
-    expect(view.range).toBe("Account-wide · each window runs on its provider's clock");
-    expect(statsHeaderView("achievements", 7, NOW, "spend")).toMatchObject({ period: { idle: true }, range: "All time · all workspaces" });
+  it("idles all of it while the usage counted twice stands in the tab's place, which stays marked", () => {
+    const view = statsHeaderView("overview", 7, "spend", true);
+    expect([view.measure.idle, view.period.idle]).toEqual([true, true]);
+    expect(view.tabs.filter((tab) => tab.active).map((tab) => tab.id)).toEqual(["overview"]);
+    expect(statsRange("overview", overviewReply(), true)).toBe("All time · all workspaces");
   });
 
   it("names every tab and marks the selected one", () => {
-    expect(statsHeaderView("breakdown", 7, NOW, "spend").tabs.map((tab) => [tab.label, tab.active])).toEqual([
+    expect(statsHeaderView("breakdown", 7, "spend").tabs.map((tab) => [tab.label, tab.active])).toEqual([
       ["Overview", false],
       ["Breakdown", true],
       ["Limits", false],
@@ -68,55 +50,111 @@ describe("statsHeaderView", () => {
   });
 });
 
-describe("statsPanelView", () => {
-  it("waits while the history loads", () => {
-    expect(statsPanelView("overview", history({ ready: false }), SCOPE)).toEqual({
-      kind: "loading",
-      text: "Loading usage history…",
-    });
+describe("what the numbers cover, in the header", () => {
+  const range = (said: Parameters<typeof overviewReply>[0]) => statsRange("overview", overviewReply(said));
+  const sessions = (count: number) => sumOf({ input: 1 }, { sessions: count });
+
+  it("is the answer's own days, on Overview with how many sessions used them", () => {
+    expect(range({ sum: sessions(120) })).toBe("16 – 22 Dec · 120 sessions");
+    expect(range({ sum: sessions(1) })).toBe("16 – 22 Dec · 1 session");
+    expect(range({ sum: sessions(9), period: 1, answer: { first: "2026-12-22" } })).toBe("Today, 22 Dec · 9 sessions");
+    expect(range({ sum: sessions(2_360), period: "all", answer: { first: "2026-02-02" } })).toBe("All time · 2,360 sessions");
+    expect(statsRange("breakdown", breakdownReply({ sum: sessions(120) }))).toBe("16 – 22 Dec");
   });
 
-  it("blocks a ledger tab on a dead ledger, and leaves Limits to its own snapshot", () => {
-    const dead = history({ error: "store unreadable", rows: [] });
-    expect(statsPanelView("achievements", dead, SCOPE)).toEqual({
-      kind: "unavailable",
-      text: "Usage history is unavailable: store unreadable",
-    });
-    expect(statsPanelView("limits", dead, SCOPE)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
+  it("is the days alone without usage, and nothing while there is no answer", () => {
+    expect(range({ answer: { used: false } })).toBe("16 – 22 Dec");
+    expect([statsRange("overview", null), statsRange("overview", replyOf([menuAnswer([])]))]).toEqual([null, null]);
   });
 
-  it("warns above the tab when only some history could be loaded", () => {
-    expect(statsPanelView("overview", history({ error: "a newer build's lines" }), SCOPE)).toMatchObject({
-      kind: "tab",
-      warning: "Some history could not be loaded: a newer build's lines",
-    });
-  });
-
-  it("lays out a tab that scrolls its own rows under a warning, and leaves the rest to the panel's scroll", () => {
-    const partial = history({ error: "a newer build's lines" });
-    expect(statsPanelView("breakdown", partial, SCOPE)).toMatchObject({ kind: "tab", fills: true });
-    expect(statsPanelView("breakdown", history(), SCOPE)).toMatchObject({ kind: "tab", fills: true });
-    expect(statsPanelView("overview", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });
-    expect(statsPanelView("weekly", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });
-  });
-
-  it("says an empty period only for a tab whose whole body is the period", () => {
-    // Nothing in the last 7 days: one row, a year back.
-    const empty = history({ rows: [usageEvent({ occurredAt: TEST_NOW - 400 * 86_400_000 })] });
-    expect(statsPanelView("breakdown", empty, SCOPE)).toEqual({
-      kind: "empty",
-      warning: null,
-      text: "No usage recorded in this period yet.",
-    });
-    expect(statsPanelView("overview", empty, SCOPE)).toMatchObject({ kind: "tab" });
-    expect(statsPanelView("achievements", empty, SCOPE)).toMatchObject({ kind: "tab" });
+  it("is a tab's own note where no answer fills it", () => {
+    expect(statsRange("limits", null)).toBe("Account-wide · each window runs on its provider's clock");
+    expect(statsRange("achievements", overviewReply())).toBe("All time · all workspaces");
+    expect(statsRange("weekly", weeklyReply())).toBe("Calendar weeks, local time · all workspaces");
   });
 });
 
-describe("an empty period inside a workspace", () => {
-  it("is judged where the tab looks — inside the workspace it narrows to", () => {
-    const elsewhere = { ...SCOPE, workspace: "B" };
-    expect(statsPanelView("breakdown", history(), elsewhere)).toMatchObject({ kind: "empty" });
-    expect(statsPanelView("breakdown", history(), { ...SCOPE, workspace: "A" })).toMatchObject({ kind: "tab" });
+describe("the panel of a tab the answers fill", () => {
+  const TROUBLE = statusOf({ trouble: { code: "full" } });
+  const shown = (reply: UsageReply | null, { status = statusOf(), ...over }: Partial<StatsFigures> & { status?: LedgerStatus | null } = {}) =>
+    figuresPanelView("overview", { reply, current: true, failedAt: null, ...over }, status, false);
+
+  it("waits in words while the history loads, and without any for the first answer", () => {
+    for (const status of [null, statusOf({ loading: true })]) {
+      expect(shown(null, { status })).toEqual({ kind: "loading", text: "Loading usage history…" });
+    }
+    expect(shown(null)).toEqual({ kind: "pending" });
+  });
+
+  it("stays whole over a period without usage", () => {
+    expect(shown(overviewReply({ answer: { used: false } }))).toEqual({ kind: "tab", tab: "overview", warning: null, fills: false, old: false });
+  });
+
+  it("marks the answer to an earlier pick", () => {
+    expect(shown(overviewReply(), { current: false })).toMatchObject({ kind: "tab", old: true });
+  });
+
+  it("keeps the figures when later ones cannot be read, and says from when they are", () => {
+    const reply = overviewReply({ reply: { now: new Date(2026, 11, 22, 14, 5).getTime() } });
+    const failedAt = new Date(2026, 11, 22, 14, 9).getTime();
+    const old = "The figures could not be updated and are those of 14:05. KeepDeck tries again by itself.";
+    expect(shown(reply, { failedAt })).toMatchObject({ kind: "tab", warning: old });
+    expect(shown(reply, { failedAt, status: statusOf({ heldBack: 1 }) })).toMatchObject({ warning: `1 entry could not be counted and is kept aside. ${old}` });
+    expect(shown(null, { failedAt })).toEqual({ kind: "unavailable", text: "The usage figures could not be read. KeepDeck tries again by itself." });
+  });
+
+  it("says why a history that cannot be used shows nothing, and warns beside one that has rows", () => {
+    const dead = { kind: "unavailable", text: "Usage history is unavailable: the disk is full." };
+    expect(shown(null, { status: TROUBLE })).toEqual(dead);
+    expect(shown(overviewReply({ reply: { ledgerSince: null } }), { status: TROUBLE })).toEqual(dead);
+    expect(shown(overviewReply(), { status: TROUBLE })).toMatchObject({ kind: "tab", warning: "New usage is not being saved: the disk is full." });
+  });
+});
+
+describe("Breakdown's panel", () => {
+  const shown = (reply: UsageReply, status = statusOf()) => figuresPanelView("breakdown", { reply, current: true, failedAt: null }, status, false);
+
+  it("is laid out under a warning, for it scrolls its own rows, and stays over a period without usage", () => {
+    const warning = "1 entry could not be counted and is kept aside.";
+    expect(shown(breakdownReply(), statusOf({ heldBack: 1 }))).toEqual({ kind: "tab", tab: "breakdown", warning, fills: true, old: false });
+    expect(shown(breakdownReply({ answer: { used: false } }))).toMatchObject({ kind: "tab", fills: true });
+  });
+});
+
+describe("Limits' panel", () => {
+  it("waits for no usage: neither before the ledger said how it stands, nor while it loads", () => {
+    for (const status of [null, statusOf({ loading: true }), statusOf()]) {
+      expect(limitsPanelView(status, false)).toEqual({ kind: "tab", tab: "limits", warning: null, fills: false, old: false });
+    }
+  });
+
+  it("stands under what the ledger has to say, also when that cannot be used at all", () => {
+    const gone = statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } });
+    expect(limitsPanelView(gone, true)).toMatchObject({ kind: "tab", warning: expect.stringMatching(/^New usage is not being saved: the file usage\.sqlite is missing.*Backups/) });
+  });
+});
+
+describe("Achievements' panel", () => {
+  const shown = (reply: UsageReply | null, status = statusOf()) => figuresPanelView("achievements", { reply, current: true, failedAt: null }, status, false);
+
+  it("loads until it is known what was won, then stands, of an empty history too", () => {
+    expect(shown(achievementsReply({ awards: null }))).toEqual({ kind: "loading", text: "Loading usage history…" });
+    expect(shown(achievementsReply({ reply: { ledgerSince: null } }))).toEqual({ kind: "tab", tab: "achievements", warning: null, fills: false, old: false });
+  });
+
+  it("says why it stays empty while the file of what was won cannot be read", () => {
+    const status = statusOf({ files: { awards: { code: "unreadable" }, digest: null, activity: null } });
+    expect(shown(achievementsReply({ awards: null }), status)).toMatchObject({ kind: "unavailable", text: expect.stringMatching(/^Your achievements could not be read/) });
+  });
+
+  it("points to the backups of a history that cannot be read only while some are listed", () => {
+    const status = statusOf({ trouble: { code: "refused" } });
+    const said = "the file could not be read or written. The log says why.";
+    const wayOut = " If it stays like this after a restart, a copy can be brought back: see Backups.";
+    const panel = (reply: UsageReply | null, backups: boolean) => figuresPanelView("achievements", { reply, current: true, failedAt: null }, status, backups);
+    for (const [backups, words] of [[true, said + wayOut], [false, said]] as const) {
+      expect(panel(null, backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
+      expect(panel(achievementsReply(), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
+    }
   });
 });

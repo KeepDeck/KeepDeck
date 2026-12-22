@@ -63,6 +63,7 @@ keepdeck-fsm-runtime = { path = "../crates/keepdeck-fsm-runtime" }
 keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }
 keepdeck-lifecycle-api = { path = "../crates/lifecycle/api" }
 keepdeck-index = { path = "../crates/keepdeck-index" }
+keepdeck-limits = { path = "../crates/limits/impl" }
 keepdeck-tasks = { path = "../crates/tasks/impl" }
 keepdeck-roles = { path = "../crates/roles/impl" }
 # The app's window: the frame it keeps and its machine, whose build the
@@ -75,7 +76,9 @@ keepdeck-arrangement = { path = "../crates/arrangement/impl" }
 # The app's system banners, shown by macOS and heard when opened; the glue
 # brings the window forward and tells the page which (banners.rs).
 keepdeck-banners = { path = "../crates/banners/impl" }
-keepdeck-usage = { path = "../crates/keepdeck-usage" }
+keepdeck-usage = { path = "../crates/usage/impl" }
+# What a restore says of a file it could not use.
+keepdeck-sqlite = { path = "../crates/keepdeck-sqlite" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }
 notify = "6"
@@ -157,6 +160,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 tokio = { version = "1", features = ["macros", "test-util"] }
 # Tauri's test runtime: the app composes on it as it does on the window's.
 tauri = { version = "2", features = ["test"] }
+# What the usage ledger booked is read in its store.
+rusqlite = "0.40"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The glue's tests post macOS's word that the displays connected changed

@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { usagePanelLeft } from "../../domain/usage/panelPlacement";
+import { usagePanelLeft } from "../../presentation/usage/panelPlacement";
 
 /**
  * Where the account-limits panel hangs, as an offset from the chip group's own

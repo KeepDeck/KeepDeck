@@ -8,15 +8,6 @@ import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
-import {
-  loadNotifiedAchievements,
-  saveNotifiedAchievements,
-} from "../ipc/achievements";
-import { createAchievementNotifier } from "./achievementNotifier";
-import { createWeeklyDigestNotifier } from "./weeklyDigestNotifier";
-import { loadDigest, saveDigest } from "../ipc/digest";
-import { createActivityWitness } from "./activityWitness";
-import { createKeptAchievements } from "./keptAchievements";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
   createAgentOrchestrator,
@@ -38,6 +29,13 @@ import {
 } from "./downloadManager";
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
+import { handOverTeams } from "./teamsHandover";
+import type { UsageSession } from "../ipc/generated/usage/UsageSession";
+import { usageEndAnswered, usageTeamsKnown } from "../ipc/usageBooking";
+import { usageAsk } from "../ipc/usageFigures";
+import { usageAwardsShown, usageDigestShown, usagePageListens } from "../ipc/usageNotices";
+import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } from "../ipc/usageRepair";
+import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -143,14 +141,17 @@ import { listenPaneUnbinds } from "./paneUnbinding";
 import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
+import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
+import { createLimitsFeed } from "./limitsFeed";
+import { createLimitsIntake } from "./limitsIntake";
+import { createNoticeCarrier } from "./noticeCarrier";
+import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
-import { createUsageManager } from "./usageManager";
-import {
-  getUsageHistorySnapshot,
-  subscribeUsageHistory,
-} from "./usageHistoryManager";
-import { createWindowExhaustionNotifier } from "./windowExhaustionNotifier";
-import { createAppWindowReportJournal } from "./windowReportJournal";
+import { createUsageFeed, usageLedger } from "./usageFeed";
+import { sessionFiles } from "./usageProof";
+import { createEndReader } from "./usageEnd";
+import { createUsageReadings } from "./usageReadings";
+import { createUsageRepairFeed } from "./usageRepairFeed";
 import { armRefusals } from "./armRefusals";
 import { stagingTrims } from "./stagingTrims";
 import { createCwdArming } from "./cwdArming";
@@ -423,23 +424,50 @@ export function createAppRuntime(
     deckStore,
     deckPersistence,
   );
+  void handOverTeams({
+    deckLoaded,
+    journalRead: journalPersistence.read,
+    workspaces: () => deckStore.getSnapshot().workspaces,
+    send: usageTeamsKnown,
+    warn: (message) => log.warn("web:usage", message),
+  });
   let sessionBinding: ReturnType<typeof createSessionBinding> | null = null;
   const spawnContext = createSpawnContextSource();
+  // How the providers' limits stand, as the core tells it, and what the
+  // panes' sessions say of them on its way there.
+  const limits = createLimitsFeed(limitsSubscribe);
+  const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
+  const figures = { ask: usageAsk, ledger: usageLedger };
+  const usageFeed = createUsageFeed<StatsTab>(figures);
+  const streakFeed = createUsageFeed<"streak">(figures);
+  const filesOf = async ({ agent, id }: UsageSession) => {
+    const proof = agentEntry(agent)?.usage?.proof;
+    return proof ? await sessionFiles(proof, id) : [];
+  };
+  const usageRepair = createUsageRepairFeed({
+    ledger: usageLedger,
+    files: filesOf,
+    doors: { apply: repairApply, keep: repairKeep, undo: repairUndo },
+  });
+  const usageReadings = createUsageReadings({
+    onAsk: usageLedger.onAsk,
+    agentsLoaded: plugins.bootstrapPlugins,
+    files: filesOf,
+    end: createEndReader((agentId) => {
+      const agent = agentEntry(agentId);
+      return agent ? { usage: agent.usage, status: agent.status?.tail } : null;
+    }),
+    doors: {
+      // Not before there is a channel for what is asked then.
+      pageReads: () => usageLedger.init().then(usagePageReads),
+      filesRead: usageFilesRead,
+      endRead: usageEndAnswered,
+    },
+  });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
-  const usageManager = createUsageManager();
-  // Built here, not in `start()`: the streak chip reads it through the
-  // runtime the moment the stats dialog mounts, and a witness that started
-  // late would have missed the days its two stores already hold.
-  const keptAchievements = createKeptAchievements();
-  const activityWitness = createActivityWitness({
-    history: {
-      getSnapshot: getUsageHistorySnapshot,
-      subscribe: subscribeUsageHistory,
-    },
-    usage: usageManager,
-  });
+  const paneUsage = createPaneUsage(limitsIntake.anew);
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
   // surfaces (browser, spawn picker), when to scan is decided here.
@@ -463,7 +491,7 @@ export function createAppRuntime(
   // Mail exists only while its Experimental toggle is on, so the lifecycle
   // owner looks it up instead of holding it — hence the forward reference.
   const lifecycle = createPaneLifecycle(
-    usageManager,
+    paneUsage,
     statusTracker,
     attribution,
     () => mail.current(),
@@ -568,7 +596,6 @@ export function createAppRuntime(
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
-  const windowReportJournal = createAppWindowReportJournal(usageManager);
   const worktrees = createWorktreePlantings(
     createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
   );
@@ -749,12 +776,7 @@ export function createAppRuntime(
   let companionHellos: ReturnType<typeof listenPaneCompanions> | null = null;
   let companionDeclines: ReturnType<typeof listenCompanionDeclines> | null = null;
   let paneUnbinds: ReturnType<typeof listenPaneUnbinds> | null = null;
-  let achievementNotifier: ReturnType<typeof createAchievementNotifier> | null =
-    null;
-  let digestNotifier: ReturnType<typeof createWeeklyDigestNotifier> | null = null;
-  let exhaustionNotifier: ReturnType<
-    typeof createWindowExhaustionNotifier
-  > | null = null;
+  let noticeCarrier: ReturnType<typeof createNoticeCarrier> | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
   let bannerClicks: ReturnType<typeof listenBannerClicks> | null = null;
   let disposed = false;
@@ -784,12 +806,13 @@ export function createAppRuntime(
     mcp: mcp.service,
     mcpLibrary: mcp.library,
     mail,
-    usageManager,
-    activityWitness,
-    keptAchievements,
+    paneUsage,
     statusTracker,
     sessionIndex,
-    windowReportJournal,
+    limits,
+    usageFeed,
+    streakFeed,
+    usageRepair,
     logger,
     clipboard,
     shell,
@@ -832,12 +855,27 @@ export function createAppRuntime(
         });
       }
       const bindings = sessionBinding;
+      // Before the usage channel, which has the limits heard: a notice with no
+      // one to take it would wait to be asked for again.
+      noticeCarrier ??= createNoticeCarrier({
+        limits: { onAsk: limits.onAsk, announced: limitsAnnounced },
+        usage: {
+          onAsk: usageLedger.onAsk,
+          // Not before there is a channel for what is asked then.
+          listens: () => usageLedger.init().then(usagePageListens),
+          awardsShown: usageAwardsShown,
+          digestShown: usageDigestShown,
+        },
+        settings: { ready: initSettings, get: getSettings, subscribe: subscribeSettings },
+        notify,
+      });
       usageChannel ??= createUsageChannel(
         deckStore,
         plugins.pluginRegistries.agents,
-        usageManager,
+        paneUsage,
         attribution,
         bindings,
+        { feed: limits, intake: limitsIntake },
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;
@@ -866,47 +904,13 @@ export function createAppRuntime(
         mail.expectAsk,
         terminals,
       );
-      achievementNotifier ??= createAchievementNotifier({
-        keep: keptAchievements.publish,
-        loadNotified: loadNotifiedAchievements,
-        saveNotified: saveNotifiedAchievements,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-      });
-      digestNotifier ??= createWeeklyDigestNotifier({
-        loadDigest,
-        saveDigest,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-        now: () => Date.now(),
-        every: (ms, tick) => {
-          const timer = setInterval(tick, ms);
-          return () => clearInterval(timer);
-        },
-      });
-      exhaustionNotifier ??= createWindowExhaustionNotifier({
-        settingsReady: initSettings,
-        notify,
-        journal: {
-          getSnapshot: windowReportJournal.getSnapshot,
-          subscribe: windowReportJournal.subscribe,
-        },
-        usage: { getSnapshot: usageManager.getSnapshot },
-      });
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,
         uptimeSeconds: () => performance.now() / 1000,
         info: (message) => log.info("web:ipc", message),
       });
-      windowReportJournal.start();
+      usageRepair.start();
+      usageReadings.start();
       bannerClicks ??= listenBannerClicks(notificationCenter, application);
       application.start();
     },
@@ -924,13 +928,11 @@ export function createAppRuntime(
       windowPhase.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
-      activityWitness.dispose();
-      exhaustionNotifier?.dispose();
+      noticeCarrier?.dispose();
       ipcHealth?.dispose();
-      windowReportJournal.dispose();
-      achievementNotifier?.dispose();
-      digestNotifier?.dispose();
       usageChannel?.dispose();
+      usageRepair.dispose();
+      usageReadings.dispose();
       statusChannel?.dispose();
       companionHellos?.dispose();
       companionDeclines?.dispose();

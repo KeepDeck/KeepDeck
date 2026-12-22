@@ -11,8 +11,12 @@
  * so rather than starting one whose readers of roles would throw.
  */
 import { initRoleCatalog } from "./roleCatalogManager";
+import { usageLedger } from "./usageFeed";
 
-export async function makeRuntimeOnRoles<T>(make: () => T): Promise<T> {
+/** Make the runtime. The usage ledger is heard at once, beside the catalog:
+ * nothing of it waits on the runtime. */
+export async function bootRuntime<R>(make: () => R): Promise<R> {
+  void usageLedger.init();
   await initRoleCatalog();
   return make();
 }

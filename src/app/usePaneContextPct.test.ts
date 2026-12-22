@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createUsageManager, type UsageManager } from "./usageManager";
+import { createPaneUsage, type PaneUsageStore } from "./paneUsage";
 import { usePaneContextPctFrom } from "./usePaneContextPct";
 import { usageResult } from "../testing/values.test-support";
 
@@ -21,14 +21,14 @@ function CountingProbe({ paneId }: { paneId: string }) {
 }
 
 /** The store the probes read — fresh per case. */
-let usage: UsageManager;
+let usage: PaneUsageStore;
 
 describe("usePaneContextPct", () => {
   let host: HTMLElement;
   let root: Root;
 
   beforeEach(() => {
-    usage = createUsageManager();
+    usage = createPaneUsage();
     usage.registerNormalizer(
       "claude",
       (payload) => usageResult(payload),

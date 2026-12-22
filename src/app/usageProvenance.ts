@@ -18,3 +18,12 @@ export function usageSourceTimestamp(
     ? parsed
     : null;
 }
+
+/** The time a report received at `receivedAt` gets: when it says it was
+ * taken, else its file's mtime. A replay with neither is of the epoch, so
+ * that nothing old passes for current. `takenAt` is its own time alone. */
+export function reportTimes(payload: Record<string, unknown>, receivedAt: number): { at: number; takenAt: number | null } {
+  const takenAt = usageSourceTimestamp(payload.sourceAt, receivedAt);
+  const sourceAt = takenAt ?? usageSourceTimestamp(payload.sourceMtimeMs, receivedAt);
+  return { at: sourceAt ?? (payload.catchUp === true ? 0 : receivedAt), takenAt };
+}

@@ -7,7 +7,7 @@
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { Workspace } from "../domain/deck";
 import { isTaskNotificationOf, type Notification, type NotificationSeverity } from "../domain/notifications";
-import { formatAge, formatTimestamp } from "../domain/usage";
+import { formatAge, formatTimestamp } from "./format";
 import { whereAndWho } from "./tasks/notificationWords";
 import { statusMark } from "./tasks/taskRowView";
 import { isStatus } from "./tasks/words";

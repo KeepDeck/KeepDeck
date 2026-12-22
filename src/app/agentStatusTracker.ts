@@ -58,7 +58,7 @@ function samePanes<T>(next: ReadonlyMap<string, T>, published: ReadonlyMap<strin
 
 /**
  * The owner of live agent-status state — one per app, outside React, the
- * sibling of `usageManager`. Verified bridge reports funnel through
+ * sibling of `paneUsage`. Verified bridge reports funnel through
  * [`report`] (the status channel authenticates tokens BEFORE calling — this
  * store never sees an unverified payload); views read the snapshot via
  * `useSyncExternalStore`.

@@ -110,9 +110,14 @@ export async function walkRollouts(
  * The file a rollout id names — a fork's source, found by the id its
  * `history_base` gives — in the store, then among the archived sessions,
  * the order codex looks in. Null when neither holds it; an archive that is
- * not there holds nothing.
+ * not there holds nothing. `unreadable` hears of every other folder that
+ * could not be looked in (ignored when absent).
  */
-export async function findRolloutById(ctx: StorePorts, rolloutId: string): Promise<string | null> {
+export async function findRolloutById(
+  ctx: StorePorts,
+  rolloutId: string,
+  unreadable?: (part: string, error?: unknown) => void,
+): Promise<string | null> {
   for (const root of [ROOT, ARCHIVED_ROOT]) {
     let found: string | null = null;
     try {
@@ -123,15 +128,28 @@ export async function findRolloutById(ctx: StorePorts, rolloutId: string): Promi
             if (name.rolloutId === rolloutId && found === null) found = entry.path;
           },
           stop: () => found !== null,
+          unreadable,
         },
         root,
       );
-    } catch {
+    } catch (error) {
+      if (root === ROOT) unreadable?.(root, error);
       continue;
     }
     if (found !== null) return found;
   }
   return null;
+}
+
+/**
+ * The same search, for whoever takes "not there" for good: it fails where the
+ * file was not found and may lie in a folder that could not be looked in.
+ */
+export async function locateRollout(ctx: StorePorts, rolloutId: string): Promise<string | null> {
+  const missed: string[] = [];
+  const found = await findRolloutById(ctx, rolloutId, (part) => missed.push(part));
+  if (found === null && missed.length > 0) throw new Error(`not looked in: ${missed.join(", ")}`);
+  return found;
 }
 
 /**
