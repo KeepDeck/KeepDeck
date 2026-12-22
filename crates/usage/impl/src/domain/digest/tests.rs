@@ -1,11 +1,10 @@
 use super::*;
-use crate::domain::figures::answer::answer;
+use crate::domain::figures::answer::{answer, Beside};
 use crate::domain::figures::ask::{Found, GroupOf};
 use crate::domain::figures::state::fixtures::figures;
 use crate::domain::figures::state::Figures;
 use crate::domain::figures::sums::fixtures::{entry, tokens, unpriced};
 use crate::domain::figures::sums::Entry;
-use crate::domain::figures::window::Overcounted;
 use keepdeck_calendar::Clock as Hands;
 use keepdeck_fsm::Work;
 
@@ -162,7 +161,7 @@ impl Run {
             Effect::Make { ticket, week } => {
                 self.made += 1;
                 let ledger = Figures { held_back: self.held_back, ..figures(self.rows.clone()) };
-                let reply = answer(&ledger, &questions(week), &Overcounted::default(), self.now, &utc()).unwrap();
+                let reply = answer(&ledger, &questions(week), &Beside::default(), self.now, &utc()).unwrap();
                 if let Some(late) = self.meanwhile.take() {
                     self.rows.push(late);
                     self.delayed = false;

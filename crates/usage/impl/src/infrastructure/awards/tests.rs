@@ -1,8 +1,11 @@
 use super::*;
-use crate::domain::awards::machine::Earning;
 use crate::domain::files::Trouble;
+use crate::domain::awards::catalogue::Metric;
+use crate::domain::figures::ask::{Found, Question};
+use crate::domain::ledger::disk::{call, Disk, DAY, MADE, MINUTE};
+use crate::domain::ledger::Contents;
+use crate::infrastructure::wire::{StatusForm, TroubleForm};
 use std::sync::Mutex;
-use std::time::Duration;
 use tempfile::TempDir;
 
 const COPY: &str = "achievements.json.last.bak";
@@ -43,12 +46,20 @@ struct App {
 
 impl App {
     fn on(home: &TempDir) -> App {
+        App::with(home, &Arc::default())
+    }
+
+    fn with(home: &TempDir, told: &Arc<Told>) -> App {
         let notices = Arc::new(Notices::default());
-        App { machine: start(home.path(), notices.clone()), notices }
+        App { machine: start(home.path(), told, notices.clone()), notices }
     }
 
     fn measure(&self, earned: &[&str]) {
         self.machine.send(Event::Measured(Earning { earned: ids(earned), ..Earning::default() }));
+    }
+
+    async fn until_won(&self, id: &str) {
+        self.until(|state| state.won().is_some_and(|won| won.contains(id))).await;
     }
 
     async fn until(&self, holds: impl Fn(&State) -> bool) {
@@ -204,8 +215,81 @@ async fn without_a_page_an_award_stays_owed() {
     }
     let home = tempfile::tempdir().unwrap();
     fs::write(home.path().join(AWARDS_FILE), r#"{"version":4,"notified":[],"kept":[]}"#).unwrap();
-    let machine = start(home.path(), Arc::new(Nobody));
+    let machine = start(home.path(), &Arc::default(), Arc::new(Nobody));
     machine.send(Event::PageListens);
     machine.send(Event::Measured(Earning { earned: ids(&["sessions-1"]), ..Earning::default() }));
     says(&home, AWARDS_FILE, r#"{"version":4,"notified":[],"kept":["sessions-1"]}"#).await;
+}
+
+/// A ledger in which each of these sessions made one call, of a million
+/// tokens.
+fn booked(sessions: &[&str]) -> Contents {
+    let mut disk = Disk::default();
+    for session in sessions {
+        disk.book(session, MADE, vec![call(session, MADE + MINUTE, 1e6)]);
+    }
+    disk.contents()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ledger_that_could_not_be_loaded_is_not_measured_and_one_without_usage_is() {
+    let home = tempfile::tempdir().unwrap();
+    let told = Arc::new(Told::default());
+    let app = App::with(&home, &told);
+    told.tell(StatusForm { loading: true, trouble: Some(TroubleForm::Refused), ..StatusForm::default() }, None, None);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let won = app.machine.state().borrow().value.won().cloned();
+    assert_eq!((names(&home).len(), won), (0, Some(BTreeSet::new())), "or what is there later would be new, and not that of a new user");
+    told.tell(StatusForm::default(), Some(booked(&[])), Some(1));
+    says(&home, AWARDS_FILE, r#"{"version":4,"notified":[],"kept":[]}"#).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_ledger_is_measured_as_it_changes_and_no_sooner_than_five_seconds_after_the_last_time() {
+    let home = tempfile::tempdir().unwrap();
+    let told = Arc::new(Told::default());
+    let app = App::with(&home, &told);
+    told.tell(StatusForm::default(), Some(booked(&["a"])), Some(1));
+    app.until_won("sessions-1").await;
+    let measured = tokio::time::Instant::now();
+    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d"])), Some(2));
+    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d", "e"])), Some(3));
+    app.until_won("sessions-5").await;
+    let after = measured.elapsed();
+    assert!(after > REST - Duration::from_millis(500) && after < REST * 2, "the newest, and none in between: {after:?}");
+    let sessions = || {
+        let reply = told.ask(&[Question::Awards], (MADE + DAY) as i64, &Zone::named("UTC").unwrap(), |_| None).unwrap();
+        let Found::Awards { awards } = &reply.answers[0].found else { panic!("{reply:?}") };
+        (reply.rev, awards.as_ref().and_then(|awards| awards.ladders.iter().find(|ladder| ladder.metric == Metric::Sessions)).map(|ladder| ladder.value))
+    };
+    told.tell_won(app.machine.state().borrow().value.won().cloned());
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let last = sessions();
+    assert_eq!(last.1, Some(5.0), "whoever asks has the last measuring");
+    for _ in 0..10 {
+        assert_eq!(sessions(), last, "and asking measures nothing");
+    }
+}
+
+/// After an update a day award is quiet while usage is late, and only then.
+#[tokio::test(start_paused = true)]
+async fn what_is_held_back_is_not_late() {
+    for (late, tells) in [(false, true), (true, false)] {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join(AWARDS_FILE), r#"{"version":2,"notified":[]}"#).unwrap();
+        let told = Arc::new(Told::default());
+        let app = App::with(&home, &told);
+        app.machine.send(Event::PageListens);
+        let status = || StatusForm { delayed: usize::from(late), held_back: 1, ..StatusForm::default() };
+        let contents = |sessions| Some(Contents { held_back: 1, ..booked(sessions) });
+        told.tell(status(), contents(&[]), Some(1));
+        app.until(|state| state.won().is_some()).await;
+        says(&home, COPY, r#"{"version":4,"notified":[],"kept":[]}"#).await;
+        told.tell(status(), contents(&["a"]), Some(2));
+        app.until_won("dayTokens-1000000").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let asked: Vec<String> = app.notices.0.lock().unwrap().iter().flat_map(|(_, ids)| ids.clone()).collect();
+        assert!(asked.contains(&"sessions-1".to_string()), "all others are told: {asked:?}");
+        assert_eq!(asked.contains(&"dayTokens-1000000".to_string()), tells, "late: {late}");
+    }
 }

@@ -8,15 +8,6 @@ import { ensureNotificationPermission, notificationPermissionGranted } from "../
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
-import {
-  loadNotifiedAchievements,
-  saveNotifiedAchievements,
-} from "../ipc/achievements";
-import { createAchievementNotifier } from "./achievementNotifier";
-import { createWeeklyDigestNotifier } from "./weeklyDigestNotifier";
-import { loadDigest, saveDigest } from "../ipc/digest";
-import { createActivityWitness } from "./activityWitness";
-import { createKeptAchievements } from "./keptAchievements";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
   createAgentOrchestrator,
@@ -40,7 +31,9 @@ import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
 import { usageTeamsKnown } from "../ipc/usageBooking";
 import { usageAsk } from "../ipc/usageFigures";
+import { usageAwardsShown, usageDigestShown, usagePageListens } from "../ipc/usageNotices";
 import { repairApply, repairCheck, repairKeep, repairSuspects, repairUndo, usageRepairs } from "../ipc/usageRepair";
+import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -154,6 +147,8 @@ import { createUsageRepairFeed } from "./usageRepairFeed";
 import {
   getUsageHistorySnapshot,
   getUsageRev,
+  initUsageHistory,
+  onUsageAsk,
   subscribeUsageHistory,
 } from "./usageHistoryManager";
 import { armRefusals } from "./armRefusals";
@@ -439,10 +434,9 @@ export function createAppRuntime(
   // panes' sessions say of them on its way there.
   const limits = createLimitsFeed(limitsSubscribe);
   const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
-  const usageFeed = createUsageFeed({
-    ask: usageAsk,
-    ledger: { rev: getUsageRev, subscribe: subscribeUsageHistory },
-  });
+  const figures = { ask: usageAsk, ledger: { rev: getUsageRev, subscribe: subscribeUsageHistory } };
+  const usageFeed = createUsageFeed<StatsTab>(figures);
+  const streakFeed = createUsageFeed<"streak">(figures);
   const usageRepair = createUsageRepairFeed({
     ledger: { status: () => getUsageHistorySnapshot().status, subscribe: subscribeUsageHistory },
     agentsLoaded: plugins.bootstrapPlugins,
@@ -456,17 +450,6 @@ export function createAppRuntime(
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
   const paneUsage = createPaneUsage(limitsIntake.anew);
-  // Built here, not in `start()`: the streak chip reads it through the
-  // runtime the moment the stats dialog mounts, and a witness that started
-  // late would have missed the days its two stores already hold.
-  const keptAchievements = createKeptAchievements();
-  const activityWitness = createActivityWitness({
-    history: {
-      getSnapshot: getUsageHistorySnapshot,
-      subscribe: subscribeUsageHistory,
-    },
-    usage: paneUsage,
-  });
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
   // surfaces (browser, spawn picker), when to scan is decided here.
@@ -774,9 +757,6 @@ export function createAppRuntime(
   let companionHellos: ReturnType<typeof listenPaneCompanions> | null = null;
   let companionDeclines: ReturnType<typeof listenCompanionDeclines> | null = null;
   let paneUnbinds: ReturnType<typeof listenPaneUnbinds> | null = null;
-  let achievementNotifier: ReturnType<typeof createAchievementNotifier> | null =
-    null;
-  let digestNotifier: ReturnType<typeof createWeeklyDigestNotifier> | null = null;
   let noticeCarrier: ReturnType<typeof createNoticeCarrier> | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
   let disposed = false;
@@ -806,12 +786,11 @@ export function createAppRuntime(
     mcpLibrary: mcp.library,
     mail,
     paneUsage,
-    activityWitness,
-    keptAchievements,
     statusTracker,
     sessionIndex,
     limits,
     usageFeed,
+    streakFeed,
     usageRepair,
     logger,
     clipboard,
@@ -857,7 +836,18 @@ export function createAppRuntime(
       const bindings = sessionBinding;
       // Before the usage channel, which has the limits heard: a notice with no
       // one to take it would wait to be asked for again.
-      noticeCarrier ??= createNoticeCarrier({ feed: limits, announced: limitsAnnounced, settingsReady: initSettings, notify });
+      noticeCarrier ??= createNoticeCarrier({
+        limits: { onAsk: limits.onAsk, announced: limitsAnnounced },
+        usage: {
+          onAsk: onUsageAsk,
+          // Not before there is a channel for what is asked then.
+          listens: () => initUsageHistory().then(usagePageListens),
+          awardsShown: usageAwardsShown,
+          digestShown: usageDigestShown,
+        },
+        settings: { ready: initSettings, get: getSettings, subscribe: subscribeSettings },
+        notify,
+      });
       usageChannel ??= createUsageChannel(
         deckStore,
         plugins.pluginRegistries.agents,
@@ -893,32 +883,6 @@ export function createAppRuntime(
         mail.expectAsk,
         terminals,
       );
-      achievementNotifier ??= createAchievementNotifier({
-        keep: keptAchievements.publish,
-        loadNotified: loadNotifiedAchievements,
-        saveNotified: saveNotifiedAchievements,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-      });
-      digestNotifier ??= createWeeklyDigestNotifier({
-        loadDigest,
-        saveDigest,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-        now: () => Date.now(),
-        every: (ms, tick) => {
-          const timer = setInterval(tick, ms);
-          return () => clearInterval(timer);
-        },
-      });
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,
         uptimeSeconds: () => performance.now() / 1000,
@@ -940,11 +904,8 @@ export function createAppRuntime(
       windowPhase.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
-      activityWitness.dispose();
       noticeCarrier?.dispose();
       ipcHealth?.dispose();
-      achievementNotifier?.dispose();
-      digestNotifier?.dispose();
       usageChannel?.dispose();
       usageRepair.dispose();
       statusChannel?.dispose();

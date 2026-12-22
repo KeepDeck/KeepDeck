@@ -11,6 +11,7 @@ use super::compare::Comparison;
 use super::spans::{Date, Period};
 use super::sums::{Measure, Sum, Tally};
 use super::teams::{Provenance, TeamKey};
+use crate::domain::awards::standing::Awards;
 use crate::domain::models;
 use crate::domain::places::Identity;
 
@@ -33,6 +34,10 @@ pub enum Question {
     Window(Window),
     /// Every workspace to choose from.
     Menu { span: Period, measure: Measure },
+    /// On how many days in a row, up to now, an agent was used.
+    Streak,
+    /// What was won, and how far it is to what can be.
+    Awards,
 }
 
 /// A stretch of time that is no period of the calendar, both ends in it, unix
@@ -171,6 +176,12 @@ pub enum Found {
     Window { steps: Vec<WindowStep> },
     /// `sum` is that of all of them together.
     Menu { workspaces: Vec<MenuLine>, sum: Sum },
+    /// None while the file of the days with a report is not read.
+    Streak { days: Option<u32> },
+    /// None while the file of the awards is not read, or nothing was measured
+    /// yet. They are those of the last measuring, up to some seconds older
+    /// than the other answers of the reply.
+    Awards { awards: Option<Awards> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]

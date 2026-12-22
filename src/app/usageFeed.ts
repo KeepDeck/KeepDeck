@@ -1,5 +1,4 @@
 import { errorMessage } from "@keepdeck/plugin-api";
-import type { StatsTab } from "../domain/usage/statsTabs";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
 import { log } from "../ipc/log";
@@ -13,7 +12,7 @@ const RETRY_AFTER_MS = [5_000, 30_000, 120_000] as const;
  * computer sleeps, so one set for hours would come hours late. */
 const CLOCK_READ_EVERY_MS = 60_000;
 
-/** What one tab has of its figures. */
+/** What one view has of its figures. */
 export interface UsageFeedSnapshot {
   /** Its last answer; null while there is none. */
   reply: UsageReply | null;
@@ -23,14 +22,16 @@ export interface UsageFeedSnapshot {
   failedAt: number | null;
 }
 
-export interface UsageFeed {
-  /** What the open tab shows, whole: asked together, at once, and again
+/** A feed of one view at a time, each known by its `Key`: a tab of
+ * Statistics, or what stands beside the tabs. */
+export interface UsageFeed<Key extends string> {
+  /** What the open view shows, whole: asked together, at once, and again
    * whenever the answer may have changed. None when it shows no figures, or
    * is left: then nothing is asked. */
-  look(tab: StatsTab, questions: readonly UsageQuestion[]): void;
-  /** What a tab was answered last stays, so that it is there at once when the
-   * tab is opened again. */
-  getSnapshot(tab: StatsTab): UsageFeedSnapshot;
+  look(view: Key, questions: readonly UsageQuestion[]): void;
+  /** What a view was answered last stays, so that it is there at once when it
+   * is opened again. */
+  getSnapshot(view: Key): UsageFeedSnapshot;
   subscribe(listener: () => void): () => void;
 }
 
@@ -44,16 +45,16 @@ export interface UsageFeedDoors {
 
 const NOTHING: UsageFeedSnapshot = { reply: null, current: false, failedAt: null };
 
-/** The figures of the open tab, kept up to date. It decides when to ask and
+/** The figures of the open view, kept up to date. It decides when to ask and
  * nothing else: what the figures are is the core's, what they say
  * presentation's. */
-export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
-  /** The tab on screen, while it shows figures. `asked` is its questions in
+export function createUsageFeed<Key extends string>({ ask, ledger }: UsageFeedDoors): UsageFeed<Key> {
+  /** The view on screen, while it shows figures. `asked` is its questions in
    * one text. */
-  let open: { tab: StatsTab; questions: readonly UsageQuestion[]; asked: string } | null = null;
-  const snapshots = new Map<StatsTab, UsageFeedSnapshot>();
-  /** What each tab's reply answers, as `asked` has it. */
-  const answered = new Map<StatsTab, string>();
+  let open: { view: Key; questions: readonly UsageQuestion[]; asked: string } | null = null;
+  const snapshots = new Map<Key, UsageFeedSnapshot>();
+  /** What each view's reply answers, as `asked` has it. */
+  const answered = new Map<Key, string>();
   /** The ask that is waited for; an earlier one that still comes back is
    * dropped. */
   let underway: object | null = null;
@@ -66,17 +67,17 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
   let stopHearing = () => {};
   const listeners = new Set<() => void>();
 
-  const getSnapshot = (tab: StatsTab) => snapshots.get(tab) ?? NOTHING;
+  const getSnapshot = (view: Key) => snapshots.get(view) ?? NOTHING;
 
-  function publish(tab: StatsTab, next: UsageFeedSnapshot): void {
-    snapshots.set(tab, next);
+  function publish(view: Key, next: UsageFeedSnapshot): void {
+    snapshots.set(view, next);
     for (const listener of [...listeners]) listener();
   }
 
   function askNow(): void {
     clearTimeout(timer);
     if (open === null) return;
-    const { tab, questions, asked } = open;
+    const { view, questions, asked } = open;
     const mine = {};
     underway = mine;
     last = performance.now();
@@ -87,8 +88,8 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
         underway = null;
         failures = 0;
         heard = reply?.rev ?? rev;
-        answered.set(tab, asked);
-        publish(tab, { reply: reply && withKeptAnswers(reply, getSnapshot(tab).reply), current: true, failedAt: null });
+        answered.set(view, asked);
+        publish(view, { reply: reply && withKeptAnswers(reply, getSnapshot(view).reply), current: true, failedAt: null });
         plan();
       },
       (error: unknown) => {
@@ -97,7 +98,7 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
         failures += 1;
         last = performance.now();
         log.warn("web:usage", `the usage figures cannot be read: ${errorMessage(error)}`);
-        publish(tab, { ...getSnapshot(tab), failedAt: Date.now() });
+        publish(view, { ...getSnapshot(view), failedAt: Date.now() });
         plan();
       },
     );
@@ -118,7 +119,7 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
   function plan(): void {
     clearTimeout(timer);
     if (open === null || underway !== null || document.hidden) return;
-    const ms = wait(getSnapshot(open.tab).reply);
+    const ms = wait(getSnapshot(open.view).reply);
     if (ms === null) return;
     if (ms <= 0) askNow();
     else timer = setTimeout(plan, Math.min(ms, CLOCK_READ_EVERY_MS));
@@ -138,16 +139,16 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
   }
 
   return {
-    look(tab, questions) {
+    look(view, questions) {
       const asked = JSON.stringify(questions);
-      if (open?.tab === tab && open.asked === asked) return;
+      if (open?.view === view && open.asked === asked) return;
       stopHearing();
       clearTimeout(timer);
       [underway, failures] = [null, 0];
-      open = questions.length === 0 ? null : { tab, questions, asked };
+      open = questions.length === 0 ? null : { view, questions, asked };
       if (open === null) return;
       hear();
-      publish(tab, { ...getSnapshot(tab), current: answered.get(tab) === asked, failedAt: null });
+      publish(view, { ...getSnapshot(view), current: answered.get(view) === asked, failedAt: null });
       askNow();
     },
     getSnapshot,

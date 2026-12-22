@@ -1,7 +1,6 @@
-import type { UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
-import { nextAchievements } from "../../domain/usage/achievements/ladders";
 import { localDayNamed, localDayNumber, localWeekStart, shiftDay, type LocalDayNumber } from "../../domain/usage/time";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
+import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
@@ -10,13 +9,14 @@ import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import { formatLocalDay, formatToldStep } from "../format";
 import { formatPct, formatShare, formatTokens, formatUsd } from "../usage/format";
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
+import { awardName } from "./awardNames";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
 import { measureNote, nothingToDraw, sumAmount, sumValue, usedAmount } from "./statsMeasures";
 import type { GroupName } from "./statsNames";
 import { groupId } from "./usageGroups";
-import { CALENDAR_WEEKS, groupsOf, rhythmOf, shortList, timelineOf, totalsOf, type Answered } from "./usageQuestions";
+import { awardsOf, CALENDAR_WEEKS, groupsOf, rhythmOf, shortList, timelineOf, totalsOf, type Answered } from "./usageQuestions";
 import { leadingSentences, sessionsSentence, weekCompared, weekDays, weekSpoken } from "./weekWords";
 import { workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
@@ -82,6 +82,8 @@ export interface WeeklyView {
   rhythm: BarsView[];
   /** `empty` is said in place of the rows of a week with no usage. */
   lists: { title: string; rows: WeeklyListRowView[]; empty: string | null }[];
+  /** Of the running week alone: how near a badge is, is about now. */
+  badges: BadgesView | null;
   notes: string[];
 }
 
@@ -97,6 +99,8 @@ export interface PeaksView {
 export interface BadgesView {
   title: string;
   link: string;
+  /** Said in place of the rows until they are known. */
+  loading: string | null;
   rows: { id: string; title: string; pct: string }[];
 }
 
@@ -113,7 +117,7 @@ const HEADLINES: Record<UsageMeasure, [thatWeek: string, thisWeek: string]> = {
  * picked something else since. */
 export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): WeeklyView | null {
   const [totals, models, teams] = [totalsOf(reply), groupsOf(reply, "model"), groupsOf(reply, "team")];
-  const [rhythm, calendar] = [rhythmOf(reply), timelineOf(reply)];
+  const [rhythm, calendar, awards] = [rhythmOf(reply), timelineOf(reply), awardsOf(reply)];
   const week = totals?.week ?? null;
   if (totals === null || week === null || models === null || teams === null || rhythm === null || calendar === null) return null;
   const { sum } = totals.found;
@@ -142,6 +146,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
       { title: "By hour, local time", bars: bars(rhythm.found.hours, (i) => `${i}:00`, measure), labelled: false, empty: undrawn },
     ],
     lists: [list("Teams", teams, deck, calendar.last, noUsage), list("Models", models, deck, calendar.last, noUsage)],
+    badges: over || awards === null ? null : badgesView(awards.found.awards),
     notes: [measureNote(sum, measure, { cacheReads: true }), ...(teams.found.someInferred ? [TEAM_NOTE] : [])],
   };
 }
@@ -283,15 +288,13 @@ function calendarView({ found: { steps }, question: { measure } }: Answered<"tim
   return { title: `${CALENDAR_WEEKS} weeks`, caption: CALENDAR_CAPTIONS[measure], weeks };
 }
 
-/** The badges nearest to falling, as of now. */
-export function badgesView(ladders: readonly UsageAchievementLadder[]): BadgesView {
-  const next = nextAchievements(ladders)
-    .map((tier) => ({ tier, share: tier.threshold > 0 ? Math.min(1, tier.progress / tier.threshold) : 0 }))
-    .sort((left, right) => right.share - left.share)
-    .slice(0, BADGES_SHOWN);
-  return {
-    title: "Closest to the next badge",
-    link: "All →",
-    rows: next.map(({ tier, share }) => ({ id: tier.id, title: tier.title, pct: formatShare(share) })),
-  };
+/** The badges nearest to falling, as of now; none while it is not known what
+ * was won. */
+export function badgesView(awards: UsageAwards | null): BadgesView {
+  const tiers = new Map(awards?.ladders.flatMap(({ value, tiers }) => tiers.map(({ award }) => [award.id, { award, value }])));
+  const rows = (awards?.nearest ?? []).slice(0, BADGES_SHOWN).flatMap((id) => {
+    const tier = tiers.get(id);
+    return tier ? [{ id, title: awardName(tier.award), pct: formatShare(Math.min(1, tier.value / tier.award.threshold)) }] : [];
+  });
+  return { title: "Closest to the next badge", link: "All →", loading: awards === null ? "Loading…" : null, rows };
 }

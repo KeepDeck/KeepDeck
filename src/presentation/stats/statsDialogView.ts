@@ -1,16 +1,15 @@
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { ledgerNotice, ledgerTroubleWords, NO_FIGURES, oldFiguresWords, waitingWords } from "./ledgerWords";
+import { ledgerNotice, ledgerTroubleWords, noAwardsWords, NO_FIGURES, oldFiguresWords, waitingWords } from "./ledgerWords";
 import { formatDays } from "../format";
-import type { UsageRow } from "../../domain/usage/history/event";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
 import { STATS_MEASURES, type StatsMeasure } from "../../domain/usage/stats/measure";
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
 import { panelSpec, periodless, TAB_SPECS } from "./statsTabs";
-import { totalsOf, type FiguresTab } from "./usageQuestions";
+import { awardsOf, totalsOf, type FiguresTab } from "./usageQuestions";
 
 /**
  * The Statistics dialog's shell, settled: its words, the period switcher,
@@ -93,14 +92,6 @@ export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: Sta
   };
 }
 
-/** What the dialog knows of the ledger as it renders a tab: whether it
- * loaded, what went wrong, and its rows. */
-export interface StatsHistoryState {
-  ready: boolean;
-  status: LedgerStatus | null;
-  rows: readonly UsageRow[];
-}
-
 /**
  * The tab panel's state. A dead ledger (in trouble and no row at all) blocks
  * every tab but Limits, which stands apart from it. What the ledger has to
@@ -133,7 +124,9 @@ export interface StatsFigures {
 }
 
 /** The panel of a tab the core's answers fill. An answer stays on screen when
- * a later one could not be had, and the warning says from when it is. */
+ * a later one could not be had, and the warning says from when it is. The
+ * badges are answered before it is known what was won: they load on then.
+ * `backups`: whether copies of the history are listed in the dialog. */
 export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status: LedgerStatus | null, backups: boolean): StatsPanelView {
   const { reply, current, failedAt } = figures;
   const trouble = status?.trouble ?? null;
@@ -141,6 +134,10 @@ export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status:
   if (reply === null) {
     if (failedAt !== null) return { kind: "unavailable", text: NO_FIGURES };
     return status === null || status.loading ? LOADING : { kind: "pending" };
+  }
+  if (tab === "achievements" && (awardsOf(reply)?.found.awards ?? null) === null) {
+    const words = noAwardsWords(status);
+    return words === null ? LOADING : { kind: "unavailable", text: words };
   }
   const said = [status && ledgerNotice(status, backups), failedAt === null ? null : oldFiguresWords(reply.now, failedAt)].filter((words) => words !== null);
   return { kind: "tab", tab, warning: said.length === 0 ? null : said.join(" "), fills: TAB_SPECS[tab].fills === true, old: !current };
@@ -151,13 +148,4 @@ export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status:
  * all the same, for the hover names usage. */
 export function limitsPanelView(status: LedgerStatus | null, backups: boolean): StatsPanelView {
   return { kind: "tab", tab: "limits", warning: status && ledgerNotice(status, backups), fills: false, old: false };
-}
-
-/** The panel of a tab that reads the ledger's rows. `backups`: whether copies
- * of the history are listed in the dialog. */
-export function statsPanelView(tab: StatsTab, history: StatsHistoryState, backups: boolean): StatsPanelView {
-  if (!history.ready) return LOADING;
-  const trouble = history.status?.trouble ?? null;
-  if (history.status && trouble !== null && history.rows.length === 0) return unavailable(history.status, trouble, backups);
-  return { kind: "tab", tab, warning: history.status && ledgerNotice(history.status, backups), fills: TAB_SPECS[tab].fills === true, old: false };
 }

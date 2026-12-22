@@ -6,8 +6,13 @@
 //! of the metric's name and the threshold, so neither can change without
 //! taking the award from everybody who has it.
 
+use serde::Serialize;
+use ts_rs::TS;
+
 /// What a ladder counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageMetric")]
 pub enum Metric {
     /// All of them, cache reads too.
     Tokens,
@@ -55,7 +60,9 @@ impl Metric {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRarity")]
 pub enum Rarity {
     Common,
     Uncommon,
@@ -204,6 +211,24 @@ mod tests {
             assert!(tiers.windows(2).all(|pair| pair[0].threshold < pair[1].threshold), "{:?}", ladder.metric);
             assert!(tiers.windows(2).all(|pair| pair[0].rarity <= pair[1].rarity), "{:?}", ladder.metric);
         }
+    }
+
+    /// No pace tells how rare these are, so each says it for itself; how rare
+    /// a streak is follows from its days.
+    #[test]
+    fn a_step_that_is_not_paced_is_as_rare_as_it_says() {
+        let rarities = |metric: Metric| tiers().into_iter().filter(|tier| tier.metric == metric).map(|tier| tier.rarity).collect::<Vec<_>>();
+        assert_eq!(rarities(Metric::DayTokens), [Common, Uncommon, Epic, Legendary]);
+        assert_eq!(rarities(Metric::DaySessions), [Common, Epic, Legendary]);
+        assert_eq!(rarities(Metric::SessionTokens), [Rare, Epic, Legendary]);
+        assert_eq!(rarities(Metric::SessionTurns), [Uncommon]);
+        for metric in [Metric::DayProviders, Metric::SessionHours, Metric::SessionSpendUsd] {
+            assert_eq!(rarities(metric), [Rare], "{metric:?}");
+        }
+        assert_eq!(rarities(Metric::Providers), [Common, Uncommon, Rare], "it ends where there are no more of them");
+        assert_eq!(rarities(Metric::Models), [Common, Uncommon, Epic]);
+        assert_eq!(rarities(Metric::Workspaces), [Common, Uncommon, Rare]);
+        assert_eq!(rarities(Metric::StreakDays), [Common, Uncommon, Rare, Epic, Legendary]);
     }
 
     /// A threshold that moves must not change how rare its step is unnoticed.

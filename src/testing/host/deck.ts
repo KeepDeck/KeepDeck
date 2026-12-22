@@ -12,6 +12,7 @@ import type { JournalEntry, RawArgs } from "../../domain/commands";
 import { INVALID_PARAMS, toolNameOf } from "../../domain/mcp";
 import type { Pane, Workspace } from "../../domain/deck";
 import type { MemberAsker, Site } from "../../domain/lifecycle";
+import type { Notification } from "../../domain/notifications";
 import type { Settings } from "../../domain/settings/types";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Snapshot as Arrangement } from "../../ipc/generated/arrangement/Snapshot";
@@ -289,6 +290,8 @@ export interface Deck {
   gitRepo(): void;
   /** Change settings as the settings page does. */
   updateSettings(patch: Partial<Settings>): void;
+  /** What the bell lists, the newest first. */
+  notices(): readonly Notification[];
   /** Turn the task board on as the settings page does, and wait until the
    * deck offers its agents the board's commands. */
   tasksOn(): Promise<void>;
@@ -583,6 +586,7 @@ export async function startDeck(
   const { pluginLaunch } = await import("../../app/plugins/pluginSessions");
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
+  const { getNotifications } = await import("../../app/notificationCenter");
   const stub: StubAgentControl = {
     plans: [],
     rejectResumes: 0,
@@ -1076,6 +1080,7 @@ export async function startDeck(
       mode: "bytes",
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
+    notices: getNotifications,
     async tasksOn() {
       settings.updateSettings({ tasks: true });
       await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);

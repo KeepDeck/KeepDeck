@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { useStreakDays } from "../../app/useStreakDays";
+import { useStreak } from "../../app/useUsageFigures";
 import { streakView, type StreakMarkView } from "../../presentation/stats/streakView";
 import { useWindowHidden } from "../../ui/useWindowHidden";
 
@@ -14,11 +14,10 @@ import { useWindowHidden } from "../../ui/useWindowHidden";
  *
  * Self-sufficient (asks for the number itself, takes no props) so it can sit
  * in the dialog's footer corner, outside the tab body. WHAT counts as an
- * active day, and how the clock is floored, belong to [`useStreakDays`] and
- * the witness behind it — the chip only draws the answer.
+ * active day is the core's — the chip only draws the answer.
  */
 export function StreakBadge() {
-  const view = streakView(useStreakDays());
+  const view = streakView(useStreak() ?? 0);
   const rests = useWindowHidden();
   if (!view) return null;
   return (

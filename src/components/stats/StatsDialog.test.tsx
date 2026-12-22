@@ -2,7 +2,6 @@
 import { act, createElement, useEffect, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { UsageRow } from "../../domain/usage/history/event";
 import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
@@ -11,38 +10,13 @@ import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
 import type { UsageRepairSnapshot } from "../../app/usageRepairFeed";
 import { repairRow, repairsOf } from "../../presentation/stats/repairView.testSupport";
-import { breakdownReply, overviewReply, sumOf, weeklyReply, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { awardsTold } from "../../presentation/stats/awards.testSupport";
+import { achievementsReply, breakdownReply, overviewReply, sumOf, weeklyReply, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, HOUR, LIMITS_NOW, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
-const history = vi.hoisted(() => ({
-  /** How often the ledger's rows were read. */
-  reads: 0,
-  snapshot: {
-    ready: true,
-    ledger: { events: [] as readonly UsageRow[], version: 0 },
-    status: null as LedgerStatus | null,
-    complete: true,
-    perModelSince: null as number | null,
-  },
-}));
-
-/** A ready snapshot of the whole ledger — the healthy case these cases mean
- * whenever they do not say otherwise. */
-const ledger = (events: UsageRow[]) => ({
-  ready: true,
-  ledger: { events, version: 1 },
-  status: statusOf() as LedgerStatus | null,
-  complete: true,
-  perModelSince: null as number | null,
-});
-vi.mock("../../app/useUsageHistorySnapshot", () => ({
-  useUsageHistorySnapshot: () => {
-    history.reads += 1;
-    return history.snapshot;
-  },
-}));
-vi.mock("../../app/useLedgerStatus", () => ({ useLedgerStatus: () => history.snapshot.status }));
+const ledger = vi.hoisted(() => ({ status: null as LedgerStatus | null }));
+vi.mock("../../app/useLedgerStatus", () => ({ useLedgerStatus: () => ledger.status }));
 
 /** What the core answered last, and what the shell asks for. */
 const figures = vi.hoisted(() => ({
@@ -50,7 +24,11 @@ const figures = vi.hoisted(() => ({
   asked: [] as readonly UsageQuestion[],
   tab: null as string | null,
 }));
+/** The chip asks for one number of its own; this suite is about WHERE the
+ * dialog seats it. */
+const streak = vi.hoisted(() => ({ days: 0 }));
 vi.mock("../../app/useUsageFigures", () => ({
+  useStreak: () => streak.days,
   useUsageFigures: (tab: string, questions: readonly UsageQuestion[]) => {
     [figures.tab, figures.asked] = [tab, questions];
     return figures.snapshot;
@@ -65,14 +43,6 @@ vi.mock("../../app/useLimits", () => ({ useLimits: () => limits.standing }));
 const catalog = vi.hoisted(() => ({ agents: [], loading: false }));
 vi.mock("../../app/useAgents", () => ({
   useAgents: () => catalog,
-}));
-
-/** The chip asks the runtime for one number; this suite is about WHERE the
- * dialog seats it, so the number is a constant here and the witness behind
- * it is tested in `activityWitness.test.ts`. */
-const streak = vi.hoisted(() => ({ days: 0 }));
-vi.mock("../../app/useStreakDays", () => ({
-  useStreakDays: () => streak.days,
 }));
 
 const kept = vi.hoisted(() => ({ backups: [] as UsageBackup[] }));
@@ -126,11 +96,6 @@ vi.mock("./Achievements", () => ({
   },
 }));
 
-import {
-  TEST_NOW,
-  usageEvent as baseEvent,
-  type UsageRowOverrides,
-} from "../../domain/usage/history/event.testSupport";
 import type { Achievements } from "./Achievements";
 import type { Overview } from "./Overview";
 import type { Providers } from "./Providers";
@@ -181,22 +146,7 @@ function DialogHost({ onClose = () => {} }: { onClose?: () => void }) {
   return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), workspaces: DECK, sessions: NO_SESSIONS, onClose });
 }
 
-const NOW = TEST_NOW;
-/** This file's personality over the shared builder: a costed codex session
- * with a human pane name — the totals and rows the shell routes assert on
- * these, so the divergence is EXPLICIT here, not baked into a private copy
- * of the whole shape. */
-const usageEvent = (over: UsageRowOverrides = {}): UsageRow =>
-  baseEvent({
-    capturedAt: NOW,
-    paneName: "auth-refactor",
-    sessionId: "session-123456789",
-    rootSessionId: "session-123456789",
-    tokens: { input: 1_000, output: 100, cacheRead: 500 },
-    costUsd: 0.25,
-    ...over,
-  });
-
+const NOW = Date.parse("2026-07-22T12:00:00.000Z");
 /** The shell: the stats dialog routes a tab or period choice to the panel
  * that answers it, and keeps the shared clock and the ledger's failure
  * honest across that boundary.
@@ -213,8 +163,7 @@ describe("UsageStats", () => {
 
   beforeEach(() => {
     vi.setSystemTime(NOW);
-    history.snapshot = ledger([usageEvent()]);
-    history.reads = 0;
+    ledger.status = statusOf();
     figures.snapshot = { reply: overviewReply(), current: true, failedAt: null };
     limits.standing = null;
     kept.backups = [];
@@ -250,7 +199,7 @@ describe("UsageStats", () => {
     act(() => root.render(createElement(Host)));
     expect(host.querySelector("details")).toBeNull();
     kept.backups = [{ name: "usage.sqlite.v4.bak", bytes: 1_000_000, at: new Date(2026, 6, 20, 9, 30).getTime(), kind: "beforeUpdate", command: ["/KeepDeck", "--restore-usage", "usage.sqlite.v4.bak"] }];
-    history.snapshot = { ...ledger([]), status: statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } }) };
+    ledger.status = statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } });
     act(() => root.render(createElement(Host)));
     const backups = present(host.querySelector("details"), "the backups");
     expect(backups.textContent).toContain("usage.sqlite.v4.bakbefore an updateJul 20, 2026, 09:301.0 MB");
@@ -316,9 +265,11 @@ describe("UsageStats", () => {
 
   it("closes on Escape from any tab, the badge gallery included", () => {
     const close = vi.fn();
+    const awards = awardsTold();
+    figures.snapshot = { ...figures.snapshot, reply: achievementsReply({ awards }) };
     act(() => root.render(createElement(DialogHost, { onClose: close })));
     clickTab("Achievements");
-    expect(achievements().ledger).toBe(history.snapshot.ledger);
+    expect(achievements().awards).toBe(awards);
 
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -326,22 +277,24 @@ describe("UsageStats", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("hands Overview, Breakdown and Weekly the answer and no row of the ledger", () => {
+  it("hands every tab the answer the core gave", () => {
     act(() => root.render(createElement(Host)));
     expect(overview().reply).toBe(figures.snapshot.reply);
     expect(overview().deck).toBe(DECK);
-    expect(history.reads, "Overview follows no booking").toBe(0);
 
     figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     clickTab("Breakdown");
     expect(breakdown().reply).toBe(figures.snapshot.reply);
     expect(breakdown().view).toMatchObject({ dimension: "workspace", order: "amount" });
-    expect(history.reads, "nor does Breakdown").toBe(0);
 
     figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
     clickTab("Weekly");
     expect(weekly()).toMatchObject({ reply: figures.snapshot.reply, deck: DECK });
-    expect(history.reads, "nor does the shell for Weekly").toBe(0);
+
+    const awards = awardsTold({ sessions: 1 });
+    figures.snapshot = { ...figures.snapshot, reply: achievementsReply({ awards }) };
+    clickTab("Achievements");
+    expect(achievements().awards).toBe(awards);
   });
 
   it("asks for the week that is picked, keeps it over another tab, and the earlier figures until it is answered", () => {
@@ -467,23 +420,16 @@ describe("UsageStats", () => {
   });
 
   it("shows Limits while the history still loads", () => {
-    history.snapshot = { ...ledger([]), ready: false, status: statusOf({ loading: true }) };
+    ledger.status = statusOf({ loading: true });
     figures.snapshot = { reply: null, current: false, failedAt: null };
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
     act(() => root.render(createElement(Host, { initialTab: "limits" })));
     expect(providers()).toMatchObject({ limits: limits.standing, reply: null });
     expect(host.textContent).not.toContain("Loading usage history");
-    expect(history.reads, "it reads no row").toBe(0);
   });
 
   it("keeps Limits alive when the ledger failed to load, between what is wrong and the backups", () => {
-    history.snapshot = {
-      ready: true,
-      ledger: { events: [], version: 0 },
-      status: statusOf({ trouble: { code: "refused" } }),
-      complete: false,
-      perModelSince: null as number | null,
-    };
+    ledger.status = statusOf({ trouble: { code: "refused" } });
     figures.snapshot = { reply: null, current: true, failedAt: null };
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
     kept.backups = [{ name: "usage.sqlite.v4.bak", bytes: 1_000_000, at: NOW, kind: "beforeUpdate", command: ["/KeepDeck", "--restore-usage", "usage.sqlite.v4.bak"] }];
@@ -500,7 +446,7 @@ describe("UsageStats", () => {
   });
 
   it("lays Breakdown out under what the ledger has to say, and scrolls the other tabs", () => {
-    history.snapshot = { ...ledger([]), status: statusOf({ heldBack: 2 }) };
+    ledger.status = statusOf({ heldBack: 2 });
     figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
     const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
@@ -525,10 +471,12 @@ describe("UsageStats", () => {
   });
 
   it("opens directly on a deep-linked badge gallery, selected on the strip", () => {
+    const awards = awardsTold();
+    figures.snapshot = { ...figures.snapshot, reply: achievementsReply({ awards }) };
     act(() =>
       root.render(createElement(Host, { initialTab: "achievements" })),
     );
-    expect(achievements().ledger).toBe(history.snapshot.ledger);
+    expect(achievements().awards).toBe(awards);
     expect([...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
       "Overview", "Breakdown", "Limits", "Weekly", "Achievements",
     ]);

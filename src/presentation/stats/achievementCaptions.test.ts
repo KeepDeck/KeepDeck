@@ -1,36 +1,32 @@
 import { describe, expect, it } from "vitest";
-import {
-  achievementDisplayTitle,
-  achievementPercent,
-  achievementProgress,
-  achievementRequirement,
-} from "./achievementCaptions";
-import type { UsageAchievement } from "../../domain/usage/achievements/ladders";
+import { achievementDisplayTitle, achievementExact, achievementPercent, achievementProgress, achievementRequirement, type AchievementProgressRef } from "./achievementCaptions";
 
-/** Captions are pure phrasing over (metric, threshold, progress) — tiers
- * are built literally here, no ladder computation involved. */
-const tier = (over: Partial<UsageAchievement>): UsageAchievement => ({
-  id: "tokens-1000000",
-  metric: "tokens",
-  threshold: 1e6,
-  title: "First Million",
-  icon: "🌱",
-  rarity: "common",
-  achievedAt: null,
-  progress: 0,
-  ...over,
-  earned: over.earned ?? (over.achievedAt ?? null) !== null,
-});
+const reached = (metric: AchievementProgressRef["metric"], threshold: number, progress: number, cacheReads: number | null = null): AchievementProgressRef => ({ metric, threshold, progress, cacheReads });
 
 describe("captions", () => {
   it("phrases requirements and progress per metric", () => {
-    const spend = tier({ metric: "spendUsd", threshold: 1, progress: 0.25 });
+    const spend = reached("spendUsd", 1, 0.25);
     expect(achievementRequirement(spend)).toBe("$1 estimated spend");
     expect(achievementProgress(spend)).toBe("$0.25 / $1");
-    const streak = tier({ metric: "streakDays", threshold: 3, progress: 1 });
+    const streak = reached("streakDays", 3, 1);
     expect(achievementRequirement(streak)).toBe("3 active days in a row");
     expect(achievementProgress(streak)).toBe("1 / 3");
-    expect(achievementRequirement(tier({}))).toBe("1M tokens all-time");
+  });
+
+  it("says of each ladder of every token that cache reads are in, and how many", () => {
+    const ladders = [["tokens", "all-time"], ["dayTokens", "in one day"], ["sessionTokens", "in one session"]] as const;
+    for (const [metric, when] of ladders) {
+      const tier = reached(metric, 200e9, 156.7e9, 149.2e9);
+      expect(achievementRequirement(tier)).toBe(`200B tokens with cache reads ${when}`);
+      expect(achievementProgress(tier)).toBe("7.5B tokens and 149.2B cache reads of 200B");
+      expect(achievementExact(tier)).toBe("156,700,000,000 of 200,000,000,000 — 78%");
+    }
+  });
+
+  it("leaves the words of the other two ladders of tokens alone", () => {
+    expect(achievementRequirement(reached("outputTokens", 3e6, 0))).toBe("3M output tokens all-time");
+    expect(achievementRequirement(reached("cacheTokens", 1e9, 0))).toBe("1B cache-read tokens all-time");
+    expect(achievementProgress(reached("outputTokens", 3e6, 1e6))).toBe("1M / 3M");
   });
 
   it("owns the one progress-fraction rule: unfloored for the bar, capped at 100", () => {

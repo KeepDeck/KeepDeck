@@ -18,25 +18,60 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
+use keepdeck_calendar::Zone;
 use keepdeck_fs::write_atomic;
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 
 use super::files::{keep_damaged, keep_way_back, logged, read};
 use super::kept_beside;
+use super::publisher::{Measurable, Told};
 use crate::domain::awards::filed::Filed;
-use crate::domain::awards::machine::{update, work, Effect, Event, Older, State, Which};
+use crate::domain::awards::machine::{update, work, Earning, Effect, Event, Older, State, Which};
+use crate::domain::awards::measures::measure;
 use crate::domain::files::Read;
 use crate::domain::port::AwardNotices;
 
 pub const AWARDS_FILE: &str = "achievements.json";
 
-/// The awards of the KeepDeck folder `home`, for as long as a handle is held.
-pub fn start(home: &Path, notices: Arc<dyn AwardNotices>) -> Runtime<State, Event> {
-    Runtime::start(State::started(), update, work, Handler { files: Arc::new(AwardsFiles::in_home(home)), notices })
+/// How long after a measuring the next one waits, while usage keeps coming.
+const REST: Duration = Duration::from_secs(5);
+
+/// The awards of the KeepDeck folder `home`, by what `told` tells of the
+/// ledger, as long as the app runs.
+pub fn start(home: &Path, told: &Arc<Told>, notices: Arc<dyn AwardNotices>) -> Runtime<State, Event> {
+    let awards = Runtime::start(State::started(), update, work, Handler { files: Arc::new(AwardsFiles::in_home(home)), notices });
+    tokio::spawn(measure_each(told.measurable(), awards.clone(), Arc::downgrade(told)));
+    awards
+}
+
+/// The ledger measured whenever it changed, for the machine and for whoever
+/// asks how the awards stand: off this thread, and with nothing locked, so
+/// neither a booking nor an answer waits for it. It ends with what is told.
+async fn measure_each(mut ledger: watch::Receiver<Option<Measurable>>, awards: Runtime<State, Event>, told: Weak<Told>) {
+    loop {
+        // None before anything is loaded: a store that cannot be is no empty
+        // one.
+        let newest = ledger.borrow_and_update().clone();
+        if let Some(Measurable { ledger, delayed }) = newest {
+            let measured = supervised(move || Ok(measure(&ledger.snapshot, &Zone::reader()))).await;
+            if let Some(measured) = logged(measured, "the awards were not measured") {
+                awards.send(Event::Measured(Earning { earned: measured.earned(), by_utc: measured.by_utc.clone(), delayed }));
+                if let Some(told) = told.upgrade() {
+                    told.tell_measured(Arc::new(measured));
+                }
+            }
+            tokio::time::sleep(REST).await;
+        }
+        if ledger.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 struct Handler {

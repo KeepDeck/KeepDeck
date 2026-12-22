@@ -1,4 +1,5 @@
 import type { TokenClasses } from "../../ipc/generated/usage/TokenClasses";
+import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
@@ -17,6 +18,7 @@ import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsageWindow } from "../../ipc/generated/usage/UsageWindow";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import { localDayFromOrdinal, localDayName } from "../../domain/usage/time";
+import { awardsTold } from "./awards.testSupport";
 import { CALENDAR_WEEKS, tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
 
 /**
@@ -143,6 +145,8 @@ interface Told extends Partial<Picked> {
   sessions?: UsageGroup[];
   /** The workspaces of the menu, beside those that are groups. */
   workspaces?: UsedWorkspace[];
+  /** Null while it is not known what was won. */
+  awards?: UsageAwards | null;
   answer?: Partial<UsageAnswer>;
   reply?: Partial<UsageReply>;
 }
@@ -150,7 +154,7 @@ interface Told extends Partial<Picked> {
 /** Everything a tab asks for, answered as given. */
 function replyTo(tab: FiguresTab, told: Told): UsageReply {
   const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, groups = {}, found = {}, rest = {}, steps = [], rhythm = {} } = told;
-  const { sessions = [], workspaces = [], answer, reply, ...picked } = told;
+  const { sessions = [], workspaces = [], awards = awardsTold(), answer, reply, ...picked } = told;
   const { period, workspace, measure, dimension, opened, week } = pickedOf(picked);
   const answers = (question: UsageQuestion): UsageFound => {
     switch (question.kind) {
@@ -165,6 +169,9 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
         return { kind: "menu", workspaces: menuLines([...(groups.workspace ?? []), ...workspaces.map((of) => workspaceGroup(of, sum))]), sum };
       case "rhythm":
         return { kind: "rhythm", weekdays: times(7), hours: times(24), busiest: null, ...rhythm };
+      case "awards":
+        return { kind: "awards", awards };
+      case "streak":
       case "window":
         throw new Error(`${tab} asks for no ${question.kind}`);
     }
@@ -175,7 +182,7 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
 
 export const overviewReply = (told: Told = {}): UsageReply => replyTo("overview", told);
 export const breakdownReply = (told: Told = {}): UsageReply => replyTo("breakdown", told);
-
+export const achievementsReply = (told: Told = {}): UsageReply => replyTo("achievements", told);
 
 /** The report of this week, or of the one `answer` is about. Its calendar
  * runs up to today whichever it is. */

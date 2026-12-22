@@ -1,21 +1,29 @@
 //! The ledger told to the page: all of it to a page that subscribes, then
 //! what each change of it changed. One page at a time, and its messages in
-//! the order they were told: the channel keeps it. And the figures, asked of
-//! the state told last.
+//! the order they were told: the channel keeps it. The figures, asked of the
+//! state told last; what was won and the days with a report belong to that
+//! state. And what the user is to be told, asked of the page.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use keepdeck_calendar::Zone;
 use keepdeck_fsm_runtime::At;
 use tokio::sync::watch;
 
-use super::wire::{Change, LedgerTold, StatusForm, TroubleForm};
+use super::wire::{Change, FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
 use super::{now, LOG};
-use crate::domain::figures::answer::answer;
+use crate::domain::activity::Days;
+use crate::domain::awards::catalogue::{Ladder, LADDERS};
+use crate::domain::awards::measures::Measured;
+use crate::domain::awards::standing::{standing, Award};
+use crate::domain::digest::Digest;
+use crate::domain::figures::answer::{answer, Beside};
 use crate::domain::figures::ask::{Question, Reply};
 use crate::domain::figures::state::Figures;
 use crate::domain::figures::window::{cuts, Cut, Overcounted};
-use crate::domain::ledger::{Contents, State};
+use crate::domain::ledger::{self, Contents};
+use crate::domain::port::{AwardNotices, DigestNotices};
 use crate::domain::rows;
 use crate::domain::snapshot::Snapshot;
 use crate::infrastructure::ledger::earlier::Earlier;
@@ -23,7 +31,7 @@ use crate::infrastructure::ledger::earlier::Earlier;
 /// The page's end of the channel. A page gone is no failure: the next one
 /// subscribes anew.
 pub trait Page: Send + Sync + 'static {
-    fn send(&self, told: LedgerTold);
+    fn send(&self, told: UsageTold);
 }
 
 #[derive(Default)]
@@ -32,13 +40,34 @@ pub struct Told(Mutex<Held>);
 #[derive(Default)]
 struct Held {
     status: Option<StatusForm>,
+    files: FilesForm,
+    /// Of the figures, higher in every later state of them; 0 before there
+    /// are any.
+    rev: u64,
     published: Option<Arc<Published>>,
+    /// None while they are not read.
+    days: Option<Days>,
+    /// None while it is not read.
+    won: Option<BTreeSet<String>>,
+    /// The last measuring for the awards: up to some seconds older than the
+    /// figures, for it takes a pass over every row.
+    measured: Option<Arc<Measured>>,
     /// Of the store, as it was when it was last told.
     revision: Option<i64>,
     page: Option<Arc<dyn Page>>,
     /// Whether some usage waits to be booked for longer than usual; none
     /// before anything is loaded.
     late: watch::Sender<Option<bool>>,
+    /// None before anything is loaded.
+    measurable: watch::Sender<Option<Measurable>>,
+}
+
+/// One state of the ledger, for whoever measures it.
+#[derive(Clone)]
+pub(super) struct Measurable {
+    pub ledger: Arc<Published>,
+    /// Some usage waits to be booked for longer than usual.
+    pub delayed: bool,
 }
 
 /// How often the calls from before a window are read, when each time the store
@@ -46,23 +75,45 @@ struct Held {
 const TRIES: usize = 3;
 
 /// A state of the ledger that differs from the one before.
-struct Published {
-    snapshot: Snapshot,
-    /// Counted from one, for as long as the app runs.
-    rev: u64,
+pub(super) struct Published {
+    pub snapshot: Snapshot,
     /// Worked out for the first who asks: a state nobody asks about costs
     /// nothing.
     figures: OnceLock<Figures>,
 }
 
+/// What the figures are answered from, all of it at one moment.
+struct State {
+    rev: u64,
+    published: Arc<Published>,
+    days: Option<Days>,
+    won: Option<BTreeSet<String>>,
+    measured: Option<Arc<Measured>>,
+}
+
 impl Held {
-    fn send(&self, change: Option<Change>) {
-        let (Some(page), Some(status)) = (&self.page, &self.status) else { return };
-        page.send(LedgerTold { status: status.clone(), rev: self.rev(), change });
+    /// None before anything is loaded.
+    fn state(&self) -> Option<State> {
+        Some(State {
+            rev: self.rev,
+            published: self.published.clone()?,
+            days: self.days.clone(),
+            won: self.won.clone(),
+            measured: self.measured.clone(),
+        })
     }
 
-    fn rev(&self) -> u64 {
-        self.published.as_ref().map_or(0, |published| published.rev)
+    fn send(&self, change: Option<Change>) {
+        let (Some(page), Some(status)) = (&self.page, &self.status) else { return };
+        page.send(UsageTold::Ledger(LedgerTold { status: status.clone(), rev: self.rev, change }));
+    }
+
+    /// The figures may read otherwise, by something beside the ledger.
+    fn figures_changed(&mut self) {
+        if self.published.is_some() {
+            self.rev += 1;
+            self.send(None);
+        }
     }
 }
 
@@ -99,9 +150,12 @@ impl Told {
     /// waits for an answer. `read` reads the store beside it, for the calls
     /// from before the windows asked about.
     pub fn ask(&self, questions: &[Question], now: i64, zone: &Zone, read: impl Fn(&[Cut]) -> Option<Earlier>) -> Option<Reply> {
-        let (published, over) = self.state_for(questions, now, read)?;
-        let figures = published.figures.get_or_init(|| Figures::of(&published.snapshot, published.rev));
-        let reply = answer(figures, questions, &over, now, zone);
+        let (state, over) = self.state_for(questions, now, read)?;
+        let State { rev, published, days, won, measured } = state;
+        let figures = published.figures.get_or_init(|| Figures::of(&published.snapshot));
+        let awards = measured.zip(won).map(|(measured, won)| standing(&measured, &won));
+        let beside = Beside { rev, over, reports: days.as_ref().map(instants), awards };
+        let reply = answer(figures, questions, &beside, now, zone);
         if reply.is_none() {
             log::warn!(target: LOG, "no answer to {} questions asked at {now}: a day of theirs is past the calendar", questions.len());
         }
@@ -112,26 +166,26 @@ impl Told {
     /// about. A booking is in the store a moment before it is told: then both
     /// are taken anew, and in the end the state alone, which counts the whole
     /// quarter hour a window begins in.
-    fn state_for(&self, questions: &[Question], now: i64, read: impl Fn(&[Cut]) -> Option<Earlier>) -> Option<(Arc<Published>, Overcounted)> {
+    fn state_for(&self, questions: &[Question], now: i64, read: impl Fn(&[Cut]) -> Option<Earlier>) -> Option<(State, Overcounted)> {
         for _ in 0..TRIES {
-            let (published, revision) = {
+            let (state, revision) = {
                 let held = self.lock();
-                (held.published.clone()?, held.revision)
+                (held.state()?, held.revision)
             };
-            let cuts = cuts(&published.snapshot, questions, now);
+            let cuts = cuts(&state.published.snapshot, questions, now);
             if cuts.is_empty() {
-                return Some((published, Overcounted::default()));
+                return Some((state, Overcounted::default()));
             }
             match read(&cuts) {
                 Some(earlier) if Some(earlier.revision) == revision => {
                     let over = Overcounted::of(&cuts, &earlier.calls);
-                    return Some((published, over));
+                    return Some((state, over));
                 }
                 Some(_) => {}
                 None => break,
             }
         }
-        Some((self.lock().published.clone()?, Overcounted::default()))
+        Some((self.lock().state()?, Overcounted::default()))
     }
 
     /// Whether usage is late, as it changes. Whoever hears that none is any
@@ -140,11 +194,18 @@ impl Told {
         self.lock().late.subscribe()
     }
 
+    /// The state told last, as it changes.
+    pub(super) fn measurable(&self) -> watch::Receiver<Option<Measurable>> {
+        self.lock().measurable.subscribe()
+    }
+
     /// `contents` are none only until the ledger is loaded; `revision` is that
     /// of the store they are in, none while it cannot be used.
-    pub(super) fn tell(&self, status: StatusForm, contents: Option<Contents>, revision: Option<i64>) {
+    pub(super) fn tell(&self, mut status: StatusForm, contents: Option<Contents>, revision: Option<i64>) {
         let mut held = self.lock();
-        let late = contents.is_some().then_some(status.delayed > 0);
+        let delayed = status.delayed > 0;
+        let late = contents.is_some().then_some(delayed);
+        status.files = held.files.clone();
         held.revision = revision;
         let before = held.published.clone();
         let new = contents.filter(|contents| !before.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
@@ -153,13 +214,66 @@ impl Told {
         let is_new = snapshot.is_some();
         if let Some(snapshot) = snapshot {
             // In its place before the page is told: who asks then has it.
-            held.published = Some(Arc::new(Published { snapshot, rev: held.rev() + 1, figures: OnceLock::new() }));
+            held.published = Some(Arc::new(Published { snapshot, figures: OnceLock::new() }));
+            held.rev += 1;
         }
         if is_new || held.status.as_ref() != Some(&status) {
             held.status = Some(status);
             held.send(change);
         }
         held.late.send_if_modified(|held| std::mem::replace(held, late) != late);
+        if let Some(ledger) = held.published.clone() {
+            held.measurable.send_if_modified(|held| {
+                let same = held.as_ref().is_some_and(|held| Arc::ptr_eq(&held.ledger, &ledger) && held.delayed == delayed);
+                *held = Some(Measurable { ledger, delayed });
+                !same
+            });
+        }
+    }
+
+    pub(super) fn tell_won(&self, won: Option<BTreeSet<String>>) {
+        let mut held = self.lock();
+        if held.won != won {
+            held.won = won;
+            held.figures_changed();
+        }
+    }
+
+    pub(super) fn tell_measured(&self, measured: Arc<Measured>) {
+        let mut held = self.lock();
+        if held.measured.as_ref() != Some(&measured) {
+            held.measured = Some(measured);
+            held.figures_changed();
+        }
+    }
+
+    /// A later report on a day there is already changes no figure, but where
+    /// the reader's zone changes: it is held for that, and not told.
+    pub(super) fn tell_days(&self, days: Option<Days>) {
+        let mut held = self.lock();
+        let names = |days: &Option<Days>| days.as_ref().map(|days| days.keys().copied().collect::<Vec<_>>());
+        let is_new = names(&held.days) != names(&days);
+        held.days = days;
+        if is_new {
+            held.figures_changed();
+        }
+    }
+
+    pub(super) fn tell_files(&self, change: impl FnOnce(&mut FilesForm)) {
+        let mut held = self.lock();
+        change(&mut held.files);
+        let files = held.files.clone();
+        let Some(status) = &mut held.status else { return };
+        if status.files != files {
+            status.files = files;
+            held.send(None);
+        }
+    }
+
+    /// False where no page is there.
+    fn ask_page(&self, ask: UsageTold) -> bool {
+        let page = self.lock().page.clone();
+        page.map(|page| page.send(ask)).is_some()
     }
 
     fn stop(&self) {
@@ -168,6 +282,8 @@ impl Told {
             status.trouble = Some(TroubleForm::Stopped);
         }
         held.send(None);
+        // There are no more states: whoever follows them ends.
+        (held.late, held.measurable) = Default::default();
     }
 
     fn lock(&self) -> MutexGuard<'_, Held> {
@@ -175,18 +291,42 @@ impl Told {
     }
 }
 
-/// Tell `told` each state `states` publishes, until the machine is gone.
-pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
+impl AwardNotices for Told {
+    fn won(&self, attempt: u64, ids: &[String]) -> bool {
+        let tiers = LADDERS.iter().flat_map(Ladder::tiers).map(Award::from);
+        self.ask_page(UsageTold::Won { attempt, awards: tiers.filter(|award| ids.contains(&award.id)).collect() })
+    }
+}
+
+impl DigestNotices for Told {
+    fn week_over(&self, attempt: u64, digest: &Digest) -> bool {
+        self.ask_page(UsageTold::WeekOver { attempt, digest: Box::new(digest.clone().into()) })
+    }
+}
+
+/// When there was a report, in the order it happened. A day read in another
+/// zone can lie across the one before.
+fn instants(days: &Days) -> Vec<i64> {
+    let mut instants: Vec<i64> = days.values().flat_map(|reports| [reports.first, reports.last]).collect();
+    instants.sort_unstable();
+    instants
+}
+
+/// Tell `told` each state the ledger publishes, until its machine is gone.
+pub async fn publish(states: watch::Receiver<At<ledger::State>>, told: Arc<Told>) {
+    let of = |state: &ledger::State| (state.status().into(), state.contents().cloned(), state.revision());
+    follow(states, of, |(status, contents, revision)| told.tell(status, contents, revision)).await;
+    log::error!(target: LOG, "the ledger's machine is gone; the figures shown stay as they are");
+    told.stop();
+}
+
+/// Hand on what `of` takes from each state, until the machine is gone. Taken
+/// under the borrow, told outside it: the machine goes on.
+pub(super) async fn follow<S, T>(mut states: watch::Receiver<At<S>>, of: impl Fn(&S) -> T, tell: impl Fn(T)) {
     loop {
-        // Taken under the borrow, told outside it: the machine goes on.
-        let (status, contents, revision) = {
-            let state = &states.borrow_and_update().value;
-            (state.status().into(), state.contents().cloned(), state.revision())
-        };
-        told.tell(status, contents, revision);
+        let taken = of(&states.borrow_and_update().value);
+        tell(taken);
         if states.changed().await.is_err() {
-            log::error!(target: LOG, "the ledger's machine is gone; the figures shown stay as they are");
-            told.stop();
             return;
         }
     }
@@ -194,13 +334,18 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, told: Arc<Told>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::wire::FileTroubleForm;
     use super::*;
+    use crate::domain::activity::Reports;
+    use crate::domain::awards::measures::measure;
+    use crate::domain::awards::standing::Stands;
     use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
     use crate::domain::ledger::disk::{call, Disk, MADE, MINUTE};
     use crate::domain::model::TokenCounts;
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
+    use keepdeck_calendar::Day;
     use std::cell::Cell;
     use std::collections::BTreeMap;
 
@@ -212,7 +357,8 @@ mod tests {
     struct Heard(Mutex<Vec<(u64, bool)>>);
 
     impl Page for Heard {
-        fn send(&self, told: LedgerTold) {
+        fn send(&self, told: UsageTold) {
+            let UsageTold::Ledger(told) = told else { return };
             self.0.lock().unwrap().push((told.rev, told.change.is_some()));
         }
     }
@@ -281,6 +427,76 @@ mod tests {
         assert_eq!(*page.0.lock().unwrap(), [(1, true), (1, false), (2, false)], "what is held back is told with the figures");
         told.stop();
         assert!(spent(&told, 1).is_some(), "what was told stays");
+    }
+
+    /// The ledger told last, measured.
+    fn measured(told: &Told) -> Arc<Measured> {
+        let ledger = told.measurable().borrow().clone().expect("it is loaded").ledger;
+        Arc::new(measure(&ledger.snapshot, &Zone::named("UTC").unwrap()))
+    }
+
+    fn day(day: i8) -> (Day, Reports) {
+        let day = Day::new(1972, 9, day).unwrap();
+        let at = day.begins(&Zone::named("UTC").unwrap()).unwrap();
+        (day, Reports { first: at + 1, last: at + 2 })
+    }
+
+    #[test]
+    fn what_the_figures_have_beside_the_ledger_is_a_new_state_too_once_there_are_figures() {
+        let (told, page) = told();
+        let ids = |of: &[&str]| Some(of.iter().map(|id| id.to_string()).collect());
+        told.tell_won(ids(&["sessions-1"]));
+        assert_eq!(*page.0.lock().unwrap(), [], "there is nothing to ask for yet");
+        told.tell(StatusForm::default(), Some(Disk::default().contents()), Some(1));
+        let later = |(day, reports): (Day, Reports)| (day, Reports { last: reports.last + 1, ..reports });
+        told.tell_days(Some([day(26)].into()));
+        told.tell_days(Some([later(day(26))].into()));
+        told.tell_days(Some([day(26), day(27)].into()));
+        told.tell_won(ids(&["sessions-1"]));
+        told.tell_won(ids(&["sessions-1", "sessions-5"]));
+        told.tell_measured(measured(&told));
+        told.tell_measured(measured(&told));
+        assert_eq!(*page.0.lock().unwrap(), [(1, true), (2, false), (3, false), (4, false), (5, false)], "the same once more is nothing new");
+    }
+
+    #[test]
+    fn the_streak_and_the_awards_are_loading_until_their_files_are_read_and_the_ledger_is_measured() {
+        let told = Told::default();
+        told.tell(StatusForm::default(), Some(Disk::default().contents()), Some(1));
+        let ask = || {
+            let at = day(27).1.last + 1;
+            let reply = told.ask(&[Question::Streak, Question::Awards], at, &Zone::named("UTC").unwrap(), |_| None).unwrap();
+            let [Found::Streak { days }, Found::Awards { awards }] = [&reply.answers[0].found, &reply.answers[1].found] else { panic!("{reply:?}") };
+            (*days, awards.as_ref().map(|awards| awards.ladders[3].tiers[0].stands))
+        };
+        assert_eq!(ask(), (None, None));
+        told.tell_days(Some([day(26), day(27)].into()));
+        told.tell_won(Some(["sessions-1".to_string()].into()));
+        assert_eq!(ask(), (Some(2), None), "no empty list of badges");
+        told.tell_measured(measured(&told));
+        assert_eq!(ask(), (Some(2), Some(Stands::Won { at: None })));
+    }
+
+    #[test]
+    fn what_is_wrong_with_a_small_file_is_told_with_the_ledgers_state_and_stays() {
+        let told = Told::default();
+        let last: Arc<Mutex<Option<StatusForm>>> = Arc::default();
+        struct Last(Arc<Mutex<Option<StatusForm>>>);
+        impl Page for Last {
+            fn send(&self, told: UsageTold) {
+                let UsageTold::Ledger(told) = told else { return };
+                *self.0.lock().unwrap() = Some(told.status);
+            }
+        }
+        told.subscribe(Arc::new(Last(last.clone())));
+        let digest = || last.lock().unwrap().as_ref().and_then(|status| status.files.digest.clone());
+        told.tell_files(|files| files.digest = Some(FileTroubleForm::NotWritten));
+        told.tell(StatusForm::default(), None, None);
+        assert_eq!(digest(), Some(FileTroubleForm::NotWritten));
+        told.tell(StatusForm { delayed: 1, ..StatusForm::default() }, None, None);
+        assert_eq!(digest(), Some(FileTroubleForm::NotWritten), "whatever the ledger does");
+        told.tell_files(|files| files.digest = None);
+        assert_eq!(digest(), None);
     }
 
     /// Two calls in one quarter hour, and the window that begins between them.

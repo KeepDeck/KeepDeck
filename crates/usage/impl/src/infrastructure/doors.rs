@@ -2,19 +2,21 @@
 //! started and linked, and the doors to them. They tell the ledger what
 //! happened and decide nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_calendar::Zone;
 use keepdeck_fsm_runtime::request::Response;
+use keepdeck_fsm_runtime::Runtime;
 
 use super::ledger::{self, earlier, LedgerMachine, STORE_FILE};
-use super::publisher::{publish, Page, Told};
+use super::publisher::{follow, publish, Page, Told};
 use super::wire::{CallReport, NotNowForm, RepairForm, TroubleForm};
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
+use crate::domain::{activity, awards, digest};
 use crate::domain::figures::ask::{Question, Reply};
 use crate::domain::ledger::repairs::{Answer, Job};
 use crate::domain::ledger::{Event, Session};
@@ -27,6 +29,9 @@ use crate::domain::repair::SessionFile;
 pub struct Usage {
     store: PathBuf,
     ledger: LedgerMachine,
+    awards: Runtime<awards::machine::State, awards::machine::Event>,
+    digest: Runtime<digest::State, digest::Event>,
+    activity: Runtime<activity::State, activity::Event>,
     told: Arc<Told>,
 }
 
@@ -41,8 +46,12 @@ impl Usage {
             prices::start(&ledger, list);
         }
         let told = Arc::new(Told::default());
+        let awards = super::awards::start(home, &told, told.clone());
+        let digest = super::digest::start(home, told.clone(), told.clone());
+        let activity = super::activity::start(home);
+        tell_beside(&told, &awards, &digest, &activity);
         tokio::spawn(publish(ledger.machine().state(), Arc::clone(&told)));
-        Usage { store, ledger, told }
+        Usage { store, ledger, awards, digest, activity, told }
     }
 
     pub fn subscribe(&self, page: Arc<dyn Page>) {
@@ -53,6 +62,26 @@ impl Usage {
     /// nothing is loaded. It takes as long as it takes to count them.
     pub fn ask(&self, questions: &[Question]) -> Option<Reply> {
         self.told.ask(questions, now() as i64, &Zone::reader(), |cuts| earlier::read(&self.store, cuts))
+    }
+
+    /// The page can show notices now, or by other settings than before.
+    pub fn page_listens(&self) {
+        self.awards.send(awards::machine::Event::PageListens);
+        self.digest.send(digest::Event::PageListens);
+    }
+
+    /// The page showed these of the awards it was asked to tell of.
+    pub fn awards_shown(&self, attempt: u64, ids: BTreeSet<String>) {
+        self.awards.send(awards::machine::Event::Answered { attempt, shown: ids });
+    }
+
+    pub fn digest_shown(&self, attempt: u64, shown: bool) {
+        self.digest.send(digest::Event::Answered { attempt, shown });
+    }
+
+    /// An agent reported at these times, unix ms.
+    pub fn reported(&self, at: &[f64]) {
+        self.activity.send(activity::Event::Reported(activity::days(at, now() as i64, &Zone::reader())));
     }
 
     /// The deck accepted the session for a pane, at `at` by its clock.
@@ -145,10 +174,39 @@ impl Usage {
     }
 }
 
+/// What the figures have beside the ledger, and how the small files stand.
+fn tell_beside(
+    told: &Arc<Told>,
+    awards: &Runtime<awards::machine::State, awards::machine::Event>,
+    digest: &Runtime<digest::State, digest::Event>,
+    activity: &Runtime<activity::State, activity::Event>,
+) {
+    let to = Arc::clone(told);
+    tokio::spawn(follow(
+        awards.state(),
+        |state| (state.won().cloned(), state.trouble()),
+        move |(won, trouble)| {
+            to.tell_won(won);
+            to.tell_files(|files| files.awards = trouble.map(Into::into));
+        },
+    ));
+    let to = Arc::clone(told);
+    tokio::spawn(follow(digest.state(), digest::State::trouble, move |trouble| to.tell_files(|files| files.digest = trouble.map(Into::into))));
+    let to = Arc::clone(told);
+    tokio::spawn(follow(
+        activity.state(),
+        |state| (state.days().cloned(), state.trouble()),
+        move |(days, trouble)| {
+            to.tell_days(days);
+            to.tell_files(|files| files.activity = trouble.map(Into::into));
+        },
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
-    use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm};
+    use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm, UsageTold};
     use super::*;
     use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
@@ -165,11 +223,19 @@ mod tests {
         rows: Mutex<BTreeMap<String, LedgerRow>>,
         all: Mutex<u32>,
         last: Mutex<Option<LedgerTold>>,
+        asked: Mutex<Vec<UsageTold>>,
         heard: Notify,
     }
 
     impl Page for Reader {
-        fn send(&self, told: LedgerTold) {
+        fn send(&self, told: UsageTold) {
+            let told = match told {
+                UsageTold::Ledger(told) => told,
+                ask => {
+                    self.asked.lock().unwrap().push(ask);
+                    return self.heard.notify_one();
+                }
+            };
             let by_id = |rows: &[LedgerRow]| rows.iter().map(|row| (row.event_id.clone(), row.clone())).collect::<Vec<_>>();
             let mut rows = self.rows.lock().unwrap();
             match &told.change {
@@ -258,6 +324,38 @@ mod tests {
         let stopped = |told: &LedgerTold| told.status.trouble == Some(TroubleForm::Stopped);
         late.until(|page| page.last.lock().unwrap().as_ref().is_some_and(stopped)).await;
         assert_eq!(late.output(), 150.0, "what is shown stays");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_award_is_told_once_and_a_day_with_a_report_stays_over_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let streak = |usage: &Usage| match usage.ask(&[Question::Streak]).map(|reply| reply.answers[0].found.clone()) {
+            Some(Found::Streak { days }) => days,
+            other => panic!("{other:?}"),
+        };
+        let usage = Usage::start_in(dir.path(), None);
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        page.until(|page| page.rests()).await;
+        usage.reported(&[now()]);
+        usage.page_listens();
+        usage.bound("claude".into(), "s".into(), MADE);
+        usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
+        page.until(|page| !page.asked.lock().unwrap().is_empty()).await;
+        let UsageTold::Won { attempt, awards } = page.asked.lock().unwrap()[0].clone() else { panic!("no usage last week, so no digest") };
+        let ids: BTreeSet<String> = awards.into_iter().map(|award| award.id).collect();
+        assert!(ids.contains("sessions-1"), "{ids:?}");
+        usage.awards_shown(attempt, ids);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(streak(&usage), Some(1), "of today, though nothing of it is booked");
+        drop(usage);
+        let usage = Usage::start_in(dir.path(), None);
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        usage.page_listens();
+        page.until(|page| page.rests()).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!((page.asked.lock().unwrap().len(), streak(&usage)), (0, Some(1)));
     }
 
     #[tokio::test(start_paused = true)]

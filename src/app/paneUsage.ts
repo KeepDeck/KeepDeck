@@ -24,6 +24,9 @@ export interface PaneUsageSnapshot {
 export interface ReportCarried extends Pick<NormalizedUsage, "calls" | "links"> {
   /** The session its calls belong to, when the report says. */
   sessionId?: string;
+  /** When its agent reported (unix ms); absent when it says nothing of the
+   * pane's session. */
+  reportedAt?: number;
   /** What it says of the agent's limits; null for nothing. */
   claim: LimitsClaim | null;
 }
@@ -139,6 +142,7 @@ export function createPaneUsage(onAnew: (paneId: string) => void = () => {}): Pa
         calls: result.calls,
         links: result.links,
         ...(sessionId ? { sessionId } : {}),
+        ...(result.pane ? { reportedAt: result.pane.reportedAt } : {}),
         claim: claimOf(result, { agent, pane: paneId, replay, takenAt }),
       };
     },

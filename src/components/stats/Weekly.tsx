@@ -9,8 +9,8 @@ import { NextBadges } from "./NextBadges";
 
 /** The Weekly tab body: one calendar week as a report, over the core's answer
  * for it, which also says which week that is. What it says is settled in
- * presentation/stats/weeklyView.ts. The limits' readings and the badges are
- * not in that answer: each card asks for its own. */
+ * presentation/stats/weeklyView.ts. The limits' readings are not in that
+ * answer: their card asks for its own. */
 export function Weekly({
   reply,
   deck,
@@ -75,8 +75,7 @@ export function Weekly({
             ))}
           </section>
         ))}
-        {/* Badge progress is about now: a past week does not show it. */}
-        {!view.week.over && <NextBadges onOpenGallery={onOpenGallery} />}
+        {view.badges && <NextBadges view={view.badges} onOpenGallery={onOpenGallery} />}
       </div>
       {view.notes.map((note) => (
         <p key={note} className="stats__coverage">{note}</p>

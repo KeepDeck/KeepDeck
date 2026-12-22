@@ -7,13 +7,16 @@ import { createVerifiedPaneReports } from "./verifiedPaneReports";
 export interface UsageReportRoutes {
   book(paneId: string, calls: readonly UsageCall[], sessionId?: string): void;
   link(paneId: string, ids: readonly string[], sessionId?: string): void;
+  /** An agent reported at this time, whether or not it used anything. */
+  heard(at: number): void;
 }
 
 /** Bridge and tail reports into the usage store through the shared
  * verification — no live process asked for: usage describes the session and
  * account, which outlive the process, so a tail's final record after a crash
  * still counts. The pane's live state lands in the store; the calls it made
- * go to the usage ledger, and the stores it names to the tail. */
+ * go to the usage ledger, the stores it names to the tail, and its time to
+ * where the days with a report are kept. */
 export function createUsageReportsLane(
   { usage, attribution, limits }: UsageLaneContext,
   routes: UsageReportRoutes,
@@ -24,6 +27,7 @@ export function createUsageReportsLane(
     apply: (paneId, payload) => {
       const carried = usage.report(paneId, payload);
       if (carried?.claim) limits.claim(carried.claim);
+      if (carried?.reportedAt !== undefined) routes.heard(carried.reportedAt);
       if (carried?.calls?.length) routes.book(paneId, carried.calls, carried.sessionId);
       if (carried?.links?.length) routes.link(paneId, carried.links, carried.sessionId);
     },

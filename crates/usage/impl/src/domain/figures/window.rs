@@ -160,7 +160,7 @@ pub fn steps<'a>(window: &Window, now: i64, entries: impl Iterator<Item = &'a En
 
 #[cfg(test)]
 mod tests {
-    use super::super::answer::answer;
+    use super::super::answer::{answer, Beside};
     use super::super::ask::{Found, Reply};
     use super::super::state::Figures;
     use super::*;
@@ -202,7 +202,7 @@ mod tests {
         let questions = [Question::Window(window)];
         let cuts = cuts(&snapshot, &questions, now as i64);
         let over = Overcounted::of(&cuts, &earlier(disk, &cuts));
-        answer(&Figures::of(&snapshot, 1), &questions, &over, now as i64, zone).unwrap()
+        answer(&Figures::of(&snapshot), &questions, &Beside { over, ..Beside::default() }, now as i64, zone).unwrap()
     }
 
     fn told(disk: &Disk, window: Window, now: f64, zone: &Zone) -> Vec<WindowStep> {
@@ -261,7 +261,7 @@ mod tests {
         let questions = [one.clone(), later, one];
         let cuts = cuts(&snapshot, &questions, at(14, 0) as i64);
         let over = Overcounted::of(&cuts, &earlier(&disk, &cuts));
-        let reply = answer(&Figures::of(&snapshot, 1), &questions, &over, at(14, 0) as i64, &utc()).unwrap();
+        let reply = answer(&Figures::of(&snapshot), &questions, &Beside { over, ..Beside::default() }, at(14, 0) as i64, &utc()).unwrap();
         let tokens = |found: &Found| match found {
             Found::Window { steps } => steps.iter().map(|step| step.tokens).sum::<f64>(),
             other => panic!("{other:?}"),

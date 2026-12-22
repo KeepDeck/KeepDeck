@@ -1,19 +1,12 @@
-import {
-  achievementDisplayTitle,
-  achievementExact,
-  achievementPercent,
-  achievementProgress,
-  achievementRequirement,
-} from "./achievementCaptions";
-import {
-  earnedAchievements,
-  lockedAchievements,
-  nextAchievements,
-  type UsageAchievement,
-  type UsageAchievementLadder,
-} from "../../domain/usage/achievements/ladders";
-import type { AchievementRarity } from "../../domain/usage/achievements/rarity";
+import type { UsageAward } from "../../ipc/generated/usage/UsageAward";
+import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
+import type { UsageLadder } from "../../ipc/generated/usage/UsageLadder";
+import type { UsageRarity } from "../../ipc/generated/usage/UsageRarity";
+import type { UsageTier } from "../../ipc/generated/usage/UsageTier";
+import type { UsageTierStands } from "../../ipc/generated/usage/UsageTierStands";
 import { formatLocalDay } from "../format";
+import { achievementExact, achievementPercent, achievementProgress, achievementRequirement } from "./achievementCaptions";
+import { awardIcon, awardTitle } from "./awardNames";
 
 /**
  * The Achievements tab as the component maps it: which sections there are,
@@ -23,7 +16,7 @@ import { formatLocalDay } from "../format";
 
 /** The level in words. The card says it in colour, so the words are for
  * the tip and for a reader who cannot separate those hues. */
-const RARITY_LABELS: Record<AchievementRarity, string> = {
+const RARITY_LABELS: Record<UsageRarity, string> = {
   common: "Common",
   uncommon: "Uncommon",
   rare: "Rare",
@@ -38,8 +31,8 @@ const RARITY_LABELS: Record<AchievementRarity, string> = {
  * once, named — rather than being spelled out at the mount site while the
  * stylesheet spells the same thing four more times in its own language.
  */
-export function wearsEmbers(item: UsageAchievement): boolean {
-  return item.rarity === "legendary" && item.earned;
+export function wearsEmbers({ rarity }: Pick<UsageAward, "rarity">, stands: UsageTierStands): boolean {
+  return rarity === "legendary" && stands.kind === "won";
 }
 
 /**
@@ -123,7 +116,7 @@ export interface AchievementCardView {
   id: string;
   icon: string;
   title: string;
-  rarity: AchievementRarity;
+  rarity: UsageRarity;
   /** The level in words: the tip's, and the screen reader's on the card. */
   rarityLabel: string;
   requirement: string;
@@ -142,34 +135,36 @@ export interface AchievementCardView {
 
 /** One home for the earned wording — the card and its own tip must never
  * disagree on how a trophy's date reads. A day on the reader's calendar,
- * like every Statistics day; a kept award the ledger no longer dates reads
- * as earned, undated. */
-function earnedText(achievedAt: number | null, lead: "earned" | "Earned"): string {
-  return achievedAt === null ? lead : `${lead} ${formatLocalDay(achievedAt, true)}`;
+ * like every Statistics day; an award the ledger no longer dates reads as
+ * earned, undated. */
+function earnedText(at: number | null, lead: "earned" | "Earned"): string {
+  return at === null ? lead : `${lead} ${formatLocalDay(at, true)}`;
 }
 
-export function achievementCardView(item: UsageAchievement, future: boolean): AchievementCardView {
-  const earned = item.earned;
+/** The card of one step of its ladder. */
+export function achievementCardView({ award, stands }: UsageTier, { value: progress, cacheReads }: Pick<UsageLadder, "value" | "cacheReads">): AchievementCardView {
+  const { id, metric, threshold, rarity } = award;
+  const reached = { metric, threshold, progress, cacheReads };
   return {
-    id: item.id,
-    icon: item.icon,
-    title: achievementDisplayTitle(item),
-    rarity: item.rarity,
-    rarityLabel: RARITY_LABELS[item.rarity],
-    requirement: achievementRequirement(item),
-    locked: !earned,
-    future,
-    embers: wearsEmbers(item),
-    rim: { drift: rimDrift(item.id), phase: rimPhase(item.id) },
+    id,
+    icon: awardIcon(award),
+    title: awardTitle(award),
+    rarity,
+    rarityLabel: RARITY_LABELS[rarity],
+    requirement: achievementRequirement(award),
+    locked: stands.kind !== "won",
+    future: stands.kind === "later",
+    embers: wearsEmbers(award, stands),
+    rim: { drift: rimDrift(id), phase: rimPhase(id) },
     status:
-      earned
-        ? { kind: "earned", text: earnedText(item.achievedAt, "earned") }
-        : future
+      stands.kind === "won"
+        ? { kind: "earned", text: earnedText(stands.at, "earned") }
+        : stands.kind === "later"
           ? { kind: "none" }
-          : { kind: "progress", percent: achievementPercent(item), text: achievementProgress(item) },
+          : { kind: "progress", percent: achievementPercent(reached), text: achievementProgress(reached) },
     // Exact numbers, not the card's compact abbreviations; the per-metric
     // formatting lives with the metric specs.
-    tipStatus: earned ? earnedText(item.achievedAt, "Earned") : achievementExact(item),
+    tipStatus: stands.kind === "won" ? earnedText(stands.at, "Earned") : achievementExact(reached),
   };
 }
 
@@ -180,16 +175,18 @@ export interface AchievementSectionView {
 
 /** The tab in three sections: the goals being walked toward (one per
  * ladder, with progress) first — they are the pull; the trophy case of
- * earned badges (freshest first); and the locked tail — every tier still
- * ahead, visible but inert until its predecessor is won. A section with
- * nothing in it is left out. */
-export function achievementSections(ladders: readonly UsageAchievementLadder[]): AchievementSectionView[] {
-  const sections: [string, UsageAchievement[], boolean][] = [
-    ["In progress", nextAchievements(ladders), false],
-    ["Earned", earnedAchievements(ladders), false],
-    ["Locked", lockedAchievements(ladders), true],
-  ];
-  return sections
-    .filter(([, items]) => items.length > 0)
-    .map(([title, items, future]) => ({ title, cards: items.map((item) => achievementCardView(item, future)) }));
+ * earned badges (freshest first, those without a date last); and the locked
+ * tail — every tier still ahead, visible but inert until its predecessor is
+ * won. A section with nothing in it is left out. */
+export function achievementSections({ ladders }: UsageAwards): AchievementSectionView[] {
+  const all = ladders.flatMap((ladder) => ladder.tiers.map((tier) => ({ tier, card: achievementCardView(tier, ladder) })));
+  const of = (kind: UsageTierStands["kind"]) => all.filter(({ tier }) => tier.stands.kind === kind);
+  const wonAt = ({ stands }: UsageTier) => (stands.kind === "won" ? (stands.at ?? 0) : 0);
+  return [
+    { title: "In progress", tiers: of("next") },
+    { title: "Earned", tiers: of("won").sort((left, right) => wonAt(right.tier) - wonAt(left.tier)) },
+    { title: "Locked", tiers: of("later") },
+  ]
+    .filter(({ tiers }) => tiers.length > 0)
+    .map(({ title, tiers }) => ({ title, cards: tiers.map(({ card }) => card) }));
 }

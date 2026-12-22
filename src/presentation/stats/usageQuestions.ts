@@ -65,6 +65,7 @@ export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
   if (tab === "overview") return [...overviewQuestions(picked), menu];
   if (tab === "breakdown") return [...breakdownQuestions(picked), menu];
   if (tab === "weekly") return weeklyQuestions(picked);
+  if (tab === "achievements") return [{ kind: "awards" }];
   return TAB_SPECS[tab].scoped === true ? [menu] : [];
 }
 
@@ -99,7 +100,8 @@ function breakdownQuestions({ period, workspace: scope, measure, dimension, open
 }
 
 /** A week and the calendar it sits in, of one reply, so that they agree. Of
- * every workspace, whichever is picked. */
+ * every workspace, whichever is picked. How near the next badges are is about
+ * now: a past week does not ask it. */
 function weeklyQuestions({ week, measure }: Picked): UsageQuestion[] {
   const monday = week === null ? null : localDayFromOrdinal(week);
   const span = { kind: "week", of: monday === null ? null : localDayName(monday) } as const;
@@ -110,6 +112,7 @@ function weeklyQuestions({ week, measure }: Picked): UsageQuestion[] {
     { ...groups, by: "team" },
     { kind: "rhythm", span, measure },
     { kind: "timeline", step: "day", span: { kind: "weeks", count: CALENDAR_WEEKS }, scope: null, measure },
+    ...(monday === null ? ([{ kind: "awards" }] as const) : []),
   ];
 }
 
@@ -125,7 +128,10 @@ export type Answered<K extends UsageFound["kind"]> = Omit<UsageAnswer, "found" |
   found: Extract<UsageFound, { kind: K }>;
 };
 
-export function totalsOf(reply: UsageReply | null): Answered<"totals"> | null {
+/** What answers are looked for in: a reply, or those that come without one. */
+type Answers = Pick<UsageReply, "answers">;
+
+export function totalsOf(reply: Answers | null): Answered<"totals"> | null {
   return reply?.answers.find((answer): answer is Answered<"totals"> => answer.found.kind === "totals") ?? null;
 }
 
@@ -138,13 +144,23 @@ export function rhythmOf(reply: UsageReply | null): Answered<"rhythm"> | null {
   return reply?.answers.find((answer): answer is Answered<"rhythm"> => answer.found.kind === "rhythm") ?? null;
 }
 
+/** On how many days in a row, up to now, an agent was used. */
+export function streakOf(reply: Answers | null): Answered<"streak"> | null {
+  return reply?.answers.find((answer): answer is Answered<"streak"> => answer.found.kind === "streak") ?? null;
+}
+
+/** How the awards stand. */
+export function awardsOf(reply: Answers | null): Answered<"awards"> | null {
+  return reply?.answers.find((answer): answer is Answered<"awards"> => answer.found.kind === "awards") ?? null;
+}
+
 /** What was used inside each window asked about. */
 export function windowsOf(reply: UsageReply | null): Answered<"window">[] {
   return (reply?.answers ?? []).filter((answer): answer is Answered<"window"> => answer.found.kind === "window");
 }
 
 /** The groups of all that was used, not of what one group did. */
-export function groupsOf(reply: UsageReply | null, by: UsageGrouping): Answered<"groups"> | null {
+export function groupsOf(reply: Answers | null, by: UsageGrouping): Answered<"groups"> | null {
   const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>
     answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.by === by && answer.question.within === null;
   return reply?.answers.find(isIt) ?? null;
@@ -165,7 +181,7 @@ export function openedOf(reply: UsageReply | null): Answered<"groups"> | null {
 }
 
 /** A tab whose figures are the core's answers. */
-export type FiguresTab = "overview" | "breakdown" | "weekly";
+export type FiguresTab = Exclude<StatsTab, "limits">;
 
 /** The workspaces to choose from. */
 export function menuOf(reply: UsageReply | null): Answered<"menu"> | null {

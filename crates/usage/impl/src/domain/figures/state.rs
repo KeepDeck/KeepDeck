@@ -18,15 +18,13 @@ pub struct Figures {
     pub rows: Vec<Entry>,
     /// Of all these rows.
     pub workspaces: Workspaces,
-    /// Higher in every later state.
-    pub rev: u64,
     pub held_back: u64,
     /// Since when usage is booked per model, unix ms; none when it always was.
     pub per_model_since: Option<i64>,
 }
 
 impl Figures {
-    pub fn of(snapshot: &Snapshot, rev: u64) -> Figures {
+    pub fn of(snapshot: &Snapshot) -> Figures {
         let Snapshot { contents, workspaces } = snapshot;
         // A workspace has thousands of rows, and one identity.
         let shared: Vec<Arc<Identity>> = workspaces.known().keys().cloned().map(Arc::new).collect();
@@ -74,7 +72,6 @@ impl Figures {
         Figures {
             rows,
             workspaces: workspaces.clone(),
-            rev,
             held_back: contents.held_back,
             per_model_since: contents.per_model_since.map(|since| since as i64),
         }
@@ -85,8 +82,8 @@ impl Figures {
 pub mod fixtures {
     use super::*;
 
-    /// The seventh state of a ledger that has two entries set aside; its
-    /// workspaces are called by their ids.
+    /// Of a ledger that has two entries set aside; its workspaces are called
+    /// by their ids.
     pub fn figures(mut rows: Vec<Entry>) -> Figures {
         rows.sort_by_key(|row| row.at);
         let place = |row: &Entry| {
@@ -96,7 +93,7 @@ pub mod fixtures {
         };
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
         let workspaces = Workspaces::of(places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
-        Figures { rows, workspaces, rev: 7, held_back: 2, per_model_since: None }
+        Figures { rows, workspaces, held_back: 2, per_model_since: None }
     }
 }
 
@@ -112,7 +109,7 @@ mod tests {
     const AT: f64 = MADE + 10.0 * MINUTE;
 
     fn figures(disk: &Disk) -> Figures {
-        Figures::of(&Snapshot::of(disk.contents(), AT), 3)
+        Figures::of(&Snapshot::of(disk.contents(), AT))
     }
 
     /// Its maker wants a dollar for a million fresh tokens and half of one for
@@ -132,7 +129,7 @@ mod tests {
         priced(&mut disk);
         let figures = figures(&disk);
         let [row] = &figures.rows[..] else { panic!("{:?}", figures.rows) };
-        assert_eq!((row.at, &*row.session, figures.rev), (AT as i64 + 1_000, &session("s"), 3));
+        assert_eq!((row.at, &*row.session), (AT as i64 + 1_000, &session("s")));
         assert_eq!(row.model, Some(model("anthropic", "anthropic/opus", Some("Opus"))));
         let classes = Classes { input: 3.0, output: 2.0, cache_writes: 0.0, cache_reads: 2.0 };
         assert_eq!(row.cost, Some(Cost { classes, saved: 2.0, approximate: false }));
@@ -183,11 +180,30 @@ mod tests {
         assert!(Arc::ptr_eq(&rows[3].pane, &rows[4].pane), "one pane that stayed as it was is held once");
     }
 
+    /// A number was given again under another name: what was used before that
+    /// is an earlier workspace's.
+    #[test]
+    fn a_row_says_whose_workspace_it_was_when_it_happened() {
+        let mut disk = Disk::default();
+        let names = ["A", "B"];
+        for hour in 1..=names.len() {
+            let at = MADE + hour as f64 * 60.0 * MINUTE;
+            disk.book("s", at, vec![call(&format!("{hour}"), at, 1.0)]);
+        }
+        assert_eq!(disk.buckets.len(), names.len());
+        for (bucket, name) in disk.buckets.values_mut().zip(names) {
+            bucket.place = Place { workspace_id: "ws-3".into(), workspace_cwd: "/w".into(), workspace_name: name.into(), ..place() };
+        }
+        let workspaces: Vec<Identity> = figures(&disk).rows.iter().map(|row| (*row.workspace).clone()).collect();
+        let (id, folder) = ("ws-3".to_string(), "/w".to_string());
+        assert_eq!(workspaces, [Identity::Earlier { id: id.clone(), folder: folder.clone(), name: "A".into() }, Identity::Number { id, folder }]);
+    }
+
     #[test]
     fn it_says_since_when_usage_is_booked_per_model() {
         let since = |per_model_since| {
             let contents = Contents { per_model_since, ..Disk::default().contents() };
-            Figures::of(&Snapshot::of(contents, AT), 3).per_model_since
+            Figures::of(&Snapshot::of(contents, AT)).per_model_since
         };
         assert_eq!((since(Some(MADE)), since(None)), (Some(MADE as i64), None));
     }

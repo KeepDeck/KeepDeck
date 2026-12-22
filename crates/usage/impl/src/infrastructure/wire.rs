@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::domain::awards::standing::Award;
+use crate::domain::digest::Digest;
+use crate::domain::figures::ask::Answer;
+use crate::domain::figures::spans::Date;
+use crate::domain::files;
 use crate::domain::ledger::{NoBackup, Session, Status, Trouble, TroubleCode};
 use crate::domain::model::{LedgerRow, Place, UsageCall};
 use crate::domain::repair::decided::{NotDone, NotNow, Outcome, Pick};
@@ -71,6 +76,47 @@ pub struct BackupForm {
     pub command: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "usage/")]
+pub enum UsageTold {
+    Ledger(LedgerTold),
+    /// Tell the user that they won these, and answer by this attempt which of
+    /// them were shown.
+    Won {
+        #[ts(type = "number")]
+        attempt: u64,
+        awards: Vec<Award>,
+    },
+    /// Tell the user how the last week went, and answer by this attempt
+    /// whether it was shown.
+    WeekOver {
+        #[ts(type = "number")]
+        attempt: u64,
+        digest: Box<DigestForm>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageDigest")]
+pub struct DigestForm {
+    /// The Monday of the week.
+    pub week: Date,
+    /// What it cost, against the week before.
+    pub totals: Answer,
+    /// The model that cost the most, first and alone.
+    pub models: Answer,
+    /// Some usage could not be counted yet.
+    pub incomplete: bool,
+}
+
+impl From<Digest> for DigestForm {
+    fn from(digest: Digest) -> DigestForm {
+        let Digest { week, totals, models, incomplete } = digest;
+        DigestForm { week: Date(week), totals, models, incomplete }
+    }
+}
+
 /// How the ledger stands, and what of it changed since the last message.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "usage/")]
@@ -116,6 +162,41 @@ pub struct StatusForm {
     /// Rows and batches set aside, which no figure holds.
     #[ts(type = "number")]
     pub held_back: u64,
+    pub files: FilesForm,
+}
+
+/// What is wrong with each of the small files beside the store.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageFiles")]
+pub struct FilesForm {
+    pub awards: Option<FileTroubleForm>,
+    pub digest: Option<FileTroubleForm>,
+    pub activity: Option<FileTroubleForm>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "code", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageFileTrouble")]
+pub enum FileTroubleForm {
+    /// It cannot be read, or a copy that is needed: nothing is written either.
+    Unreadable,
+    /// It is not written.
+    NotWritten,
+    /// It is written, and the copy beside it is not.
+    NoCopy,
+    /// It was not understood, and lies under this name.
+    Damaged { kept_as: String },
+}
+
+impl From<files::Trouble> for FileTroubleForm {
+    fn from(trouble: files::Trouble) -> FileTroubleForm {
+        match trouble {
+            files::Trouble::Unreadable => FileTroubleForm::Unreadable,
+            files::Trouble::NotWritten => FileTroubleForm::NotWritten,
+            files::Trouble::NoCopy => FileTroubleForm::NoCopy,
+            files::Trouble::Damaged { kept_as } => FileTroubleForm::Damaged { kept_as },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -177,7 +258,7 @@ impl From<NoBackup> for LimitedForm {
 impl From<Status> for StatusForm {
     fn from(status: Status) -> StatusForm {
         let Status { loading, trouble, limited, waiting: _, delayed, held_back } = status;
-        StatusForm { loading, trouble: trouble.map(Into::into), limited: limited.map(Into::into), delayed, held_back }
+        StatusForm { loading, trouble: trouble.map(Into::into), limited: limited.map(Into::into), delayed, held_back, files: FilesForm::default() }
     }
 }
 
@@ -250,6 +331,18 @@ impl From<NotNow> for RepairForm {
 mod tests {
     use super::*;
     use crate::domain::model::TeamPlace;
+
+    #[test]
+    fn what_is_told_reads_as_the_page_reads_it() {
+        let files = FilesForm { awards: Some(files::Trouble::Damaged { kept_as: "a.bak".into() }.into()), digest: None, activity: Some(files::Trouble::NotWritten.into()) };
+        let told = UsageTold::Ledger(LedgerTold { status: StatusForm { files, ..StatusForm::default() }, rev: 3, change: None });
+        let status = serde_json::json!({
+            "loading": false, "trouble": null, "limited": null, "delayed": 0, "heldBack": 0,
+            "files": { "awards": { "code": "damaged", "keptAs": "a.bak" }, "digest": null, "activity": { "code": "notWritten" } },
+        });
+        assert_eq!(serde_json::to_value(told).unwrap(), serde_json::json!({ "kind": "ledger", "status": status, "rev": 3, "change": null }));
+        assert_eq!(serde_json::to_value(UsageTold::Won { attempt: 1, awards: Vec::new() }).unwrap(), serde_json::json!({ "kind": "won", "attempt": 1, "awards": [] }));
+    }
 
     #[test]
     fn a_report_reads_as_the_page_writes_it() {

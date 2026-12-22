@@ -4,7 +4,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { DeckStore } from "./deckStore";
 import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
-import { usageBookCalls, usageBound } from "../ipc/usageBooking";
+import { usageBookCalls, usageBound, usageReported } from "../ipc/usageBooking";
 import { createUsageCallsLane } from "./usageChannelCalls";
 import type { LimitsFeed } from "./limitsFeed";
 import type { LimitsIntake } from "./limitsIntake";
@@ -12,6 +12,7 @@ import { createLimitsReaderLane } from "./limitsReader";
 import type { PaneUsageStore } from "./paneUsage";
 import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 import type { PaneAttribution } from "./paneAttribution";
+import { createReportTimes } from "./reportTimes";
 import type { SessionBinding } from "./sessionBinding";
 import { createUsageReportsLane } from "./usageChannelReports";
 import type {
@@ -99,10 +100,12 @@ export function createUsageChannel(
   };
   const calls = createUsageCallsLane(context, { bound: usageBound, book: usageBookCalls });
   const tails = createUsageTailsLane(context);
+  const reportTimes = createReportTimes(usageReported);
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link }),
+    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard }),
+    reportTimes,
     createLimitsReaderLane(context, {
       feed: limits.feed,
       source: limitsSource,

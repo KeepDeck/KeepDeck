@@ -44,7 +44,7 @@ describe("report", () => {
     });
     carrying();
     const bare = fake({ account: null, pane: { agent: "fake", reportedAt: 1 } });
-    expect(usage.report("pane-1", { agent: "fake" })).toEqual({ calls: undefined, links: undefined, claim: null });
+    expect(usage.report("pane-1", { agent: "fake" })).toEqual({ calls: undefined, links: undefined, reportedAt: 1, claim: null });
     bare();
     expect(usage.report("pane-1", { agent: "nobody" })).toBeNull();
   });

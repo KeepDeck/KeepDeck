@@ -2,6 +2,7 @@
 //! and what the page's agents did handed over. The ledger — its machine, its
 //! store in the KeepDeck home, every rule — is `keepdeck-usage`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use keepdeck_usage::domain::repair::SessionFile;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{backups, Backup};
 use keepdeck_usage::infrastructure::publisher::Page;
-use keepdeck_usage::infrastructure::wire::{readable, BackupForm, LedgerTold, NotNowForm, RepairForm, SessionFilesForm};
+use keepdeck_usage::infrastructure::wire::{readable, BackupForm, NotNowForm, RepairForm, SessionFilesForm, UsageTold};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -49,20 +50,21 @@ impl UsageState {
 
 /// The page's end of the ledger's channel. A page gone is no failure: the
 /// next page subscribes anew.
-struct PageChannel(Channel<LedgerTold>);
+struct PageChannel(Channel<UsageTold>);
 
 impl Page for PageChannel {
-    fn send(&self, told: LedgerTold) {
+    fn send(&self, told: UsageTold) {
         let _ = self.0.send(told);
     }
 }
 
-/// The page's channel for the ledger: all of it, then every change. Off the
-/// main thread, for all of it is told at once.
+/// The page's channel for the ledger: all of it, then every change, and what
+/// the user is to be told. Off the main thread, for all of it is told at
+/// once.
 #[tauri::command(async)]
-pub fn usage_subscribe(state: State<'_, UsageState>, on_ledger: Channel<LedgerTold>) {
+pub fn usage_subscribe(state: State<'_, UsageState>, on_usage: Channel<UsageTold>) {
     if let Some(usage) = &state.usage {
-        usage.subscribe(Arc::new(PageChannel(on_ledger)));
+        usage.subscribe(Arc::new(PageChannel(on_usage)));
     }
 }
 
@@ -72,6 +74,39 @@ pub fn usage_subscribe(state: State<'_, UsageState>, on_ledger: Channel<LedgerTo
 #[tauri::command(async)]
 pub fn usage_ask(state: State<'_, UsageState>, questions: Vec<Question>) -> Option<Reply> {
     state.usage.as_ref()?.ask(&questions)
+}
+
+/// The page can show notices now, or by other settings than before.
+#[tauri::command]
+pub fn usage_page_listens(state: State<UsageState>) {
+    if let Some(usage) = &state.usage {
+        usage.page_listens();
+    }
+}
+
+/// The page showed these of the awards this attempt asked it to tell of.
+#[tauri::command]
+pub fn usage_awards_shown(state: State<UsageState>, attempt: u64, ids: BTreeSet<String>) {
+    if let Some(usage) = &state.usage {
+        usage.awards_shown(attempt, ids);
+    }
+}
+
+/// Whether anything took the digest this attempt asked it to tell of.
+#[tauri::command]
+pub fn usage_digest_shown(state: State<UsageState>, attempt: u64, shown: bool) {
+    if let Some(usage) = &state.usage {
+        usage.digest_shown(attempt, shown);
+    }
+}
+
+/// An agent reported at these times (unix ms), whether or not it used
+/// anything.
+#[tauri::command]
+pub fn usage_reported(state: State<UsageState>, at: Vec<f64>) {
+    if let Some(usage) = &state.usage {
+        usage.reported(&at);
+    }
 }
 
 /// The deck accepted a session for a pane, at `at` (unix ms).

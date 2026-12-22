@@ -1,35 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { achievementExact, achievementProgress } from "./achievementCaptions";
-import type { UsageAchievement, UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
-import {
-  achievementCardView,
-  achievementSections,
-  rimDrift,
-  rimPhase,
-  wearsEmbers,
-} from "./achievementView";
+import type { UsageTierStands } from "../../ipc/generated/usage/UsageTierStands";
+import { achievementCardView, achievementSections, rimDrift, rimPhase, wearsEmbers } from "./achievementView";
+import { awardOf, awardsTold, WON_AT } from "./awards.testSupport";
 
-const EARNED_AT = Date.parse("2026-07-22T12:00:00.000Z");
-
-const badge = (over: Partial<UsageAchievement> = {}): UsageAchievement => ({
-  id: "sessions-10",
-  metric: "sessions",
-  threshold: 10,
-  title: "Regular",
-  icon: "🗓",
-  rarity: "common",
-  achievedAt: null,
-  progress: 4,
-  ...over,
-  // Earned when the ledger dated it, unless a case says otherwise.
-  earned: over.earned ?? (over.achievedAt ?? null) !== null,
-});
+const WON: UsageTierStands = { kind: "won", at: WON_AT };
+const card = (stands: UsageTierStands) => achievementCardView({ award: awardOf("sessions", 25, { rarity: "rare" }), stands }, { value: 10, cacheReads: null });
 
 describe("wearsEmbers", () => {
   it("lights an earned legendary alone, never the promise of one", () => {
-    expect(wearsEmbers(badge({ rarity: "legendary", achievedAt: EARNED_AT }))).toBe(true);
-    expect(wearsEmbers(badge({ rarity: "legendary" }))).toBe(false);
-    expect(wearsEmbers(badge({ rarity: "epic", achievedAt: EARNED_AT }))).toBe(false);
+    expect(wearsEmbers({ rarity: "legendary" }, WON)).toBe(true);
+    expect(wearsEmbers({ rarity: "legendary" }, { kind: "next" })).toBe(false);
+    expect(wearsEmbers({ rarity: "epic" }, WON)).toBe(false);
   });
 });
 
@@ -61,8 +42,10 @@ describe("the rim's per-badge numbers", () => {
 
 describe("achievementCardView", () => {
   it("says when an earned badge was earned, on the card and in its tip", () => {
-    const card = achievementCardView(badge({ achievedAt: EARNED_AT, rarity: "rare" }), false);
-    expect(card).toMatchObject({
+    expect(card(WON)).toMatchObject({
+      title: "Regular",
+      icon: "🏅",
+      requirement: "25 sessions all-time",
       locked: false,
       rarityLabel: "Rare",
       status: { kind: "earned", text: "earned Jul 22, 2026" },
@@ -71,50 +54,45 @@ describe("achievementCardView", () => {
   });
 
   it("shows how far a badge being worked toward has come, with the exact numbers in its tip", () => {
-    const item = badge();
-    const card = achievementCardView(item, false);
-    expect(card.locked).toBe(true);
-    expect(card.status).toEqual({ kind: "progress", percent: 40, text: achievementProgress(item) });
-    expect(card.tipStatus).toBe(achievementExact(item));
+    expect(card({ kind: "next" })).toMatchObject({
+      locked: true,
+      future: false,
+      status: { kind: "progress", percent: 40, text: "10 / 25" },
+      tipStatus: "10 of 25 — 40%",
+    });
   });
 
   it("leaves a tier behind another inert: no progress, the numbers in its tip", () => {
-    const item = badge();
-    const card = achievementCardView(item, true);
-    expect(card).toMatchObject({ future: true, status: { kind: "none" } });
-    expect(card.tipStatus).toBe(achievementExact(item));
+    expect(card({ kind: "later" })).toMatchObject({ locked: true, future: true, status: { kind: "none" }, tipStatus: "10 of 25 — 40%" });
   });
 });
 
 describe("achievementSections", () => {
-  const ladder = (tiers: UsageAchievement[]): UsageAchievementLadder => ({ metric: "sessions", tiers });
+  const sections = (awards: ReturnType<typeof awardsTold>) => new Map(achievementSections(awards).map(({ title, cards }) => [title, cards.map(({ id }) => id)]));
 
-  it("leads with the goals in progress, then the trophies, then the locked tail", () => {
-    const sections = achievementSections([
-      ladder([
-        badge({ id: "sessions-1", threshold: 1, achievedAt: EARNED_AT }),
-        badge({ id: "sessions-10" }),
-        badge({ id: "sessions-100", threshold: 100 }),
-      ]),
-    ]);
-    expect(sections.map((section) => [section.title, section.cards.map((card) => [card.id, card.future])])).toEqual([
-      ["In progress", [["sessions-10", false]]],
-      ["Earned", [["sessions-1", false]]],
-      ["Locked", [["sessions-100", true]]],
-    ]);
+  it("leads with one goal per ladder, then the trophies, then the locked tail, both in the ladders' order", () => {
+    const shown = sections(awardsTold({ sessions: 1, spendUsd: 10 }));
+    expect([...shown.keys()]).toEqual(["In progress", "Earned", "Locked"]);
+    expect(shown.get("In progress")).toEqual(["tokens-1000000", "sessions-5", "spendUsd-100", "dayTokens-1000000", "sessionTokens-10000000"]);
+    expect(shown.get("Locked")?.slice(-3)).toEqual(["dayTokens-1000000000", "sessionTokens-100000000", "sessionTokens-1000000000"]);
   });
 
-  it("leaves out a section with nothing in it", () => {
-    const sections = achievementSections([ladder([badge({ id: "sessions-10" })])]);
-    expect(sections.map((section) => section.title)).toEqual(["In progress"]);
+  it("puts the trophy won last first, and one without a date last", () => {
+    const at = { "sessions-1": WON_AT, "spendUsd-10": WON_AT + 1, "dayTokens-1000000": null };
+    expect(sections(awardsTold({ sessions: 1, spendUsd: 10 }, { at })).get("Earned")).toEqual(["spendUsd-10", "sessions-1", "dayTokens-1000000"]);
   });
-});
 
-describe("a kept award", () => {
-  it("reads as earned, undated, when the ledger no longer crosses it", () => {
-    const card = achievementCardView(badge({ earned: true, achievedAt: null }), false);
-    expect(card.locked).toBe(false);
-    expect(card.status).toEqual({ kind: "earned", text: "earned" });
-    expect(card.tipStatus).toBe("Earned");
+  it("has no goal of a finished ladder, and leaves out a section with nothing in it", () => {
+    const finished = awardsTold({ tokens: 2e11, sessions: 25, spendUsd: 100, dayTokens: 1e9, sessionTokens: 1e9 });
+    expect([...sections(finished).keys()]).toEqual(["Earned"]);
+    expect(sections(awardsTold({ spendUsd: 100 })).get("In progress")).not.toContain("spendUsd-100");
+  });
+
+  it("shows an award the ledger no longer earns as won, undated, and never as the next goal", () => {
+    const awards = awardsTold({ sessions: 0 }, { at: { "sessions-1": null } });
+    const shown = sections(awards);
+    expect([shown.get("Earned"), shown.get("In progress")?.includes("sessions-5")]).toEqual([["sessions-1"], true]);
+    const kept = achievementSections(awards).flatMap(({ cards }) => cards).find(({ id }) => id === "sessions-1");
+    expect(kept).toMatchObject({ locked: false, status: { kind: "earned", text: "earned" }, tipStatus: "Earned" });
   });
 });

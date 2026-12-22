@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::files::{keep_damaged, logged, read};
+use super::LOG;
 use crate::domain::activity::{update, work, Days, Effect, Event, Filed, Reports, State};
 use crate::domain::figures::spans::Date;
 use crate::domain::files::Read;
@@ -42,7 +43,11 @@ impl Effects<Effect, Event> for Handler {
         match effect {
             Effect::Read { ticket } => events.spawn(async move {
                 let read = supervised(move || Ok(read(&file, decode))).await;
-                Some(Event::Read { ticket, file: logged(read, "the days of activity were not read").unwrap_or(Read::Refused) })
+                let file = logged(read, "the days of activity were not read").unwrap_or(Read::Refused);
+                if file == Read::Held(Filed::Newer) {
+                    log::warn!(target: LOG, "the days of activity are those of a newer build, and are not written");
+                }
+                Some(Event::Read { ticket, file })
             }),
             Effect::KeepDamaged { ticket } => events.spawn(async move {
                 let kept = supervised(move || keep_damaged(&file).map_err(|error| error.to_string())).await;

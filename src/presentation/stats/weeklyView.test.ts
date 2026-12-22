@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
-import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { inZone } from "../../domain/usage/time.testSupport";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { WindowPeak } from "../../ipc/generated/limits/WindowPeak";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import { awardsTold } from "./awards.testSupport";
 import { CALENDAR_WEEKS } from "./usageQuestions";
 import {
   breakdownReply, calendarSteps, LAST_WEEK, modelGroup, overviewReply, sumOf, teamGroup, times, weeklyReply, workspaceOf,
@@ -206,12 +205,23 @@ describe("the notes under a week", () => {
 });
 
 describe("the badges nearest to falling", () => {
-  it("are told nearest first", () => {
-    const { title, rows } = badgesView(usageAchievementLadders([usageEvent({ costUsd: 1 })]));
-    expect(title).toBe("Closest to the next badge");
-    expect(rows.length).toBeGreaterThan(0);
-    const shares = rows.map((row) => parseInt(row.pct, 10));
-    expect(shares).toEqual([...shares].sort((left, right) => right - left));
+  it("are the first four of the answer, nearest first, each by how far it is", () => {
+    const { title, loading, rows } = badgesView(awardsTold({ tokens: 9e5, sessions: 3, spendUsd: 20, dayTokens: 5e5, sessionTokens: 1e6 }));
+    expect([title, loading]).toEqual(["Closest to the next badge", null]);
+    expect(rows.map((row) => [row.title, row.pct])).toEqual([["First Million", "90%"], ["First Steps", "60%"], ["Warm Afternoon", "50%"], ["Coffee Money", "20%"]]);
+  });
+
+  it("load until it is known what was won, and a step just reached is never past its end", () => {
+    expect(badgesView(null)).toMatchObject({ loading: "Loading…", rows: [] });
+    const told = awardsTold({ sessions: 4 });
+    const reached = { ...told, ladders: told.ladders.map((ladder) => (ladder.metric === "sessions" ? { ...ladder, value: 6 } : ladder)) };
+    expect(badgesView(reached).rows[0]).toMatchObject({ id: "sessions-5", pct: "100%" });
+  });
+
+  it("stand on the week that runs alone, for they are about now", () => {
+    expect(shown({ awards: null }).badges).toMatchObject({ loading: "Loading…" });
+    expect(shown({}).badges).toMatchObject({ loading: null });
+    expect(shown({ answer: LAST_WEEK }).badges).toBeNull();
   });
 });
 

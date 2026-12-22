@@ -3,7 +3,7 @@ import type { UsageRow } from "../domain/usage/history/event";
 import type { UsageLedger } from "../domain/usage/history/ledger";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
 import { log } from "../ipc/log";
-import { usageSubscribe, type UsageLedgerTold } from "../ipc/usageStatus";
+import { usageSubscribe, type UsageAsk, type UsageLedgerTold } from "../ipc/usageStatus";
 
 export interface UsageHistorySnapshot {
   /** There is something to show: the rows, or why there are none. */
@@ -36,10 +36,10 @@ export interface UsageHistorySnapshot {
 
 /** The ledger's channel — injected, so tests build an instance over a fake
  * instead of mocking modules. */
-export type SubscribeUsage = (onTold: (told: UsageLedgerTold) => void) => Promise<void>;
+export type SubscribeUsage = typeof usageSubscribe;
 
 /** The ledger as it stands for a page that cannot hear it. */
-const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, limited: null, delayed: 0, heldBack: 0 };
+const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, limited: null, delayed: 0, heldBack: 0, files: { awards: null, digest: null, activity: null } };
 
 /** The page's copy of the usage ledger, kept as the core tells it: all the
  * rows, then each changed row in the place of the one with its id. Nothing is
@@ -59,6 +59,7 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
   let rev = 0;
   let subscribed: Promise<void> | null = null;
   const listeners = new Set<() => void>();
+  const askListeners = new Set<(ask: UsageAsk) => void>();
 
   function publish(next: Partial<UsageHistorySnapshot>): void {
     snapshot = { ...snapshot, ...next };
@@ -88,7 +89,10 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
   return {
     /** Hear the ledger from now on; once per page life. */
     init(): Promise<void> {
-      subscribed ??= subscribeLedger(hear).catch((error: unknown) => {
+      subscribed ??= subscribeLedger((told) => {
+        if (told.kind === "ledger") return hear(told);
+        for (const listener of [...askListeners]) listener(told);
+      }).catch((error: unknown) => {
         log.error("web:usage", `the usage ledger cannot be heard: ${errorMessage(error)}`);
         publish({ ready: true, status: UNHEARD });
       });
@@ -102,6 +106,11 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    /** Called with each word to tell the user something. */
+    onAsk(listener: (ask: UsageAsk) => void) {
+      askListeners.add(listener);
+      return () => askListeners.delete(listener);
+    },
   };
 }
 
@@ -114,3 +123,4 @@ export const initUsageHistory = manager.init;
 export const getUsageHistorySnapshot = manager.getSnapshot;
 export const getUsageRev = manager.getRev;
 export const subscribeUsageHistory = manager.subscribe;
+export const onUsageAsk = manager.onAsk;

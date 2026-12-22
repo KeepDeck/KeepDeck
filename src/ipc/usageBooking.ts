@@ -19,6 +19,12 @@ export async function usageBookCalls(reports: readonly CallReport[]): Promise<vo
   await invoke("usage_book_calls", { reports });
 }
 
+/** An agent reported at these times (unix ms), whether or not it used
+ * anything. */
+export async function usageReported(at: readonly number[]): Promise<void> {
+  await invoke("usage_reported", { at });
+}
+
 /** From when (unix ms) a followed file of this session must be read again,
  * asked by a page that sees the session at `seen`; null when the ledger
  * cannot tell. */

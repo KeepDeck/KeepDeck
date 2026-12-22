@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { usageEvent } from "../domain/usage/history/event.testSupport";
 import type { UsageRow } from "../domain/usage/history/event";
 import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
-import type { UsageLedgerTold } from "../ipc/usageStatus";
+import type { UsageAsk, UsageLedgerTold } from "../ipc/usageStatus";
 
 vi.mock("../ipc/log", () => ({ log: { error: vi.fn() } }));
 import { createUsageHistoryManager } from "./usageHistoryManager";
@@ -11,9 +11,11 @@ const NOW = 1_800_000_000_000;
 
 function harness() {
   // Each case that is about the state's number says it.
-  let tell: (told: Omit<UsageLedgerTold, "rev"> & { rev?: number }) => void = () => {};
-  const subscribe = vi.fn((onTold: (told: UsageLedgerTold) => void) => {
-    tell = (told) => onTold({ rev: 1, ...told });
+  let tell: (told: Omit<UsageLedgerTold, "rev" | "kind"> & { rev?: number }) => void = () => {};
+  let ask: (ask: UsageAsk) => void = () => {};
+  const subscribe = vi.fn((onTold: (told: UsageLedgerTold | UsageAsk) => void) => {
+    tell = (told) => onTold({ kind: "ledger", rev: 1, ...told });
+    ask = onTold;
     return Promise.resolve();
   });
   const manager = createUsageHistoryManager(subscribe);
@@ -21,7 +23,7 @@ function harness() {
   const all = (rows: UsageRow[], over: { complete?: boolean; perModelSince?: number | null } = {}) =>
     tell({ status: statusOf(), change: { kind: "all", rows, complete: true, perModelSince: null, ...over } });
   const changed = (...rows: UsageRow[]) => tell({ status: statusOf(), change: { kind: "rows", rows } });
-  return { manager, subscribe, all, changed, tell: (told: Parameters<typeof tell>[0]) => tell(told) };
+  return { manager, subscribe, all, changed, tell: (told: Parameters<typeof tell>[0]) => tell(told), ask: (word: UsageAsk) => ask(word) };
 }
 
 describe("usageHistoryManager", () => {
@@ -60,6 +62,18 @@ describe("usageHistoryManager", () => {
     tell({ status: statusOf(), change: null, rev: 4 });
     expect(manager.getRev()).toBe(4);
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands on what the user is to be told, which is nothing new of the ledger", () => {
+    const { manager, ask } = harness();
+    const [asked, changed] = [vi.fn(), vi.fn()];
+    const stop = manager.onAsk(asked);
+    manager.subscribe(changed);
+    const won: UsageAsk = { kind: "won", attempt: 1, awards: [] };
+    ask(won);
+    stop();
+    ask(won);
+    expect([asked.mock.calls, changed.mock.calls]).toEqual([[[won]], []]);
   });
 
   it("keeps the same status for as long as the ledger stands the same way", () => {

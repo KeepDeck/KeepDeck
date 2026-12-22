@@ -1,19 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { statusOf } from "./ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { figuresPanelView, limitsPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
-import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
-
-/** A ledger with one row. */
-const ROWS = [usageEvent()];
-const history = (over: Partial<StatsHistoryState> = {}): StatsHistoryState => ({
-  ready: true,
-  status: statusOf(),
-  rows: ROWS,
-  ...over,
-});
+import { figuresPanelView, limitsPanelView, statsHeaderView, statsRange, type StatsFigures } from "./statsDialogView";
+import { achievementsReply, breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 describe("statsHeaderView", () => {
   it("offers every calendar period in order with the selected one pressed", () => {
@@ -150,36 +140,27 @@ describe("Limits' panel", () => {
   });
 });
 
-describe("statsPanelView", () => {
-  it("waits while the history loads", () => {
-    expect(statsPanelView("achievements", history({ ready: false, status: null }), false)).toEqual({
-      kind: "loading",
-      text: "Loading usage history…",
-    });
+describe("Achievements' panel", () => {
+  const shown = (reply: UsageReply | null, status = statusOf()) => figuresPanelView("achievements", { reply, current: true, failedAt: null }, status, false);
+
+  it("loads until it is known what was won, then stands, of an empty history too", () => {
+    expect(shown(achievementsReply({ awards: null }))).toEqual({ kind: "loading", text: "Loading usage history…" });
+    expect(shown(achievementsReply({ reply: { ledgerSince: null } }))).toEqual({ kind: "tab", tab: "achievements", warning: null, fills: false, old: false });
   });
 
-  it("shows nothing over a dead ledger, and says why", () => {
-    const dead = history({ status: statusOf({ loading: true, trouble: { code: "full" } }), rows: [] });
-    expect(statsPanelView("achievements", dead, false)).toEqual({
-      kind: "unavailable",
-      text: "Usage history is unavailable: the disk is full.",
-    });
+  it("says why it stays empty while the file of what was won cannot be read", () => {
+    const status = statusOf({ files: { awards: { code: "unreadable" }, digest: null, activity: null } });
+    expect(shown(achievementsReply({ awards: null }), status)).toMatchObject({ kind: "unavailable", text: expect.stringMatching(/^Your achievements could not be read/) });
   });
 
   it("points to the backups of a history that cannot be read only while some are listed", () => {
     const status = statusOf({ trouble: { code: "refused" } });
     const said = "the file could not be read or written. The log says why.";
     const wayOut = " If it stays like this after a restart, a copy can be brought back: see Backups.";
+    const panel = (reply: UsageReply | null, backups: boolean) => figuresPanelView("achievements", { reply, current: true, failedAt: null }, status, backups);
     for (const [backups, words] of [[true, said + wayOut], [false, said]] as const) {
-      expect(statsPanelView("achievements", history({ status, rows: [] }), backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
-      expect(statsPanelView("achievements", history({ status }), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
+      expect(panel(null, backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
+      expect(panel(achievementsReply(), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
     }
-  });
-
-  it("says above the tab what the ledger has to say beside its figures", () => {
-    expect(statsPanelView("achievements", history({ status: statusOf({ trouble: { code: "full" } }) }), false)).toMatchObject({
-      kind: "tab",
-      warning: "New usage is not being saved: the disk is full.",
-    });
   });
 });

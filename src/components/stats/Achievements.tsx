@@ -1,11 +1,9 @@
 import { useMemo } from "react";
-import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
-import type { UsageLedger } from "../../domain/usage/history/ledger";
+import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
 import {
   achievementSections,
   type AchievementCardView,
 } from "../../presentation/stats/achievementView";
-import { useKeptAchievements } from "../../app/useKeptAchievements";
 import { Tooltip } from "../../ui/Tooltip";
 import { useWindowHidden } from "../../ui/useWindowHidden";
 import { AchievementEmbers } from "./AchievementEmbers";
@@ -13,10 +11,9 @@ import { useBadgeRest } from "./useBadgeRest";
 
 /** The achievements tab: the sections and cards its view model settles
  * (presentation/stats/achievementView.ts), rendered. */
-export function Achievements({ ledger }: { ledger: UsageLedger }) {
-  const kept = useKeptAchievements();
+export function Achievements({ awards }: { awards: UsageAwards }) {
   const windowHidden = useWindowHidden();
-  const sections = useMemo(() => achievementSections(usageAchievementLadders(ledger.events, kept)), [ledger, kept]);
+  const sections = useMemo(() => achievementSections(awards), [awards]);
   return (
     <>
       {sections.map((section) => (

@@ -1,35 +1,19 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UsageRow } from "../../domain/usage/history/event";
-import {
-  TEST_NOW,
-  usageEvent as baseEvent,
-  type UsageRowOverrides,
-} from "../../domain/usage/history/event.testSupport";
+import { awardsTold } from "../../presentation/stats/awards.testSupport";
 import { readStyles, ruleBody } from "../../styles/testSupport";
 import { Achievements } from "./Achievements";
 import { present } from "@keepdeck/plugin-api/testing";
 import { elementOf } from "../../testing/values.test-support";
 
-/** The kept awards are the notifier's, through the runtime; these cases are
- * about the ledger's own crossings, so none is kept. */
-vi.mock("../../app/useKeptAchievements", () => ({ useKeptAchievements: () => new Set<string>() }));
-
-/** The gallery takes one prop and computes everything else from the ledger,
- * so it is mounted directly: no history mock, no dialog shell, no tab click
- * between the assertion and the thing asserted. */
-
-const NOW = TEST_NOW;
-const usageEvent = (over: UsageRowOverrides = {}): UsageRow =>
-  baseEvent({
-    capturedAt: NOW,
-    tokens: { input: 1_000, output: 100, cacheRead: 500 },
-    costUsd: 0.25,
-    ...over,
-  });
+/** Two million tokens and a quarter of a dollar in one session: the first
+ * tokens tier is won, its successor is under way, and everything above is
+ * locked. */
+const BEGUN = { tokens: 2e6, sessions: 1, spendUsd: 0.25, dayTokens: 2e6, sessionTokens: 2e6 };
+/** A billion tokens, all of them in one day and one session. */
+const BILLION = { tokens: 1e9, sessions: 1, spendUsd: 0.25, dayTokens: 1e9, sessionTokens: 1e9 };
 
 describe("Achievements", () => {
   let root: Root;
@@ -39,7 +23,6 @@ describe("Achievements", () => {
     // Fake timers throughout: the tips open on a hover-intent pause, and a
     // suite that switches clocks mid-test cannot mock the date first.
     vi.useFakeTimers();
-    vi.setSystemTime(NOW);
     document.body.innerHTML = "<div id='host'></div>";
     host = present(document.getElementById("host"), "the #host element");
     root = createRoot(host);
@@ -51,10 +34,7 @@ describe("Achievements", () => {
     vi.useRealTimers();
   });
 
-  /** One million tokens and a quarter of a dollar: the first tokens tier is
-   * won, its successor is under way, and everything above is locked. */
-  const render = (events: UsageRow[] = [usageEvent({ tokens: { input: 2_000_000 } })]) =>
-    act(() => root.render(createElement(Achievements, { ledger: ledgerOf(events) })));
+  const render = (values: Parameters<typeof awardsTold>[0] = BEGUN) => act(() => root.render(createElement(Achievements, { awards: awardsTold(values) })));
 
   const cards = () => [...host.querySelectorAll(".stats__achievement")];
   const card = (text: string) =>
@@ -82,7 +62,7 @@ describe("Achievements", () => {
 
     // One goal per ladder, with progress…
     expect(inProgress.textContent).toContain("Picking Up Steam");
-    expect(inProgress.textContent).toContain("2M / 25M");
+    expect(inProgress.textContent).toContain("2M tokens and 0 cache reads of 25M");
     expect(inProgress.textContent).toContain("First Tenner");
     expect(inProgress.textContent).toContain("$0.25 / $10");
     // …while the tiers beyond it are visible but inert: present in Locked,
@@ -237,7 +217,7 @@ describe("Achievements", () => {
     // every effect. Only this half is visible to a DOM — the rest is the
     // stylesheet's, and vitest loads no stylesheet, so a test that looked
     // for a missing dress would pass against any card at all, earned or not.
-    render([usageEvent({ tokens: { input: 1e9 } })]);
+    render(BILLION);
 
     const won = card("Supernova"); // a billion tokens in one day
     expect(won.className).toContain("stats__achievement--legendary");
@@ -281,7 +261,7 @@ describe("Achievements", () => {
     };
 
     it("rests a badge scrolled out of sight, alone, by its one observer", () => {
-      render([usageEvent({ tokens: { input: 1e9 } })]);
+      render(BILLION);
       expect(gates).toHaveLength(cards().length);
       const won = card("Supernova");
       const own = gates.filter((gate) => gate.seen.some((element) => won.contains(element)));
@@ -349,7 +329,7 @@ describe("Achievements", () => {
     // A tip that opens on hover is a tip a keyboard never opens. Every level
     // is spelled out on the card itself, out of sight — the one place the
     // fact is available to someone who cannot use the colour.
-    render([usageEvent({ tokens: { input: 1e9 } })]);
+    render(BILLION);
     const said = (item: Element) =>
       item.querySelector(".kd-sr")?.textContent ?? "";
     expect(said(card("First Million"))).toBe("Common");

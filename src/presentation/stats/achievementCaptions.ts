@@ -1,5 +1,5 @@
 import { formatTokens, formatUsd } from "../usage/format";
-import type { AchievementMetric } from "../../domain/usage/achievements/catalog";
+import type { UsageMetric } from "../../ipc/generated/usage/UsageMetric";
 
 /**
  * Captions: one spec per metric, exhaustive by construction. The Record
@@ -12,21 +12,24 @@ interface MetricSpec {
   /** "10M tokens all-time" — the requirement line under a badge title;
    * shared with the unlock notification body. */
   requirement(threshold: number): string;
-  /** "5.5B / 10B" — the compact progress caption on an in-progress goal. */
-  progress(progress: number, threshold: number): string;
+  /** "5.5B / 10B" — the compact progress caption on an in-progress goal.
+   * `cacheReads`: how much of the progress was read from the cache, for a
+   * ladder of tokens of every kind. */
+  progress(progress: number, threshold: number, cacheReads: number): string;
   /** "5,471,316,706 of 10,000,000,000 — 54%" — the tooltip's exact line. */
   exact(progress: number, threshold: number): string;
 }
 
-/** Captions only ever need the static half of a tier plus its live value —
- * structural shapes, so this module never depends on the dated view types
- * their producer (ladders.ts) owns. */
+/** Captions only ever need the static half of a tier plus its live value. */
 export interface AchievementTierRef {
-  metric: AchievementMetric;
+  metric: UsageMetric;
   threshold: number;
 }
 export interface AchievementProgressRef extends AchievementTierRef {
   progress: number;
+  /** How much of it was read from the cache; none for a ladder that does not
+   * count tokens of every kind. */
+  cacheReads: number | null;
 }
 
 /** What a tier is CALLED — shared, because two surfaces name the same award
@@ -34,7 +37,7 @@ export interface AchievementProgressRef extends AchievementTierRef {
 export interface AchievementNameRef {
   title: string;
   /** Which time a re-earned top was won; absent below it. */
-  repeat?: number;
+  repeat?: number | null;
 }
 
 /**
@@ -58,9 +61,9 @@ const REPEAT_NUMERALS: readonly string[] = ["II", "III", "IV"];
  * "Token Tycoon III": one award, two names.
  */
 export function achievementDisplayTitle(item: AchievementNameRef): string {
-  if (item.repeat === undefined || item.repeat < 2) return item.title;
-  const numeral = REPEAT_NUMERALS[item.repeat - 2];
-  return `${item.title} ${numeral ?? item.repeat}`;
+  const { title, repeat = null } = item;
+  if (repeat === null || repeat < 2) return title;
+  return `${title} ${REPEAT_NUMERALS[repeat - 2] ?? repeat}`;
 }
 
 /** THE progress-fraction rule: how far along a tier is, as a percentage
@@ -83,6 +86,14 @@ const tokensSpec = (requirement: (t: string) => string): MetricSpec => ({
   exact: (p, t) => `${exactInt(p)} of ${exactInt(t)} — ${pctOf(p, t)}%`,
 });
 
+/** The ladders whose tokens are those of every kind. Cache reads are most of
+ * them, and the figures of Statistics leave those out: so they are named
+ * wherever such a ladder is worded. */
+const everyTokenSpec = (when: string): MetricSpec => ({
+  ...tokensSpec((t) => `${t} tokens with cache reads ${when}`),
+  progress: (p, t, cacheReads) => `${formatTokens(p - cacheReads)} tokens and ${formatTokens(cacheReads)} cache reads of ${formatTokens(t)}`,
+});
+
 const countSpec = (requirement: (t: number) => string): MetricSpec => ({
   requirement,
   progress: (p, t) => `${Math.floor(p)} / ${t}`,
@@ -96,16 +107,16 @@ const moneySpec = (requirement: (t: string) => string): MetricSpec => ({
     `${formatUsd(p)} of $${t.toLocaleString("en-US")} — ${pctOf(p, t)}%`,
 });
 
-const METRIC_SPECS: Record<AchievementMetric, MetricSpec> = {
-  tokens: tokensSpec((t) => `${t} tokens all-time`),
+const METRIC_SPECS: Record<UsageMetric, MetricSpec> = {
+  tokens: everyTokenSpec("all-time"),
   outputTokens: tokensSpec((t) => `${t} output tokens all-time`),
   cacheTokens: tokensSpec((t) => `${t} cache-read tokens all-time`),
   sessions: countSpec((t) => `${t} session${t === 1 ? "" : "s"} all-time`),
   spendUsd: moneySpec((t) => `$${t} estimated spend`),
-  dayTokens: tokensSpec((t) => `${t} tokens in one day`),
+  dayTokens: everyTokenSpec("in one day"),
   daySessions: countSpec((t) => `${t} sessions in one day`),
   dayProviders: countSpec((t) => `${t} providers in one day`),
-  sessionTokens: tokensSpec((t) => `${t} tokens in one session`),
+  sessionTokens: everyTokenSpec("in one session"),
   sessionTurns: countSpec((t) => `${t} usage updates in one session`),
   sessionHours: countSpec((t) => `a session ${t} hours long`),
   sessionSpendUsd: moneySpec((t) => `$${t} in one session`),
@@ -123,10 +134,10 @@ export function achievementRequirement(item: AchievementTierRef): string {
 
 /** The compact progress caption on an in-progress goal. */
 export function achievementProgress(item: AchievementProgressRef): string {
-  return METRIC_SPECS[item.metric].progress(item.progress, item.threshold);
+  return METRIC_SPECS[item.metric].progress(item.progress, item.threshold, item.cacheReads ?? 0);
 }
 
 /** The exact-numbers line behind the compact caption (hover tooltip). */
-export function achievementExact(item: AchievementProgressRef): string {
+export function achievementExact(item: Omit<AchievementProgressRef, "cacheReads">): string {
   return METRIC_SPECS[item.metric].exact(item.progress, item.threshold);
 }

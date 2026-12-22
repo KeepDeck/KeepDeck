@@ -3,15 +3,13 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UsageRow } from "../../domain/usage/history/event";
-import { usageEvent } from "../../domain/usage/history/event.testSupport";
-import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
 import { Weekly } from "./Weekly";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { LimitsTold } from "../../ipc/generated/limits/LimitsTold";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { awardsTold } from "../../presentation/stats/awards.testSupport";
 import { breakdownReply, LAST_WEEK, sumOf, teamGroup, weeklyReply } from "../../presentation/stats/usageReply.testSupport";
 import { limitsStanding } from "../../presentation/usage/limits.testSupport";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
@@ -19,19 +17,6 @@ import { createLimitsFeed } from "../../app/testing";
 
 const limitsPeaks = vi.hoisted(() => vi.fn<(from: string, to: string) => Promise<LimitsPeaks | null>>());
 vi.mock("../../ipc/limits", () => ({ limitsPeaks }));
-
-/** The kept awards are the notifier's, through the runtime; these cases are
- * about the ledger's own crossings, so none is kept. */
-vi.mock("../../app/useKeptAchievements", () => ({ useKeptAchievements: () => new Set<string>() }));
-
-/** The rows of the ledger, which the badge card alone still reads. */
-const history = vi.hoisted(() => ({ reads: 0, ready: true, events: [] as readonly UsageRow[] }));
-vi.mock("../../app/useUsageHistorySnapshot", () => ({
-  useUsageHistorySnapshot: () => {
-    history.reads += 1;
-    return { ready: history.ready, ledger: ledgerOf([...history.events]) };
-  },
-}));
 
 /** The tab maps weeklyView (tested on its own); the cases here read what
  * the reader sees and what the tab emits. */
@@ -50,7 +35,6 @@ describe("Weekly", () => {
 
   beforeEach(async () => {
     limitsPeaks.mockReset().mockResolvedValue(null);
-    Object.assign(history, { reads: 0, ready: true, events: [usageEvent({ costUsd: 3 })] });
     feed = createLimitsFeed(async (onTold) => void (hear = onTold));
     await feed.start();
     document.body.innerHTML = "<div id='host'></div>";
@@ -112,19 +96,19 @@ describe("Weekly", () => {
     expect(host.innerHTML).toBe("");
   });
 
-  it("opens the badge gallery from this week's badge panel, which waits for the rows", async () => {
-    history.ready = false;
-    await render();
-    expect(badges()).toBeNull();
-    history.ready = true;
-    const { onOpenGallery } = await render(weeklyReply());
+  it("says in this week's badge panel that it loads, then shows the badges, and opens the gallery", async () => {
+    await render(weeklyReply({ awards: null }));
+    expect(present(badges(), "the card").textContent).toContain("Loading…");
+    const { onOpenGallery } = await render(weeklyReply({ awards: awardsTold({ sessions: 4 }) }));
+    expect(present(badges(), "the card").querySelector(".stats__top-row")?.textContent).toBe("First Steps80%");
+    expect(badges()?.textContent).not.toContain("Loading");
     act(() => present(host.querySelector<HTMLButtonElement>(".stats__link"), "the gallery door").click());
     expect(onOpenGallery).toHaveBeenCalledOnce();
   });
 
-  it("reads no row of the ledger for a past week, and shows no badge there", async () => {
+  it("shows no badge on a past week", async () => {
     await render(LAST);
-    expect([history.reads, badges()]).toEqual([0, null]);
+    expect(badges()).toBeNull();
   });
 
   describe("the highest limit readings", () => {

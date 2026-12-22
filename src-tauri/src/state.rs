@@ -18,8 +18,6 @@ use keepdeck_fs::{quarantine, snapshot};
 
 const DECK_FILE: &str = "deck.json";
 const SETTINGS_FILE: &str = "settings.json";
-const ACHIEVEMENTS_FILE: &str = "achievements.json";
-const DIGEST_FILE: &str = "digest.json";
 
 /// The stored deck JSON, or `None` on first run. `(async)`, like every
 /// command here: disk IO stays off the main thread (the frontend already
@@ -42,34 +40,6 @@ pub fn deck_state_save(json: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn deck_state_quarantine() -> Result<(), String> {
     quarantine(&state_path()?).map_err(|e| e.to_string())
-}
-
-/// The achievement ids the user has already been congratulated for. A CACHE,
-/// not a document: the webview reads it tolerantly, without quarantine, for
-/// the worst a bad file causes is one repeated congratulation.
-#[tauri::command(async)]
-pub fn achievements_load() -> Result<Option<String>, String> {
-    load(&achievements_path()?).map_err(|e| e.to_string())
-}
-
-/// Persist the congratulated set (already serialized by the webview).
-#[tauri::command(async)]
-pub fn achievements_save(json: String) -> Result<(), String> {
-    save_atomic(&achievements_path()?, &json).map_err(|e| e.to_string())
-}
-
-/// The week the weekly digest last reported. A CACHE like the congratulated
-/// set — tolerant webview read, no quarantine: the worst a bad file causes is
-/// one repeated digest.
-#[tauri::command(async)]
-pub fn digest_load() -> Result<Option<String>, String> {
-    load(&doc_path(DIGEST_FILE)?).map_err(|e| e.to_string())
-}
-
-/// Persist the digest's last week (already serialized by the webview).
-#[tauri::command(async)]
-pub fn digest_save(json: String) -> Result<(), String> {
-    save_atomic(&doc_path(DIGEST_FILE)?, &json).map_err(|e| e.to_string())
 }
 
 /// The stored settings JSON, or `None` on first run ([F6]).
@@ -105,10 +75,6 @@ fn state_path() -> Result<PathBuf, String> {
 
 fn settings_path() -> Result<PathBuf, String> {
     doc_path(SETTINGS_FILE)
-}
-
-fn achievements_path() -> Result<PathBuf, String> {
-    doc_path(ACHIEVEMENTS_FILE)
 }
 
 fn doc_path(file: &str) -> Result<PathBuf, String> {

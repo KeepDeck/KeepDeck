@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { groupsOf, menuOf, openedOf, rhythmOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
-import { agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
+import { awardsOf, groupsOf, menuOf, openedOf, rhythmOf, shortList, streakOf, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
+import { achievementsReply, agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
 const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, pickedOf({ period, workspace, measure: "spend" }));
@@ -33,8 +33,8 @@ describe("what a tab asks for", () => {
     expect(asked("overview", "all")[0]).toMatchObject({ span: { kind: "all" } });
   });
 
-  it("is nothing on a tab no answer fills", () => {
-    for (const tab of ["limits", "achievements"] as const) expect(asked(tab)).toEqual([]);
+  it("is nothing on Limits, which no answer fills, and on Achievements how the awards stand", () => {
+    expect([asked("limits"), asked("achievements")]).toEqual([[], [{ kind: "awards" }]]);
   });
 });
 
@@ -88,6 +88,11 @@ describe("what Weekly asks for", () => {
     for (const week of [null, MONDAY + 0.5]) expect(weekly({ week })[0]).toMatchObject({ span: { kind: "week", of: null } });
   });
 
+  it("is how the awards stand as well, for the week that runs alone", () => {
+    const kinds = (week: number | null) => weekly({ week }).map(({ kind }) => kind);
+    expect([kinds(null).includes("awards"), kinds(MONDAY).includes("awards")]).toEqual([true, false]);
+  });
+
   it("is of every workspace and no period, whatever is picked for the other tabs", () => {
     expect(weekly({ workspace: ASKED, period: 30 })).toEqual(weekly());
   });
@@ -107,6 +112,12 @@ describe("an answer found by its question", () => {
     expect(menuOf(reply)?.found.workspaces).toEqual([]);
     const breakdown = breakdownReply({ dimension: "team" });
     expect([timelineOf(breakdown), groupsOf(breakdown, "agent"), totalsOf(null)]).toEqual([null, null, null]);
+  });
+
+  it("is found for the streak and the awards, each by its kind", () => {
+    const streak = replyOf([answerOf({ kind: "streak" }, { kind: "streak", days: 4 })]);
+    expect([streakOf(streak)?.found.days, streakOf(achievementsReply()), streakOf(null)]).toEqual([4, null, null]);
+    expect([awardsOf(achievementsReply())?.found.kind, awardsOf(streak), awardsOf(null)]).toEqual(["awards", null, null]);
   });
 
   it("is told apart by what it was grouped by", () => {

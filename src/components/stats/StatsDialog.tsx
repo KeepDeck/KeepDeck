@@ -13,14 +13,14 @@ import { repairLink, repairNotice } from "../../presentation/stats/repairView";
 import { figuresPanelView, limitsPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
-import { menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
+import { awardsOf, menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
 import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
 import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
+import { Achievements } from "./Achievements";
 import { Breakdown } from "./Breakdown";
-import { LedgerTab } from "./LedgerTab";
 import { Overview } from "./Overview";
 import { Providers } from "./Providers";
 import { RepairNotice } from "./RepairNotice";
@@ -90,9 +90,8 @@ export function StatsDialog({
  * the selected one's panel. The period switcher is global; the Limits tab
  * ignores it (subscription windows run on the provider's clock) and
  * achievements are all-time by definition. The figures are the core's
- * answers, kept up to date by the feed; the badges, which still read the
- * ledger's rows, do so in LedgerTab and in Weekly's NextBadges. What the shell
- * shows is settled in presentation/stats/statsDialogView.ts. */
+ * answers, kept up to date by the feed. What the shell shows is settled in
+ * presentation/stats/statsDialogView.ts. */
 export function UsageStats({
   tab,
   onSelectTab,
@@ -141,6 +140,7 @@ export function UsageStats({
   const windows = useWindowQuestions(tab === "limits" ? limits : null);
   const figures = useUsageFigures(tab, tab === "limits" ? windows : questions);
   const menu = menuOf(figures.reply);
+  const awards = awardsOf(figures.reply)?.found.awards ?? null;
   // Kept with the pick, for the tabs that ask for no menu.
   const known = pickedNow(menu, picked);
   useEffect(() => {
@@ -196,7 +196,11 @@ export function UsageStats({
       </div>
       {repairing ? (
         <RepairPanel snapshot={repair} feed={repairFeed} backups={backups !== null} onClose={closeRepair} />
-      ) : tab === "overview" || tab === "breakdown" || tab === "weekly" ? (
+      ) : tab === "limits" ? (
+        <StatsPanel tab={tab} view={limitsPanelView(status, backups !== null)}>
+          <Providers limits={limits} reply={figures.reply} colors={colors} agentIcons={agentIcons} />
+        </StatsPanel>
+      ) : (
         <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
           {figures.reply && tab === "breakdown" && (
             <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
@@ -204,6 +208,7 @@ export function UsageStats({
           {figures.reply && tab === "weekly" && (
             <Weekly reply={figures.reply} deck={workspaces} onSelectWeek={view.selectWeek} onOpenGallery={() => onSelectTab("achievements")} />
           )}
+          {awards && tab === "achievements" && <Achievements awards={awards} />}
           {figures.reply && tab === "overview" && (
             <>
               <RepairNotice text={repairNotice(repair.repairs)} onOpen={openRepair} />
@@ -222,12 +227,6 @@ export function UsageStats({
             </>
           )}
         </StatsPanel>
-      ) : tab === "limits" ? (
-        <StatsPanel tab={tab} view={limitsPanelView(status, backups !== null)}>
-          <Providers limits={limits} reply={figures.reply} colors={colors} agentIcons={agentIcons} />
-        </StatsPanel>
-      ) : (
-        <LedgerTab tab={tab} backups={backups !== null} />
       )}
       {backups && <UsageBackups view={backups} />}
       {pastRepairs !== null && !repairing && (

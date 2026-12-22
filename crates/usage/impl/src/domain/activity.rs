@@ -5,8 +5,8 @@
 //!
 //! - A DAY IS NEVER TAKEN BACK, neither by a closed pane nor by a restart.
 //! - OF EACH DAY THE EARLIEST AND THE LATEST REPORT ARE KEPT, with the day as
-//!   it was called then. Read in another zone, a day becomes parts of two,
-//!   and each of the two holds one of them.
+//!   it was called then. Read in another zone, a day that was seen in one
+//!   becomes parts of two, and each of the two holds one of them.
 //! - A NEW DAY IS WRITTEN AT ONCE, a new earliest or latest report every five
 //!   minutes at most: only a change of zone could ever show it.
 //! - A file that is not understood is kept before it is written over; one
