@@ -118,8 +118,10 @@ export function startPanel(path, context, router, dir, hasDraft) {
         // never claims a new root or receives its parent's KeepDeck tools.
         const source = type === "session.created" ? parentID :
           event.data.sessionID ?? (isRecord(form) ? form.sessionID : undefined);
-        if (typeof source !== "string" || pane.rootOf(source) !== pane.rootOf(sessionID)) return;
+        if (typeof source !== "string") return;
         events = events.then(async () => {
+          if (visible(router) !== sessionID || closed) return;
+          if (!(await pane.sameConversation(source, sessionID))) return;
           if (visible(router) !== sessionID || closed) return;
           await follower().showing(sessionID, type === "session.execution.started");
           if (visible(router) !== sessionID || closed) return;
