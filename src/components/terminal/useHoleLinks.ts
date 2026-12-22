@@ -40,10 +40,11 @@ function withFileOpen(
 }
 
 /**
- * The links of a terminal's hole: the link a Cmd-click found — a URL in the
- * browser, a path, relative to `cwd`, through the app runtime's file-open
- * chain, what the app itself is named by, through the app — opened, and a plain click on one told how to open it. What comes
- * of either is said in `hint`, the hint the hole shows, for its while.
+ * The links of a terminal's hole. A Cmd-click opens the one it found: a URL
+ * in the browser, a path, relative to `cwd`, through the app runtime's
+ * file-open chain, a task's number in the app itself. A plain click is told
+ * how to open it. What comes of either is said in `hint`, the hint the hole
+ * shows, for its while.
  */
 export function useHoleLinks(cwd: string | null): {
   links: Pick<HoleCalls, "open" | "hint">;
