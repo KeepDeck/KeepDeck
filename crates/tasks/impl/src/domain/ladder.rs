@@ -2,14 +2,14 @@
 //! for, and who holds the task after. The
 //! person walks no ladder: any status from any status, blockers
 //! notwithstanding — the board is theirs to correct — but for the family's
-//! rule, which binds everyone ([`super::family::epic_move_problem`]).
+//! rule, which binds everyone ([`FamilyHold::problem`]).
 
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::{keys, Board};
 use super::change::{entry, logged, manages_board, on_team};
-use super::family::epic_move_problem;
+use super::family::FamilyHold;
 use super::model::{Actor, Task, TaskField, TaskStatus};
 use super::refusal::TaskRefusal;
 
@@ -120,16 +120,17 @@ fn holder_after(task: &Task, to: TaskStatus, role: Option<&str>) -> Option<Strin
     if task.assignee.is_none() && enters_work(task.status, to) {
         return role.map(str::to_owned);
     }
-    if task.status.under_way() && matches!(to, TaskStatus::Todo | TaskStatus::Backlog) {
+    if task.status.under_way() && to.not_begun() {
         return None;
     }
     task.assignee.clone()
 }
 
 /// Whether `actor`, on the task's team, may move `task` to `to` — another
-/// status than its own — and who holds it after, or why not.
-fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<Option<String>, TaskRefusal> {
-    if let Some(problem) = epic_move_problem(board, task, to) {
+/// status than its own — and who holds it after, or why not. `family` is what
+/// its family holds it to.
+fn decide(board: &Board, task: &Task, family: &FamilyHold<'_>, to: TaskStatus, actor: &Actor) -> Result<Option<String>, TaskRefusal> {
+    if let Some(problem) = family.problem(to) {
         return Err(problem);
     }
     // The person takes nothing and is held to nothing else.
@@ -160,7 +161,7 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
     if to == task.status {
         return Ok(None);
     }
-    let holder = decide(board, task, to, actor)?;
+    let holder = decide(board, task, &FamilyHold::of(board, task), to, actor)?;
     let mut entries = Vec::new();
     if holder != task.assignee {
         entries.push(entry(at, by, TaskField::Assignee, task.assignee.clone(), holder.clone()));
@@ -177,17 +178,23 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
 /// whoever runs the board. The one asked for an agent; that a task is ready
 /// for somebody is [`Board::issuable`].
 pub fn may_start(board: &Board, task: &Task, actor: &Actor) -> bool {
-    board.issuable(task) && decide(board, task, TaskStatus::InProgress, actor).is_ok()
+    board.issuable(task) && decide(board, task, &FamilyHold::of(board, task), TaskStatus::InProgress, actor).is_ok()
 }
 
 /// The statuses `actor` may move `task` to from where it stands, in ladder
 /// order — the picker's options and the board's drop targets, asked of the
 /// same rules as the move, so the two never disagree.
 pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<TaskStatus> {
+    reachable_within(board, task, &FamilyHold::of(board, task), actor)
+}
+
+/// [`reachable_statuses`], for a caller that has read what the family holds
+/// the task to.
+pub(super) fn reachable_within(board: &Board, task: &Task, family: &FamilyHold<'_>, actor: &Actor) -> Vec<TaskStatus> {
     if on_team(actor, &task.team_id).is_err() {
         return Vec::new();
     }
-    TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, to, actor).is_ok()).collect()
+    TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, family, to, actor).is_ok()).collect()
 }
 
 #[cfg(test)]

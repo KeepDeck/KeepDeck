@@ -295,6 +295,15 @@ describe("the task board, on the host", () => {
     const epics = recordsOf(answered(await lead("task.list", { status: "todo", kind: "epic" })).tasks, "the epics");
     expect(epics).toEqual([expect.objectContaining({ id: epic, kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } })]);
 
+    // Work begun under it puts it in progress, and holds it there.
+    await move(impl, one, "in-progress");
+    expect(await get(lead, epic)).toMatchObject({ status: "in-progress", assignee: null });
+    expect(await log(lead, epic)).toContainEqual(expect.objectContaining({ from: "impl-1", field: "status", was: "todo", now: "in-progress" }));
+    refused(await lead("task.update", { id: epic, status: "todo" }));
+    await move(lead, one, "todo");
+    expect(await get(lead, epic)).toMatchObject({ status: "in-progress" });
+    await move(lead, epic, "todo");
+
     await move(lead, epic, "review");
     // Open work under it holds it open.
     refused(await lead("task.update", { id: epic, status: "done" }));
@@ -456,6 +465,7 @@ describe("the task board, on the host", () => {
       work: await get(lead, work),
       waits: await get(lead, waits),
     };
+    expect(before.epic).toMatchObject({ status: "in-progress" });
     // The deck the next launch boots from — its panes — is on disk; the
     // board's switch is turned on again there.
     await first.deckSaved();

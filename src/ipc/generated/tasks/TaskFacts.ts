@@ -48,6 +48,10 @@ epic: string | null,
  */
 admitsWork: boolean,
 /**
+ * Whether any task under it, at any depth, is under way.
+ */
+underWayBelow: boolean,
+/**
  * How the tasks right under it stand; none with none.
  */
 epicTasks: EpicTasks | null,

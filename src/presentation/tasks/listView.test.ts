@@ -69,15 +69,15 @@ describe("the list over what the board publishes", () => {
   const heads = (items: readonly ListItem[]) => Object.fromEntries(items.flatMap((item) => (item.kind === "head" && !item.empty ? [[item.status, item.count]] : [])));
 
   it("lays each task out in the group of its own status, a parent and its tasks in different groups", () => {
-    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10.
+    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10, itself begun with it.
     const at = (version: number) => {
       const { snapshot, board } = heldAt(3, version);
       return listOf({ tasks: snapshot.tasks, board });
     };
     expect(rows(at(4))).toEqual(["todo:task-1", "todo:task-4", "todo:task-6", "todo:task-5"]);
     expect(heads(at(4))).toEqual({ todo: "4" });
-    expect(rows(at(10))).toEqual(["todo:task-4", "todo:task-6", "todo:task-5", "done:task-1"]);
-    expect(heads(at(10))).toEqual({ todo: "3", done: "1" });
+    expect(rows(at(10))).toEqual(["todo:task-4", "todo:task-5", "in-progress:task-6", "done:task-1"]);
+    expect(heads(at(10))).toEqual({ todo: "2", "in-progress": "1", done: "1" });
   });
 
   it("draws the task in flight as its row", () => {

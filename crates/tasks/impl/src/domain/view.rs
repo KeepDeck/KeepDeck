@@ -11,8 +11,8 @@ use ts_rs::TS;
 
 use super::board::{keys, labels_of, ready, Board, EpicProgress, LabelCount, StatusCounts};
 use super::create::CREATE_STATUSES;
-use super::family::{admits_open_work, epic_move_problem};
-use super::ladder::reachable_statuses;
+use super::family::{admits_open_work, FamilyHold};
+use super::ladder::reachable_within;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
 use super::moves::Moved;
 use super::refusal::TaskRefusal;
@@ -96,6 +96,8 @@ pub struct TaskFacts {
     /// and nothing it holds. One on the board already has loops to reckon with:
     /// its parents are the links' `epics`.
     pub admits_work: bool,
+    /// Whether any task under it, at any depth, is under way.
+    pub under_way_below: bool,
     /// How the tasks right under it stand; none with none.
     pub epic_tasks: Option<EpicTasks>,
     /// Where it was copied from; `None` for a task that is no copy.
@@ -228,13 +230,14 @@ impl Board {
     /// What the board's rules know about `task`.
     pub fn facts(&self, task: &Task) -> TaskFacts {
         let open_blockers = self.open_blockers_of(task);
+        let family = FamilyHold::of(self, task);
         let refused_moves = TaskStatus::ALL
             .into_iter()
             .filter(|&to| to != task.status)
-            .filter_map(|to| epic_move_problem(self, task, to).map(|refusal| RefusedMove { to, refusal }))
+            .filter_map(|to| family.problem(to).map(|refusal| RefusedMove { to, refusal }))
             .collect();
         TaskFacts {
-            moves: reachable_statuses(self, task, &Actor::User),
+            moves: reachable_within(self, task, &family, &Actor::User),
             refused_moves,
             blocked_by: keys(self.blockers_of(task)),
             issuable: ready(task, &open_blockers),
@@ -242,6 +245,7 @@ impl Board {
             unblocks: keys(self.unblocks(task)),
             epic: self.epic_of(task).map(|epic| epic.id.clone()),
             admits_work: admits_open_work(task),
+            under_way_below: family.under_way_below(),
             epic_tasks: self.has_subtasks(task).then(|| {
                 let counts = self.epic_counts(task);
                 EpicTasks { counts, progress: EpicProgress::of(counts) }
@@ -342,6 +346,8 @@ mod tests {
         assert_eq!(b.facts(&b.tasks()[1]).epic_tasks, None, "none under it to count");
         assert_eq!(b.facts(&b.tasks()[2]).epic_tasks.map(|tasks| tasks.progress), Some(EpicProgress { done: 0, open: 1, cancelled: 0 }), "itself under another");
         assert_eq!(b.facts(&b.tasks()[5]).epic_tasks, None, "nor under one stored as an epic");
+        // task-5, in review, is two below task-1.
+        assert_eq!([0, 2, 4].map(|n| b.facts(&b.tasks()[n]).under_way_below), [true, true, false], "at any depth, itself not counted");
     }
 
     #[test]
@@ -407,7 +413,7 @@ mod tests {
             json!({
                 "moves": ["backlog", "in-progress", "blocked", "review"],
                 "refusedMoves": [{ "to": "done", "refusal": open }, { "to": "cancelled", "refusal": open }],
-                "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null, "admitsWork": true,
+                "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null, "admitsWork": true, "underWayBelow": false,
                 "epicTasks": {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
                     "progress": { "done": 0, "open": 1, "cancelled": 0 }

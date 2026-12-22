@@ -94,6 +94,9 @@ pub enum TaskRefusal {
     CyclicEpic { id: String, ids: Vec<String> },
     /// A parent, `id`, closed while a task right under it is open.
     EpicHasOpenWork { id: String, open: Vec<OpenWork> },
+    /// A parent, `id`, sent back to todo or the backlog while work under it, at
+    /// any depth, is under way.
+    EpicHasWorkUnderWay { id: String, work: Vec<OpenWork> },
     /// A task asked to be made as a kind the board does not know.
     BadCreateKind { value: String, allowed: Vec<TaskKind> },
     /// A field past its cap, measured as it would be kept.
@@ -161,6 +164,7 @@ mod tests {
             TaskRefusal::ClosedEpic { id: "task-1".into() },
             TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
             TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![] },
+            TaskRefusal::EpicHasWorkUnderWay { id: "task-1".into(), work: vec![] },
             TaskRefusal::BadCreateKind { value: "x".into(), allowed: vec![] },
             TaskRefusal::FieldCap { field: CappedField::Title, max: 1, length: 2 },
             TaskRefusal::TransferClosed { status: TaskStatus::Done },
@@ -179,7 +183,7 @@ mod tests {
             "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
             "blocked-by-open", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
             "self-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
-            "epic-has-open-work", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
+            "epic-has-open-work", "epic-has-work-under-way", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
             "transfer-linked", "bad-create-status", "bad-label", "too-many-labels", "not-yours-to-label", "blank", "counter-exhausted",
         ];
         assert_eq!(kinds, page.map(|kind| json!(kind)));

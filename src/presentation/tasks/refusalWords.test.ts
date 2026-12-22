@@ -33,6 +33,7 @@ const RULES: OfKind<TaskRefusal> = {
   "closed-epic": { kind: "closed-epic", id: "task-6" },
   "cyclic-epic": { kind: "cyclic-epic", id: "task-6", ids: ["task-4"] },
   "epic-has-open-work": { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }] },
+  "epic-has-work-under-way": { kind: "epic-has-work-under-way", id: "task-6", work: [{ id: "task-1", status: "in-progress" }] },
   "bad-create-kind": { kind: "bad-create-kind", value: "story", allowed: ["task", "epic"] },
   "field-cap": { kind: "field-cap", field: "title", max: 120, length: 121 },
   "transfer-closed": { kind: "transfer-closed", status: "cancelled" },
@@ -82,6 +83,12 @@ describe("a refusal, said to its reader", () => {
     ]);
     const two: TaskRefusal = { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }, { id: "task-2", status: "review" }] };
     expect(refusalWords(two, PERSON)).toBe("This epic still has open work — task-1 (to do), task-2 (review); close or move them first");
+    expect(both(RULES["epic-has-work-under-way"])).toEqual([
+      "work under task-6 is under way — task-1 (in-progress); send it back or finish it first",
+      "Work under task-6 is under way — task-1 (in progress); send it back or finish it first",
+    ]);
+    const more: TaskRefusal = { kind: "epic-has-work-under-way", id: "task-6", work: [{ id: "task-1", status: "blocked" }, { id: "task-2", status: "review" }] };
+    expect(refusalWords(more, PERSON)).toBe("Work under task-6 is under way — task-1 (blocked), task-2 (review); send them back or finish them first");
     expect(both(RULES["bad-create-status"])[1]).toBe('A task is created in To do or Backlog, not "In progress"');
   });
 

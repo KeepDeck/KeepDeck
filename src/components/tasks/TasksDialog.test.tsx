@@ -2710,8 +2710,9 @@ describe("TasksDialog", () => {
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
     publish(heardDelta(34, 3, 5));
     await flush();
-    // It stands where it was dropped, under its parent's heading there.
-    expect([groupOf(task()), groupOf(work()), groupOf(rowOpen("Ship the docs"))]).toEqual(["in-progress", "in-progress", "todo"]);
+    // It stands where it was dropped, under its parent's heading there; the
+    // parent was put in progress with it.
+    expect([groupOf(task()), groupOf(work()), groupOf(rowOpen("Ship the docs"))]).toEqual(["in-progress", "in-progress", "in-progress"]);
     expect(deckView.foldedEpics).toEqual(kept);
   });
 

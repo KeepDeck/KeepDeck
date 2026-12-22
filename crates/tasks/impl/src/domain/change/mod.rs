@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::family::{parent_problem, Joining};
+use super::family::{parent_problem, raise_parents, Joining};
 use super::ladder::{moved, reachable_statuses};
 use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
@@ -167,13 +167,15 @@ pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) ->
 }
 
 /// Applies `change` to `task`, a task on `board`, as `actor` asks — or says
-/// why not, and then the board is as it was. Answers the task as it now
-/// stands: the same one when nothing changed, and then neither did the board.
+/// why not, and then the board is as it was. Work begun under parents that have
+/// not puts them in progress with it. Answers the task as it now stands: the
+/// same one when nothing changed, and then neither did the board.
 pub fn transition(board: &mut Board, task: &Arc<Task>, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
     on_team(actor, &task.team_id)?;
     let Some(next) = change_task(board, task, change, actor, ctx)? else { return Ok(Arc::clone(task)) };
     let next = Arc::new(next);
     board.replace_task(Arc::clone(&next));
+    raise_parents(board, change, &next, actor.name(), ctx.at);
     Ok(next)
 }
 

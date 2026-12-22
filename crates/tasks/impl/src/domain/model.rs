@@ -74,6 +74,12 @@ impl TaskStatus {
         matches!(self, TaskStatus::InProgress | TaskStatus::Blocked | TaskStatus::Review)
     }
 
+    /// Whether work on a task in this status is still to begin: queued, or
+    /// put aside.
+    pub fn not_begun(self) -> bool {
+        self.is_open() && !self.under_way()
+    }
+
     /// Whether a task in this status no longer holds what waits on it.
     pub fn resolves_blocker(self) -> bool {
         !self.is_open()

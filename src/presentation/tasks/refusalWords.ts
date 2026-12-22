@@ -269,6 +269,8 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
         : `${refusal.ids.join(", ")} wait on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take them off if they are blockers`;
     case "epic-has-open-work":
       return `this epic still has open work — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
+    case "epic-has-work-under-way":
+      return `work under ${refusal.id} is under way — ${openWorkWords(refusal.work, inside)}; send ${refusal.work.length === 1 ? "it" : "them"} back or finish ${refusal.work.length === 1 ? "it" : "them"} first`;
     case "bad-create-kind":
       return `a task is made as ${refusal.allowed.join(" or ")}, not "${refusal.value}"`;
     case "transfer-linked": {

@@ -630,6 +630,108 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
     assert_eq!(b, before);
 }
 
+fn under(child: &str, parent: &str) -> TaskRelation {
+    relation(RelationKind::ChildOf, child, parent)
+}
+
+/// task-1, in the backlog, over task-2, in progress, over task-3, to do, over
+/// task-4, in `status` and impl-1's.
+fn line(status: TaskStatus) -> Board {
+    board(
+        vec![held("task-1", Backlog, "lead"), in_status("task-2", InProgress), task("task-3"), held("task-4", status, "impl-1")],
+        vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-3")],
+    )
+}
+
+fn statuses(b: &Board) -> Vec<TaskStatus> {
+    b.tasks().iter().map(|task| task.status).collect()
+}
+
+#[test]
+fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
+    let mut b = line(Todo);
+    let before = b.clone();
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(statuses(&b), [InProgress; 4]);
+    let raised = |id: &str| b.find(id).unwrap();
+    let start = |was: &str| entry(AT, "impl-1", TaskField::Status, Some(was.into()), Some("in-progress".into()));
+    assert_eq!((raised("task-1").log.as_slice(), raised("task-3").log.as_slice()), ([start("backlog")].as_slice(), [start("todo")].as_slice()));
+    assert_eq!((raised("task-1").assignee.as_deref(), raised("task-3").assignee.as_deref()), (Some("lead"), None), "whoever began the work takes no parent");
+    assert_eq!(raised("task-3").updated, AT);
+    assert!(Arc::ptr_eq(raised("task-2"), before.find("task-2").unwrap()), "one in progress is left as it was, and does not end the way up");
+    // Every status of work begun or done, whatever the ladder skipped.
+    for to in [Blocked, Review, Done] {
+        let mut b = line(Todo);
+        apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
+        assert_eq!(statuses(&b), [InProgress, InProgress, InProgress, to]);
+    }
+    for to in [Backlog, Cancelled] {
+        let mut b = line(Todo);
+        apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
+        assert_eq!(statuses(&b), [Backlog, InProgress, Todo, to], "no work begun");
+    }
+    // Nor does any other change of work under way right a parent out of step.
+    let mut b = line(Review);
+    apply(&mut b, "task-4", TaskChange::Title { to: "Renamed".into() }, &lead()).unwrap();
+    assert_eq!(statuses(&b), [Backlog, InProgress, Todo, Review]);
+}
+
+#[test]
+fn a_parent_is_put_in_progress_whatever_holds_it_and_a_refused_start_puts_none() {
+    // task-1 waits on task-5; task-4 on nothing.
+    let waiting = |blocker: TaskRelation| {
+        let b = line(Todo);
+        board(b.tasks().iter().map(|task| (**task).clone()).chain([task("task-5")]).collect(), b.relations().iter().cloned().chain([blocker]).collect())
+    };
+    let mut b = waiting(blocks("task-5", "task-1"));
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(b.find("task-1").unwrap().status, InProgress);
+    let mut b = waiting(blocks("task-5", "task-4"));
+    let before = b.clone();
+    assert_eq!(apply(&mut b, "task-4", status(InProgress), &impl1()), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-5"]) }));
+    assert_eq!(b, before);
+}
+
+#[test]
+fn live_work_put_under_a_parent_not_begun_puts_it_in_progress_too() {
+    // task-2 over task-3; task-1 over none yet, itself under task-4.
+    let put = |moved: TaskStatus, below: TaskStatus| {
+        let mut b = board(vec![task("task-1"), in_status("task-2", moved), in_status("task-3", below), in_status("task-4", Backlog)], vec![under("task-3", "task-2"), under("task-1", "task-4")]);
+        apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).unwrap();
+        let of = |id: &str| b.find(id).unwrap().status;
+        (of("task-4"), of("task-1"), of("task-2"))
+    };
+    assert_eq!(put(Blocked, Todo), (InProgress, InProgress, Blocked));
+    assert_eq!(put(Todo, Review), (InProgress, InProgress, Todo), "what is under way stands under it");
+    assert_eq!(put(Todo, Done), (Backlog, Todo, Todo), "nothing is");
+    assert_eq!(put(Done, Done), (Backlog, Todo, Done), "work done elsewhere begins nothing here");
+}
+
+#[test]
+fn a_parent_goes_back_only_once_nothing_under_it_is_under_way_the_person_too() {
+    let under_way = |work: &[(&str, TaskStatus)]| {
+        let named = work.iter().map(|(id, status)| super::super::refusal::OpenWork { id: (*id).into(), status: *status }).collect();
+        Err(TaskRefusal::EpicHasWorkUnderWay { id: "task-1".into(), work: named })
+    };
+    // task-1 over task-2 over task-3 and task-4.
+    let family = |second: TaskStatus, third: TaskStatus, fourth: TaskStatus| {
+        board(vec![in_status("task-1", InProgress), in_status("task-2", second), in_status("task-3", third), in_status("task-4", fourth)], vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-2")])
+    };
+    for actor in [lead(), Actor::User] {
+        for to in [Todo, Backlog] {
+            assert_eq!(apply(&mut family(Todo, Blocked, Done), "task-1", status(to), &actor), under_way(&[("task-3", Blocked)]));
+            assert_eq!(apply(&mut family(InProgress, Review, Todo), "task-1", status(to), &actor), under_way(&[("task-2", InProgress), ("task-3", Review)]));
+            assert_eq!(apply(&mut family(Todo, Done, Cancelled), "task-1", status(to), &actor).unwrap().status, to, "done work hinders nothing");
+        }
+        assert_eq!(reach(&family(Todo, Blocked, Done), "task-1", &actor), [Blocked, Review], "held up and handed in it may be");
+    }
+    // Work sent back leaves its parents where they are.
+    let mut b = family(InProgress, InProgress, Todo);
+    apply(&mut b, "task-3", status(Todo), &lead()).unwrap();
+    apply(&mut b, "task-2", status(Backlog), &lead()).unwrap();
+    assert_eq!(statuses(&b), [InProgress, Backlog, Todo, Todo]);
+}
+
 #[test]
 fn an_epic_closes_only_once_its_work_is_the_person_held_to_it_as_every_agent_is() {
     let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: Todo }] };
