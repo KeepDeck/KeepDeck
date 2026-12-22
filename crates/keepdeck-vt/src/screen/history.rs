@@ -835,12 +835,15 @@ impl Screen {
         }
     }
 
-    /// Held row `id` of a view `width` wide, its links whole; none when no
-    /// such row is held. Only its line is read, and nothing is counted.
+    /// Held row `id` of a view `width` wide; none when no such row is held.
+    /// Only its line is read, and nothing is counted. A stored link's address
+    /// of more than `longest` bytes is not copied: its cells only say that
+    /// there is one. The ring's rows are as they stand.
     pub(crate) fn held_row_of(
         &self,
         id: RowId,
         width: usize,
+        longest: usize,
     ) -> Result<Option<ShownRow<'_>>, Need> {
         if id.line.0 >= self.base {
             let row = self.ring_rows().find(|(at, ..)| *at == id);
@@ -852,7 +855,7 @@ impl Screen {
             }));
         }
         let store = self.store.as_ref();
-        let Some(mut walk) = store.and_then(|store| store.full_from(id, width)) else {
+        let Some(mut walk) = store.and_then(|store| store.full_from(id, width, longest)) else {
             return Ok(None);
         };
         let mut read = None;

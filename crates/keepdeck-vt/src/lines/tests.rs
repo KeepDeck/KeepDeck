@@ -728,6 +728,40 @@ fn arrival_width_gives_back_the_rows() {
     }
 }
 
+/// Each cell of `row`: whether it has a link, and its address if it tells it.
+fn links(row: &Row) -> Vec<(bool, Option<String>)> {
+    let told = |cell: &Cell| cell.hyperlink().map(str::to_string);
+    let cells = row.cells().iter();
+    cells
+        .map(|cell| (cell.has_hyperlink(), told(cell)))
+        .collect()
+}
+
+#[test]
+fn a_row_read_of_the_history_tells_no_address_longer_than_asked() {
+    let bytes = b"\x1b]8;;http://a\x07a\x1b]8;;http://ab\x07b\x1b]8;;\x07c";
+    let mut em = emulator(3, 1, 10, bytes);
+    let id = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let asked = |em: &VtEmulator, longest| {
+        let row = em.view().row_of(id, longest).expect("in memory");
+        links(&row.expect("a held row").row)
+    };
+    let eight = (true, Some("http://a".to_string()));
+    let nine = (true, Some("http://ab".to_string()));
+    let none = (false, None);
+    let whole = [eight.clone(), nine, none.clone()];
+    assert_eq!(asked(&em, 8), whole, "on the screen, as it stands");
+
+    feed(&mut em, b"\r\nx");
+    assert_eq!(em.view().live(), LineNo(1), "gone to the history");
+    assert_eq!(asked(&em, 8), [eight, (true, None), none]);
+    assert_eq!(asked(&em, 9), whole);
+    assert_eq!(links(&em.view().row(0)), whole, "read with no bound");
+}
+
 // --- The limit and the open line, through the screen ----------------------------
 
 pub(super) fn emulator(cols: usize, rows: usize, limit: usize, bytes: &[u8]) -> VtEmulator {
@@ -1419,7 +1453,10 @@ fn a_styled_tail_that_comes_back_unchanged_drops_no_old_line() {
         let kept = |em: &VtEmulator| {
             let view = em.view();
             let ids: Vec<_> = view.rows(9999..10_001).map(|shown| shown.id).collect();
-            let whole = |id| view.row_of(id).expect("in memory").expect("a held row");
+            let whole = |id| {
+                let row = view.row_of(id, usize::MAX).expect("in memory");
+                row.expect("a held row")
+            };
             ids.into_iter()
                 .flat_map(|id| whole(id).row.cells().to_vec())
                 .filter(keeps)

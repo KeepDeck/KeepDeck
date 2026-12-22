@@ -29,7 +29,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use super::numbers::read_u32;
-use super::style::{display_cell, links_to, style_cell};
+use super::style::{display_cell, links_to, style_cell, style_cell_within};
 
 mod encoder;
 mod exceptions;
@@ -238,6 +238,7 @@ impl<'a> Palette<'a> {
             .expect("a verified style id lies in the palette offsets");
         match links {
             Links::Full => style_cell(bytes),
+            Links::Within(longest) => style_cell_within(bytes, longest),
             Links::Presence => display_cell(bytes),
         }
     }
@@ -402,6 +403,8 @@ fn kept_len(cells: &[Cell], cols: usize, keep_one: bool) -> usize {
 #[derive(Clone, Copy)]
 pub(super) enum Links {
     Full,
+    /// Whole up to so many bytes of its address; of a longer one its presence.
+    Within(usize),
     Presence,
 }
 

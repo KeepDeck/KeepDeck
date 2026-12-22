@@ -32,6 +32,7 @@ use keepdeck_vt::{LineNo, LineText, Need, RowId, ScanStop, Toward, VtEmulator};
 
 use super::display::Drawn;
 use super::frame::{RowPrint, TextPoint};
+use super::links::LONGEST;
 use super::pointer::Place;
 use super::selection::{word_at, Kind, Unit, Word, LINE_END};
 
@@ -196,7 +197,7 @@ impl Seen {
             if row.kept {
                 continue;
             }
-            let now = view.row_of(row.id).map_err(Untold::Need)?;
+            let now = view.row_of(row.id, LONGEST).map_err(Untold::Need)?;
             let same = now.is_some_and(|now| {
                 now.start == row.start
                     && now.end == row.end

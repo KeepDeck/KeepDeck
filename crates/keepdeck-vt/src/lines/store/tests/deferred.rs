@@ -1121,7 +1121,7 @@ fn an_address_is_laid_out_once_for_each_style_it_is_drawn_in() {
         };
         let mut read = Vec::new();
         store
-            .full_from(second, 4)
+            .full_from(second, 4, usize::MAX)
             .expect("a held line")
             .visit_within(1, |_, _, _, row| read.push(row))
             .expect("the body is available");

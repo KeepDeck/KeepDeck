@@ -152,7 +152,7 @@ impl LinkRead {
     ) -> Result<Result<Option<LinkTold>, TooLong>, Untold> {
         let view = screen.view_for_step(usize::from(self.seen.cols));
         let id = self.seen.rows[self.seen.under].id;
-        let row = view.row_of(id).map_err(Untold::Need)?;
+        let row = view.row_of(id, links::LONGEST).map_err(Untold::Need)?;
         let row = row.ok_or(Untold::Changed)?;
         let found = links::hyperlink_at(&row, cell.col);
         Ok(found.map(|found| found.map(|found| LinkTold { found, whole: true })))

@@ -1,15 +1,18 @@
 //! What lies under the pointer, on what keepdeck-vt read from real bytes,
 //! and the pointer's arithmetic.
 
-use keepdeck_vt::{LineNo, RowId, VtEmulator};
+use keepdeck_vt::record::{load, prepare_spill};
+use keepdeck_vt::{
+    pack, Finished, LineNo, Reserve, RowId, VtEmulator, WindowAction, WindowOutcome,
+};
 
 use super::*;
 use crate::domain::frame::Viewport;
-use crate::domain::links::{Link, LinkKind};
+use crate::domain::links::{Link, LinkKind, LONGEST};
 use crate::domain::metrics::CellMetrics;
-use crate::domain::screen_for_tests::{drawn, moment, screen, METRICS};
+use crate::domain::screen_for_tests::{drawn, feed, moment, screen, METRICS};
 use crate::domain::selection::LINE_END;
-use crate::domain::under::{LineRead, LinkRead, WordRead};
+use crate::domain::under::{LineRead, LinkRead, Moment, Untold, WordRead};
 use crate::domain::views::Metrics;
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -217,6 +220,96 @@ fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
     let mut em = screen(20, 3, b"\x1b]8;;https://x.dev\x1b\\docs\x1b]8;;\x1b\\");
     let past = link(&mut em, 20, 3, Viewport::Bottom, METRICS, at(17.0, 1.0));
     assert_eq!(past.map(|link| link.target), Some("https://x.dev".into()));
+}
+
+/// The oldest block of `em`'s history written as record `reserve` and let go
+/// of in memory: what reads it back.
+fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
+    while let Some(job) = em.take_pack_job() {
+        em.install_packed(pack(&job));
+    }
+    let job = em.take_spill_job(reserve, 0).expect("a packed block");
+    let prepared = prepare_spill(&job).expect("the record prepares");
+    let parts = prepared.parts();
+    let (prefix, geometry) = (parts.prefix().to_vec(), parts.geometry().to_vec());
+    let body = parts.body().to_vec();
+    assert_eq!(em.finish_spill(prepared.confirm()), Finished::Accepted);
+    let tail = em.protected_tail(0).expect("the history in memory");
+    let released = em.apply_window(WindowAction::Release { reserve }, 0, tail);
+    assert_eq!(released, WindowOutcome::Applied);
+    move |em| {
+        let job = em.take_read_job(reserve).expect("the record held");
+        let read = load(job, &prefix, &geometry, &body).expect("the record reads");
+        assert_eq!(em.finish_read(read), Finished::Installed);
+    }
+}
+
+#[test]
+fn a_row_drawn_live_and_gone_to_the_history_tells_the_same_beside_a_long_address() {
+    // A word, a link on cells 3 to 6, and one too long to open on cells 8 to
+    // 18, over a text that is a link itself.
+    let linked = |uri: &str, text: &str| format!("\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\");
+    let short = linked("https://x.dev", "docs");
+    let long = linked(&"https://x.dev/".repeat(LONGEST / 10), "https://a.b");
+    let mut em = screen(40, 2, format!("ab {short} {long}").as_bytes());
+    let drawn = drawn(&mut em, 40, 2, Viewport::Bottom, METRICS);
+    let place = |col: f64| Place::of(&drawn, at(col * 4.0 + 1.0, 1.0)).expect("a row under it");
+    // The screen changed since.
+    let now = Moment {
+        revision: drawn.source.revision + 1,
+        ..moment(&drawn)
+    };
+    let readings = || {
+        let mut word = WordRead::of(&drawn, &place(0.0));
+        let mut links = [4.0, 9.0].map(place).map(|place| {
+            [
+                LinkRead::over(&drawn, &place),
+                LinkRead::near(&drawn, &place),
+            ]
+        });
+        move |em: &mut VtEmulator| {
+            let word = word.step(em, now);
+            let word = word.map(|word| word.map(|word| (word.unit.start, word.unit.end)));
+            let target = |read: &mut LinkRead| {
+                let told = read.step(em, now)?;
+                Ok::<_, Untold>(told.map(|told| told.found.link.target))
+            };
+            let links: Vec<_> = links.iter_mut().flatten().map(target).collect();
+            (word, links)
+        }
+    };
+    let opens = || Ok::<_, Untold>(Some("https://x.dev".to_string()));
+    let whole = (
+        Ok(Some((point(0, 0), point(0, 2)))),
+        vec![opens(), opens(), Ok(None), Ok(None)],
+    );
+    assert_eq!(readings()(&mut em), whole, "on the screen");
+
+    // Its block closes behind the lines after it.
+    feed(&mut em, "\r\nx".repeat(300).as_bytes());
+    assert!(em.view().live() > LineNo(256), "gone to the history");
+    assert_eq!(readings()(&mut em), whole, "in the history");
+
+    let reserve = Reserve {
+        session: 1,
+        generation: 1,
+        id: 1,
+    };
+    let read_back = let_go(&mut em, reserve);
+    let mut waiting = readings();
+    let (word, links) = waiting(&mut em);
+    assert!(
+        matches!(word, Err(Untold::Need(need)) if need.reserve == reserve),
+        "the word waits for the record: {word:?}"
+    );
+    for link in links {
+        assert!(
+            matches!(link, Err(Untold::Need(need)) if need.reserve == reserve),
+            "a link waits for the record: {link:?}"
+        );
+    }
+    read_back(&mut em);
+    assert_eq!(waiting(&mut em), whole, "once it is read");
 }
 
 #[test]

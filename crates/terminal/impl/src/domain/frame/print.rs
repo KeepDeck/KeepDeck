@@ -29,8 +29,8 @@ impl RowPrint {
         }
     }
 
-    /// Whether `row`, read with its links whole, reads as the one this is
-    /// of, as far as that one was read ([`RowPrint::tells_uris`]).
+    /// Whether `row`, read with the addresses its links open, reads as the
+    /// one this is of, as far as that one was read ([`RowPrint::tells_uris`]).
     pub fn matches(self, row: &Row) -> bool {
         sum(row, self.uris) == self.sum
     }

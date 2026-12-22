@@ -171,8 +171,23 @@ impl<L> ParsedStyle<L> {
 }
 
 pub(super) fn style_cell(bytes: &[u8]) -> Cell {
-    let style = parse_style(bytes).expect("a verified style is whole");
-    let link = style.link.map(Arc::from);
+    style_cell_within(bytes, usize::MAX)
+}
+
+/// The same, a link's address of more than `longest` bytes left where it is
+/// stored: the cell only says that there is one, as [`display_cell`]'s does.
+pub(super) fn style_cell_within(bytes: &[u8], longest: usize) -> Cell {
+    let mut style = parse_style_with(bytes, |link| {
+        if link.len() > longest {
+            return Ok(None);
+        }
+        let link = std::str::from_utf8(link).map_err(|_| StyleError::LinkUtf8)?;
+        Ok(Some(link))
+    })
+    .expect("a verified style is whole");
+    let untold = matches!(style.link, Some(None));
+    style.flags.set(CellFlags::LINK_MARKER, untold);
+    let link = style.link.flatten().map(Arc::from);
     style.cell(link)
 }
 

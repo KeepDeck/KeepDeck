@@ -502,9 +502,15 @@ impl LineStore {
         self.walk_from(top, width, Links::Presence)
     }
 
-    /// As [`display_from`](Self::display_from), with the links whole.
-    pub(crate) fn full_from(&self, top: RowId, width: usize) -> Option<StoredRows<'_>> {
-        self.walk_from(top, width, Links::Full)
+    /// As [`display_from`](Self::display_from), with the links whole whose
+    /// addresses take no more than `longest` bytes.
+    pub(crate) fn full_from(
+        &self,
+        top: RowId,
+        width: usize,
+        longest: usize,
+    ) -> Option<StoredRows<'_>> {
+        self.walk_from(top, width, Links::Within(longest))
     }
 
     fn walk_from(&self, top: RowId, width: usize, links: Links) -> Option<StoredRows<'_>> {

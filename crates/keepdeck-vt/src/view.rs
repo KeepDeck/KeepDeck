@@ -249,11 +249,14 @@ impl<'a> RenderView<'a> {
         self.screen.held_rows_at(range, self.width)
     }
 
-    /// Held row `id` with its links whole, or the record missing to read it;
-    /// none when no such row is held at the view's width. The history is not
-    /// counted for it.
-    pub fn row_of(&self, id: RowId) -> Result<Option<ShownRow<'a>>, Need> {
-        self.screen.held_row_of(id, self.width)
+    /// Held row `id`, or the record missing to read it; none when no such row
+    /// is held at the view's width. The history is not counted for it. Of its
+    /// links those are whole whose addresses take no more than `longest`
+    /// bytes: a longer one is not copied out of the history, and its cells
+    /// only say that there is one. A row of the screen, copied from nowhere,
+    /// has every address.
+    pub fn row_of(&self, id: RowId, longest: usize) -> Result<Option<ShownRow<'a>>, Need> {
+        self.screen.held_row_of(id, self.width, longest)
     }
 
     /// The row of line `line` that holds its cell `cell` at the view's width,

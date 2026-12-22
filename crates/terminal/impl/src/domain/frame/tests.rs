@@ -933,6 +933,12 @@ fn a_print_tells_apart_the_addresses_that_open_and_no_others() {
     assert!(most.matches(&under(&sized(LONGEST, '1'))), "the same");
     assert!(!most.matches(&under(&sized(LONGEST, '2'))), "another");
     assert!(!most.matches(untold), "one not told");
+
+    // One that opens nothing beside one that opens is not the same going on.
+    let (one, none) = ("http://x", sized(LONGEST + 1, '1'));
+    let beside = live(&(linked(one, "a") + &linked(&none, "b")));
+    let on_both = live(&linked(one, "ab"));
+    assert_ne!(RowPrint::of(&beside), RowPrint::of(&on_both));
 }
 
 #[test]
