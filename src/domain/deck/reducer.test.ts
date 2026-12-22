@@ -350,6 +350,16 @@ describe("deckReducer setDockTab (remembered per workspace)", () => {
   });
 });
 
+describe("deckReducer setRecentTasks (the tasks opened last, a workspace's view)", () => {
+  it("keeps the list of an open workspace, none being no entry, and writes nothing for one gone", () => {
+    const start = state({ workspaces: [ws("a", ["a-1"])], activeId: "a" });
+    const kept = deckReducer(start, { type: "setRecentTasks", wsId: "a", uids: ["u-2", "u-1"] });
+    expect(kept.viewByWs).toEqual({ a: { recentTasks: ["u-2", "u-1"] } });
+    expect(deckReducer(kept, { type: "setRecentTasks", wsId: "a", uids: [] }).viewByWs).toEqual({});
+    expect(deckReducer(start, { type: "setRecentTasks", wsId: "gone", uids: ["u-1"] })).toBe(start);
+  });
+});
+
 describe("deckReducer setFoldedEpics (the Tasks list's folded epics, a workspace's view)", () => {
   it("keeps each workspace's folded epics on its own view; none folded is no entry", () => {
     let next = deckReducer(state({ workspaces: [ws("a", ["a-1"]), ws("b", ["b-1"])], activeId: "a" }), {

@@ -339,6 +339,9 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setViewField(state.viewByWs, action.wsId, "foldedEpics", action.uids.length > 0 ? action.uids : undefined),
       );
+    case "setRecentTasks":
+      if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
+      return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));
     case "setFoldedGroups": {
       // A team's entry only while the workspace has the team.
       const ws = state.workspaces.find((one) => one.id === action.wsId);

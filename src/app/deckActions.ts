@@ -151,6 +151,8 @@ function buildDeckActions(store: DeckStore) {
     toggleDock: (wsId: string) => dispatch({ type: "toggleDock", wsId }),
     setDockTab: (wsId: string, tabId: string) =>
       dispatch({ type: "setDockTab", wsId, tabId }),
+    setRecentTasks: (wsId: string, uids: readonly string[]) =>
+      dispatch({ type: "setRecentTasks", wsId, uids }),
     setFoldedEpics: (wsId: string, uids: readonly string[]) =>
       dispatch({ type: "setFoldedEpics", wsId, uids }),
     setFoldedGroups: (wsId: string, teamId: string, groups: readonly string[]) =>

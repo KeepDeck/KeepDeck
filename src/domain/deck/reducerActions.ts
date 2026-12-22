@@ -37,6 +37,7 @@ export type DeckAction =
   | { type: "setDockTab"; wsId: string; tabId: string }
   /** The Tasks list's folded epics on a workspace's board, whole. */
   | { type: "setFoldedEpics"; wsId: string; uids: readonly string[] }
+  | { type: "setRecentTasks"; wsId: string; uids: readonly string[] }
   /** The status groups folded on one team's board, whole. */
   | { type: "setFoldedGroups"; wsId: string; teamId: string; groups: readonly string[] }
   | { type: "renamePane"; wsId: string; paneId: string; name: string }

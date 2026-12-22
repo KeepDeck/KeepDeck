@@ -1046,6 +1046,14 @@ describe("a workspace's view, inside it (v12)", () => {
     expect(saved.workspaces[1]).not.toHaveProperty("view");
   });
 
+  it("keeps the tasks opened last in the view; a file from before reads as none, and a build that does not know them keeps them", () => {
+    const deck = okDeck(doc([ws("ws-1", { recentTasks: ["u-1", 7, "", "u-2"], fromLater: { kept: true } }), ws("ws-2", { foldedEpics: ["u-3"] })]));
+    expect(deck.state.viewByWs).toEqual({ "ws-1": { recentTasks: ["u-1", "u-2"], extras: { fromLater: { kept: true } } }, "ws-2": { foldedEpics: ["u-3"] } });
+    // An unknown field of a view is written back: what an older build does
+    // with this one.
+    expect(JSON.parse(serializeDeck(deck.state)).workspaces[0].view).toEqual({ recentTasks: ["u-1", "u-2"], fromLater: { kept: true } });
+  });
+
   it("keeps the groups folded on each team's board — none folded is a choice too — and drops a team the workspace has not", () => {
     const folded = { "team-ws-1": ["todo", 7, "", "parked", "todo"], "team-gone": ["done"] };
     const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [] } })]));

@@ -194,6 +194,7 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
     ...(view.teamOpen !== undefined && { teamOpen: view.teamOpen }),
     ...(view.foldedEpics !== undefined && { foldedEpics: view.foldedEpics }),
     ...(view.foldedGroups !== undefined && { foldedGroups: view.foldedGroups }),
+    ...(view.recentTasks !== undefined && { recentTasks: view.recentTasks }),
   };
   return Object.keys(stored).length > 0 ? stored : undefined;
 }
@@ -204,8 +205,8 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
  * would otherwise maximize the wrong pane as soon as a second pane joins — and
  * the open team must be one of its teams; anything else is dropped, and the
  * stage shows its defaults. The folded epics are kept as written — the
- * board they name is not read yet; the list asks it — and so are a team's
- * folded groups, while the workspace has the team. Undefined when
+ * board they name is not read yet; the list asks it — and so are the tasks
+ * opened last and, while the workspace has the team, a team's folded groups. Undefined when
  * nothing of it stands. */
 function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
   if (!isJsonRecord(value)) return undefined;
@@ -219,10 +220,12 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
   if (typeof value.teamOpen === "string" && teamsOf(ws).some((team) => team.id === value.teamOpen)) {
     view.teamOpen = value.teamOpen;
   }
-  const foldedEpics = readFolded(value.foldedEpics);
+  const foldedEpics = readNames(value.foldedEpics);
   if (foldedEpics.length > 0) view.foldedEpics = foldedEpics;
   const foldedGroups = readFoldedGroups(value.foldedGroups, ws);
   if (foldedGroups !== undefined) view.foldedGroups = foldedGroups;
+  const recentTasks = readNames(value.recentTasks);
+  if (recentTasks.length > 0) view.recentTasks = recentTasks;
   const extras = collectExtras(value, VIEW_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) view.extras = extras;
   return Object.keys(view).length > 0 ? view : undefined;
@@ -391,15 +394,15 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
  * is the person's choice, and stands as written. */
 function readFoldedGroups(value: unknown, ws: Workspace): Record<string, readonly string[]> | undefined {
   if (!isJsonRecord(value)) return undefined;
-  const byTeam = teamsOf(ws).flatMap((team) => (Array.isArray(value[team.id]) ? [[team.id, readFolded(value[team.id])] as const] : []));
+  const byTeam = teamsOf(ws).flatMap((team) => (Array.isArray(value[team.id]) ? [[team.id, readNames(value[team.id])] as const] : []));
   return byTeam.length > 0 ? Object.fromEntries(byTeam) : undefined;
 }
 
-/** Folds — epics or groups — as a hand edit may have left them: the non-empty
- * strings, each once (its latest place). Whether one names an epic or a
- * status is the board's: a list asks only what it lays out, and a fold
+/** Names — folded epics or groups, tasks opened last — as a hand edit may have left them: the non-empty
+ * strings, each once (its latest place). Whether one names an epic, a task
+ * or a status is the board's: the dialog asks only what it shows, and
  * writes only that. */
-function readFolded(value: unknown): string[] {
+function readNames(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const names = value.filter((name): name is string => typeof name === "string" && name !== "");
   return names.filter((name, at) => names.indexOf(name, at + 1) < 0);
@@ -413,6 +416,7 @@ const VIEW_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "teamOpen",
   "foldedEpics",
   "foldedGroups",
+  "recentTasks",
   "dock",
   "dockTab",
   "minimized",

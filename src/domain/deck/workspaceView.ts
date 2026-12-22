@@ -27,6 +27,9 @@ export interface WorkspaceView {
    * team id, by the codes the board names them — a team absent until the
    * person folds or unfolds one there. An entry leaves with its team. */
   foldedGroups?: Readonly<Record<string, readonly string[]>>;
+  /** The tasks opened last on this workspace's board, by uid, the latest
+   * first; absent, none was. Written whole by the dialog (`recentAfter`). */
+  recentTasks?: readonly string[];
   /** The stored view's fields this build does not know (a newer
    * revision's) — kept so a save writes them back, never read. */
   extras?: Record<string, unknown>;
@@ -46,6 +49,7 @@ function isEmptyView(view: WorkspaceView): boolean {
     view.teamOpen === undefined &&
     view.foldedEpics === undefined &&
     view.foldedGroups === undefined &&
+    view.recentTasks === undefined &&
     view.extras === undefined
   );
 }
