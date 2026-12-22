@@ -1924,6 +1924,74 @@ fn a_view_drawn_anew_under_a_still_pointer_reads_again_what_lies_under_it() {
     assert!(asks_under(&on(&mut views, Event::Wrote(Writer::Person))));
 }
 
+/// The link under a still pointer waits for a record as its view is drawn anew,
+/// and what is read there then does without that record, or waits for another.
+/// What the first one's read comes to after is nothing to the view.
+#[test]
+fn an_answer_to_what_a_still_pointer_waited_for_before_a_new_frame_changes_nothing() {
+    let cell = point(3, 5);
+    let missing = |id| over::Came::Missing {
+        cell,
+        reserve: Reserve {
+            session: 0,
+            generation: 0,
+            id,
+        },
+    };
+    let sought = |views: &mut Views, came| {
+        let told = Event::Sought {
+            view: V,
+            pointer: press(Action::Move, Button::None, 0, NONE, 10.0, 10.0),
+            came,
+        };
+        on(views, told)
+    };
+    let asked = |effects: &[Effect]| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::ReadText { request, .. } => Some(*request),
+            _ => None,
+        })
+    };
+    for (came, waits) in [(over::Came::Told(cell), false), (missing(1), true)] {
+        let mut views = legacy();
+        hover(&mut views, NONE, 10.0, false, false);
+        let first = asked(&sought(&mut views, missing(0))).expect("its record asked for");
+        assert_eq!(views.awaited(V, cell), Some(first));
+
+        let effects = on(&mut views, Event::Changed { at: ms(1) });
+        assert!(asks_under(&effects), "{effects:?}");
+        seat(&mut views, &effects);
+        under(&mut views, false, false);
+        let effects = sought(&mut views, came);
+        let second = asked(&effects);
+        assert_eq!(second.is_some(), waits, "{effects:?}");
+        assert_ne!(second, Some(first), "a request of its own");
+        assert_eq!(views.awaited(V, cell), second);
+        assert_eq!(views.known(V, cell), Some(None), "no link there");
+        if !waits {
+            let dropped = Effect::DropText {
+                view: V,
+                request: Some(first),
+            };
+            assert!(effects.contains(&dropped), "{effects:?}");
+        }
+
+        for late in [
+            Event::TextLoaded {
+                view: V,
+                request: first,
+            },
+            Event::TextFailed {
+                view: V,
+                request: first,
+            },
+        ] {
+            let next = update(&views, late.clone());
+            assert_eq!(next, stay(), "{late:?}, waits: {waits}");
+        }
+    }
+}
+
 #[test]
 fn a_pointer_that_pressed_or_left_is_not_read_again() {
     let mut views = legacy();
