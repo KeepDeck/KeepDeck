@@ -3380,6 +3380,7 @@ dependencies = [
 name = "keepdeck-usage"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-purity",
  "rusqlite",
  "serde",
  "serde_json",

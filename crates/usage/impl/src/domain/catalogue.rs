@@ -15,22 +15,22 @@
 //! [`changes`] turns a fresh catalogue into the rows the journal is missing:
 //! a row is appended only when a model's price actually moved.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::pricing::{Journal, Price, PriceRow, Rates, Tier};
+use crate::domain::pricing::{Journal, Price, PriceRow, Rates, Tier};
 
 /// The makers list both this crate and the seed builder read — one copy.
-const MAKERS_JSON: &str = include_str!("../../../resources/pricing/makers.json");
+const MAKERS_JSON: &str = include_str!("../../../../../resources/pricing/makers.json");
 
 /// The seed format this build reads.
 pub const SEED_VERSION: u64 = 1;
 
 /// The price history this build ships, built by `scripts/price-history.mjs`.
-const SEED_JSON: &str = include_str!("../../../resources/pricing/model-prices.seed.json");
+const SEED_JSON: &str = include_str!("../../../../../resources/pricing/model-prices.seed.json");
 
 /// The price history this build ships.
 pub fn seed() -> Result<SeedHistory, String> {
@@ -41,7 +41,7 @@ pub fn seed() -> Result<SeedHistory, String> {
 struct MakersFile {
     makers: Vec<String>,
     #[serde(default)]
-    labs: HashMap<String, String>,
+    labs: BTreeMap<String, String>,
 }
 
 fn makers_file() -> &'static MakersFile {
@@ -56,12 +56,12 @@ pub fn makers() -> &'static [String] {
 }
 
 /// The aliases this crate reads — one copy, `resources/pricing/model-aliases.json`.
-const ALIASES_JSON: &str = include_str!("../../../resources/pricing/model-aliases.json");
+const ALIASES_JSON: &str = include_str!("../../../../../resources/pricing/model-aliases.json");
 
 /// The ids a non-maker provider books that the model's maker lists under
 /// another id of the same model: id → maker key.
-pub fn aliases() -> &'static HashMap<String, String> {
-    static ALIASES: OnceLock<HashMap<String, String>> = OnceLock::new();
+pub fn aliases() -> &'static BTreeMap<String, String> {
+    static ALIASES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     ALIASES.get_or_init(|| {
         #[derive(Deserialize)]
         struct File {
@@ -253,8 +253,8 @@ pub fn parse_seed(body: &str) -> Result<SeedHistory, String> {
         #[serde(default)]
         committed_at: f64,
         #[serde(default)]
-        bases: HashMap<String, String>,
-        models: HashMap<String, Vec<SeedEntry>>,
+        bases: BTreeMap<String, String>,
+        models: BTreeMap<String, Vec<SeedEntry>>,
     }
     #[derive(Deserialize)]
     struct SeedEntry {

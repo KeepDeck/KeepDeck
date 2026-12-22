@@ -15,10 +15,10 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use crate::catalogue::{self, CatalogueEntry, SeedHistory};
-use crate::legacy_migration;
-use crate::model::{CallBatch, LedgerRow, Place, Tally, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
-use crate::pricing::{Journal, Price, PriceRow, Rates, Tier, Usage};
+use crate::domain::catalogue::{self, CatalogueEntry, SeedHistory};
+use crate::infrastructure::legacy_migration;
+use crate::domain::model::{CallBatch, LedgerRow, Place, Tally, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
+use crate::domain::pricing::{Journal, Price, PriceRow, Rates, Tier, Usage};
 
 /// The schema this build writes. Raised by a migration, never by a wipe.
 pub const SCHEMA_VERSION: i64 = 4;
@@ -1409,8 +1409,8 @@ fn old_rows(tx: &Transaction<'_>, table: &str) -> Result<Vec<OldRow>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CallTokens, TeamPlace, UsageCall};
-    use crate::pricing::CostBasis;
+    use crate::domain::model::{CallTokens, TeamPlace, UsageCall};
+    use crate::domain::pricing::CostBasis;
     use std::collections::BTreeMap;
 
     const DAY: f64 = 86_400_000.0;

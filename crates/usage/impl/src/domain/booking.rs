@@ -46,8 +46,8 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use crate::model::{Place, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
-use crate::pricing::Journal;
+use crate::domain::model::{Place, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
+use crate::domain::pricing::Journal;
 
 use super::key::Key;
 

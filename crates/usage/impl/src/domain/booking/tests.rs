@@ -1,7 +1,7 @@
 use super::*;
-use crate::model::{CallTokens, Tally};
-use crate::pricing::{Price, PriceRow, Rates, Tier};
-use std::collections::HashMap;
+use crate::domain::model::{CallTokens, Tally};
+use crate::domain::pricing::{Price, PriceRow, Rates, Tier};
+use std::collections::BTreeMap;
 
 const NOW: f64 = 1_000.0 * 86_400_000.0;
 /// When the deck first saw the session, and began to keep totals.
@@ -70,7 +70,7 @@ fn at_total(at: f64, input: f64, output: f64) -> Kept<KnownTotal> {
 }
 
 fn decided(calls: Vec<UsageCall>, facts: &Facts) -> Changes {
-    decide(&batch(calls), facts, &Journal::new(Vec::new(), Vec::new(), HashMap::new()))
+    decide(&batch(calls), facts, &Journal::new(Vec::new(), Vec::new(), BTreeMap::new()))
 }
 
 /// Input, output and calls of each entry.
@@ -179,7 +179,7 @@ fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
     let rates = Rates { input: 4.0, output: 20.0, cache_read: None, cache_write: None, cache_write_1h: None };
     let price = Price { rates: rates.clone(), tiers: vec![Tier { over: 500, rates }], modes: BTreeMap::new() };
     let row = PriceRow { model: "anthropic/opus".into(), from: 0.0, name: None, price };
-    let journal = Journal::new(vec![row], vec!["anthropic".into()], HashMap::new());
+    let journal = Journal::new(vec![row], vec!["anthropic".into()], BTreeMap::new());
     let facts = knows_call(nothing_known(), "a", NOW, Kept::Whole(tokens(501.0, 20.0).counts()));
     let changes = decide(&batch(vec![call("a", NOW, tokens(501.0, 30.0)), total(NOW, SEEN, tokens(901.0, 30.0))]), &facts, &journal);
     let tiers: Vec<_> = changes.entries.iter().map(|entry| (entry.source, entry.tier)).collect();

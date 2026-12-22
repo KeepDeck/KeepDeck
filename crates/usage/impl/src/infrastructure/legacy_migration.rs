@@ -9,7 +9,7 @@
 //! the live conventions belong to each agent's plugin, which maps its calls
 //! before they are booked.
 
-use crate::model::TokenCounts;
+use crate::domain::model::TokenCounts;
 
 /// The `<provider>/<model>` key an old row's model is booked under.
 ///

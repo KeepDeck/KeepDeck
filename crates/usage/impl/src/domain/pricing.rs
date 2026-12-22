@@ -13,11 +13,11 @@
 //! mode. A model's prices over time are its [`PriceRow`]s; the
 //! [`Journal`] holds them all and answers "what did this cost".
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::TokenCounts;
+use crate::domain::model::TokenCounts;
 
 /// Catalogue prices are per this many tokens.
 pub const PER_TOKENS: f64 = 1_000_000.0;
@@ -125,21 +125,21 @@ pub struct Usage<'a> {
 /// Every known price, by maker key, oldest first.
 #[derive(Debug, Clone, Default)]
 pub struct Journal {
-    rows: HashMap<String, Vec<PriceRow>>,
+    rows: BTreeMap<String, Vec<PriceRow>>,
     makers: Vec<String>,
-    aliases: HashMap<String, String>,
+    aliases: BTreeMap<String, String>,
 }
 
 impl Journal {
-    /// `makers` in resolve preference order — see [`crate::catalogue::makers`];
+    /// `makers` in resolve preference order — see [`crate::domain::catalogue::makers`];
     /// `aliases` by the id a provider books to the maker key of the same
-    /// model — see [`crate::catalogue::aliases`].
+    /// model — see [`crate::domain::catalogue::aliases`].
     pub fn new(
         rows: impl IntoIterator<Item = PriceRow>,
         makers: Vec<String>,
-        aliases: HashMap<String, String>,
+        aliases: BTreeMap<String, String>,
     ) -> Self {
-        let mut by_model: HashMap<String, Vec<PriceRow>> = HashMap::new();
+        let mut by_model: BTreeMap<String, Vec<PriceRow>> = BTreeMap::new();
         for row in rows {
             by_model.entry(row.model.clone()).or_default().push(row);
         }
@@ -381,7 +381,7 @@ mod tests {
         Journal::new(
             rows,
             vec!["zai".into(), "zhipuai".into(), "anthropic".into(), "moonshotai".into(), "openai".into()],
-            HashMap::from([("k3".to_string(), "moonshotai/kimi-k3".to_string())]),
+            BTreeMap::from([("k3".to_string(), "moonshotai/kimi-k3".to_string())]),
         )
     }
 

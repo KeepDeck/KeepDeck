@@ -1,7 +1,7 @@
 //! The quarter hours the ledger is kept in: what one session spent on one
 //! model, in one mode and one price tier, within one of them.
 
-use crate::model::{Place, TokenCounts};
+use crate::domain::model::{Place, TokenCounts};
 
 use super::booking::Entry;
 

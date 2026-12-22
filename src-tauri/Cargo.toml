@@ -73,7 +73,7 @@ keepdeck-window = { path = "../crates/window/impl" }
 # window's least frame as its reference, and the frames the page asks of it
 # (arrangement/).
 keepdeck-arrangement = { path = "../crates/arrangement/impl" }
-keepdeck-usage = { path = "../crates/keepdeck-usage" }
+keepdeck-usage = { path = "../crates/usage/impl" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }
 notify = "6"

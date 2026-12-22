@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::pricing::CostBasis;
+use crate::domain::pricing::CostBasis;
 
 /// Token counters, by kind. Each one is optional: a row reports the kinds it
 /// has. Counts are kept as the JSON numbers they arrive as.
