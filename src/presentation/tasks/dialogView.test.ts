@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { QUERY_WORDS } from "./queryView";
+import { NO_QUERY } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
 import { IDLE, liftRow } from "./rowDrag";
@@ -102,15 +103,15 @@ describe("tasksDialogView", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
     expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
     const dragging = liftRow("task-1", 50, 50, grip, new Set(["done" as const]));
-    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) });
+    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NO_QUERY, new Set()) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0), fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NO_QUERY, lastMoves: new Map() }), className: "tasks__row tasks__row--none tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) }).ghost).toBeNull();
-    expect(rowInFlightOf(dragging, null, "team-1", 0, new Set())).toBeNull();
+    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NO_QUERY, new Set()) }).ghost).toBeNull();
+    expect(rowInFlightOf(dragging, null, "team-1", 0, NO_QUERY, new Set())).toBeNull();
   });
 });

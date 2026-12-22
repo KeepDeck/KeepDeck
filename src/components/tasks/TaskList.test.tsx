@@ -59,6 +59,9 @@ function drawn(
   );
 }
 
+/** A list narrowed to nothing, no work moved under its epics. */
+const PLAIN = { query: NO_QUERY, lastMoves: new Map() };
+
 describe("TaskList", () => {
   it("draws a heading per status and a line per task, with its labels and what holds it", () => {
     drawn(waiting(), {}, "task-1");
@@ -69,7 +72,8 @@ describe("TaskList", () => {
     expect(rows.some((r) => r.querySelector(".tasks__row-fold, .tasks__row-lead--guide"))).toBe(false);
     expect(rows[0].querySelector(".kd-tag")?.textContent).toBe("docs");
     expect(rows[1].querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
-    expect(rows[1].querySelector(".tasks__row-who")?.textContent).toBe("unassigned");
+    expect(rows[1].querySelector(".tasks__row-who")?.textContent).toBe("–");
+    expect(rows[1].querySelector(".tasks__row-who")?.getAttribute("aria-label")).toBe("unassigned");
     expect(rows[0].querySelector(".tasks__row-open")?.getAttribute("aria-pressed")).toBe("true");
     // The pinned heading names the group of the first row in view.
     expect(host.querySelector(".tasks__list-pinned .tasks__group-label")?.textContent).toBe("Blocked");
@@ -121,7 +125,7 @@ describe("TaskList", () => {
   it("the row in flight says what the row does: its labels, cut with an ellipsis, and its signs' words", () => {
     const { tasks, board } = waiting();
     const held = present(tasks.find((task) => task.head.id === "task-2"), "task-2");
-    const line = taskRowViewOf({ ...held, head: { ...held.head, labels: ["docs"] } }, board, 100_000);
+    const line = taskRowViewOf({ ...held, head: { ...held.head, labels: ["docs"] } }, board, 100_000, PLAIN);
     act(() => root.render(createElement(TaskRowLine, { line })));
     expect(host.querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
     expect(host.querySelector(".tasks__row-label .kd-one-line")?.textContent).toBe("docs");
@@ -132,22 +136,40 @@ describe("TaskList", () => {
     expect(host.querySelector("button.tasks__row-label")?.getAttribute("aria-label")).toBe("Filter by label docs");
   });
 
-  it("says a row's exact date in the age's tip, and in its name to a screen reader", () => {
+  it("says what a row's age means in its tip, and in its name to a screen reader", () => {
     const { tasks, board } = waiting();
-    const line = { ...taskRowViewOf(tasks[0], board, 0), updated: { age: "2h ago", date: "Dec 4, 16:12", said: "2h ago, Dec 4, 16:12" } };
+    const line = { ...taskRowViewOf(tasks[0], board, 0, PLAIN), age: { text: "2h", lines: ["To do for 2h", "moved by lead, Dec 4, 16:12"], said: "To do for 2h; moved by lead, Dec 4, 16:12" } };
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     act(() => root.render(createElement(TaskRowLine, { line })));
     const age = present(host.querySelector(".tasks__row-age"), "the row's age");
-    expect([age.textContent, age.firstElementChild?.getAttribute("aria-label"), age.querySelector("[title]")]).toEqual(["2h ago", "2h ago, Dec 4, 16:12", null]);
+    expect([age.textContent, age.firstElementChild?.getAttribute("aria-label"), age.querySelector("[title]")]).toEqual(["2h", "To do for 2h; moved by lead, Dec 4, 16:12", null]);
     act(() => void age.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
-    expect(document.querySelector(".kd-tip")?.textContent).toBe("Dec 4, 16:12");
+    expect([...document.querySelectorAll(".kd-tip .tasks__tip-line")].map((line) => line.textContent)).toEqual(["To do for 2h", "moved by lead, Dec 4, 16:12"]);
+  });
+
+  it("folds the labels past the first behind their count, a menu that filters by each — and only a picture on the row in flight", () => {
+    const { tasks, board } = waiting();
+    const many = tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, labels: ["docs", "ui", "bug"] } } : task));
+    const onLabel = vi.fn();
+    drawn({ tasks: many, board }, { onLabel });
+    const more = present(host.querySelector<HTMLButtonElement>(".tasks__row-more button"), "the labels' count");
+    expect([more.textContent, more.getAttribute("aria-label")]).toEqual(["+2", "2 more labels: ui, bug"]);
+    act(() => more.click());
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["ui", "bug"]);
+    act(() => items[1].click());
+    expect(onLabel).toHaveBeenCalledExactlyOnceWith("bug");
+    const line = taskRowViewOf(present(many.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
+    act(() => root.render(createElement(TaskRowLine, { line })));
+    expect(host.querySelector(".tasks__row-more")?.textContent).toBe("+2");
+    expect(host.querySelector("button")).toBeNull();
   });
 
   it("marks what a narrow row leaves out as the view says", () => {
     const { tasks, board } = waiting();
-    const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000);
+    const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
     const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done", composition: null };
     const line = { ...view, epic, barClassName: "the-bar", blockerSigns: view.blockerSigns.map((sign) => ({ ...sign, wordsClassName: "the-words" })) };
     act(() => root.render(createElement(TaskRowLine, { line })));

@@ -11,8 +11,8 @@
   --tasks-row-lead: 16px;
   /* What the row's own control keeps whatever stands beside it, so its
      title is always read in words. In a list too narrow for both (the
-     window at its least) it leaves the 420px that two blockers' signs, the
-     assignee and the age take: the row is never wider than the list. */
+     window at its least) it leaves the 420px that the labels' count, two
+     blockers' signs, the assignee and the age take: the row is never wider than the list. */
   --tasks-row-open: min(450px, 100% - 420px);
   /* The open task's card: what the dialog's head ends before. */
   --tasks-card: 440px;
@@ -205,11 +205,38 @@
   border-radius: var(--kd-radius-control);
 }
 
-.tasks__mark {
-  color: var(--status-waiting);
-  font-size: var(--kd-font-small);
-  font-weight: 700;
-  letter-spacing: 0.06em;
+/* A priority in a dense list: three bars in the text's ink, never a status
+   hue — High all lit, Low the first alone. */
+.tasks__priority {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  width: 13px;
+  height: 11px;
+}
+
+.tasks__priority > i {
+  width: 3px;
+  height: 11px;
+  border-radius: 1px;
+  background-color: var(--kd-seam-strong);
+}
+
+.tasks__priority > i:nth-child(1) {
+  height: 5px;
+}
+
+.tasks__priority > i:nth-child(2) {
+  height: 8px;
+}
+
+.tasks__priority--high > i {
+  background-color: var(--tasks-priority, var(--kd-text));
+}
+
+.tasks__priority--low > i:nth-child(1) {
+  background-color: var(--tasks-priority, var(--kd-text-3));
 }
 
 /* A label on the open task, with its ×: the tag (badges.css .kd-tag),
@@ -391,6 +418,10 @@
 .tasks__row {
   /* Named, so the rule below answers to the row, the one in flight too. */
   container: tasks-row / inline-size;
+  /* The ink of what a row says quietly: its id and age, and all of a closed
+     one. A shade brighter where the ground is lighter — under the pointer,
+     and on the open row — to be read there as well. */
+  --tasks-row-quiet: var(--kd-text-3);
   position: relative;
   display: flex;
   align-items: flex-start;
@@ -406,11 +437,13 @@
 }
 
 .tasks__row:hover {
+  --tasks-row-quiet: var(--kd-text-2);
   background-color: var(--kd-hover);
 }
 
 /* The open task's row: the fill alone is too near the tile to be found. */
 .tasks__row--open {
+  --tasks-row-quiet: var(--kd-text-2);
   background-color: var(--kd-selected);
   box-shadow: inset 2px 0 0 var(--kd-text-3);
 }
@@ -471,9 +504,41 @@
   outline-offset: -1px;
 }
 
+/* The labels a narrow row folds, behind their count: the tag's look on the
+   menu's button. */
+.tasks__row-more,
+.kd-tag.tasks__row-more {
+  display: none;
+}
+
+.tasks__row-more > .kd-btn {
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--kd-radius-mark);
+  background-color: var(--kd-selected);
+  color: var(--kd-text-2);
+  line-height: calc(var(--tasks-row-line) - 2px);
+}
+
+/* One width for all of them, of the row and not the window: the row in
+   flight folds as the row did. */
+@container tasks-row (max-width: 1100px) {
+  .tasks__row-label--more {
+    display: none;
+  }
+
+  .tasks__row-more,
+  .kd-tag.tasks__row-more {
+    display: inline-flex;
+  }
+}
+
 .tasks__row-mark {
+  display: flex;
   flex: none;
-  width: 30px;
+  align-items: center;
+  width: 13px;
+  height: var(--tasks-row-line);
 }
 
 /* One line, always: ten characters are `task-99999`, in the id's own
@@ -482,7 +547,7 @@
   flex: none;
   min-width: 10ch;
   white-space: nowrap;
-  color: var(--kd-text-3);
+  color: var(--tasks-row-quiet, var(--kd-text-3));
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
 }
@@ -508,15 +573,20 @@
   font-size: var(--kd-font-small);
 }
 
-/* How long since it moved, one line: as wide as the longest the clock
-   says ("999d ago"), so the column stands straight — a fixed 36px broke
-   "4h ago" in two. */
+/* Nobody: a dash, with its word in the tip. */
+.tasks__row-who--none {
+  flex: none;
+  color: var(--tasks-row-quiet, var(--kd-text-3));
+}
+
+/* How long it has stood in its status, one line: as wide as the longest
+   the clock says ("999d"), so the column stands straight. */
 .tasks__row-age {
   /* The tip's anchor is a flex box: the words go to its end. */
   justify-content: flex-end;
-  min-width: 8ch;
+  min-width: 4ch;
   white-space: nowrap;
-  color: var(--kd-text-3);
+  color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
 }
@@ -611,7 +681,8 @@
 }
 
 /* An epic with both blockers' signs carries more than the 420px kept
-   beside its title (--tasks-row-open): some 522px with the bar and the
+   beside its title (--tasks-row-open): some 522px with one label, the bar
+   and the
    resolved sign's words. Where the row has no room for them and the
    title's 450px, it leaves both out: the count and the ring stay. */
 @container tasks-row (max-width: 972px) {
@@ -620,7 +691,7 @@
   }
 }
 
-/* A line of a blockers' tip: one blocker. */
+/* A line of a tip of several. */
 .tasks__tip-line {
   display: block;
 }
@@ -692,8 +763,30 @@
   height: 4px;
 }
 
-.tasks__row--done .tasks__row-title {
-  color: var(--kd-text-2);
+/* A closed row is history: all it says is quiet, and only what pictures its
+   status — the ring, an epic's bar — keeps its colour. Its labels lose
+   their fill. */
+.tasks__row--closed {
+  --tasks-priority: var(--tasks-row-quiet);
+}
+
+.tasks__row .tasks__tag--resolved,
+.tasks__row--closed .tasks__row-title,
+.tasks__row--closed .tasks__row-who,
+.tasks__row--closed .tasks__epic-progress,
+.tasks__row--closed .tasks__epic-chip,
+.tasks__row--closed .tasks__row-label,
+.tasks__row--closed .kd-tag.tasks__row-more,
+.tasks__row--closed .tasks__row-more > .kd-btn {
+  color: var(--tasks-row-quiet);
+}
+
+.tasks__row--closed .tasks__epic-chip,
+.tasks__row--closed .tasks__row-label,
+.tasks__row--closed .kd-tag.tasks__row-more,
+.tasks__row--closed .tasks__row-more > .kd-btn {
+  border-color: var(--kd-seam);
+  background-color: transparent;
 }
 
 /* The open task: a card floating over the dialog's right side, its
@@ -1108,6 +1201,11 @@
   height: 18px;
 }
 
+/* Centred on the title's first line, as the ring is. */
+.tasks__epic-task .tasks__priority {
+  margin-top: 3px;
+}
+
 /* In the card's narrow list a long address leaves the title its words. */
 .tasks__epic-task .tasks__row-who {
   max-width: 33%;
@@ -1121,8 +1219,12 @@
 .tasks__row--cancelled .tasks__row-title,
 .tasks__epic-task--cancelled .tasks__row-title,
 .tasks__detail-title--cancelled {
-  color: var(--kd-text-3);
   text-decoration: line-through;
+}
+
+.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__detail-title--cancelled {
+  color: var(--kd-text-3);
 }
 
 .tasks__epic-tasks > .tasks__muted {

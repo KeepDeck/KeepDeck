@@ -300,7 +300,7 @@ export function useBoardDialog(
         const task = viewOnScreen(held, id, teamId);
         return task ? new Set(task.facts.moves) : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, foldedEpics),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, query, foldedEpics),
       move: (id, to) => void change(id, [{ kind: "status", to }]),
     },
     run,

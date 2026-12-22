@@ -34,12 +34,13 @@ import {
   BOARD_ORDER,
   FIELD_WORDS,
   NONE,
-  POOL_LABEL,
   STATUS_LABEL,
   EPIC_CHIP,
   LOADING,
   NO_EPIC_CHOICE,
   authorName,
+  holderOf,
+  priorityMark,
   blockerLinkWords,
   commentWords,
   assigneeWords,
@@ -47,6 +48,8 @@ import {
   openWorkWords,
   priorityOptions,
   shownName,
+  type HolderView,
+  type PriorityMarkView,
   type ChoiceView,
   statusTone,
   type StatusTone,
@@ -88,7 +91,7 @@ export interface EpicSectionView {
   heading: string;
   /** `2 of 5 done`, and the bar's parts (`epicMarkOf`, the one owner). */
   progress: EpicMarkView;
-  tasks: { id: string; title: string; ring: StatusRingProps; assignee: string; className: string }[];
+  tasks: { id: string; title: string; ring: StatusRingProps; priority: PriorityMarkView | null; holder: HolderView; className: string }[];
   empty: string | null;
   /** Null while it is closed: a closed epic takes no open work. */
   addNew: string | null;
@@ -591,7 +594,7 @@ function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null,
  * open work, and whether some task could be put under it now (`admitsTask`,
  * what the board answered for it). */
 function epicSection(
-  tasks: readonly Pick<TaskHead, "id" | "title" | "status" | "assignee">[],
+  tasks: readonly Pick<TaskHead, "id" | "title" | "status" | "priority" | "assignee">[],
   standing: EpicTasks,
   admitsTask: boolean,
   person: string,
@@ -604,7 +607,8 @@ function epicSection(
       title: task.title,
       // Alone here, with no word beside it: the ring says the status.
       ring: statusRing(task.status),
-      assignee: shownName(task.assignee ?? POOL_LABEL, person),
+      priority: priorityMark(task.priority),
+      holder: holderOf(task.assignee, person),
       className: `tasks__epic-task tasks__epic-task--${task.status}`,
     })),
     empty: tasks.length === 0 ? TASK_DETAIL_WORDS.epicEmpty : null,

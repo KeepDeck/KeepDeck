@@ -45,6 +45,7 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
+import { Holder, PriorityMark } from "./RowMarks";
 import { PickWindow } from "./PickWindow";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
@@ -429,9 +430,8 @@ export function TaskDetail({
                         <span className="tasks__row-title" dir="auto">
                           {task.title}
                         </span>
-                        <span className="tasks__row-who kd-one-line" title={task.assignee}>
-                          {task.assignee}
-                        </span>
+                        {task.priority && <PriorityMark mark={task.priority} />}
+                        <Holder holder={task.holder} />
                       </button>
                     ))}
                     <div className="tasks__epic-add">

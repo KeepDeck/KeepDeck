@@ -1,5 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
+import { MenuButton } from "@keepdeck/ui-kit/MenuButton";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
@@ -8,7 +9,7 @@ import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
-import { MomentText } from "./MomentText";
+import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   isListHeading,
@@ -204,7 +205,7 @@ function EpicFold({ fold, onFold }: { fold: NonNullable<ListRow["fold"]>; onFold
 
 /**
  * What a row shows, in its columns: priority, status, id, title, labels,
- * what holds it, who has it, how long since it moved. The list draws it
+ * what holds it, who has it, how long it has stood in its status. The list draws it
  * with its labels and blockers as controls; the drag's ghost draws the
  * same line as a picture (no handlers) — the row in flight IS the row.
  */
@@ -226,7 +227,7 @@ export function TaskRowLine({
 }) {
   const head = (
     <>
-      <span className="tasks__mark tasks__row-mark">{line.priority}</span>
+      <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
       {line.epic && <EpicChip text={line.epic.chip} />}
@@ -252,22 +253,36 @@ export function TaskRowLine({
       )}
       {line.labels.length > 0 && (
         <span className="tasks__row-labels">
-          {line.labels.map((label) =>
+          {line.labels.map(({ name, className }) =>
             onLabel ? (
-              <button key={label} type="button" className="kd-tag tasks__row-label" title={label} aria-label={QUERY_WORDS.pickLabel(label)} onClick={() => onLabel(label)}>
-                <span className="kd-one-line">{label}</span>
+              <button key={name} type="button" className={className} title={name} aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
+                <span className="kd-one-line">{name}</span>
               </button>
             ) : (
-              <span key={label} className="kd-tag tasks__row-label">
-                <span className="kd-one-line">{label}</span>
+              <span key={name} className={className}>
+                <span className="kd-one-line">{name}</span>
               </span>
             ),
           )}
         </span>
       )}
+      {line.moreLabels &&
+        (onLabel ? (
+          <MenuButton
+            className="tasks__row-control tasks__row-more"
+            ariaLabel={line.moreLabels.label}
+            title={line.moreLabels.label}
+            size="sm"
+            actions={line.moreLabels.names.map((name) => ({ id: name, label: name, onSelect: () => onLabel(name) }))}
+          >
+            {line.moreLabels.text}
+          </MenuButton>
+        ) : (
+          <span className="kd-tag tasks__row-control tasks__row-more">{line.moreLabels.text}</span>
+        ))}
       {line.blockerSigns.map((sign) =>
         onSelect ? (
-          <Tooltip key={sign.kind} className="tasks__row-control" tip={<BlockerTip tip={sign.tip} />} delayMs={BAR_TIP_DELAY_MS}>
+          <Tooltip key={sign.kind} className="tasks__row-control" tip={<TipLines lines={[sign.tip.head, ...sign.tip.lines]} />} delayMs={BAR_TIP_DELAY_MS}>
             <button type="button" className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
               <BlockerSignFace sign={sign} />
             </button>
@@ -284,10 +299,12 @@ export function TaskRowLine({
           {line.epic.count}
         </span>
       )}
-      <span className="tasks__row-who kd-one-line" title={line.assignee}>
-        {line.assignee}
-      </span>
-      <MomentText moment={line.updated} className="tasks__row-control tasks__row-age" />
+      <Holder holder={line.holder} />
+      <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
+        <span role="img" aria-label={line.age.said}>
+          {line.age.text}
+        </span>
+      </Tooltip>
     </>
   );
 }
@@ -302,12 +319,11 @@ function BlockerSignFace({ sign }: { sign: BlockerSign }) {
   );
 }
 
-/** Every blocker a sign folds, a line each. */
-function BlockerTip({ tip }: { tip: BlockerSign["tip"] }) {
+/** A tip of several lines: every blocker a sign folds, what an age tells. */
+function TipLines({ lines }: { lines: readonly string[] }) {
   return (
     <>
-      <span className="tasks__tip-line">{tip.head}</span>
-      {tip.lines.map((line) => (
+      {lines.map((line) => (
         <span key={line} className="tasks__tip-line">
           {line}
         </span>

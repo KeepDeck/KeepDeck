@@ -26,6 +26,7 @@ import {
 } from "./listView";
 import { NO_QUERY, type TaskQuery } from "./queryView";
 import { IDLE, rowGrip, type DragState } from "./rowDrag";
+import type { TaskRowView } from "./taskRowView";
 import { BOARD_ORDER, EPIC_FOLD_WORDS } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -76,9 +77,9 @@ describe("the list over what the board publishes", () => {
   it("draws the task in flight as its row, an epic with its fold", () => {
     const { board } = heldAt(3, 4);
     const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
-    expect(rowInFlightOf(drag, board, "team-1", NOW, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" } });
-    expect(rowInFlightOf(drag, board, "team-2", NOW, NOTHING)).toBeNull();
-    expect(rowInFlightOf({ kind: "idle" }, board, "team-1", NOW, NOTHING)).toBeNull();
+    expect(rowInFlightOf(drag, board, "team-1", NOW, NO_QUERY, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--none tasks__row--ghost" });
+    expect(rowInFlightOf(drag, board, "team-2", NOW, NO_QUERY, NOTHING)).toBeNull();
+    expect(rowInFlightOf({ kind: "idle" }, board, "team-1", NOW, NO_QUERY, NOTHING)).toBeNull();
   });
 
   it("folds an epic as the latest fold, unfolds it, and keeps only the folds of epics still on the board", () => {
@@ -279,7 +280,7 @@ describe("what a heading says of its group", () => {
     return {
       tasks: now,
       counts,
-      board: { ...board, tasks: { ...board.tasks, ...Object.fromEntries(now.map((task) => [task.head.id, task])) }, teams: { ...board.teams, "team-1": { ...team, counts } } },
+      board: { ...board, tasks: { ...board.tasks, ...Object.fromEntries(now.map((task) => [task.head.uid, task])) }, teams: { ...board.teams, "team-1": { ...team, counts } } },
     };
   }
   const headOf = (items: readonly ListItem[], status: TaskStatus) => present(items.filter(isListHeading).find((head) => head.status === status), `the ${status} heading`);
@@ -300,6 +301,18 @@ describe("what a heading says of its group", () => {
     for (const view of [{}, { folded: new Set<string>(BOARD_ORDER), foldedEpics: new Set(["uid-plan", "uid-retire"]) }]) {
       expect(listOf(on, view).filter(isListHeading).map((head) => [head.status, head.count])).toEqual(BOARD_ORDER.map((status) => [status, `${on.counts[status]}`]));
     }
+  });
+
+  it("puts the label the list is narrowed to first on its row, and on the row in flight", () => {
+    const query = { label: "fr" };
+    const names = (line: TaskRowView | undefined) => line?.labels.map((label) => label.name);
+    const others = ["fr", "de", "es", "i18n", "it"];
+    const { tasks, board } = last();
+    const wide = tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["de", "es", "fr", "i18n", "it"] } } : task));
+    const held = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(wide.map((task) => [task.head.uid, task])) } };
+    expect(names(rowIn(listOf({ tasks: wide, board: held }, { query }), "task-4").line)).toEqual(others);
+    const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
+    expect(names(rowInFlightOf(drag, held, "team-1", NOW, query, NOTHING)?.line)).toEqual(others);
   });
 
   it("counts the epics when the tasks stand under more than one", () => {

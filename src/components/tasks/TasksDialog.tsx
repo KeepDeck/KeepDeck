@@ -169,7 +169,7 @@ function WorkspaceBoard({
             drop moves it. */}
         {view.ghost && (
           <div className="tasks__ghost" style={view.ghost.box}>
-            <div className="tasks__row tasks__row--ghost">
+            <div className={view.ghost.row.className}>
               <RowLead lead={view.ghost.row} />
               <TaskRowLine line={view.ghost.row.line} />
             </div>

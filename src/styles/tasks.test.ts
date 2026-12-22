@@ -180,6 +180,23 @@ describe("Tasks text never widens its box", () => {
     expect(css).toMatch(/@container tasks-row \(max-width: 972px\) \{\s*\.tasks__row-spare \{\s*display: none;\s*\}\s*\}/);
   });
 
+  it("a closed row says everything in the quiet ink, never fainter than a person can read, and a shade brighter on a lighter ground", () => {
+    const css = readStyles("tasks.css");
+    expect(ruleBody(css, ".tasks__row")["--tasks-row-quiet"]).toBe("var(--kd-text-3)");
+    for (const lighter of [".tasks__row:hover", ".tasks__row--open"]) expect(ruleBody(css, lighter)["--tasks-row-quiet"], lighter).toBe("var(--kd-text-2)");
+    const quiet = css.match(/([^{}]*)\{\s*color: var\(--tasks-row-quiet\);\s*\}/)?.[1] ?? "";
+    for (const part of ["title", "who", "label"]) expect(quiet).toContain(`.tasks__row--closed .tasks__row-${part}`);
+    // The id and the age wear it on every row, and the priority's bars on a closed one.
+    expect([ruleBody(css, ".tasks__row-id").color, ruleBody(css, ".tasks__row-age").color]).toEqual(["var(--tasks-row-quiet, var(--kd-text-3))", "var(--tasks-row-quiet)"]);
+    expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");
+  });
+
+  it("a narrow row folds the labels past the first and shows their count, a wide one all of them", () => {
+    const css = readStyles("tasks.css");
+    expect(css).toMatch(/\.tasks__row-more,\s*\.kd-tag\.tasks__row-more \{\s*display: none;/);
+    expect(css).toMatch(/@container tasks-row \(max-width: 1100px\) \{\s*\.tasks__row-label--more \{\s*display: none;\s*\}\s*\.tasks__row-more,\s*\.kd-tag\.tasks__row-more \{\s*display: inline-flex;/);
+  });
+
   it("a tag of the open task is never wider than its row, and its words wrap to the two lines they are given", () => {
     const row = mount("tasks__chips");
     const tag = document.createElement("span");

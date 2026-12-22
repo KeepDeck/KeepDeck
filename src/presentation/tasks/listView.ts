@@ -26,7 +26,8 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
 import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type TaskQuery } from "./queryView";
-import { statusMark, taskRowViewOf, type TaskRowView } from "./taskRowView";
+import { lastMovesOf } from "./taskAgeWords";
+import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
 import { BOARD_ORDER, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
@@ -81,6 +82,7 @@ export type RowLeadView = Pick<ListRow, "fold" | "lead" | "leadClassName">;
 /** The task in flight, drawn as its row: its line and its gutter. */
 export interface RowInFlight extends RowLeadView {
   line: TaskRowView;
+  className: string;
 }
 
 export type ListItem = ListHeading | ListRow;
@@ -111,6 +113,7 @@ export function listViewOf(
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
     return epic !== undefined && here.has(epic.head.uid) ? epic : null;
   };
+  const context: RowContext = { query, lastMoves: lastMovesOf(board) };
   // An epic's tasks, as the query shows them.
   const under = (epic: TaskView) =>
     tasks
@@ -152,7 +155,7 @@ export function listViewOf(
     return [
       heading,
       ...placed.map(({ task, lead, fold }, at) =>
-        listRow(taskRowViewOf(task, board, now), status, task.head.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
+        listRow(taskRowViewOf(task, board, now, context), status, task.head.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
       ),
     ];
   });
@@ -214,6 +217,7 @@ export function rowInFlightOf(
   board: HeldBoard | null,
   teamId: string | null,
   now: number,
+  query: TaskQuery,
   foldedEpics: ReadonlySet<string>,
 ): RowInFlight | null {
   if (drag.kind !== "dragging") return null;
@@ -222,7 +226,8 @@ export function rowInFlightOf(
   if (!task || board === null) return null;
   const fold = epicFold(task.head, foldedEpics);
   const lead: RowLead = fold === null ? "none" : "fold";
-  return { line: taskRowViewOf(task, board, now), fold, lead, leadClassName: leadClassName(lead) };
+  const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board) });
+  return { line, className: `${line.className} tasks__row--ghost`, fold, lead, leadClassName: leadClassName(lead) };
 }
 
 /** An item's identity in the windowed list — a task's id, a heading's
@@ -276,11 +281,8 @@ function listRow(
     fold,
     lead,
     leadClassName: leadClassName(lead),
-    // Its status's tone, cancelled, and the open one.
     className: [
-      "tasks__row",
-      `tasks__row--${line.tone}`,
-      line.cancelled && "tasks__row--cancelled",
+      line.className,
       open && "tasks__row--open",
       underEpic && "tasks__row--under-epic",
     ]

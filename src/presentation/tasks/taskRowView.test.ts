@@ -5,9 +5,11 @@ import { epicMarkOf, statusMark, statusRing, taskRowViewOf } from "./taskRowView
 import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
-import { momentOf } from "./moment";
+import { NO_QUERY } from "./queryView";
 
 const NOW = 100_000;
+/** A list narrowed to nothing, no work moved under its epics. */
+const PLAIN = { query: NO_QUERY, lastMoves: new Map() };
 
 describe("a row over what the board publishes", () => {
   it("says what it waits on while the board calls the blocker's status open", () => {
@@ -15,7 +17,7 @@ describe("a row over what the board publishes", () => {
     const { board } = heldAt(1, 9);
     const waiting = taskByKey(board, "task-2");
     if (!waiting) throw new Error("task-2 on the board");
-    const row = taskRowViewOf(waiting, board, NOW);
+    const row = taskRowViewOf(waiting, board, NOW, PLAIN);
     expect(row).toMatchObject({ id: "task-2", title: "Review the brief", assignee: "unassigned", epic: null });
     expect(row.blockerSigns.map((sign) => sign.text)).toEqual(["waits on task-1"]);
   });
@@ -28,7 +30,7 @@ describe("a row over what the board publishes", () => {
     const rowOf = (kind: "epic" | "task", blockedBy: string[]) => {
       const { epicTasks } = present(taskByKey(heldAt(3, 4).board, "task-6"), "the epic").facts;
       const task = present(tasks[0], "a task");
-      const row = taskRowViewOf({ head: { ...task.head, kind }, facts: { ...task.facts, blockedBy, epicTasks: kind === "epic" ? epicTasks : null } }, board, NOW);
+      const row = taskRowViewOf({ head: { ...task.head, kind }, facts: { ...task.facts, blockedBy, epicTasks: kind === "epic" ? epicTasks : null } }, board, NOW, PLAIN);
       return [row.barClassName, ...row.blockerSigns.map((sign) => sign.wordsClassName)];
     };
     const [open, closed] = [idOf(true), idOf(false)];
@@ -44,7 +46,7 @@ describe("a row over what the board publishes", () => {
       const { board } = heldAt(3, version);
       const epic = taskByKey(board, "task-6");
       if (!epic) throw new Error("the epic on the board");
-      return taskRowViewOf(epic, board, NOW).epic;
+      return taskRowViewOf(epic, board, NOW, PLAIN).epic;
     };
     expect(at(4)).toMatchObject({ chip: "EPIC", count: "0/1", summary: "0 of 1 done", label: "0 of 1 tasks done — 1 to do" });
     expect(at(10)).toMatchObject({ count: "1/1", summary: "1 of 1 done", label: "1 of 1 tasks done" });
@@ -53,26 +55,39 @@ describe("a row over what the board publishes", () => {
 
 describe("a row's own fields", () => {
   /** The row of `key` on `board`, two minutes after task-7 last moved. */
-  const row = (board: HeldBoard, key: string) => taskRowViewOf(present(taskByKey(board, key), key), board, 1060 + 120_000);
+  const row = (board: HeldBoard, key: string) => taskRowViewOf(present(taskByKey(board, key), key), board, 1060 + 120_000, PLAIN);
 
   it("says the priority, the assignee or the pool, the age and the labels", () => {
     // Life 3 at 13: task-7, the one high task, last moved at 1060; task-4 labelled docs.
     const { board } = heldAt(3, 13);
     expect(row(board, "task-7")).toMatchObject({
       id: "task-7",
-      priority: "HIGH",
+      priority: { className: "tasks__priority tasks__priority--high", label: "High priority" },
       tone: "none",
-      cancelled: false,
+      className: "tasks__row tasks__row--none",
       labels: [],
-      assignee: "unassigned",
-      updated: momentOf(1060, 1060 + 120_000),
+      moreLabels: null,
+      holder: { mark: "–", name: "unassigned" },
+      age: { text: "2m" },
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
-    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });
+    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: [{ name: "docs", className: "kd-tag tasks__row-label" }], moreLabels: null });
     // The last life: task-4 is held by impl-1, blocked.
     const { board: last } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-    expect(row(last, "task-4")).toMatchObject({ assignee: "impl-1", tone: "failed", ring: { barred: true } });
-    expect(row(last, "task-3")).toMatchObject({ cancelled: true });
+    expect(row(last, "task-4")).toMatchObject({ holder: { mark: null, name: "impl-1" }, tone: "failed", ring: { barred: true } });
+    expect(row(last, "task-3")).toMatchObject({ className: "tasks__row tasks__row--none tasks__row--closed tasks__row--cancelled" });
+    expect(row(last, "task-8")).toMatchObject({ className: "tasks__row tasks__row--done tasks__row--closed" });
+  });
+
+  it("folds every label but the first behind their count", () => {
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    const task = present(taskByKey(board, "task-4"), "task-4");
+    const more = (...labels: string[]) => taskRowViewOf({ ...task, head: { ...task.head, labels } }, board, NOW, PLAIN);
+    expect(more("ui").moreLabels).toBeNull();
+    expect(more("ui", "bug").moreLabels).toEqual({ text: "+1", label: "1 more label: bug", names: ["bug"] });
+    const five = more("a", "b", "c", "d", "e");
+    expect(five.moreLabels).toMatchObject({ text: "+4", names: ["b", "c", "d", "e"] });
+    expect(five.labels.filter((label) => label.className.includes("tasks__row-label--more")).map((label) => label.name)).toEqual(["b", "c", "d", "e"]);
   });
 });
 
@@ -82,7 +97,7 @@ describe("a row's blockers, folded into two signs at most", () => {
   /** The signs of a task the board says is blocked by `blockedBy`. */
   const signs = (...blockedBy: string[]) => {
     const task = present(taskByKey(board, "task-4"), "task-4");
-    return taskRowViewOf({ ...task, facts: { ...task.facts, blockedBy } }, board, NOW).blockerSigns;
+    return taskRowViewOf({ ...task, facts: { ...task.facts, blockedBy } }, board, NOW, PLAIN).blockerSigns;
   };
 
   it("none for a task that waits on nothing", () => {

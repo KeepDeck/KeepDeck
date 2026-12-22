@@ -69,7 +69,7 @@ describe("the row drag", () => {
       useRowDrag(
         {
           targetsOf: () => targets,
-          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, new Set())),
+          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, NO_QUERY, new Set())),
           move: moved,
         },
         run,

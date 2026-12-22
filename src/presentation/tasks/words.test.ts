@@ -24,7 +24,7 @@ describe("words", () => {
   });
 
   it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
-    expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")]).toEqual(["HIGH", null, "LOW"]);
+    expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")].map((mark) => mark?.label)).toEqual(["High priority", undefined, "Low priority"]);
     const statuses: TaskStatus[] = ["in-progress", "review", "blocked", "done", "todo", "cancelled"];
     expect(statuses.map((s) => statusTone(s))).toEqual([
       "working",

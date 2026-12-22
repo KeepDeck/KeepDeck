@@ -101,7 +101,7 @@ describe("the open task over what the board publishes", () => {
       const { board, panel } = opened(3, version, "task-6");
       const card = panel.epic?.progress;
       const epic = present(taskByKey(board, "task-6"), "the epic");
-      expect(taskRowViewOf(epic, board, NOW).epic, `at ${version}`).toEqual(card);
+      expect(taskRowViewOf(epic, board, NOW, { query: NO_QUERY, lastMoves: new Map() }).epic, `at ${version}`).toEqual(card);
       // The list shows the epic over none of its tasks, and folded: it still counts all of them.
       const shown = listViewOf([epic], board, "team-1", NOW, NO_QUERY, new Set(), null, new Set(["uid-epic"]));
       const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
@@ -344,7 +344,7 @@ describe("the panel of an epic and its tasks", () => {
     const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true }, candidates: { "epic-task": ["task-4"] } });
     expect(panel.parent).toBeNull();
     expect(panel.epic).toMatchObject({ heading: "Tasks of the epic", empty: null, addNew: "New task in the epic", addExisting: "Add an existing task" });
-    expect(panel.epic?.tasks.map((t) => [t.id, t.assignee, t.className])).toEqual([["task-1", "unassigned", "tasks__epic-task tasks__epic-task--todo"]]);
+    expect(panel.epic?.tasks.map((t) => [t.id, t.holder.mark, t.holder.name, t.priority, t.className])).toEqual([["task-1", "–", "unassigned", null, "tasks__epic-task tasks__epic-task--todo"]]);
     // No word stands beside the ring there: it says the status itself.
     expect(panel.epic?.tasks[0]?.ring).toEqual(statusRing("todo"));
     expect(panel.palette("epic-task").sections.map((section) => section.items.map((item) => item.value))).toEqual([["task-1"], ["task-4"]]);
@@ -352,9 +352,9 @@ describe("the panel of an epic and its tasks", () => {
     expect(opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic?.addExisting).toBeNull();
     // The last life: under the epic task-1, the urgent task-9 first, then
     // task-2, held by impl-1.
-    expect(lastOpened("task-1").panel.epic?.tasks.map((t) => [t.id, t.assignee])).toEqual([
-      ["task-9", "unassigned"],
-      ["task-2", "impl-1"],
+    expect(lastOpened("task-1").panel.epic?.tasks.map((t) => [t.id, t.holder.name, t.priority?.label])).toEqual([
+      ["task-9", "unassigned", "High priority"],
+      ["task-2", "impl-1", undefined],
     ]);
   });
 

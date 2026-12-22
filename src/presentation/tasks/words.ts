@@ -87,9 +87,18 @@ export function authorName(by: LogAuthor): string {
   return by.kind === "person" ? YOU : by.address;
 }
 
+/** A priority as a dense list marks it: three bars, all of them lit or the
+ * first alone, and the words for its tip and a reader. */
+export interface PriorityMarkView {
+  className: string;
+  /** `High priority`. */
+  label: string;
+}
+
 /** Normal is the silent default; only the ends of the scale are marked. */
-export function priorityMark(priority: TaskPriority): string | null {
-  return priority === "normal" ? null : priority.toUpperCase();
+export function priorityMark(priority: TaskPriority): PriorityMarkView | null {
+  if (priority === "normal") return null;
+  return { className: `tasks__priority tasks__priority--${priority}`, label: `${PRIORITY_LABEL[priority]} priority` };
 }
 
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
@@ -153,6 +162,17 @@ export const POOL_PICK = "";
 /** An assignee as its field shows it. */
 export function assigneeWords(assignee: string | null): string {
   return assignee ?? POOL_LABEL;
+}
+
+/** Who has a task, as a dense list says it. */
+export interface HolderView {
+  /** A dash for a task nobody has; null where the name stands. */
+  mark: string | null;
+  name: string;
+}
+
+export function holderOf(assignee: string | null, person: string): HolderView {
+  return assignee === null ? { mark: "–", name: POOL_LABEL } : { mark: null, name: shownName(assignee, person) };
 }
 
 /** A task's fields, named once for every surface that edits them. */
