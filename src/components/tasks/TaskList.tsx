@@ -168,6 +168,7 @@ function GroupHeading({
       <StatusRing {...heading.ring} />
       <span className="tasks__group-label">{heading.label}</span>
       <span className="tasks__group-count">{heading.count}</span>
+      {heading.note !== null && <span className="tasks__group-note kd-one-line">{heading.note}</span>}
     </button>
   );
 }

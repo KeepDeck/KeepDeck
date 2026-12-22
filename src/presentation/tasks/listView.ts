@@ -12,7 +12,8 @@
  * stands under it — closed ones too, in the order of the
  * groups and then the tracker's one order — not in the groups of their own
  * statuses (task-297, layout B1). Its own fold, like a group's, hides its
- * tasks and keeps its row.
+ * tasks and keeps its row. A heading's number is still the tasks of its
+ * status, wherever they stand; its note says where the others are.
  *
  * Every row leads with the same gutter, so every row's columns stand on
  * one line whatever it is (task-320): an epic's fold sits in it, a task
@@ -24,9 +25,9 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
-import { byGroupThenQueue, compareViewsInStatus, matchesQuery, type TaskQuery } from "./queryView";
+import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type TaskQuery } from "./queryView";
 import { statusMark, taskRowViewOf, type TaskRowView } from "./taskRowView";
-import { BOARD_ORDER, EPIC_FOLD_WORDS, STATUS_LABEL } from "./words";
+import { BOARD_ORDER, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
  * group's drop frame it draws: the heading opens it (`top`), or is all
@@ -38,7 +39,14 @@ export interface ListHeading {
   key: string;
   status: TaskStatus;
   label: string;
-  count: number;
+  /** The tasks of this status: `21`, or `3 / 21` under a filter — those
+   * that match, of all. */
+  count: string;
+  /** What the number does not show: `· 2 wait on a blocker · 3 under 2
+   * epics`; null with nothing to add. */
+  note: string | null;
+  /** Nothing in it: no task to count and no row to draw. */
+  empty: boolean;
   folded: boolean;
   ring: StatusRingProps;
   edge: GroupEdge;
@@ -83,8 +91,8 @@ export type ListItem = ListHeading | ListRow;
  * order of the team's queue as the board publishes it, each epic with its
  * tasks under it unless the epic is folded (`foldedEpics`, by uid). The
  * query keeps a task under its epic, the epic shown over it whether or not
- * it matches itself; a heading counts every row its group holds, an
- * epic's tasks included, folded or not. */
+ * it matches itself. A heading counts the tasks of its status, not the
+ * rows under it: the number is the board's own, the team card's. */
 export function listViewOf(
   tasks: readonly TaskView[],
   board: HeldBoard,
@@ -95,7 +103,8 @@ export function listViewOf(
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
-  const queue = board.teams[teamId]?.queue ?? [];
+  const team = board.teams[teamId];
+  const queue = team?.queue ?? [];
   const underEpic = byGroupThenQueue(board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
   const epicHere = (task: TaskView) => {
@@ -114,17 +123,23 @@ export function listViewOf(
       .map((task) => ({ task, kids: task.head.kind === "epic" ? under(task) : [] }))
       .filter(({ task, kids }) => matchesQuery(task.head, query) || kids.length > 0)
       .sort((a, b) => within(a.task, b.task));
-    const count = tops.reduce((sum, top) => sum + 1 + top.kids.length, 0);
     const isFolded = folded.has(status);
+    const own = tasks.filter((task) => task.head.status === status);
+    const all = team?.counts[status] ?? 0;
+    const counted = narrows(query) ? own.filter((task) => matchesQuery(task.head, query)).length : all;
     const heading: ListHeading = {
       kind: "head",
       key: `head:${status}`,
       status,
       label: STATUS_LABEL[status],
-      count,
+      count: narrows(query) ? `${counted} / ${all}` : `${counted}`,
+      note: narrows(query) ? null : groupNote(own, epicHere, isFolded && board.facts.open.includes(status)),
+      empty: counted === 0 && tops.length === 0,
       folded: isFolded,
       ring: statusMark(status),
-      edge: isFolded || count === 0 ? "whole" : "top",
+      // By the rows drawn, never the number: a group's tasks may all stand
+      // under epics of other groups.
+      edge: isFolded || tops.length === 0 ? "whole" : "top",
     };
     if (isFolded) return [heading];
     const placed = tops.flatMap(({ task, kids }) => {
@@ -141,6 +156,22 @@ export function listViewOf(
       ),
     ];
   });
+}
+
+/** What a group says of its own tasks beside their number: how many a
+ * blocker holds — of a folded group of open work, whose rows do not say it
+ * (`tellsHeld`) — then how many stand under an epic in another group. */
+function groupNote(own: readonly TaskView[], epicHere: (task: TaskView) => TaskView | null, tellsHeld: boolean): string | null {
+  const held = tellsHeld ? own.filter((task) => task.facts.openBlockers.length > 0).length : 0;
+  const elsewhere = own.flatMap((task) => {
+    const epic = epicHere(task);
+    return epic === null || epic.head.status === task.head.status ? [] : [epic.head.id];
+  });
+  const notes = [
+    ...(held > 0 ? [GROUP_NOTE_WORDS.held(held)] : []),
+    ...(elsewhere.length > 0 ? [GROUP_NOTE_WORDS.elsewhere(elsewhere.length, [...new Set(elsewhere)])] : []),
+  ];
+  return notes.length === 0 ? null : notes.map((note) => `· ${note}`).join(" ");
 }
 
 /** An epic's fold — kept by its uid — or null for a task that is no epic. */
@@ -215,12 +246,12 @@ export function isListHeading(item: ListItem): item is ListHeading {
 }
 
 /** A heading's classes: its status's hue, and folded or open. */
-export function listHeadingClassName(heading: Pick<ListHeading, "status" | "folded" | "count">): string {
+export function listHeadingClassName(heading: Pick<ListHeading, "status" | "folded" | "empty">): string {
   return [
     "tasks__group",
     `tasks__group--${heading.status}`,
     heading.folded && "tasks__group--folded",
-    heading.count === 0 && "tasks__group--empty",
+    heading.empty && "tasks__group--empty",
   ]
     .filter(Boolean)
     .join(" ");

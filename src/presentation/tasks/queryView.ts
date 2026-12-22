@@ -43,11 +43,15 @@ function newestFirst(a: { updated: number; id: string }, b: { updated: number; i
   return b.updated - a.updated || a.id.localeCompare(b.id);
 }
 
+/** Whether the query leaves anything out. */
+export function narrows(query: TaskQuery): boolean {
+  return query.label !== null;
+}
+
 /** Whether the query narrows to nothing: something narrows, and no task
  * of the team gets through — said in words, not left as six zeros. */
 export function findsNothing(tasks: readonly { labels: readonly string[] }[], query: TaskQuery): boolean {
-  const narrows = query.label !== null;
-  return narrows && !tasks.some((task) => matchesQuery(task, query));
+  return narrows(query) && !tasks.some((task) => matchesQuery(task, query));
 }
 
 export const QUERY_WORDS = {

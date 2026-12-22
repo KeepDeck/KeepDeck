@@ -363,9 +363,21 @@
   opacity: 0.5;
 }
 
+.tasks__group-label,
+.tasks__group-count {
+  flex: none;
+}
+
 .tasks__group-count {
   color: var(--kd-text-3);
   font-weight: 500;
+}
+
+/* The heading is one line of a fixed height, pinned or not: what gives way
+   in a narrow list is the note, never the number. */
+.tasks__group-note {
+  color: var(--kd-text-3);
+  font-weight: 400;
 }
 
 /* A task in one line, in columns: priority, status, id, title, labels,
@@ -1050,6 +1062,12 @@
   height: 6px;
 }
 
+.tasks__epic-composition {
+  margin: 0;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
 .tasks__epic-tasks {
   display: flex;
   flex-direction: column;
@@ -1062,12 +1080,6 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-.tasks__epic-composition {
-  margin: 0;
-  color: var(--kd-text-2);
-  font-size: var(--kd-font-small);
-}
-
   min-height: 30px;
   box-sizing: border-box;
   padding: 6px 10px;

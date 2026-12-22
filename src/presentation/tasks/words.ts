@@ -180,6 +180,14 @@ export const EPIC_CHIP = "EPIC";
  * each. */
 export const BLOCKER_SIGN_WORDS = { open: "Waits on", resolved: "Resolved — holds nothing" } as const;
 
+/** What a group's heading says beside its number, quietly: how many of its
+ * tasks a blocker holds, and how many stand under an epic in another group
+ * — the epic by name when it is one. */
+export const GROUP_NOTE_WORDS = {
+  held: (tasks: number) => `${tasks} ${tasks === 1 ? "waits" : "wait"} on a blocker`,
+  elsewhere: (tasks: number, epics: readonly string[]) => `${tasks} under ${epics.length === 1 ? epics[0] : `${epics.length} epics`}`,
+} as const;
+
 /** An epic's fold, by what a press does. */
 export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
 

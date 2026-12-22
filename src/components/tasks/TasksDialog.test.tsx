@@ -1012,7 +1012,11 @@ describe("TasksDialog", () => {
     // title the only field set by hand.
     const one = viewAt(1, 5, "task-1");
     const pile = Array.from({ length: 200 }, (_, i): TaskView => ({ ...one, head: { ...one.head, uid: `uid-pile-${i}`, id: `task-${100 + i}`, title: `Task ${i}` } }));
-    await shown(shownWith(1, 5, () => pile));
+    const of200 = shownWith(1, 5, () => pile);
+    if (of200.kind !== "board" || of200.stage.kind !== "ready") throw new Error("a ready board");
+    const { teams } = of200.stage.board;
+    const api = present(teams["team-1"], "api's facts");
+    await shown({ ...of200, stage: { ...of200.stage, board: { ...of200.stage.board, teams: { ...teams, "team-1": { ...api, counts: { ...api.counts, todo: 200 } } } } } });
     expect(groupHeading("To do").querySelector(".tasks__group-count")?.textContent).toBe("200");
     const drawn = document.querySelectorAll(".tasks__list .tasks__row").length;
     expect(drawn).toBeGreaterThan(0);
