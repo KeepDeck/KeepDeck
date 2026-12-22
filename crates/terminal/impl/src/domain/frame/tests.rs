@@ -1700,6 +1700,9 @@ fn a_rectangle_is_drawn_on_the_rows_that_show_its_lines_below_a_history() {
     assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
     let f = frame(&em, at(14, 0.0), &rect(14, 15));
     assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
+    // Its corners above and below the rows shown: all of them.
+    let f = frame(&em, at(14, 0.0), &rect(0, 29));
+    assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
     // Lines the view does not show: nothing, whatever rows they are held at.
     let f = frame(&em, Viewport::Bottom, &rect(0, 1));
     assert_eq!(spans_of(&f), []);

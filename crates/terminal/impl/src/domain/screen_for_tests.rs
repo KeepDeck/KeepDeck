@@ -6,13 +6,15 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{Palette, RenderView, Setup, VtEmulator};
 
 use super::display::{Drawn, FrameSource};
-use super::frame::area::{row_holding, Area, Corner};
-use super::frame::shown::{self, Outcome, Painted};
-use super::frame::{prepare, Bar, Built, CursorLook, Overlay, Shape, Viewport};
+use super::frame::area::Area;
+use super::frame::shown::{self, Outcome, Painted, RowSource};
+use super::frame::{prepare, Bar, Built, CursorLook, Highlight, Overlay, Viewport};
+use super::layout::{Listed, Measure, ViewId};
 use super::metrics::CellMetrics;
+use super::terminal::Grid;
 use super::theme::{Rgba, TerminalTheme};
 use super::under::Moment;
-use super::views::Metrics;
+use super::views::{self, Draw, Effect, Event, Metrics, Views};
 
 /// A screen `cols` × `rows` keeping 1000 rows of history.
 pub fn emulator(cols: usize, rows: usize) -> VtEmulator {
@@ -56,8 +58,8 @@ pub const METRICS: Metrics = Metrics {
 };
 
 /// The frame a view `rows` rows tall shows of `screen` through `viewport`, its
-/// rows found and read as the app does it: all of them are to be there. A
-/// rectangle of `overlay` is laid when both its corners are on them.
+/// rows found and read, and a rectangle of `overlay` laid over them, as the app
+/// does it: all it reads is to be there.
 pub fn build_frame(
     screen: &RenderView<'_>,
     viewport: Viewport,
@@ -72,17 +74,45 @@ pub fn build_frame(
     let whole = range
         .read(screen, &Painted::default())
         .expect("every row of the view");
-    let mut laid = overlay.highlights.iter();
-    let rect = laid.find(|highlight| highlight.shape == Shape::Rect);
-    let area = rect.and_then(|rect| {
-        let corner = |point| {
-            let row = row_holding(&whole.rows, point)?;
-            Some(Corner::of(point, row, screen.width()))
-        };
-        Some(Area::between(corner(rect.start)?, corner(rect.end)?))
-    });
+    let area = area(screen, rows, &whole.rows, overlay.highlights);
     let placement = whole.placement;
     prepare(screen, placement, rows, &whole.rows, theme, overlay, area).finish(&[], theme)
+}
+
+/// What the rectangle among `highlights` covers in a view `rows` rows tall, one
+/// at least, that shows `shown` of `screen`, as the views tell it.
+fn area(
+    screen: &RenderView<'_>,
+    rows: usize,
+    shown: &[RowSource<'_>],
+    highlights: &[Highlight],
+) -> Option<Area> {
+    let none = Views::new(Grid { cols: 1, rows: 1 });
+    let measured = views::update(&none, Event::Metrics(METRICS)).state;
+    let listed = Listed {
+        view: ViewId(1),
+        measure: Measure::Rect {
+            width: screen.width() as f64 * f64::from(METRICS.cell.width) / METRICS.scale,
+            height: rows.max(1) as f64 * f64::from(METRICS.cell.height) / METRICS.scale,
+        },
+        input: true,
+    };
+    let laid = views::update(&measured.expect("a cell"), Event::Laid(vec![listed]));
+    let mut views = laid.state.expect("a view");
+    let mut effects = laid.effects.into_iter();
+    let draw = effects.find_map(|effect| match effect {
+        Effect::Draw(draw) => Some(draw),
+        _ => None,
+    });
+    let draw = Draw {
+        highlights: highlights.to_vec(),
+        ..draw.expect("the view's draw")
+    };
+    // Its wipes tell one screen from another, and here there is only one.
+    let stamp = views.stamp(screen, 0);
+    views
+        .area(&draw, screen, &stamp, shown)
+        .expect("the lines of its corners")
 }
 
 /// The frame a view `cols` × `rows` draws of `em` through `viewport`.
