@@ -5,6 +5,10 @@
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::config::DbConfig;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::copy::{check, Depth};
 use crate::error::{refused, Error, Result, Step};
@@ -24,6 +28,74 @@ fn files_of(path: &Path) -> [PathBuf; 3] {
 /// recovery by hand works from. Nothing there, nothing moved.
 pub fn set_aside(path: &Path, aside: &Path) -> Result<()> {
     move_files(path, aside).map_err(|e| refused(Step::MoveAside, path, e))
+}
+
+/// A database nobody else has open, until this is dropped.
+pub struct Held(#[allow(dead_code)] Connection);
+
+/// How long another opener may take to let go before it is told as `Busy`.
+const HOLD_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Have the database at `path` alone. `Busy` says that somebody has it open,
+/// also without using it; any other error is the file's own. Nothing in it
+/// is changed, and its log is left as it is when it is let go.
+pub fn hold(path: &Path) -> Result<Held> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(HOLD_TIMEOUT)?;
+    // Or the last one to close it would write its log into it.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    // Ahead of the first read: only then is a database with a log locked
+    // whole, and not only its writers.
+    conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    conn.execute_batch("BEGIN EXCLUSIVE")?;
+    Ok(Held(conn))
+}
+
+/// Set a database aside, or go on with it where that was cut short: what of
+/// its files is still at `path` joins what is at `aside` already. The
+/// database goes first and its log after it, so that one still at `path` has
+/// all of its log there. On the disk when this returns.
+pub fn set_aside_rest(path: &Path, aside: &Path) -> Result<()> {
+    let files = files_of(path).into_iter().zip(files_of(aside));
+    move_rest(files, path).map_err(|e| refused(Step::MoveAside, path, e))
+}
+
+/// Move a database set `aside` back to `path`, or go on with it: its log
+/// first and the database last, so that one back at `path` has all of its
+/// log there.
+pub fn put_back(path: &Path, aside: &Path) -> Result<()> {
+    let files = files_of(aside).into_iter().zip(files_of(path)).rev();
+    move_rest(files, path).map_err(|e| refused(Step::PlaceRestored, path, e))
+}
+
+/// Move each file that is there, over no other.
+fn move_rest(files: impl Iterator<Item = (PathBuf, PathBuf)>, path: &Path) -> io::Result<()> {
+    for (from, to) in files {
+        if !is_there(&from)? {
+            continue;
+        }
+        if is_there(&to)? {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        std::fs::rename(from, to)?;
+    }
+    flush_folder_of(path);
+    Ok(())
+}
+
+fn is_there(file: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The renames themselves are on the disk, not only the files.
+fn flush_folder_of(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::File::open(dir).and_then(|dir| dir.sync_all());
+    }
 }
 
 /// Build a restore's candidate at `staged` and check it there, `depth` deep.
@@ -54,10 +126,7 @@ pub fn place_restored(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
         remove_files(staged);
         return Err(refused(Step::PlaceRestored, path, e));
     }
-    if let Some(dir) = path.parent() {
-        // The renames themselves are on the disk, not only the files.
-        let _ = std::fs::File::open(dir).and_then(|dir| dir.sync_all());
-    }
+    flush_folder_of(path);
     Ok(())
 }
 
@@ -68,10 +137,8 @@ pub fn place_restored(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
 fn move_files(from: &Path, to: &Path) -> io::Result<()> {
     let targets = files_of(to);
     for target in &targets {
-        match std::fs::symlink_metadata(target) {
-            Ok(_) => return Err(io::Error::from(ErrorKind::AlreadyExists)),
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        if is_there(target)? {
+            return Err(ErrorKind::AlreadyExists.into());
         }
     }
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();

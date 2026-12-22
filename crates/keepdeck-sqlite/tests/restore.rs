@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use keepdeck_sqlite::{copy_durably, place_restored, set_aside, stage, Depth, Error, Step};
+use keepdeck_sqlite::{copy_durably, hold, place_restored, put_back, set_aside, set_aside_rest, stage, Depth, Error, Step};
 use rusqlite::Connection;
 
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -104,4 +104,56 @@ fn a_candidate_that_cannot_move_in_brings_the_database_back() {
     assert_eq!(step_of(outcome), (Step::PlaceRestored, path.clone()));
     assert!(holds(&path, "ours"), "moved back whole");
     assert!(!aside.exists());
+}
+
+#[test]
+fn a_database_is_held_only_while_nobody_has_it_open_and_its_log_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (n); INSERT INTO t VALUES (1);").unwrap();
+    assert!(matches!(hold(&path), Err(Error::Busy)), "open, and not used");
+    // Its log is left behind, as by a program that was killed.
+    let (killed, log) = (dir.path().join("killed.db"), std::fs::read(beside(&path, "-wal")).unwrap());
+    std::fs::copy(&path, &killed).unwrap();
+    std::fs::write(beside(&killed, "-wal"), &log).unwrap();
+    let before = std::fs::read(&killed).unwrap();
+    let held = hold(&killed).unwrap();
+    let late = Connection::open(&killed).unwrap();
+    late.busy_timeout(std::time::Duration::ZERO).unwrap();
+    assert!(late.query_row("SELECT count(*) FROM t", [], |row| row.get::<_, i64>(0)).is_err(), "nobody reads it meanwhile");
+    drop((late, held));
+    assert_eq!((std::fs::read(&killed).unwrap(), std::fs::read(beside(&killed, "-wal")).unwrap()), (before, log), "not a byte is changed");
+}
+
+#[test]
+fn what_is_no_database_is_not_taken_for_one_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    std::fs::write(&path, "no database, and longer than the hundred bytes a database begins with, so that it is read as one at all, and refused").unwrap();
+    assert!(matches!(hold(&path), Err(Error::NotADatabase { .. })));
+}
+
+/// Cut short after each of the three moves, one way and the other.
+#[test]
+fn moves_that_were_cut_short_are_gone_on_with_and_no_file_is_moved_over_another() {
+    let suffixes = ["", "-wal", "-shm"];
+    for moved in 0..=3 {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, aside) = (dir.path().join("a.db"), dir.path().join("a.db.old"));
+        files_at(&path, "ours");
+        for suffix in &suffixes[..moved] {
+            std::fs::rename(beside(&path, suffix), beside(&aside, suffix)).unwrap();
+        }
+        set_aside_rest(&path, &aside).unwrap();
+        assert!(holds(&aside, "ours"), "{moved} had moved");
+        for suffix in suffixes.iter().rev().take(moved) {
+            std::fs::rename(beside(&aside, suffix), beside(&path, suffix)).unwrap();
+        }
+        put_back(&path, &aside).unwrap();
+        assert!(holds(&path, "ours"), "{moved} were back");
+        std::fs::write(&aside, "an earlier one").unwrap();
+        assert_eq!(step_of(set_aside_rest(&path, &aside)), (Step::MoveAside, path.clone()));
+        assert!(holds(&path, "ours") && std::fs::read_to_string(&aside).unwrap() == "an earlier one");
+    }
 }
