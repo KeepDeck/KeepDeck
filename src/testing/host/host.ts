@@ -301,7 +301,11 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
   async function launch({ stopGraceMs, windowQuietMs = 0 }: HostOptions): Promise<Launch> {
     launchedAt = tape.length;
     const waits = ["--window-quiet-ms", String(windowQuietMs), ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
-    const child = spawn(inject("hostBinary"), waits, { env: { ...process.env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    // With no login shell to ask, the app looks programs up on this
+    // process's own PATH: it would run the person's shell, with all its
+    // startup files, once a launch.
+    const { SHELL: _, ...env } = process.env;
+    const child = spawn(inject("hostBinary"), waits, { env: { ...env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     // A pipe to a process killed under it breaks: said on the tape, not
     // thrown into the test.
