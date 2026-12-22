@@ -3,10 +3,16 @@
 //! doors hold of it — one [`LimitPeaks`].
 
 mod calendar;
+pub mod doors;
 pub mod file;
 mod form;
 mod handler;
-mod journal;
+pub mod journal;
+pub mod last_windows;
+mod links;
+pub mod page;
+mod readings;
+pub mod wire;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -30,6 +36,11 @@ const LOG: &str = "limits-peaks";
 /// How long whoever hands readings in waits for their peaks to land. Past
 /// it the peaks stay owed, and [`LimitPeaks::owes`] says so.
 const KEEP_PATIENCE: Duration = Duration::from_secs(5);
+
+/// The time by the clock, in milliseconds since the epoch.
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64)
+}
 
 /// A window's highest reading over the days asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -97,8 +108,7 @@ impl LimitPeaks {
                 return;
             }
         };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64);
-        let taken = self.machine.request(|ask| Event::Kept { ask, readings, now });
+        let taken = self.machine.request(|ask| Event::Kept { ask, readings, now: now() });
         let _ = tokio::time::timeout(KEEP_PATIENCE, taken).await;
     }
 
