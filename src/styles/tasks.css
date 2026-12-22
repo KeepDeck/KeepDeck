@@ -970,6 +970,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  /* A row with nothing to add to is as high as one with its +. */
+  min-height: 24px;
 }
 
 /* A tag there is never wider than the row. Its words give way, not its ×:
@@ -998,14 +1000,14 @@
   text-decoration: line-through;
 }
 
-/* A row's + in the open task: opens the palette that adds to the row. The
-   height of the chips beside it, so the row does not jump. */
+/* A row's + in the open task: opens the palette that adds to the row. As
+   high as the "+ label" slot, 24px to press. */
 .tasks__add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px dashed var(--kd-seam-strong);
   border-radius: var(--kd-radius-mark);

@@ -112,6 +112,18 @@ describe("Tasks text never widens its box", () => {
     expect([tick.top, tick.width]).toEqual(["calc(var(--tasks-row-line) / 2)", "calc(var(--tasks-row-lead) / 2 - 1px)"]);
   });
 
+  it("the small controls of the card are pressed on 24px, a tag's × clear of the words before it", () => {
+    const base = readStyles("base.css");
+    expect(ruleBody(base, ".ui-remove::after").inset).toBe("calc((var(--ui-remove-size) - 24px) / 2)");
+    expect(ruleBody(base, ".ui-remove").position).toBe("relative");
+    // 4px of the press area lies outside the 16px box; the margin holds it and the tag's gap stays free.
+    const inTag = ruleBody(base, ".ui-remove--sm");
+    expect([inTag["--ui-remove-size"], inTag.margin]).toEqual(["16px", "0 2px 0 4px"]);
+    const { width, height } = ruleBody(readStyles("tasks.css"), ".tasks__add");
+    expect([width, height]).toEqual(["24px", "24px"]);
+    expect(ruleBody(readStyles("form.css"), ".combobox--slot .combobox__input").height).toBe("24px");
+  });
+
   it("a tag in a row is the line's height with its border, so a row with one is no taller than one without", () => {
     expect(ruleBody(readStyles("tasks.css"), ".tasks__row .kd-tag")["line-height"]).toBe("calc(var(--tasks-row-line) - 2px)");
   });
