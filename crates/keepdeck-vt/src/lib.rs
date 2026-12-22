@@ -26,7 +26,7 @@ mod width;
 
 pub use attrs::{CellFlags, UnderlineStyle};
 pub use cell::{Cell, Row};
-pub use changes::Changes;
+pub use changes::{Changes, Shift};
 pub use color::{Colors, Palette, TermColor};
 pub use emulator::{Setup, VtEmulator};
 pub use encode::{

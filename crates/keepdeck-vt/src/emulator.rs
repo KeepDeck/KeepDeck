@@ -24,7 +24,7 @@ use crate::{
     Changes, Colors, CursorShape, CursorState, Fact, Finished, HeldRecords, LineNo, LineText,
     Modes, MouseEvent, Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail,
     ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView,
-    Reserve, RowId, ScanStop, ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel,
+    Reserve, RowId, ScanStop, Shift, ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel,
     WindowAction, WindowFacts, WindowOutcome, WindowSignal,
 };
 
@@ -745,6 +745,14 @@ impl VtEmulator {
             all: std::mem::take(&mut self.state.all_changed) | renumbered,
             lines,
         }
+    }
+
+    /// The text of the shown screen and its history that resizes gave other
+    /// numbers since the last take, in order: a place from before it is
+    /// carried through each in turn. A wipe, and the reprint after it, are not
+    /// among them.
+    pub fn take_shifts(&mut self) -> Vec<Shift> {
+        self.state.buffers.take_shifts()
     }
 
     /// The terminal gained or lost the focus. A change is reported to a

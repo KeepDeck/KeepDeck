@@ -1059,6 +1059,7 @@ impl Feeder {
         let buffer = views::Event::Buffer {
             alt: screen.modes().alt_screen,
             history: History::of(screen),
+            shifts: screen.take_shifts(),
             at,
         };
         let blinks = views::Event::Blinks(screen.view().cursor().blink);

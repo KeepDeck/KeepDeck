@@ -52,7 +52,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   and OSC 7501 program status);
   `take_changes` for the lines that changed since the last take — the
   first take counts every line as changed, so nothing is recorded for a
-  caller that never takes.
+  caller that never takes; `take_shifts` for the text a resize gave other
+  line numbers.
 - `Cell`, `Row`, `CellFlags`, `UnderlineStyle`, `TermColor` — what a cell
   holds: its grapheme cluster, its width (a wide cluster's head and spacer),
   colours as codes (`Default`, an index or a 24-bit value), its attributes

@@ -24,7 +24,7 @@ use std::ops::Range;
 
 use crate::lines::{LineStore, Need};
 use crate::pen::SavedCursor;
-use crate::{Cell, LineNo, Row};
+use crate::{Cell, LineNo, Row, Shift};
 pub use exact::{ExactHeight, ExactRows, ExactStep, ExactTarget, NoHeight};
 use live::Departed;
 pub use live::TargetRow;
@@ -65,6 +65,8 @@ pub(crate) struct Screen {
     /// Every held line counts as changed at the next take: the ring took
     /// other numbers.
     renumbered: bool,
+    /// Where the text went that resizes gave other numbers since the last take.
+    shifts: Vec<Shift>,
     /// How many times ED3 or RIS wiped the history: the main buffer's
     /// count; the alternate buffer keeps no history to wipe.
     wipes: u64,
@@ -121,6 +123,7 @@ impl Screen {
             stored_changes: None,
             restructured: false,
             renumbered: false,
+            shifts: Vec::new(),
             wipes: 0,
             lost: false,
             departed: Departed::new(),

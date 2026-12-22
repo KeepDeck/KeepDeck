@@ -175,7 +175,7 @@ use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use keepdeck_vt::{
-    LineNo, Mods, MouseAction, MouseButton, MouseEvent, Need, RenderView, RowId, Toward,
+    LineNo, Mods, MouseAction, MouseButton, MouseEvent, Need, RenderView, RowId, Shift, Toward,
 };
 
 use super::display::{cell_facts, ScrollerStyle};
@@ -832,10 +832,12 @@ pub enum Event {
         last: LineNo,
     },
     /// The screen shows the alternate buffer or not, holding the lines of
-    /// `history`, at `at`: told before each change of the screen.
+    /// `history`, at `at`: told before each change of the screen, with the text
+    /// that took other numbers since the last one, in order.
     Buffer {
         alt: bool,
         history: History,
+        shifts: Vec<Shift>,
         at: Duration,
     },
     /// The page asks `search` of `view`'s search.
@@ -1739,6 +1741,18 @@ impl Row {
     /// Where the hit it is to show starts.
     fn reveals(&self) -> Option<TextPoint> {
         self.reveal.map(|reveal| reveal.hit.point())
+    }
+
+    /// The hits it is to show, or goes back to, go along with their text.
+    fn carry_hits(&mut self, shifts: &[Shift]) {
+        let carried = |hit: search::Hit| hit.carried(shifts);
+        if let Some(reveal) = &mut self.reveal {
+            reveal.hit = carried(reveal.hit);
+            reveal.from = reveal.from.map(carried);
+        }
+        if let Some(unseen) = &mut self.unseen {
+            unseen.from = unseen.from.map(carried);
+        }
     }
 
     fn clear_steps(&mut self) {
@@ -2825,7 +2839,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             row.selection = Some(Selection::all(first, last));
             row.taking = None;
         }),
-        Event::Buffer { alt, history, at } => {
+        Event::Buffer {
+            alt,
+            history,
+            shifts,
+            at,
+        } => {
             let switched = state.switches(alt);
             let mut next = Views {
                 buffer: Some((alt, history)),
@@ -2858,6 +2877,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                         row.taking = None;
                     }
                     row.link = row.link.take().filter(|link| link.start.line >= first);
+                    row.carry_hits(&shifts);
                 }
             }
             let searching: Vec<ViewId> = next
@@ -2875,7 +2895,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 let Some(finding) = &row.finding else {
                     continue;
                 };
-                let mut change = finding.moved(history, attempt);
+                let mut change = finding.moved(history, &shifts, attempt);
                 if row.steps_quietly() {
                     change.reveal = None;
                 }

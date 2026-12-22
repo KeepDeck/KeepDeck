@@ -1924,6 +1924,7 @@ fn main_screen(first: u64, live: u64) -> Event {
             wipes: 0,
             lost: false,
         },
+        shifts: Vec::new(),
         at: Duration::ZERO,
     }
 }
@@ -2357,6 +2358,7 @@ fn a_wipe_drops_an_old_deferred_scanned_response() {
             wipes: 1,
             lost: false,
         },
+        shifts: Vec::new(),
         at: Duration::ZERO,
     };
     let effects = on(&mut views, wipe);
@@ -2860,6 +2862,7 @@ fn alternate() -> Event {
             wipes: 0,
             lost: false,
         },
+        shifts: Vec::new(),
         at: Duration::ZERO,
     }
 }
@@ -3506,6 +3509,7 @@ fn a_hit_the_person_left_takes_no_search_back() {
     let alternate = Event::Buffer {
         alt: true,
         history: UNTOLD,
+        shifts: Vec::new(),
         at: ms(1),
     };
     on(&mut views, alternate);

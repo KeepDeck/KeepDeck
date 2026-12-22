@@ -448,7 +448,9 @@ impl Driven {
         feed(&mut self.em, bytes);
         self.em.close_frame();
         self.last = self.last.next();
-        self.finding.moved(History::of(&self.em), self.last)
+        let shifts = self.em.take_shifts();
+        self.finding
+            .moved(History::of(&self.em), &shifts, self.last)
     }
 
     fn step(&mut self, toward: Toward) {
@@ -1205,7 +1207,7 @@ fn a_moved_pass_end_evicting_unread_lines_validates_the_current_once_without_rev
         let revealed = search.revealed.len();
         let attempt = search.last.next();
         search.last = attempt;
-        let change = search.finding.moved(history, attempt);
+        let change = search.finding.moved(history, &[], attempt);
         assert_eq!(change.reveal, None);
         let matching: Vec<_> = change
             .pages
@@ -1533,7 +1535,9 @@ fn eviction_of_a_partial_bucket_during_a_wipe_pass_counts_once() {
     search.em.set_history_limit(rows - 5);
     search.em.close_frame();
     assert_eq!(search.em.view().first(), LineNo(5));
-    let moved = search.finding.moved(History::of(&search.em), search.last.next());
+    let moved = search
+        .finding
+        .moved(History::of(&search.em), &[], search.last.next());
     search.last = search.last.next();
     search.take(moved);
     search.drain();
@@ -1649,7 +1653,9 @@ fn eviction_during_the_first_pass_counts_each_line_once() {
     search.em.set_history_limit(rows - 5);
     search.em.close_frame();
     assert_eq!(search.em.view().first(), LineNo(5));
-    let moved = search.finding.moved(History::of(&search.em), attempt.next());
+    let moved = search
+        .finding
+        .moved(History::of(&search.em), &[], attempt.next());
     search.take(moved);
     search.drain();
     let expected = raw_hits(&mut search.em, "alpha", PLAIN).len() as u32;
@@ -1679,7 +1685,9 @@ fn a_page_from_another_search_is_ignored_even_with_the_same_request_number() {
     em.close_frame();
     let first_attempt = Attempt::default().next();
     let first = Finding::find(1, "alpha", PLAIN, first_attempt, History::of(&em));
-    let moved = first.finding.moved(History::of(&em), first_attempt.next());
+    let moved = first
+        .finding
+        .moved(History::of(&em), &[], first_attempt.next());
     let old_page = moved
         .pages
         .iter()
@@ -1707,14 +1715,18 @@ fn late_chunk_and_page_after_moving_the_edge_change_nothing() {
     let chunk = first.finding.chunk().expect("a chunk").1;
     feed(&mut em, b"\r\nalpha 3");
     em.close_frame();
-    let moved = first.finding.moved(History::of(&em), attempt.next());
+    let moved = first
+        .finding
+        .moved(History::of(&em), &[], attempt.next());
     let scanned = page.read(&mut em);
     assert_eq!(moved.finding.page_scanned(&page, &scanned), None);
     let wiped_history = History {
         wipes: History::of(&em).wipes + 1,
         ..History::of(&em)
     };
-    let wiped = first.finding.moved(wiped_history, attempt.next().next());
+    let wiped = first
+        .finding
+        .moved(wiped_history, &[], attempt.next().next());
     assert_eq!(wiped.finding.page_scanned(&page, &scanned), None);
     let counts = chunk.read(&mut em);
     assert_eq!(wiped.finding.scanned(chunk.attempt, &counts), None);

@@ -12,7 +12,7 @@ use std::ops::{ControlFlow, Range};
 
 use super::block::count_line;
 use super::block::{Block, Input, Prefix, Weight};
-use super::line::{layout, LinePrefix, LineText, Shape};
+use super::line::{given_len, layout, LinePrefix, LineText, Shape};
 use super::pack::{Cache, PackJob, PackOutcome, Packed};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
 use super::{LineNo, Need, Scratch, Toward};
@@ -248,6 +248,8 @@ struct Pending {
 /// A line taken back off the store's tail.
 pub(crate) struct Pulled {
     pub(crate) number: u64,
+    /// Where its rows start in the store: a split tail's in the line before.
+    pub(crate) start: (LineNo, u32),
     /// Its rows at the store's width.
     pub(crate) rows: Vec<Row>,
     /// Its arrival rows when it is a whole line; a split tail has none.
@@ -266,6 +268,14 @@ impl Pulled {
             rows: self.arrival?,
             hash: self.hash?,
         })
+    }
+
+    /// How many cells its rows give the line that goes on with row `next`,
+    /// all laid out at `width`.
+    pub(crate) fn cells(&self, next: &Row, width: usize) -> u32 {
+        let below = self.rows.iter().skip(1).chain([next]);
+        let given = |(row, below)| given_len(row, below, width) as u32;
+        self.rows.iter().zip(below).map(given).sum()
     }
 }
 
@@ -715,6 +725,7 @@ impl LineStore {
         self.lines -= 1;
         Some(Pulled {
             number,
+            start: (LineNo(number), 0),
             rows,
             arrival: Some(arrival),
             hash: Some(hash),

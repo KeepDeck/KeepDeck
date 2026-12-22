@@ -538,6 +538,7 @@ fn a_switch_of_the_screens_clears_it_and_eviction_moves_or_drops_it() {
             wipes: 0,
             lost: false,
         },
+        shifts: Vec::new(),
         at: Duration::ZERO,
     };
     let mut views = selecting();
@@ -1495,6 +1496,7 @@ fn a_jump_refused_as_the_screens_switch_leaves_the_view_its_place_on_the_main_on
             wipes: 0,
             lost: false,
         },
+        shifts: Vec::new(),
         at: ms(1),
     };
     let (mut views, _) = dragged(SIZE, pinned(100));

@@ -13,7 +13,7 @@ use super::super::line::{
 };
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled, Returned};
-use crate::Row;
+use crate::{LineNo, Row};
 
 pub(super) struct Cut {
     pub(super) number: u64,
@@ -65,11 +65,19 @@ impl LineStore {
         }
         Some(Pulled {
             number: cut.number + 1,
+            start: (LineNo(cut.number), cut.clip.k),
             rows: cut.rows,
             arrival: None,
             hash: None,
             head: false,
         })
+    }
+
+    /// Where the newest held line goes on in the ring, when it does.
+    pub(crate) fn boundary(&self) -> Option<(LineNo, u32)> {
+        let clip = self.clip?;
+        let block = self.blocks.back()?;
+        Some((LineNo(block.number(block.end - 1)), clip.k))
     }
 
     /// Takes `rows`, the ring's first ones, back into the newest held line

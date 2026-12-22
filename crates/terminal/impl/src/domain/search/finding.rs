@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use keepdeck_vt::{LineNo, Need, Toward};
+use keepdeck_vt::{LineNo, Need, Shift, Toward};
 
 use super::buckets::Buckets;
 use super::page::{
@@ -88,6 +88,17 @@ struct Failed {
     /// The last one that failed twice in a row: a step from `shown` goes on
     /// past it. None until one did.
     past: Option<Hit>,
+}
+
+impl Failed {
+    fn carried(self, shifts: &[Shift]) -> Failed {
+        let carried = |hit: Hit| hit.carried(shifts);
+        Failed {
+            hit: carried(self.hit),
+            shown: self.shown.map(carried),
+            past: self.past.map(carried),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -488,10 +499,10 @@ impl Finding {
     }
 
     /// Whether the counts that lead from one band to the next are still read:
-    /// the zone's, or those of lines that left it.
+    /// the zone's, those of lines that left it, or a bucket's counted again.
     fn counting(&self) -> bool {
         self.pending.iter().any(|pending| {
-            matches!(pending.op, Op::Fold { .. })
+            matches!(pending.op, Op::Fold { .. } | Op::Count)
                 || matches!(pending.page.band, Band::Zone { .. })
         })
     }
@@ -1506,8 +1517,20 @@ impl Finding {
     /// before the change comes late. What the others were asked for is asked
     /// again: the ranges folded as far as they are held, and the current
     /// hit's choice begun anew. After a wipe no page goes on.
-    pub fn moved(&self, history: History, attempt: Attempt) -> Change {
+    ///
+    /// `shifts` are the text that took other numbers before that: the hits it
+    /// keeps go along, and the buckets from the oldest line of it on are
+    /// counted anew, a page over them being of no use.
+    pub fn moved(&self, history: History, shifts: &[Shift], attempt: Attempt) -> Change {
         let mut next = self.clone();
+        let shifted = shifts.iter().map(|shift| bucket_of(shift.oldest())).min();
+        let stale = |band: Band| {
+            let newest = band.upper().map(bucket_of);
+            shifted.is_some_and(|from| newest.is_none_or(|newest| newest >= from))
+        };
+        next.found.current = next.found.current.map(|hit| hit.carried(shifts));
+        next.found.window = next.found.window.filter(|window| !stale(window.band));
+        next.failed = next.failed.map(|failed| failed.carried(shifts));
         let old_edge = next.found.edge;
         let new_edge = bucket_base(history.live);
         let old_first = next.first;
@@ -1526,6 +1549,7 @@ impl Finding {
         let mut again = next.waiting.take();
         for mut pending in std::mem::take(&mut next.pending) {
             let stands = !wiped
+                && !stale(pending.page.band)
                 && match pending.page.band {
                     Band::Zone { from } => from == new_edge,
                     Band::Bucket(bucket) => below(bucket),
@@ -1567,6 +1591,9 @@ impl Finding {
                 // Asked anew below, where they are still needed.
                 Op::Zone | Op::Count | Op::Fold { .. } => {}
             }
+        }
+        if let Some(Choice::Gone(hit)) = &mut again {
+            *hit = hit.carried(shifts);
         }
         let held = |line: &LineNo| *line >= history.first;
         next.missed = next.missed.filter(held);
@@ -1756,13 +1783,22 @@ impl Finding {
                 reveal = r;
                 pages.extend(p);
             }
-            // The bucket that lost lines is counted again, and the current hit
-            // in it stands on a page without them.
-            let band = Band::Bucket(first_bucket);
-            if trimmed && cut && next.found.past.in_range(first_bucket) {
+            // The bucket that lost lines is counted again, and those whose lines
+            // took other numbers; the current hit in one stands on that page.
+            // What was in the zone before is folded above.
+            let shifted = shifted.map_or(0..0, |from| {
+                from.max(first_bucket)..bucket_of(old_edge.min(new_edge))
+            });
+            let lost =
+                Some(first_bucket).filter(|bucket| trimmed && cut && !shifted.contains(bucket));
+            for bucket in lost.into_iter().chain(shifted) {
+                if !next.found.past.in_range(bucket) {
+                    continue;
+                }
+                let band = Band::Bucket(bucket);
                 let asked = next.pending.iter().any(|pending| pending.page.band == band);
                 pages.extend(match next.found.current {
-                    Some(current) if bucket_of(current.line) == first_bucket => {
+                    Some(current) if bucket_of(current.line) == bucket => {
                         next.ask_validate(band, current)
                     }
                     _ if asked => None,

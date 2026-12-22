@@ -19,8 +19,8 @@ use crate::lines::{
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
     Cell, DisplayRow, DisplayRows, DisplayStop, LineNo, PackJob, PackOutcome, Packed, Row, RowId,
-    RowStart, ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, ShowError, ShownRow, Snapshot,
-    SnapshotPart, Toward,
+    RowStart, ScanStop, ScrollExtent, Seek, SeekFrom, SeekResult, Shift, ShowError, ShownRow,
+    Snapshot, SnapshotPart, Toward,
 };
 
 /// The rows a line pulled back for a resize counts against the limit, by
@@ -389,6 +389,7 @@ impl Screen {
         if split || head {
             self.renumbered = true;
         }
+        self.shift(&pulled, first);
         if weigh {
             self.weigh(&pulled, first);
         }
@@ -401,6 +402,33 @@ impl Screen {
         }
         *saved += count;
         (arrivals, count)
+    }
+
+    /// Notes where `pulled`, oldest first and about to front the ring from
+    /// `base` on, and the ring's lines after them stood: one that wraps goes
+    /// on with the line before it, and any other comes right after that. The
+    /// ring's first line had number `first`.
+    fn shift(&mut self, pulled: &[Pulled], first: u64) {
+        let Some(width) = self.store.as_ref().map(LineStore::width) else {
+            return;
+        };
+        let mut from = (LineNo(first), 0);
+        let mut next = &self.ring.lines[0];
+        let mut shifts = Vec::new();
+        for line in pulled.iter().rev() {
+            let (number, cell) = line.start;
+            let to = if next.wrapped() {
+                (number, cell + line.cells(next, width))
+            } else {
+                (LineNo(number.0 + 1), 0)
+            };
+            shifts.push(Shift { from, to });
+            (from, next) = (line.start, &line.rows[0]);
+        }
+        let to = (LineNo(self.base), 0);
+        shifts.push(Shift { from, to });
+        shifts.retain(|shift| shift.from != shift.to);
+        self.shifts.extend(shifts);
     }
 
     /// Keeps what `pulled`, oldest first and about to front the ring from
@@ -456,9 +484,16 @@ impl Screen {
         let end = self.ring.first_line_end(history);
         let n = end.unwrap_or(history);
         let rows = &self.ring.lines.make_contiguous()[..n];
+        let boundary = store.boundary();
         let Some(returned) = store.return_tail(rows, end.is_some()) else {
             return;
         };
+        // The ring's first line is one with its head again, and what is left of
+        // it starts at the new boundary.
+        let ring = (LineNo(self.base), 0);
+        let joined = boundary.map(|to| Shift { from: ring, to });
+        let left = store.boundary().map(|from| Shift { from, to: ring });
+        self.shifts.extend(joined.into_iter().chain(left));
         self.ring.lines.drain(..n);
         self.departed.add(n);
         if let Returned::Whole { number } = returned {
@@ -1334,6 +1369,11 @@ impl Screen {
     }
 
     // --- Changes --------------------------------------------------------------
+
+    /// Where resizes moved text since the last take, in order.
+    pub(crate) fn take_shifts(&mut self) -> Vec<Shift> {
+        std::mem::take(&mut self.shifts)
+    }
 
     /// The held lines that changed since the last take, sorted, their rows'
     /// bits cleared; returns whether every held line counts as changed.

@@ -37,7 +37,8 @@
 //!   page is answered. A page that passed over a record that cannot be read
 //!   says so, and the count is incomplete.
 //! - **The current hit** is held as itself: output grows the count and
-//!   leaves it where it is. With hits and none current, the newest is; the
+//!   leaves it where it is, and a resize that gives its line another number
+//!   takes it along ([`Hit::carried`]). With hits and none current, the newest is; the
 //!   first one the Find's own reading brings is revealed. A step goes one
 //!   hit older or newer, round both ends, asking only for the page a band
 //!   needs. A hit it cannot show leaves the search at the last one shown:
@@ -60,7 +61,7 @@ use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use keepdeck_vt::{Cluster, LineNo, LineText, Need, ScanStop, Toward, VtEmulator};
+use keepdeck_vt::{Cluster, LineNo, LineText, Need, ScanStop, Shift, Toward, VtEmulator};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -287,6 +288,18 @@ impl Hit {
         TextPoint {
             line: self.line,
             col: self.start,
+        }
+    }
+
+    /// The same text once `shifts` moved it. One that a resize divided goes by
+    /// its start, and is found there no more.
+    pub fn carried(self, shifts: &[Shift]) -> Hit {
+        let place = (self.line, self.start);
+        let (line, start) = shifts.iter().fold(place, |place, shift| shift.carry(place));
+        Hit {
+            line,
+            start,
+            end: start + (self.end - self.start),
         }
     }
 
