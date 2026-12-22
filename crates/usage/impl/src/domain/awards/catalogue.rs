@@ -70,8 +70,8 @@ pub struct Tier {
     pub metric: Metric,
     pub threshold: u64,
     pub rarity: Rarity,
-    /// The how manieth time the top of its ladder is won: it is won again at
-    /// ten times as much, so that the heaviest user has somewhere to go.
+    /// Which time the top of its ladder is won: it is won again at ten times
+    /// as much, so that the heaviest user has somewhere to go.
     pub repeat: Option<u32>,
 }
 

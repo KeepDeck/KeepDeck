@@ -343,6 +343,7 @@ mod tests {
         agent: &'a str,
         session: &'a str,
         workspace: &'a str,
+        workspace_name: &'a str,
         model: &'a str,
         first_at: f64,
         at: f64,
@@ -354,7 +355,7 @@ mod tests {
 
     /// A thousand fresh tokens of one session at `at`.
     fn used(session: &str, at: f64) -> Usage<'_> {
-        Usage { agent: "claude", session, workspace: "ws", model: OPUS, first_at: at, at, input: 1_000.0, output: 0.0, reads: 0.0, calls: 1 }
+        Usage { agent: "claude", session, workspace: "ws", workspace_name: "W", model: OPUS, first_at: at, at, input: 1_000.0, output: 0.0, reads: 0.0, calls: 1 }
     }
 
     fn measured(usage: &[Usage<'_>], zone_name: &str) -> Measured {
@@ -369,7 +370,7 @@ mod tests {
                 total: Some(used.input + used.output + used.reads),
                 ..TokenCounts::default()
             };
-            let place = Place { workspace_id: used.workspace.into(), ..place() };
+            let place = Place { workspace_id: used.workspace.into(), workspace_name: used.workspace_name.into(), ..place() };
             let bucket = Bucket { tokens, count: used.calls, calls: used.calls, first_at: used.first_at, last_at: used.at, place };
             disk.seen.entry(session.clone()).or_insert(used.first_at);
             assert!(disk.buckets.insert((session, slot), bucket).is_none(), "two rows in one place");
@@ -443,12 +444,14 @@ mod tests {
         assert_eq!(measured(&[], "UTC").earned(), BTreeSet::new());
     }
 
-    /// It is no longer the one the figures tell it by.
+    /// The figures take an old number under two names for two workspaces.
     #[test]
     fn a_workspace_is_its_id_whatever_the_figures_make_of_it() {
-        let told = measured(&[used("s", utc(4, 9, 0)), Usage { workspace: "ws-2", ..used("s", utc(4, 10, 0)) }], "UTC");
-        assert_eq!(value(&told, Metric::Workspaces), 2.0);
-        assert_eq!(value(&measured(&[used("s", utc(4, 9, 0)), used("t", utc(9, 10, 0))], "UTC"), Metric::Workspaces), 1.0);
+        let numbered = |workspace_name, at| Usage { workspace: "ws-3", workspace_name, ..used("s", at) };
+        let renamed = [numbered("Old", utc(4, 9, 0)), numbered("New", utc(5, 9, 0))];
+        assert_eq!(value(&measured(&renamed, "UTC"), Metric::Workspaces), 1.0);
+        let two = [used("s", utc(4, 9, 0)), Usage { workspace: "ws-b", ..used("s", utc(4, 10, 0)) }];
+        assert_eq!(value(&measured(&two, "UTC"), Metric::Workspaces), 2.0);
     }
 
     #[test]
