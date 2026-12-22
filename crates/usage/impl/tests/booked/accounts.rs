@@ -3,15 +3,13 @@
 //! can be made. Whatever books when, nothing is counted twice, and what is
 //! booked too low is told beside it.
 
-mod support;
-
 use std::path::Path;
 use std::time::Duration;
 
 use keepdeck_usage::domain::ledger::{Event, TroubleCode};
 use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
-use support::files::*;
-use support::{session, App};
+use crate::support::files::*;
+use crate::support::{session, App};
 
 /// 95 days on: what happened today is forgotten by then.
 const LATER: f64 = TODAY + 95.0 * DAY;

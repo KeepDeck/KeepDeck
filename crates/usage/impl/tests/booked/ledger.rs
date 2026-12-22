@@ -3,11 +3,9 @@
 //! from an agent's file to the page, is the host scenarios' to show
 //! (`usageKept.host.test.ts`).
 
-mod support;
-
 use keepdeck_usage::model::CallTokens;
 use std::path::PathBuf;
-use support::{call, session, total, App};
+use crate::support::{call, session, total, App};
 
 const MINUTE: f64 = 60_000.0;
 /// After the store is made, by any clock it is made at.

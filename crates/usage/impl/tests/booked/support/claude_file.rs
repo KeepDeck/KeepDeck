@@ -49,42 +49,41 @@ pub enum Line {
     Said(f64),
     /// Any other line with a date.
     Dated(f64),
-    /// What the count held of each model, and how many minutes its processes
-    /// ran by then.
-    Total(Vec<CallTokens>, f64),
+    /// What the count held, all of it output of one model, and how many
+    /// minutes its processes ran by then.
+    Total(f64, f64),
+    /// The same of a count of any tokens, by model.
+    Totals(Vec<CallTokens>, f64),
 }
 
-pub use Line::{Dated, Said, Start};
-
-#[allow(non_snake_case)] // It stands among the other lines.
-pub fn Total(held: f64, ran: f64) -> Line {
-    Line::Total(vec![output(held)], ran)
-}
+pub use Line::{Dated, Said, Start, Total, Totals};
 
 impl Line {
     fn date(&self) -> Option<f64> {
         match self {
             Start(_, at) | Said(at) | Dated(at) => Some(minute(*at)),
-            Line::Total(..) => None,
+            Total(..) | Totals(..) => None,
         }
     }
 }
 
 pub fn file_of(began: f64, lines: &[Line]) -> SessionFile {
-    let row = |(n, line): (usize, &Line)| match line {
-        Said(_) | Dated(_) => None,
-        Start(name, at) => Some(FileRow::Start(FileStart { at: Some(minute(*at)), name: (*name).into() })),
-        Line::Total(held, ran) => {
-            // A message is no date to book by.
-            let booked_at = lines[..n].iter().rev().filter(|line| !matches!(line, Said(_))).find_map(Line::date).unwrap();
-            Some(FileRow::Total(FileTotal {
-                began,
-                counts: held.iter().map(|held| UsageCall { at: booked_at, ..total_of(began, 0.0, *held) }).collect(),
-                behind: lines[..n].iter().rev().find_map(Line::date),
-                next: lines[n..].iter().find_map(Line::date),
-                running: Some(ran * MINUTE),
-            }))
-        }
+    let row = |(n, line): (usize, &Line)| {
+        let (held, ran) = match line {
+            Said(_) | Dated(_) => return None,
+            Start(name, at) => return Some(FileRow::Start(FileStart { at: Some(minute(*at)), name: (*name).into() })),
+            Total(held, ran) => (vec![output(*held)], ran),
+            Totals(held, ran) => (held.clone(), ran),
+        };
+        // A message is no date to book by.
+        let booked_at = lines[..n].iter().rev().filter(|line| !matches!(line, Said(_))).find_map(Line::date).unwrap();
+        Some(FileRow::Total(FileTotal {
+            began,
+            counts: held.into_iter().map(|held| UsageCall { at: booked_at, ..total_of(began, 0.0, held) }).collect(),
+            behind: lines[..n].iter().rev().find_map(Line::date),
+            next: lines[n..].iter().find_map(Line::date),
+            running: Some(ran * MINUTE),
+        }))
     };
     SessionFile { rows: lines.iter().enumerate().filter_map(row).collect() }
 }

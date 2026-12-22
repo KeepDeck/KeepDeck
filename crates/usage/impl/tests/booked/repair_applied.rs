@@ -2,8 +2,6 @@
 //! on stores its own code made: everything the user can decide, up to the
 //! file on the disk.
 
-mod support;
-
 use std::collections::BTreeMap;
 
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
@@ -12,9 +10,9 @@ use keepdeck_usage::domain::ledger::{Event, Session};
 use keepdeck_usage::domain::repair::decided::{Decision, Offer, Outcome, Pick};
 use keepdeck_usage::domain::repair::Why;
 use keepdeck_usage::infrastructure::ledger::restore::restore;
-use support::claude_file::*;
-use support::files::*;
-use support::{session, App};
+use crate::support::claude_file::*;
+use crate::support::files::*;
+use crate::support::{session, App};
 
 /// The session looked through by this file: the minute each line's quarter
 /// hour begins, and its output.

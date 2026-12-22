@@ -7,8 +7,6 @@
 //! again. So of a session with a total only what it is and its calls are
 //! compared here.
 
-mod support;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,8 +22,8 @@ use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
 use keepdeck_usage_0_38_9::{self as older, UsageStore};
 use rusqlite::Connection;
 use serde_json::json;
-use support::rows::rows;
-use support::{place, App};
+use crate::support::rows::rows;
+use crate::support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
 const HOUR: f64 = 60.0 * MINUTE;

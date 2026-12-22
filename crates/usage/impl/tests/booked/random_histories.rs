@@ -22,15 +22,13 @@
 //!
 //! What it counted is printed: run it with `--nocapture`.
 
-mod support;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use keepdeck_usage::model::Tally;
 use keepdeck_usage::UsageCall;
-use support::files::*;
-use support::App;
+use crate::support::files::*;
+use crate::support::App;
 
 /// Histories of so many steps, the short ones first: what goes wrong is told
 /// by one of the shortest that shows it.

@@ -1,8 +1,6 @@
 //! Release 0.38.9's own code and today's on one store: brought forward, back
 //! and forward again, and both at once. Nothing is lost or counted twice.
 
-mod support;
-
 use std::path::Path;
 
 use keepdeck_usage::domain::ledger::Event;
@@ -12,7 +10,7 @@ use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
 use keepdeck_usage::model::{CallTokens, InferredBy, TeamPlace};
 use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
-use support::{call, place, session, App};
+use crate::support::{call, place, session, App};
 
 const BOUND: f64 = 4_000_000_000_000.0;
 const AT: f64 = BOUND + 60_000.0;

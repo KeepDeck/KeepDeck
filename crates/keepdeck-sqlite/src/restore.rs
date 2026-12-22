@@ -33,7 +33,9 @@ pub fn set_aside(path: &Path, aside: &Path) -> Result<()> {
 }
 
 /// A database nobody else has open, until this is dropped.
-pub struct Held(#[allow(dead_code)] Connection);
+pub struct Held {
+    _open: Connection,
+}
 
 /// How long another opener may take to let go before it is told as `Busy`.
 const HOLD_TIMEOUT: Duration = Duration::from_secs(2);
@@ -51,7 +53,7 @@ pub fn hold(path: &Path) -> Result<Held> {
     // whole, and not only its writers.
     conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
     conn.execute_batch("BEGIN EXCLUSIVE")?;
-    Ok(Held(conn))
+    Ok(Held { _open: conn })
 }
 
 /// Set a database aside, or go on with it where that was cut short: what of
