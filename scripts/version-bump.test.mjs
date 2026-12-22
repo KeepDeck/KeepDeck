@@ -247,6 +247,12 @@ describe("the script, run in a real repository", () => {
     expect(git(repo, "status", "--porcelain")).toBe("");
   });
 
+  it("counts a merge into main once, whatever its branch had merged itself", () => {
+    repo = gitRepo([initial, { subject: "Merge: feature a", merge: true, nested: true }]);
+    run();
+    expect(readVersions().cargo).toBe("0.1.1");
+  });
+
   it("applies --bump after the merges still pending, and releases it", () => {
     repo = gitRepo([initial, { subject: "Merge: release boundary (minor)", merge: true }]);
     expect(run("--bump", "patch").output).toBe("version=0.2.1\nrelease=true\n");

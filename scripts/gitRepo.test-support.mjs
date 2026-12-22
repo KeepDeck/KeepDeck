@@ -27,10 +27,11 @@ const data = (text) => [`data ${Buffer.byteLength(text)}`, text];
  * A merge brings the change its side commit made, a second earlier when
  * dated. By design its tree lacks the one file only the side commit has, and
  * the `side` branch stays behind: the scripts read neither a merge's whole
- * tree nor the branch list.
+ * tree nor the branch list. `nested` makes the side commit a merge too, of a
+ * part of the work that had a branch of its own.
  *
  * @typedef {{ files?: Record<string, string>, links?: Record<string, string>, remove?: string[] }} GitChange
- * @typedef {GitChange & { subject: string, merge?: boolean, at?: number }} GitStep
+ * @typedef {GitChange & { subject: string, merge?: boolean, nested?: boolean, at?: number }} GitStep
  * @param {GitStep[]} history
  * @returns {string} the repository's directory
  */
@@ -69,11 +70,11 @@ export function gitRepo(history) {
 
   /** @type {number | null} */
   let main = null;
-  for (const { subject, merge = false, at, ...change } of history) {
+  for (const { subject, merge = false, nested = false, at, ...change } of history) {
     const work = { ...change, files: { ...change.files, [`side-${mark}.txt`]: subject } };
-    const side = merge
-      ? commit("refs/heads/side", `work for: ${subject}`, work, at === undefined ? undefined : at - 1, main)
-      : null;
+    const before = at === undefined ? undefined : at - 1;
+    const part = merge && nested ? commit("refs/heads/part", `part of: ${subject}`, {}, before, main) : null;
+    const side = merge ? commit("refs/heads/side", `work for: ${subject}`, work, before, main, part) : null;
     main = commit("refs/heads/main", subject, change, at, main, side);
   }
 
