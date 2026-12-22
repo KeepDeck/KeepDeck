@@ -289,13 +289,13 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-1"));
     expect(open(rows()[0]).getAttribute("aria-pressed")).toBe("true");
     // J walks to the next task, the card following; not while typing.
-    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "j" })));
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyJ", key: "j" })));
     await flush();
     render();
     await flush();
     expect(focus).toEqual(on("task-2"));
     const composer = present(document.querySelector<HTMLTextAreaElement>("textarea"), "the comment field");
-    act(() => void composer.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
+    act(() => void composer.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k", bubbles: true })));
     await flush();
     expect(focus).toEqual(on("task-2"));
   });
@@ -480,6 +480,17 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector("textarea.tasks__detail-title-edit")).toBeNull();
     expect(focus).toEqual(on("task-1"));
+  });
+
+  it("J under a confirm leaves it, and its task, where they are", async () => {
+    focus = on("task-1");
+    await shown(shownAt(2, 1));
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Duplicate").click());
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyJ", key: "j", bubbles: true })));
+    await flush();
+    expect(focus).toEqual(on("task-1"));
+    expect(document.querySelector('.confirm[role="dialog"]')).not.toBeNull();
   });
 
   it("a link to another task takes the confirm with it, and the way back does not bring it again", async () => {

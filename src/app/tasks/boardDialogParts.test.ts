@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { present } from "@keepdeck/plugin-api/testing";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
@@ -11,6 +12,7 @@ import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
 import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
+import { inertBackground } from "../../ui/inertBackground";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { useBoardPosture, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
 
@@ -216,14 +218,60 @@ describe("one send at a time", () => {
 });
 
 describe("J and K", () => {
-  it("walk the list's rows and keep the key from doing anything else", () => {
+  /** The walk over team-1's rows, the dialog's surface being the test's host
+   * with `html` beside the probe. */
+  function walking(html = "") {
     const items = listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NO_QUERY, new Set(), null, new Set());
     const run = vi.fn();
-    mount(() => useRowWalk(initialScreen(null), items, null, run));
-    const key = new KeyboardEvent("keydown", { key: "j", cancelable: true });
-    act(() => window.dispatchEvent(key));
+    const surface = document.body.appendChild(document.createElement("div"));
+    surface.innerHTML = html;
+    onTestFinished(() => surface.remove());
+    mount(() => useRowWalk({ current: surface }, initialScreen(null), items, null, run));
+    const press = (init: KeyboardEventInit, target: EventTarget = document.body) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => void target.dispatchEvent(event));
+      return event;
+    };
+    return { run, press, at: (selector: string) => present(surface.querySelector(selector), selector) };
+  }
+
+  it("walk the list's rows and keep the key from doing anything else, in any layout and case", () => {
+    const { run, press } = walking();
+    const event = press({ code: "KeyJ", key: "j" });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: "row", open: null }));
-    expect(key.defaultPrevented).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    press({ code: "KeyJ", key: "о" });
+    press({ code: "KeyK", key: "Л", shiftKey: true });
+    press({ code: "ArrowDown", key: "ArrowDown" });
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it("do nothing under a layer over the dialog", () => {
+    const { run, press } = walking();
+    const layer = document.body.appendChild(document.createElement("div"));
+    const release = inertBackground(layer);
+    press({ code: "KeyJ", key: "j" });
+    press({ code: "ArrowDown", key: "ArrowDown" });
+    expect(run).not.toHaveBeenCalled();
+    release();
+    layer.remove();
+    press({ code: "KeyJ", key: "j" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("the arrows are an open picker's, and the card's to scroll — focused there, or only pressed", () => {
+    const { run, press, at } = walking(
+      '<button id="picker" aria-haspopup="listbox" aria-expanded="true"></button><button id="row"></button><aside class="tasks__detail"><p>the brief</p></aside>',
+    );
+    const down = { code: "ArrowDown", key: "ArrowDown" };
+    press(down, at("#picker"));
+    press(down, at("aside p"));
+    act(() => void at("aside p").dispatchEvent(pointerEvent("pointerdown")));
+    press(down);
+    expect(run).not.toHaveBeenCalled();
+    act(() => void at("#row").dispatchEvent(pointerEvent("pointerdown")));
+    press(down);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 

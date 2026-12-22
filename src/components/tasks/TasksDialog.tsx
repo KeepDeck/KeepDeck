@@ -67,12 +67,12 @@ function WorkspaceBoard({
   epicFolds,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
-  const board = useBoardDialog(tasks, workspace, stageTeam, focus, onFocus, onClose, now, artifactReads, epicFolds);
+  const surface = useRef<HTMLDivElement>(null);
+  const board = useBoardDialog(tasks, workspace, stageTeam, focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
   // Transfer) owns its Escape, and one press must not peel two layers.
-  const surface = useRef<HTMLDivElement>(null);
   useEscape(board.escape, canClose, surface);
   const view = tasksDialogView({
     ladder: board.ladder,

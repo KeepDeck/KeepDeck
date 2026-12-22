@@ -10,7 +10,7 @@
  * recovered from is the store's own answer, asked while its facts say it is
  * not ready; restoring is the person's act, confirmed.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -185,6 +185,8 @@ export function useBoardDialog(
    * task's attachments. */
   artifactReads: ArtifactsRegistryReadPort,
   epicFolds: EpicFolds,
+  /** The dialog's own node: a key pressed under a layer over it is not its. */
+  surface: RefObject<HTMLElement | null>,
 ) {
   const { feed, doors } = access;
   const workspaceId = workspace?.id ?? null;
@@ -307,7 +309,7 @@ export function useBoardDialog(
     () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
   );
-  useRowWalk(screen, listItems, openId, run);
+  useRowWalk(surface, screen, listItems, openId, run);
   const form = held && teamId !== null ? newTaskFormViewOf(roster, held, teamId, screen.composeEpic) : null;
 
   /** The task `id` as the board on screen holds it. */

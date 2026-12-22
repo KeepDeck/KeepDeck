@@ -455,14 +455,14 @@ export function TaskDetail({
             {/* An icon, explained by its tip — beside the close, its kin. */}
             <TipButton
               size="sm"
-              tip={DIALOG_WORDS.wide(wide)}
+              tip={DIALOG_WORDS.wideTip(wide)}
               label={DIALOG_WORDS.expand}
               expanded={wide}
               onClick={onToggleWide}
             >
               {wide ? <RestoreIcon /> : <MaximizeIcon />}
             </TipButton>
-            <TipButton size="sm" tip={TASK_DETAIL_WORDS.close} onClick={onClose}>
+            <TipButton size="sm" tip={DIALOG_WORDS.closeTip} label={TASK_DETAIL_WORDS.close} onClick={onClose}>
               <CloseIcon />
             </TipButton>
           </span>

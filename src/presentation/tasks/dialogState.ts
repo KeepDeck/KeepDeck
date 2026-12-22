@@ -66,6 +66,9 @@ export function teamControlView(
   return { kind: "none" };
 }
 
+/** The keys that go from task to task. */
+const WALK_HINT = "J / K: next and previous task";
+
 /** The dialog's words: its title, the team pick's name, its two buttons,
  * and the panel head's Expand/Collapse by state. */
 export const DIALOG_WORDS = {
@@ -73,7 +76,10 @@ export const DIALOG_WORDS = {
   team: "Team",
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
-  wide: (wide: boolean) => (wide ? "Collapse" : "Expand"),
+  /** The open task's two window buttons, as their tips say them: what the
+   * press does, then the keys that need no button. */
+  wideTip: (wide: boolean) => `${wide ? "Collapse" : "Expand"} — ${WALK_HINT}`,
+  closeTip: `Close — ${WALK_HINT}`,
   /** The toggle's name — what it IS; its state rides aria-expanded and
    * the tip says what the next press does. */
   expand: "Expand",

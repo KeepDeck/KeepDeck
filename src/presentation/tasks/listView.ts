@@ -269,13 +269,42 @@ export function stepRow(items: readonly ListItem[], openId: string | null, step:
   return rows[Math.min(Math.max(at + step, 0), rows.length - 1)].key;
 }
 
-/** The keys that walk the list, and which way — a bare J or K only, and
- * never while a field has the keys (a comment, a label being typed): a
- * chord (with ⌘, Ctrl or Alt) is a shortcut's, a letter in a field is
- * text. */
-export function rowStepOf(key: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; inField: boolean }): 1 | -1 | null {
+/** A key press as the walk reads it. */
+export interface WalkKey {
+  /** The PHYSICAL key (`KeyboardEvent.code`): on a Cyrillic layout the J
+   * key types "о", and the walk must not depend on the layout. */
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  /** Pressed where text is typed. */
+  inField: boolean;
+  /** Something else has the arrows: it answered the press, or it is an
+   * open picker. */
+  taken: boolean;
+  /** Pressed in the open task's card. */
+  inCard: boolean;
+}
+
+/** The keys that walk the list, and which way: J and the down arrow, K and
+ * the up arrow — never while a field has the keys (a comment, a label being
+ * typed): a chord (with ⌘, Ctrl or Alt) is a shortcut's, a letter in a
+ * field is text. The arrows have other owners too: a picker walks its own
+ * options by them, and in the card they scroll it. */
+export function rowStepOf(key: WalkKey): 1 | -1 | null {
   if (key.metaKey || key.ctrlKey || key.altKey || key.inField) return null;
-  return key.key === "j" ? 1 : key.key === "k" ? -1 : null;
+  switch (key.code) {
+    case "KeyJ":
+      return 1;
+    case "KeyK":
+      return -1;
+    case "ArrowDown":
+      return key.taken || key.inCard ? null : 1;
+    case "ArrowUp":
+      return key.taken || key.inCard ? null : -1;
+    default:
+      return null;
+  }
 }
 
 /** A group's part in a drag in flight — the drag's own rule, asked of the

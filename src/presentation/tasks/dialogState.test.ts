@@ -60,7 +60,8 @@ describe("dialogState", () => {
 
   it("says the bar's and the head's words by state", () => {
     expect([DIALOG_WORDS.title, DIALOG_WORDS.team, DIALOG_WORDS.newTask, DIALOG_WORDS.close]).toEqual(["Tasks", "Team", "+ Task", "Close tasks"]);
-    expect(DIALOG_WORDS.wide(false)).toBe("Expand");
-    expect(DIALOG_WORDS.wide(true)).toBe("Collapse");
+    expect(DIALOG_WORDS.wideTip(false)).toBe("Expand — J / K: next and previous task");
+    expect(DIALOG_WORDS.wideTip(true)).toBe("Collapse — J / K: next and previous task");
+    expect(DIALOG_WORDS.closeTip).toBe("Close — J / K: next and previous task");
   });
 });

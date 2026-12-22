@@ -22,6 +22,7 @@ import {
   type GroupEdge,
   type ListItem,
   type ListRow,
+  type WalkKey,
 } from "./listView";
 import { NO_QUERY, type TaskQuery } from "./queryView";
 import { IDLE, rowGrip, type DragState } from "./rowDrag";
@@ -183,17 +184,27 @@ describe("stepRow — J and K walk the tasks", () => {
     expect(stepRow(items, "task-99", -1)).toBe("task-3");
   });
 
-  it("reads j as down, k as up, anything else as no step", () => {
-    const key = (k: string, over: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; inField: boolean }> = {}) =>
-      rowStepOf({ key: k, metaKey: false, ctrlKey: false, altKey: false, inField: false, ...over });
-    expect(key("j")).toBe(1);
-    expect(key("k")).toBe(-1);
-    expect(key("J")).toBeNull();
+  const key = (code: string, over: Partial<Omit<WalkKey, "code">> = {}) =>
+    rowStepOf({ code, metaKey: false, ctrlKey: false, altKey: false, inField: false, taken: false, inCard: false, ...over });
+
+  it("reads the J key and the down arrow as down, K and the up arrow as up, anything else as no step", () => {
+    expect([key("KeyJ"), key("ArrowDown")]).toEqual([1, 1]);
+    expect([key("KeyK"), key("ArrowUp")]).toEqual([-1, -1]);
+    expect(key("KeyL")).toBeNull();
     // A chord — with any of ⌘, Ctrl, Alt — is a shortcut's; a letter in a field is text.
-    expect(key("j", { metaKey: true })).toBeNull();
-    expect(key("j", { ctrlKey: true })).toBeNull();
-    expect(key("j", { altKey: true })).toBeNull();
-    expect(key("k", { inField: true })).toBeNull();
+    for (const code of ["KeyJ", "KeyK", "ArrowDown", "ArrowUp"]) {
+      expect(key(code, { metaKey: true })).toBeNull();
+      expect(key(code, { ctrlKey: true })).toBeNull();
+      expect(key(code, { altKey: true })).toBeNull();
+      expect(key(code, { inField: true })).toBeNull();
+    }
+  });
+
+  it("leaves the arrows to whoever has them, and to the card they scroll; J and K walk from both", () => {
+    for (const elsewhere of [{ taken: true }, { inCard: true }]) {
+      expect([key("ArrowDown", elsewhere), key("ArrowUp", elsewhere)]).toEqual([null, null]);
+      expect([key("KeyJ", elsewhere), key("KeyK", elsewhere)]).toEqual([1, -1]);
+    }
   });
 });
 

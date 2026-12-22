@@ -5,12 +5,13 @@
  * None of it asks what the board says; reading the board is the caller's
  * (`useBoardDialog`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
 import { useDragManager } from "../../ui/dragManager";
-import { isTypingTarget } from "../../ui/typingTarget";
+import { isBehindModalLayer } from "../../ui/inertBackground";
+import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
 import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
@@ -116,19 +117,41 @@ export function useBoardPosture(epicFolds: EpicFolds) {
   return { folded, foldedEpics, folds, keepPosture };
 }
 
-/** J / K walk the list's rows, the open task following — never while a
- * field has the keys (a comment, a label being typed). */
-export function useRowWalk(screen: ScreenState, listItems: readonly ListItem[], openId: string | null, run: (action: ScreenAction) => unknown): void {
+/** J / K and the arrows walk the list's rows, the open task following —
+ * which press does, `rowStepOf` says. Never under a layer that stands over
+ * the dialog's `surface`: a confirm's task must not change under it. */
+export function useRowWalk(
+  surface: RefObject<HTMLElement | null>,
+  screen: ScreenState,
+  listItems: readonly ListItem[],
+  openId: string | null,
+  run: (action: ScreenAction) => unknown,
+): void {
   const walks = walksRows(screen);
+  // Where the person pressed last. WebKit gives a pressed button or text no
+  // focus, so a key's target is the page then — while the page itself
+  // scrolls what was pressed.
+  const pressed = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      pressed.current = event.target;
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
   useEffect(() => {
     if (!walks) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isBehindModalLayer(surface.current)) return;
+      const at = event.target === document.body ? pressed.current : event.target;
       const step = rowStepOf({
-        key: event.key,
+        code: event.code,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         inField: isTypingTarget(event.target),
+        taken: event.defaultPrevented || isOpenPickerTarget(at),
+        inCard: at instanceof Element && at.closest(".tasks__detail") !== null,
       });
       if (step === null) return;
       const next = stepRow(listItems, openId, step);
@@ -138,7 +161,7 @@ export function useRowWalk(screen: ScreenState, listItems: readonly ListItem[], 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [walks, listItems, openId, run]);
+  }, [surface, walks, listItems, openId, run]);
 }
 
 /** What the drag reads of the board on screen. */

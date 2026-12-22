@@ -137,6 +137,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       1_000,
       artifactReads,
       { folded: [], onChange: vi.fn() },
+      { current: null },
     );
     frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
     return null;
