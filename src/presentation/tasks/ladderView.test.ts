@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LADDER_WORDS, tasksLadderOf } from "./ladderView";
 import type { BoardView } from "./boardView";
-import { loadFaultWords, unreadWords } from "./boardWords";
+import { loadFaultWords, notOnWords, unreadWords } from "./boardWords";
 import { heldAt } from "./published.test-support";
 
 describe("the ladder over what the board publishes", () => {
@@ -12,7 +12,7 @@ describe("the ladder over what the board publishes", () => {
   it("climbs the rungs above the board first: no workspace, the feature off, not turned on (why), on its way, no team", () => {
     const shown = at({ kind: "ready", board });
     expect(tasksLadderOf({ ...top, workspaceId: null, view: shown, refused: null })).toEqual({ kind: "noWorkspace" });
-    expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: "owned elsewhere" });
+    expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: notOnWords("owned elsewhere") });
     expect(tasksLadderOf({ ...top, ownerUp: false, view: shown, refused: null })).toEqual({ kind: "turningOn" });
     // Off outranks what an earlier turn-on was refused with.
     expect(tasksLadderOf({ ...top, wanted: false, ownerUp: false, enableRefusal: "owned elsewhere", view: null, refused: null })).toEqual({ kind: "off" });

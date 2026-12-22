@@ -1,6 +1,6 @@
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 import type { BoardView } from "./boardView";
-import { boardRefusalWords, loadFaultWords, unreadWords } from "./boardWords";
+import { boardRefusalWords, loadFaultWords, notOnWords, unreadWords } from "./boardWords";
 import { BOARD_TELLS_NO_ONE, LOADING, NEW_TASK_LABEL } from "./words";
 
 /**
@@ -43,7 +43,7 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
   if (input.workspaceId === null) return { kind: "noWorkspace" };
   if (!input.ownerUp) {
     if (!input.wanted) return { kind: "off" };
-    return input.enableRefusal !== null ? { kind: "refusal", message: input.enableRefusal } : { kind: "turningOn" };
+    return input.enableRefusal !== null ? { kind: "refusal", message: notOnWords(input.enableRefusal) } : { kind: "turningOn" };
   }
   if (!input.hasTeam) return { kind: "noTeam" };
   if (input.view === null) return input.refused === null ? { kind: "loading" } : { kind: "refusal", message: unreadWords(input.refused) };
