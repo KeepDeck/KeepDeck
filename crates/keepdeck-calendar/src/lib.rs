@@ -43,7 +43,7 @@ impl fmt::Display for Day {
     }
 }
 
-/// The days of a week.
+/// The days of a week, counted from Monday, which is 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weekday {
     Monday,
@@ -59,6 +59,13 @@ impl Day {
     /// None for a date the calendar does not have.
     pub fn new(year: i16, month: i8, day: i8) -> Option<Day> {
         civil::Date::new(year, month, day).ok().map(Day)
+    }
+
+    /// The day written as "2026-12-22"; none for text that names none.
+    pub fn read(text: &str) -> Option<Day> {
+        let day = Day(text.parse().ok()?);
+        // The parser also takes other ways to write one, and a time after it.
+        (day.to_string() == text).then_some(day)
     }
 
     /// The day `at` falls on in `zone`. None for an instant past the years
@@ -89,6 +96,11 @@ impl Day {
             civil::Weekday::Saturday => Weekday::Saturday,
             civil::Weekday::Sunday => Weekday::Sunday,
         }
+    }
+
+    /// The Monday of its week.
+    pub fn monday(self) -> Option<Day> {
+        self.plus(-(self.weekday() as i32))
     }
 
     /// The date `days` later, or earlier for a negative count. Counted on
@@ -236,6 +248,25 @@ mod tests {
         assert_eq!(of.begins(zone), Some(at), "{of:?}");
         assert_eq!(Day::of(at, zone), Some(of));
         assert_eq!(Day::of(at - 1, zone), Some(before));
+    }
+
+    #[test]
+    fn a_day_is_read_as_it_is_written_and_no_other_way() {
+        assert_eq!(Day::read("2026-12-22"), Some(day(2026, 12, 22)));
+        assert_eq!(Day::read(&day(2026, 3, 1).to_string()), Some(day(2026, 3, 1)));
+        for text in ["", "2026-02-29", "20261222", "2026-12-22T10:00:00", " 2026-12-22", "22.12.2026"] {
+            assert_eq!(Day::read(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_week_begins_with_its_monday_also_across_a_new_year() {
+        let monday = day(2026, 12, 28);
+        for days in 0..7 {
+            assert_eq!(monday.plus(days).unwrap().monday(), Some(monday), "{days}");
+        }
+        assert_eq!(day(2027, 1, 4).monday(), Some(day(2027, 1, 4)));
+        assert_eq!(day(2026, 12, 27).monday(), Some(day(2026, 12, 21)));
     }
 
     #[test]

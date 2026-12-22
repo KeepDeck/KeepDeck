@@ -2,12 +2,17 @@
 import type { CalendarDate } from "./CalendarDate";
 import type { UsageFound } from "./UsageFound";
 import type { UsageQuestion } from "./UsageQuestion";
+import type { UsageWeek } from "./UsageWeek";
 
 export type UsageAnswer = { question: UsageQuestion, 
 /**
  * The first and the last day asked for.
  */
 first: CalendarDate, last: CalendarDate, 
+/**
+ * When a week was asked for.
+ */
+week: UsageWeek | null, 
 /**
  * Whether there was any usage then, in the workspace asked for: one that
  * counted no tokens is some.

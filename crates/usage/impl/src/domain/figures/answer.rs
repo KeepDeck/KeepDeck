@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use keepdeck_calendar::{Day, Zone};
 
-use super::ask::{Answer, By, Date, Found, Question, Reply, Step, UsedWorkspace};
+use super::ask::{Answer, By, Found, Question, Reply, Step, UsedWorkspace, WeekAsked};
 use super::compare::compare;
 use super::groups::Grouping;
-use super::spans::{holds_until, spans, Period, Span, Spans};
+use super::spans::{holds_until, spans, week, Date, Period, Span, Spans};
 use super::state::Figures;
 use super::sums::{Entry, Tally};
 use super::timeline::timeline;
@@ -99,13 +99,25 @@ impl<'a> Asked<'a> {
                 Found::Menu { workspaces, sum: grouping.whole().sum() }
             }
         };
+        let week = match self.period {
+            Period::Week { of } => Some(self.week(of)?),
+            _ => None,
+        };
         Some(Answer {
             question: self.question.clone(),
             first: Date(Day::of(current.from, self.zone)?),
             last: Date(Day::of(current.to, self.zone)?),
+            week,
             used: self.rows(current).next().is_some(),
             found,
         })
+    }
+
+    fn week(&self, of: Option<Date>) -> Option<WeekAsked> {
+        let week = week(of, self.now, self.zone)?;
+        let older = self.figures.rows.first().is_some_and(|row| row.at < self.spans.current.from);
+        let before = if older { Some(Date(week.before()?)) } else { None };
+        Some(WeekAsked { monday: Date(week.monday), over: week.over, before })
     }
 
     fn workspace(&self, identity: &Identity) -> Option<UsedWorkspace> {
@@ -241,6 +253,59 @@ mod tests {
         let old = figures(vec![used(at(1, 0, 0) - 200 * DAY, 1.0), used(at(1, 0, 0) - 20 * DAY, 1.0), used(now(), 1.0)]);
         assert_eq!(comparison(asked(&old, totals(month, None))), Comparison::Changed { by: 0.0 });
         assert_eq!(comparison(asked(&old, totals(Period::Last { days: 90 }, None))), Comparison::NothingBefore);
+    }
+
+    fn this_week() -> Period {
+        Period::Week { of: None }
+    }
+
+    #[test]
+    fn a_week_is_compared_only_if_all_of_the_one_before_was_booked() {
+        let begun = |began: i64| {
+            let rows = vec![used(began, 1.0), used(at(17, 9, 0), 1.0), used(at(21, 9, 0), 3.0)];
+            comparison(asked(&figures(rows), totals(this_week(), None)))
+        };
+        assert_eq!(begun(at(16, 0, 0)), Comparison::LedgerTooYoung, "it begins in the middle of it");
+        assert_eq!(begun(at(14, 0, 1)), Comparison::LedgerTooYoung);
+        assert_eq!(begun(at(14, 0, 0)), Comparison::Changed { by: 2.0 }, "up to Tuesday at this time");
+    }
+
+    #[test]
+    fn a_week_says_which_it_is_and_whether_there_is_one_before_it() {
+        let told = |rows: &[Entry], of: Option<i8>| {
+            let answer = asked(&figures(rows.to_vec()), totals(Period::Week { of: of.map(date) }, None));
+            let week = answer.week.expect("a week was asked for");
+            (week.monday, week.over, week.before, answer.first, answer.last)
+        };
+        // Its first row is of Wednesday the 9th.
+        let rows = [used(at(9, 9, 0), 1.0), used(now(), 1.0)];
+        assert_eq!(told(&rows, None), (date(21), false, Some(date(14)), date(21), date(22)));
+        assert_eq!(told(&rows, Some(14)), (date(14), true, Some(date(7)), date(14), date(20)), "an empty week is one too");
+        assert_eq!(told(&rows, Some(7)), (date(7), true, None, date(7), date(13)), "to the week of the first row and no further");
+        assert_eq!(told(&[], None).2, None);
+        assert_eq!(told(&[used(at(23, 9, 0), 1.0)], None).2, None, "a row dated ahead");
+        assert_eq!(told(&[used(at(21, 0, 0), 1.0)], None).2, None);
+        assert_eq!(told(&[used(at(21, 0, 0) - 1, 1.0)], None).2, Some(date(14)));
+        assert_eq!(asked(&figures(rows.to_vec()), totals(WEEK, None)).week, None, "seven days are no week of the calendar");
+    }
+
+    #[test]
+    fn weeks_of_days_have_each_day_once_also_where_the_clock_changes() {
+        let berlin = Zone::named("Europe/Berlin").unwrap();
+        for (today, changed, first, count) in [((2026, 12, 22), (2026, 10, 25), (2026, 8, 24), 121), ((2027, 4, 4), (2027, 3, 28), (2026, 11, 30), 126)] {
+            let day = |(year, month, day)| Day::new(year, month, day).unwrap();
+            let local = |day: Day, hour| day.at(Clock::new(hour, 30).unwrap(), &berlin).unwrap();
+            let rows = vec![used(local(day(changed), 0), 1.0), used(local(day(changed), 23), 2.0)];
+            let question = days(Period::Weeks { count: 18 }, None);
+            let answer = answer(&figures(rows), &[question], local(day(today), 12), &berlin).unwrap().answers.remove(0);
+            let Found::Timeline { steps } = answer.found else { panic!() };
+            let told: Vec<Day> = steps.iter().map(|step| step.day.0).collect();
+            let each: Vec<Day> = (0..count).map(|later| day(first).plus(later).unwrap()).collect();
+            assert_eq!(told, each);
+            assert_eq!((told.last(), answer.week), (Some(&day(today)), None));
+            let used: Vec<_> = steps.iter().filter(|step| step.sum.tokens > 0.0).map(|step| (step.day.0, step.sum.tokens)).collect();
+            assert_eq!(used, [(day(changed), 3.0)]);
+        }
     }
 
     #[test]

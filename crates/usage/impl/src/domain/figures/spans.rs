@@ -6,8 +6,26 @@
 //! and nothing else.
 
 use keepdeck_calendar::{Clock, Day, Hour, Zone};
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
+
+/// A day of the reader's calendar: "2026-12-22".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, TS)]
+#[ts(export, export_to = "usage/", rename = "CalendarDate", type = "string")]
+pub struct Date(pub Day);
+
+impl Serialize for Date {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Date {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Date, D::Error> {
+        let text = String::deserialize(from)?;
+        Day::read(&text).map(Date).ok_or_else(|| de::Error::invalid_value(de::Unexpected::Str(&text), &"a date like 2026-12-22"))
+    }
+}
 
 /// A period by its name, on the reader's calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -19,6 +37,11 @@ pub enum Period {
     Last { days: u16 },
     /// Everything the ledger holds.
     All,
+    /// The calendar week, from Monday, that a date lies in: this one for
+    /// none, and for one ahead of it.
+    Week { of: Option<Date> },
+    /// So many calendar weeks, this one among them.
+    Weeks { count: u16 },
 }
 
 /// From one instant to another, both of them in it.
@@ -46,20 +69,66 @@ pub struct Spans {
 ///
 /// The prior span is the same number of calendar days just before, up to the
 /// same clock time of its last day: what was used by ten to three is set
-/// against what was used by ten to three, however long either day is.
+/// against what was used by ten to three, however long either day is. A week
+/// that is over is set against the whole week before it.
 pub fn spans(period: Period, now: i64, began: Option<i64>, zone: &Zone) -> Option<Spans> {
-    let days = match period {
-        Period::Today => 1,
-        Period::Last { days } => i32::from(days.max(1)),
+    let today = Day::of(now, zone)?;
+    match period {
+        Period::Today => up_to_now(now, today, today, 1, zone),
+        Period::Last { days } => {
+            let days = i32::from(days.max(1));
+            up_to_now(now, today, today.plus(1 - days)?, days, zone)
+        }
         Period::All => {
             let from = began.map_or(now, |began| began.min(now));
-            return Some(Spans { current: Span { from, to: now }, prior: None });
+            Some(Spans { current: Span { from, to: now }, prior: None })
         }
-    };
-    let today = Day::of(now, zone)?;
-    let first = today.plus(1 - days)?;
+        Period::Week { of } => {
+            let Week { monday, over } = week(of, now, zone)?;
+            if !over {
+                return up_to_now(now, today, monday, WEEK_DAYS, zone);
+            }
+            let whole = |monday: Day| Some(Span { from: monday.begins(zone)?, to: monday.plus(WEEK_DAYS)?.begins(zone)? - 1 });
+            Some(Spans { current: whole(monday)?, prior: Some(whole(monday.plus(-WEEK_DAYS)?)?) })
+        }
+        Period::Weeks { count } => {
+            let first = today.monday()?.plus(WEEK_DAYS * (1 - i32::from(count.max(1))))?;
+            Some(Spans { current: Span { from: first.begins(zone)?, to: now }, prior: None })
+        }
+    }
+}
+
+/// From `first` up to `now`, and the same so many `days` earlier.
+fn up_to_now(now: i64, today: Day, first: Day, days: i32, zone: &Zone) -> Option<Spans> {
     let prior = Span { from: first.plus(-days)?.begins(zone)?, to: by_the_same_clock(now, today, -days, zone)? };
     Some(Spans { current: Span { from: first.begins(zone)?, to: now }, prior: Some(prior) })
+}
+
+const WEEK_DAYS: i32 = 7;
+
+/// A week of the calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Week {
+    pub monday: Day,
+    /// It is not the one of `now`.
+    pub over: bool,
+}
+
+impl Week {
+    /// The Monday of the week before.
+    pub fn before(&self) -> Option<Day> {
+        self.monday.plus(-WEEK_DAYS)
+    }
+}
+
+/// The week `of` lies in, as [`Period::Week`] says.
+pub fn week(of: Option<Date>, now: i64, zone: &Zone) -> Option<Week> {
+    let this = Day::of(now, zone)?.monday()?;
+    let monday = match of {
+        Some(Date(day)) => day.monday()?.min(this),
+        None => this,
+    };
+    Some(Week { monday, over: monday < this })
 }
 
 /// The last instant, so many `days` from `today`, that the clock has come to
@@ -218,6 +287,94 @@ mod tests {
                 assert!(ends.is_sorted(), "{name} {day:?} {period:?}");
             }
         }
+    }
+
+    fn day(year: i16, month: i8, day: i8) -> Day {
+        Day::new(year, month, day).unwrap()
+    }
+
+    fn moment(zone: &Zone, day: Day, (hour, minute): (i8, i8)) -> i64 {
+        day.at(Clock::new(hour, minute).unwrap(), zone).unwrap()
+    }
+
+    fn week_of(of: Option<Day>, now: i64, zone: &Zone) -> Spans {
+        spans(Period::Week { of: of.map(Date) }, now, Some(0), zone).unwrap()
+    }
+
+    fn from_to(zone: &Zone, from: Day, to: i64) -> Span {
+        Span { from: from.begins(zone).unwrap(), to }
+    }
+
+    #[test]
+    fn a_week_that_goes_on_is_compared_up_to_the_same_weekday_and_clock_time() {
+        let berlin = zone("Europe/Berlin");
+        // The clock changes on the first and the third of these Sundays.
+        for sunday in [day(2026, 10, 25), day(2026, 11, 1), day(2027, 3, 28), day(2027, 4, 4)] {
+            let before = |days: i32| sunday.plus(-days).unwrap();
+            let now = moment(&berlin, sunday, (12, 0));
+            let current = from_to(&berlin, before(6), now);
+            let prior = from_to(&berlin, before(13), moment(&berlin, before(7), (12, 0)));
+            assert_eq!(week_of(None, now, &berlin), Spans { current, prior: Some(prior) }, "{sunday}");
+        }
+        // The Sunday before had no half past two: up to the jump.
+        let prior = week_of(None, moment(&berlin, day(2027, 4, 4), (2, 30)), &berlin).prior.unwrap();
+        assert_eq!(prior.to, moment(&berlin, day(2027, 3, 28), (3, 0)));
+    }
+
+    #[test]
+    fn a_week_that_is_over_is_set_against_the_whole_week_before() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 11, 5), (10, 0));
+        let whole = |monday: Day| from_to(&berlin, monday, monday.plus(7).unwrap().begins(&berlin).unwrap() - 1);
+        let (current, prior) = (whole(day(2026, 10, 26)), whole(day(2026, 10, 19)));
+        assert_eq!(week_of(Some(day(2026, 10, 26)), now, &berlin), Spans { current, prior: Some(prior) });
+        assert_eq!((prior.to + 1 - prior.from) / HOUR, 7 * 24 + 1, "the clock was set back in it");
+        // That lasts: a row of then neither enters nor leaves it.
+        let spans_at = |at| spans(Period::Week { of: Some(Date(day(2026, 10, 26))) }, at, Some(0), &berlin);
+        let rows = [moment(&berlin, day(2026, 10, 22), (11, 0))];
+        assert_eq!(holds_until(now, spans_at, false, rows.iter().copied(), &berlin), day(2026, 11, 6).begins(&berlin));
+    }
+
+    #[test]
+    fn a_week_begins_with_the_first_instant_of_its_monday_also_across_a_new_year() {
+        let berlin = zone("Europe/Berlin");
+        let monday = day(2026, 12, 21).begins(&berlin).unwrap();
+        let before = day(2026, 12, 14).begins(&berlin).unwrap();
+        let spans = week_of(None, monday, &berlin);
+        assert_eq!(spans, Spans { current: Span { from: monday, to: monday }, prior: Some(Span { from: before, to: before }) });
+        assert_eq!(week_of(None, monday - 1, &berlin).current, Span { from: before, to: monday - 1 });
+
+        let now = moment(&berlin, day(2027, 1, 2), (9, 0));
+        assert_eq!(week_of(None, now, &berlin).current, from_to(&berlin, day(2026, 12, 28), now));
+    }
+
+    #[test]
+    fn a_week_is_named_by_any_of_its_days_and_one_ahead_is_this_one() {
+        let utc = zone("UTC");
+        let now = moment(&utc, day(2026, 12, 22), (9, 0));
+        let of = |named| week(Some(Date(named)), now, &utc).unwrap();
+        let (this, last) = (Week { monday: day(2026, 12, 21), over: false }, Week { monday: day(2026, 12, 14), over: true });
+        assert_eq!(week(None, now, &utc), Some(this));
+        assert_eq!([day(2026, 12, 14), day(2026, 12, 17), day(2026, 12, 20)].map(of), [last; 3]);
+        assert_eq!([day(2026, 12, 21), day(2026, 12, 27), day(2026, 12, 28), day(2028, 1, 1)].map(of), [this; 4]);
+    }
+
+    #[test]
+    fn what_a_week_is_compared_with_grows_as_the_week_goes_on() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 12, 23), (14, 0));
+        let row = moment(&berlin, day(2026, 12, 16), (15, 0));
+        assert_eq!(until(Period::Week { of: None }, now, &[row], &berlin), moment(&berlin, day(2026, 12, 23), (15, 0)));
+    }
+
+    #[test]
+    fn so_many_weeks_are_whole_ones_up_to_now_and_have_nothing_before_them() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 12, 22), (9, 0));
+        let of = |count| spans(Period::Weeks { count }, now, Some(0), &berlin).unwrap();
+        assert_eq!(of(18), Spans { current: from_to(&berlin, day(2026, 8, 24), now), prior: None });
+        assert_eq!(of(1).current, from_to(&berlin, day(2026, 12, 21), now));
+        assert_eq!(of(0), of(1));
     }
 
     /// At midnight of the 30th the clock goes back to 23:00 of the 29th.

@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use keepdeck_calendar::{Day, Hour, Zone};
 
-use super::ask::{AgentAmount, Date, Step, StepHour, StepSum};
-use super::spans::Span;
+use super::ask::{AgentAmount, Step, StepHour, StepSum};
+use super::spans::{Date, Span};
 use super::sums::{Entry, Measure, Tally};
 
 struct Begun<'a> {

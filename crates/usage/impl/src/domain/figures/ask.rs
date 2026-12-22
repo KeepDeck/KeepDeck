@@ -2,12 +2,11 @@
 //! reader's calendar, never instants to be cut into days, and codes, never
 //! sentences.
 
-use keepdeck_calendar::Day;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::compare::Comparison;
-use super::spans::Period;
+use super::spans::{Date, Period};
 use super::sums::{Measure, Sum};
 use crate::domain::places::Identity;
 
@@ -57,17 +56,6 @@ pub enum Step {
     Day,
 }
 
-/// A day of the reader's calendar: "2026-12-22".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, TS)]
-#[ts(export, export_to = "usage/", rename = "CalendarDate", type = "string")]
-pub struct Date(pub Day);
-
-impl Serialize for Date {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(&self.0)
-    }
-}
-
 /// The answers to questions asked together: all from one state of the
 /// ledger, at one moment and in one zone.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -100,10 +88,24 @@ pub struct Answer {
     /// The first and the last day asked for.
     pub first: Date,
     pub last: Date,
+    /// When a week was asked for.
+    pub week: Option<WeekAsked>,
     /// Whether there was any usage then, in the workspace asked for: one that
     /// counted no tokens is some.
     pub used: bool,
     pub found: Found,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageWeek")]
+pub struct WeekAsked {
+    pub monday: Date,
+    /// All of it is told, not only what there is so far.
+    pub over: bool,
+    /// The Monday of the week before; none when nothing in the ledger is
+    /// older than this one.
+    pub before: Option<Date>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -210,6 +212,7 @@ pub struct MenuLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepdeck_calendar::Day;
     use serde_json::json;
 
     #[test]
@@ -224,6 +227,16 @@ mod tests {
             read(json!({ "kind": "groups", "by": "workspace", "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 } })),
             Question::Groups { by: By::Workspace, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 } }
         );
+        let monday = Date(Day::new(2026, 12, 21).unwrap());
+        for (span, period) in [
+            (json!({ "kind": "week", "of": "2026-12-21" }), Period::Week { of: Some(monday) }),
+            (json!({ "kind": "week", "of": null }), Period::Week { of: None }),
+            (json!({ "kind": "weeks", "count": 18 }), Period::Weeks { count: 18 }),
+        ] {
+            assert_eq!(read(json!({ "kind": "menu", "span": span, "measure": "tokens" })), Question::Menu { span: period, measure: Measure::Tokens });
+        }
+        let no_date = json!({ "kind": "menu", "span": { "kind": "week", "of": "2026-02-30" }, "measure": "tokens" });
+        assert!(serde_json::from_value::<Question>(no_date).is_err());
         assert_eq!(read(json!({ "kind": "menu", "span": { "kind": "all" }, "measure": "tokens" })), Question::Menu { span: Period::All, measure: Measure::Tokens });
     }
 
