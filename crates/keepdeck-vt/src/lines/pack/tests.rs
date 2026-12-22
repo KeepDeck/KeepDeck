@@ -15,6 +15,10 @@ fn shapes() -> Box<[Shape]> {
     .into_boxed_slice()
 }
 
+fn body(made: u64) -> Box<[u8]> {
+    format!("body {made}").into_bytes().into_boxed_slice()
+}
+
 fn packed(made: u64) -> (Vec<u8>, Box<[u8]>) {
     let raw = format!("body {made}").into_bytes();
     let job = PackJob {
@@ -191,7 +195,6 @@ fn a_look_at_shapes_that_is_no_use_changes_no_eviction() {
 #[test]
 fn shapes_read_again_beside_their_body_leave_the_ones_awaited_before_protected() {
     let (awaited, beside) = (1, 2);
-    let body = |made: u64| format!("body {made}").into_bytes().into_boxed_slice();
     let mut cache = Cache::default();
     cache.keep_shapes(awaited, shapes());
     cache.protect(beside, body(beside), shapes());
@@ -213,4 +216,27 @@ fn shapes_read_again_beside_their_body_leave_the_ones_awaited_before_protected()
             "body {made} left its shapes"
         );
     }
+}
+
+/// Shapes kept apart take the protection from the ones kept so before: as
+/// bodies leave their shapes behind, those leave first, and the new ones stay
+/// though they are the oldest then. A block that leaves the store takes both
+/// its shapes and their protection along.
+#[test]
+fn the_protection_of_shapes_goes_to_the_next_kept_apart_and_with_their_block() {
+    let (before, awaited) = (1, 2);
+    let mut cache = Cache::default();
+    cache.keep_shapes(before, shapes());
+    cache.keep_shapes(awaited, shapes());
+    // Bodies 3 to 6 leave their shapes: the last two find no free place.
+    for made in 3..11 {
+        cache.protect(made, body(made), shapes());
+    }
+    assert!(cache.peek_shapes(before).is_none(), "protected no more");
+    assert!(cache.peek_shapes(3).is_none(), "then the next oldest");
+    assert!(cache.peek_shapes(awaited).is_some(), "the awaited stay");
+
+    cache.forget(awaited);
+    assert!(cache.peek_shapes(awaited).is_none(), "forgotten");
+    assert_eq!(cache.awaited, None, "nothing is protected in their place");
 }
