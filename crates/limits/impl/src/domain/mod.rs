@@ -6,9 +6,13 @@
 //! - [`window`] — where a window lies on the calendar;
 //! - [`series`] — its readings over time, and where one run of it ends;
 //! - [`forecast`] — whether it lasts until its reset;
+//! - [`judgement`] — what is said of every known limit at one instant;
+//! - [`alarms`] — the machine that tells of a limit about to run out;
 //! - [`port`] — what the limits need from the world.
 
+pub mod alarms;
 pub mod forecast;
+pub mod judgement;
 pub mod peaks;
 pub mod port;
 pub mod reading;
