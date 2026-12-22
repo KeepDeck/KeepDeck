@@ -4,9 +4,10 @@
 //! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
 //! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
 //! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks
-//! while the board is on, and ⌘, opens Settings. The default menu binds ⌘W to "Close Window", and macOS
-//! resolves menu accelerators before the webview ever sees the key — so the
-//! deck can only own these chords by owning the menu.
+//! while the board is on, and ⌘, opens Settings. The default menu binds ⌘W
+//! to "Close Window", and macOS resolves menu accelerators before the
+//! webview ever sees the key — so the deck can only own these chords by
+//! owning the menu.
 //! The custom items don't act here: each is told to the webview as the one
 //! menu event, its action the payload, and the React side — which knows
 //! what's open, selected, or at cap — acts on it.
