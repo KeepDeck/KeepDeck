@@ -184,3 +184,33 @@ fn a_look_at_shapes_that_is_no_use_changes_no_eviction() {
         }
     }
 }
+
+/// Shapes read again for a block whose body has its own are not kept apart,
+/// so they take no protection from the ones kept so before: those stay while
+/// bodies leave their shapes behind, more of them than there are places.
+#[test]
+fn shapes_read_again_beside_their_body_leave_the_ones_awaited_before_protected() {
+    let (awaited, beside) = (1, 2);
+    let body = |made: u64| format!("body {made}").into_bytes().into_boxed_slice();
+    let mut cache = Cache::default();
+    cache.keep_shapes(awaited, shapes());
+    cache.protect(beside, body(beside), shapes());
+    cache.keep_shapes(beside, shapes());
+    for made in 3..10 {
+        cache.protect(made, body(made), shapes());
+    }
+    for made in beside..10 {
+        assert_eq!(cache.get(made).is_some(), made >= 6, "body {made}");
+    }
+    assert!(cache.peek_shapes(awaited).is_some(), "the awaited stay");
+    assert!(
+        cache.peek_shapes(beside).is_none(),
+        "the oldest of the others left in their place"
+    );
+    for made in 3..6 {
+        assert!(
+            cache.peek_shapes(made).is_some(),
+            "body {made} left its shapes"
+        );
+    }
+}

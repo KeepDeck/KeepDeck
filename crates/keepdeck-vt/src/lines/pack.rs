@@ -163,8 +163,9 @@ pub(super) struct Cache {
     protected: Option<u64>,
     /// The least recently used first.
     geometry: Vec<GeometryEntry>,
-    /// The block whose shapes came from disk alone last, while they are kept
-    /// in `geometry`: they do not leave for those of a body that left.
+    /// The block whose shapes, read from disk alone, were kept in `geometry`
+    /// last, while they are there: they do not leave for those of a body that
+    /// left.
     awaited: Option<u64>,
 }
 
@@ -295,14 +296,14 @@ impl Cache {
 
     /// Keeps verified geometry shapes for block `made` without touching any
     /// cached body, awaited in place of the ones before, which may leave for
-    /// them; a body that has its shapes needs no others.
+    /// them. A body that has its shapes needs no others: nothing changes
+    /// then, and the ones awaited before still are.
     pub(super) fn keep_shapes(&mut self, made: u64, shapes: Box<[Shape]>) {
-        self.remove_geometry(made);
-        let apart = self.body_shapes(made).is_none();
-        self.awaited = apart.then_some(made);
-        if apart {
-            self.insert_geometry(made, shapes);
+        if self.body_shapes(made).is_some() {
+            return;
         }
+        self.awaited = Some(made);
+        self.insert_geometry(made, shapes);
     }
 
     /// The cached body for `made` and its shapes, only together: none for a
