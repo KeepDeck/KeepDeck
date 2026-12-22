@@ -14,6 +14,7 @@ import {
   type WorkspacePatch,
   type WorkspacePlace,
   type WorkspaceUpdateResult,
+  type TasksBy,
 } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { JournalRecords } from "../domain/journal";
@@ -153,6 +154,7 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "setDockTab", wsId, tabId }),
     setRecentTasks: (wsId: string, uids: readonly string[]) =>
       dispatch({ type: "setRecentTasks", wsId, uids }),
+    setTasksBy: (wsId: string, by: TasksBy) => dispatch({ type: "setTasksBy", wsId, by }),
     setFoldedEpics: (wsId: string, uids: readonly string[]) =>
       dispatch({ type: "setFoldedEpics", wsId, uids }),
     setFoldedGroups: (wsId: string, list: string, groups: readonly string[]) =>

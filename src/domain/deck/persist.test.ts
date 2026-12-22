@@ -1054,6 +1054,13 @@ describe("a workspace's view, inside it (v12)", () => {
     expect(JSON.parse(serializeDeck(deck.state)).workspaces[0].view).toEqual({ recentTasks: ["u-1", "u-2"], fromLater: { kept: true } });
   });
 
+  it("keeps what the Tasks list is grouped by; a file from before, and a word it does not know, read as by status", () => {
+    const deck = okDeck(doc([ws("ws-1", { tasksBy: "parent" }), ws("ws-2", { foldedEpics: ["u-3"] }), ws("ws-3", { tasksBy: "moon" }), ws("ws-4", { tasksBy: "status" })]));
+    expect(deck.state.viewByWs).toEqual({ "ws-1": { tasksBy: "parent" }, "ws-2": { foldedEpics: ["u-3"] } });
+    const saved = JSON.parse(serializeDeck(deck.state)).workspaces.map((one: { view?: unknown }) => one.view);
+    expect(saved).toEqual([{ tasksBy: "parent" }, { foldedEpics: ["u-3"] }, undefined, undefined]);
+  });
+
   it("keeps the groups folded on each team's board — none folded is a choice too — and drops a team the workspace has not", () => {
     const folded = { "team-ws-1": ["todo", 7, "", "parked", "todo"], "team-gone": ["done"] };
     const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [], all: ["done"] } })]));

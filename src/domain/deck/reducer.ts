@@ -60,7 +60,7 @@ import {
 import { liveSpotlights, toggledSpotlight } from "./spotlights";
 
 export type { DeckAction } from "./reducerActions";
-export { ALL_TEAMS } from "./workspaceView";
+export { ALL_TEAMS, type TasksBy } from "./workspaceView";
 export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
 
 /**
@@ -341,6 +341,9 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setViewField(state.viewByWs, action.wsId, "foldedEpics", action.uids.length > 0 ? action.uids : undefined),
       );
+    case "setTasksBy":
+      if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
+      return withView(state, setViewField(state.viewByWs, action.wsId, "tasksBy", action.by === "status" ? undefined : action.by));
     case "setRecentTasks":
       if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
       return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));
