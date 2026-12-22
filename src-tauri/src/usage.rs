@@ -1,5 +1,6 @@
-//! The usage ledger's doors for the page: its figures told down a channel,
-//! and what the page's agents did handed over. The ledger — its machine, its
+//! The usage ledger's doors for the page: how it stands told down a channel,
+//! its figures answered when asked for, and what the page's agents did handed
+//! over. The ledger — its machine, its
 //! store in the KeepDeck home, every rule — is `keepdeck-usage`.
 
 use std::collections::BTreeSet;
@@ -58,9 +59,9 @@ impl Page for PageChannel {
     }
 }
 
-/// The page's channel for the ledger: all of it, then every change, and what
-/// the user is to be told. Off the main thread, for all of it is told at
-/// once.
+/// The page's channel for the ledger: how it stands, now and with every
+/// change, and what the user is to be told. Off the main thread, for it waits
+/// while a change is being told.
 #[tauri::command(async)]
 pub fn usage_subscribe(state: State<'_, UsageState>, on_usage: Channel<UsageTold>) {
     if let Some(usage) = &state.usage {
