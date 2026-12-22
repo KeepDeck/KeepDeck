@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::domain::booking::account::Account;
+use crate::domain::booking::runs::Runs;
 use crate::domain::booking::{Entry, Kept, KnownCall, SessionCall};
 use crate::domain::model::{CallTokens, Tally, TokenCounts, UsageCall};
 
@@ -37,7 +38,7 @@ pub fn call(id: &str, at: f64, output: f64) -> UsageCall {
 
 /// The total of the count that began then: one count, one id.
 pub fn total(at: f64, began: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began, until: None }), ..call(&format!("total {began}"), at, output) }
+    UsageCall { tally: Some(Tally { began, ..Tally::default() }), ..call(&format!("total {began}"), at, output) }
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +57,7 @@ pub struct Disk {
     pub seen: BTreeMap<Session, f64>,
     pub calls: BTreeMap<Key, Remembered>,
     pub accounts: BTreeMap<Key, (Session, Account)>,
+    pub runs: BTreeMap<Session, Runs>,
     pub buckets: BTreeMap<(Session, Slot), Bucket>,
     pub unreadable: BTreeMap<(Session, Slot), i64>,
     pub count_sum: Option<i64>,
@@ -81,6 +83,7 @@ impl Default for Disk {
             seen: BTreeMap::new(),
             calls: BTreeMap::new(),
             accounts: BTreeMap::new(),
+            runs: BTreeMap::new(),
             buckets: BTreeMap::new(),
             unreadable: BTreeMap::new(),
             count_sum: None,
@@ -108,6 +111,7 @@ impl Disk {
             newest_call: self.calls.values().filter(|call| call.session == *session).map(|call| call.at).reduce(f64::max),
             buckets: self.buckets.iter().filter(|((of, _), _)| of == session).map(|((_, slot), bucket)| (slot.clone(), bucket.clone())).collect(),
             accounts: self.accounts.iter().filter(|(_, (of, _))| of == session).map(|(key, (_, account))| (*key, account.clone())).collect(),
+            runs: self.runs.get(session).cloned().unwrap_or_default(),
         };
         Contents {
             sessions: self.seen.iter().map(|(session, at)| (session.clone(), Arc::new(spent(session, *at)))).collect(),
@@ -185,6 +189,9 @@ impl Disk {
                 }
                 for change in &booking.changes.accounts {
                     self.accounts.insert(change.key, (booking.session.clone(), change.account.clone()));
+                }
+                for change in &booking.changes.runs {
+                    self.runs.entry(booking.session.clone()).or_default().keep(change.process);
                 }
                 for (slot, bucket) in &booking.buckets {
                     self.buckets.insert((booking.session.clone(), slot.clone()), bucket.clone());

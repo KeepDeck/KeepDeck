@@ -26,6 +26,7 @@ use super::prices;
 use super::LOG;
 use crate::domain::booking::account::{Account, AccountChange, Amounts};
 use crate::domain::booking::amount::Amount;
+use crate::domain::booking::runs::{Process, RunChange, Runs};
 use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
@@ -132,7 +133,7 @@ impl Store {
         let mut rows = tx.prepare("SELECT id, agent, session_id, first_seen FROM session")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
-            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new() };
+            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new(), runs: Runs::default() };
             sessions.insert(row.get(0)?, (Session { agent: row.get(1)?, id: row.get(2)? }, spent));
         }
         let mut rows = tx.prepare("SELECT session, MAX(at) FROM call GROUP BY session")?;
@@ -166,6 +167,11 @@ impl Store {
         for (session, key, account) in accounts(&tx)? {
             if let Some((_, spent)) = sessions.get_mut(&session) {
                 spent.accounts.insert(key, account);
+            }
+        }
+        for (session, process) in processes(&tx)? {
+            if let Some((_, spent)) = sessions.get_mut(&session) {
+                spent.runs.keep(process);
             }
         }
         let held_back = match has_table(&tx, "set_aside")? {
@@ -349,6 +355,10 @@ impl Store {
                 tx.prepare_cached(keep)?.execute(row)?;
             }
         }
+        for RunChange { process: Process { count, running, ended, until, begun }, .. } in changes.runs.iter().filter(|_| self.migrated) {
+            let keep = "INSERT OR REPLACE INTO run (session, began, running, ended, until, begun) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+            tx.prepare_cached(keep)?.execute(params![id, count, running, ended, until, begun])?;
+        }
         let place = json(place)?;
         for entry in &changes.entries {
             let event = "INSERT OR IGNORE INTO event (event_id, session, occurred_at, captured_at, model, mode, tier, place, tokens, calls)
@@ -399,6 +409,20 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
         Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))
     })?;
     Ok(accounts.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Every process of a count, with its session.
+fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
+    if !has_table(tx, "run")? {
+        return Ok(Vec::new());
+    }
+    let mut rows = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
+    let process = |row: &Row<'_>| {
+        let process = Process { count: row.get(1)?, running: row.get(2)?, ended: row.get(3)?, until: row.get(4)?, begun: row.get(5)? };
+        Ok((row.get(0)?, process))
+    };
+    let processes = rows.query_map([], process)?;
+    Ok(processes.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Of a row of its key, date, model and tokens.

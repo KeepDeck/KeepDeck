@@ -4,7 +4,7 @@ mod teams;
 
 use super::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
 use super::*;
-use crate::domain::model::UsageCall;
+use crate::domain::model::{Tally, UsageCall};
 use keepdeck_fsm::Work;
 
 fn batch(id: &str, at: f64, calls: Vec<UsageCall>) -> Event {
@@ -446,6 +446,30 @@ fn a_batch_whose_last_write_landed_unheard_is_not_set_aside_as_well() {
     assert_eq!((disk.output("s"), disk.aside.len(), run.state.queue.len()), (140.0, 0, 0));
     assert_eq!(run.state.status().held_back, 0);
     run.matches(&disk);
+}
+
+/// The figure is known; how long its processes ran is not. A later total that
+/// finds it missing in the log cannot tell what was lost.
+#[test]
+fn a_batch_that_only_tells_of_a_process_is_written_or_set_aside() {
+    let known = total(AT, MADE, 130.0);
+    let told = UsageCall { tally: known.tally.map(|tally| Tally { running: Some(AT - MADE), ..tally }), ..known.clone() };
+    let books = writes(|write| matches!(write, Write::Book(_)));
+    for (lands, kept) in [(true, (1, 0)), (false, (0, 1))] {
+        let (mut run, mut disk) = bound("s");
+        run.send(batch("s", AT, vec![known.clone()]));
+        run.settle(&mut disk);
+        run.send(batch("s", AT + 1.0, vec![told.clone()]));
+        if lands {
+            run.settle(&mut disk);
+        } else {
+            assert_eq!(run.settle_but(&mut disk, None, &books), 3);
+            run.rest_over();
+            run.settle_but(&mut disk, None, &books);
+        }
+        assert_eq!((disk.runs.len(), disk.aside.len()), kept, "it lands: {lands}");
+        run.matches(&disk);
+    }
 }
 
 #[test]

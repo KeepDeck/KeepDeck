@@ -6,7 +6,7 @@ mod support;
 use keepdeck_usage::domain::booking::{Kept, SessionCall};
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::repair::{check, Checked, FileRow, FileTotal, Left, SessionFile, Stored, Why};
-use keepdeck_usage::model::{CallTokens, TokenCounts};
+use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
 use support::claude_file::*;
 use support::files::*;
@@ -142,6 +142,53 @@ async fn the_file_tells_a_killed_process_from_a_double_count() {
     assert_eq!(refused(&checked(&one, &killed).await), [Why::NotOneStart]);
     assert_eq!(lines(&checked(&other, &went_on).await), [(60, 30.0)]);
     assert_eq!(refused(&checked(&one, &unseen).await), [Why::AnotherProcess], "the second start is missing: the running time tells");
+}
+
+/// The total of so much, whose process started then; all of the count ran for
+/// so many minutes by then.
+fn of_process(at: f64, held: f64, started: f64, ran: f64) -> UsageCall {
+    let total = total(at, held);
+    let tally = total.tally.map(|tally| Tally { running: Some(ran * MINUTE), started: Some(minute(started)), ..tally });
+    UsageCall { tally, ..total }
+}
+
+/// This build booked 10 from the second total, which no call shows. It grew
+/// by less than the calls before it: one of 30 was lost.
+#[tokio::test(start_paused = true)]
+async fn what_a_total_books_beside_lost_calls_is_no_excess() {
+    let files = Files::new();
+    let app = files.ours().await;
+    let calls = [call("a", 10.0, 100.0), of_process(20.0, 100.0, 0.0, 20.0), call("lost", 40.0, 30.0), call("c", 50.0, 20.0), of_process(60.0, 130.0, 45.0, 35.0)];
+    app.reported("s", minute(60.0), calls.to_vec()).await;
+    app.ends().await;
+    assert_eq!(files.booked("s"), 160.0);
+    let told = [
+        Start("startup", 0.0),
+        Said(10.0),
+        Dated(20.0),
+        Total(100.0, 20.0),
+        Start("resume", 30.0),
+        Said(40.0),
+        Start("resume", 45.0),
+        Said(50.0),
+        Dated(60.0),
+        Total(130.0, 35.0),
+        Start("resume", 65.0),
+    ];
+    let found = checked(&files, &told).await;
+    assert_eq!((found.lines, found.refused), (vec![], vec![]));
+}
+
+/// The totals of a store from before are handed over again with what they tell
+/// of their processes. None was killed, and the double count stays one.
+#[tokio::test(start_paused = true)]
+async fn a_double_count_is_offered_beside_a_log_as_well() {
+    let files = booked(usual_batches());
+    let app = files.ours().await;
+    app.reported("s", EVENING, vec![of_process(20.0, 100.0, 0.0, 20.0), of_process(60.0, 170.0, 30.0, 50.0)]).await;
+    app.ends().await;
+    assert_eq!(files.sql().query_row("SELECT COUNT(*) FROM run", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+    assert_eq!(lines(&checked(&files, &usual()).await), [(60, 30.0)]);
 }
 
 /// It wrote a total, made one more call and was killed. The next one was

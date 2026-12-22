@@ -18,4 +18,20 @@ began: number,
  * Absent where the agent's plugin cannot tell, and in what older builds
  * kept.
  */
-until?: number, };
+until?: number, 
+/**
+ * The latest the total can have been written, unix ms; `until` can be
+ * hours before that. It tells when its process began, and no more.
+ * Absent where the agent's plugin cannot tell.
+ */
+latest?: number, 
+/**
+ * How long the processes of the count ran by then, in ms. Absent where
+ * the agent does not say.
+ */
+running?: number, 
+/**
+ * The date of the last row before the total that says a process of the
+ * agent began, unix ms. Absent where there is none.
+ */
+started?: number, };

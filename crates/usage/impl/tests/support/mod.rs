@@ -45,7 +45,7 @@ pub fn call(id: &str, at: f64, tokens: CallTokens) -> UsageCall {
 }
 
 pub fn total(at: f64, began: f64, tokens: CallTokens) -> UsageCall {
-    UsageCall { tally: Some(Tally { began, until: None }), ..call("total", at, tokens) }
+    UsageCall { tally: Some(Tally { began, ..Tally::default() }), ..call("total", at, tokens) }
 }
 
 /// The page: what it was asked to read and did not answer yet.

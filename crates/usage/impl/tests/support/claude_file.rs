@@ -34,7 +34,7 @@ pub fn call(id: &str, at: f64, spent: f64) -> UsageCall {
 }
 
 pub fn total_of(began: f64, at: f64, tokens: CallTokens) -> UsageCall {
-    UsageCall { tally: Some(Tally { began, until: None }), ..super::call(&format!("{began}:opus"), minute(at), tokens) }
+    UsageCall { tally: Some(Tally { began, ..Tally::default() }), ..super::call(&format!("{began}:opus"), minute(at), tokens) }
 }
 
 pub fn total(at: f64, held: f64) -> UsageCall {

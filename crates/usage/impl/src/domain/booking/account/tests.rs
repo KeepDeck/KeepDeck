@@ -833,6 +833,200 @@ fn until_when_a_total_was_written_is_kept_with_it() {
     assert_eq!((story.amounts(NINE), story.account(NINE).until), (None, Some(at(13.2))));
 }
 
+/// A total of `count` whose process started then, some seconds before the row
+/// that says so; those of the count ran for so many hours by then.
+fn of_process(count: UsageCall, started: f64, running: f64) -> UsageCall {
+    let tally = count.tally.map(|tally| Tally { until: Some(count.at + 2_000.0), latest: Some(count.at + 2_000.0), running: Some(running * HOUR), started: Some(at(started) + 7_000.0), ..tally });
+    UsageCall { tally, ..count }
+}
+
+/// The first process spends 130, of which a call shows 100. The second makes
+/// a call of 30 and is killed. The third spends 30, of which a call shows 20.
+fn killed() -> [UsageCall; 5] {
+    [
+        spent("a", 9.5, 100.0),
+        of_process(counted(10.0, 130.0), 9.0, 1.0),
+        spent("lost", 10.5, 30.0),
+        spent("b", 11.5, 20.0),
+        of_process(counted(12.0, 160.0), 11.0, 2.0),
+    ]
+}
+
+/// The fourth process spends 7.
+fn and_one_more() -> UsageCall {
+    of_process(counted(14.0, 167.0), 13.0, 3.0)
+}
+
+#[test]
+fn what_a_killed_process_spent_is_booked_beside_later_totals() {
+    let [a, first, lost, b, second] = killed();
+    let batches = [
+        vec![vec![a.clone(), first.clone(), lost.clone(), b.clone(), second.clone()]],
+        vec![vec![a.clone(), first.clone()], vec![lost.clone(), b.clone()], vec![second.clone()]],
+        vec![vec![a.clone(), first.clone()], vec![b.clone(), second.clone()], vec![lost.clone()]],
+        vec![vec![first.clone(), second.clone()], vec![lost.clone()], vec![b.clone()], vec![a.clone()]],
+    ];
+    for batches in batches {
+        assert_eq!(booked(Story::new, batches.clone()), 190.0, "{batches:?}");
+        let next = [batches, vec![vec![and_one_more()]]].concat();
+        assert_eq!(booked(Story::new, next), 197.0, "the next total books what is new");
+    }
+    let mut story = Story::new();
+    story.reads(vec![a, first, lost]);
+    assert_eq!(story.amounts(NINE), Some([160.0, 30.0, 0.0]));
+    story.reads(vec![b, second]);
+    assert_eq!(story.amounts(NINE), Some([160.0, 40.0, 0.0]), "the level is the total");
+}
+
+#[test]
+fn a_lost_call_that_grows_is_booked_whole() {
+    let [a, first, _, b, second] = killed();
+    let lost = |output: f64| spent("lost", 10.5, output);
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), first.clone(), lost(10.0)], vec![b.clone(), second.clone()], vec![lost(30.0)]]), 190.0);
+    assert_eq!(booked(Story::new, vec![vec![a, first], vec![b, second], vec![lost(10.0)], vec![lost(30.0)], vec![and_one_more()]]), 197.0);
+}
+
+/// The process after the killed one spent nothing. Its total tells of the
+/// lost call all the same, and the one behind it does not take it off again.
+#[test]
+fn a_total_that_did_not_rise_tells_of_lost_calls_once() {
+    let [a, first, lost, ..] = killed();
+    let same = of_process(counted(11.5, 130.0), 11.0, 1.5);
+    let last = of_process(counted(13.0, 160.0), 12.5, 2.0);
+    let mut story = Story::new();
+    assert_eq!(story.reads(vec![a.clone(), first.clone(), lost.clone()]), 160.0);
+    assert_eq!((story.reads(vec![same.clone()]), story.amounts(NINE)), (0.0, Some([130.0, 30.0, 0.0])));
+    assert_eq!((story.reads(vec![last.clone()]), story.amounts(NINE)), (30.0, Some([160.0, 60.0, 0.0])));
+    assert_eq!(booked(Story::new, vec![vec![a, first], vec![same, last], vec![lost]]), 190.0);
+}
+
+/// Without a sign of when its process started only what is surely lost is:
+/// here all of it, for the total says how long that ran.
+#[test]
+fn a_total_that_does_not_tell_of_its_process_holds_what_is_dated_before_it() {
+    let [a, first, lost, b, second] = killed();
+    let told = |change: fn(Tally) -> Tally| {
+        let second = UsageCall { tally: second.tally.map(change), ..second.clone() };
+        booked(Story::new, vec![vec![a.clone(), first.clone(), lost.clone()], vec![b.clone(), second]])
+    };
+    assert_eq!(told(|tally| Tally { started: None, ..tally }), 190.0);
+    assert_eq!(told(|tally| Tally { running: None, ..tally }), 180.0, "as much as the calls are");
+}
+
+/// Each model of a count has an account, and one row of the file tells of
+/// their process: the calls of both are lost.
+#[test]
+fn a_killed_process_is_told_of_for_every_model() {
+    let [a, first, lost, b, second] = killed();
+    let its = |id: &str, call: UsageCall| UsageCall { id: id.into(), ..haiku(call) };
+    let of_haiku = |total: UsageCall, output: f64| its("total of haiku", UsageCall { tokens: CallTokens { output, ..CallTokens::default() }, ..total });
+    let lost_too = its("lost too", spent("", 10.6, 5.0));
+    let begins = vec![a, first.clone(), of_haiku(first, 40.0), lost, lost_too];
+    // Haiku spent 3 more that no call shows.
+    let (opus, haiku) = (second.clone(), of_haiku(second, 43.0));
+    for ends in [vec![vec![b.clone(), opus.clone(), haiku.clone()]], vec![vec![b.clone(), opus.clone()], vec![haiku.clone()]], vec![vec![haiku], vec![b, opus]]] {
+        assert_eq!(booked(Story::new, [vec![begins.clone()], ends].concat()), 190.0 + 48.0);
+    }
+}
+
+/// Haiku was first used by the killed process, so it has no total before: the
+/// one that comes is the first it is known by.
+#[test]
+fn a_model_without_a_total_yet_has_lost_calls_too() {
+    let [a, first, _, b, second] = killed();
+    let its = |id: &str, call: UsageCall| UsageCall { id: id.into(), ..haiku(call) };
+    let lost = its("lost", spent("", 10.5, 30.0));
+    let total = its("total of haiku", UsageCall { tokens: CallTokens { output: 5.0, ..CallTokens::default() }, ..second.clone() });
+    let begins = vec![a, first, lost];
+    assert_eq!(booked(Story::new, vec![begins.clone(), vec![b.clone(), second.clone(), total.clone()]]), 195.0);
+    assert_eq!(booked(Story::new, vec![begins, vec![b, second], vec![total]]), 195.0);
+}
+
+/// The first total was written behind an answer it holds and is dated before
+/// it. The answer is read when a later process has told of its start.
+#[test]
+fn a_call_the_total_before_the_stretch_holds_is_not_lost() {
+    let of = |input: f64, output: f64| CallTokens { input, output, ..CallTokens::default() };
+    let first = until(with(of_process(counted(10.0, 0.0), 9.0, 1.0), of(1.0, 0.0)), 10.01);
+    let answer = |input: f64| with(spent("answer", 10.005, 0.0), of(input, 0.0));
+    let second = with(of_process(counted(12.0, 0.0), 11.0, 2.0), of(6.0, 5.0));
+    let batches = vec![vec![first.clone()], vec![second.clone()], vec![answer(1.0)]];
+    assert_eq!(booked(Story::new, batches.clone()), 11.0);
+    let third = with(of_process(counted(14.0, 0.0), 13.0, 3.0), of(8.0, 5.0));
+    assert_eq!(booked(Story::new, [batches, vec![vec![third.clone()]]].concat()), 13.0);
+    // Larger than all that has no call yet: that one was lost.
+    assert_eq!(booked(Story::new, vec![vec![first.clone()], vec![second.clone()], vec![answer(7.0)]]), 18.0);
+    // And held at once, it is none of the lost ones either.
+    let mut story = Story::new();
+    assert_eq!(story.reads(vec![first, answer(1.0), second]), 11.0);
+    story.anew();
+    assert_eq!(story.reads(vec![third]), 2.0);
+}
+
+/// Two models hold an answer each of one total. The later one is read first:
+/// the earlier one does not take it out again.
+#[test]
+fn an_answer_a_total_holds_stays_held_when_an_earlier_one_is_read() {
+    let its = |id: &str, call: UsageCall| UsageCall { id: id.into(), ..haiku(call) };
+    let both = |hour: f64, started: f64, running: f64, output: f64| {
+        let total = until(of_process(counted(hour, output), started, running), hour + 0.03);
+        vec![total.clone(), its("total of haiku", UsageCall { tokens: CallTokens { output: 2.0, ..CallTokens::default() }, ..total })]
+    };
+    let mut story = Story::new();
+    let mut booked = story.reads(both(10.0, 9.0, 1.0, 3.0));
+    booked += story.reads(vec![spent("later", 10.02, 3.0)]);
+    booked += story.reads(vec![its("earlier", spent("", 10.01, 2.0))]);
+    booked += story.reads(both(12.0, 11.0, 2.0, 4.0));
+    booked += story.reads(vec![spent("later", 10.02, 4.0)]);
+    booked += story.reads(both(14.0, 13.0, 3.0, 9.0));
+    assert_eq!(booked, 11.0);
+}
+
+/// The second count began while the first was away. Its process made a call
+/// that its total holds; for the first count that call lies where one of its
+/// processes would have been killed.
+#[test]
+fn a_call_lost_for_one_count_is_paid_for_by_the_one_that_holds_it() {
+    let second = |hour: f64, output: f64| UsageCall { id: "second".into(), ..of_process(total(at(hour), at(10.2), output), 10.2, 0.8) };
+    let first = |hour: f64, started: f64, running: f64, output: f64| of_process(counted(hour, output), started, running);
+    let batches = vec![
+        vec![spent("a", 9.5, 100.0), first(10.0, 9.0, 1.0, 100.0)],
+        vec![second(11.0, 30.0)],
+        vec![first(12.0, 11.5, 1.5, 110.0)],
+        vec![spent("late", 10.5, 30.0)],
+        vec![first(14.0, 13.0, 2.5, 115.0)],
+    ];
+    assert_eq!(booked(Story::new, batches[..4].to_vec()), 140.0);
+    assert_eq!(booked(Story::new, batches.clone()), 145.0);
+
+    // Worked out anew, all that is unexplained is the first count's, for
+    // which the call is lost: it pays as well.
+    let mut story = Story::new();
+    let mut booked = 0.0;
+    for (number, batch) in batches.into_iter().enumerate() {
+        if number == 3 {
+            story.anew();
+        }
+        booked += story.reads(batch);
+        assert!(number != 3 || booked == 140.0, "{booked}");
+    }
+    assert_eq!(booked, 145.0);
+}
+
+/// LIMIT: two processes at once on one count. What the first one spent before
+/// the second began is taken for lost, and its own total books it again.
+#[test]
+fn of_two_processes_at_once_the_first_seems_killed() {
+    let [a, first, ..] = killed();
+    let others = of_process(counted(12.0, 150.0), 11.0, 2.0);
+    let its_own = of_process(counted(13.0, 160.0), 10.1, 3.9);
+    let mut story = Story::new();
+    let mut booked = story.reads(vec![a, first, spent("of the first", 10.5, 30.0), others]);
+    assert_eq!(booked, 180.0);
+    booked += story.reads(vec![its_own]);
+    assert_eq!(booked, 190.0);
+}
+
 /// What is asked of the store for `calls`: how far back, whether the date
 /// is looked up, and whether that can make the rest needless.
 fn asks(story: &Story, now: f64, calls: Vec<UsageCall>) -> Vec<(f64, Option<f64>, bool)> {
@@ -850,6 +1044,8 @@ fn a_sessions_calls_are_asked_for_only_when_amounts_are_due() {
     assert_eq!(asks(&story, at(23.0), vec![next()]), [], "a call needs none");
     assert_eq!(asks(&story, at(23.0), vec![counted(11.0, 120.0)]), [(at(10.0), None, false)], "a total those since the last");
     assert_eq!(asks(&story, at(23.0), vec![haiku(next())]), [], "another model's accounts are not asked about");
+    let of_the_count = haiku(UsageCall { id: "total of haiku".into(), ..counted(11.0, 1.0) });
+    assert_eq!(asks(&story, at(23.0), vec![of_the_count]).len(), 2, "but by a total of its count");
     story.anew();
     assert_eq!(asks(&story, at(23.0), vec![next()]), [(MADE, Some(at(10.0)), true)], "all, unless it is found to wait");
     assert_eq!(asks(&story, at(23.0), vec![counted(11.0, 120.0)]), [(MADE, Some(at(10.0)), false)]);

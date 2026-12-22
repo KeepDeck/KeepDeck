@@ -195,11 +195,16 @@ pub(super) fn missing(conn: &Connection) -> Result<Vec<&'static str>> {
 /// three amounts keep totals and calls apart, and are empty where they are to
 /// be worked out anew.
 ///
+/// `run`: the processes of a session's counts, each known by the total it
+/// wrote: how long all of them ran by then, when it ended, up to when a call
+/// dated later may be in its total, and when it began. The last two are empty
+/// where that is not known.
+///
 /// `set_aside`: what could not be read or booked, as it came.
 ///
 /// `correction`: a double count the user decided about: the tokens that were
 /// taken out of the bucket, or left in it, and the calls they are of.
-const TABLES: [(&str, &str); 3] = [
+const TABLES: [(&str, &str); 4] = [
     (
         "account",
         "CREATE TABLE account (
@@ -213,6 +218,18 @@ const TABLES: [(&str, &str); 3] = [
             level TEXT,
             unexplained TEXT,
             before_base TEXT
+        ) WITHOUT ROWID;",
+    ),
+    (
+        "run",
+        "CREATE TABLE run (
+            session INTEGER NOT NULL REFERENCES session(id),
+            began REAL NOT NULL,
+            running REAL NOT NULL,
+            ended REAL NOT NULL,
+            until REAL,
+            begun REAL,
+            PRIMARY KEY (session, began, running)
         ) WITHOUT ROWID;",
     ),
     (

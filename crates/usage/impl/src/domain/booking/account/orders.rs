@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::domain::booking::runs::Runs;
 use crate::domain::booking::{decide, KnownCall, Needs, SessionCall, Since};
 use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::ledger::disk::{call, place, total, MADE, MINUTE};
@@ -48,6 +49,8 @@ enum Happens {
     /// before did not hold either, and the figure still rises. The next total
     /// holds it.
     Lacking,
+    /// The process is killed: what it spent since the last total is in none.
+    Killed,
 }
 
 use Happens::*;
@@ -67,6 +70,21 @@ const ALL: [Happens; 14] = [
     Anew,
     Repeated,
     Lacking,
+];
+/// Of a session whose totals tell of their processes, one at a time. There
+/// is a total to go on from, and what is booked is exact.
+const TELLING: [Happens; 11] = [
+    Call,
+    UnreadCall,
+    Late,
+    Hidden,
+    Total,
+    TotalHoldingANewerCall,
+    TotalHoldingAnUnreadCall,
+    Restart,
+    RestartInOneBatch,
+    Anew,
+    Killed,
 ];
 /// Of a count seen from its start, what books exactly what is known to be
 /// spent, in any order.
@@ -92,6 +110,18 @@ struct Written {
     at: f64,
     held: Spends,
     until: Option<f64>,
+    running: Option<f64>,
+    started: Option<f64>,
+}
+
+/// The process that runs, where totals tell of theirs.
+#[derive(Clone, Copy)]
+struct Process {
+    begun: f64,
+    /// How long those before it ran that left a total.
+    before: f64,
+    /// What the killed ones spent.
+    lost: Spends,
 }
 
 /// The session, its files, and a small ledger that takes over what is
@@ -102,10 +132,12 @@ struct World {
     now: f64,
     spends: Vec<Spend>,
     totals: Vec<Written>,
+    process: Option<Process>,
     /// What the totals read so far hold.
     held: Spends,
     calls: BTreeMap<Key, (f64, TokenCounts)>,
     accounts: BTreeMap<Key, Account>,
+    runs: Runs,
     buckets: BTreeMap<Slot, Bucket>,
     booked: f64,
     allowed: Allowed,
@@ -133,19 +165,49 @@ impl World {
             now: SEEN,
             spends: Vec::new(),
             totals: Vec::new(),
+            process: None,
             held: 0,
             calls: BTreeMap::new(),
             accounts: BTreeMap::new(),
+            runs: Runs::default(),
             buckets: BTreeMap::new(),
             booked: 0.0,
             allowed: Allowed::default(),
         }
     }
 
+    /// Its totals tell of their processes, and it has one that holds a call.
+    fn telling() -> World {
+        let mut world = World::new(SEEN);
+        world.process = Some(Process { begun: SEEN, before: 0.0, lost: 0 });
+        assert!(world.goes_through(Call) && world.goes_through(Total));
+        world
+    }
+
+    /// The process that runs writes a total of all it knows, and the next one
+    /// goes on from it.
+    fn writes(&mut self, at: f64, until: Option<f64>) -> Written {
+        let mut total = Written { at, held: self.all(), until, running: None, started: None };
+        if let Some(process) = &mut self.process {
+            let written = until.unwrap_or(at + 1_000.0);
+            let running = process.before + written - process.begun;
+            total = Written {
+                held: total.held & !process.lost,
+                until: Some(written),
+                running: Some(running),
+                started: Some(process.begun + 1_000.0),
+                ..total
+            };
+            (process.begun, process.before) = (written + 1_000.0, running);
+        }
+        self.totals.push(total);
+        total
+    }
+
     fn reads(&mut self, calls: Vec<UsageCall>) {
         let batch = Batch { agent: "claude".into(), session: "s".into(), place: place(), captured_at: self.now + 6_000.0, calls };
         let since = Since { first_seen: SEEN, totals: MADE };
-        let held = Held { since, buckets: &self.buckets, unreadable: Vec::new(), accounts: &self.accounts, elsewhere: Vec::new() };
+        let held = Held { since, buckets: &self.buckets, unreadable: Vec::new(), accounts: &self.accounts, runs: &self.runs, elsewhere: Vec::new() };
         let needs = Needs::of(&batch, &held);
         let model = || Some("anthropic/opus".to_string());
         let mut facts = Facts::default();
@@ -173,6 +235,9 @@ impl World {
         }
         self.calls.extend(changes.calls.into_iter().map(|call| (call.key, (call.at, call.tokens))));
         self.accounts.extend(changes.accounts.into_iter().map(|change| (change.key, change.account)));
+        for change in changes.runs {
+            self.runs.keep(change.process);
+        }
     }
 
     fn call(&self, spend: usize) -> UsageCall {
@@ -184,7 +249,7 @@ impl World {
     }
 
     fn total(&self, written: &Written) -> UsageCall {
-        let tally = Some(Tally { began: self.began, until: written.until });
+        let tally = Some(Tally { began: self.began, until: written.until, latest: written.until, running: written.running, started: written.started });
         UsageCall { tally, ..total(written.at, self.began, self.before() + figure(written.held)) }
     }
 
@@ -270,8 +335,7 @@ impl World {
             }
             Hidden => self.spends.push(spend(now, false, true)),
             Total | TotalBehindANewerCall => {
-                let total = Written { at: now, held: self.all(), until: None };
-                self.totals.push(total);
+                let total = self.writes(now, None);
                 let mut calls = Vec::new();
                 if happens == TotalBehindANewerCall {
                     self.spends.push(spend(now + 5_000.0, true, false));
@@ -282,8 +346,7 @@ impl World {
             TotalHoldingANewerCall | TotalHoldingAnUnreadCall => {
                 let shown = happens == TotalHoldingANewerCall;
                 self.spends.push(spend(now + 5_000.0, shown, false));
-                let total = Written { at: now, held: self.all(), until: Some(now + 6_000.0) };
-                self.totals.push(total);
+                let total = self.writes(now, Some(now + 6_000.0));
                 let calls = if shown { vec![self.call(self.spends.len() - 1)] } else { Vec::new() };
                 self.reads_totals(calls, &[total]);
             }
@@ -315,7 +378,7 @@ impl World {
             }
             Lacking => {
                 let Some(newest) = self.spends.iter().rposition(|spend| !spend.hidden) else { return false };
-                let total = Written { at: now, held: self.all() & !(1 << newest), until: None };
+                let total = Written { at: now, held: self.all() & !(1 << newest), until: None, running: None, started: None };
                 let last = self.totals.last().map_or(0, |last| last.held);
                 let figure_of_last = if self.totals.is_empty() { 0.0 } else { self.before() + figure(last) };
                 if last & 1 << newest != 0 || self.before() + figure(total.held) <= figure_of_last {
@@ -323,6 +386,12 @@ impl World {
                 }
                 self.totals.push(total);
                 self.reads_totals(Vec::new(), &[total]);
+            }
+            Killed => {
+                let (all, last) = (self.all(), self.totals.last().map_or(0, |last| last.held));
+                let Some(process) = &mut self.process else { return false };
+                process.lost |= all & !last;
+                process.begun = now;
             }
         }
         true
@@ -350,9 +419,10 @@ struct Tried {
 }
 
 fn goes_on(world: &World, order: &mut Vec<Happens>, longest: usize, tried: &mut Tried) {
-    for happens in ALL {
+    let telling = world.process.is_some();
+    for happens in if telling { &TELLING[..] } else { &ALL[..] }.iter().copied() {
         // They need no order that long, and it would take twice the time.
-        if longest == LONGEST && matches!(happens, TotalHoldingANewerCall | TotalHoldingAnUnreadCall) {
+        if !telling && longest == LONGEST && matches!(happens, TotalHoldingANewerCall | TotalHoldingAnUnreadCall) {
             continue;
         }
         let mut next = world.clone();
@@ -370,7 +440,7 @@ fn goes_on(world: &World, order: &mut Vec<Happens>, longest: usize, tried: &mut 
             tried.lacking += usize::from(lacking != 0);
             let allowed = figure(late | lacking);
             assert!(booked <= spent + allowed, "{order:?}: booked {booked}, spent {spent}, allowed {allowed}");
-            if next.began == SEEN && EXACT.iter().any(|exact| order.iter().all(|happens| exact.contains(happens))) {
+            if telling || next.began == SEEN && EXACT.iter().any(|exact| order.iter().all(|happens| exact.contains(happens))) {
                 tried.exact += 1;
                 assert_eq!(booked, spent, "{order:?}");
             }
@@ -391,4 +461,13 @@ fn every_short_order_books_no_more_than_was_spent() {
         let Tried { orders, exact, late, lacking } = tried;
         assert!(orders > 50_000 && late > 0 && lacking > 0 && (exact > 0) == (began == SEEN), "{orders} {exact} {late} {lacking}");
     }
+}
+
+#[test]
+fn every_short_order_books_what_killed_processes_spent_exactly() {
+    let mut tried = Tried::default();
+    for longest in 1..LONGEST {
+        goes_on(&World::telling(), &mut Vec::new(), longest, &mut tried);
+    }
+    assert!(tried.exact > 50_000 && tried.exact == tried.orders, "{} of {}", tried.exact, tried.orders);
 }

@@ -21,11 +21,15 @@
 //! record shows. It books only the second, whatever order its file and the
 //! calls' are read in: [`account`] tells the two apart.
 //!
+//! A process of the agent that was killed left no total: [`runs`] tells which
+//! calls no total will ever hold.
+//!
 //! WHAT CANNOT BE READ BACK is taken for booked already: that can miss a
 //! growth, and never counts anything twice.
 
 pub mod account;
 pub mod amount;
+pub mod runs;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +42,7 @@ use crate::domain::pricing::Journal;
 
 use self::account::{Account, AccountChange, Accounts, CountNeed, Growth, Total};
 use self::amount::Amount;
+use self::runs::{RunChange, Runs};
 use super::bucket::{Bucket, Slot};
 use super::key::Key;
 
@@ -72,6 +77,7 @@ pub struct Held<'a> {
     /// The buckets that are there and cannot be read.
     pub unreadable: Vec<&'a Slot>,
     pub accounts: &'a BTreeMap<Key, Account>,
+    pub runs: &'a Runs,
     /// When the counts began that other sessions reported: one of them is
     /// inherited, however young it is.
     pub elsewhere: Vec<f64>,
@@ -186,14 +192,17 @@ pub struct Entry {
 pub struct Changes {
     pub calls: Vec<CallChange>,
     pub accounts: Vec<AccountChange>,
+    pub runs: Vec<RunChange>,
     pub entries: Vec<Entry>,
 }
 
 impl Changes {
     /// Whether the batch said anything the ledger did not hold: amounts that
-    /// had to be worked out anew are no news.
+    /// had to be worked out anew are no news. A total new to the log is: were
+    /// it missing there, a later one could not tell what was lost.
     pub fn tell_something(&self) -> bool {
-        !self.calls.is_empty() || !self.entries.is_empty() || self.accounts.iter().any(|change| change.rose)
+        let of_totals = self.accounts.iter().any(|change| change.rose) || self.runs.iter().any(|change| change.new);
+        of_totals || !self.calls.is_empty() || !self.entries.is_empty()
     }
 }
 
@@ -264,7 +273,7 @@ pub fn decide(batch: &Batch, held: &Held<'_>, facts: &Facts, journal: &Journal) 
     for total in &totals {
         deciding.total(total);
     }
-    deciding.changes.accounts = deciding.accounts.changes();
+    (deciding.changes.accounts, deciding.changes.runs) = deciding.accounts.changes();
     deciding.changes
 }
 

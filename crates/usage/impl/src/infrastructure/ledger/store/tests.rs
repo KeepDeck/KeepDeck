@@ -59,6 +59,33 @@ fn a_call_the_total_holds_is_booked_once_also_after_a_restart() {
     }
 }
 
+/// The total is known, and what it tells of its process is not: the log of an
+/// older store fills that way. The second one was killed, and all that is
+/// booked for the third is in no call.
+#[test]
+fn what_totals_tell_of_their_processes_outlives_a_restart() {
+    let told = |at: f64, output: f64, running: f64, started: f64| {
+        let total = until(total(at, output), at + 1_000.0);
+        UsageCall { tally: total.tally.map(|tally| Tally { running: Some(running), started: Some(started), ..tally }), ..total }
+    };
+    let first = told(AT, 130.0, AT - MADE, MADE + 2_000.0);
+    let third = told(AT + 300_000.0, 150.0, AT - MADE + 100_000.0, AT + 200_000.0);
+    let dir = tempfile::tempdir().unwrap();
+    drop(seen(&path_in(&dir)));
+    let batches = [vec![call("a", AT, 100.0), total(AT, 130.0)], vec![first], vec![call("lost", AT + 60_000.0, 30.0)], vec![third]];
+    let mut logged = Vec::new();
+    for calls in batches {
+        book(&mut Store::open(&path_in(&dir), 2).unwrap(), calls);
+        logged.push(count(&Connection::open(path_in(&dir)).unwrap(), "run"));
+    }
+    assert_eq!(logged, [0, 1, 1, 2]);
+    let contents = Store::open(&path_in(&dir), 3).unwrap().load().unwrap().1;
+    let runs = &contents.sessions[&session()].runs;
+    assert_eq!((output(&contents), runs.is_lost(MADE, AT + 60_000.0)), (180.0, true));
+    let first = Process { count: MADE, running: AT - MADE, ended: AT, until: Some(AT + 1_000.0), begun: Some(MADE + 2_000.0) };
+    assert_eq!(runs.lost_after(MADE, AT + 60_000.0), Some(first));
+}
+
 fn until(total: UsageCall, at: f64) -> UsageCall {
     let tally = total.tally.map(|tally| Tally { until: Some(at), ..tally });
     UsageCall { tally, ..total }
@@ -257,7 +284,7 @@ fn booked_in_turn(mut store: Store, batches: Vec<Vec<UsageCall>>) -> f64 {
 /// The count's total, of a count that began before the ledger kept totals,
 /// which it does since `MADE`.
 fn old_total(at: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began: MADE - 1_000.0, until: None }), ..total(at, output) }
+    UsageCall { tally: Some(Tally { began: MADE - 1_000.0, ..Tally::default() }), ..total(at, output) }
 }
 
 /// Batches of a session that holds 400 as its base, dated before the ledger
@@ -274,7 +301,7 @@ fn a_total_repeated_behind_a_newer_call_does_not_book_that_call_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = seen_at(&path_in(&dir), MADE + 1_000.0);
     let at = |offset: f64| MADE + 1_000.0 + offset;
-    let total = |at: f64, output: f64| UsageCall { tally: Some(Tally { began: MADE + 500.0, until: None }), ..total(at, output) };
+    let total = |at: f64, output: f64| UsageCall { tally: Some(Tally { began: MADE + 500.0, ..Tally::default() }), ..total(at, output) };
     // The old total is read again beside a call it does not hold.
     let again = vec![call("a", at(300.0), 900.0), total(at(100.0), 100.0)];
     let batches = vec![vec![total(at(100.0), 100.0)], again, vec![total(at(400.0), 1_000.0)]];

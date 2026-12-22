@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::booking::amount::Amount;
+use super::booking::runs::Stretch;
 use super::booking::{Held, Kept, SessionCall};
 use super::bucket::{Bucket, BUCKET_MS};
 use super::key::Key;
@@ -230,19 +231,6 @@ fn covers(a: Paid, b: Paid) -> bool {
 /// Whether `held` has at least so much of every kind.
 fn holds(held: &TokenCounts, wanted: &TokenCounts) -> bool {
     TOKEN_KINDS.iter().all(|kind| held.get(*kind).unwrap_or(0.0) >= wanted.get(*kind).unwrap_or(0.0))
-}
-
-/// After the one, and no later than the other.
-#[derive(Clone, Copy)]
-struct Stretch {
-    after: f64,
-    up_to: f64,
-}
-
-impl Stretch {
-    fn has(&self, at: f64) -> bool {
-        at > self.after && at <= self.up_to
-    }
 }
 
 /// How a row that names a start counts.
@@ -552,7 +540,8 @@ impl<'a> Books<'a> {
     }
 
     /// What each total should have booked: what its count grew by, less the
-    /// calls since the last one.
+    /// calls since the last one. Not those lost for the count, by the log the
+    /// ledger books by: no total holds them.
     fn read_totals(&mut self, remembered: &BTreeMap<Key, usize>) -> Result<(), Why> {
         for (key, last) in remembered {
             for (position, total) in self.file.totals.iter().enumerate().take(last + 1) {
@@ -562,7 +551,9 @@ impl<'a> Books<'a> {
                 if grew == Paid::default() {
                     continue;
                 }
-                let hidden = minus(grew, self.spent_in(&since).paid());
+                let lost = |at: f64| self.stored.held.runs.is_lost(total.row.began, at);
+                let shown = self.spent(|moment| since.has(moment.at) && !lost(moment.at));
+                let hidden = minus(grew, shown.paid());
                 let expected = &mut self.quarters.entry(quarter_of(count.call.at)).or_default().expected;
                 *expected = each(|class| expected[class] + hidden[class].max(0.0));
                 self.totals.push(Added { position, quarter: quarter_of(count.call.at), hidden });
@@ -587,8 +578,8 @@ impl<'a> Books<'a> {
         Ok(())
     }
 
-    fn spent_in(&self, stretch: &Stretch) -> Amount {
-        self.moments.iter().filter(|moment| stretch.has(moment.at)).fold(Amount::default(), |sum, moment| sum.plus(&moment.spent))
+    fn spent(&self, which: impl Fn(&Moment) -> bool) -> Amount {
+        self.moments.iter().filter(|moment| which(moment)).fold(Amount::default(), |sum, moment| sum.plus(&moment.spent))
     }
 
     /// The double counts, and why each other excess is not offered. Those

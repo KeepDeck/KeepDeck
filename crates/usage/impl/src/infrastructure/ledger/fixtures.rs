@@ -27,7 +27,7 @@ pub fn call(id: &str, at: f64, output: f64) -> UsageCall {
 }
 
 pub fn total(at: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began: MADE, until: None }), ..call("total", at, output) }
+    UsageCall { tally: Some(Tally { began: MADE, ..Tally::default() }), ..call("total", at, output) }
 }
 
 pub fn batch(calls: Vec<UsageCall>) -> Batch {

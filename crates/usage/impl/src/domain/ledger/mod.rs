@@ -56,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::booking::account::{Account, Amounts};
+use super::booking::runs::Runs;
 use super::booking::{decide, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
@@ -124,11 +125,13 @@ pub struct Spent {
     pub buckets: BTreeMap<Slot, Bucket>,
     /// Of its running totals.
     pub accounts: BTreeMap<Key, Account>,
+    /// The processes of its counts.
+    pub runs: Runs,
 }
 
 impl Spent {
     fn seen(first_seen: f64) -> Spent {
-        Spent { first_seen, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new() }
+        Spent { first_seen, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new(), runs: Runs::default() }
     }
 }
 
@@ -199,6 +202,7 @@ impl Contents {
             buckets: &spent.buckets,
             unreadable: self.unreadable.keys().filter(|(of, _)| of == session).map(|(_, slot)| slot).collect(),
             accounts: &spent.accounts,
+            runs: &spent.runs,
             elsewhere: others.flat_map(|(_, spent)| spent.accounts.values()).map(|account| account.began).collect(),
         })
     }
@@ -870,6 +874,9 @@ impl State {
                     spent.newest_call = [spent.newest_call, newest].into_iter().flatten().reduce(f64::max);
                     spent.buckets.extend(booking.buckets.clone());
                     spent.accounts.extend(booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())));
+                    for change in &booking.changes.runs {
+                        spent.runs.keep(change.process);
+                    }
                 }
                 let before = ((booking.captured_at - EVENTS_MS) / BUCKET_MS).floor() * BUCKET_MS;
                 if before > self.pruned {

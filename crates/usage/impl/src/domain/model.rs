@@ -239,7 +239,7 @@ pub struct UsageCall {
 /// and what no call record shows (claude's compaction, away summaries,
 /// titles). The same id every time for one count; the ledger books what the
 /// total adds over the calls it booked for the session in between.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/")]
 pub struct Tally {
@@ -252,6 +252,22 @@ pub struct Tally {
     #[serde(default)]
     #[ts(optional)]
     pub until: Option<f64>,
+    /// The latest the total can have been written, unix ms; `until` can be
+    /// hours before that. It tells when its process began, and no more.
+    /// Absent where the agent's plugin cannot tell.
+    #[serde(default)]
+    #[ts(optional)]
+    pub latest: Option<f64>,
+    /// How long the processes of the count ran by then, in ms. Absent where
+    /// the agent does not say.
+    #[serde(default)]
+    #[ts(optional)]
+    pub running: Option<f64>,
+    /// The date of the last row before the total that says a process of the
+    /// agent began, unix ms. Absent where there is none.
+    #[serde(default)]
+    #[ts(optional)]
+    pub started: Option<f64>,
 }
 
 impl UsageCall {

@@ -15,6 +15,9 @@
 //!
 //! In some more histories claude's processes end right behind an answer: the
 //! total holds it, is dated before it, and tells until when it was written.
+//! In others every total also tells how long its processes ran and when the
+//! last one started: there processes are killed often, and what is booked is
+//! exact after every batch.
 //!
 //! What it counted is printed: run it with `--nocapture`.
 
@@ -23,6 +26,7 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use keepdeck_usage::model::Tally;
 use keepdeck_usage::UsageCall;
 use support::files::*;
 use support::App;
@@ -35,6 +39,9 @@ const EACH: u64 = 12;
 /// How many more in which processes end behind an answer. Their numbers begin
 /// at 500 of each thousand.
 const ENDING: u64 = 3;
+/// How many more in which totals tell of their processes. Their numbers begin
+/// at 700 of each thousand.
+const TELLING: u64 = 3;
 /// Faults that random histories seldom show, and some that do: the number and
 /// the steps of each, chosen in a model of this test.
 const AIMED: [(u64, usize, &str); 12] = [
@@ -50,6 +57,11 @@ const AIMED: [(u64, usize, &str); 12] = [
     (12_064, 10, "a total with the date of a call is relied on"),
     (24_560, 22, "a total is given the date of a line, not of its call"),
     (30_373, 25, "a total is given the date of a line, not of its call"),
+];
+/// The same, of those whose totals tell of their processes.
+const AIMED_TELLING: [(u64, usize, &str); 2] = [
+    (6_839, 6, "an answer an earlier total holds is taken for lost"),
+    (16_864, 16, "when a process started is not asked"),
 ];
 /// More limited runs would need more copies than are kept from being made.
 const LIMITED_RUNS: usize = 6;
@@ -96,7 +108,32 @@ struct Allows {
     clock_set_back: bool,
 }
 
+/// What histories are about.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Any,
+    /// Processes end behind an answer.
+    Ending,
+    /// One process at a time, each but the killed ones with a total that tells
+    /// of it; today's build alone reads them.
+    Telling,
+}
+
 impl Allows {
+    fn only_growing() -> Allows {
+        Allows {
+            older_build: false,
+            limited: false,
+            growing: true,
+            lacking: false,
+            killed: false,
+            side_by_side: false,
+            more_counts: false,
+            ninety_days: false,
+            clock_set_back: false,
+        }
+    }
+
     fn any(random: &mut Random) -> Allows {
         Allows {
             older_build: random.one_in(2),
@@ -143,6 +180,9 @@ impl Count {
 struct Process {
     count: usize,
     held: Spends,
+    begun: f64,
+    /// The date of the row that says it started.
+    started: f64,
 }
 
 /// A total claude wrote.
@@ -152,6 +192,16 @@ struct Total {
     held: Spends,
     figure: f64,
     ended: Option<Ended>,
+    signs: Option<Signs>,
+}
+
+/// What a total tells of the process that wrote it.
+#[derive(Clone, Copy)]
+struct Signs {
+    until: f64,
+    /// How long the processes of its count ran so far.
+    running: f64,
+    started: f64,
 }
 
 /// The answer a process ended behind, and by when its total was written.
@@ -187,6 +237,8 @@ struct Written {
 
 /// What claude does and writes.
 struct Claude {
+    /// Its totals tell of their processes.
+    tells: bool,
     now: f64,
     counts: Vec<Count>,
     processes: Vec<Process>,
@@ -199,9 +251,9 @@ const ROOT: usize = 0;
 const SUBAGENT: usize = 1;
 
 impl Claude {
-    fn new(random: &mut Random) -> Claude {
+    fn new(random: &mut Random, tells: bool) -> Claude {
         let files = [Written::default(), Written::default()];
-        let mut claude = Claude { now: NINE, counts: Vec::new(), processes: Vec::new(), spends: Vec::new(), totals: Vec::new(), files };
+        let mut claude = Claude { tells, now: NINE, counts: Vec::new(), processes: Vec::new(), spends: Vec::new(), totals: Vec::new(), files };
         claude.starts_a_count(random);
         claude
     }
@@ -216,20 +268,58 @@ impl Claude {
     /// be in the file.
     fn starts_a_count(&mut self, random: &mut Random) {
         let count = self.counts.len();
-        let from_its_start = !random.one_in(3);
+        let from_its_start = self.tells || !random.one_in(3);
         let before = if from_its_start { 0.0 } else { 10.0 * random.tokens() };
         let began = if from_its_start { self.passes(random) } else { NINE - (count + 2) as f64 * HOUR };
         self.counts.push(Count { began, before, side_by_side: false });
-        self.processes.push(Process { count, held: Spends::new() });
+        self.processes.push(Process { count, held: Spends::new(), begun: began, started: began });
+        if self.tells {
+            self.starts(random, self.processes.len() - 1, began);
+        }
         if !from_its_start && random.one_in(2) {
-            self.writes_total(count, NINE - (count + 1) as f64 * MINUTE, Spends::new(), None);
+            self.writes_total(count, NINE - (count + 1) as f64 * MINUTE, Spends::new(), None, None);
         }
     }
 
-    fn writes_total(&mut self, count: usize, at: f64, held: Spends, ended: Option<Ended>) {
+    /// The row of the start of the process is written 1 to 14 seconds after it
+    /// began, and nothing before that.
+    fn starts(&mut self, random: &mut Random, process: usize, begun: f64) {
+        self.now = begun + (SECOND + random.next() % (13 * SECOND)) as f64;
+        let process = &mut self.processes[process];
+        (process.begun, process.started) = (begun, self.now);
+    }
+
+    /// Of a total the process writes then: within half a second.
+    fn signs(&self, process: usize, written: f64) -> Option<Signs> {
+        let Process { count, begun, started, .. } = self.processes[process];
+        let so_far = self.last_total(count).and_then(|last| last.signs).map_or(0.0, |last| last.running);
+        self.tells.then_some(Signs { until: written + SECOND as f64 / 4.0, running: so_far + written - begun, started })
+    }
+
+    /// The process ends with a total of all, and the next one goes on from it.
+    fn leaves(&mut self, random: &mut Random, process: usize, at: f64) {
+        let Process { count, held, .. } = self.processes[process].clone();
+        self.writes_total(count, at, held, None, self.signs(process, at + SECOND as f64 / 4.0));
+        self.goes_on_after(random, process);
+    }
+
+    fn goes_on_after(&mut self, random: &mut Random, process: usize) {
+        let begun = self.passes(random);
+        self.starts(random, process, begun);
+    }
+
+    /// Whether a call was made by a process that was killed, and a later
+    /// total of its count lacks it.
+    fn lost_a_call(&self) -> bool {
+        let lacks = |total: &Total, spend: usize| total.count == self.spends[spend].count && total.at > self.spends[spend].at && !total.held.contains_key(&spend);
+        let calls = (0..self.spends.len()).filter(|spend| self.spends[*spend].file.is_some());
+        calls.into_iter().any(|spend| self.totals.iter().any(|total| lacks(total, spend) && !total.ended_behind(spend)))
+    }
+
+    fn writes_total(&mut self, count: usize, at: f64, held: Spends, ended: Option<Ended>, signs: Option<Signs>) {
         let figure = self.counts[count].before + held.values().sum::<f64>();
         self.files[ROOT].lines.push(Line::Total(self.totals.len()));
-        self.totals.push(Total { count, at, held, figure, ended });
+        self.totals.push(Total { count, at, held, figure, ended, signs });
     }
 
     /// The process ends: its last answer and its total, in either order. The
@@ -238,16 +328,20 @@ impl Claude {
         let (answer, tokens) = (self.spends.len(), random.tokens());
         let file = if random.one_in(4) { SUBAGENT } else { ROOT };
         let answered = self.passes(random);
-        let Process { count, mut held } = self.processes[process].clone();
+        let Process { count, mut held, .. } = self.processes[process].clone();
         held.insert(answer, tokens);
         // Nothing else happens within a second.
         let ended = Some(Ended { answer, until: answered + SECOND as f64 / 2.0 });
+        let signs = self.signs(process, answered + SECOND as f64 / 4.0);
         if random.one_in(2) {
             self.spends(process, tokens, Some(file), answered);
-            self.writes_total(count, at, held, ended);
+            self.writes_total(count, at, held, ended, signs);
         } else {
-            self.writes_total(count, at, held, ended);
+            self.writes_total(count, at, held, ended, signs);
             self.spends(process, tokens, Some(file), answered);
+        }
+        if self.tells {
+            self.goes_on_after(random, process);
         }
         answer
     }
@@ -275,6 +369,7 @@ impl Claude {
     /// grew behind a total dated later than its first line.
     fn restates(&mut self, process: usize, more: f64, at: f64) -> bool {
         let last = self.processes[process].held.keys().copied().rfind(|spend| self.spends[*spend].file.is_some());
+        let last = last.filter(|spend| !self.tells || self.spends[*spend].at > self.processes[process].begun);
         let last = last.filter(|spend| at - self.spends[*spend].at <= DAY && !self.totals.iter().any(|total| total.ended_behind(*spend)));
         let Some((spend, file)) = last.and_then(|spend| Some((spend, self.spends[spend].file?))) else { return false };
         self.spends[spend].tokens += more;
@@ -287,7 +382,7 @@ impl Claude {
     /// A total that rises but lacks the newest call, which the one before did
     /// not hold either. The process's next total holds it.
     fn writes_lacking_total(&mut self, process: usize, at: f64) -> bool {
-        let Process { count, mut held } = self.processes[process].clone();
+        let Process { count, mut held, .. } = self.processes[process].clone();
         let Some(newest) = held.keys().copied().rfind(|spend| self.spends[*spend].file.is_some()) else { return false };
         held.remove(&newest);
         let last = self.last_total(count);
@@ -295,7 +390,7 @@ impl Claude {
         if last.is_some_and(|last| last.held.contains_key(&newest)) || figure <= last.map_or(0.0, |last| last.figure) {
             return false;
         }
-        self.writes_total(count, at, held, None);
+        self.writes_total(count, at, held, None, None);
         true
     }
 
@@ -338,10 +433,13 @@ impl Claude {
         match line {
             Line::Call { spend, at, tokens } => spent(&format!("call {spend}"), at, tokens),
             Line::Total(total) => {
-                let Total { count, at, figure, ended, .. } = &self.totals[total];
+                let Total { count, at, figure, ended, signs, .. } = &self.totals[total];
                 let began = self.counts[*count].began;
-                let tally = Some(keepdeck_usage::model::Tally { began, until: ended.map(|ended| ended.until) });
-                UsageCall { id: format!("total {began}"), tally, ..spent("", *at, *figure) }
+                let tally = match signs {
+                    Some(Signs { until, running, started }) => Tally { began, until: Some(*until), latest: Some(*until), running: Some(*running), started: Some(*started) },
+                    None => Tally { began, until: ended.map(|ended| ended.until), ..Tally::default() },
+                };
+                UsageCall { id: format!("total {began}"), tally: Some(tally), ..spent("", *at, *figure) }
             }
         }
     }
@@ -697,8 +795,7 @@ enum Runs {
 struct History {
     random: Random,
     allows: Allows,
-    /// Processes end behind an answer.
-    ending: bool,
+    kind: Kind,
     files: Files,
     claude: Claude,
     judge: Judge,
@@ -718,6 +815,7 @@ struct Lived {
     twice_by_ours: f64,
     exact: bool,
     judged: usize,
+    lost_a_call: bool,
 }
 
 /// What must not be, and all that happened up to it.
@@ -729,20 +827,20 @@ struct Red {
 }
 
 impl History {
-    fn new(number: u64, steps: usize, ending: bool) -> History {
+    fn new(number: u64, steps: usize, kind: Kind) -> History {
         let mut random = Random(number);
-        let allows = Allows::any(&mut random);
+        let allows = if kind == Kind::Telling { Allows::only_growing() } else { Allows::any(&mut random) };
         let files = Files::new();
         if allows.older_build {
             // It was there the day before: a total from before the store was
             // made is told by nothing in it.
             files.older(NINE - DAY, Vec::new());
         }
-        let claude = Claude::new(&mut random);
+        let claude = Claude::new(&mut random, kind == Kind::Telling);
         let exact = claude.counts[0].is_from_its_start();
         let first = format!("history {number} of {steps} steps: {allows:?}, began {}, {} before", claude.counts[0].began - NINE, claude.counts[0].before);
         let told = vec![first];
-        History { random, allows, ending, files, claude, judge: Judge::default(), limited_runs: 0, exact, told }
+        History { random, allows, kind, files, claude, judge: Judge::default(), limited_runs: 0, exact, told }
     }
 
     fn tells(&mut self, what: String) {
@@ -846,6 +944,7 @@ impl History {
         let process = self.random.below(self.claude.processes.len());
         let count = self.claude.processes[process].count;
         let tokens = self.random.tokens();
+        let telling = self.kind == Kind::Telling;
         let told = match what {
             0..=4 => {
                 let file = if self.random.one_in(4) { SUBAGENT } else { ROOT };
@@ -856,16 +955,34 @@ impl History {
                 self.claude.spends(process, tokens, None, at);
                 format!("count {count}: {tokens} hidden")
             }
-            7..=9 if self.ending && self.random.one_in(2) => {
+            // Killed before its first total, the next one begins a new count.
+            7 if telling && (self.claude.last_total(count).is_none() || self.random.one_in(8)) => {
+                self.claude.processes.clear();
+                self.claude.starts_a_count(&mut self.random);
+                format!("count {count}: killed, and a new count began {}", self.claude.counts[count + 1].began - NINE)
+            }
+            7 if telling => {
+                self.claude.is_killed(process);
+                self.claude.goes_on_after(&mut self.random, process);
+                format!("count {count}: killed, the next one began {}", self.claude.processes[process].begun - NINE)
+            }
+            7..=9 if self.kind != Kind::Any && self.random.one_in(2) => {
                 let answer = self.claude.ends(&mut self.random, process, at);
                 format!("count {count}: ends with a total that holds call {answer}, dated {}", at - NINE)
+            }
+            8 | 9 if telling => {
+                if self.claude.processes[process].held.is_empty() {
+                    return;
+                }
+                self.claude.leaves(&mut self.random, process, at);
+                format!("count {count}: total of all, the next one began {}", self.claude.processes[process].begun - NINE)
             }
             7..=9 => {
                 let held = self.claude.processes[process].held.clone();
                 if held.is_empty() && self.claude.counts[count].before == 0.0 {
                     return;
                 }
-                self.claude.writes_total(count, at, held, None);
+                self.claude.writes_total(count, at, held, None, None);
                 format!("count {count}: total of all")
             }
             10 => {
@@ -874,9 +991,19 @@ impl History {
                 self.exact &= !late;
                 format!("count {count}: its last message once more, {more} added")
             }
+            _ if telling => {
+                if self.claude.last_total(count).is_none() {
+                    return;
+                }
+                self.claude.is_killed(process);
+                self.claude.goes_on_after(&mut self.random, process);
+                let at = self.claude.passes(&mut self.random);
+                self.claude.leaves(&mut self.random, process, at);
+                format!("count {count}: killed, and the next one spent nothing: the same total, dated {}", at - NINE)
+            }
             _ => {
                 let Some(held) = self.claude.last_total(count).map(|last| last.held.clone()) else { return };
-                self.claude.writes_total(count, at, held, None);
+                self.claude.writes_total(count, at, held, None, None);
                 format!("count {count}: its last total once more")
             }
         };
@@ -900,7 +1027,7 @@ impl History {
             }
             2 if self.allows.side_by_side && self.claude.processes.len() < 4 => {
                 let held = self.claude.last_total(count).map_or_else(Spends::new, |last| last.held.clone());
-                self.claude.processes.push(Process { count, held });
+                self.claude.processes.push(Process { count, held, begun: at, started: at });
                 self.claude.counts[count].side_by_side = true;
                 self.exact = false;
                 self.tells(format!("count {count}: a second process goes on with its last total"));
@@ -934,12 +1061,12 @@ impl History {
     }
 }
 
-async fn lived(number: u64, steps: usize, ending: bool) -> Result<Lived, Red> {
-    let mut history = History::new(number, steps, ending);
+async fn lived(number: u64, steps: usize, kind: Kind) -> Result<Lived, Red> {
+    let mut history = History::new(number, steps, kind);
     match history.goes_through(steps).await {
         Ok(judged) => {
-            let History { judge: Judge { met, too_low, met_limit_3, twice_by_ours, .. }, exact, .. } = history;
-            Ok(Lived { exact: exact && !too_low && met.is_empty(), met, too_low, met_limit_3, twice_by_ours, judged })
+            let History { judge: Judge { met, too_low, met_limit_3, twice_by_ours, .. }, exact, claude, .. } = history;
+            Ok(Lived { lost_a_call: claude.lost_a_call(), exact: exact && !too_low && met.is_empty(), met, too_low, met_limit_3, twice_by_ours, judged })
         }
         Err(why) => Err(Red { number, steps, why: why.into(), told: history.told }),
     }
@@ -956,20 +1083,21 @@ fn told(mut reds: Vec<Red>) -> String {
 
 /// `each` histories of every length, numbered from `first` of each thousand:
 /// says what they met, and adds the red ones to `reds`.
-async fn live(each: u64, first: u64, ending: bool, mut reds: Vec<Red>) {
+async fn live(each: u64, first: u64, kind: Kind, mut reds: Vec<Red>) {
     let started = Instant::now();
-    let (mut histories, mut whole, mut exact, mut judged) = (0, 0, 0, 0);
+    let (mut histories, mut whole, mut exact, mut judged, mut lost_a_call) = (0, 0, 0, 0, 0);
     let mut twice_by_ours = Vec::new();
     // Limit 2 books too low, and limit 3 has a bound: such histories are
     // judged on.
     let mut met: BTreeMap<u8, usize> = [2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(|limit| (limit, 0)).into();
     for (steps, nth) in STEPS.flat_map(|steps| (0..each).map(move |nth| (steps, nth))) {
         histories += 1;
-        match lived(steps as u64 * 1_000 + first + nth, steps, ending).await {
+        match lived(steps as u64 * 1_000 + first + nth, steps, kind).await {
             Ok(lived) => {
                 whole += usize::from(lived.met.is_empty());
                 exact += usize::from(lived.exact);
                 judged += lived.judged;
+                lost_a_call += usize::from(lived.lost_a_call);
                 for limit in lived.met.into_iter().chain(lived.too_low.then_some(2)).chain(lived.met_limit_3.then_some(3)) {
                     *met.entry(limit).or_default() += 1;
                 }
@@ -979,28 +1107,40 @@ async fn live(each: u64, first: u64, ending: bool, mut reds: Vec<Red>) {
         }
     }
     println!("{histories} histories in {} ms: {whole} judged to their end, {exact} of them exact; {judged} batches", started.elapsed().as_millis());
+    println!("a total lacks the call of a killed process: {lost_a_call} histories");
     println!("until not known, so the answer counted twice: {} histories, by {twice_by_ours:?}", twice_by_ours.len());
     for (limit, times) in met {
         println!("limit {limit}: met in {times}, {:.1}%", 100.0 * times as f64 / histories as f64);
     }
     assert!(reds.is_empty(), "{}", told(reds));
     assert!(whole > 0 && exact > 0, "{whole} {exact}");
+    assert!(kind != Kind::Telling || exact == histories && lost_a_call > 0, "{exact} of {histories} exact, {lost_a_call} lost a call");
 }
 
 #[tokio::test(start_paused = true)]
 async fn no_random_history_books_more_than_was_spent_or_loses_a_call() {
+    live(EACH, 0, Kind::Any, aimed(&AIMED, Kind::Any).await).await;
+}
+
+/// Those of the chosen histories that are red, or cannot show their fault.
+async fn aimed(chosen: &[(u64, usize, &str)], kind: Kind) -> Vec<Red> {
     let mut reds = Vec::new();
-    for (number, steps, fault) in AIMED {
-        match lived(number, steps, false).await {
+    for (number, steps, fault) in chosen.iter().copied() {
+        match lived(number, steps, kind).await {
             Ok(lived) if lived.met.is_empty() => {}
             Ok(lived) => reds.push(Red { number, steps, why: format!("it met the limits {:?} and cannot show that {fault}", lived.met), told: Vec::new() }),
             Err(red) => reds.push(Red { why: format!("{}; chosen to show that {fault}", red.why), ..red }),
         }
     }
-    live(EACH, 0, false, reds).await;
+    reds
 }
 
 #[tokio::test(start_paused = true)]
 async fn nor_does_one_whose_processes_end_behind_an_answer() {
-    live(ENDING, 500, true, Vec::new()).await;
+    live(ENDING, 500, Kind::Ending, Vec::new()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_killed_process_spent_is_booked_beside_later_totals() {
+    live(TELLING, 700, Kind::Telling, aimed(&AIMED_TELLING, Kind::Telling).await).await;
 }
