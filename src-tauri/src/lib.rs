@@ -69,13 +69,14 @@ mod state;
 mod terminal_core;
 #[cfg(any(test, feature = "host-harness"))]
 mod test_app;
-mod price_catalogue;
-mod usage_ledger;
+mod usage;
 mod usage_reports;
 mod window_frame;
 mod worktree;
 mod worktree_arm;
 
+use keepdeck_usage::domain::port::PriceList;
+use keepdeck_usage::infrastructure::price_list::ModelsDev;
 use serde::Serialize;
 use tauri::Manager as _;
 
@@ -208,11 +209,8 @@ pub fn run() {
         // goes before the webview restores a pane: each one's plugin
         // declares what it still needs the moment it starts.
         plantings_migration::run();
-        // Model prices: the journal the usage ledger is priced from asks
-        // the catalogue once a day, off the main thread.
-        price_catalogue::start(app.handle());
         Ok(())
-    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of)
+    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, Some(std::sync::Arc::new(ModelsDev::default())))
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -305,10 +303,10 @@ fn compose<R: tauri::Runtime>(
         + Send
         + Sync
         + 'static,
+    prices: Option<std::sync::Arc<dyn PriceList>>,
 ) -> tauri::Builder<R> {
     builder
         .manage(history::HistoryIndex::default())
-        .manage(usage_ledger::UsageLedgerState::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
         .manage(worktree::RepoLocks::default())
@@ -378,6 +376,7 @@ fn compose<R: tauri::Runtime>(
             // anything that reads roles starts.
             let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
             let limits = tauri::async_runtime::block_on(async { usage_reports::LimitsState::start() });
+            let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
@@ -406,6 +405,7 @@ fn compose<R: tauri::Runtime>(
             app.manage(sessions);
             app.manage(roles);
             app.manage(limits);
+            app.manage(usage);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
             // so it opens only now. The lock and the door live as managed
@@ -516,9 +516,10 @@ fn compose<R: tauri::Runtime>(
             state::achievements_save,
             state::digest_load,
             state::digest_save,
-            usage_ledger::usage_ledger,
-            usage_ledger::usage_book_calls,
-            usage_ledger::usage_since,
+            usage::usage_subscribe,
+            usage::usage_bound,
+            usage::usage_book_calls,
+            usage::usage_since,
             usage_reports::usage_reports_load,
             usage_reports::usage_reports_append,
             usage_reports::usage_reports_compact,
@@ -677,6 +678,7 @@ mod tests {
             window,
             screens,
             page,
+            None,
         )
         .build(test_app::context())
         .expect("the app builds on the test runtime")

@@ -102,3 +102,19 @@ describe("order independence", () => {
     });
   });
 });
+
+describe("a row that took the place of its earlier self", () => {
+  it("leaves the engine as if only the later one had been folded", () => {
+    const row = (input: number, calls: number, costUsd: number, minute: number) =>
+      usageEvent({ eventId: "bucket", occurredAt: at(2026, 5, 1, 12) + minute * 60_000, tokens: { input, output: input / 10, cacheRead: input * 2 }, count: calls, calls, costUsd });
+    const [before, after] = [row(1_000, 2, 1.25, 1), row(9_000, 5, 3.5, 9)];
+    const grown = createAchievementEngine();
+    grown.ingest(before);
+    grown.ingest(after, before);
+    const once = createAchievementEngine();
+    once.ingest(after);
+    for (const metric of ["tokens", "outputTokens", "cacheTokens", "spendUsd", "sessions", "dayTokens", "sessionTokens", "sessionTurns", "sessionSpendUsd", "streakDays"] as const) {
+      expect([metric, grown.value(metric)]).toEqual([metric, once.value(metric)]);
+    }
+  });
+});

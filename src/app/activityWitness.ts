@@ -93,12 +93,10 @@ export function createActivityWitness(
   let latestAt = 0;
   let snapshot: ActivityWitnessSnapshot = { activeAt, latestAt };
   const listeners = new Set<() => void>();
-  /** Appends are folded incrementally — the unbounded ledger is never
-   * re-scanned per append. `firstFolded` is the wholesale-replacement guard:
-   * length alone cannot detect a same-or-longer replacement with different
-   * content (a compaction rewrite). */
-  let processed = 0;
-  let firstFolded: UsageRow | undefined;
+  /** Each row as it was admitted: the ledger puts a row that grew in the
+   * place of its earlier self. Only changed rows are admitted — telling a
+   * row's day is the dear part. */
+  const admitted: UsageRow[] = [];
   let disposed = false;
 
   function emit(): void {
@@ -130,19 +128,15 @@ export function createActivityWitness(
     const { ready, ledger } = deps.history.getSnapshot();
     const { events } = ledger;
     if (!ready) return;
-    if (events.length < processed || (processed > 0 && events[0] !== firstFolded)) {
-      // Replaced wholesale. Re-admit from the start rather than rebuilding:
-      // the map is monotone on purpose, and a compaction only ever drops
-      // torn or duplicate lines — never a day the reader actually had.
-      processed = 0;
-      firstFolded = undefined;
-    }
+    // Of a ledger told anew every row is another one, and is admitted again;
+    // nothing is taken back: a day that was witnessed stays witnessed.
     let changed = false;
-    for (let index = processed; index < events.length; index += 1) {
+    for (let index = 0; index < events.length; index += 1) {
+      if (events[index] === admitted[index]) continue;
+      admitted[index] = events[index];
       changed = admit(events[index].occurredAt) || changed;
     }
-    if (processed === 0 && events.length > 0) firstFolded = events[0];
-    processed = events.length;
+    admitted.length = events.length;
     if (changed) emit();
   }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { usageEvent } from "../domain/usage/history/event.testSupport";
 import { ledgerOf } from "../domain/usage/history/ledger.testSupport";
+import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
 import type { UsageRow } from "../domain/usage/history/event";
 import type { NotifyInput } from "./notificationCenter";
 import type { UsageHistorySnapshot } from "./usageHistoryManager";
@@ -18,7 +19,7 @@ function rig({ stored = null as string | null, rows = [lastWeekRow()] as UsageRo
     ready: true,
     complete: true,
     ledger: ledgerOf(rows),
-    error: null,
+    status: statusOf(),
     perModelSince: null,
   };
   let listener = () => {};

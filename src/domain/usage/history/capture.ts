@@ -1,4 +1,3 @@
-import type { UsageCall } from "@keepdeck/plugin-api";
 import { paneWorktree, teamOfPane, type Pane, type Workspace } from "../../deck";
 
 /** The deck's facts about where usage happened: the pane and its workspace,
@@ -48,20 +47,4 @@ export function usagePlace(workspace: Workspace, pane: Pane): UsagePlace {
       : {}),
     team: { kind: "member", id: team.id, name: team.name, role: pane.team.role },
   };
-}
-
-/**
- * Calls one pane reported for one session, as the usage history books them.
- *
- * `firstSeen` is when the deck's session binding accepted the session for the
- * pane, by the deck's clock: the usage history books no call older than the
- * first time it saw a session — a fork's copies and what the session spent
- * before KeepDeck watched it are both older (user decision 2026-11-08).
- */
-export interface UsageCallBatch {
-  agent: string;
-  sessionId: string;
-  firstSeen: number;
-  place: UsagePlace;
-  calls: readonly UsageCall[];
 }

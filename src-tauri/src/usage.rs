@@ -1,0 +1,72 @@
+//! The usage ledger's doors for the page: its figures told down a channel,
+//! and what the page's agents did handed over. The ledger — its machine, its
+//! store in the KeepDeck home, every rule — is `keepdeck-usage`.
+
+use std::sync::Arc;
+
+use keepdeck_usage::domain::port::PriceList;
+use keepdeck_usage::infrastructure::doors::Usage;
+use keepdeck_usage::infrastructure::publisher::Page;
+use keepdeck_usage::infrastructure::wire::{CallReport, LedgerTold};
+use tauri::ipc::Channel;
+use tauri::State;
+
+/// The usage of this run — none with no KeepDeck home to hold it, which a
+/// running app always has: it leaves before setup without one.
+pub struct UsageState {
+    usage: Option<Usage>,
+}
+
+impl UsageState {
+    /// Call where a tokio runtime is entered. Without a list of the makers'
+    /// prices nothing is asked of the network.
+    pub fn start(prices: Option<Arc<dyn PriceList>>) -> UsageState {
+        UsageState { usage: crate::paths::keepdeck_home().map(|home| Usage::start_in(&home, prices)) }
+    }
+}
+
+/// The page's end of the ledger's channel. A page gone is no failure: the
+/// next page subscribes anew.
+struct PageChannel(Channel<LedgerTold>);
+
+impl Page for PageChannel {
+    fn send(&self, told: LedgerTold) {
+        let _ = self.0.send(told);
+    }
+}
+
+/// The page's channel for the ledger: all of it, then every change. Off the
+/// main thread, for all of it is told at once.
+#[tauri::command(async)]
+pub fn usage_subscribe(state: State<'_, UsageState>, on_ledger: Channel<LedgerTold>) {
+    if let Some(usage) = &state.usage {
+        usage.subscribe(Arc::new(PageChannel(on_ledger)));
+    }
+}
+
+/// The deck accepted a session for a pane, at `at` (unix ms).
+#[tauri::command]
+pub fn usage_bound(state: State<UsageState>, agent: String, session_id: String, at: f64) {
+    if let Some(usage) = &state.usage {
+        usage.bound(agent, session_id, at);
+    }
+}
+
+/// Calls a pane reported, handed over: they are booked in the ledger's own
+/// time, and told down its channel.
+#[tauri::command]
+pub fn usage_book_calls(state: State<UsageState>, report: CallReport) {
+    if let Some(usage) = &state.usage {
+        usage.book(report);
+    }
+}
+
+/// From when (unix ms) a followed file of the session must be read again;
+/// none when that cannot be told.
+#[tauri::command]
+pub async fn usage_since(state: State<'_, UsageState>, agent: String, session_id: String, seen: f64) -> Result<Option<f64>, ()> {
+    Ok(match &state.usage {
+        Some(usage) => usage.since(agent, session_id, seen).await,
+        None => None,
+    })
+}

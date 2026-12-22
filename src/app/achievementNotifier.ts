@@ -24,9 +24,8 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
  * An app-lifetime service owned by the runtime (constructed in
  * `createAppRuntime`, disposed with it) — dependencies are injected, so
  * tests build their own instance with fakes instead of mocking modules.
- * Appends are folded into an incremental [`AchievementEngine`] — the
- * unbounded ledger is never re-sorted per turn; only a wholesale snapshot
- * replacement (a compaction rewrite) refolds from scratch.
+ * Changed rows are folded into an incremental [`AchievementEngine`] — the
+ * ledger is never folded whole per booking; only one told anew is.
  */
 
 /**
@@ -92,12 +91,10 @@ export function createAchievementNotifier(deps: AchievementNotifierDeps): {
 } {
   const catalog = achievementCatalog();
   let engine = createAchievementEngine();
-  let processed = 0;
-  /** Identity of the first folded event — the wholesale-replacement guard.
-   * Length alone cannot detect a same-or-longer replacement with different
-   * content; the array is append-only in production, but correctness must
-   * not rest on an invariant nothing here asserts. */
-  let firstFolded: UsageRow | undefined;
+  /** The array folded, and each of its rows as it was folded: the ledger
+   * puts a row that grew in the place of its earlier self. */
+  let source: readonly UsageRow[] | null = null;
+  let folded: UsageRow[] = [];
   /** Null until the persisted baseline loads; checks wait for it. */
   let congratulated: Set<string> | null = null;
   /**
@@ -166,22 +163,17 @@ export function createAchievementNotifier(deps: AchievementNotifierDeps): {
     const snapshot = deps.history.getSnapshot();
     if (!snapshot.ready) return;
     const { events } = snapshot.ledger;
-    if (
-      events.length < processed ||
-      (processed > 0 && events[0] !== firstFolded)
-    ) {
-      // The array was replaced wholesale — refold from scratch.
+    if (events !== source) {
+      // The ledger was told anew — refold from scratch.
       engine = createAchievementEngine();
-      processed = 0;
-      firstFolded = undefined;
+      source = events;
+      folded = [];
     }
-    for (let index = processed; index < events.length; index += 1) {
-      engine.ingest(events[index]);
+    for (let index = 0; index < events.length; index += 1) {
+      if (events[index] === folded[index]) continue;
+      engine.ingest(events[index], folded[index]);
+      folded[index] = events[index];
     }
-    if (processed === 0 && events.length > 0) {
-      firstFolded = events[0];
-    }
-    processed = events.length;
 
     const earned = engine.earnedIds();
     let dirty = false;

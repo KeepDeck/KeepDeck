@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TEST_NOW, usageEvent } from "../../domain/usage/history/event.testSupport";
+import { statusOf } from "./ledgerStatus.testSupport";
 import { inZone } from "../../domain/usage/time.testSupport";
 import { statsHeaderView, statsPanelView, type StatsHistoryState } from "./statsDialogView";
 
@@ -8,7 +9,7 @@ const ROWS = [usageEvent({ occurredAt: TEST_NOW - 60_000, workspaceName: "A" })]
 const SCOPE = { period: 7 as const, now: TEST_NOW, workspace: null };
 const history = (over: Partial<StatsHistoryState> = {}): StatsHistoryState => ({
   ready: true,
-  error: null,
+  status: statusOf(),
   rows: ROWS,
   ...over,
 });
@@ -70,30 +71,30 @@ describe("statsHeaderView", () => {
 
 describe("statsPanelView", () => {
   it("waits while the history loads", () => {
-    expect(statsPanelView("overview", history({ ready: false }), SCOPE)).toEqual({
+    expect(statsPanelView("overview", history({ ready: false, status: null }), SCOPE)).toEqual({
       kind: "loading",
       text: "Loading usage history…",
     });
   });
 
   it("blocks a ledger tab on a dead ledger, and leaves Limits to its own snapshot", () => {
-    const dead = history({ error: "store unreadable", rows: [] });
+    const dead = history({ status: statusOf({ loading: true, trouble: { code: "full" } }), rows: [] });
     expect(statsPanelView("achievements", dead, SCOPE)).toEqual({
       kind: "unavailable",
-      text: "Usage history is unavailable: store unreadable",
+      text: "Usage history is unavailable: the disk is full.",
     });
     expect(statsPanelView("limits", dead, SCOPE)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
   });
 
-  it("warns above the tab when only some history could be loaded", () => {
-    expect(statsPanelView("overview", history({ error: "a newer build's lines" }), SCOPE)).toMatchObject({
+  it("says above the tab what the ledger has to say beside its figures", () => {
+    expect(statsPanelView("overview", history({ status: statusOf({ trouble: { code: "full" } }) }), SCOPE)).toMatchObject({
       kind: "tab",
-      warning: "Some history could not be loaded: a newer build's lines",
+      warning: "New usage is not being saved: the disk is full.",
     });
   });
 
   it("lays out a tab that scrolls its own rows under a warning, and leaves the rest to the panel's scroll", () => {
-    const partial = history({ error: "a newer build's lines" });
+    const partial = history({ status: statusOf({ heldBack: 1 }) });
     expect(statsPanelView("breakdown", partial, SCOPE)).toMatchObject({ kind: "tab", fills: true });
     expect(statsPanelView("breakdown", history(), SCOPE)).toMatchObject({ kind: "tab", fills: true });
     expect(statsPanelView("overview", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });

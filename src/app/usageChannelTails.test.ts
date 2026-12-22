@@ -7,7 +7,6 @@ import { createDeckActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
 import type { AcceptedBinding } from "./sessionBinding";
 import { createUsageManager } from "./usageManager";
-import { createUsageSightings } from "./usageSightings";
 
 /** The core as this lane reaches it: every command said in order, each
  * answered at once — or held until the test answers it. */
@@ -123,7 +122,6 @@ describe("the session-file tail lane", () => {
       },
       declarations: { current: () => new Map([["codex", usage]]), subscribe: () => () => {} },
       usage: createUsageManager(),
-      sightings: createUsageSightings(() => 0),
       tailOf: () => told.dialect,
       companionOf: () => ({ covers: ["status-records"] }),
     });

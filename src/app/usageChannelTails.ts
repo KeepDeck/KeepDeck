@@ -48,7 +48,6 @@ export function createUsageTailsLane({
   declarations,
   attribution,
   bindings,
-  sightings,
   tailOf,
   companionOf,
 }: UsageLaneContext): UsageTailsLane {
@@ -124,7 +123,7 @@ export function createUsageTailsLane({
    * ledger has not booked of the session yet. Unknown is the whole store —
    * the ledger books each call once however often it is read. */
   const sinceFor = (paneId: string, agentId: string, sessionId: string) =>
-    usageSince(agentId, sessionId, sightings.sight(paneId, sessionId)).catch(
+    usageSince(agentId, sessionId, Date.now()).catch(
       (error: unknown) => {
         log.debug(
           "web:usage",

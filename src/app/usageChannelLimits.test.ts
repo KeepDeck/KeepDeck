@@ -7,7 +7,6 @@ import { createDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { createPaneAttribution } from "./paneAttribution";
 import { createUsageManager } from "./usageManager";
-import { createUsageSightings } from "./usageSightings";
 
 vi.mock("../ipc/log", () => ({
   log: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() },
@@ -55,7 +54,6 @@ describe("the limits lane's word on an answer that does not normalize", () => {
       bindings: { subscribe: () => () => {} },
       declarations: { current: () => new Map([["kimi", declaration]]), subscribe: () => () => {} },
       usage: createUsageManager(),
-      sightings: createUsageSightings(),
       tailOf: () => undefined,
       companionOf: () => undefined,
     });
@@ -140,7 +138,6 @@ describe("the limits lane after a failed read", () => {
       bindings: { subscribe: () => () => {} },
       declarations: { current: () => new Map([["kimi", declaration]]), subscribe: () => () => {} },
       usage: createUsageManager(),
-      sightings: createUsageSightings(),
       tailOf: () => undefined,
       companionOf: () => undefined,
     });
@@ -301,7 +298,6 @@ describe("the limits lane's reads across agents and runs", () => {
         subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
       },
       usage,
-      sightings: createUsageSightings(),
       tailOf: () => undefined,
       companionOf: () => undefined,
     });

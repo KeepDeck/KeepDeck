@@ -7,6 +7,7 @@ import type { WindowPeak } from "../ipc/generated/limits/WindowPeak";
 import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
+import { holdUsageStore, keptSight } from "../testing/host/usageStore";
 import { followed } from "../testing/host/tails";
 import type { Reading, Spent, WhichWindow } from "../testing/host/usage";
 
@@ -146,6 +147,40 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await d.closeAgent(paneId);
       const next = await again(d, how);
       expect(next.usage.spent(session)).toEqual(spent);
+    });
+
+    it("has a call whose booking failed once the store takes writes again", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      const letGo = holdUsageStore(host().home);
+      try {
+        await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+        await until("the page knows that usage is not saved", () => d.usage.savingFails());
+        expect(d.usage.spent(session)).toEqual({ calls: 0 });
+      } finally {
+        letGo();
+      }
+      await until("the call is counted", () => d.usage.spent(session).calls > 0);
+      expect(d.usage.savingFails()).toBe(false);
+      await hasSpent(d, paneId, session, { calls: 1, input: 100, output: 20 });
+    });
+
+    /** Only the agent's file has them then: it is read again from when the
+     * conversation was first seen, which the app had to keep before them. */
+    it("counts calls once that the app was killed ahead of booking", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      await until("the first sight is kept", () => keptSight(host().home, session));
+      const letGo = holdUsageStore(host().home);
+      const mark = host().tape.length;
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, output: 2 } }]));
+      await until("both are handed over", () => ["a", "b"].every((id) => JSON.stringify(callsOf(host(), "usage_book_calls", mark)).includes(`"id":"${id}"`)));
+      expect(d.usage.spent(session)).toEqual({ calls: 0 });
+      const next = await again(d, "crash", letGo);
+      expect(await next.upAndBound(paneId)).toBe(session);
+      await until("the file is read again", () => next.usage.spent(session).calls > 1);
+      await hasSpent(next, paneId, session, { calls: 2, input: 100, cacheRead: 40, output: 22 });
     });
 
     it("counts once what a running total holds beside its calls, also after a restart", async () => {

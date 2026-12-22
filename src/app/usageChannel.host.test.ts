@@ -73,7 +73,7 @@ describe("the usage channel, on the host", () => {
       await d.type(paneId, 'record {"type":"usage","calls":["call-1"]}');
       await until("its calls are booked", () => callsOf(host(), "usage_book_calls", mark).length > 0);
       expect(callsOf(host(), "usage_book_calls", mark)).toEqual([
-        { entry: expect.objectContaining({ batch: expect.objectContaining({ agent: "stub", sessionId: session, calls: [expect.objectContaining({ id: "call-1" })] }) }) },
+        { report: expect.objectContaining({ agent: "stub", named: session, held: "s-moved", calls: [expect.objectContaining({ id: "call-1" })] }) },
       ]);
     });
 

@@ -1,0 +1,48 @@
+import type { LedgerLimited } from "../../ipc/generated/usage/LedgerLimited";
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
+import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
+
+/** Why the usage history cannot be used at the moment, after a colon. */
+export function ledgerTroubleWords(trouble: LedgerTrouble): string {
+  switch (trouble.code) {
+    case "newer":
+      return "it was last used by a newer KeepDeck. Update KeepDeck to use it.";
+    case "gone":
+      return `the file usage.sqlite is missing from KeepDeck's folder, but copies of it are there: ${trouble.copies}. To start with an empty history, move them to another folder.`;
+    case "full":
+      return "the disk is full.";
+    case "busy":
+      return "another KeepDeck keeps writing to it.";
+    case "refused":
+      return "the file could not be read or written. The log says why.";
+    case "stopped":
+      return "it stopped working. Restart KeepDeck.";
+  }
+}
+
+function limitedWords(limited: LedgerLimited): string {
+  switch (limited.code) {
+    case "space":
+      return `it needs ${gigabytes(limited.needed)} and ${gigabytes(limited.free)} is free.`;
+    case "unsound":
+      return "the copy was not the same as the original.";
+    case "refused":
+      return "the copy could not be written. The log says why.";
+  }
+}
+
+function gigabytes(bytes: number): string {
+  return `${(bytes / 1e9).toFixed(2)} GB`;
+}
+
+const several = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+
+/** What a reader has to know beside the figures, or null for nothing. */
+export function ledgerNotice(status: LedgerStatus): string | null {
+  const said: string[] = [];
+  if (status.trouble) said.push(`New usage is not being saved: ${ledgerTroubleWords(status.trouble)}`);
+  if (status.delayed > 0) said.push(`${several(status.delayed, "report is", "reports are")} waiting to be added.`);
+  if (status.limited) said.push(`No backup of your usage history could be made: ${limitedWords(status.limited)} Until there is one, KeepDeck adds usage but does not update the file's format.`);
+  if (status.heldBack > 0) said.push(`${several(status.heldBack, "entry", "entries")} could not be counted and ${status.heldBack === 1 ? "is" : "are"} kept aside.`);
+  return said.length > 0 ? said.join(" ") : null;
+}

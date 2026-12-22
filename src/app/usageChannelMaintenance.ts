@@ -6,13 +6,12 @@ import { usageSourceTimestamp } from "./usageProvenance";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
 /** Account boot catch-up and pane retention. What a pane spent is booked by
- * the call book as its calls arrive. */
+ * the usage ledger as its calls arrive. */
 export function createUsageMaintenanceLane({
   deck,
   declarations,
   usage,
   attribution,
-  sightings,
 }: UsageLaneContext): UsageLane {
   let disposed = false;
   const swept = new Set<string>();
@@ -86,11 +85,9 @@ export function createUsageMaintenanceLane({
     const live = paneMembership(nextKey);
     usage.retainPanes(live);
     // Per-pane state is retired by the deck's membership as well as by a
-    // process ending, and the attribution ledger and the sightings hold
-    // per-pane state: left out of this half either would be a map that only
-    // ever grows.
+    // process ending, and the attribution ledger holds per-pane state: left
+    // out of this half it would be a map that only ever grows.
     attribution.forget(live);
-    sightings.retain(live);
   };
 
   const unsubscribeDeck = deck.subscribe(retainLivePanes);

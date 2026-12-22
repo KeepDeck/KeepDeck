@@ -1,38 +1,36 @@
-import { invoke } from "@tauri-apps/api/core";
-import type { UsageCallBatch } from "../domain/usage/history/capture";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { UsageRow } from "../domain/usage/history/event";
+import type { CallReport } from "./generated/usage/CallReport";
+import type { LedgerChange } from "./generated/usage/LedgerChange";
+import type { LedgerTold } from "./generated/usage/LedgerTold";
 
-/** The ledger the core serves: history compacted into buckets, the last
- * hours as recorded events, every row priced. */
-export interface StoredUsageLedger {
-  rows: UsageRow[];
-  /** False when the store left out history it could not read. */
-  complete: boolean;
-  /** When the core began booking per model; rows before it count every
-   * session as one sum, under the model name its agent showed. */
-  perModelSince: number | null;
+/** What the ledger tells: how it stands, and what of its rows changed. */
+export type UsageLedgerTold = Omit<LedgerTold, "change"> & { change: RowsRead<LedgerChange> | null };
+
+/** The rows as the page reads them: priced, or said to be unpriced. */
+type RowsRead<C> = C extends { rows: unknown } ? Omit<C, "rows"> & { rows: UsageRow[] } : never;
+
+/** The usage ledger, on one channel from now: all of it once it is loaded,
+ * then every change, in the order it was told. Once per page life. */
+export async function usageSubscribe(onTold: (told: UsageLedgerTold) => void): Promise<void> {
+  const channel = new Channel<UsageLedgerTold>();
+  channel.onmessage = onTold;
+  await invoke("usage_subscribe", { onLedger: channel });
 }
 
-/** One pane's calls for the core to book. */
-export interface UsageBookEntry {
-  batch: UsageCallBatch;
-  capturedAt: number;
+/** The deck accepted `sessionId` for a pane of `agent`, `at` that instant. */
+export async function usageBound(agent: string, sessionId: string, at: number): Promise<void> {
+  await invoke("usage_bound", { agent, sessionId, at });
 }
 
-export function loadUsageLedger(): Promise<StoredUsageLedger> {
-  return invoke<StoredUsageLedger>("usage_ledger");
+/** Hand over calls a pane reported. What they add is told on the channel. */
+export async function usageBookCalls(report: CallReport): Promise<void> {
+  await invoke("usage_book_calls", { report });
 }
 
-/** Book one pane's calls: the rows they add to the ledger — none when every
- * call was booked already or is not the deck's to book. A booking only adds
- * rows, so appending every answer keeps the page's rows summing to the
- * core's ledger. */
-export function bookUsageCalls(entry: UsageBookEntry): Promise<UsageRow[]> {
-  return invoke<UsageRow[]>("usage_book_calls", { entry });
-}
-
-/** From when (unix ms) a followed file of this session must be read again:
- * the core's answer from what it has booked of it. */
-export function usageSince(agent: string, sessionId: string, firstSeen: number): Promise<number> {
-  return invoke<number>("usage_since", { agent, sessionId, firstSeen });
+/** From when (unix ms) a followed file of this session must be read again,
+ * asked by a page that sees the session at `seen`; null when the ledger
+ * cannot tell. */
+export function usageSince(agent: string, sessionId: string, seen: number): Promise<number | null> {
+  return invoke<number | null>("usage_since", { agent, sessionId, seen });
 }

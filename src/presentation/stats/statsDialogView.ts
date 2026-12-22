@@ -1,3 +1,5 @@
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
+import { ledgerNotice, ledgerTroubleWords } from "./ledgerWords";
 import { formatLocalDay } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
@@ -83,7 +85,7 @@ export function statsHeaderView(tab: StatsTab, period: StatsPeriod, now: number,
  * loaded, what went wrong, and its rows. */
 export interface StatsHistoryState {
   ready: boolean;
-  error: string | null;
+  status: LedgerStatus | null;
   rows: readonly UsageRow[];
 }
 
@@ -97,10 +99,11 @@ export interface StatsPanelScope {
 
 /**
  * The tab panel's state. Two gates, both read off the tab's data policy,
- * never a hand-listed tab: a dead ledger (an error and no row at all)
+ * never a hand-listed tab: a dead ledger (in trouble and no row at all)
  * blocks every ledger-backed tab — Limits renders from the independent
  * account snapshot regardless — and an empty period blocks only a tab whose
- * whole body is period-scoped. A partial history warns above whatever shows,
+ * whole body is period-scoped. What the ledger has to say beside its figures
+ * (`ledgerWords`) stands above whatever shows,
  * and a tab that scrolls its own rows fills what room the warning leaves.
  */
 export type StatsPanelView =
@@ -111,12 +114,13 @@ export type StatsPanelView =
 
 export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope: StatsPanelScope): StatsPanelView {
   if (!history.ready) return { kind: "loading", text: "Loading usage history…" };
-  const dead = history.error !== null && history.rows.length === 0;
+  const trouble = history.status?.trouble ?? null;
   const spec = TAB_SPECS[tab];
+  const dead = trouble !== null && history.rows.length === 0;
   if (dead && spec.data !== "live-accounts") {
-    return { kind: "unavailable", text: `Usage history is unavailable: ${history.error}` };
+    return { kind: "unavailable", text: `Usage history is unavailable: ${ledgerTroubleWords(trouble)}` };
   }
-  const warning = history.error !== null && !dead ? `Some history could not be loaded: ${history.error}` : null;
+  const warning = history.status && !dead ? ledgerNotice(history.status) : null;
   // Empty means empty WHERE THE TAB LOOKS: inside the workspace it narrows
   // to, over the period's calendar days.
   if (spec.data === "period-ledger") {

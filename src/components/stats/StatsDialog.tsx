@@ -128,10 +128,10 @@ export function UsageStats({
     () =>
       statsPanelView(
         tab,
-        { ready: history.ready, error: history.error, rows: ledger.events },
+        { ready: history.ready, status: history.status, rows: ledger.events },
         { period, now, workspace: view.workspace },
       ),
-    [tab, history.ready, history.error, ledger, period, now, view.workspace],
+    [tab, history.ready, history.status, ledger, period, now, view.workspace],
   );
 
   /** The tab body. The switch is exhaustive — a new tab id fails to compile

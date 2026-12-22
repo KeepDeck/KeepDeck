@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ledgerOf } from "../domain/usage/history/ledger.testSupport";
+import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
 import type { PaneUsage } from "@keepdeck/plugin-api";
 import type { UsageRow } from "../domain/usage/history/event";
 import {
@@ -31,7 +32,7 @@ const noon = () => {
 const ledger = (events: UsageRow[]): UsageHistorySnapshot => ({
   ready: true,
   ledger: ledgerOf(events),
-  error: null,
+  status: statusOf(),
   complete: true,
   perModelSince: null,
 });
@@ -114,6 +115,18 @@ describe("what the witness accepts as evidence", () => {
     store.setPanes([["pane-1", pane(NOW)]]);
     const witness = createActivityWitness(store);
     expect(currentStreakDays(witness.getSnapshot().activeAt, NOW)).toBe(2);
+    witness.dispose();
+  });
+
+  it("moves on with a row that grew in its place", () => {
+    const events = [spend(NOW - DAY, "bucket"), spend(NOW - 2 * DAY)];
+    const store = fakes();
+    store.replaceLedger(events);
+    const witness = createActivityWitness(store);
+    events[0] = spend(NOW, "bucket");
+    store.replaceLedger(events);
+    expect(witness.getSnapshot().latestAt).toBe(NOW);
+    expect(currentStreakDays(witness.getSnapshot().activeAt, NOW)).toBe(3);
     witness.dispose();
   });
 

@@ -34,6 +34,8 @@ export type WhichWindow = Pick<UsageWindow, "windowMinutes" | "meter">;
 export interface PageUsage {
   /** Whether the page has the history kept before it started. */
   historyIn(): boolean;
+  /** Whether the page was told that usage cannot be saved at the moment. */
+  savingFails(): boolean;
   /** What `sessionId` has spent; no calls and no tokens for a session the
    * page knows nothing of. */
   spent(sessionId: string): Spent;
@@ -62,9 +64,10 @@ export function pageUsage(
   };
   return {
     historyIn: () => {
-      const { ready, error } = history();
-      return ready && error === null;
+      const { status } = history();
+      return status !== null && !status.loading && status.trouble === null;
     },
+    savingFails: () => (history().status?.trouble ?? null) !== null,
     spent(sessionId) {
       const spent: Spent = { calls: 0 };
       for (const row of history().ledger.events) {

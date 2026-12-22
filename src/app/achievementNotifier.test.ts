@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ledgerOf } from "../domain/usage/history/ledger.testSupport";
+import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
 import {
   createAchievementNotifier,
   oldCalendarEarned,
@@ -27,7 +28,7 @@ const richEvents = () => [
 const ledger = (events: UsageRow[]): UsageHistorySnapshot => ({
   ready: true,
   ledger: ledgerOf(events),
-  error: null,
+  status: statusOf(),
   complete: true,
   perModelSince: null,
 });
@@ -164,7 +165,7 @@ describe("createAchievementNotifier", () => {
     const { deps, notify, history } = fakeDeps({
       loadNotified: async () => null,
     });
-    history.set({ ready: false, ledger: ledgerOf([]), error: null, complete: false, perModelSince: null });
+    history.set({ ready: false, ledger: ledgerOf([]), status: null, complete: false, perModelSince: null });
     const notifier = createAchievementNotifier(deps);
     await settle();
     expect(notify).not.toHaveBeenCalled();
@@ -199,7 +200,24 @@ describe("createAchievementNotifier", () => {
     notifier.dispose();
   });
 
-  it("refolds from scratch when the snapshot shrinks (compaction rewrite)", async () => {
+  it("folds a row that grew for what it grew by", async () => {
+    const { deps, notify, history } = fakeDeps();
+    const events = [event({ eventId: "bucket", tokens: { input: 600_000 } })];
+    history.set(ledger(events));
+    const notifier = createAchievementNotifier(deps);
+    await settle();
+    const titles = () => notify.mock.calls.map(([{ title }]) => title);
+    // The ledger puts the grown row where its earlier self stood.
+    events[0] = event({ eventId: "bucket", tokens: { input: 900_000 } });
+    history.set(ledger(events));
+    expect(titles()).not.toContain("Achievement unlocked: First Million");
+    events[0] = event({ eventId: "bucket", tokens: { input: 1_000_000 } });
+    history.set(ledger(events));
+    expect(titles()).toContain("Achievement unlocked: First Million");
+    notifier.dispose();
+  });
+
+  it("refolds from scratch when the ledger is told anew", async () => {
     const { deps, notify, history } = fakeDeps();
     history.set(ledger([event(), event()]));
     const notifier = createAchievementNotifier(deps);
@@ -511,7 +529,7 @@ describe("reconciling a congratulated set against the ledger", () => {
           notified: ["tokens-1000000", "spendUsd-10"],
         }),
     });
-    history.set({ ready: true, ledger: ledgerOf([]), error: "EACCES", complete: false, perModelSince: null });
+    history.set({ ready: true, ledger: ledgerOf([]), status: statusOf({ loading: true, trouble: { code: "refused" } }), complete: false, perModelSince: null });
     const notifier = createAchievementNotifier(deps);
     await settle();
     await settle();
@@ -535,7 +553,7 @@ describe("reconciling a congratulated set against the ledger", () => {
       ready: true,
       // The remnant this build could read: nowhere near 25M tokens or $100.
       ledger: ledgerOf([event({ tokens: { input: 1_100_000 }, costUsd: 11 })]),
-      error: null,
+      status: statusOf(),
       complete: false,
       perModelSince: null,
     });
@@ -636,7 +654,7 @@ describe("reconciling a congratulated set against the ledger", () => {
     history.set({
       ready: true,
       ledger: ledgerOf([event({ costUsd: 60 })]),
-      error: null,
+      status: statusOf(),
       complete: false,
       perModelSince: null,
     });
@@ -702,7 +720,7 @@ describe("the move of the per-day metrics to the reader's calendar", () => {
       const { deps, notify, history } = fakeDeps({
         loadNotified: async () => JSON.stringify({ version: 2, notified: [] }),
       });
-      history.set({ ready: true, ledger: ledgerOf(straddling()), error: null, complete: false, perModelSince: null });
+      history.set({ ready: true, ledger: ledgerOf(straddling()), status: statusOf(), complete: false, perModelSince: null });
       const notifier = createAchievementNotifier(deps);
       await settle();
       await settle();

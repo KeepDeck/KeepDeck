@@ -3,12 +3,14 @@ import { act, createElement, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { UsageRow } from "../../domain/usage/history/event";
+import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 
 const history = vi.hoisted(() => ({
   snapshot: {
     ready: true,
     ledger: { events: [] as readonly UsageRow[], version: 0 },
-    error: null as string | null,
+    status: null as LedgerStatus | null,
     complete: true,
     perModelSince: null as number | null,
   },
@@ -19,7 +21,7 @@ const history = vi.hoisted(() => ({
 const ledger = (events: UsageRow[]) => ({
   ready: true,
   ledger: { events, version: 1 },
-  error: null as string | null,
+  status: statusOf() as LedgerStatus | null,
   complete: true,
   perModelSince: null as number | null,
 });
@@ -280,7 +282,7 @@ describe("UsageStats", () => {
     history.snapshot = {
       ready: true,
       ledger: { events: [], version: 0 },
-      error: "ledger read failed",
+      status: statusOf({ trouble: { code: "refused" } }),
       complete: false,
       perModelSince: null as number | null,
     };
@@ -302,11 +304,11 @@ describe("UsageStats", () => {
     expect(host.textContent).not.toContain("Usage history is unavailable");
   });
 
-  it("lays Breakdown out under a partial-history warning, and scrolls the other tabs", () => {
-    history.snapshot = { ...ledger([usageEvent({ occurredAt: NOW - 60_000 })]), error: "a newer build's lines", complete: false };
+  it("lays Breakdown out under what the ledger has to say, and scrolls the other tabs", () => {
+    history.snapshot = { ...ledger([usageEvent({ occurredAt: NOW - 60_000 })]), status: statusOf({ heldBack: 2 }) };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
     const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
-    expect(panel().textContent).toContain("Some history could not be loaded");
+    expect(panel().textContent).toContain("2 entries could not be counted");
     expect(panel().classList.contains("stats__tabpanel--fill")).toBe(true);
     clickTab("Overview");
     expect(panel().classList.contains("stats__tabpanel--fill")).toBe(false);

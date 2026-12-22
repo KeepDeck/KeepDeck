@@ -50,7 +50,9 @@ function createStreakTracker() {
  * only crossing DATES need chronology, and only the batch view in
  * `./ladders` tracks those. */
 export interface AchievementEngine {
-  ingest(event: UsageRow): void;
+  /** Fold a row in — or, of one that took the place of `before`, what it
+   * grew by: a bucket only ever grows, under the same key and day. */
+  ingest(event: UsageRow, before?: UsageRow): void;
   value(metric: AchievementMetric): number;
   /** Every tier id the current values meet. */
   earnedIds(): Set<string>;
@@ -111,15 +113,16 @@ export function createAchievementEngine(
   };
 
   return {
-    ingest(event) {
-      const eventTokens = tokenTotal(event.tokens);
+    ingest(event, before) {
+      const grown = (of: (row: UsageRow) => number) => of(event) - (before === undefined ? 0 : of(before));
+      const eventTokens = grown((row) => tokenTotal(row.tokens));
       tokens += eventTokens;
-      outputTokens += event.tokens.output ?? 0;
-      cacheTokens += event.tokens.cacheRead ?? 0;
+      outputTokens += grown((row) => row.tokens.output ?? 0);
+      cacheTokens += grown((row) => row.tokens.cacheRead ?? 0);
       providers.add(event.agent);
       workspaces.add(event.workspaceId);
       if (event.model !== undefined) models.add(event.model);
-      const cost = costOf(event);
+      const cost = costOf(event) === null ? null : grown((row) => costOf(row) ?? 0);
       if (cost !== null) {
         spendUsd = addMoney(spendUsd, cost);
       }
@@ -143,7 +146,7 @@ export function createAchievementEngine(
       const sessionTokens = (sessionTokenTotals.get(key) ?? 0) + eventTokens;
       sessionTokenTotals.set(key, sessionTokens);
       maxSessionTokens = Math.max(maxSessionTokens, sessionTokens);
-      const sessionTurns = (sessionTurnCounts.get(key) ?? 0) + event.calls;
+      const sessionTurns = (sessionTurnCounts.get(key) ?? 0) + grown((row) => row.calls);
       sessionTurnCounts.set(key, sessionTurns);
       maxSessionTurns = Math.max(maxSessionTurns, sessionTurns);
       const minAt = Math.min(sessionMinAt.get(key) ?? Infinity, event.occurredAt);
