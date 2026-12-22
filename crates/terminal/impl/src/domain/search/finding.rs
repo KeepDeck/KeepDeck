@@ -407,8 +407,8 @@ impl Finding {
 
     /// The hit it moved to is not shown: the search is at `shown` again, the
     /// last one that was — [`shown`](Self::shown) before it moved. With none,
-    /// it is at no hit, and a step goes to the first one again. A hit that
-    /// cannot be shown is the one `failed`: the next step tries it again, and
+    /// it is at no hit, and a step goes to the first one again. `failed` is
+    /// that hit when its failure counts: the next step tries it again, and
     /// once it failed twice in a row, goes on past it. Nothing is revealed; a
     /// step whose page is read already goes on from the hit it was asked at.
     pub fn back(&self, shown: Option<Hit>, failed: Option<Hit>) -> Change {

@@ -1127,6 +1127,7 @@ fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood(
     let hit = Reveal {
         hit: hit(5, 0, 5),
         from: None,
+        replaced: false,
     };
     for reveal in [None, Some(hit)] {
         let (mut views, wanted, draw) = chosen(&em, 0.95, reveal);
@@ -3232,6 +3233,43 @@ fn a_hit_that_failed_twice_is_passed_over_by_the_next_step_the_same_way() {
             assert_eq!(finding.found().current(), Some(hit(last, 0, 5)));
             let effects = stepped(&mut views, &step, &hits);
             assert_eq!(draw_of(&effects, V).reveal, Some(step_point(after)));
+        }
+    }
+}
+
+#[test]
+fn quick_steps_that_fail_pass_over_no_hit_left_before_it_was_shown() {
+    let hits = hits_on(100..110);
+    // The second step of a pair goes on at once, or waits for the first's page.
+    for first in [100, 107] {
+        for (step, [near, next, last]) in [
+            (Search::Older, [106, 105, 104]),
+            (Search::Newer, [108, 109, 100]),
+        ] {
+            let mut views = third_shown(first);
+            for _ in 0..2 {
+                let mut effects = on(&mut views, asked(step.clone()));
+                effects.retain(|effect| matches!(effect, Effect::Page { .. }));
+                effects.extend(on(&mut views, asked(step.clone())));
+                let effects = answered(&mut views, effects, &hits);
+                assert_eq!(draw_of(&effects, V).reveal, Some(step_point(next)));
+                let attempt = missing(&mut views, &effects);
+                let effects = on(&mut views, unread(attempt));
+                answered(&mut views, effects, &hits);
+                assert_eq!(place(&views), Some(3), "{step:?} from {first}");
+            }
+            let effects = stepped(&mut views, &step, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(near)));
+            seated(&mut views, &effects, pinned(100, 0.0));
+
+            // Steps one at a time pass the failed hit over as before.
+            for _ in 0..2 {
+                fails(&mut views, &step, next, &hits);
+                let finding = views.rows[&V].finding.as_ref().expect("finding");
+                assert_eq!(finding.found().current(), Some(hit(near, 0, 5)));
+            }
+            let effects = stepped(&mut views, &step, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(last)));
         }
     }
 }

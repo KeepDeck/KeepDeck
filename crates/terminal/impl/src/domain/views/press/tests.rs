@@ -1183,6 +1183,7 @@ fn a_page_of_no_rows_leaves_the_jump_and_what_is_owed_but_not_a_hit_to_show() {
                 end: 5,
             },
             from: None,
+            replaced: false,
         });
         let paged = draw_of(&on(&mut views, page(toward)));
         assert_eq!((paged.jump, paged.by), (Some(0.5), 3.0));

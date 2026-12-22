@@ -474,6 +474,10 @@ struct Reveal {
     /// The hit shown last, however many the search moved over since: where it
     /// goes back to if this one cannot be shown. None before the first.
     from: Option<search::Hit>,
+    /// It took the place of one not shown yet. Its failure takes the search
+    /// back, but does not count to pass it over: the steps after would miss
+    /// the one it replaced, never seen.
+    replaced: bool,
 }
 
 /// A view's place on the main screen: where it was last drawn there and the
@@ -1548,7 +1552,12 @@ impl Views {
                 Some(before) => before.from,
                 None => row.finding.as_ref().and_then(Finding::shown),
             };
-            row.reveal = Some(Reveal { hit, from });
+            let replaced = row.reveal.is_some();
+            row.reveal = Some(Reveal {
+                hit,
+                from,
+                replaced,
+            });
         }
         row.finding = Some(finding);
         drawn || reveal.is_some()
@@ -2575,11 +2584,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // Only the person's next step tries that hit again, or goes on
                 // past one whose reads failed.
                 row.read = FrameRead::Idle;
-                let failed = matches!(event, Event::Failed { .. }).then_some(reveal.hit);
+                let failed = matches!(event, Event::Failed { .. });
+                let counted = (failed && !reveal.replaced).then_some(reveal.hit);
                 let back = row
                     .finding
                     .as_ref()
-                    .map(|finding| finding.back(reveal.from, failed));
+                    .map(|finding| finding.back(reveal.from, counted));
                 let mut asked = Vec::new();
                 if let Some(change) = back {
                     next.search(view, change, &mut asked);
