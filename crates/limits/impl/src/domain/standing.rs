@@ -29,9 +29,16 @@ pub struct AgentStanding {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccountStanding {
-    Reported { windows: Vec<WindowStanding>, extra: Option<Extra> },
+    Reported { windows: Vec<WindowStanding>, extra: Option<ExtraStanding> },
     /// Billed by use: such an account has no windows.
     Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraStanding {
+    pub extra: Extra,
+    /// Read too long ago to be sure of, though the account may be new.
+    pub old: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +48,11 @@ pub struct WindowStanding {
     pub limit: LimitWindow,
     pub period: Period,
     pub used_pct: f64,
+    /// When this window was read: before its account was reported, if the
+    /// report named others alone.
+    pub read_at: i64,
+    /// That is too long ago to be sure of.
+    pub old: bool,
     pub parts: Vec<Part>,
     /// Its reset has passed, and what it says is of the run before.
     pub over: bool,

@@ -40,7 +40,7 @@ use super::judgement::{Judged, Judgement};
 use super::reading::LimitWindow;
 use super::series::Read;
 use super::slots::{moved, moved_among, Move, Slots, Told};
-use super::standing::{AccountStanding, AgentStanding, Standing, WindowStanding};
+use super::standing::{AccountStanding, AgentStanding, ExtraStanding, Standing, WindowStanding};
 use kept::{Ask, Journal, Kept, Line, Portion};
 use last::{Accounts, Last, LastAsk};
 use schedule::{Ended, Schedule};
@@ -63,7 +63,7 @@ pub enum Witness {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Claim {
     pub agent: String,
-    pub pane: String,
+    pub pane: Option<String>,
     /// None where the report held only the witness.
     pub known: Option<Known>,
     pub witness: Witness,
@@ -265,7 +265,9 @@ impl State {
                 Witness::Seen(counters) => Some(counters),
                 Witness::NotNeeded | Witness::Missing => None,
             };
-            let (counters, counts) = witnessed(self.counters.get(&pane), sent);
+            // Its counters are compared with those of the same pane before.
+            let pane = pane.as_ref()?;
+            let (counters, counts) = witnessed(self.counters.get(pane), sent);
             if let Some(counters) = counters {
                 self.counters.insert(pane.clone(), counters);
             }
@@ -282,7 +284,7 @@ impl State {
         }
         let mut known = if needs { received(known, now) } else { known };
         if let Account::Reported { pane: from, .. } = &mut known.account {
-            *from = Some(pane);
+            *from = pane;
         }
         // Read by its own time, or earlier where a claim admitted by its
         // arrival says when it was made.
@@ -370,6 +372,7 @@ impl State {
         if !self.kept.begun() || !self.last.begun() {
             return None;
         }
+        let old = |read_at: i64| now - read_at > STALE_MS;
         let mut judged = Vec::new();
         let mut agents = Vec::new();
         for (agent, known) in &self.accounts {
@@ -386,17 +389,20 @@ impl State {
                             limit,
                             period: held.period,
                             used_pct: held.used_pct,
+                            read_at: held.read_at,
+                            old: old(held.read_at),
                             parts: held.parts.clone(),
                             over: held.period.over(now),
                             forecast,
                             burn: burn(&reads, &held.period, &forecast, now),
                         });
                     }
-                    AccountStanding::Reported { windows, extra: extra.clone() }
+                    let extra = extra.clone().map(|extra| ExtraStanding { old: old(extra.read_at), extra });
+                    AccountStanding::Reported { windows, extra }
                 }
             };
             let reported_at = known.account.at();
-            agents.push(AgentStanding { agent: agent.clone(), reported_at, old: now - reported_at > STALE_MS, account });
+            agents.push(AgentStanding { agent: agent.clone(), reported_at, old: old(reported_at), account });
         }
         let number = self.standing.as_ref().map_or(1, |last| last.number + 1);
         self.standing = Some(Standing { number, at: now, agents });

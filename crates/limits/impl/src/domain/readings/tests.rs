@@ -39,7 +39,7 @@ fn account(at: i64, windows: &[(Option<&str>, f64)]) -> Known {
 fn claim(at: i64, used_pct: f64) -> Claim {
     Claim {
         agent: CODEX.into(),
-        pane: "pane-1".into(),
+        pane: Some("pane-1".into()),
         known: Some(account(at, &[(None, used_pct)])),
         witness: Witness::NotNeeded,
         replay: false,
@@ -494,4 +494,27 @@ fn a_move_whose_old_lines_have_all_aged_still_reaches_the_peaks() {
     assert_eq!(portion.lines.len(), 3);
     assert_eq!(portion.moves, [Move { from: limit(old), to: limit(new), at: ago(449) }]);
     assert_eq!(run.state.kept.reads(&limit(old)).count(), 0, "they are not kept any longer");
+}
+
+#[test]
+fn a_window_a_partial_report_left_alone_is_as_old_as_its_own_reading() {
+    let mut run = Run::begun(vec![]);
+    run.claimed(Claim { known: Some(account(ago(50), &[(Some("a"), 10.0), (Some("b"), 20.0)])), ..claim(ago(50), 0.0) });
+    let of_a_alone = Known { stated_at: None, ..account(ago(5), &[(Some("a"), 11.0)]) };
+    run.claimed(Claim { known: Some(of_a_alone), ..claim(ago(5), 0.0) });
+    let [agent] = &run.state.standing().unwrap().agents[..] else { panic!("one agent") };
+    assert_eq!((agent.reported_at, agent.old), (ago(5), false));
+    let AccountStanding::Reported { windows, .. } = &agent.account else { panic!("reported") };
+    let read: Vec<_> = windows.iter().map(|window| (window.used_pct, window.read_at, window.old)).collect();
+    assert_eq!(read, [(11.0, ago(5), false), (20.0, ago(50), true)]);
+}
+
+#[test]
+fn a_claim_of_no_pane_counts_unless_it_needs_a_witness() {
+    let mut run = Run::begun(vec![]);
+    run.claimed(Claim { pane: None, ..claim(ago(5), 0.0) });
+    assert!(run.state.accounts.values().any(|known| known.account.at() == ago(5)));
+    run.claimed(Claim { pane: None, ..proven(ago(4), 1.0, 100.0) });
+    run.claimed(Claim { pane: None, ..proven(ago(3), 2.0, 200.0) });
+    assert!(run.state.accounts.values().all(|known| known.account.at() == ago(5)));
 }

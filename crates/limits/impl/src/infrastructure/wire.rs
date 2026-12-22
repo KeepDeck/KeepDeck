@@ -11,7 +11,7 @@ use crate::domain::alarms::Notice;
 use crate::domain::burn::Point;
 use crate::domain::forecast::{Forecast, Urgency};
 use crate::domain::readings::{Claim, Witness};
-use crate::domain::standing::{AccountStanding, AgentStanding, Standing, WindowStanding};
+use crate::domain::standing::{AccountStanding, AgentStanding, ExtraStanding, Standing, WindowStanding};
 use crate::domain::window::Period;
 
 const MINUTE_MS: f64 = 60_000.0;
@@ -71,7 +71,7 @@ pub enum AccountStandingForm {
         windows: Vec<WindowStandingForm>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
-        extra_usage: Option<ExtraForm>,
+        extra_usage: Option<ExtraStandingForm>,
     },
     /// Billed by use: such an account has no windows.
     Unavailable,
@@ -83,13 +83,19 @@ pub enum AccountStandingForm {
 pub struct WindowStandingForm {
     #[serde(flatten)]
     pub limit: WindowForm,
-    /// Where it began, stated by a provider whose period is no fixed length
-    /// back from its reset.
+    /// Where it began, as its provider states it or its length tells; null
+    /// where neither does.
     #[ts(type = "number | null")]
-    pub starts_at: Option<i64>,
+    pub begins_at: Option<i64>,
     #[ts(type = "number | null")]
     pub resets_at: Option<i64>,
     pub used_pct: f64,
+    /// When it was read: before its account was reported, if the report
+    /// named other windows alone.
+    #[ts(type = "number")]
+    pub read_at: i64,
+    /// Read too long ago to be sure of.
+    pub old: bool,
     /// Where the use went, as the provider tells it.
     pub parts: Vec<PartForm>,
     /// Its reset has passed, and what it says is of the run before.
@@ -175,6 +181,18 @@ pub struct ExtraForm {
     pub balance: Option<f64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "limits/", rename = "ExtraUsageStanding")]
+pub struct ExtraStandingForm {
+    #[serde(flatten)]
+    pub extra: ExtraForm,
+    /// When it was read, as of a window.
+    #[ts(type = "number")]
+    pub read_at: i64,
+    pub old: bool,
+}
+
 /// An agent's account as its plugin reads it. Times may carry a fraction.
 #[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -221,7 +239,8 @@ pub struct ReportedWindowForm {
 #[ts(export, export_to = "limits/", rename = "LimitsClaim")]
 pub struct ClaimForm {
     pub agent: String,
-    pub pane: String,
+    /// Null for a session's file read while no pane held it.
+    pub pane: Option<String>,
     /// Null where the report held only its counters.
     pub account: Option<AccountForm>,
     pub witness: WitnessForm,
@@ -258,7 +277,7 @@ impl From<&AgentStanding> for AgentForm {
             AccountStanding::Unavailable => AccountStandingForm::Unavailable,
             AccountStanding::Reported { windows, extra } => AccountStandingForm::Reported {
                 windows: windows.iter().map(WindowStandingForm::from).collect(),
-                extra_usage: extra.as_ref().map(ExtraForm::from),
+                extra_usage: extra.as_ref().map(ExtraStandingForm::from),
             },
         };
         AgentForm { agent: standing.agent.clone(), reported_at: standing.reported_at, old: standing.old, account }
@@ -269,9 +288,11 @@ impl From<&WindowStanding> for WindowStandingForm {
     fn from(standing: &WindowStanding) -> WindowStandingForm {
         WindowStandingForm {
             limit: standing.limit.clone().into(),
-            starts_at: standing.period.starts_at,
+            begins_at: standing.period.bounds().map(|bounds| bounds.from),
             resets_at: standing.period.resets_at,
             used_pct: standing.used_pct,
+            read_at: standing.read_at,
+            old: standing.old,
             parts: standing.parts.iter().map(|part| PartForm { name: part.name.clone(), used_pct: part.used_pct }).collect(),
             over: standing.over,
             forecast: standing.forecast.into(),
@@ -312,14 +333,16 @@ impl From<Notice> for NoticeForm {
     }
 }
 
-impl From<&Extra> for ExtraForm {
-    fn from(extra: &Extra) -> ExtraForm {
-        ExtraForm {
+impl From<&ExtraStanding> for ExtraStandingForm {
+    fn from(standing: &ExtraStanding) -> ExtraStandingForm {
+        let ExtraStanding { extra, old } = standing;
+        let form = ExtraForm {
             currency: extra.currency.clone(),
             used_this_month: extra.used_this_month,
             monthly_cap: extra.monthly_cap,
             balance: extra.balance,
-        }
+        };
+        ExtraStandingForm { extra: form, read_at: extra.read_at, old: *old }
     }
 }
 
