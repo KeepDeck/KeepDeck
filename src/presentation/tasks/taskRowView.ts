@@ -13,7 +13,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
-function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
+export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
   if (hit === undefined) return null;
   const inTitle = hit.title.length > 0;
   const marked = hit.title.map((piece) => piece.text).join("") === title;

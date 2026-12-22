@@ -44,6 +44,20 @@ function holdsWork(draft: TaskDraft, empty: TaskDraft): boolean {
   return plain.some((field) => draft[field] !== empty[field]);
 }
 
+/** `kept`, or an empty one, begun as work or an epic with `title`; "" leaves
+ * the title it has. */
+export function draftBegun(kept: TaskDraft | null, begun: { as: TaskKind; title: string }, empty: TaskDraft): TaskDraft {
+  const draft = kept ?? empty;
+  return { ...draft, kind: begun.as, title: begun.title === "" ? draft.title : begun.title };
+}
+
+/** The title of the new task being written, or null: a draft with none yet
+ * can be given one. */
+export function titleWriting(kept: TaskDraft | null): string | null {
+  const title = kept?.title.trim() ?? "";
+  return title === "" ? null : title;
+}
+
 /** The draft the form opens on: the one `kept`, in `epic` when it is opened
  * in one — then it is work, for an epic goes under none. Null for an empty
  * one: an epic the form was once opened in, and left with nothing typed, does

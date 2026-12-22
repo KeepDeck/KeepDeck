@@ -3,7 +3,7 @@ import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, plannedAct, queryOn, restoreConfirm, screenReducer, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, spotlightOpen, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -34,7 +34,7 @@ describe("screenState", () => {
 
   it("composing puts the open task away, and gives it back when the form is left", () => {
     const composing = screenReducer({ ...open, composing: false }, { type: "compose", open: "task-1" }, null);
-    expect(composing).toEqual({ state: { ...open, composing: true, composeOver: "task-1", wide: false }, focus: null });
+    expect(composing).toEqual({ state: { ...open, composing: true, composeOver: "task-1", wide: false }, focus: null, focusOn: { at: "form" } });
     const back = { state: { ...open, composing: false, wide: false }, focus: "task-1", focusOn: { at: "card", id: "task-1" } };
     expect(screenReducer(composing.state, { type: "leaveCompose" }, null)).toEqual(back);
     expect(screenReducer(composing.state, { type: "escape", open: null, layerOpen: false }, null)).toEqual(back);
@@ -91,6 +91,17 @@ describe("screenState", () => {
     };
     const card = { id: "task-1", transfer };
     const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
+
+    it("knows whether a window stands over the dialog or the task on screen", () => {
+      const isOpen = (layer: ScreenState["layer"], composing = false, id = "task-1") => layerOpen({ layer, composing }, { ...card, id });
+      expect(isOpen(null)).toBe(false);
+      for (const kind of ["filter", "team", "spotlight"] as const) expect(isOpen({ task: null, layer: { kind } })).toBe(true);
+      // A pick of the form goes with the form, a card's with its card.
+      const pick = { task: null, layer: { kind: "form-pick", pick: "epic" } } as const;
+      expect([isOpen(pick), isOpen(pick, true)]).toEqual([false, true]);
+      const copy = { task: "task-1", layer: { kind: "duplicate" } } as const;
+      expect([isOpen(copy), isOpen(copy, false, "task-2")]).toEqual([true, false]);
+    });
 
     it.each<{ layer: CardLayer; shown: unknown }>([
       { layer: { kind: "palette", palette: "blocked-by" }, shown: { kind: "palette", palette: "blocked-by" } },
@@ -367,6 +378,24 @@ describe("screenState", () => {
       const form = { ...INITIAL_SCREEN, composing: true };
       expect(screenReducer(form, { type: "find" }, null)).toEqual({ state: form });
       expect(screenReducer(INITIAL_SCREEN, { type: "leaveSearch" }, null).focusOn).toEqual({ at: "list" });
+    });
+  });
+
+  describe("the spotlight", () => {
+    const open = { type: "openLayer", task: null, layer: { kind: "spotlight" } } as const;
+
+    it("opens over the dialog, and not while the form is up", () => {
+      const up = screenReducer({ ...INITIAL_SCREEN, wide: true }, open, null).state;
+      expect([spotlightOpen(up), up.wide]).toEqual([true, true]);
+      expect(spotlightOpen(screenReducer(up, { type: "closeLayer" }, null).state)).toBe(false);
+      const form = { ...INITIAL_SCREEN, composing: true };
+      expect(screenReducer(form, open, null)).toEqual({ state: form });
+    });
+
+    it("puts its text in the list's field, in sight, beside the label", () => {
+      const labelled = screenReducer({ ...INITIAL_SCREEN, wide: true }, { type: "label", label: "ui" }, "team-1").state;
+      const shown = screenReducer(screenReducer(labelled, open, "team-1").state, { type: "text", text: "bell", from: "spotlight" }, "team-1");
+      expect([queryOn(shown.state, "team-1"), shown.state.wide, spotlightOpen(shown.state), shown.focusOn]).toEqual([{ label: "ui", text: "bell" }, false, false, { at: "list" }]);
     });
   });
 

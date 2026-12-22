@@ -135,6 +135,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     goBackFromTasks,
     stageTeamId,
     boardFolds,
+    recentTasks,
     focusTask,
     openStats,
     closeStats,
@@ -455,6 +456,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               stageTeam={stageTeamId}
               target={tasksTarget}
               boardFolds={boardFolds}
+              recentTasks={recentTasks}
               tasks={tasks}
               artifactReads={registryReads}
               onOpenUrl={runtime.shell.openUrl}

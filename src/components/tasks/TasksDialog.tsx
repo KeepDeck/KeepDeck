@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -13,9 +13,11 @@ import { useWallClock } from "../../ui/useWallClock";
 import { BoardLine } from "./BoardLine";
 import { NewTaskForm } from "./NewTaskForm";
 import { PickWindow } from "./PickWindow";
+import { SpotlightWindow } from "./SpotlightWindow";
 import { TaskDetail } from "./TaskDetail";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
+import type { RecentTasks } from "../../app/tasks/useRecentTasks";
 import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
@@ -48,6 +50,8 @@ interface TasksDialogProps {
   /** What is folded on this workspace's board — its view's, kept by the
    * deck — and the writes of new lists. */
   boardFolds: BoardFolds;
+  /** The tasks opened last on it, kept there too. */
+  recentTasks: RecentTasks;
 }
 
 /**
@@ -81,10 +85,11 @@ function WorkspaceBoard({
   artifactReads,
   onOpenUrl,
   boardFolds,
+  recentTasks,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, boardFolds, surface);
+  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, boardFolds, recentTasks, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -234,6 +239,11 @@ function WorkspaceBoard({
                 {DIALOG_WORDS.newTask}
               </Button>
             )}
+            {view.toolbar && (
+              <Button size="sm" title={SPOTLIGHT_WORDS.tip} label={SPOTLIGHT_WORDS.tip} onClick={board.openSpotlight} disabled={board.composing}>
+                {SPOTLIGHT_WORDS.button}
+              </Button>
+            )}
             <CloseButton label={DIALOG_WORDS.close} onClick={onClose} />
           </div>
         </div>
@@ -312,6 +322,7 @@ function WorkspaceBoard({
             onClose={board.closeLayer}
           />
         )}
+        {board.spotlight !== null && <SpotlightWindow tasks={tasks} {...board.spotlight} onPick={board.pickInSpotlight} onClose={board.closeLayer} />}
         {board.filterPick !== null && (
           <PickWindow
             view={board.filterPick}

@@ -23,6 +23,7 @@ import { teamHistory } from "../domain/usage/stats/teams";
 import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
 import { useBoardFolds } from "./tasks/useBoardFolds";
+import { useRecentTasks } from "./tasks/useRecentTasks";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -242,6 +243,7 @@ export function useAppController(runtime: AppRuntime) {
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
   const boardFolds = useBoardFolds(deck, active?.id ?? null);
+  const recentTasks = useRecentTasks(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render
   // and for the notification probe alike. The z-order reasoning lives there.
   const windows = layering({
@@ -629,6 +631,8 @@ export function useAppController(runtime: AppRuntime) {
     /** What is folded on the active workspace's board — its view's — and
      * its writes; the Tasks dialog folds through it. */
     boardFolds,
+    /** The tasks opened last there, for the dialog's spotlight. */
+    recentTasks,
     focusTask: modal.focusTask,
     openStats: modal.openStats,
     closeStats: modal.closeStats,

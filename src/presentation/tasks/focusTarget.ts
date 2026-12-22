@@ -17,7 +17,9 @@ export type FocusTarget =
   /** What the list is narrowed by: its chip, or the button that adds one. */
   | { at: "filter" }
   /** The field the list is searched by, its text selected. */
-  | { at: "search" };
+  | { at: "search" }
+  /** The new task's form: its title takes the keyboard as it comes up. */
+  | { at: "form" };
 
 /**
  * The row to focus for `key`: its own while it is in the list `now`, in

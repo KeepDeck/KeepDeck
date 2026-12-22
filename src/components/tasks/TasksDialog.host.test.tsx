@@ -7,6 +7,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { present } from "@keepdeck/plugin-api/testing";
 import type { ArtifactMetaRow } from "../../app/artifacts/registryRead";
 import { useBoardFolds } from "../../app/tasks/useBoardFolds";
+import { useRecentTasks } from "../../app/tasks/useRecentTasks";
 import { useDeck } from "../../app/useDeck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -98,7 +99,9 @@ describe("the Tasks dialog, on the host", () => {
     unmount = await renderInPage(d, function Dialog() {
       const [open, setOpen] = useState(taskId);
       // Its folds are the deck's, as the app hands them.
-      const boardFolds = useBoardFolds(useDeck(d.runtime.deckStore), wsId);
+      const inDeck = useDeck(d.runtime.deckStore);
+      const boardFolds = useBoardFolds(inDeck, wsId);
+      const recentTasks = useRecentTasks(inDeck, wsId);
       return createElement(TasksDialog, {
         tasks: d.runtime.tasks,
         workspace,
@@ -112,6 +115,7 @@ describe("the Tasks dialog, on the host", () => {
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
         boardFolds,
+        recentTasks,
       });
     });
   }
@@ -248,6 +252,27 @@ describe("the Tasks dialog, on the host", () => {
     act(() => step(`Forward to ${middle.id}`).click());
     await answered("the middle one again", () => card() === `Task ${middle.id}`);
     expect(step(`Forward to ${last.id}`).disabled).toBe(false);
+  });
+
+  it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
+    const { d, wsId, make } = await board();
+    await make("Read the limits");
+    const web = await d.teamUp("web", { kind: "root" });
+    const theirs = await make("Limits of the site", { teamId: web });
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length === 1);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+    const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
+    act(() => {
+      present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field, "limits");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const row = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__key")?.textContent === theirs.id);
+    await answered("the other team's found", () => row() !== undefined);
+    expect([...document.querySelectorAll(".palette__section")].map((one) => one.textContent)).toContain("Tasks of other teams");
+    act(() => present(row(), "the other team's row").click());
+    await shownOnce("it open on its board", () => rowTitles().join() === "Limits of the site" && document.querySelector(".tasks__detail") !== null);
+    await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.recentTasks?.join() === theirs.uid);
   });
 
   it("narrows by ⌘F to what the board finds in a title, a brief and a comment, folded groups too, and again as the board changes", async () => {

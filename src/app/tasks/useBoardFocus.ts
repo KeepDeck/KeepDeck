@@ -136,6 +136,8 @@ export function useFocusCarried(
       }
       case "filter":
         return take(at(box, FILTER));
+      case "form":
+        return true;
       case "search": {
         // A window with no board to search has no field.
         const field = box.querySelector<HTMLInputElement>(SEARCH);

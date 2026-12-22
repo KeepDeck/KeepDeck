@@ -46,6 +46,12 @@ import {
   startingTeam,
   teamPick,
   teamPickOpen,
+  spotlightOpen,
+  spotlightView,
+  layerOpen,
+  type SpotlightPick,
+  type TasksKey,
+  type TextAnswer,
   type BoardTarget,
   type ScreenAction,
   type ScreenOutcome,
@@ -84,7 +90,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
 import { pickedChange } from "../../presentation/tasks/changes";
-import { draftAfterCreate, draftOpened, emptyDraft, epicOn, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
+import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
@@ -105,6 +111,7 @@ import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
 import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
+import { useCountOpened, type RecentTasks } from "./useRecentTasks";
 import { useTaskSearch } from "./useTaskSearch";
 
 /** The boards' doors the dialog asks through. */
@@ -228,6 +235,7 @@ export function useBoardDialog(
    * task's attachments. */
   artifactReads: ArtifactsRegistryReadPort,
   boardFolds: BoardFolds,
+  recentTasks: RecentTasks,
   /** The dialog's own node: a key pressed under a layer over it is not its. */
   surface: RefObject<HTMLElement | null>,
 ) {
@@ -422,21 +430,31 @@ export function useBoardDialog(
     [held, teamTasks, teamId, now, narrowing, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
-  useWindowKeys(surface, run);
+  useCountOpened(recentTasks, openUid, held);
+  const searchable = held !== null && teamId !== null;
+  const onWindowKey = useCallback(
+    (key: TasksKey) => {
+      if (key === "find") run({ type: "find" });
+      else if (searchable) run({ type: "openLayer", task: null, layer: { kind: "spotlight" } });
+    },
+    [run, searchable],
+  );
+  useWindowKeys(surface, onWindowKey);
   const onTab = useFocusCarried(surface, keyboard, listItems, openId);
   const dropped = useDropEcho(held, teamId, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, knownArtifacts) : null;
-  // The task being written outlives the form: it goes with Create or Cancel.
+  // The task being written outlives the form: it goes with Create or Discard.
   const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
   const written = useSyncExternalStore(newTask.subscribe, newTask.read);
   const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
   const draft = written ?? empty;
-  /** The form comes up on the draft kept, in `epic` when it names one. */
-  const compose = (epic: string | null) => {
+  /** The form comes up on the draft kept, in `epic` when it names one,
+   * `begun` as the person said already. */
+  const compose = (epic: string | null, begun?: Parameters<typeof draftBegun>[1]) => {
     if (empty === null) return;
-    newTask.change((now) => draftOpened(now, epic, empty));
+    newTask.change((now) => draftOpened(begun ? draftBegun(now, begun, empty) : now, epic, empty));
     run({ type: "compose", open: openId });
   };
   /** What the task in the form could wait on, under the epic picked for it;
@@ -470,6 +488,30 @@ export function useBoardDialog(
     /** The choice of the team whose board is shown, while it is open. */
     teamPick: choosingTeam && workspace && teamId !== null ? teamPick(workspace.name, teamId, teams, held) : null,
     openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
+    /** The spotlight, while it is open: what it offers for a text, and what a
+     * pick there does. */
+    spotlight:
+      spotlightOpen(screen) && held && teamId !== null && workspaceId !== null
+        ? {
+            workspaceId,
+            board: held,
+            viewOf: (text: string, answer: TextAnswer | null) =>
+              spotlightView({ text, board: held, teamId, teams, recent: recentTasks.uids, openId, writing: titleWriting(written), answer }),
+          }
+        : null,
+    openSpotlight: () => onWindowKey("spotlight"),
+    pickInSpotlight: (pick: SpotlightPick) => {
+      switch (pick.kind) {
+        case "open":
+          return void run({ type: "row", id: pick.id, open: null, from: "card" });
+        case "list":
+          return void run({ type: "text", text: pick.text, from: "spotlight" });
+        case "compose":
+          return compose(pick.epic, pick);
+        case "goOn":
+          return compose(null);
+      }
+    },
     detail,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
@@ -492,7 +534,7 @@ export function useBoardDialog(
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", open: openId, layerOpen: layer !== null || formPick !== null || pickingFilter || choosingTeam }),
+    escape: () => run({ type: "escape", open: openId, layerOpen: layerOpen(screen, detail) }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -542,7 +584,7 @@ export function useBoardDialog(
     compose: () => compose(null),
     /** The form, opened in an epic: the epic picked for the new task. */
     composeIn: (epicId: string) => compose(epicId),
-    /** Cancel: the form is put away, and what was typed goes. */
+    /** Discard: the form is put away, and what was typed goes. */
     discardDraft: () => {
       newTask.change(() => null);
       run({ type: "leaveCompose" });

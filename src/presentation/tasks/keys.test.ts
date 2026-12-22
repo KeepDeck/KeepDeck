@@ -10,5 +10,7 @@ describe("the keys of the Tasks window", () => {
     // ⌃⌘F is the system's full screen.
     expect(tasksKey({ ...cmd, ctrlKey: true })).toBeNull();
     expect(tasksKey({ ...cmd, code: "KeyG" })).toBeNull();
+    expect(tasksKey({ ...cmd, code: "KeyK" })).toBe("spotlight");
+    expect(tasksKey({ ...cmd, code: "KeyK", shiftKey: true })).toBeNull();
   });
 });

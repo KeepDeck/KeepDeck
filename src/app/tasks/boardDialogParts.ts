@@ -34,6 +34,7 @@ import {
   stepRow,
   tasksKey,
   walksRows,
+  type TasksKey,
   type ArtifactsRegistry,
   type DragState,
   type DropEcho,
@@ -198,18 +199,19 @@ export function useRowWalk(
   }, [surface, walks, listItems, openId, run]);
 }
 
-/** The keys that are the whole window's (`tasksKey`): ⌘F asks for the search
- * field. Never under a layer that stands over the dialog's `surface`. */
-export function useWindowKeys(surface: RefObject<HTMLElement | null>, run: (action: ScreenAction) => unknown): void {
+/** The keys that are the whole window's (`tasksKey`), handed to `onKey`.
+ * Never under a layer that stands over the dialog's `surface`. */
+export function useWindowKeys(surface: RefObject<HTMLElement | null>, onKey: (key: TasksKey) => void): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (tasksKey(event) !== "find" || isBehindModalLayer(surface.current)) return;
+      const key = tasksKey(event);
+      if (key === null || isBehindModalLayer(surface.current)) return;
       event.preventDefault();
-      run({ type: "find" });
+      onKey(key);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [surface, run]);
+  }, [surface, onKey]);
 }
 
 /** The status group whose heading or row is at `point` — each names it in

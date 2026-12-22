@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assigneeOf, draftAfterCreate, draftAfterPick, draftOn, draftOpened, emptyDraft, newTaskOf, pickedOrNone, takesAnEpicOn } from "./formDraft";
+import { assigneeOf, draftAfterCreate, draftAfterPick, draftBegun, draftOn, draftOpened, emptyDraft, newTaskOf, pickedOrNone, takesAnEpicOn, titleWriting } from "./formDraft";
 import { publishedFacts } from "./published.test-support";
 
 describe("formDraft", () => {
@@ -28,6 +28,14 @@ describe("a draft on a board that publishes its defaults", () => {
     // Opened in an epic and left: the epic alone does not wait.
     expect(draftOpened({ ...empty, parent: "task-3" }, null, empty)).toBeNull();
     expect(draftOpened({ ...empty, labels: ["docs"] }, null, empty)).not.toBeNull();
+  });
+
+  it("is begun as work or an epic with a title, over what is kept of it but its title", () => {
+    const empty = emptyDraft(publishedFacts().defaultPriority);
+    expect(draftBegun(null, { as: "epic", title: "Ship" }, empty)).toEqual({ ...empty, kind: "epic", title: "Ship" });
+    expect(draftBegun({ ...empty, body: "Why" }, { as: "task", title: "Ship" }, empty)).toEqual({ ...empty, body: "Why", title: "Ship" });
+    expect(draftBegun({ ...empty, title: "Kept" }, { as: "task", title: "" }, empty).title).toBe("Kept");
+    expect([titleWriting(null), titleWriting({ ...empty, title: " " }), titleWriting({ ...empty, title: " Ship " })]).toEqual([null, null, "Ship"]);
   });
 
   it("is empty once its task was made, but for what was typed since", () => {

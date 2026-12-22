@@ -26,8 +26,8 @@ export type CardLayer =
 
 /** What opens over the dialog with no task of its own: a pick of the
  * new-task form, the pick of what the list is narrowed to, or of the team
- * whose board is shown. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" } | { kind: "team" };
+ * whose board is shown, or the spotlight. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" } | { kind: "team" } | { kind: "spotlight" };
 
 /** What is open, and over which task: null for one that is over none. */
 export type OpenLayer = { task: string; layer: CardLayer } | { task: null; layer: BoardLayer };
@@ -51,7 +51,8 @@ export interface ScreenState {
   wide: boolean;
   /** The one thing open over the dialog, and the task it was opened over —
    * read through [`layerOn`], over another task it is not open,
-   * [`formPickOn`], [`filterOpen`] and [`teamPickOpen`]. */
+   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`] and
+   * [`spotlightOpen`]. */
   layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
@@ -133,8 +134,9 @@ export type ScreenAction =
   /** A label to narrow to; null, or the one already narrowing, widens. By
    * the filter's own control when `from` says so, else by a row's label. */
   | { type: "label"; label: string | null; from?: "filter" }
-  /** What is typed in the search field. */
-  | { type: "text"; text: string }
+  /** What is typed in the search field, or put there from the spotlight to
+   * be seen in the list. */
+  | { type: "text"; text: string; from?: "spotlight" }
   /** The label and the text both go. */
   | { type: "clearQuery" }
   /** A group (its status) or an epic (its uid) of the narrowed list, shut or
@@ -201,7 +203,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       };
     case "compose":
       // The form takes the keyboard to its title.
-      return { state: { ...state, composing: true, composeOver: action.open, layer: null, trail: null, wide: false }, focus: null };
+      return { state: { ...state, composing: true, composeOver: action.open, layer: null, trail: null, wide: false }, focus: null, focusOn: { at: "form" } };
     case "leaveCompose": {
       // A pick of the form goes with it.
       const left = { ...state, composing: false, composeOver: null, layer: null };
@@ -214,6 +216,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "narrow":
       return { state: { ...state, wide: false } };
     case "openLayer":
+      // The form's text is not left for another task by a key.
+      if (action.task === null && action.layer.kind === "spotlight" && state.composing) return { state };
       return { state: { ...state, layer: action.task === null ? { task: null, layer: action.layer } : { task: action.task, layer: action.layer } } };
     case "closeLayer":
       return { state: { ...state, layer: null }, focusOn: { at: "opener" } };
@@ -268,8 +272,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
         state: asking(state, withLabel(queryOn(state, state.chosenTeam), action.label)),
         ...(action.from === "filter" && { focusOn: { at: "filter" } }),
       };
-    case "text":
-      return { state: asking(state, { ...queryOn(state, state.chosenTeam), text: action.text }) };
+    case "text": {
+      const narrowed = asking(state, { ...queryOn(state, state.chosenTeam), text: action.text });
+      return action.from === "spotlight" ? { state: { ...narrowed, layer: null, wide: false }, focusOn: { at: "list" } } : { state: narrowed };
+    }
     case "clearQuery":
       return { state: asking(state, NO_QUERY), focusOn: { at: "list" } };
     case "queryFold": {
@@ -339,6 +345,18 @@ export function filterOpen(state: Pick<ScreenState, "layer">): boolean {
 /** Whether the choice of a team is open. */
 export function teamPickOpen(state: Pick<ScreenState, "layer">): boolean {
   return state.layer?.task === null && state.layer.layer.kind === "team";
+}
+
+/** Whether the spotlight is open. */
+export function spotlightOpen(state: Pick<ScreenState, "layer">): boolean {
+  return state.layer?.task === null && state.layer.layer.kind === "spotlight";
+}
+
+/** Whether a window stands over the dialog, or over `detail`, the task on
+ * screen: Escape is its own then. */
+export function layerOpen(state: Pick<ScreenState, "layer" | "composing">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): boolean {
+  if (state.layer?.task !== null) return layerOn(state, detail) !== null;
+  return state.layer.layer.kind !== "form-pick" || formPickOn(state) !== null;
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

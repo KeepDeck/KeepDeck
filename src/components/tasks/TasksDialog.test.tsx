@@ -60,7 +60,14 @@ vi.mock("../../app/useSettings", async () => (await import("../../app/testing"))
 
 /** What is folded as the deck keeps it — the workspace's view's — here
  * plain values the dialog's writes replace. */
-const deckView = { foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>> };
+const deckView = { foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
+const recentTasks = (rerender: () => void) => ({
+  uids: deckView.recentTasks,
+  onChange: (uids: readonly string[]) => {
+    deckView.recentTasks = uids;
+    rerender();
+  },
+});
 const boardFolds = (rerender: () => void) => ({
   epics: deckView.foldedEpics,
   onEpics: (uids: readonly string[]) => {
@@ -205,6 +212,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       backTo,
       onBack,
       boardFolds: boardFolds(() => void render()),
+      recentTasks: recentTasks(() => void render()),
     });
     const page = createElement(DragManagerProvider, { manager: drags }, dialog);
     return act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
@@ -1293,6 +1301,113 @@ describe("TasksDialog", () => {
       cmdF();
       await flush();
       expect(document.activeElement).not.toBe(field());
+    });
+  });
+
+  describe("the spotlight", () => {
+    const field = () => document.querySelector<HTMLInputElement>(".palette__field");
+    const cmdK = async () => {
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "л", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+      await flush();
+    };
+    const enter = async () => {
+      act(() => void present(field(), "the spotlight's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await flush();
+    };
+    const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
+    const title = () => document.querySelector<HTMLTextAreaElement>('.tasks__compose textarea[aria-label="Title"]');
+    const sections = () => [...document.querySelectorAll(".palette__section")].map((one) => one.textContent);
+    let restore = () => {};
+    beforeEach(() => {
+      restore = pinListViewport("palette__list", 400, 640, 34);
+      deckView.recentTasks = [];
+    });
+    afterEach(() => restore());
+
+    it("opens a task of another team on its board, and stays there once it is put away", async () => {
+      await shown(shownAt(4, 27));
+      await cmdK();
+      typeInto(present(field(), "the field"), "6");
+      // Before the search is asked: the number is on the page.
+      await enter();
+      expect([field(), card()]).toEqual([null, "Task task-6"]);
+      expect(document.activeElement?.classList.contains("tasks__detail-body")).toBe(true);
+      escapeOn();
+      await flush();
+      expect([card(), [...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)]).toEqual([null, ["task-6"]]);
+    });
+
+    it("opens no form by an Enter before the answer; by one after it, the form with the text as its title and the keyboard in it", async () => {
+      await shown(shownAt(4, 27), boardRig({ search: () => Promise.resolve({ life: 4, version: 27, rev: 1, answer: { hits: [], more: false } }) }));
+      await cmdK();
+      typeInto(present(field(), "the field"), "A wallet");
+      await enter();
+      expect([field() !== null, title()]).toEqual([true, null]);
+      await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+      expect(document.querySelector(".palette__note")?.textContent).toBe("No task matches “A wallet”");
+      await enter();
+      expect([field(), title()?.value]).toEqual([null, "A wallet"]);
+      expect(document.activeElement).toBe(title());
+      // Put away, it is gone on with, whatever is typed.
+      escapeOn();
+      await flush();
+      await cmdK();
+      act(() => paletteOption("Go on with the new task").click());
+      await flush();
+      expect(title()?.value).toBe("A wallet");
+    });
+
+    it("does nothing while the form is up, nor under a window", async () => {
+      await shown(shownAt(4, 27));
+      await press("+ Task");
+      typeInto(present(title(), "the title"), "Half a thought");
+      await cmdK();
+      expect([field(), title()?.value]).toEqual([null, "Half a thought"]);
+      await press("Discard");
+      act(() => present(pickerNamed("Team"), "the team's field").click());
+      await flush();
+      await cmdK();
+      expect(document.querySelectorAll(".palette")).toHaveLength(1);
+    });
+
+    it("shows its text in the list, and Escape gives the keyboard back to what opened it", async () => {
+      await shown(shownAt(4, 27), boardRig({ search: () => Promise.resolve({ life: 4, version: 27, rev: 1, answer: { hits: [{ id: "task-2", number: false, title: [], snippet: null }], more: false } }) }));
+      const opener = button("Find a task or create one (⌘K)");
+      act(() => opener.focus());
+      act(() => opener.click());
+      await flush();
+      expect(sections()).toEqual(["Create"]);
+      escapeOn(present(field(), "the field"));
+      await flush();
+      expect([field(), document.activeElement === opener]).toEqual([null, true]);
+      await cmdK();
+      typeInto(present(field(), "the field"), "notes");
+      await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+      act(() => paletteOption("Show “notes” in the list").click());
+      await flush();
+      expect(document.querySelector<HTMLInputElement>(".tasks__search")?.value).toBe("notes");
+      await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-2"]);
+    });
+
+    it("keeps a task that stayed open for a second, not one passed over", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      focus = on("task-2");
+      const { render } = await shown(shownAt(4, 27));
+      const go = (id: string, ms: number) => {
+        focus = on(id);
+        render();
+        act(() => void vi.advanceTimersByTime(ms));
+      };
+      go("task-2", 900);
+      go("task-4", 900);
+      go("task-9", 1000);
+      go("task-1", 1000);
+      go("task-9", 1000);
+      expect(deckView.recentTasks).toEqual(["uid-date", "uid-plan"]);
+      await cmdK();
+      expect([...document.querySelectorAll(".palette__key")].map((key) => key.textContent)).toEqual(["task-1"]);
     });
   });
 
