@@ -166,10 +166,15 @@ describe("the chosen plate and the drag's ghost", () => {
     const tasks = readStyles("tasks.css");
     expect(ruleBody(tasks, ".tasks__ghost").filter).toBeUndefined();
     expect(readStyles("float.css")).toMatch(/\.tasks__row--ghost,/);
-    // As tall as the row it left, the shell's outer ring counted — at
-    // least; a title that wraps grows both alike.
-    expect(ruleBody(tasks, ".tasks__row")["min-height"]).toBe("34px");
-    expect(ruleBody(tasks, ".tasks__row--ghost")["min-height"]).toBe("32px");
+    // As tall as the row it left, the shell's outer ring counted: of one
+    // line by the least height, of more by what stands around the lines.
+    // By both classes, for the row's own rule stands later.
+    const ghost = ruleBody(tasks, ".tasks__row.tasks__row--ghost");
+    expect([ruleBody(tasks, ".tasks__row")["min-height"], ghost["min-height"]]).toEqual(["34px", "32px"]);
+    const [over, under] = (ghost["padding-block"] ?? "").split(" ").map((side) => Number.parseInt(side, 10));
+    const pad = Number.parseInt(ruleBody(tasks, ".tasks")["--tasks-row-pad"] ?? "", 10);
+    // The row's foot is 1px; the ghost has a border and the ring each way.
+    expect([over + 1, over + under + 4]).toEqual([pad, 2 * pad + 1]);
   });
 });
 

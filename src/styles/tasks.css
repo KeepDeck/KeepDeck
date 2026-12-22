@@ -273,14 +273,15 @@
 
 /* The ghost: the row, lifted — the float shell (float.css: surface,
    edge, shadow) like everything else that floats over the deck. */
-.tasks__row--ghost {
+.tasks__row.tasks__row--ghost {
   /* The shell's shadow carries a 1px ring OUTSIDE its edge (tokens.css
      --kd-shadow-float), top and bottom, and the shell's border wraps all
-     four sides where the row has only its foot: a pixel less padding each
-     way and two less height, so the lifted row stands as tall as the row
-     it left. */
+     four sides where the row has only its foot: a pixel less padding over
+     the words, two under them, and two less height, so the lifted row
+     stands as tall as the row it left. Over the row's own rule, which
+     stands later. */
   min-height: 32px;
-  padding-block: 6px;
+  padding-block: 6px 5px;
   border-radius: var(--kd-radius-control);
 }
 
