@@ -1139,19 +1139,20 @@ describe("TasksDialog", () => {
     // Each asked for once, alone; nothing is marked before the board has it.
     expect(rig.intents).toEqual([attach("kd-a"), attach("kd-b")]);
     expect(marks()).toEqual(["false", "false"]);
-    await act(async () => {
-      answers[0]?.(appliedAs(null));
-      answers[1]?.({ kind: "refused", refusal: { kind: "not-on-team" } });
-    });
+    await act(async () => answers[1]?.({ kind: "refused", refusal: { kind: "not-on-team" } }));
+    // The other lands after it, and does not take its words away.
+    await act(async () => answers[0]?.(appliedAs(null)));
     publish(shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-a"] } }))));
     await flush();
     // The one refused is not marked, and the foot says why.
     expect(marks()).toEqual(["true", "false"]);
     expect(document.querySelector(".palette__note")?.textContent).toBe(notAppliedWords({ kind: "refused", refusal: { kind: "not-on-team" } }));
-    // Neither has moved, and a press on the marked one takes it off.
+    // Neither has moved, and a press on the marked one takes it off; the
+    // words of the press before go with it.
     expect([...document.querySelectorAll(".palette__name")].map((name) => name.textContent)).toEqual(["First", "Second"]);
     act(() => paletteOption("First").click());
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-a" }] });
+    expect(document.querySelector(".palette__note")).toBeNull();
   });
 
   it("strikes an attached artifact out as gone only once the registry says so", async () => {
@@ -1204,6 +1205,58 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Stop waiting on task-1"]'), "task-1's cross").click());
     await flush();
     expect(waiting.rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [removeBlocker("task-1")] }]);
+  });
+
+  it.each<{ picks: string; at: [number, number]; open: string; from: () => HTMLElement; chosen: string; asked: unknown }>([
+    {
+      picks: "a blocker",
+      at: [1, 9],
+      open: "task-2",
+      from: () => present(document.querySelector<HTMLElement>('button[aria-label="Add a blocker"]'), "the blocker picker"),
+      chosen: "task-1",
+      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
+    },
+    {
+      // The link is the waiting task's: it is the one that changes.
+      picks: "a task that waits on it",
+      at: [1, 9],
+      open: "task-1",
+      from: () => {
+        act(() => menuOf("task-1").click());
+        return menuItem("Blocks…");
+      },
+      chosen: "task-2",
+      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
+    },
+    {
+      picks: "a task of the epic",
+      at: [3, 4],
+      open: "task-6",
+      from: () => present(buttons().find((one) => one.textContent?.includes("Add an existing task")), "Add an existing task"),
+      chosen: "task-1",
+      asked: { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
+    },
+  ])("takes $picks off again by a press on its chosen row", async ({ at: [life, version], open, from, chosen, asked }) => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const rig = boardRig({
+      task: (ws, id, read) =>
+        read.kind === "links"
+          ? Promise.resolve({ life, version, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: true } } })
+          : read.kind === "candidates"
+            ? Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: [] } })
+            : exampleDetails(rig.feed, ws, id),
+    });
+    focus = on(open);
+    await shown(shownAt(life, version), rig);
+    await flush();
+    const opener = from();
+    act(() => opener.click());
+    await flush();
+    const row = paletteOption(viewAt(life, version, chosen).head.title);
+    expect(row.getAttribute("aria-checked")).toBe("true");
+    act(() => row.click());
+    await flush();
+    expect(rig.intents).toEqual([asked]);
   });
 
   it("links from the task's menu the other way round — a task that waits on this one — and Escape shuts only the palette", async () => {

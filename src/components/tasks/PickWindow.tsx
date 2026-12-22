@@ -22,17 +22,23 @@ export function PickWindow({ view, refusal, onPick, onClose }: PickWindowProps) 
   const [text, setText] = useState("");
   const [held, setHeld] = useState<PaletteView["sections"] | null>(null);
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
-  // The refusal of a press made here: an older one is not this window's.
+  // The refusal of a press made here — an older one is not this window's —
+  // and its words, kept until the next press: the dialog's line is cleared
+  // by the next write that lands, which may be a press made before it.
   const [refused, setRefused] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (refused && refusal !== null && refusal !== note) setNote(refusal);
   const rows = held === null ? view.sections : heldRows(held, view.sections);
   // The first rows read are held, and a row that joined them with them.
   if (view.read && (held === null || rowCount(rows) > rowCount(held))) setHeld(rows);
 
   const pick = (value: string, chosen: boolean) => {
     setSent((before) => new Set(before).add(value));
+    setRefused(false);
+    setNote(null);
     void onPick(value, chosen).then((landed) => {
       setSent((before) => new Set([...before].filter((other) => other !== value)));
-      setRefused(!landed);
+      if (!landed) setRefused(true);
     });
   };
 
@@ -47,7 +53,7 @@ export function PickWindow({ view, refusal, onPick, onClose }: PickWindowProps) 
         items: section.items.map(({ ring, ...row }) => ({ ...row, busy: sent.has(row.value), leading: ring && <StatusRing {...ring} /> })),
       }))}
       empty={view.empty(text.trim())}
-      note={refused ? refusal : null}
+      note={note}
       several={view.several}
       onPick={(row) => pick(row.value, row.chosen ?? false)}
       onClose={onClose}
