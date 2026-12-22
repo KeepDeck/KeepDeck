@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{LineHeader, Shape};
@@ -93,9 +94,52 @@ impl Clone for HeldBody {
     }
 }
 
+/// The geometry of a fragment's lines, read and laid by their places in the
+/// fragment: where that starts in its record is [`Held`]'s to know.
 pub(super) enum HeldLines {
     Lines(Box<[HeldLine]>),
     Simple { max_cells: u32 },
+}
+
+impl HeldLines {
+    fn shape(&self, at: usize) -> Shape {
+        match self {
+            Self::Lines(lines) => lines[at].shape,
+            Self::Simple { .. } => unreachable!("simple geometry has no held shapes"),
+        }
+    }
+
+    fn rows(&self, at: usize) -> u32 {
+        match self {
+            Self::Lines(lines) => lines[at].rows,
+            Self::Simple { .. } => 1,
+        }
+    }
+
+    fn set_rows(&mut self, at: usize, rows: u32) {
+        match self {
+            Self::Lines(lines) => lines[at].rows = rows,
+            Self::Simple { .. } => {}
+        }
+    }
+
+    fn unit(&self, at: usize) -> bool {
+        match self {
+            Self::Lines(lines) => lines[at].shape.has_unit(),
+            Self::Simple { .. } => false,
+        }
+    }
+
+    /// How many of the lines in `range` hold a unit.
+    fn unit_count(&self, range: Range<usize>) -> usize {
+        match self {
+            Self::Lines(lines) => lines[range]
+                .iter()
+                .filter(|line| line.shape.has_unit())
+                .count(),
+            Self::Simple { .. } => 0,
+        }
+    }
 }
 
 pub(super) struct Held {
@@ -221,44 +265,24 @@ impl Held {
     }
 
     pub(super) fn shape(&self, index: usize) -> Shape {
-        match &self.lines {
-            HeldLines::Lines(lines) => lines[self.offset(index)].shape,
-            HeldLines::Simple { .. } => {
-                unreachable!("simple geometry has no held shapes")
-            }
-        }
+        self.lines.shape(self.offset(index))
     }
 
     pub(super) fn rows(&self, index: usize) -> u32 {
-        match &self.lines {
-            HeldLines::Lines(lines) => lines[self.offset(index)].rows,
-            HeldLines::Simple { .. } => 1,
-        }
+        self.lines.rows(self.offset(index))
     }
 
     pub(super) fn set_rows(&mut self, index: usize, rows: u32) {
-        // The start read beside the lines borrowed: two fields, as in
-        // `into_slice`, where `offset` would borrow the whole block.
-        match &mut self.lines {
-            HeldLines::Lines(lines) => lines[index - self.start].rows = rows,
-            HeldLines::Simple { .. } => {}
-        }
+        let at = self.offset(index);
+        self.lines.set_rows(at, rows);
     }
 
     pub(super) fn unit(&self, index: usize) -> bool {
-        match &self.lines {
-            HeldLines::Lines(lines) => lines[self.offset(index)].shape.has_unit(),
-            HeldLines::Simple { .. } => false,
-        }
+        self.lines.unit(self.offset(index))
     }
 
     pub(super) fn unit_count(&self, first: usize, last: usize) -> usize {
-        match &self.lines {
-            HeldLines::Lines(lines) => (first..last)
-                .filter(|&index| lines[self.offset(index)].shape.has_unit())
-                .count(),
-            HeldLines::Simple { .. } => 0,
-        }
+        self.lines.unit_count(self.offset(first)..self.offset(last))
     }
 
     pub(super) fn packed(&self) -> Option<&Arc<Packed>> {

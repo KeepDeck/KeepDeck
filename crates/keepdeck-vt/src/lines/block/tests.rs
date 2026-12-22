@@ -1,10 +1,11 @@
 use std::alloc::Layout;
 use std::mem::size_of;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{GeometryLine, LineHeader};
 use super::super::pack::{Packed, Source};
-use super::recorded::{Arrival, HeldLine, Index};
+use super::recorded::{Arrival, HeldLine, HeldLines, Index};
 use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
 use crate::lines::{pack, Reserve};
@@ -197,7 +198,10 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
                 Arrival::Small(bytes) => bytes.len(),
                 Arrival::Words(words) => words.len() * size_of::<u32>(),
             };
-            out.held_lines = held.lines_len().unwrap_or(0) * size_of::<HeldLine>();
+            out.held_lines = match &held.lines {
+                HeldLines::Lines(lines) => std::mem::size_of_val(&**lines),
+                HeldLines::Simple { .. } => 0,
+            };
             if let Some(packed) = held.packed() {
                 out.packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
                 out.packed_inline = size_of::<Packed>();
@@ -280,7 +284,7 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { held, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
-            let super::recorded::HeldLines::Lines(lines) = &mut held.lines else {
+            let HeldLines::Lines(lines) = &mut held.lines else {
                 panic!("the block holds recorded line geometry");
             };
             shorten(lines, "the held lines stay non-empty");
@@ -406,6 +410,94 @@ fn arrival_selection_keeps_words_beyond_small_and_for_zero() {
     }
 }
 
+/// `block`, closed, packed and its record accepted: that record's reserve.
+fn accepted(block: &mut Block) -> Reserve {
+    let job = block
+        .pack_job(|_| false)
+        .expect("the closed block is packable");
+    let packed = pack(&job);
+    block.install(packed, false);
+    let id = 37;
+    let descriptor = {
+        let geometry: Vec<GeometryLine> = plain_headers(block)
+            .expect("plain headers")
+            .iter()
+            .map(GeometryLine::from)
+            .collect();
+        let bytes = packed_bytes(block).expect("packed bytes");
+        *record_parts(id, 0, &geometry, bytes)
+            .expect("record parts")
+            .descriptor()
+    };
+    let reserve = Reserve {
+        session: 1,
+        generation: 2,
+        id,
+    };
+    assert!(block.record(Recorded {
+        reserve,
+        descriptor,
+    }));
+    reserve
+}
+
+/// A fragment reads and lays its lines by their numbers in the whole record,
+/// wherever in it the fragment starts, and takes no memory for them once its
+/// geometry is released.
+#[test]
+fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
+    let mut block = Block::new(0, 0, 4);
+    for number in 0..12 {
+        // One row to three, every third line with a wide sign.
+        let wide = if number % 3 == 0 { "界" } else { "" };
+        let rows = printed(format!("{}{wide}", "x".repeat(number % 7 + 1)).as_bytes(), 4, 20);
+        block.push_line(Input::Rows(&rows, None));
+    }
+    block.close();
+    let read = |block: &Block, index| (block.shape(index), block.rows(index), block.unit_at(index));
+    let plain: Vec<_> = (0..12).map(|index| read(&block, index)).collect();
+    let units = |lines: Range<usize>| plain[lines].iter().filter(|line| line.2).count();
+    assert_eq!((units(2..5), units(7..12)), (1, 1), "3 and 9");
+
+    let reserve = accepted(&mut block);
+    let whole: Vec<_> = (0..12).map(|index| read(&block, index)).collect();
+    assert_eq!(whole, plain);
+
+    for mut fragment in block.fragment(&[2..5, 7..12]) {
+        let lines = fragment.front..fragment.end;
+        assert_eq!(held_start(&fragment), Some(lines.start));
+        let bytes = lines.len() * size_of::<HeldLine>();
+        assert_eq!(block_memory(&fragment).held_lines, bytes, "{lines:?}");
+        for index in lines.clone() {
+            assert_eq!(read(&fragment, index), plain[index], "line {index}");
+        }
+        assert_eq!(fragment.unit_lines, units(lines.clone()), "{lines:?}");
+        // Its oldest lines gone, it still starts where it did.
+        for front in lines.clone() {
+            fragment.front = front;
+            fragment.refresh_units();
+            let held = front..lines.end;
+            assert_eq!(fragment.unit_lines, units(held), "from {front}");
+        }
+        fragment.front = lines.start;
+
+        let laid: Vec<u32> = lines.clone().map(|index| 100 + index as u32).collect();
+        fragment.lay_lines(9, &laid);
+        for (index, &rows) in lines.clone().zip(&laid) {
+            let (shape, _, unit) = plain[index];
+            assert_eq!(read(&fragment, index), (shape, rows, unit), "line {index}");
+        }
+
+        assert!(fragment.release_body(reserve));
+        assert!(fragment.release_geometry(reserve, 9));
+        assert_eq!(block_memory(&fragment).held_lines, 0, "{lines:?}");
+        for index in lines {
+            let line = (fragment.rows(index), fragment.unit_at(index));
+            assert_eq!(line, (1, false), "line {index}");
+        }
+    }
+}
+
 #[test]
 fn words_arrival_shortening_reports_the_previous_length_error() {
     let mut arrivals = vec![1; 256];
@@ -419,31 +511,7 @@ fn words_arrival_shortening_reports_the_previous_length_error() {
         block.push_line(Input::Rows(&rows, Some(arrival)));
     }
     assert_eq!(block.len(), 256);
-    let job = block
-        .pack_job(|_| false)
-        .expect("the closed block is packable");
-    let packed = pack(&job);
-    block.install(packed, false);
-    let id = 37;
-    let descriptor = {
-        let geometry: Vec<GeometryLine> = plain_headers(&block)
-            .expect("plain headers")
-            .iter()
-            .map(GeometryLine::from)
-            .collect();
-        let bytes = packed_bytes(&block).expect("packed bytes");
-        *record_parts(id, 0, &geometry, bytes)
-            .expect("record parts")
-            .descriptor()
-    };
-    assert!(block.record(Recorded {
-        reserve: Reserve {
-            session: 1,
-            generation: 2,
-            id,
-        },
-        descriptor,
-    }));
+    accepted(&mut block);
     let super::Content::Recorded { index, .. } = &mut block.content else {
         panic!("the block has a record");
     };
