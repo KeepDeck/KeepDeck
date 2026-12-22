@@ -21,6 +21,7 @@ import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefOb
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
 import { pickerKeyOf } from "./dropdownView";
 import { FloatingListbox } from "./FloatingListbox";
+import { BY_KEY, type FocusHow } from "./focusShown";
 import { listStep } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
 
@@ -50,6 +51,8 @@ export interface MenuButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
+  /** The button is no Tab stop: it lies under something. */
+  untabbed?: boolean;
   /** What the button shows in place of the three dots. */
   children?: ReactNode;
 }
@@ -61,6 +64,7 @@ export function MenuButton({
   variant,
   size,
   className,
+  untabbed,
   children = "⋯",
 }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
@@ -77,8 +81,8 @@ export function MenuButton({
   // Not on pointer-away: there the browser is already giving focus to whatever
   // was pressed, and taking it back would be the menu having the last word
   // over the thing the user actually reached for.
-  const closeAndRestore = () => {
-    triggerRef.current?.focus();
+  const closeAndRestore = (how?: FocusHow) => {
+    triggerRef.current?.focus(how);
     setOpen(false);
   };
 
@@ -102,6 +106,7 @@ export function MenuButton({
         label={ariaLabel}
         title={title}
         hasPopup="menu"
+        untabbed={untabbed}
         expanded={menuOpen}
         controls={menuOpen ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
@@ -144,8 +149,8 @@ export function MenuList({
   ariaLabel: string;
   actions: readonly MenuAction[];
   /** Let go by the user's own doing — a pick, an Escape: the opener puts
-   *  focus back where it started. */
-  onClose(): void;
+   *  focus back where it started, shown when a key let go (`how`). */
+  onClose(how?: FocusHow): void;
   onAnchorHidden?: () => void;
 }) {
   // A menu is walked by the keyboard: opened, focus is on its first item —
@@ -215,7 +220,7 @@ function MenuItem({ action, separated, onClose }: { action: MenuAction; separate
 /** Carries out what a key does to a menu, by the pickers' own rule
  * (`pickerKeyOf`). Local, not a window listener: the keys are the menu's
  * only while focus is on it, so modal layers keep their own. */
-function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLElement | null, close: () => void): void {
+function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLElement | null, close: (how: FocusHow) => void): void {
   const does = pickerKeyOf(event, open);
   if (does === "pass") return;
   event.stopPropagation();
@@ -224,10 +229,10 @@ function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLE
     const items = itemsOf(menu);
     const to = listStep(event.key, items.findIndex((item) => item === document.activeElement), items.length);
     if (to === null) return;
-    items[to].focus();
+    items[to].focus(BY_KEY);
   }
   event.preventDefault();
-  if (does === "close") close();
+  if (does === "close") close(BY_KEY);
 }
 
 /** A menu's items, in order. */

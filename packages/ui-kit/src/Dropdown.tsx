@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FloatingListbox } from "./FloatingListbox";
+import { BY_KEY } from "./focusShown";
 import { ChevronDownIcon } from "./icons";
 import { listStep, typeAhead, type Typed } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
@@ -192,10 +193,6 @@ export function Dropdown({
 
 /** Whether a click is Enter's or Space's: one of no mouse presses. */
 const byKey = (click: { detail: number }) => click.detail === 0;
-
-/** A focus a key moved shows where it is: after a press of the mouse WebKit
- * draws no ring on what a script focuses, whatever moved it there. */
-const BY_KEY: FocusOptions & { focusVisible: boolean } = { focusVisible: true };
 
 /** A picker's options as drawn, in order: what is typed is looked up in
  * their words, as a label may be a composition. */
