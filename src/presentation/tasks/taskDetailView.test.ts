@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { Change } from "../../ipc/generated/tasks/Change";
+import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
-import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
@@ -64,9 +66,13 @@ function read(fields: Partial<TaskDetails>, opening: Opening = {}) {
 }
 
 /** What task-1's activity says of `log`. */
-const said = (log: TaskLogEntry[]) => read({ log }).changes.map((change) => change.text);
+const said = (log: LogChange[]) => read({ log }).changes.map((change) => change.text);
 
-const change = (at: number, now: string): TaskLogEntry => ({ at, from: "lead", field: "status", was: null, now });
+const by = (address: string): LogAuthor => ({ kind: "role", address });
+/** What the lead changed at `at`. */
+const led = (change: Change, at = 1): LogChange => ({ at, by: by("lead"), change });
+/** A line told apart by `now`: a status no build of this one knows. */
+const change = (at: number, now: string): LogChange => led({ kind: "unread", field: "status", was: null, now }, at);
 const comment = (n: number, at: number): TaskComment => ({ n, at, from: "impl-1", body: `c${n}` });
 const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [] };
 
@@ -251,8 +257,8 @@ describe("the panel's status, its words and its people", () => {
     const worded = read({
       comments: [{ n: 1, at: NOW - 60_000, from: "user", body: "go" }],
       log: [
-        { at: NOW - 3_600_000, from: "lead", field: "assignee", was: null, now: "impl-1" },
-        { at: NOW - 60_000, from: "impl-1", field: "body", was: "1", now: "2" },
+        led({ kind: "assignee", was: null, now: "impl-1" }, NOW - 3_600_000),
+        { at: NOW - 60_000, by: by("impl-1"), change: { kind: "body", versions: { was: 1, now: 2 } } },
       ],
     });
     expect(worded.changes.map(({ key: _key, ...rest }) => rest)).toEqual([
@@ -263,7 +269,7 @@ describe("the panel's status, its words and its people", () => {
   });
 
   it("says a first build's brief edit, which kept no text, was made — and that its earlier text was not kept", () => {
-    expect(said([{ at: NOW - 60_000, from: "lead", field: "body", was: null, now: null }])).toEqual(["edited the brief (its earlier text was not kept)"]);
+    expect(said([led({ kind: "body", versions: null })])).toEqual(["edited the brief (its earlier text was not kept)"]);
   });
 
   it("says a task with no brief has the title alone, and keeps an off-roster assignee choosable", () => {
@@ -350,8 +356,8 @@ describe("the panel of an epic and its tasks", () => {
     expect(opened(3, 5, "task-1").panel.changes.map((c) => c.text)).toContain("put under the epic task-6");
     expect(
       said([
-        { at: 1, from: "lead", field: "parent", was: "task-6", now: "task-9" },
-        { at: 1, from: "user", field: "parent", was: "task-9", now: null },
+        led({ kind: "parent", was: "task-6", now: "task-9" }),
+        { at: 1, by: { kind: "person" }, change: { kind: "parent", was: "task-9", now: null } },
       ]),
     ).toEqual(["moved from the epic task-6 to task-9", "taken out of the epic task-9"]);
   });
@@ -441,26 +447,26 @@ describe("what was said, and what was changed, apart", () => {
   it("says a label put on or taken off, one line each — not the sets before and after", () => {
     // Life 1 at 11: docs was put on task-1.
     expect(opened(1, 11, "task-1").panel.changes.map((c) => c.text)).toContain("added label docs");
-    const labels = (was: string | null, now: string | null): TaskLogEntry => ({ at: 1, from: "lead", field: "labels", was, now });
-    expect(said([labels("test", null)])).toEqual(["removed label test"]);
+    const labels = (was: string[], now: string[]) => led({ kind: "labels", was, now });
+    expect(said([labels(["test"], [])])).toEqual(["removed label test"]);
     // One entry that swapped a set (an agent's replace) says each move.
-    expect(said([labels("a,b", "b,c")])).toEqual(["added label c", "removed label a"]);
-    expect(new Set(read({ log: [labels("a,b", "b,c")] }).changes.map((item) => item.key)).size).toBe(2);
+    expect(said([labels(["a", "b"], ["b", "c"])])).toEqual(["added label c", "removed label a"]);
+    expect(new Set(read({ log: [labels(["a", "b"], ["b", "c"])] }).changes.map((item) => item.key)).size).toBe(2);
   });
 
   it("says a transfer in words, by the teams' names", () => {
-    expect(said([{ at: 1, from: "lead", field: "transferred", was: "api", now: "web" }])).toEqual(["moved from api to web"]);
+    expect(said([led({ kind: "transferred", from: "api", to: "web" })])).toEqual(["moved from api to web"]);
   });
 
   it("says a copy's two ends in words", () => {
     // Life 2 at 16: task-4 was copied from task-1.
     expect(opened(2, 16, "task-1").panel.changes.map((c) => c.text)).toContain("copied to task-4");
-    expect(said([{ at: 1, from: "lead", field: "copiedFrom", was: null, now: "task-1" }])).toEqual(["copied from task-1"]);
+    expect(said([led({ kind: "copiedFrom", id: "task-1" })])).toEqual(["copied from task-1"]);
   });
 
   it("keeps a change's key as the log is cut from the front at its cap", () => {
     const log = [1, 2, 3, 4, 5].map((at) => change(at, `s${at}`));
-    const keyOf = (log: TaskLogEntry[], text: string) => read({ log }).changes.find((item) => item.text === text)?.key;
+    const keyOf = (log: LogChange[], text: string) => read({ log }).changes.find((item) => item.text === text)?.key;
     expect(keyOf([...log.slice(1), change(6, "s6")], "status: — → s3")).toBe(keyOf(log, "status: — → s3"));
   });
 

@@ -10,8 +10,9 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
+use super::change::{entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
+use super::log::joined;
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
 use super::refusal::TaskRefusal;
 use super::board::COUNTER_MAX;

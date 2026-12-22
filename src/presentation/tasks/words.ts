@@ -4,6 +4,7 @@
  * detail and the team card cannot disagree.
  */
 import { formatAge } from "../../domain/usage";
+import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
@@ -64,10 +65,19 @@ export function measuredCount(measure: Pick<Measure, "kept" | "cap"> | null): { 
   return measure === null ? null : measureCount(measure);
 }
 
+/** The person, as they read of themselves. */
+const YOU = "you";
+
 /** A name as the person reads it: their own, the board's `person`, as
  * "you". */
 export function shownName(name: string, person: string): string {
-  return name === person ? "you" : name;
+  return name === person ? YOU : name;
+}
+
+/** Who made a change, as the person reads it: themselves as "you", a role
+ * by its address. */
+export function authorName(by: LogAuthor): string {
+  return by.kind === "person" ? YOU : by.address;
 }
 
 /** Normal is the silent default; only the ends of the scale are marked. */

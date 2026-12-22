@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Delta } from "../../ipc/generated/tasks/Delta";
 import type { Published } from "../../ipc/generated/tasks/Published";
+import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
-import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { announcementsOf } from "./announcements";
 import { heldAt } from "./published.test-support";
 
@@ -16,10 +18,11 @@ const deltaAt = (life: number, to: number): DeltaMessage => {
 };
 /** What a Delta announces, on the board it carried the page to. */
 const said = (delta: Delta) => announcementsOf({ kind: "delta", ws: "ws-1", delta }, heldAt(delta.life, delta.to).board, names);
+const LEAD: LogAuthor = { kind: "role", address: "lead" };
 /** A move along the ladder, as a task's log says it. */
-const step = (was: string, now: string, from = "lead"): TaskLogEntry => ({ at: 1, from, field: "status", was, now });
-/** Task `uid`'s tail of one handover from api to web, by `from`. */
-const handover = (uid: string, from: string): Tail<TaskLogEntry> => ({ task: uid, from: 0, entries: [{ at: 1, from, field: "transferred", was: "api", now: "web" }] });
+const step = (was: TaskStatus, now: TaskStatus, by: LogAuthor = LEAD): LogChange => ({ at: 1, by, change: { kind: "status", was, now } });
+/** Task `uid`'s tail of one handover from api to web, by `by`. */
+const handover = (uid: string, by: LogAuthor): Tail<LogChange> => ({ task: uid, from: 0, entries: [{ at: 1, by, change: { kind: "transferred", from: "api", to: "web" } }] });
 
 describe("the board's announcements", () => {
   it("say each move along the ladder, whoever made it, in one slot per task", () => {
@@ -52,20 +55,20 @@ describe("the board's announcements", () => {
   it("say a task an agent handed to another team over the status it lost, and nothing of one the person handed", () => {
     const delta = deltaAt(3, 4);
     // Handed over in progress: back to To do, then on the other board.
-    const handed = (from: string): Delta => {
-      const tail = handover("uid-1", from);
-      return { ...delta, log: [{ ...tail, entries: [step("in-progress", "todo", from), ...tail.entries] }] };
+    const handed = (by: LogAuthor): Delta => {
+      const tail = handover("uid-1", by);
+      return { ...delta, log: [{ ...tail, entries: [step("in-progress", "todo", by), ...tail.entries] }] };
     };
-    expect(said(handed("lead")).map((one) => one.words.title)).toEqual(["lead moved task-1 from api to web"]);
-    expect(said(handed("user"))).toEqual([]);
+    expect(said(handed(LEAD)).map((one) => one.words.title)).toEqual(["lead moved task-1 from api to web"]);
+    expect(said(handed({ kind: "person" }))).toEqual([]);
   });
 
   it("say an epic handed over once, its tasks with it, and a task handed alone by itself", () => {
     // Life 3 at 13: the epic task-6 holds task-1 and task-7.
     const delta = deltaAt(3, 13);
-    const family: Delta = { ...delta, log: ["uid-epic", "uid-1", "uid-urgent"].map((uid) => handover(uid, "lead")) };
+    const family: Delta = { ...delta, log: ["uid-epic", "uid-1", "uid-urgent"].map((uid) => handover(uid, LEAD)) };
     expect(said(family).map((one) => [one.taskId, one.words.title])).toEqual([["task-6", "lead moved task-6 from api to web"]]);
-    const alone: Delta = { ...delta, log: [handover("uid-urgent", "lead")] };
+    const alone: Delta = { ...delta, log: [handover("uid-urgent", LEAD)] };
     expect(said(alone).map((one) => one.words.title)).toEqual(["lead moved task-7 from api to web"]);
   });
 

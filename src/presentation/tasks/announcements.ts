@@ -6,9 +6,9 @@
  * are left out: they made them in front of the board. A Board announces
  * nothing, since it is the board as it stands, shown again.
  *
- * The person is told apart by the name the board signs them with
- * (`facts.person`): the board's records hold names, not kinds, so a role
- * spelled the same would be taken for them.
+ * Who made a change the log says by kind; who made a task is still a name,
+ * so there the person is told apart by the one the board signs them with
+ * (`facts.person`).
  *
  * One handover is one line: an epic handed over takes its tasks along, and
  * they are said with it, as the named task alone was before.
@@ -17,8 +17,9 @@
  * resync shows without saying. A history tail written over says its lines
  * again, so a move may be announced once more after a conflict.
  */
+import type { Change } from "../../ipc/generated/tasks/Change";
 import type { Delta } from "../../ipc/generated/tasks/Delta";
-import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard, type Landed } from "./boardView";
 import { createdWords, movedWordsIn, transferredWords, withdrawnWords, type TaskNotificationWords } from "./notificationWords";
@@ -76,17 +77,19 @@ function deltaAnnouncements(ws: string, delta: Delta, board: HeldBoard, teamName
     if (handed) {
       const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
       const carried = epic !== undefined && handedOver.has(epic.head.uid);
-      return handed.from === person || carried ? [] : [about(task, transferredWords(task.head, handed.from, handed.was ?? "—", handed.now ?? team))];
+      const { by, change } = handed;
+      return by.kind === "person" || carried ? [] : [about(task, transferredWords(task.head, by.address, change.from, change.to))];
     }
     const step = lastOf(tail.entries, "status");
-    // The status it left, as the board names its statuses.
-    const from = board.facts.statuses.find((status) => status === step?.was);
-    return from === undefined ? [] : [about(task, movedWordsIn(task.head, from, team, open))];
+    return step === undefined ? [] : [about(task, movedWordsIn(task.head, step.change.was, team, open))];
   });
   return [...made, ...moved];
 }
 
-/** The last of `entries` that changed `field`. */
-function lastOf(entries: readonly TaskLogEntry[], field: TaskLogEntry["field"]): TaskLogEntry | undefined {
-  return [...entries].reverse().find((entry) => entry.field === field);
+/** A change of one kind, with who made it and when. */
+type ChangeOf<K extends Change["kind"]> = LogChange & { change: Extract<Change, { kind: K }> };
+
+/** The last of `entries` that is a change of `kind`. */
+function lastOf<K extends Change["kind"]>(entries: readonly LogChange[], kind: K): ChangeOf<K> | undefined {
+  return [...entries].reverse().find((entry): entry is ChangeOf<K> => entry.change.kind === kind);
 }

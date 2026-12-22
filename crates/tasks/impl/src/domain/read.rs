@@ -15,6 +15,7 @@ use super::blockers::{blocker_candidates, has_blocker_candidate, BlockerSide};
 use super::board::{keys, Board, EpicProgress, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
+use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
 use super::refusal::TaskRefusal;
@@ -535,7 +536,7 @@ pub struct TaskDetails {
     pub body_v: u32,
     pub comments: Vec<TaskComment>,
     pub briefs: Vec<TaskBrief>,
-    pub log: Vec<TaskLogEntry>,
+    pub log: Vec<LogChange>,
 }
 
 impl TaskDetails {
@@ -547,7 +548,7 @@ impl TaskDetails {
             body_v: task.body_v,
             comments: task.comments.clone(),
             briefs: task.briefs.clone(),
-            log: task.log.clone(),
+            log: task.log.iter().map(LogChange::of).collect(),
         }
     }
 }

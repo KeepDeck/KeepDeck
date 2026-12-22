@@ -17,6 +17,7 @@ use super::blockers::validate_blockers;
 use super::board::{keys, Board};
 use super::family::{parent_problem, Joining};
 use super::ladder::{moved, reachable_statuses};
+use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
 use super::refusal::{CappedField, TaskRefusal};
 use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem, trimmed};
@@ -132,11 +133,6 @@ pub(super) fn logged(task: &Task, entries: impl IntoIterator<Item = TaskLogEntry
     next.log.extend(entries);
     next.updated = at;
     next
-}
-
-/// A list as one log value: its items joined by commas, or nothing for none.
-pub(super) fn joined(ids: &[String]) -> Option<String> {
-    (!ids.is_empty()).then(|| ids.join(","))
 }
 
 /// Keys as a caller named them: trimmed, each once, the blank ones dropped.

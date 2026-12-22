@@ -1,11 +1,12 @@
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { Change } from "../../ipc/generated/tasks/Change";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Links } from "../../ipc/generated/tasks/Links";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
@@ -23,6 +24,7 @@ import {
   EPIC_CHIP,
   LOADING,
   NO_EPIC_CHOICE,
+  authorName,
   blockerLinkWords,
   epicChoice,
   openWorkWords,
@@ -269,7 +271,7 @@ export const TASK_DETAIL_WORDS = {
   transferLinked: (links: string) => `Linked by blockers — ${links}; unlink first`,
   menu: (id: string) => `More for ${id}`,
   labelRemoved: (label: string) => `removed label ${label}`,
-  briefEdited: (was: string, now: string) => `edited the brief (v${was} → v${now})`,
+  briefEdited: (was: number, now: number) => `edited the brief (v${was} → v${now})`,
   briefEditedUnkept: "edited the brief (its earlier text was not kept)",
   detach: "Detach",
   none: "none",
@@ -509,7 +511,7 @@ export function taskDetailViewOf(
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
     activity: { label: TASK_DETAIL_WORDS.activity, open: activityOpen },
-    changes: log === null ? [] : changeLines(log, now, person),
+    changes: log === null ? [] : changeLines(log, now),
     changesEmpty: log !== null && log.length === 0 ? TASK_DETAIL_WORDS.changesEmpty : null,
   };
 }
@@ -736,56 +738,69 @@ function commentItems(comments: readonly TaskComment[], now: number, person: str
  * What was changed, oldest first, every entry — nothing folds: a fold hid
  * the very lines a reader opened the activity for.
  */
-function changeLines(log: readonly TaskLogEntry[], now: number, person: string): FeedChange[] {
+function changeLines(log: readonly LogChange[], now: number): FeedChange[] {
   // A change's key is what it is — its moment and field, counted among
   // its twins — never its place, so a line keeps its key whatever comes
   // before it.
   const seen = new Map<string, number>();
   return log.flatMap((entry) => {
-    const base = `change-${entry.at}-${entry.field}`;
+    const { change } = entry;
+    const base = `change-${entry.at}-${change.kind === "unread" ? change.field : change.kind}`;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    return changeItems(entry, n === 0 ? base : `${base}-${n}`, now, person);
+    const key = n === 0 ? base : `${base}-${n}`;
+    return changeWords(change).map(({ text, suffix = "" }) => ({
+      kind: "change",
+      key: key + suffix,
+      who: authorName(entry.by),
+      text,
+      at: momentOf(entry.at, now),
+    }));
   });
 }
 
-/** What one log entry says in the timeline — usually one line. A labels
- * entry holds the set before and after; the timeline says what moved: a
- * line per label put on or taken off ("added label ui"), never the two
- * sets side by side. */
-function changeItems(entry: TaskLogEntry, key: string, now: number, person: string): FeedChange[] {
-  const line = (text: string, suffix = ""): FeedChange => ({
-    kind: "change",
-    key: key + suffix,
-    who: shownName(entry.from, person),
-    text,
-    at: momentOf(entry.at, now),
-  });
-  if (entry.field === "labels") {
-    const before = labelSet(entry.was);
-    const after = labelSet(entry.now);
-    return [
-      ...after.filter((label) => !before.includes(label)).map((label) => line(TASK_DETAIL_WORDS.labelAdded(label), `+${label}`)),
-      ...before.filter((label) => !after.includes(label)).map((label) => line(TASK_DETAIL_WORDS.labelRemoved(label), `-${label}`)),
-    ];
+/** What one change says in the timeline — usually one line. Labels say what
+ * moved: a line per label put on or taken off ("added label ui"), told
+ * apart by its suffix, never the two sets side by side. */
+function changeWords(change: Change): { text: string; suffix?: string }[] {
+  switch (change.kind) {
+    case "labels": {
+      const { was, now } = change;
+      return [
+        ...now.filter((label) => !was.includes(label)).map((label) => ({ text: TASK_DETAIL_WORDS.labelAdded(label), suffix: `+${label}` })),
+        ...was.filter((label) => !now.includes(label)).map((label) => ({ text: TASK_DETAIL_WORDS.labelRemoved(label), suffix: `-${label}` })),
+      ];
+    }
+    case "copiedFrom":
+      return [{ text: TASK_DETAIL_WORDS.copiedFrom(change.id) }];
+    case "copiedTo":
+      return [{ text: TASK_DETAIL_WORDS.copiedTo(change.id) }];
+    case "transferred":
+      return [{ text: TASK_DETAIL_WORDS.transferred(change.from, change.to) }];
+    case "parent":
+      if (change.was === null) return [{ text: TASK_DETAIL_WORDS.putUnder(change.now ?? "—") }];
+      if (change.now === null) return [{ text: TASK_DETAIL_WORDS.takenOut(change.was) }];
+      return [{ text: TASK_DETAIL_WORDS.movedUnder(change.was, change.now) }];
+    case "body": {
+      // A brief edit from the first builds names no versions: its earlier
+      // text was never kept.
+      const { versions } = change;
+      return [{ text: versions === null ? TASK_DETAIL_WORDS.briefEditedUnkept : TASK_DETAIL_WORDS.briefEdited(versions.was, versions.now) }];
+    }
+    case "blockedBy":
+    case "artifacts":
+      return [{ text: fromTo(change.kind, change.was.join(",") || null, change.now.join(",") || null) }];
+    case "status":
+    case "priority":
+    case "assignee":
+    case "title":
+      return [{ text: fromTo(change.kind, change.was, change.now) }];
+    case "unread":
+      return [{ text: fromTo(change.field, change.was, change.now) }];
   }
-  if (entry.field === "copiedFrom") return [line(TASK_DETAIL_WORDS.copiedFrom(entry.now ?? "—"))];
-  if (entry.field === "copiedTo") return [line(TASK_DETAIL_WORDS.copiedTo(entry.now ?? "—"))];
-  if (entry.field === "transferred") return [line(TASK_DETAIL_WORDS.transferred(entry.was ?? "—", entry.now ?? "—"))];
-  if (entry.field === "parent") {
-    if (entry.was === null) return [line(TASK_DETAIL_WORDS.putUnder(entry.now ?? "—"))];
-    if (entry.now === null) return [line(TASK_DETAIL_WORDS.takenOut(entry.was))];
-    return [line(TASK_DETAIL_WORDS.movedUnder(entry.was, entry.now))];
-  }
-  if (entry.field === "body") {
-    // A brief edit from the first builds names no versions: its earlier
-    // text was never kept.
-    return [line(entry.was === null && entry.now === null ? TASK_DETAIL_WORDS.briefEditedUnkept : TASK_DETAIL_WORDS.briefEdited(entry.was ?? "—", entry.now ?? "—"))];
-  }
-  return [line(`${entry.field}: ${entry.was ?? "—"} → ${entry.now ?? "—"}`)];
 }
 
-/** A logged label set ("a,b"; null for none) as its labels. */
-function labelSet(joined: string | null): string[] {
-  return joined === null ? [] : joined.split(",");
+/** A field's change by its two values, "—" where it held none. */
+function fromTo(field: string, was: string | null, now: string | null): string {
+  return `${field}: ${was ?? "—"} → ${now ?? "—"}`;
 }

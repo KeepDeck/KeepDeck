@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::board::{keys, Board};
-use super::change::{entry, joined, logged, manages_board, on_team};
+use super::change::{entry, logged, manages_board, on_team};
+use super::log::joined;
 use super::model::{Actor, LogLink, Task, TaskField, TaskKind, TaskStatus};
 use super::refusal::TaskRefusal;
 

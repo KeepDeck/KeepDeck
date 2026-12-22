@@ -157,6 +157,25 @@ describe("the task board, on the host", () => {
     await move(lead, pool, "cancelled");
   });
 
+  it("an agent's move is announced once, by what it was and with no dialog open", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const { getNotifications, subscribeNotifications } = await import("../notificationCenter");
+    // Every entry the center ever held: a later one takes its task's slot.
+    const announced = new Map<string, string>();
+    const unsubscribe = subscribeNotifications(() => {
+      for (const one of getNotifications()) if (one.source.type === "tasks") announced.set(one.id, one.title);
+    });
+    const id = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await move(impl, id, "in-progress");
+    await host().until("the start is announced", () => [...announced.values()].includes(`${id} started`));
+    // What comes after it, heard: the start is not said again with it.
+    await move(impl, id, "review");
+    await host().until("the hand-in is announced", () => [...announced.values()].includes(`${id} is ready for review`));
+    unsubscribe();
+    expect([...announced.values()].filter((title) => title.startsWith(id))).toEqual([`${id} started`, `${id} is ready for review`]);
+  });
+
   it("runs the board by what the role on a seat grants: a working role of the user's own that grants it sets the queue, a built-in working role does not", async () => {
     // Read by the app from the role catalog, off the caller's seat — the
     // page names where the agent sits and nothing about what it may do.

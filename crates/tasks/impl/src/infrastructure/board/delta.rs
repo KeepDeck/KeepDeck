@@ -14,8 +14,9 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::board::Board;
+use crate::domain::log::LogChange;
 use crate::domain::machine::Saving;
-use crate::domain::model::{Task, TaskBrief, TaskComment, TaskLogEntry};
+use crate::domain::model::{Task, TaskBrief, TaskComment};
 use crate::domain::view::{BoardFacts, TaskHead, TaskView, TeamFacts};
 
 /// A held board, whole: what the page's view of it starts from.
@@ -52,7 +53,7 @@ pub struct Changes {
     pub teams_gone: Vec<String>,
     /// Each task's log, from the place it starts to differ — what the
     /// notifications are raised from.
-    pub log: Vec<Tail<TaskLogEntry>>,
+    pub log: Vec<Tail<LogChange>>,
     /// Each task's brief, comments and earlier briefs that changed — what an
     /// open task shows.
     pub details: Vec<Details>,
@@ -165,7 +166,8 @@ impl Shown {
 /// for a task new to the board: its log, and its details.
 fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
     if let Some(log) = tail(&now.uid, was.map_or(&[][..], |was| &was.log), &now.log) {
-        changes.log.push(log);
+        // Compared as the log keeps it, then read: two entries may read alike.
+        changes.log.push(Tail { task: log.task, from: log.from, entries: log.entries.iter().map(LogChange::of).collect() });
     }
     let body = (was.map_or("", |was| was.body.as_str()) != now.body).then(|| now.body.clone());
     let comments = tail(&now.uid, was.map_or(&[][..], |was| &was.comments), &now.comments);

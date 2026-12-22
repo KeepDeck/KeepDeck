@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::machine::{Condition, NotSaved};
-use crate::domain::model::{RelationKind, RelationTag, TaskStatus};
+use crate::domain::model::{RelationKind, RelationTag, TaskLogEntry, TaskStatus};
 use crate::domain::support::{blocks, board, epic, in_status, link, relation, task};
 
 /// What the page holds of a held board, applied to as the page applies.
@@ -16,7 +16,7 @@ struct Page {
     tasks: BTreeMap<String, TaskView>,
     teams: BTreeMap<String, TeamFacts>,
     saving: Saving,
-    logs: BTreeMap<String, Vec<TaskLogEntry>>,
+    logs: BTreeMap<String, Vec<LogChange>>,
     comments: BTreeMap<String, Vec<TaskComment>>,
     briefs: BTreeMap<String, Vec<TaskBrief>>,
     bodies: BTreeMap<String, String>,
@@ -37,7 +37,7 @@ impl Page {
             bodies: BTreeMap::new(),
         };
         for task in shown.board.tasks() {
-            page.logs.insert(task.uid.clone(), task.log.clone());
+            page.logs.insert(task.uid.clone(), task.log.iter().map(LogChange::of).collect());
             page.comments.insert(task.uid.clone(), task.comments.clone());
             page.briefs.insert(task.uid.clone(), task.briefs.clone());
             page.bodies.insert(task.uid.clone(), task.body.clone());
@@ -198,7 +198,7 @@ fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_t
     let changes = was.changes(&next);
     assert_eq!(changes.born.iter().map(|view| view.head.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
     assert_eq!(changes.removed, ["uid-task-1"]);
-    assert_eq!(changes.log, [Tail { task: "uid-task-2".into(), from: 0, entries: vec![log] }], "a move made at once is told");
+    assert_eq!(changes.log, [Tail { task: "uid-task-2".into(), from: 0, entries: vec![LogChange::of(&log)] }], "a move made at once is told");
     assert_eq!(changes.details[0].body.as_deref(), Some("the brief"));
     assert_eq!(changes.teams.keys().map(String::as_str).collect::<Vec<_>>(), ["team-2"]);
     assert_eq!(changes.teams_gone, ["team-1"]);
