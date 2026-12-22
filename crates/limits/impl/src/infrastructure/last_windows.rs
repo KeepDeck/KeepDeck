@@ -11,6 +11,7 @@ use keepdeck_fs::write_atomic;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::form::{in_minutes, of_minutes};
 use crate::domain::account::{Account, AccountWindow, Extra, Known, Part};
 use crate::domain::port::{LastStore, StoreError};
 use crate::domain::readings::last::Accounts;
@@ -20,7 +21,6 @@ use crate::domain::window::Period;
 pub const LAST_FILE: &str = "usage-cache.json";
 
 const VERSION: u32 = 1;
-const MINUTE_MS: f64 = 60_000.0;
 
 #[derive(Serialize)]
 struct FileOnDisk<'a> {
@@ -111,7 +111,7 @@ fn encode_window(window: &AccountWindow, read_at: Option<i64>) -> WindowOnDisk<'
     WindowOnDisk {
         used_pct: window.used_pct,
         resets_at: window.period.resets_at,
-        window_minutes: window.period.length_ms.map(|length| length as f64 / MINUTE_MS),
+        window_minutes: window.period.length_ms.map(in_minutes),
         starts_at: window.period.starts_at,
         scope: window.scope.as_deref(),
         meter: window.meter.as_deref(),
@@ -171,7 +171,7 @@ fn decode_window(value: &Value, at: i64) -> Option<AccountWindow> {
         meter,
         scope: text(value, "scope"),
         period: Period {
-            length_ms: number(value, "windowMinutes").map(|minutes| (minutes * MINUTE_MS).round() as i64),
+            length_ms: number(value, "windowMinutes").map(of_minutes),
             starts_at: instant(value, "startsAt"),
             resets_at: instant(value, "resetsAt"),
         },

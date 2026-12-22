@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::form::WindowForm;
+use super::form::{of_minutes, WindowForm};
 use crate::domain::account::{Account, AccountWindow, Extra, Known, Part};
 use crate::domain::activity::Counters;
 use crate::domain::alarms::Notice;
@@ -13,8 +13,6 @@ use crate::domain::forecast::{Forecast, Urgency};
 use crate::domain::readings::{Claim, Witness};
 use crate::domain::standing::{AccountStanding, AgentStanding, ExtraStanding, Standing, WindowStanding};
 use crate::domain::window::Period;
-
-const MINUTE_MS: f64 = 60_000.0;
 
 /// What the page is told.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -379,7 +377,7 @@ fn account_window(form: ReportedWindowForm, at: i64) -> AccountWindow {
         meter: form.meter,
         scope: form.scope,
         period: Period {
-            length_ms: form.window_minutes.map(|minutes| (minutes * MINUTE_MS).round() as i64),
+            length_ms: form.window_minutes.map(of_minutes),
             starts_at: form.starts_at.map(instant),
             resets_at: form.resets_at.map(instant),
         },
