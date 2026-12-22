@@ -194,6 +194,9 @@ describe("VirtualList", () => {
   describe("a list that grows at its foot (followEnd)", () => {
     onFakeFrames();
     const thread = Array.from({ length: 30 }, (_, i) => `row ${i}`);
+    const onFootChange = vi.fn<(atFoot: boolean) => void>();
+    const told = () => onFootChange.mock.calls.map(([atFoot]) => atFoot);
+    beforeEach(() => onFootChange.mockClear());
     const renderThread = (list: readonly string[], easeKey?: unknown, followEnd = true) =>
       act(() =>
         root.render(
@@ -204,6 +207,7 @@ describe("VirtualList", () => {
             render: (item) => createElement("span", { className: "row" }, item),
             className: "list",
             followEnd,
+            onFootChange,
             easeKey,
           }),
         ),
@@ -257,6 +261,42 @@ describe("VirtualList", () => {
       expect(list().scrollHeight).toBe(40 * ROW);
       renderThread([...grown], opened);
       expect(list().scrollTop).toBe(held);
+    });
+
+    it("says it is at its foot once when all its rows are in view", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread.slice(0, 5));
+      renderThread(thread.slice(0, 5));
+      expect(told()).toEqual([true]);
+    });
+
+    it("says when the view leaves the foot and when it is back, not each scroll between", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread);
+      scrollTo(30 * ROW - 200);
+      onFootChange.mockClear();
+      for (const top of [200, 100, 30 * ROW - 200]) scrollTo(top);
+      expect(told()).toEqual([false, true]);
+    });
+
+    it("does not say it left the foot while a row it followed is still being measured", () => {
+      // Guessed 20 tall, measured 60: the foot runs away from the view.
+      restore = pinListViewport("list", 200, 300, 60);
+      renderThread(thread);
+      scrollTo(list().scrollHeight - 200);
+      scrollTo(list().scrollHeight - 200);
+      onFootChange.mockClear();
+      renderThread([...thread, "row 30"]);
+      renderThread([...thread, "row 30"]);
+      expect(told()).toEqual([]);
+    });
+
+    it("says nothing of its foot while it does not follow", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread, undefined, false);
+      scrollTo(30 * ROW - 200);
+      scrollTo(0);
+      expect(told()).toEqual([]);
     });
 
     it("follows nothing once the list stops following", () => {

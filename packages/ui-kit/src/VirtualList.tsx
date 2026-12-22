@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { marksOf, type ChangeMarks } from "./listMotion";
 import { foldSpacer } from "./foldMotion";
 import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pinAfterScroll } from "./followEnd";
@@ -48,6 +48,10 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * it on every render would pull the list back from wherever the person
    * scrolled to. */
   revealKey?: string | null;
+  /** Reveal an item by its start: its top at the view's top, for one that
+   * may be taller than the view and is read from its first line. Absent,
+   * the list scrolls just enough. */
+  revealAt?: "start";
   /** A heading pinned over the list's top edge, drawn from the first row
    * in view — a grouped list's "which group am I in". Items are placed
    * absolutely, so CSS `position: sticky` cannot reach one of them; this
@@ -78,6 +82,11 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * chat holds it. Scrolled away from the end, an addition moves nothing.
    * The person's own change (`easeKey`) stays where its fold holds it. */
   followEnd?: boolean;
+  /** Told whether the view stands at the list's foot, each time the answer
+   * changes — the same answer `followEnd` follows by, so a row followed is
+   * never reported as left behind while it is measured. Nothing is said
+   * while the list does not follow. */
+  onFootChange?: (atFoot: boolean) => void;
 }
 
 /**
@@ -128,11 +137,13 @@ export function VirtualList<T>({
   id,
   onReachEnd,
   revealKey = null,
+  revealAt,
   sticky,
   easeKey,
   spacer,
   item,
   followEnd = false,
+  onFootChange,
 }: VirtualListProps<T>) {
   const RowContent = useMemo(() => rowContentOf<T>(), []);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -166,7 +177,7 @@ export function VirtualList<T>({
   useFocusHandoff(scrollRef);
 
   const { atEnd, reveal, revealEnd } = rowWindow;
-  useFollowEnd(scrollRef, followEnd, items, marks.eased, revealEnd);
+  useFollowEnd(scrollRef, followEnd, items, marks.eased, revealEnd, onFootChange);
   useEffect(() => {
     if (atEnd) onReachEnd?.();
   }, [atEnd, items.length, onReachEnd]);
@@ -174,8 +185,8 @@ export function VirtualList<T>({
   // The reveal's render inputs, read through a ref: the effect below is
   // triggered by a CHANGE of revealKey alone (see the prop), and a render
   // with the same key must never scroll even when its items changed.
-  const revealRef = useRef({ fold, items, itemKey, reveal });
-  revealRef.current = { fold, items, itemKey, reveal };
+  const revealRef = useRef({ fold, items, itemKey, reveal, revealAt });
+  revealRef.current = { fold, items, itemKey, reveal, revealAt };
   // In the layout phase: the frame painted is already scrolled — a passive
   // effect paints one frame with the cursor out of view first, a stutter
   // on every held arrow key.
@@ -188,7 +199,7 @@ export function VirtualList<T>({
     // first: the reveal reads the final layout, and so must the scroll.
     if (index >= 0) {
       latest.fold.settle();
-      latest.reveal(index);
+      latest.reveal(index, latest.revealAt);
     }
   }, [revealKey]);
 
@@ -302,8 +313,18 @@ function useFollowEnd<T>(
   items: readonly T[],
   eased: boolean,
   revealEnd: () => void,
+  onFootChange: ((atFoot: boolean) => void) | undefined,
 ) {
   const atFoot = useRef(false);
+  const told = useRef<boolean | null>(null);
+  const tell = useRef(onFootChange);
+  tell.current = onFootChange;
+  const stand = useCallback((now: boolean) => {
+    atFoot.current = now;
+    if (told.current === now) return;
+    told.current = now;
+    tell.current?.(now);
+  }, []);
   const pinned = useRef(false);
   /** The lowest the view has stood since it was held at the foot. */
   const peak = useRef(0);
@@ -315,11 +336,11 @@ function useFollowEnd<T>(
       const after = pinAfterScroll({ pinned: pinned.current, scrollTop: box.scrollTop, peak: peak.current });
       pinned.current = after.pinned;
       peak.current = after.peak;
-      atFoot.current = footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) });
+      stand(footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) }));
     };
     box.addEventListener("scroll", onScroll, { passive: true });
     return () => box.removeEventListener("scroll", onScroll);
-  }, [on, scrollRef]);
+  }, [on, scrollRef, stand]);
   useLayoutEffect(() => {
     const box = scrollRef.current;
     const kept = holdWhileOff({ on, pinned: pinned.current, atFoot: atFoot.current });
@@ -334,7 +355,7 @@ function useFollowEnd<T>(
     // `peak` is the scroll events' alone: the list commits inside a scroll
     // event, before the handler hears it, and a commit writing it would
     // hide the very move up the handler is there to see.
-    atFoot.current = footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) });
+    stand(footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) }));
   });
 }
 
