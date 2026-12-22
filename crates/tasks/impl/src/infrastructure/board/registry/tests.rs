@@ -420,9 +420,12 @@ async fn a_board_starts_on_the_store_s_latest_facts_and_hears_each_change_after(
     assert_eq!((first.store, first.generation), (Standing::Damaged, 1));
     world.base.start_empty(5).unwrap();
     let writable = Standing::Ready;
+    // A read the board had under way may bring it the new count first: the
+    // store is pending to it then, until the store's own fact comes.
     let mut states = before.asks.machine().state();
-    let heard = states.wait_for(|at| at.value.facts.generation == 2).await.unwrap().value.facts.store;
-    assert_eq!(heard, writable, "the replacement reached the board started before it");
+    let replaced = states.wait_for(|at| at.value.facts.generation == 2 && at.value.facts.store == writable);
+    let heard = tokio::time::timeout(Duration::from_secs(5), replaced).await.is_ok();
+    assert!(heard, "the replacement reached the board started before it");
     let after = world.registry.find("ws-2", Start::Open).unwrap();
     let first = after.asks.machine().state().borrow().value.facts.clone();
     assert_eq!((first.store, first.generation), (writable, 2), "and one started after starts on it");
