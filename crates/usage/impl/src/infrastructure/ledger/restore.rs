@@ -11,6 +11,7 @@ mod tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use keepdeck_sqlite::{check, compare, copy, hold, place_copy, place_restored, put_back, set_aside_rest, stage, Depth, Error, Held, Result, Step};
 use rusqlite::{Connection, OpenFlags};
@@ -66,6 +67,9 @@ pub enum NotRestored {
 pub struct Backup {
     pub name: String,
     pub bytes: u64,
+    /// When its file was last written, in ms: a copy's making, or the last
+    /// change of a store that was set aside.
+    pub at: f64,
 }
 
 /// Put the backup in the place of the store in `home`, whose folder the
@@ -140,12 +144,17 @@ pub fn finish(store: &Path) -> Result<Option<Ended>> {
     Ok(finished)
 }
 
-/// The copies one can go back to, and how large they are.
+/// The copies one can go back to, how large they are and of when.
 pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
     let store = home.join(STORE_FILE);
     let damaged = format!("{STORE_FILE}.{DAMAGED}.");
     let names = kept_beside(&store)?.into_iter().filter(|name| !name.starts_with(&damaged));
-    names.map(|name| Ok(Backup { bytes: fs::metadata(home.join(&name))?.len(), name })).collect()
+    let read = |name: String| {
+        let file = fs::metadata(home.join(&name))?;
+        let at = file.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+        Ok(Backup { bytes: file.len(), at, name })
+    };
+    names.map(read).collect()
 }
 
 /// The copy while it is made.

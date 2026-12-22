@@ -5,6 +5,10 @@
  */
 export type UsageBackup = { name: string, bytes: number, 
 /**
+ * When its file was last written, in ms.
+ */
+at: number, 
+/**
  * The words of the command that does it, the program first.
  */
 command: Array<string>, };

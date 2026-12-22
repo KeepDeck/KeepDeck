@@ -8,7 +8,7 @@ use std::time::Duration;
 use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
-use keepdeck_usage::infrastructure::ledger::restore::backups;
+use keepdeck_usage::infrastructure::ledger::restore::{backups, Backup};
 use keepdeck_usage::infrastructure::publisher::Page;
 use keepdeck_usage::infrastructure::wire::{readable, BackupForm, LedgerTold};
 use tauri::ipc::Channel;
@@ -107,6 +107,6 @@ pub fn usage_backups() -> Result<Vec<BackupForm>, String> {
     let Some(home) = crate::paths::keepdeck_home() else { return Ok(Vec::new()) };
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let backups = backups(&home).map_err(|error| error.to_string())?;
-    let form = |name: String, bytes| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes };
-    Ok(backups.into_iter().map(|backup| form(backup.name, backup.bytes)).collect())
+    let form = |Backup { name, bytes, at }| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes, at };
+    Ok(backups.into_iter().map(form).collect())
 }

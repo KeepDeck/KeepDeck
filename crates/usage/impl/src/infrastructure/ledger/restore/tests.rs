@@ -170,6 +170,15 @@ fn a_copy_the_disk_changed_never_takes_the_stores_place() {
 }
 
 #[test]
+fn a_backup_is_as_old_as_its_file() {
+    let dir = home();
+    let file = fs::File::options().write(true).open(dir.path().join(BACKUP)).unwrap();
+    file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(4_000_000_000_123)).unwrap();
+    let bytes = file.metadata().unwrap().len();
+    assert_eq!(backups(dir.path()).unwrap(), [Backup { name: BACKUP.into(), bytes, at: 4_000_000_000_123.0 }]);
+}
+
+#[test]
 fn a_copy_of_no_use_brings_no_earlier_restores_store_back_and_makes_no_empty_one() {
     let dir = home();
     let store = path_in(&dir);

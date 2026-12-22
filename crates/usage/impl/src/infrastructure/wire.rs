@@ -60,6 +60,8 @@ pub struct BackupForm {
     pub name: String,
     #[ts(type = "number")]
     pub bytes: u64,
+    /// When its file was last written, in ms.
+    pub at: f64,
     /// The words of the command that does it, the program first.
     pub command: Vec<String>,
 }
