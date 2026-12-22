@@ -1,14 +1,19 @@
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill};
 use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
-use super::{Error, SpillDir, SpillFile};
+use super::write::Attempt;
+use super::{
+    block_file_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir, SpillFile, Usage,
+    WriteError,
+};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -494,4 +499,165 @@ fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
     );
     let done = written.file.read(written.job).expect("the kept record");
     assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+}
+
+/// What the other terminals' files take of the quota [`left_over`] is under:
+/// a record of its own counted out twice would take from them.
+const OTHERS: u64 = 10_000;
+
+/// An empty directory for `reserve`'s session under a quota with room, of
+/// which others take [`OTHERS`].
+fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) {
+    let quota = Arc::new(Quota::with_available(1 << 20, 0, |_| Ok(u64::MAX)));
+    let others = quota.reserve(OTHERS, &root.0).expect("room for the others");
+    others.commit(OTHERS);
+    let dir = SpillDir::create_with_quota(
+        &root.0,
+        reserve.session,
+        reserve.generation,
+        Arc::clone(&quota),
+    )
+    .expect("a spill directory");
+    (dir, quota)
+}
+
+/// The record of `reserve` left behind by its write with `bytes` of it in its
+/// file. The file is real; that its write and its clean-up failed is told to
+/// `dir` as the write itself tells it, not brought about.
+fn left_over(dir: &SpillDir, quota: &Arc<Quota>, reserve: Reserve, bytes: u64) {
+    let path = dir.path.join(block_file_name(reserve.id));
+    let written = vec![7u8; usize::try_from(bytes).expect("a few bytes")];
+    fs::write(&path, written).expect("the leftover file");
+    // More was reserved than reached the file.
+    let reservation = quota.reserve(bytes + 100, &dir.path).expect("room for the record");
+    let attempt = Attempt::Leftover {
+        write: io::Error::from(ErrorKind::StorageFull),
+        cleanup: io::Error::from(ErrorKind::PermissionDenied),
+        path,
+        bytes,
+    };
+    match dir.settle(FileKey::from(reserve), Some(reservation), attempt) {
+        Err(WriteError::Leftover { bytes: told, .. }) => assert_eq!(told, bytes),
+        other => panic!("not told as left over: {other:?}"),
+    }
+}
+
+/// `dir` counts `files` leftovers of `bytes` in all, every one of them to go,
+/// and the quota those bytes beside the others' and nothing reserved. The
+/// room they take on the disk is the file system's to tell, and not checked.
+fn assert_left(dir: &SpillDir, quota: &Quota, files: usize, bytes: u64) {
+    let usage = dir.usage();
+    let left = Usage {
+        files,
+        bytes,
+        pending: bytes,
+        held: 0,
+        stuck: bytes,
+        allocated: usage.allocated,
+    };
+    assert_eq!(usage, left);
+    assert_eq!(dir.leftovers().len(), files);
+    assert_eq!(quota.used_bytes(), OTHERS + bytes);
+    assert_eq!(quota.reserved_bytes(), 0);
+}
+
+/// `work` done while no file of `dir` can be reached, so none can be removed,
+/// whoever runs the test: a plain file stands where the directory was, which
+/// comes back after with its files as they were.
+fn out_of_reach<T>(dir: &mut SpillDir, work: impl FnOnce(&mut SpillDir) -> T) -> T {
+    let aside = dir.path.with_extension("aside");
+    fs::rename(&dir.path, &aside).expect("move the directory aside");
+    fs::write(&dir.path, b"").expect("a file in its place");
+    let done = work(dir);
+    fs::remove_file(&dir.path).expect("take the file away");
+    fs::rename(&aside, &dir.path).expect("put the directory back");
+    done
+}
+
+#[test]
+fn a_leftover_is_counted_until_its_removal_succeeds_and_let_go_of_once() {
+    for bytes in [5, 0] {
+        let (root, elsewhere) = (TemporaryDir::new(), TemporaryDir::new());
+        let reserve = reserve(91);
+        let (mut dir, quota) = under_quota(&root, reserve);
+        // A good read job for the same record, its file in another directory.
+        let whole = elsewhere.spill(reserve);
+        let job = write_record(&whole, emulator_with_packed_block(0), reserve).job;
+        left_over(&dir, &quota, reserve, bytes);
+        assert_left(&dir, &quota, 1, bytes);
+        assert_eq!(dir.leftovers(), [reserve]);
+
+        assert!(dir.find(reserve).is_none(), "no file to read");
+        match dir.take_read(job) {
+            Err(Error::Record(record::Error::WrongRecord)) => {}
+            Err(other) => panic!("unexpected read error: {other:?}"),
+            Ok(_) => panic!("a leftover is not read"),
+        }
+        assert_left(&dir, &quota, 1, bytes);
+
+        out_of_reach(&mut dir, |dir| {
+            for _ in 0..2 {
+                match dir.remove(reserve) {
+                    Err(Error::Io(_)) => {}
+                    other => panic!("the removal cannot succeed: {other:?}"),
+                }
+                assert_left(dir, &quota, 1, bytes);
+            }
+            // Refused by the registry: no file could be opened to find the
+            // name taken.
+            let again = with_prepared(emulator_with_packed_block(0), reserve, |prepared| {
+                dir.write(prepared)
+            });
+            match again {
+                Err(WriteError::Refused(Error::Io(error))) => {
+                    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+                }
+                other => panic!("a leftover's record is not written again: {other:?}"),
+            }
+            assert_left(dir, &quota, 1, bytes);
+        });
+
+        let path = dir.path.join(block_file_name(reserve.id));
+        assert!(path.exists(), "the refused removals left the file");
+        assert_eq!(dir.remove(reserve).expect("the retried removal"), Removal::Removed);
+        assert!(!path.exists());
+        assert_left(&dir, &quota, 0, 0);
+        match dir.remove(reserve) {
+            Err(Error::Record(record::Error::WrongRecord)) => {}
+            other => panic!("nothing is left to remove: {other:?}"),
+        }
+        assert_left(&dir, &quota, 0, 0);
+
+        // Gone, it is in the way of its record no longer.
+        let record_len = with_prepared(emulator_with_packed_block(0), reserve, |prepared| {
+            dir.write(prepared).expect("the record written");
+            prepared.parts().descriptor().record_len
+        });
+        assert_eq!((dir.files(), dir.bytes()), (1, record_len));
+        assert_eq!(quota.used_bytes(), OTHERS + record_len);
+    }
+}
+
+#[test]
+fn a_close_removes_the_leftovers_and_one_refused_keeps_them_counted() {
+    let root = TemporaryDir::new();
+    let (some, none) = (reserve(92), reserve(93));
+    let (mut dir, quota) = under_quota(&root, some);
+    left_over(&dir, &quota, some, 5);
+    left_over(&dir, &quota, none, 0);
+    assert_left(&dir, &quota, 2, 5);
+
+    out_of_reach(&mut dir, |dir| {
+        match dir.close() {
+            Err(Error::Io(_)) => {}
+            other => panic!("the close cannot succeed: {other:?}"),
+        }
+        assert_left(dir, &quota, 2, 5);
+    });
+
+    assert_eq!(dir.close().expect("the retried close"), CloseOutcome::Closed);
+    assert_left(&dir, &quota, 0, 0);
+    assert!(!dir.path.exists(), "the empty directory is gone too");
+    assert_eq!(dir.close().expect("closed already"), CloseOutcome::Closed);
+    assert_left(&dir, &quota, 0, 0);
 }

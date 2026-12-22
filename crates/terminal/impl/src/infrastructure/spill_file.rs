@@ -548,7 +548,20 @@ impl SpillDir {
             },
             None => None,
         };
-        match write::attempt(self, prepared) {
+        let attempt = write::attempt(self, prepared);
+        self.settle(key, reservation, attempt)
+    }
+
+    /// Accounts for what `attempt` to write the record of `key` left on the
+    /// disk, in place of what was reserved for it: the whole record, nothing,
+    /// or a leftover with the bytes that reached it.
+    fn settle(
+        &self,
+        key: FileKey,
+        reservation: Option<Reservation>,
+        attempt: write::Attempt,
+    ) -> Result<(), WriteError> {
+        match attempt {
             write::Attempt::Written(file) => {
                 let record_len = file.descriptor.record_len;
                 if let Some(reservation) = reservation {
