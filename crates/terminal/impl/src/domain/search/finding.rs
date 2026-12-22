@@ -406,7 +406,7 @@ impl Finding {
     }
 
     /// Makes `hit` current, checked on a page of its own if the window does
-    /// not hold it.
+    /// not hold it, or still does though its line has left the history.
     fn return_to(&mut self, hit: Hit) -> Vec<Page> {
         // What was chosen in place of the hit it leaves is not to replace it.
         for pending in &mut self.pending {
@@ -419,7 +419,7 @@ impl Finding {
             .take()
             .filter(|choice| matches!(choice, Choice::Step(_)));
         self.found.current = Some(hit);
-        if self.found.refresh_newer() {
+        if hit.line >= self.first && self.found.refresh_newer() {
             return Vec::new();
         }
         self.found.window = None;

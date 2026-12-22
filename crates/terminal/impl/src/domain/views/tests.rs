@@ -2990,6 +2990,38 @@ fn a_search_goes_back_over_the_end_of_a_page_by_reading_it_and_steps_wait() {
 }
 
 #[test]
+fn a_search_does_not_go_back_to_a_hit_whose_line_left_the_history() {
+    // Hits on lines 30, 40, 50 and 60 of the history: 40 is shown.
+    let mut views = history_window_views();
+    let step = pages(&on(&mut views, asked(Search::Older)))[0].clone();
+    let window = [hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)];
+    on(&mut views, paged_as(&step, 4, 0, &window));
+    let effects = on(&mut views, asked(Search::Older));
+    seated(&mut views, &effects, pinned(38, 0.0));
+    let effects = on(&mut views, asked(Search::Newer));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(50)));
+    let attempt = missing(&mut views, &effects);
+
+    // Line 40 goes, and 50 fails before the lines left are read again.
+    let mut left = pages(&on(&mut views, main_screen(45, 100)));
+    on(&mut views, changed());
+    let effects = on(&mut views, unread(attempt));
+    assert_eq!(draw_of(&effects, V).reveal, None);
+    assert_eq!(place(&views), None, "not at the hit that left");
+    left.extend(pages(&effects));
+    for page in left {
+        let answer = match page.band {
+            search::Band::Zone { .. } => paged(&page, &[]),
+            _ => paged(&page, &[hit(50, 0, 5), hit(60, 0, 5)]),
+        };
+        on(&mut views, answer);
+    }
+    let finding = views.rows[&V].finding.as_ref().expect("finding");
+    assert_eq!(finding.found().current(), Some(hit(50, 0, 5)), "the next newer");
+    assert_eq!(place(&views), Some(2));
+}
+
+#[test]
 fn a_step_already_read_for_goes_on_past_the_hit_that_could_not_be_shown() {
     let mut views = third_shown(106);
     let effects = on(&mut views, asked(Search::Older));
