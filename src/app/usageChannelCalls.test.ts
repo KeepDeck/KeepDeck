@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageCall } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
-import { createDeckActions, type DeckActions } from "./deckActions";
+import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import type { AcceptedBinding } from "./sessionBinding";
 
@@ -21,13 +21,13 @@ const call = (id: string): UsageCall => ({
 });
 
 describe("what the usage ledger is told of the panes", () => {
-  let deck: DeckActions;
+  let deck: AllDeckActions;
   let announce: (bound: AcceptedBinding) => void;
   let ledger: { [door in keyof UsageLedgerDoors]: ReturnType<typeof vi.fn<UsageLedgerDoors[door]>> };
 
   const setup = () => {
     const store = createDeckStore();
-    deck = createDeckActions(store);
+    deck = draftActions(store);
     deck.createWorkspace(
       seatOnRoot({
         id: "ws-1",
