@@ -1,8 +1,7 @@
 import type { CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
-import { inputTerminal } from "../../ipc/terminal";
 import { commandAsker } from "../asker";
-import { livePaneSession } from "../ptyManager";
+import { typeIntoPane } from "../typeIntoPane";
 import { refusalText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
 import { personAsked } from "../../presentation/stage/landing";
@@ -210,21 +209,9 @@ export function registerPaneCommands(
         // to send a terminal, so this is the one argument kind that must not be
         // trimmed or refused for being blank.
         const payload = text(args, "text");
-        // A pane the machine is taking down reads nothing more: refused in
-        // the words every surface says it in, before anything is typed.
-        const reach = deps.reachOf(pane.id);
-        if (reach?.kind === "down" && reach.why === "leaving") throw new Error(refusalText({ kind: "targetLeaving" }));
-        const session = livePaneSession(pane.id);
-        // `type` lands as if hand-typed, inline and editable — a bracketed
-        // paste is what the agent TUIs collapse into a non-editable
-        // [Pasted …] placeholder; `paste` is that paste. Either way the
-        // terminal frames it, and sends Enter after it as its own write when
-        // asked: a CR inside the text would be content, or a submit mid-text.
-        const submit = args.submit === true;
-        const took =
-          session === null
-            ? "noTerminal"
-            : await inputTerminal(session, mode === "type" ? { kind: "text", text: payload, submit, by: "deck" } : { kind: "paste", text: payload, submit, by: "deck" });
+        const took = await typeIntoPane(pane.id, deps.reachOf(pane.id), { kind: mode === "type" ? "text" : "paste", text: payload, submit: args.submit === true });
+        // Refused in the words every surface says it in.
+        if (took === "leaving") throw new Error(refusalText({ kind: "targetLeaving" }));
         if (took !== "taken") throw new Error("the pane has no live session");
         if (args.focusInput === true) bringForward(source, ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::board::{keys, Board};
-use super::model::Task;
+use super::family::{parent_problem, Joining};
+use super::model::{Task, TaskKind, TaskStatus};
 use super::refusal::TaskRefusal;
 
 /// Why one task cannot be a blocker.
@@ -92,9 +93,32 @@ pub fn has_blocker_candidate(board: &Board, task: &Task, side: BlockerSide) -> b
     board.tasks_of_team(&task.team_id).any(|other| linker.may_link(other))
 }
 
-/// The rule both ask of each other task, with the board walked once for the
-/// loop check — from `task`, whichever side it stands on — not once per task
-/// offered: a team of two thousand would otherwise take seconds.
+/// The team's open tasks a task made now under `epic` (none for one under no
+/// epic) could wait on, in board order. By the rules the create asks: an epic
+/// closes after its tasks, so its new task waits on neither the epic nor what
+/// waits on it — and one the epic would not take at all waits on nothing.
+pub fn new_task_blockers<'a>(board: &'a Board, team_id: &str, epic: Option<&str>) -> Vec<&'a Arc<Task>> {
+    let mut offered: Vec<&Arc<Task>> =
+        board.tasks_of_team(team_id).filter(|task| task.status.is_open() && fault(board, None, team_id, &task.id, |_| false).is_none()).collect();
+    let Some(epic) = epic else { return offered };
+    let uids: Vec<&str> = offered.iter().map(|task| task.uid.as_str()).collect();
+    // The create names every blocker that would close a loop: asked once of
+    // them all, the board is walked once.
+    match parent_problem(board, Joining { kind: TaskKind::Task, team_id, status: TaskStatus::Todo, uid: None }, epic, &uids) {
+        None => offered,
+        Some(TaskRefusal::CyclicEpic { ids, .. }) => {
+            let looped: BTreeSet<String> = ids.into_iter().collect();
+            offered.retain(|task| !looped.contains(&task.id));
+            offered
+        }
+        Some(_) => Vec::new(),
+    }
+}
+
+/// The rule the links of a task on the board ask of each other task, with the
+/// board walked once for the loop check — from `task`, whichever side it
+/// stands on — not once per task offered: a team of two thousand would
+/// otherwise take seconds.
 struct Linker<'a> {
     board: &'a Board,
     task: &'a Task,

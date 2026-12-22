@@ -40,10 +40,11 @@ function withFileOpen(
 }
 
 /**
- * The links of a terminal's hole: the link a Cmd-click found — a URL in the
- * browser, a path, relative to `cwd`, through the app runtime's file-open
- * chain — opened, and a plain click on one told how to open it. What comes
- * of either is said in `hint`, the hint the hole shows, for its while.
+ * The links of a terminal's hole. A Cmd-click opens the one it found: a URL
+ * in the browser, a path, relative to `cwd`, through the app runtime's
+ * file-open chain, a task's number in the app itself. A plain click is told
+ * how to open it. What comes of either is said in `hint`, the hint the hole
+ * shows, for its while.
  */
 export function useHoleLinks(cwd: string | null): {
   links: Pick<HoleCalls, "open" | "hint">;
@@ -51,12 +52,19 @@ export function useHoleLinks(cwd: string | null): {
 } {
   const fileOpen = useRuntimePart("fileOpen");
   const { openUrl } = useRuntimePart("shell");
+  const openReference = useRuntimePart("openReference");
   const [hint, showHint] = useTransient<PaneHint>(HINT_MS);
   const target = withFileOpen({ cwd, showHint, openUrl }, fileOpen);
   return {
     hint,
     links: {
-      open: (link, at) => openLink(link, at, target),
+      open: (link, at) => {
+        // The app's own, neither an address nor a file: never the kit's.
+        if (link.kind === "reference") {
+          const words = openReference(link.target);
+          if (words !== null) showHint({ text: words, ...at });
+        } else openLink({ kind: link.kind, target: link.target }, at, target);
+      },
       hint: (at) => showHint(linkHint(at)),
     },
   };

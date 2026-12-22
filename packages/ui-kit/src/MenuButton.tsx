@@ -7,20 +7,22 @@
  * every item is a thing that happens when pressed. Reusing the listbox for
  * actions would tell a screen-reader user they are choosing among states.
  *
- * It exists because a bar needs two of these and they are the same control:
- * one create button whose menu holds the ways to create, and one overflow
- * button whose menu holds what did not fit. Writing that twice is how a
- * "temporary" second menu becomes permanent.
+ * It shows three dots: what more can be done with the thing beside it, or
+ * what did not fit in a bar. Its name says which. Where what did not fit is
+ * counted, it shows the count (`+2`) instead.
  *
  * Positioning, portalling and clipping are `FloatingListbox`'s, and going-away
  * is `useAwayClose`'s — the same one `Dropdown` uses, so a menu and a select
- * cannot drift apart in how they let go. Escape stays local to each of them:
- * it closes this menu only while focus is inside, so a dialog above keeps its
- * own Escape.
+ * cannot drift apart in how they let go. What a key does is one rule for both
+ * too (`pickerKeyOf`), and stays local to each: open, the menu keeps every
+ * plain key, and a dialog above keeps its own Escape.
  */
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
+import { pickerKeyOf } from "./dropdownView";
 import { FloatingListbox } from "./FloatingListbox";
+import { BY_KEY, type FocusHow } from "./focusShown";
+import { listStep } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
 
 export interface MenuAction {
@@ -49,8 +51,10 @@ export interface MenuButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
-  /** What the closed button shows. */
-  children: ReactNode;
+  /** The button is no Tab stop: it lies under something. */
+  untabbed?: boolean;
+  /** What the button shows in place of the three dots. */
+  children?: ReactNode;
 }
 
 export function MenuButton({
@@ -60,7 +64,8 @@ export function MenuButton({
   variant,
   size,
   className,
-  children,
+  untabbed,
+  children = "⋯",
 }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -76,8 +81,8 @@ export function MenuButton({
   // Not on pointer-away: there the browser is already giving focus to whatever
   // was pressed, and taking it back would be the menu having the last word
   // over the thing the user actually reached for.
-  const closeAndRestore = () => {
-    triggerRef.current?.focus();
+  const closeAndRestore = (how?: FocusHow) => {
+    triggerRef.current?.focus(how);
     setOpen(false);
   };
 
@@ -91,14 +96,8 @@ export function MenuButton({
     <div
       ref={rootRef}
       className={`kd-menu${className ? ` ${className}` : ""}`}
-      onKeyDown={(event) => {
-        // Escape on the closed-over trigger. Inside the list the list owns
-        // its keys (`MenuList`), and stops the ones it handles.
-        if (event.key === "Escape" && open) {
-          event.stopPropagation();
-          closeAndRestore();
-        }
-      }}
+      // The trigger's keys: the open list keeps its own (`MenuList`).
+      onKeyDown={(event) => onMenuKey(event, menuOpen, menuRef.current, closeAndRestore)}
     >
       <Button
         ref={triggerRef}
@@ -107,6 +106,7 @@ export function MenuButton({
         label={ariaLabel}
         title={title}
         hasPopup="menu"
+        untabbed={untabbed}
         expanded={menuOpen}
         controls={menuOpen ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
@@ -149,8 +149,8 @@ export function MenuList({
   ariaLabel: string;
   actions: readonly MenuAction[];
   /** Let go by the user's own doing — a pick, an Escape: the opener puts
-   *  focus back where it started. */
-  onClose(): void;
+   *  focus back where it started, shown when a key let go (`how`). */
+  onClose(how?: FocusHow): void;
   onAnchorHidden?: () => void;
 }) {
   // A menu is walked by the keyboard: opened, focus is on its first item —
@@ -171,21 +171,11 @@ export function MenuList({
       aria-label={ariaLabel}
       onAnchorHidden={onAnchorHidden}
       onShown={() => itemsOf(listRef.current)[0]?.focus()}
-      onKeyDown={(event) => {
-        // Local, not a window listener: the menu owns its keys only while
-        // focus is inside it, so modal layers keep their own Esc semantics.
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose();
-          return;
-        }
-        const items = itemsOf(listRef.current);
-        const to = menuStep(event.key, document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1, items.length);
-        if (to === null) return;
-        event.preventDefault();
-        event.stopPropagation();
-        items[to]?.focus();
-      }}
+      // A press on its scrollbar or on a refused item leaves the focus in
+      // the menu: WebKit gives a pressed button none, and an Escape would
+      // be the dialog's around it.
+      tabIndex={-1}
+      onKeyDown={(event) => onMenuKey(event, true, listRef.current, onClose)}
     >
       {actions.map((action, at) => (
         <MenuItem key={action.id} action={action} separated={at > 0 && action.separatorBefore === true} onClose={onClose} />
@@ -227,27 +217,25 @@ function MenuItem({ action, separated, onClose }: { action: MenuAction; separate
   );
 }
 
+/** Carries out what a key does to a menu, by the pickers' own rule
+ * (`pickerKeyOf`). Local, not a window listener: the keys are the menu's
+ * only while focus is on it, so modal layers keep their own. */
+function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLElement | null, close: (how: FocusHow) => void): void {
+  const does = pickerKeyOf(event, open);
+  if (does === "pass") return;
+  event.stopPropagation();
+  if (does === "press") return;
+  if (does === "seek") {
+    const items = itemsOf(menu);
+    const to = listStep(event.key, items.findIndex((item) => item === document.activeElement), items.length);
+    if (to === null) return;
+    items[to].focus(BY_KEY);
+  }
+  event.preventDefault();
+  if (does === "close") close(BY_KEY);
+}
+
 /** A menu's items, in order. */
 function itemsOf(menu: HTMLElement | null): HTMLButtonElement[] {
   return menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) : [];
-}
-
-/** Where a key moves the focus in a menu of `count` items from `at` (-1:
- * none yet): Down and Up step, wrapping; Home and End go to the ends. Null
- * for any other key. A refused item is still reached — its reason is read
- * there. */
-export function menuStep(key: string, at: number, count: number): number | null {
-  if (count === 0) return null;
-  switch (key) {
-    case "ArrowDown":
-      return at < 0 ? 0 : (at + 1) % count;
-    case "ArrowUp":
-      return at < 0 ? count - 1 : (at - 1 + count) % count;
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    default:
-      return null;
-  }
 }

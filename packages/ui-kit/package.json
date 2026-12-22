@@ -30,13 +30,18 @@
     "./paths": "./src/paths.ts",
     "./rootSelection": "./src/rootSelection.ts",
     "./useRootSelection": "./src/useRootSelection.ts",
+    "./Markdown": "./src/Markdown.tsx",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
+    "./composing": "./src/composing.ts",
+    "./listCursor": "./src/listCursor.ts",
     "./useRowWindow": "./src/useRowWindow.ts",
     "./useRowAnchoring": "./src/useRowAnchoring.ts",
+    "./focusShown": "./src/focusShown.ts",
     "./useFocusHandoff": "./src/useFocusHandoff.ts",
     "./rowAnchor": "./src/rowAnchor.ts",
     "./virtualGeometry.test-support": "./src/virtualGeometry.test-support.ts",
+    "./dropdown.test-support": "./src/dropdown.test-support.ts",
     "./tween.test-support": "./src/tween.test-support.ts"
   },
   "peerDependencies": {
@@ -49,6 +54,8 @@
     "typescript": "~5.8.3"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.14.10"
+    "@tanstack/react-virtual": "^3.14.10",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   }
 }

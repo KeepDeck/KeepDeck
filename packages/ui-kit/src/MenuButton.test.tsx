@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MenuButton, menuStep, type MenuButtonProps } from "./MenuButton";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { MenuButton, type MenuButtonProps } from "./MenuButton";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("MenuButton", () => {
@@ -22,7 +22,6 @@ describe("MenuButton", () => {
         createElement(MenuButton, {
           actions: [],
           ariaLabel: "Create",
-          children: "+",
           ...props,
         }),
       ),
@@ -38,6 +37,29 @@ describe("MenuButton", () => {
     { id: "agent", label: "Agent", onSelect: () => calls.push("agent") },
     { id: "team", label: "Team", onSelect: () => calls.push("team") },
   ];
+
+  /** A key pressed where the focus is. */
+  const press = (key: string, more: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+    act(() => void present(document.activeElement, "the focus").dispatchEvent(event));
+    return event;
+  };
+  /** The keys that reach the page around the menu, as they come. */
+  const heardByThePage = () => {
+    const heard: string[] = [];
+    const hear = (event: KeyboardEvent) => void heard.push(event.key);
+    window.addEventListener("keydown", hear);
+    onTestFinished(() => window.removeEventListener("keydown", hear));
+    return heard;
+  };
+
+  it("shows its three dots, and is named for what it opens", () => {
+    render({ actions: ACTIONS([]) });
+    expect([trigger().textContent, trigger().getAttribute("aria-label")]).toEqual(["⋯", "Create"]);
+    // Or the count of what did not fit.
+    render({ actions: ACTIONS([]), children: "+2" });
+    expect([trigger().textContent, trigger().getAttribute("aria-label")]).toEqual(["+2", "Create"]);
+  });
 
   it("keeps its menu closed, and says so", () => {
     render({ actions: ACTIONS([]) });
@@ -263,8 +285,6 @@ describe("MenuButton", () => {
     render({ actions: ACTIONS(calls) });
     act(() => trigger().click());
     expect(document.activeElement).toBe(items()[0]);
-    const press = (key: string) =>
-      act(() => void present(document.activeElement, "the activeElement of document").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
     press("ArrowDown");
     expect(document.activeElement).toBe(items()[1]);
     press("End");
@@ -274,17 +294,58 @@ describe("MenuButton", () => {
     press("ArrowUp");
     expect(document.activeElement).toBe(items()[items().length - 1]);
   });
-});
 
-describe("menuStep", () => {
-  it("steps and wraps, from none to an end, and ignores other keys", () => {
-    expect(menuStep("ArrowDown", -1, 3)).toBe(0);
-    expect(menuStep("ArrowUp", -1, 3)).toBe(2);
-    expect(menuStep("ArrowDown", 2, 3)).toBe(0);
-    expect(menuStep("ArrowUp", 0, 3)).toBe(2);
-    expect(menuStep("Home", 2, 3)).toBe(0);
-    expect(menuStep("End", 0, 3)).toBe(2);
-    expect(menuStep("Enter", 0, 3)).toBeNull();
-    expect(menuStep("ArrowDown", -1, 0)).toBeNull();
+  it("asks for the ring on what a key moves to, and on its button when a key closes it — never on what the mouse opened", () => {
+    render({ actions: ACTIONS([]) });
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    const asked = () => focus.mock.calls.map(([options]) => options !== undefined && "focusVisible" in options && options.focusVisible === true);
+    act(() => trigger().click());
+    press("ArrowDown");
+    press("Escape");
+    expect(document.activeElement).toBe(trigger());
+    expect(asked()).toEqual([false, true, true]);
+  });
+
+  it("keeps every plain key while open, and lets a chord through", () => {
+    render({ actions: ACTIONS([]) });
+    act(() => trigger().click());
+    const heard = heardByThePage();
+    // Pressed on the list itself, a scrollbar's place, the focus stays in it.
+    expect(menu()?.getAttribute("tabindex")).toBe("-1");
+    for (const key of ["j", "k", "ArrowDown", "Home", "F5"]) press(key);
+    expect([heard, menu() !== null]).toEqual([[], true]);
+    press("k", { metaKey: true });
+    expect(heard).toEqual(["k"]);
+  });
+
+  it("runs nothing by the repeat of the Enter that opened it, nor opens again by the one that picked", () => {
+    render({ actions: ACTIONS([]) });
+    act(() => trigger().click());
+    // A key prevented presses no button: the browser makes the click of it.
+    expect(press("Enter", { repeat: true }).defaultPrevented).toBe(true);
+    expect([press("Enter").defaultPrevented, press(" ").defaultPrevented]).toEqual([false, false]);
+    act(() => items()[0].click());
+    expect([menu(), document.activeElement]).toEqual([null, trigger()]);
+    expect(press("Enter", { repeat: true }).defaultPrevented).toBe(true);
+    expect(press("Enter").defaultPrevented).toBe(false);
+  });
+
+  it("closes on Tab, the focus back on its button, and the next Tab is the page's", () => {
+    render({ actions: ACTIONS([]) });
+    act(() => trigger().click());
+    const heard = heardByThePage();
+    expect(press("Tab").defaultPrevented).toBe(true);
+    expect([menu(), document.activeElement, heard]).toEqual([null, trigger(), []]);
+    expect(press("Tab").defaultPrevented).toBe(false);
+  });
+
+  it("keeps the focus when the action holding it is taken away", () => {
+    render({ actions: ACTIONS([]) });
+    act(() => trigger().click());
+    press("End");
+    expect(document.activeElement?.textContent).toBe("Team");
+    render({ actions: ACTIONS([]).slice(0, 1) });
+    expect(document.activeElement).toBe(items()[0]);
   });
 });

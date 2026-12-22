@@ -183,6 +183,19 @@
   gap: 6px;
 }
 
+/* The tasks that hold it, under its words. */
+.artifacts__tasks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+.artifacts__task {
+  gap: 5px;
+}
+
 /* The open history, indented under the row it belongs to so the two read
    as one thing rather than as a second list. */
 .artifacts__history {

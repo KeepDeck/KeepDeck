@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::domain::board::Board;
 use crate::domain::change::{changed_fields, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
-use crate::domain::model::{Actor, Task, TaskField};
+use crate::domain::model::{Actor, Task, TaskField, TaskStatus};
 use crate::domain::refusal::TaskRefusal;
 use crate::domain::text::trimmed;
 use crate::domain::transfer::{transfer_task, TransferTeams};
@@ -27,6 +27,33 @@ pub enum Op {
     Create { task: NewTask, uid: String },
     Duplicate { id: String, uid: String },
     Transfer { id: String, teams: TransferTeams },
+}
+
+/// What an [`Op`] asked for, in a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub enum AskedAct {
+    /// A move, whatever else was changed with it.
+    Move { to: TaskStatus },
+    Edit,
+    Create,
+    Duplicate,
+    Transfer,
+}
+
+impl AskedAct {
+    pub fn of(op: &Op) -> AskedAct {
+        match op {
+            Op::Change { changes, .. } => {
+                let to = changes.iter().rev().find_map(|change| if let TaskChange::Status { to } = change { Some(*to) } else { None });
+                to.map_or(AskedAct::Edit, |to| AskedAct::Move { to })
+            }
+            Op::Create { .. } => AskedAct::Create,
+            Op::Duplicate { .. } => AskedAct::Duplicate,
+            Op::Transfer { .. } => AskedAct::Transfer,
+        }
+    }
 }
 
 /// Why the board did not take what was asked: the rules' refusal, or the

@@ -148,7 +148,9 @@
 }
 
 /* A TEAM's dot — one look wherever a team is drawn: the stage's team cards
-   and the team rows of the slid-open strip. Its own ladder (teamDot):
+   and the team rows of the slid-open strip — and one agent's, beside a task
+   it has in hand (holderDotView): quiet is the plain grey, suspended a ring,
+   a role with no pane to its name a dashed one. Its own ladder (teamDot):
    failed, waiting, creating, working, done, none — creating breathes like a
    wait in the quiet gray, so it never reads as the person's turn. */
 .team-dot {
@@ -180,6 +182,21 @@
 
 .team-dot--creating {
   animation: status-dot-breathe 2s ease-in-out infinite;
+}
+
+.team-dot--quiet {
+  background-color: var(--kd-text-3);
+}
+
+.team-dot--suspended,
+.team-dot--nobody {
+  box-sizing: border-box;
+  border: 1.5px solid var(--kd-text-3);
+  background-color: transparent;
+}
+
+.team-dot--nobody {
+  border: 1px dashed var(--kd-text-3);
 }
 
 /* The state is still named by colour; only the rhythm rests. */

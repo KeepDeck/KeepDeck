@@ -12,10 +12,15 @@ import { blockedAgents, paneDisplayTitle, type TitleAgent, type Workspace } from
 import type { PaneActivity } from "../domain/status";
 import { activityBadge } from "./activityBadge";
 import { badgeCount } from "./countWords";
+import type { HeldBoard } from "./tasks/boardView";
+import { paneTaskOf } from "./tasks/paneTaskView";
 import { formatAge } from "../domain/usage";
 
 /** A row's state — one that needs a person (`needsPerson`). */
 export type NeedsYouTone = PaneActivity["state"];
+
+/** What the rows read of an agent's kind. */
+export type NeedsYouAgent = TitleAgent & { failureLabels?: Readonly<Record<string, string>> };
 
 /** One agent that is blocked on the person. */
 export interface NeedsYouRow {
@@ -24,8 +29,12 @@ export interface NeedsYouRow {
   tone: NeedsYouTone;
   /** The agent's name, as its tile says it. */
   title: string;
-  /** Where it is: the workspace, its team and its role. */
-  where: string;
+  /** The task it is on, as its pane's header names it, and where it is: the
+   * workspace, its team and its role. No task while its workspace's board is
+   * not held. */
+  about: string;
+  /** Each task it has under way on a line of its own; null with none. */
+  tip: readonly string[] | null;
   /** Why it needs you, in the header's words ("Needs approval"). */
   label: string;
   /** When it became blocked — [`needsYouAge`] words it against the instant
@@ -42,21 +51,27 @@ export interface BellTrigger {
 }
 
 /** The blocked agents (domain `blockedAgents`: who, and in what order), in
- * words. */
+ * words. `boardOf` answers a workspace's board, where one is held. */
 export function needsYouRows(
   workspaces: readonly Workspace[],
   activities: ReadonlyMap<string, PaneActivity>,
-  agents: readonly (TitleAgent & { failureLabels?: Readonly<Record<string, string>> })[],
+  agents: readonly NeedsYouAgent[],
+  boardOf: (wsId: string) => HeldBoard | null,
 ): NeedsYouRow[] {
-  return blockedAgents(workspaces, activities).map(({ ws, pane, index, team, activity, since }) => ({
-    wsId: ws.id,
-    paneId: pane.id,
-    tone: activity.state,
-    title: paneDisplayTitle(pane, index, agents),
-    where: [ws.name, team.name, pane.team.role].join(" · "),
-    label: activityBadge(activity, agents.find((agent) => agent.id === pane.agentType)?.failureLabels).label,
-    since,
-  }));
+  return blockedAgents(workspaces, activities).map(({ ws, pane, index, team, activity, since }) => {
+    const task = paneTaskOf(boardOf(ws.id), pane.team);
+    const onTask = task === null ? [] : [task.more === null ? task.id : `${task.id} ${task.more}`];
+    return {
+      wsId: ws.id,
+      paneId: pane.id,
+      tone: activity.state,
+      title: paneDisplayTitle(pane, index, agents),
+      about: [...onTask, ws.name, team.name, pane.team.role].join(" · "),
+      tip: task && task.tip,
+      label: activityBadge(activity, agents.find((agent) => agent.id === pane.agentType)?.failureLabels).label,
+      since,
+    };
+  });
 }
 
 /** How long `row`'s agent has been blocked, as of `now` ("4m"). */

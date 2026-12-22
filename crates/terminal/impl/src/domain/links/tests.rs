@@ -14,6 +14,7 @@ fn kinds(text: &str) -> Vec<String> {
             let kind = match link.kind {
                 LinkKind::Url => "url",
                 LinkKind::Path => "path",
+                LinkKind::Reference => "reference",
             };
             format!("{kind}:{}", &text[link.start..link.end])
         })
@@ -112,11 +113,19 @@ fn a_path_leads_to_its_file_without_its_line_and_column() {
 
 // ---- in the terminal's cells ----
 
+/// An app that refers to its jobs by `job-` and a number.
+fn named(text: &str) -> Vec<Range<usize>> {
+    text.match_indices("job-")
+        .map(|(from, _)| from..run(text, from + 4, |ch| ch.is_ascii_digit()))
+        .filter(|name| name.len() > 4)
+        .collect()
+}
+
 /// The links in line `line` of `em`'s text, and in the lines it goes on
 /// from and into.
 fn in_line(em: &mut VtEmulator, line: u64) -> Vec<Found> {
     let cols = em.view().cols();
-    around(em, LineNo(line), cols)
+    around(em, LineNo(line), cols, named)
 }
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -278,4 +287,87 @@ fn a_link_across_lines_holds_every_cell_between_its_ends() {
     assert!(!target(3, 2, 0));
     assert!(target(3, 2, PAD));
     assert!(!target(0, 9, PAD));
+}
+
+// ---- what the app refers to ----
+
+/// Each link in line `line`: its kind and where it leads.
+fn led(em: &mut VtEmulator, line: u64) -> Vec<(LinkKind, String)> {
+    in_line(em, line)
+        .into_iter()
+        .map(|found| (found.link.kind, found.link.target))
+        .collect()
+}
+
+fn reference(name: &str) -> (LinkKind, String) {
+    (LinkKind::Reference, name.into())
+}
+
+#[test]
+fn what_the_app_names_is_a_link_in_its_cells() {
+    let mut em = screen(40, 2, "日本 (job-12), job-3".as_bytes());
+    assert_eq!(led(&mut em, 0), [reference("job-12"), reference("job-3")]);
+    let first = &in_line(&mut em, 0)[0];
+    assert_eq!((first.start, first.end), (point(0, 6), point(0, 12)));
+}
+
+#[test]
+fn a_name_in_a_path_or_a_url_is_theirs() {
+    let mut em = screen(60, 2, b"docs/job-12.md https://a.b/job-3 job-4");
+    let mut found = led(&mut em, 0);
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        found,
+        [
+            (LinkKind::Path, "docs/job-12.md".into()),
+            (LinkKind::Url, "https://a.b/job-3".into()),
+            reference("job-4"),
+        ]
+    );
+}
+
+#[test]
+fn a_name_the_screen_wraps_is_one() {
+    let mut em = screen(10, 3, b"see the job-1234 now");
+    let found = in_line(&mut em, 0);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].link.target, "job-1234");
+    assert_eq!((found[0].start, found[0].end), (point(0, 8), point(0, 16)));
+}
+
+#[test]
+fn a_name_is_never_read_across_a_program_s_own_wrap() {
+    // Words below: the name ended with its line.
+    let mut em = screen(10, 3, b"see job-12\r\n  and more");
+    assert_eq!(led(&mut em, 0), [reference("job-12")]);
+    // A digit below: job-12, or job-1234 cut in two. No link is better than
+    // a wrong one, from either line.
+    let mut em = screen(10, 3, b"see job-12\r\n  34 files");
+    assert_eq!(led(&mut em, 0), []);
+    assert_eq!(led(&mut em, 1), []);
+    // One earlier in the line is whole.
+    let mut em = screen(12, 3, b"job-7 and 12\r\n  34 files");
+    assert_eq!(led(&mut em, 0), [reference("job-7")]);
+}
+
+#[test]
+fn a_name_is_read_where_the_terminal_itself_goes_on() {
+    let piece = |line, text: &str, continues| Piece {
+        line: LineNo(line),
+        text: text.into(),
+        filled: text.len() as u32,
+        continues,
+        indent: 0,
+    };
+    let pieces = [
+        piece(0, "see job-12", false),
+        piece(1, "34 now job-5", true),
+        piece(2, "6 files", false),
+    ];
+    let joined: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
+    let found: Vec<&str> = references(&pieces, &[0, 10, 22], &joined, named)
+        .iter()
+        .map(|name| &joined[name.start..name.end])
+        .collect();
+    assert_eq!(found, ["job-1234"], "and none at the program's wrap");
 }

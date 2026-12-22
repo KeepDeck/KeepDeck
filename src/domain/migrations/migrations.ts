@@ -109,6 +109,11 @@ export type MigrationOutcome =
  *       built-in's pseudonym another role implements (`deep-reviewer` at
  *       `reviewer-2`), with no revision of its own: they came before
  *       revision 16 shipped, so no released build reads 16 without them.
+ *       `view.foldedGroups` — the status groups the Tasks list folds, by
+ *       team — is additive with no revision of its own either: absent, a
+ *       team reads the settings' old `tasksBoard.list.folded`, and an older
+ *       build keeps the key it does not know.
+ *       `view.recentTasks` — the tasks opened last, by uid — likewise.
  */
 export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was

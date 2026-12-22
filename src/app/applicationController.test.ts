@@ -66,6 +66,9 @@ function ui() {
     requestDisbandTeam: vi.fn(),
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
+    tasksOffered: vi.fn(() => true),
+    canOpenDialog: vi.fn(() => true),
+    canOpenTasks: vi.fn(() => true),
     openTasks: vi.fn(() => true),
     setCreating: vi.fn(),
     pushAlert: vi.fn(),
@@ -496,6 +499,13 @@ describe("application controller", () => {
     const view = ui();
     controller.bindUi(view);
 
+    // The workspace comes on screen before its task is opened.
+    const onScreen: (string | null)[] = [];
+    view.openTasks.mockImplementation(() => {
+      onScreen.push(deck.getSnapshot().activeId);
+      return true;
+    });
+
     controller.openNotification({
       id: "n-1",
       title: "A task",
@@ -508,7 +518,8 @@ describe("application controller", () => {
       },
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(view.openTasks).toHaveBeenCalledWith("task-7");
+    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" }, { from: "ws-2", to: "ws-1" });
+    expect(onScreen).toEqual(["ws-1"]);
 
     // The same id, another lifetime: the workspace this spoke of is gone.
     controller.openNotification({
@@ -523,6 +534,38 @@ describe("application controller", () => {
       },
     });
     expect(view.openTasks).toHaveBeenCalledTimes(1);
+
+    // The door every other way in takes — a pane's chip — is the same one.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    controller.openTask("ws-1", "task-8");
+    expect(view.openTasks).toHaveBeenLastCalledWith({ workspaceId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
+    expect(onScreen).toEqual(["ws-1", "ws-1"]);
+
+    // Another dialog is up, and Tasks cannot come: the person is not moved.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    view.canOpenTasks.mockReturnValue(false);
+    controller.openTask("ws-1", "task-9");
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.openTasks).toHaveBeenCalledTimes(2);
+    view.canOpenTasks.mockReturnValue(true);
+
+    // Tasks off: the person stays where they are and is shown the switch.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    view.tasksOffered.mockReturnValue(false);
+    controller.openNotification({
+      id: "n-3",
+      title: "A task",
+      severity: "info",
+      at: 0,
+      source: {
+        type: "tasks",
+        workspace: { id: target.id, instance: target.instance },
+        taskId: "task-7",
+      },
+    });
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.openSettings).toHaveBeenCalledWith("general");
+    expect(view.openTasks).toHaveBeenCalledTimes(2);
   });
 
   it("routes a stats notification to its tab, and a digest's to the week it reports", () => {
@@ -547,6 +590,43 @@ describe("application controller", () => {
     expect(view.openUsage).toHaveBeenLastCalledWith("achievements", undefined);
     controller.openNotification({ id: "n-2", title: "Week", severity: "info", at: 0, source: { type: "stats", tab: "weekly", week: 1_000 } });
     expect(view.openUsage).toHaveBeenLastCalledWith("weekly", 1_000);
+  });
+
+  it("goes nowhere for a notification behind a dialog that would hide it, and says so", () => {
+    const target = workspace();
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [target], activeId: "ws-1" });
+    const { plugins, orchestrator } = dependencies();
+    const controller = createApplicationController({
+      deck,
+      plugins,
+      orchestrator,
+      paneInputFocus: paneInputFocus(),
+      stage: stage(),
+      skills: noSkills(),
+      mcpLibrary: noMcp(),
+      registry: createCommandRegistry(),
+      judgeSpawn: async () => null,
+      roles: noRoles,
+      teamsIn: async () => [],
+    });
+    const stats: Notification = { id: "n-1", title: "Badge", severity: "info", at: 0, source: { type: "stats", tab: "achievements" } };
+    const task: Notification = { id: "n-2", title: "A task", severity: "info", at: 0, source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: "task-7" } };
+    // No page to open anything on yet.
+    expect(controller.openNotification(stats)).toBe(false);
+
+    const view = ui();
+    controller.bindUi(view);
+    expect([controller.openNotification(stats), controller.openNotification(task)]).toEqual([true, true]);
+    expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 1]);
+
+    // Tasks itself is up: a task goes on in it, the rest would be hidden by it.
+    view.canOpenDialog.mockReturnValue(false);
+    expect([controller.openNotification(stats), controller.openNotification(task)]).toEqual([false, true]);
+    view.canOpenTasks.mockReturnValue(false);
+    expect(controller.openNotification(task)).toBe(false);
+    expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 2]);
+    // The browser is over every dialog. (This one's workspace is gone: no door is asked.)
+    expect(controller.openNotification({ id: "n-3", title: "A page", severity: "info", at: 0, source: { type: "artifacts", workspace: { id: target.id, instance: createWorkspaceInstance() }, artifactId: "page" } })).toBe(true);
   });
 
   it("puts a chosen workspace on screen and closes the form of a new workspace, as a pane shown in it does", () => {

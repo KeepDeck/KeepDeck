@@ -129,6 +129,13 @@ button {
   overflow-wrap: break-word;
 }
 
+/* What a search found in a text (ui/Marked). */
+.kd-mark {
+  border-radius: var(--kd-radius-mark);
+  background-color: color-mix(in srgb, var(--kd-focus) 30%, transparent);
+  color: var(--kd-text);
+}
+
 /* The opt-out, for chrome sitting INSIDE a .kd-selectable island: a diff's
    line-number gutter, a hunk header. Keeps them out of a copied selection, so
    a pasted hunk carries no line numbers, and keeps the cursor honest about
@@ -216,12 +223,14 @@ input[type="number"]::-webkit-outer-spin-button {
    says what it does in the failed hue's tint. It was spelled four times:
    artifacts, tasks (twice), a plugin setting's list. */
 .ui-remove {
+  --ui-remove-size: 20px;
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--ui-remove-size);
+  height: var(--ui-remove-size);
   padding: 0;
   border: 0;
   border-radius: var(--kd-radius-mark);
@@ -262,9 +271,18 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 }
 
+/* Pressed on 24px whatever its box: it takes a thing off without asking. */
+.ui-remove::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--ui-remove-size) - 24px) / 2);
+}
+
+/* In a tag: its press area ends short of the words before it, which open
+   the thing, and of the next tag. */
 .ui-remove--sm {
-  width: 16px;
-  height: 16px;
+  --ui-remove-size: 16px;
+  margin: 0 2px 0 4px;
 }
 
 /* The floating label that follows the cursor while dragging a file (from the

@@ -134,6 +134,14 @@ pub fn seat_grants(roles: &[Role], seat: &Seat) -> Grants {
     seat_role(roles, seat).map(|role| role.grants.clone()).unwrap_or_default()
 }
 
+/// Who runs the board of a team holding `held`: every seat whose role
+/// grants it, the head's place first, the rest in the team's order. The
+/// first is whoever is spoken to when one is.
+pub fn board_runners(roles: &[Role], held: &[Seat]) -> Vec<Seat> {
+    let (head, rest): (Vec<Seat>, Vec<Seat>) = held.iter().filter(|seat| seat_grants(roles, seat).may(Capability::ManageBoard)).cloned().partition(at_head);
+    head.into_iter().chain(rest).collect()
+}
+
 /// What a seat names, said where its role is not known: the role named
 /// beside the address, else the address.
 fn name_of(seat: &Seat) -> String {
@@ -585,6 +593,23 @@ mod tests {
         assert_eq!(grants(beside("impl-2", "chief")), []);
         assert_eq!(grants(Seat::at("scribe-1")), []);
         assert_eq!(grants(Seat::at("gone-1")), []);
+    }
+
+    #[test]
+    fn a_board_is_run_by_whoever_s_role_grants_it_the_head_first() {
+        let roles = roles();
+        let runners = |held: &[Seat]| board_runners(&roles, held).into_iter().map(|seat| seat.address).collect::<Vec<_>>();
+        assert_eq!(runners(&seats(&["impl-1", "lead"])), ["lead"]);
+        // The head after the others in the team: first all the same.
+        assert_eq!(runners(&[Seat::at("docs-tools-1"), deep(1), Seat::at("lead")]), ["lead", "docs-tools-1", "reviewer-1"]);
+        // A head of the user's own, by the role on its place.
+        assert_eq!(runners(&[deep(1), chief()]), ["lead", "reviewer-1"]);
+        // With no head, in the team's order.
+        assert_eq!(runners(&seats(&["peer-2", "peer-1"])), ["peer-2", "peer-1"]);
+        // Nobody: no role that grants it, or a role since gone.
+        assert_eq!(runners(&seats(&["impl-1", "scribe"])), Vec::<String>::new());
+        assert_eq!(runners(&[Seat { address: "lead".into(), role_id: Some("gone".into()) }]), Vec::<String>::new());
+        assert_eq!(runners(&[]), Vec::<String>::new());
     }
 
     fn parsed(seat: Seat) -> Option<String> {

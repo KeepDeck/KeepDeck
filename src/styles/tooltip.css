@@ -23,3 +23,10 @@
   overflow: hidden;
   pointer-events: none;
 }
+
+/* One line of a tip of several (ui/TipLines): wrapped, never cut. */
+.kd-tip__line {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

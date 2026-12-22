@@ -85,6 +85,8 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
           showTeamName: true,
         }),
         yolo: true,
+        task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: "+2", tip: [], label: "" },
+        onOpenTask: () => {},
         mark,
         minimize: null,
         keep: false,
@@ -263,7 +265,7 @@ describe("pane header", () => {
     }
   });
 
-  it("sheds context and role, then the state word, before the cluster outgrows the bar", () => {
+  it("sheds the task, context and role, then the state word, before the cluster outgrows the bar", () => {
     // The promise the ladder states in words — maximize and close never hide —
     // and the arithmetic that has to hold for it to be true. Nothing in the
     // cluster shrinks, so whatever it still carries when the bar runs out is
@@ -298,7 +300,12 @@ describe("pane header", () => {
     expect(ctxRung, "the context rung is gone").toBeGreaterThan(0);
     expect(stateRung, "the state-word rung is gone").toBeGreaterThan(0);
 
-    // Everything, down to the context rung.
+    // Everything with the task in it, down to the task's rung, the first.
+    const taskRung = rungOpening(".pane__task");
+    const task = px(ruleBody(paneCss, ".pane__task")["max-width"]);
+    expect(taskRung).toBeGreaterThanOrEqual(width([state, ctx, yolo, button, button, close]) + task + idGap);
+    expect(taskRung).toBeGreaterThan(ctxRung);
+    // Everything else, down to the context rung.
     expect(ctxRung).toBeGreaterThanOrEqual(width([state, ctx, yolo, button, button, close]));
     // Without context, down to the state-word rung.
     expect(stateRung).toBeGreaterThanOrEqual(width([state, yolo, button, button, close]));

@@ -196,11 +196,28 @@ describe("handleMcpLine — tools", () => {
   });
 
   it("every wire reply is one line — the framing is newline-delimited", async () => {
-    // The tool result's text is PRETTY-printed JSON (embedded newlines);
-    // the envelope serialization must escape them. Guards the framing
-    // against a refactor that builds the reply by concatenation.
-    const raw = await answer(port(), request(11, "tools/call", { name: "agent_spawn" }));
-    expect(raw).not.toContain("\n");
+    // A line break inside what a tool answers, or in why it was refused, is
+    // escaped by the envelope. Guards the framing against a refactor that
+    // builds the reply by concatenation.
+    const p = port();
+    const words = "first line\nsecond line";
+    p.execute.mockResolvedValueOnce({ ok: true, value: { body: words } });
+    const told = await answer(p, request(11, "tools/call", { name: "agent_spawn" }));
+    p.execute.mockResolvedValueOnce({ ok: false, error: { code: "failed", message: words } });
+    const refused = await answer(p, request(22, "tools/call", { name: "agent_spawn" }));
+    for (const raw of [told, refused]) {
+      expect(raw).toContain("second line");
+      expect(raw).not.toContain("\n");
+    }
+  });
+
+  it("answers in JSON without a line break of its own, which reads back as what the tool gave", async () => {
+    const p = port();
+    const value = { count: 1, tasks: [{ id: "task-1", labels: ["docs", "ui"], more: { comments: 2 } }] };
+    p.execute.mockResolvedValueOnce({ ok: true, value });
+    const { text } = (await parse(answer(p, request(23, "tools/call", { name: "agent_spawn" })))).result.content[0];
+    expect(text).not.toContain("\n");
+    expect(JSON.parse(text)).toEqual(value);
   });
 
   it("a caller the port refuses is refused every request, as the socket door refuses, with its own reason", async () => {

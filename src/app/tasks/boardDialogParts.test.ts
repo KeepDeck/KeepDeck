@@ -1,18 +1,20 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { present } from "@keepdeck/plugin-api/testing";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { viewsOfTeam } from "../../presentation/tasks/boardView";
-import { listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
+import { DROP_ECHO_MS, listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
 import { heldAt } from "../../presentation/tasks/published.test-support";
-import { NO_QUERY } from "../../presentation/tasks/queryView";
+import { NOT_NARROWED } from "../../presentation/tasks/queryView";
 import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
 import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
+import { inertBackground } from "../../ui/inertBackground";
 import { pointerEvent } from "../../ui/dragManager.test-support";
-import { useBoardPosture, useOneCopy, useRowDrag, useRowWalk } from "./boardDialogParts";
+import { useBoardPosture, useDropEcho, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
 
 // The board dialog's board-free parts, on their own: what the dialogs'
 // suites do not reach of them.
@@ -57,6 +59,60 @@ const { board } = heldAt(1, 9);
 /** The pointer's `type` at (`x`, `y`), on the window. */
 const pointer = (type: string, x = 0, y = 0) => act(() => void window.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y })));
 
+const API = [{ id: "team-1", name: "api" }];
+
+describe("what the list says after a drop", () => {
+  /** Task-1 on the board at 1@9, its group folded or not. */
+  const { status } = present(viewsOfTeam(board, "team-1").find((task) => task.head.id === "task-1"), "task-1").head;
+  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(folded ? [status] : []), null, new Set());
+  function dropped(folded: boolean) {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const on = { board, shown: API, items: itemsOf(folded) };
+    const echo = mount(() => useDropEcho(on.board, on.shown, on.items));
+    return { on, echo, land: (rev = board.rev) => act(() => echo.latest().landed({ id: "task-1", to: status, rev })) };
+  }
+
+  it("says it for a while, once the board has the move, and once a drop", () => {
+    const { on, echo, land } = dropped(true);
+    land(board.rev + 1);
+    expect(echo.latest().echo).toBeNull();
+    on.board = { ...board, rev: board.rev + 1 };
+    echo.render();
+    expect(echo.latest().echo).toEqual({ status, words: "task-1 is here" });
+    act(() => void vi.advanceTimersByTime(DROP_ECHO_MS - 1));
+    expect(echo.latest().echo).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(echo.latest().echo).toBeNull();
+    on.board = { ...on.board };
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+
+  it("starts nothing when the group is folded by hand after a drop seen in its place", () => {
+    const { on, echo, land } = dropped(false);
+    land();
+    on.items = itemsOf(true);
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+
+  it("ends at the next drop, and with the team", () => {
+    const { on, echo, land } = dropped(true);
+    land();
+    act(() => echo.latest().forget());
+    expect(echo.latest().echo).toBeNull();
+    land();
+    expect(echo.latest().echo).not.toBeNull();
+    on.shown = [{ id: "team-2", name: "web" }];
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+    on.shown = API;
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+});
+
 describe("the row drag", () => {
   /** A drag over the board at 1@9 whose task may go to `targets` — none
    * when it is gone — and whose row may leave the board on `gone`. */
@@ -66,8 +122,8 @@ describe("the row drag", () => {
     const drag = mount(() =>
       useRowDrag(
         {
-          targetsOf: () => targets,
-          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, new Set())),
+          movesOf: () => (targets === null ? null : { from: "todo", targets }),
+          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, API, 0, NOT_NARROWED, new Set())),
           move: moved,
         },
         run,
@@ -90,7 +146,7 @@ describe("the row drag", () => {
     pointer("pointermove", DRAG_THRESHOLD_PX - 1, 0);
     expect(drag.latest().drag.kind).toBe("idle");
     pointer("pointermove", DRAG_THRESHOLD_PX, 0);
-    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, targets: new Set(["in-progress"]) });
+    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, from: "todo", targets: new Set(["in-progress"]) });
     pointer("pointermove", 40, 50);
     expect(drag.latest().drag).toMatchObject({ kind: "dragging", x: 40, y: 50 });
     // The list named no group: none is under it.
@@ -122,6 +178,31 @@ describe("the row drag", () => {
     carry(drag);
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
     pointer("pointerup", 40, 40);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
+  });
+
+  it("finds the group under a still pointer again once the list scrolled, and drops on it", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { drag, run, moved } = dragging();
+    // A list from 0 to 400, more in it than it shows, the press on its row.
+    const list = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => list.remove());
+    list.style.overflowY = "auto";
+    list.innerHTML = '<button id="row"></button><div data-drop-group="in-progress"><i id="under"></i></div>';
+    Object.defineProperties(list, { clientHeight: { value: 400 }, scrollHeight: { value: 1000 }, scrollTop: { value: 0, writable: true } });
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    const under = vi.spyOn(document, "elementFromPoint").mockReturnValue(list.querySelector("#under"));
+    onTestFinished(() => under.mockRestore());
+    list.querySelector("#row")?.addEventListener("pointerdown", (event) => {
+      if (event instanceof PointerEvent) drag.latest().press(event, "task-1", grip);
+    });
+    act(() => void list.querySelector("#row")?.dispatchEvent(pointerEvent("pointerdown", { clientX: 50, clientY: 200 })));
+    pointer("pointermove", 50, 400);
+    act(() => void vi.advanceTimersByTime(100));
+    expect(list.scrollTop).toBeGreaterThan(0);
+    expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
+    pointer("pointerup", 50, 400);
     expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
   });
 
@@ -195,42 +276,122 @@ describe("the row drag", () => {
   });
 });
 
-describe("one copy at a time", () => {
-  it("asks for no second copy while one is on its way, and says it is busy", async () => {
+describe("one send at a time", () => {
+  it("sends nothing more while one is on its way, and says it is busy", async () => {
     let done = () => {};
     const work = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
-    const copy = mount(() => useOneCopy());
-    act(() => copy.latest().copy(work));
-    act(() => copy.latest().copy(work));
+    const one = mount(() => useOneSend());
+    act(() => {
+      // Two presses in one event: no render between them says it is busy.
+      void one.latest().send(work);
+      void one.latest().send(work);
+    });
+    act(() => void one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(1);
-    expect(copy.latest().copying).toBe(true);
+    expect(one.latest().sending).toBe(true);
     await act(async () => done());
-    expect(copy.latest().copying).toBe(false);
-    act(() => copy.latest().copy(work));
+    expect(one.latest().sending).toBe(false);
+    act(() => void one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(2);
+  });
+
+  it("is free again after work that fails, thrown at once or later, and leaves the error to its caller", async () => {
+    const failures: (() => Promise<unknown>)[] = [
+      () => {
+        throw new Error("at once");
+      },
+      () => Promise.reject(new Error("later")),
+    ];
+    const one = mount(() => useOneSend());
+    for (const work of failures) {
+      await act(async () => {
+        await expect(one.latest().send(work)).rejects.toThrow();
+      });
+      expect(one.latest().sending).toBe(false);
+    }
+    const next = vi.fn(async () => {});
+    await act(async () => one.latest().send(next));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("J and K", () => {
-  it("walk the list's rows and keep the key from doing anything else", () => {
-    const items = listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NO_QUERY, new Set(), null, new Set());
+  /** The walk over team-1's rows, the dialog's surface being the test's host
+   * with `html` beside the probe. */
+  function walking(html = "") {
+    const items = listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(), null, new Set());
     const run = vi.fn();
-    mount(() => useRowWalk(initialScreen(null), items, null, run));
-    const key = new KeyboardEvent("keydown", { key: "j", cancelable: true });
-    act(() => window.dispatchEvent(key));
+    const surface = document.body.appendChild(document.createElement("div"));
+    surface.innerHTML = html;
+    onTestFinished(() => surface.remove());
+    mount(() => useRowWalk({ current: surface }, initialScreen(null), items, null, run));
+    const press = (init: KeyboardEventInit, target: EventTarget = document.body) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => void target.dispatchEvent(event));
+      return event;
+    };
+    return { run, press, at: (selector: string) => present(surface.querySelector(selector), selector) };
+  }
+
+  it("walk the list's rows and keep the key from doing anything else, in any layout and case", () => {
+    const { run, press } = walking();
+    const event = press({ code: "KeyJ", key: "j" });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: "row", open: null }));
-    expect(key.defaultPrevented).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    press({ code: "KeyJ", key: "о" });
+    press({ code: "KeyK", key: "Л", shiftKey: true });
+    press({ code: "ArrowDown", key: "ArrowDown" });
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it("do nothing under a layer over the dialog", () => {
+    const { run, press } = walking();
+    const layer = document.body.appendChild(document.createElement("div"));
+    const release = inertBackground(layer);
+    press({ code: "KeyJ", key: "j" });
+    press({ code: "ArrowDown", key: "ArrowDown" });
+    expect(run).not.toHaveBeenCalled();
+    release();
+    layer.remove();
+    press({ code: "KeyJ", key: "j" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("the arrows are an open picker's, and the card's to scroll — focused there, or only pressed", () => {
+    const { run, press, at } = walking(
+      '<button id="picker" aria-haspopup="listbox" aria-expanded="true"></button><button id="row"></button><aside class="tasks__detail"><p>the brief</p></aside>',
+    );
+    const down = { code: "ArrowDown", key: "ArrowDown" };
+    press(down, at("#picker"));
+    press(down, at("aside p"));
+    act(() => void at("aside p").dispatchEvent(pointerEvent("pointerdown")));
+    press(down);
+    expect(run).not.toHaveBeenCalled();
+    act(() => void at("#row").dispatchEvent(pointerEvent("pointerdown")));
+    press(down);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("a press counts only within the key's target: a picker's trigger in what took its focus, never a card gone", () => {
+    const { run, press, at } = walking(
+      '<div id="overlay"><button id="picker" aria-haspopup="listbox" aria-expanded="true"></button></div><aside class="tasks__detail"><p>the brief</p></aside>',
+    );
+    const down = { code: "ArrowDown", key: "ArrowDown" };
+    act(() => void at("#picker").dispatchEvent(pointerEvent("pointerdown")));
+    press(down, at("#overlay"));
+    expect(run).not.toHaveBeenCalled();
+    act(() => void at("aside p").dispatchEvent(pointerEvent("pointerdown")));
+    at("aside").remove();
+    press(down);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("the list's posture", () => {
-  it("is changed from the posture stored when it changes, never from the one rendered", () => {
-    const posture = mount(() => useBoardPosture({ folded: [], onChange: vi.fn() }));
-    // Written meanwhile, by another surface, with no render here since.
-    const stored = { ...DEFAULT_SETTINGS.tasksBoard, list: { ...DEFAULT_SETTINGS.tasksBoard.list, folded: ["todo" as const] } };
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasksBoard: stored };
-    const seen = vi.fn(() => null);
-    posture.latest().keepPosture(seen);
-    expect(seen).toHaveBeenCalledWith(stored);
+  it("folds a team's own groups, and what the old setting holds for a team with none", () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasksBoard: { list: { folded: ["todo"] } } };
+    const folds = { epics: [], onEpics: vi.fn(), groups: { "team-1": [] }, onGroups: vi.fn() };
+    expect(mount(() => useBoardPosture(folds, "team-1")).latest().groups).toEqual([]);
+    expect(mount(() => useBoardPosture(folds, "team-2")).latest().groups).toEqual(["todo"]);
   });
 });

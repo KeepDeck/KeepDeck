@@ -29,12 +29,15 @@ export function MaximizeIcon() {
   );
 }
 
-/** Restore / un-maximize — the conventional minimize glyph (a bottom bar),
- * clearly distinct from the expand arrows and easy to read. */
+/** Restore / un-maximize — MaximizeIcon's arrows turned inward: the bar is
+ * MinimizeIcon's alone, which stands beside this one in a pane's header. */
 export function RestoreIcon() {
   return (
     <svg {...iconProps}>
-      <line x1="6" y1="18" x2="18" y2="18" />
+      <polyline points="20 10 14 10 14 4" />
+      <polyline points="4 14 10 14 10 20" />
+      <line x1="14" y1="10" x2="21" y2="3" />
+      <line x1="10" y1="14" x2="3" y2="21" />
     </svg>
   );
 }
@@ -205,6 +208,17 @@ export function NextIcon() {
   );
 }
 
+/** An arrow up and out — go to the thing named beside it (Lucide
+ * `arrow-up-right`, ISC). */
+export function GoToIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
+
 /** Two plug halves closing the gap — attach to something already running,
  * the dev-tool attach/connect idiom (Tabler `plug-connected`, MIT). */
 export function AttachIcon() {
@@ -228,6 +242,15 @@ export function KeyboardIcon() {
       <rect x="2" y="6" width="20" height="12" rx="2" />
       <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01" />
       <path d="M8 14h8" />
+    </svg>
+  );
+}
+
+/** Chosen: the check mark before a row of a list several are picked from. */
+export function CheckIcon() {
+  return (
+    <svg {...iconProps}>
+      <polyline points="20 6 9 17 4 12" />
     </svg>
   );
 }

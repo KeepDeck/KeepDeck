@@ -16,6 +16,11 @@ export function versionsNewestFirst(
   return [...versions].reverse();
 }
 
+/** Which version of an artifact stands and since when: `v3 · 2h ago`. */
+export function versionWords(row: Pick<ArtifactMetaRow, "versionCount" | "updatedAt">, now: number): string {
+  return `v${row.versionCount} · ${formatAge(row.updatedAt, now)}`;
+}
+
 /**
  * The row's identity line, in the order it is meant to be read:
  * `auth-flow · v3 · 2h ago`.
@@ -30,6 +35,5 @@ export function rowMeta(
   row: ArtifactMetaRow,
   now: number,
 ): { id: string; tail: string } {
-  const rest = [`v${row.versionCount}`, formatAge(row.updatedAt, now)];
-  return { id: row.id, tail: ` · ${rest.join(" · ")}` };
+  return { id: row.id, tail: ` · ${versionWords(row, now)}` };
 }

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../domain/settings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
+import { tasksEnableStatus } from "../../app/testing";
 import type { BoardFeed } from "../../app/tasks/boardFeed";
 import { offWaitingHint } from "../../presentation/tasks";
 import { TasksRows } from "./TasksRows";
@@ -84,6 +85,15 @@ describe("TasksRows", () => {
     mount();
     expect(host.textContent).not.toContain("Off is waiting");
     act(() => feed().switched(false));
+  });
+
+  it("says why a turn-on was refused, and nothing once it is Off", () => {
+    settings.current = { ...DEFAULT_SETTINGS, tasks: true };
+    mount();
+    act(() => tasksEnableStatus.record({ ok: false, desired: true, detail: "no home folder" }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("no home folder");
+    act(() => tasksEnableStatus.record({ ok: true, desired: false, detail: null }));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("says the socket is down only while it is, and only while tasks are on", () => {

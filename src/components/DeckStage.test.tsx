@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import {
+  boardRig,
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
@@ -150,6 +151,7 @@ import {
   stageElement,
   type DeckStageOverrides,
 } from "./DeckStage.testSupport";
+import { LAST_LIFE, shownAt } from "../presentation/tasks/published.test-support";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 
@@ -275,6 +277,29 @@ describe("DeckStage — exited agents across layouts", () => {
 
   const render = (overrides: Record<string, unknown> = {}) =>
     act(() => root.render(stageElement(props(overrides), statusTracker)));
+
+  it("names each agent's task from the board of the workspace on screen, and opens no other's", () => {
+    const { access, feed, publish } = boardRig();
+    const watch = vi.spyOn(feed, "watch");
+    feed.switched(true);
+    const stage = (over: DeckStageOverrides) =>
+      act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...over }), statusTracker, undefined, access)));
+    stage({});
+    // team-1's impl-1 is held up on task-4.
+    act(() => publish(shownAt(LAST_LIFE.life, LAST_LIFE.version)));
+    expect(paneProps("pane-2").task?.id).toBe("task-4");
+    expect(paneProps("pane-1").task).toBeNull();
+    expect(watch.mock.calls).toEqual([["ws-1"]]);
+    paneProps("pane-2").onOpenTask?.("task-4");
+    expect(callbacks.onOpenTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-4");
+    // With no way into Tasks, no pane names one.
+    stage({ onOpenTask: null });
+    expect(paneProps("pane-2").task).toBeNull();
+    // Another workspace on screen: its board, and no longer the first's.
+    stage({ activeId: "ws-2" });
+    expect(paneProps("pane-2").task).toBeNull();
+    expect(watch.mock.calls).toEqual([["ws-1"], ["ws-2"]]);
+  });
 
   it("forwards global keyboard-focus eligibility to terminal panes", () => {
     render({ keyboardFocusEnabled: false, selectedPaneId: "pane-1" });

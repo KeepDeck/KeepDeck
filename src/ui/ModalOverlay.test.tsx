@@ -181,4 +181,20 @@ describe("ModalOverlay", () => {
     // interactive with focus on <body> and its own Tab order dead.
     expect(document.activeElement).toBe(dialog);
   });
+
+  it("leaves Tab to the confirm open over it: between its buttons the step is the browser's", () => {
+    const buttons = ["Dismiss", "Cancel", "Move"].map((name) => createElement("button", { key: name, type: "button" }, name));
+    const under = createElement("button", { key: "under", type: "button" }, "under");
+    act(() => root.render(createElement(ModalOverlay, null, under)));
+    act(() => root.render(createElement(ModalOverlay, null, under, createElement(ModalOverlay, { key: "c", children: buttons }))));
+    const tab = (name: string) => {
+      const at = present([...document.querySelectorAll("button")].find((button) => button.textContent === name), name);
+      at.focus();
+      const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      act(() => void at.dispatchEvent(event));
+      return [event.defaultPrevented, document.activeElement?.textContent];
+    };
+    expect(tab("Cancel")).toEqual([false, "Cancel"]);
+    expect(tab("Move")).toEqual([true, "Dismiss"]);
+  });
 });

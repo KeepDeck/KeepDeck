@@ -10,6 +10,8 @@
 //! `board.rs`), and is kept with the request — so its JSON form stays as it
 //! is, and a test there holds it.
 
+use std::ops::Range;
+
 use serde::Serialize;
 
 /// One board as stored: the tasks in board order, the links whose `from`
@@ -206,4 +208,23 @@ pub struct SearchHit {
     pub comment: Option<i64>,
     /// The match in context, with `[` `]` around the matched words.
     pub snippet: String,
+}
+
+/// A text with what the search found in it: byte ranges, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkedText {
+    pub text: String,
+    pub marks: Vec<Range<usize>>,
+}
+
+/// One search hit with its whole text, best first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkedHit {
+    pub uid: String,
+    /// Where it matched: the task itself, or one of its comments (`n`).
+    pub comment: Option<i64>,
+    /// The task's title; none for a comment.
+    pub title: Option<MarkedText>,
+    /// The task's brief, or the comment.
+    pub text: MarkedText,
 }

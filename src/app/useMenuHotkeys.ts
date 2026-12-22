@@ -19,6 +19,8 @@ export interface MenuActions {
   /** View → Minimize Agent (no shortcut) — off the grid, onto the tray;
    * the last on its grid is refused by the door that minimizes. */
   minimizeAgent(): void;
+  /** View → Tasks (⇧⌘T), in the menu while the task board is on. */
+  openTasks(): void;
   /** Settings… (⌘,) — the app submenu on macOS, File elsewhere ([F6]). */
   openSettings(): void;
 }
@@ -39,6 +41,8 @@ function perform(action: MenuAction, actions: MenuActions): void {
       return actions.toggleMaximize();
     case "minimizeAgent":
       return actions.minimizeAgent();
+    case "openTasks":
+      return actions.openTasks();
     case "openSettings":
       return actions.openSettings();
     default: {

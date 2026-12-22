@@ -30,11 +30,11 @@
   --kd-seam: #2a2a2f;
   --kd-seam-strong: #3a3a41;
 
-  /* Text, strongest first. t3 is the floor for anything a person reads;
-     t4 is for marks and disabled text only. */
+  /* Text, strongest first. t3 is the floor for anything a person reads,
+     4.5:1 on a selected row too; t4 is for marks and disabled text only. */
   --kd-text: #ececef;
   --kd-text-2: #a6a6ae;
-  --kd-text-3: #7e7e87;
+  --kd-text-3: #8a8a93;
   --kd-text-4: #55555c;
 
   /* Status. -strong is the same hue lifted for small coloured text on a
@@ -93,6 +93,8 @@
      load by unicode-range), falling back to the system face. The terminal
      keeps its own monospace stack. */
   --kd-font-ui: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* The chrome's monospace: an address, a role — words read by their letters. */
+  --kd-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Depth: tiles cast nothing; everything that FLOATS — dialogs, the dock,
      popovers, menus, tooltips — casts this one shadow: a hairline that

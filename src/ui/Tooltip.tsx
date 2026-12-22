@@ -31,6 +31,7 @@ export function Tooltip({
   focusable = false,
   children,
 }: {
+  /** What the card holds; null while there is nothing to say, and no card. */
   tip: ReactNode;
   /** Class/style for the ANCHOR — a caller may size the hover target
    * (the weeks bar is a %-width anchor) or BE a styled card that owns
@@ -140,7 +141,7 @@ export function Tooltip({
       }}
     >
       {children}
-      {open && <TipLayer id={id} getAnchorRect={getAnchorRect} tip={tip} />}
+      {open && tip !== null && <TipLayer id={id} getAnchorRect={getAnchorRect} tip={tip} />}
     </span>
   );
 }

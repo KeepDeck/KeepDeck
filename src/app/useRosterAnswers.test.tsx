@@ -11,14 +11,14 @@ import type { RoleChoice } from "../presentation/roleChoiceView";
 
 /** The role doors, as the feeds ask them: each ask held until the test
  * answers it. */
-const doors = vi.hoisted(() => ({ open: vi.fn(), carry: vi.fn() }));
+const doors = vi.hoisted(() => ({ open: vi.fn(), carry: vi.fn(), boardRunners: vi.fn() }));
 vi.mock("../ipc/roles", () => ({ rosterDoors: doors }));
 /** The catalog the page holds. */
 const page = vi.hoisted(() => ({ catalog: null as RoleCatalog | null }));
 vi.mock("./useRoleCatalog", () => ({ useRoleCatalog: () => page.catalog }));
 
 import { shipped } from "../ipc/generated/roles/catalogExamples";
-import { useCarried, useRoleChoice, type CarryAsk } from "./useRosterAnswers";
+import { useBoardRunner, useCarried, useRoleChoice, type CarryAsk } from "./useRosterAnswers";
 
 const named = (fingerprint: string): RoleCatalog => ({ ...shipped, fingerprint });
 
@@ -105,6 +105,22 @@ describe("the feeds of the role catalog's answers about a team", () => {
     act(() => root.render(createElement(Choice, { held: seats("lead", "impl-2") })));
     expect(doors.open).toHaveBeenLastCalledWith(seats("lead", "impl-2"));
     expect(offered()).toEqual([]);
+  });
+
+  it("says who runs a team's board, the first of them, once the catalog answers — and nobody when it names none", async () => {
+    let runner: Seat | null | undefined;
+    function Runner({ held }: { held: readonly Seat[] }) {
+      runner = useBoardRunner(held);
+      return null;
+    }
+    const some = pending<Seat[]>();
+    doors.boardRunners.mockReturnValueOnce(some.promise).mockResolvedValueOnce({ catalog: "c-1", verdict: [] });
+    act(() => root.render(createElement(Runner, { held: seats("peer-1", "peer-2") })));
+    expect(runner).toBeUndefined();
+    await act(async () => some.give({ catalog: "c-1", verdict: seats("peer-1", "peer-2") }));
+    expect(runner).toEqual(seat("peer-1"));
+    await act(async () => root.render(createElement(Runner, { held: seats("impl-1") })));
+    expect(runner).toBeNull();
   });
 
   it("gives each carry the catalog's answer by its key, and none under another catalog", async () => {

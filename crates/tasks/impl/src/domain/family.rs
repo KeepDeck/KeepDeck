@@ -107,7 +107,7 @@ pub fn epic_move_problem(board: &Board, task: &Task, to: TaskStatus) -> Option<T
     if task.kind == TaskKind::Epic && !to.is_open() {
         let open = board.open_work_under(task);
         if !open.is_empty() {
-            return Some(TaskRefusal::EpicHasOpenWork { open: open.into_iter().map(|work| OpenWork { id: work.id.clone(), status: work.status }).collect() });
+            return Some(TaskRefusal::EpicHasOpenWork { id: task.id.clone(), open: open.into_iter().map(|work| OpenWork { id: work.id.clone(), status: work.status }).collect() });
         }
     }
     if !task.status.is_open() && to.is_open() {
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn an_epic_closes_only_once_its_work_is_and_its_open_work_is_named() {
         let b = family(TaskStatus::Review, TaskStatus::Todo);
-        let open = TaskRefusal::EpicHasOpenWork { open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
+        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
         assert_eq!(epic_move_problem(&b, at(&b, "task-1"), TaskStatus::Done), Some(open.clone()));
         assert_eq!(epic_move_problem(&b, at(&b, "task-1"), TaskStatus::Cancelled), Some(open));
         assert_eq!(epic_move_problem(&b, at(&b, "task-1"), TaskStatus::InProgress), None, "moving between open statuses is never held up");

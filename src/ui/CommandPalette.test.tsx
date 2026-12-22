@@ -3,24 +3,47 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
-import { CommandPalette, type PaletteSection } from "./CommandPalette";
+import { CommandPalette, type PaletteItem, type PaletteSection } from "./CommandPalette";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const SECTIONS: PaletteSection[] = [
   {
     title: "Tasks",
     items: [
-      { value: "task-2", label: "task-2  Draft the skill", hint: "To do" },
-      { value: "task-3", label: "task-3  Ship the release", hint: "In progress" },
+      { value: "task-2", key: "task-2", name: "Draft the skill", aside: "To do" },
+      { value: "task-3", key: "task-3", name: "Ship the release", aside: "In progress" },
     ],
   },
-  { title: "More", items: [{ value: "task-4", label: "task-4  Review the skill", hint: "Backlog" }] },
+  { title: "More", items: [{ value: "task-4", key: "task-4", name: "Review the skill", aside: "Backlog" }] },
 ];
 
 describe("CommandPalette", () => {
   let root: Root;
   let onPick: ReturnType<typeof vi.fn>;
   let onClose: ReturnType<typeof vi.fn>;
+  let onText: ReturnType<typeof vi.fn>;
+  /** Drawn as a caller draws it: `with` what it says otherwise. */
+  const draw = (over: Partial<Parameters<typeof CommandPalette>[0]> = {}) =>
+    act(() =>
+      root.render(
+        createElement(CommandPalette, {
+          label: "Blocked by",
+          placeholder: "Find a task…",
+          text: "",
+          onText,
+          search: over.text ?? "",
+          waiting: null,
+          read: true,
+          sections: SECTIONS,
+          empty: "No task matches",
+          note: null,
+          several: false,
+          onPick,
+          onClose,
+          ...over,
+        }),
+      ),
+    );
   let restore: () => void = () => {};
 
   beforeEach(() => {
@@ -31,11 +54,8 @@ describe("CommandPalette", () => {
     root = createRoot(present(document.getElementById("host"), "the host element"));
     onPick = vi.fn();
     onClose = vi.fn();
-    act(() =>
-      root.render(
-        createElement(CommandPalette, { label: "Blocked by", placeholder: "Find a task…", sections: SECTIONS, empty: "No task matches", onPick, onClose }),
-      ),
-    );
+    onText = vi.fn();
+    draw();
   });
 
   afterEach(() => {
@@ -45,9 +65,11 @@ describe("CommandPalette", () => {
 
   it("mounts only the rows in view of a long list, and keeps the highlighted one in view", () => {
     const many: PaletteSection[] = [
-      { title: "Tasks", items: Array.from({ length: 500 }, (_, i) => ({ value: `task-${i}`, label: `task-${i}  Work` })) },
+      { title: "Tasks", items: Array.from({ length: 500 }, (_, i) => ({ value: `task-${i}`, key: `task-${i}`, name: "Work" })) },
     ];
-    act(() => root.render(createElement(CommandPalette, { label: "Blocked by", placeholder: "Find…", sections: many, empty: "none", onPick, onClose })));
+    // Opened on them: rows drawn before would keep the highlight.
+    act(() => root.render(createElement("span")));
+    draw({ sections: many });
     expect(document.querySelectorAll(".palette__item").length).toBeLessThan(40);
     key("ArrowUp");
     const list = present(document.querySelector<HTMLElement>(".palette__list"), "the palette list");
@@ -55,7 +77,7 @@ describe("CommandPalette", () => {
     // The browser tells the list it scrolled; the row is mounted then.
     act(() => list.dispatchEvent(new Event("scroll")));
     // Wrapped to the last row: revealed, so mounted.
-    expect(document.querySelector(".palette__item--active .palette__label")?.textContent).toBe("task-499  Work");
+    expect(document.querySelector(".palette__item--active .palette__key")?.textContent).toBe("task-499");
     // Named to the field, with its place in the whole list.
     const active = present(document.querySelector<HTMLElement>(".palette__item--active"), "the active palette item");
     expect(field().getAttribute("aria-activedescendant")).toBe(active.id);
@@ -70,7 +92,7 @@ describe("CommandPalette", () => {
   });
 
   const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette search field");
-  const rows = () => [...document.querySelectorAll<HTMLElement>(".palette__item")].map((row) => present(row.querySelector(".palette__label"), "the palette row label").textContent);
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".palette__item")].map((row) => present(row.querySelector(".palette__name"), "the palette row name").textContent);
   const sections = () => [...document.querySelectorAll(".palette__section")].map((s) => s.textContent);
   const type = (text: string) =>
     act(() => {
@@ -90,24 +112,26 @@ describe("CommandPalette", () => {
     expect(rows()).toHaveLength(3);
   });
 
-  it("filters every section as the person types — by a row's words and its hint — and drops the empty ones", () => {
+  it("hands on what is typed, shows what the caller leaves of it, and starts at its first row", () => {
+    key("ArrowDown");
     type("skill");
-    expect(rows()).toEqual(["task-2  Draft the skill", "task-4  Review the skill"]);
-    type("progress");
-    expect(rows()).toEqual(["task-3  Ship the release"]);
-    expect(sections()).toEqual(["Tasks"]);
+    expect(onText).toHaveBeenCalledWith("skill");
+    draw({ text: "skill", sections: [{ title: "Tasks", items: [] }, SECTIONS[1]] });
+    expect(field().value).toBe("skill");
+    expect([rows(), sections()]).toEqual([["Review the skill"], ["More"]]);
+    expect(document.querySelector(".palette__item--active .palette__key")?.textContent).toBe("task-4");
   });
 
   it("walks every section as one list, and Enter picks and is done", () => {
     key("ArrowDown");
     key("ArrowDown");
     key("Enter");
-    expect(onPick).toHaveBeenCalledWith("task-4");
+    expect(onPick).toHaveBeenCalledWith(SECTIONS[1].items[0]);
     expect(onClose).toHaveBeenCalled();
   });
 
   it("says nothing matches, and then Enter picks nothing", () => {
-    type("zzz");
+    draw({ text: "zzz", sections: [] });
     // No list to point the field at.
     expect(field().getAttribute("aria-expanded")).toBe("false");
     expect(field().hasAttribute("aria-controls")).toBe(false);
@@ -138,7 +162,7 @@ describe("CommandPalette", () => {
     document.body.append(opener);
     opener.focus();
     root = createRoot(present(document.getElementById("host"), "the host element"));
-    act(() => root.render(createElement(CommandPalette, { label: "x", placeholder: "x", sections: SECTIONS, empty: "x", onPick, onClose })));
+    draw();
     expect(document.activeElement).toBe(field());
     act(() => root.render(createElement("span")));
     await Promise.resolve();
@@ -154,11 +178,130 @@ describe("CommandPalette", () => {
     }
     // And the arrows still walk the list from there.
     key("ArrowDown");
-    expect(document.querySelector(".palette__item--active .palette__label")?.textContent).toBe("task-3  Ship the release");
+    expect(document.querySelector(".palette__item--active .palette__name")?.textContent).toBe("Ship the release");
   });
 
   it("picks on a click", () => {
     act(() => [...document.querySelectorAll<HTMLButtonElement>(".palette__item")][1].click());
-    expect(onPick).toHaveBeenCalledWith("task-3");
+    expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[1]);
+  });
+
+  it("closes before it picks, so what the pick opens in its place stays open", () => {
+    const done: string[] = [];
+    onClose.mockImplementation(() => done.push("closed"));
+    onPick.mockImplementation(() => done.push("picked"));
+    key("Enter");
+    expect(done).toEqual(["closed", "picked"]);
+  });
+
+  describe("with rows chosen", () => {
+    const chosen = (over: Partial<PaletteItem> = {}): PaletteSection[] => [
+      { title: "Now", items: [{ value: "task-1", name: "The first", chosen: true, ...over }] },
+      ...SECTIONS,
+    ];
+
+    // Opened on these: the rows drawn before would keep the highlight.
+    beforeEach(() => act(() => root.render(createElement("span"))));
+
+    it("opens on the first, marked, and a press on it asks nothing when one is chosen", () => {
+      draw({ sections: chosen() });
+      const active = present(document.querySelector(".palette__item--active"), "the active row");
+      expect(active.getAttribute("aria-checked")).toBe("true");
+      expect(active.querySelector(".palette__check svg")).not.toBeNull();
+      expect(document.querySelectorAll(".palette__check svg")).toHaveLength(1);
+      key("Enter");
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it("stays open for several, the text kept and selected for the next word", () => {
+      draw({ sections: chosen(), several: true, text: "the first" });
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(chosen()[0].items[0]);
+      expect(onClose).not.toHaveBeenCalled();
+      expect([field().selectionStart, field().selectionEnd]).toEqual([0, 9]);
+      // Held down, the key does not take off what it just added.
+      act(() => field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true })));
+      expect(onPick).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens, for several, on the first not chosen once the rows are there, and stays on it as it is marked", () => {
+      draw({ sections: [], several: true });
+      draw({ sections: chosen(), several: true });
+      const active = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+      expect(active()).toBe("Draft the skill");
+      const [now, tasks, more] = chosen();
+      draw({ sections: [now, { ...tasks, items: tasks.items.map((item) => ({ ...item, chosen: true })) }, more], several: true });
+      expect(active()).toBe("Draft the skill");
+    });
+
+    it("starts on the rows once they are all read, not on those it had before", () => {
+      const [now] = chosen();
+      draw({ sections: [now], several: true, read: false });
+      draw({ sections: chosen(), several: true });
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[0]);
+    });
+
+    it("does nothing for a press while the rows are an older text's, and starts anew on those of the new one", () => {
+      draw({ sections: chosen(), several: true, text: "skills", search: "skill", waiting: "all" });
+      key("Enter");
+      act(() => present(document.querySelector<HTMLButtonElement>(".palette__item"), "a row").click());
+      expect(onPick).not.toHaveBeenCalled();
+      draw({ sections: chosen(), several: true, text: "skills" });
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[0]);
+    });
+
+    it("takes no second press on a row whose pick is on its way", () => {
+      draw({ sections: chosen({ busy: true, chosen: false }), several: true });
+      key("Enter");
+      expect(onPick).not.toHaveBeenCalled();
+      expect(document.querySelector(".palette__item--active")?.getAttribute("aria-disabled")).toBe("true");
+    });
+  });
+
+  describe("with rows that arrive later", () => {
+    const active = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+    const late: PaletteSection = { title: "Found", items: Array.from({ length: 5 }, (_, i) => ({ value: `late-${i}`, name: `Late ${i}` })) };
+
+    it("keeps a highlight that was moved on its row, whatever comes over it", () => {
+      draw({ text: "skill", waiting: "first", read: false });
+      key("ArrowDown");
+      expect(active()).toBe("Ship the release");
+      draw({ text: "skill", sections: [late, ...SECTIONS] });
+      expect(active()).toBe("Ship the release");
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[1]);
+    });
+
+    it("goes back to the first once its row is gone, and for another text", () => {
+      draw({ text: "skill" });
+      key("ArrowDown");
+      draw({ text: "skill", sections: [late] });
+      expect(active()).toBe("Late 0");
+      key("ArrowDown");
+      draw({ text: "skills", sections: [late] });
+      expect(active()).toBe("Late 0");
+    });
+
+    it("takes no Enter on the first row before they came, unless it is surely that, and a click at once", () => {
+      draw({ text: "skill", waiting: "first", read: false });
+      key("Enter");
+      expect(onPick).not.toHaveBeenCalled();
+      act(() => present(document.querySelector<HTMLButtonElement>(".palette__item"), "a row").click());
+      expect(onPick).toHaveBeenCalledTimes(1);
+      const exact = { value: "task-9", name: "Exact", sure: true };
+      draw({ text: "9", waiting: "first", read: false, sections: [{ title: "Exact match", items: [exact] }] });
+      key("Enter");
+      expect(onPick).toHaveBeenLastCalledWith(exact);
+    });
+  });
+
+  it("names its keys, and over them says what the caller has to say", () => {
+    const foot = () => [document.querySelector(".palette__note")?.textContent, document.querySelector(".palette__keys")?.textContent];
+    expect(foot()).toEqual(["", "↑↓choose↵pickescclose"]);
+    draw({ several: true, note: "A link would close a cycle" });
+    expect(foot()).toEqual(["A link would close a cycle", "↑↓choose↵add or removeescdone"]);
   });
 });

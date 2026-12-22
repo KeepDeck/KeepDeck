@@ -4,8 +4,6 @@ import {
   beginSendAs,
   composerSendable,
   finishSend,
-  labelDraftAfter,
-  labelSendableAs,
   typeDraft,
 } from "./composer";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -27,13 +25,7 @@ describe("composer", () => {
     expect(finishSend(begun.state, false)).toEqual({ draft: "first", sending: null });
   });
 
-  it("the label field clears only what it sent, only when it landed", () => {
-    expect(labelDraftAfter("ui", "ui", true)).toBe("");
-    expect(labelDraftAfter("ui", "ui", false)).toBe("ui");
-    expect(labelDraftAfter("ui-kit", "ui", true)).toBe("ui-kit");
-  });
-
-  it("sends a draft the board measured as sendable, and a label it would keep as a word", () => {
+  it("sends a draft the board measured as sendable", () => {
     const typed = typeDraft(EMPTY_COMPOSER, "first");
     const measured = { kept: 5, cap: 4000, problem: null };
     expect(composerSendable(typed, measured)).toBe(true);
@@ -42,8 +34,5 @@ describe("composer", () => {
     const sent = present(beginSendAs(typed, true), "a send begun");
     expect(sent.body).toBe("first");
     expect(composerSendable(sent.state, measured)).toBe(false);
-    expect(labelSendableAs({ kept: "copy-edit", problem: null })).toBe(true);
-    expect(labelSendableAs({ kept: "", problem: null })).toBe(false);
-    expect(labelSendableAs(null)).toBe(false);
   });
 });

@@ -70,7 +70,7 @@ const hit = (over: Partial<SearchHit> = {}): SearchHit => ({
   title: "auth bug",
   transcriptPath: "/store/u-1.jsonl",
   mtime: 1752900000000,
-  snippet: "the [auth] bug",
+  snippet: "the \u0002auth\u0003 bug",
   ...over,
 });
 
@@ -366,6 +366,13 @@ describe("SessionsBrowser", () => {
     // First transcript page is a viewport fill (50); later pages come in 20s.
     expect(a.transcript).toHaveBeenCalledWith("claude", "/store/u-1.jsonl", 0, 50);
     expect(document.querySelector(".browser__turn--user")?.textContent).toBe("hello");
+  });
+
+  it("marks what the search found in a row's piece of text", async () => {
+    await mount(api([hit()]));
+    const piece = present(document.querySelector(".browser__snippet"), "the row's piece");
+    expect(piece.textContent).toBe("the auth bug");
+    expect([...piece.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["auth"]);
   });
 
   it("the WHOLE row opens the transcript; the action buttons stay their own targets", async () => {

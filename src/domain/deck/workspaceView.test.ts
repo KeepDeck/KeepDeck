@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backToCards, setViewField, unhidePaneView } from "./workspaceView";
+import { backToCards, foldGroups, forgetTeamFolds, setViewField, unhidePaneView } from "./workspaceView";
 
 describe("backToCards", () => {
   it("closes the team and drops the highlight, keeping the spotlight and the rest", () => {
@@ -20,6 +20,20 @@ describe("setViewField", () => {
     expect(setViewField({ a: { select: "p1", foldedEpics: ["u-1"] } }, "a", "select", undefined)).toEqual({ a: { foldedEpics: ["u-1"] } });
     expect(setViewField({ a: { select: "p1", extras: { future: 1 } } }, "a", "select", undefined)).toEqual({ a: { extras: { future: 1 } } });
     expect(setViewField({ a: { select: "p1" } }, "a", "select", undefined)).toEqual({});
+  });
+});
+
+describe("foldGroups / forgetTeamFolds", () => {
+  it("keeps each team's groups apart, folding nothing included", () => {
+    const one = foldGroups({}, "a", "team-1", ["todo"]);
+    expect(foldGroups(one, "a", "team-2", [])).toEqual({ a: { foldedGroups: { "team-1": ["todo"], "team-2": [] } } });
+  });
+
+  it("drops a gone team's groups alone, and the view with the last of them", () => {
+    const both = { a: { foldedGroups: { "team-1": ["todo"], "team-2": [] } } };
+    expect(forgetTeamFolds(both, "a", "team-2")).toEqual({ a: { foldedGroups: { "team-1": ["todo"] } } });
+    expect(forgetTeamFolds({ a: { foldedGroups: { "team-2": [] } } }, "a", "team-2")).toEqual({});
+    expect(forgetTeamFolds(both, "a", "team-3")).toBe(both);
   });
 });
 

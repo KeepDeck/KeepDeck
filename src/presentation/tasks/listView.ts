@@ -1,5 +1,6 @@
 /**
- * The tracker's list: a team's tasks in the tracker's one order
+ * The tracker's list: the tasks of a team, or of all of them, in the
+ * tracker's one order
  * (`queryView`), as ONE windowed list — a heading per status, then that
  * status's rows, the groups in `BOARD_ORDER`.
  *
@@ -12,7 +13,8 @@
  * stands under it — closed ones too, in the order of the
  * groups and then the tracker's one order — not in the groups of their own
  * statuses (task-297, layout B1). Its own fold, like a group's, hides its
- * tasks and keeps its row.
+ * tasks and keeps its row. A heading's number is still the tasks of its
+ * status, wherever they stand; its note says where the others are.
  *
  * Every row leads with the same gutter, so every row's columns stand on
  * one line whatever it is (task-320): an epic's fold sits in it, a task
@@ -24,9 +26,11 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
-import { compareViewsInStatus, matchesQuery, type TaskQuery } from "./queryView";
-import { statusMark, taskRowViewOf, type TaskRowView } from "./taskRowView";
-import { BOARD_ORDER, EPIC_FOLD_WORDS, STATUS_LABEL } from "./words";
+import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
+import { lastMovesOf } from "./taskAgeWords";
+import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
+import { countsOf, type ShownTeam } from "./teamOnScreen";
+import { BOARD_ORDER, DROP_ECHO_WORDS, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
  * group's drop frame it draws: the heading opens it (`top`), or is all
@@ -38,7 +42,14 @@ export interface ListHeading {
   key: string;
   status: TaskStatus;
   label: string;
-  count: number;
+  /** The tasks of this status: `21`, or `3 / 21` under a filter — those
+   * that match, of all. */
+  count: string;
+  /** What the number does not show: `· 2 wait on a blocker · 3 under 2
+   * epics`; null with nothing to add. */
+  note: string | null;
+  /** Nothing in it: no task to count and no row to draw. */
+  empty: boolean;
   folded: boolean;
   ring: StatusRingProps;
   edge: GroupEdge;
@@ -73,57 +84,68 @@ export type RowLeadView = Pick<ListRow, "fold" | "lead" | "leadClassName">;
 /** The task in flight, drawn as its row: its line and its gutter. */
 export interface RowInFlight extends RowLeadView {
   line: TaskRowView;
+  className: string;
 }
 
 export type ListItem = ListHeading | ListRow;
 
 /** The list's items over the board as its machine publishes it: `tasks`,
- * team `teamId`'s in any order. Every status's heading, always — an empty
+ * those of the teams `shown` in any order. Every status's heading, always — an empty
  * group with its 0 — and the rows of each open group: its tasks in the
- * order of the team's queue as the board publishes it, each epic with its
+ * order of the board's queue, each epic with its
  * tasks under it unless the epic is folded (`foldedEpics`, by uid). The
  * query keeps a task under its epic, the epic shown over it whether or not
- * it matches itself; a heading counts every row its group holds, an
- * epic's tasks included, folded or not. */
+ * it matches itself. A heading counts the tasks of its status, not the
+ * rows under it: the number is the board's own, the team card's, or the
+ * sum of theirs. */
 export function listViewOf(
   tasks: readonly TaskView[],
   board: HeldBoard,
-  teamId: string,
+  shown: readonly ShownTeam[],
   now: number,
-  query: TaskQuery,
+  query: Narrowing,
   folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
-  const queue = board.teams[teamId]?.queue ?? [];
-  const compare = (status: TaskStatus) => compareViewsInStatus(status, board.facts.open, queue);
+  const counts = countsOf(board, shown);
+  const { queue } = board;
+  const underEpic = byGroupThenQueue(board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
   const epicHere = (task: TaskView) => {
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
     return epic !== undefined && here.has(epic.head.uid) ? epic : null;
   };
-  // An epic's tasks, as the query shows them: by group, then queue order.
+  const context: RowContext = { query, lastMoves: lastMovesOf(board), shown };
+  // An epic's tasks, as the query shows them.
   const under = (epic: TaskView) =>
     tasks
-      .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task.head, query))
-      .sort((a, b) => BOARD_ORDER.indexOf(a.head.status) - BOARD_ORDER.indexOf(b.head.status) || compare(a.head.status)(a, b));
+      .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task, query))
+      .sort(underEpic);
   return BOARD_ORDER.flatMap((status): ListItem[] => {
+    const within = compareViewsInStatus(status, board.facts.open, queue);
     const tops = tasks
       .filter((task) => task.head.status === status && epicHere(task) === null)
       .map((task) => ({ task, kids: task.head.kind === "epic" ? under(task) : [] }))
-      .filter(({ task, kids }) => matchesQuery(task.head, query) || kids.length > 0)
-      .sort((a, b) => compare(status)(a.task, b.task));
-    const count = tops.reduce((sum, top) => sum + 1 + top.kids.length, 0);
+      .filter(({ task, kids }) => matchesQuery(task, query) || kids.length > 0)
+      .sort((a, b) => within(a.task, b.task));
     const isFolded = folded.has(status);
+    const own = tasks.filter((task) => task.head.status === status);
+    const all = counts?.[status] ?? 0;
+    const counted = narrows(query) ? own.filter((task) => matchesQuery(task, query)).length : all;
     const heading: ListHeading = {
       kind: "head",
       key: `head:${status}`,
       status,
       label: STATUS_LABEL[status],
-      count,
+      count: narrows(query) ? `${counted} / ${all}` : `${counted}`,
+      note: narrows(query) ? null : groupNote(own, epicHere, isFolded && board.facts.open.includes(status)),
+      empty: counted === 0 && tops.length === 0,
       folded: isFolded,
       ring: statusMark(status),
-      edge: isFolded || count === 0 ? "whole" : "top",
+      // By the rows drawn, never the number: a group's tasks may all stand
+      // under epics of other groups.
+      edge: isFolded || tops.length === 0 ? "whole" : "top",
     };
     if (isFolded) return [heading];
     const placed = tops.flatMap(({ task, kids }) => {
@@ -136,10 +158,68 @@ export function listViewOf(
     return [
       heading,
       ...placed.map(({ task, lead, fold }, at) =>
-        listRow(taskRowViewOf(task, board, now), status, task.head.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
+        listRow(taskRowViewOf(task, board, now, context), status, task.head.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
       ),
     ];
   });
+}
+
+/** What a group says of its own tasks beside their number: how many a
+ * blocker holds — of a folded group of open work, whose rows do not say it
+ * (`tellsHeld`) — then how many stand under an epic in another group. */
+function groupNote(own: readonly TaskView[], epicHere: (task: TaskView) => TaskView | null, tellsHeld: boolean): string | null {
+  const held = tellsHeld ? own.filter((task) => task.facts.openBlockers.length > 0).length : 0;
+  const elsewhere = own.flatMap((task) => {
+    const epic = epicHere(task);
+    return epic === null || epic.head.status === task.head.status ? [] : [epic.head.id];
+  });
+  const notes = [
+    ...(held > 0 ? [GROUP_NOTE_WORDS.held(held)] : []),
+    ...(elsewhere.length > 0 ? [GROUP_NOTE_WORDS.elsewhere(elsewhere.length, [...new Set(elsewhere)])] : []),
+  ];
+  return notes.length === 0 ? null : notes.map((note) => `· ${note}`).join(" ");
+}
+
+/** What of the person's the board took: row `id` dropped on `to`, or a task
+ * made there, as of the board's revision `rev`. */
+export interface Moved {
+  id: string;
+  to: TaskStatus;
+  rev: number;
+  /** Said though its row is seen there: made in an epic, whose card is what
+   * the person looks at. */
+  always?: boolean;
+}
+
+/** Where a task dropped on group `status`, or made in it, went, said in that
+ * group's heading. */
+export interface DropEcho {
+  status: TaskStatus;
+  words: string;
+}
+
+/** How long a heading says so. */
+export const DROP_ECHO_MS = 6_000;
+
+/** What the list says after a drop or a Create, asked of the `items` drawn from `board`
+ * once that board has the move (`later` until then): the group is folded,
+ * or the task stands under an epic in another. Null when its row is where
+ * it was put — but for one said `always` — and for a task that has moved on
+ * meanwhile. */
+export function dropEchoOf(moved: Moved, board: HeldBoard, shown: readonly ShownTeam[], items: readonly ListItem[]): DropEcho | "later" | null {
+  if (board.rev < moved.rev) return "later";
+  const task = viewOnScreen(board, moved.id, shown);
+  if (task?.head.status !== moved.to) return null;
+  const epic = viewOnScreen(board, task.facts.epic, shown);
+  if (epic && epic.head.status !== moved.to) return { status: moved.to, words: DROP_ECHO_WORDS.under(moved.id, epic.head.id) };
+  const folded = items.some((item) => item.kind === "head" && item.status === moved.to && item.folded);
+  return folded || moved.always ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
+}
+
+/** What a heading says beside its number: where a task just dropped on it
+ * went, before what it says of its group. */
+export function headingNote(heading: Pick<ListHeading, "status" | "note">, echo: DropEcho | null): string | null {
+  return echo?.status === heading.status ? `· ${echo.words}` : heading.note;
 }
 
 /** An epic's fold — kept by its uid — or null for a task that is no epic. */
@@ -180,17 +260,19 @@ function leadClassName(lead: RowLead): string {
 export function rowInFlightOf(
   drag: DragState,
   board: HeldBoard | null,
-  teamId: string | null,
+  shown: readonly ShownTeam[],
   now: number,
+  query: Narrowing,
   foldedEpics: ReadonlySet<string>,
 ): RowInFlight | null {
   if (drag.kind !== "dragging") return null;
   // A task on screen is on a board: none, and there is no task.
-  const task = viewOnScreen(board, drag.id, teamId);
+  const task = viewOnScreen(board, drag.id, shown);
   if (!task || board === null) return null;
   const fold = epicFold(task.head, foldedEpics);
   const lead: RowLead = fold === null ? "none" : "fold";
-  return { line: taskRowViewOf(task, board, now), fold, lead, leadClassName: leadClassName(lead) };
+  const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board), shown });
+  return { line, className: `${line.className} tasks__row--ghost`, fold, lead, leadClassName: leadClassName(lead) };
 }
 
 /** An item's identity in the windowed list — a task's id, a heading's
@@ -214,12 +296,12 @@ export function isListHeading(item: ListItem): item is ListHeading {
 }
 
 /** A heading's classes: its status's hue, and folded or open. */
-export function listHeadingClassName(heading: Pick<ListHeading, "status" | "folded" | "count">): string {
+export function listHeadingClassName(heading: Pick<ListHeading, "status" | "folded" | "empty">): string {
   return [
     "tasks__group",
     `tasks__group--${heading.status}`,
     heading.folded && "tasks__group--folded",
-    heading.count === 0 && "tasks__group--empty",
+    heading.empty && "tasks__group--empty",
   ]
     .filter(Boolean)
     .join(" ");
@@ -244,11 +326,8 @@ function listRow(
     fold,
     lead,
     leadClassName: leadClassName(lead),
-    // Its status's tone, cancelled, and the open one.
     className: [
-      "tasks__row",
-      `tasks__row--${line.tone}`,
-      line.cancelled && "tasks__row--cancelled",
+      line.className,
       open && "tasks__row--open",
       underEpic && "tasks__row--under-epic",
     ]
@@ -257,25 +336,58 @@ function listRow(
   };
 }
 
-/** The row J (down) or K (up) moves to from the open one, and no further
- * than the ends. With no open row in the list (none open, or it is
- * folded or filtered away), J starts at the first row and K at the last.
+/** The row the walk moves to from the open one, down (1) or up (-1), and
+ * no further than the ends. With no open row in the list (none open, or it
+ * is folded or filtered away) it goes on from the `focused` one, where a
+ * card just closed left the keyboard; with neither, down starts at the
+ * first row and up at the last.
  * Headings are passed over: a key moves between tasks. */
-export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1): string | null {
+export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1, focused: string | null = null): string | null {
   const rows = items.filter((item): item is ListRow => item.kind === "row");
   if (rows.length === 0) return null;
-  const at = rows.findIndex((row) => row.key === openId);
+  const placeOf = (key: string | null) => rows.findIndex((row) => row.key === key);
+  const open = placeOf(openId);
+  const at = open < 0 ? placeOf(focused) : open;
   if (at < 0) return (step === 1 ? rows[0] : rows[rows.length - 1]).key;
   return rows[Math.min(Math.max(at + step, 0), rows.length - 1)].key;
 }
 
-/** The keys that walk the list, and which way — a bare J or K only, and
- * never while a field has the keys (a comment, a label being typed): a
- * chord (with ⌘, Ctrl or Alt) is a shortcut's, a letter in a field is
- * text. */
-export function rowStepOf(key: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; inField: boolean }): 1 | -1 | null {
+/** A key press as the walk reads it. */
+export interface WalkKey {
+  /** The PHYSICAL key (`KeyboardEvent.code`): on a Cyrillic layout the J
+   * key types "о", and the walk must not depend on the layout. */
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  /** Pressed where text is typed. */
+  inField: boolean;
+  /** Something else has the arrows: it answered the press, or it is an
+   * open picker. */
+  taken: boolean;
+  /** Pressed in the open task's card. */
+  inCard: boolean;
+}
+
+/** The keys that walk the list, and which way: J and the down arrow, K and
+ * the up arrow — never while a field has the keys (a comment, a label being
+ * typed): a chord (with ⌘, Ctrl or Alt) is a shortcut's, a letter in a
+ * field is text. The arrows have other owners too: a picker walks its own
+ * options by them, and in the card they scroll it. */
+export function rowStepOf(key: WalkKey): 1 | -1 | null {
   if (key.metaKey || key.ctrlKey || key.altKey || key.inField) return null;
-  return key.key === "j" ? 1 : key.key === "k" ? -1 : null;
+  switch (key.code) {
+    case "KeyJ":
+      return 1;
+    case "KeyK":
+      return -1;
+    case "ArrowDown":
+      return key.taken || key.inCard ? null : 1;
+    case "ArrowUp":
+      return key.taken || key.inCard ? null : -1;
+    default:
+      return null;
+  }
 }
 
 /** A group's part in a drag in flight — the drag's own rule, asked of the

@@ -63,6 +63,7 @@ import { NotificationBell } from "../notifications/NotificationBell";
 import { TeamCrumb } from "./TeamCrumb";
 import { WorkspaceCrumb } from "./WorkspaceCrumb";
 import type { WorkspaceCrumbView } from "../../presentation/workspaceCrumbView";
+import type { BellPlaces } from "../../presentation/bellView";
 import { BAR_WORDS, type BarLevel } from "../../presentation/barView";
 import type { NeedsYouRow } from "../../presentation/needsYouView";
 import { UsageChips } from "../usage/UsageChips";
@@ -113,7 +114,8 @@ export interface DeckBarProps {
    *  delegated to the system. */
   notifications: {
     center: NotificationCenter;
-    onOpen(notification: Notification): void;
+    onOpen(notification: Notification): boolean;
+    places: BellPlaces;
   } | null;
 }
 
@@ -284,9 +286,7 @@ export function DeckBar({
                     label: contribution.entry.title,
                     onSelect: () => contribution.entry.run(),
                   }))}
-                >
-                  ⋯
-                </MenuButton>
+                />
               </Tooltip>
             )}
           </div>

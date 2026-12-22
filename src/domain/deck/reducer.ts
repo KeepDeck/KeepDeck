@@ -36,7 +36,7 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { findTeam, teamNameOf } from "./teams/collection";
+import { findTeam, teamNameOf, teamsOf } from "./teams/collection";
 import {
   createTeam,
   dissolveTeam,
@@ -49,6 +49,9 @@ import {
 import type { DeckAction } from "./reducerActions";
 import {
   backToCards,
+  foldGroups,
+  ALL_TEAMS,
+  forgetTeamFolds,
   hidePaneView,
   setViewField,
   unhidePaneView,
@@ -57,6 +60,7 @@ import {
 import { liveSpotlights, toggledSpotlight } from "./spotlights";
 
 export type { DeckAction } from "./reducerActions";
+export { ALL_TEAMS } from "./workspaceView";
 export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
 
 /**
@@ -337,6 +341,16 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setViewField(state.viewByWs, action.wsId, "foldedEpics", action.uids.length > 0 ? action.uids : undefined),
       );
+    case "setRecentTasks":
+      if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
+      return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));
+    case "setFoldedGroups": {
+      // A team's entry only while the workspace has the team; the list of
+      // all has its own whatever the teams.
+      const ws = state.workspaces.find((one) => one.id === action.wsId);
+      if (ws === undefined || (action.list !== ALL_TEAMS && !teamsOf(ws).some((team) => team.id === action.list))) return state;
+      return withView(state, foldGroups(state.viewByWs, action.wsId, action.list, action.groups));
+    }
     case "renamePane":
       return {
         ...state,
@@ -499,7 +513,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state.viewByWs[action.wsId]?.teamOpen === action.teamId
           ? backToCards(state.viewByWs, action.wsId)
           : state.viewByWs;
-      return { ...state, workspaces, viewByWs };
+      return { ...state, workspaces, viewByWs: forgetTeamFolds(viewByWs, action.wsId, action.teamId) };
     }
     case "setWorkspacePluginSlot":
       if (

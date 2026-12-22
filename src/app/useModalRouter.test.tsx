@@ -118,3 +118,54 @@ describe("the MCP servers dialog", () => {
     expect(router().mcpOpen).toBe(false);
   });
 });
+
+describe("the Tasks dialog's focus", () => {
+  it("is a task with its workspace: a door names both, one naming a task refocuses an open dialog, and closing forgets it", () => {
+    const { router } = mount();
+    act(() => void router().openTasks({ workspaceId: "ws-1", taskId: "task-7" }));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-1", taskId: "task-7" });
+    act(() => void router().openTasks({ workspaceId: "ws-2", taskId: "task-7" }));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    // The bar's door names none: what is open stays.
+    act(() => void router().openTasks());
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    act(() => router().closeTasks());
+    expect(router().tasksFocus).toBeNull();
+  });
+
+  it("opens on a team's board only when no dialog is up, and forgets the team on close", () => {
+    const { router } = mount();
+    const target = { workspaceId: "ws-1", teamId: "team-2" };
+    act(() => void router().openTeamBoard(target));
+    expect(router().tasksOpen).toBe(true);
+    expect(router().tasksTarget).toEqual(target);
+    act(() => expect(router().openTeamBoard({ workspaceId: "ws-1", teamId: "team-1" })).toBe(false));
+    expect(router().tasksTarget).toEqual(target);
+    act(() => router().closeTasks());
+    expect(router().tasksTarget).toBeNull();
+  });
+
+  it("keeps the workspace a notification took the person from, the first one, until the dialog closes", () => {
+    const { router } = mount();
+    act(() => void router().openTasks(null, { from: "ws-1", to: "ws-2" }));
+    expect(router().tasksCameFrom).toBe("ws-1");
+    act(() => void router().openTasks(null, { from: "ws-2", to: "ws-3" }));
+    expect(router().tasksCameFrom).toBe("ws-1");
+    act(() => router().closeTasks());
+    act(() => void router().openTasks());
+    expect(router().tasksCameFrom).toBeNull();
+  });
+
+  it("a board putting its task away leaves another workspace's open", () => {
+    const { router } = mount();
+    act(() => void router().openTasks({ workspaceId: "ws-1", taskId: "task-7" }));
+    // An answer still on its way as the workspace is switched comes through
+    // what ws-1's board was handed then, not through the latest render's.
+    const old = router().focusTask;
+    act(() => router().focusTask("ws-2", "task-7"));
+    act(() => old("ws-1", null));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    act(() => router().focusTask("ws-2", null));
+    expect(router().tasksFocus).toBeNull();
+  });
+});

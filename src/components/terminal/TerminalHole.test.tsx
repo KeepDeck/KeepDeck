@@ -41,6 +41,8 @@ function recordingSurface() {
 // The app's openers: a URL's browser, and the file-open chain, whose one
 // in-app opener passes on every file, so the system's takes it.
 const openUrl = vi.fn(async (_url: string) => {});
+/** The app's word on what a text names of its own: task-1 opens. */
+const openReference = vi.fn((key: string) => (key === "task-1" ? null : `${key} is nowhere`));
 const systemOpen = vi.fn(async (_path: string) => {});
 const declines = { pluginId: "viewer", entry: { id: "preview", label: "Preview", open: async () => false } };
 const fileOpen = createFileOpenManager(() => [declines], systemOpen, () => {});
@@ -72,7 +74,7 @@ describe("TerminalHole", () => {
       root.render(
         createElement(
           AppRuntimeProvider,
-          { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
+          { runtime: { fileOpen, openReference, shell: { openUrl, listApplications: async () => [] } } },
           createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalHole, { session, input, form, keyboard, cwd })),
         ),
       ),
@@ -145,6 +147,18 @@ describe("TerminalHole", () => {
     await act(async () => handed?.open({ kind: "path", target: "b.md" }, { x: 0, y: 0 }));
     expect(systemOpen).toHaveBeenLastCalledWith("/other/b.md");
     expect(said).toEqual(["hole 7"]);
+  });
+
+  it("hands what the app names to the app, never to a file's opener, and says at the click why it did not open", () => {
+    const { surface, calls } = recordingSurface();
+    render(surface, 7, "/wt");
+    systemOpen.mockClear();
+    act(() => calls[0]?.open({ kind: "reference", target: "task-1" }, { x: 1, y: 2 }));
+    expect(openReference).toHaveBeenLastCalledWith("task-1");
+    expect(host.querySelector(".pane-hint")).toBeNull();
+    act(() => calls[0]?.open({ kind: "reference", target: "task-99" }, { x: 1, y: 2 }));
+    expect(host.querySelector(".pane-hint")?.textContent).toBe("task-99 is nowhere");
+    expect(systemOpen).not.toHaveBeenCalled();
   });
 
   describe("its find bar", () => {

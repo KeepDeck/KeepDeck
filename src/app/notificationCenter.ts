@@ -1,15 +1,18 @@
 import {
   addNotification,
-  bannerCooldownKey,
+  bannerPause,
   bannerVerdict,
   clearNotifications,
   markAllRead,
   markRead,
   markReadWhere,
   seenInPlace,
+  type BannerPause,
   type Notification,
   type NotificationSeverity,
   type NotificationSource,
+  type NotificationWeight,
+  type TaskLine,
 } from "../domain/notifications";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { sendSystemNotification } from "../ipc/notify";
@@ -36,7 +39,13 @@ export interface NotifyInput {
   icon?: string;
   /** Defaults to `info`. */
   severity?: NotificationSeverity;
+  /** Defaults to `news`. */
+  weight?: NotificationWeight;
+  /** The pause between its banners, when it is not its source's own. */
+  pause?: BannerPause;
   source: NotificationSource;
+  /** What a line about a task is made of; see [`Notification.task`]. */
+  task?: TaskLine;
   /** Replace-not-stack key; see [`Notification.tag`]. */
   tag?: string;
 }
@@ -51,6 +60,9 @@ export interface NotificationCenter {
    * it shows the person what those entries were about. */
   markNotificationsReadWhere(match: (n: Notification) => boolean): void;
   clearAllNotifications(): void;
+  /** What the banner `id` told of, handed over once; null for one this run
+   * did not send, or sent too long ago. */
+  takeBanner(id: string): Notification | null;
   setSourceVisibilityProbe(
     probe: ((source: NotificationSource) => boolean) | null,
   ): void;
@@ -64,6 +76,17 @@ export interface NotificationCenter {
  * suppressed one. */
 const BANNER_COOLDOWN_KEYS_MAX = 512;
 
+/** How many banners sent are remembered for a click on one: macOS keeps them
+ * for as long as the person leaves them there. */
+const BANNERS_KEPT = 256;
+
+/** Drops the entry set first once `map` holds more than `max`. */
+function holdTo<T>(map: Map<string, T>, max: number): void {
+  if (map.size <= max) return;
+  const oldest = map.keys().next();
+  if (!oldest.done) map.delete(oldest.value);
+}
+
 /** Build one app-lifetime notification owner. Tests and embedded surfaces use
  * fresh instances instead of mutating a process singleton through reset-only
  * production API. */
@@ -72,6 +95,9 @@ export function createNotificationCenter(): NotificationCenter {
   let seq = 0;
   const listeners = new Set<() => void>();
   const lastBannerAt = new Map<string, number>();
+  /** What each banner sent told of, apart from the list: "system" mode has
+   * no list, and one cleared must not take the banner's answer with it. */
+  const banners = new Map<string, Notification>();
   /** Resolves whether a source is on screen right now; owned by the view root
    * (it knows the active workspace and pane visibility). Unset = not visible,
    * the direction that shows a possibly-redundant banner rather than
@@ -114,7 +140,8 @@ export function createNotificationCenter(): NotificationCenter {
       windowFocused: isWindowFocused(),
       sourceVisible: sourceVisible?.(input.source) ?? false,
     } as const;
-    const watched = seenInPlace(bannerCtx);
+    const weight = input.weight ?? "news";
+    const read = weight === "history" || seenInPlace(bannerCtx);
     seq += 1;
     const notification: Notification = {
       id: `ntf-${seq}`,
@@ -123,9 +150,10 @@ export function createNotificationCenter(): NotificationCenter {
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       severity: input.severity ?? "info",
       source: input.source,
+      ...(input.task !== undefined ? { task: input.task } : {}),
       tag: input.tag,
       at: now,
-      ...(watched ? { readAt: now } : {}),
+      ...(read ? { readAt: now } : {}),
     };
     // Honest delivery accounting: the return value states whether the user
     // was actually reached, channel by channel — callers that PERSIST a
@@ -136,13 +164,14 @@ export function createNotificationCenter(): NotificationCenter {
       emit();
       delivered = true;
     }
-    if (prefs.mode !== "app") {
-      const cooldownKey = bannerCooldownKey(notification);
+    if (prefs.mode !== "app" && weight !== "history") {
+      const pause = input.pause ?? bannerPause(notification, weight);
       const verdict = bannerVerdict({
         ...bannerCtx,
         now,
         // A miss is undefined — exactly the verdict's "never bannered".
-        lastBannerAt: lastBannerAt.get(cooldownKey),
+        lastBannerAt: lastBannerAt.get(pause.key),
+        pauseMs: pause.ms,
       });
       if (verdict === "seen-in-place") {
         // The user is looking at the source surface: the event announced
@@ -152,14 +181,17 @@ export function createNotificationCenter(): NotificationCenter {
         delivered = true;
       }
       if (verdict === "banner") {
-        lastBannerAt.delete(cooldownKey); // re-set → back of the order
-        lastBannerAt.set(cooldownKey, now);
-        if (lastBannerAt.size > BANNER_COOLDOWN_KEYS_MAX) {
-          const oldest = lastBannerAt.keys().next();
-          if (!oldest.done) lastBannerAt.delete(oldest.value);
-        }
+        lastBannerAt.delete(pause.key); // re-set → back of the order
+        lastBannerAt.set(pause.key, now);
+        holdTo(lastBannerAt, BANNER_COOLDOWN_KEYS_MAX);
+        // Not the entry's own id, which starts anew at every launch: a banner
+        // of an earlier run would open another one's.
+        const banner = crypto.randomUUID();
+        banners.set(banner, notification);
+        holdTo(banners, BANNERS_KEPT);
         // The OS banner has no icon slot of ours — the emoji rides the title.
         sendSystemNotification(
+          banner,
           notification.icon !== undefined
             ? `${notification.icon} ${notification.title}`
             : notification.title,
@@ -208,6 +240,12 @@ export function createNotificationCenter(): NotificationCenter {
     emit();
   }
 
+  function takeBanner(id: string): Notification | null {
+    const told = banners.get(id) ?? null;
+    banners.delete(id);
+    return told;
+  }
+
   /** Notify on every list change (the `useSyncExternalStore` contract). */
   function subscribeNotifications(listener: () => void): () => void {
     listeners.add(listener);
@@ -224,6 +262,7 @@ export function createNotificationCenter(): NotificationCenter {
     markAllNotificationsRead,
     markNotificationsReadWhere,
     clearAllNotifications,
+    takeBanner,
     setSourceVisibilityProbe,
   };
 }

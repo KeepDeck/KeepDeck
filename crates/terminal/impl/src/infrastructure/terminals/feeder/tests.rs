@@ -70,6 +70,7 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
             packer: Arc::new(Packer::start().expect("the packer's thread")),
             out: Arc::new(|_, _| ()),
             clipboard: Arc::new(Pasteboard::default()),
+            references: |_| Vec::new(),
             shown,
             closing: Arc::new(AtomicBool::new(false)),
         },

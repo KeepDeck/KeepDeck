@@ -26,6 +26,7 @@ import { enablingWords } from "../../presentation/tasks/boardWords";
 import { createEnablePolicy } from "../enablePolicy";
 import type { EnableStatus } from "../enableStatus";
 import { createBoardFeed, type BoardFeed, type BoardFeedDeps } from "./boardFeed";
+import { createBoardMemory } from "./boardMemory";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
@@ -52,8 +53,8 @@ export interface TasksFeatureDeps {
 }
 
 export interface TasksFeature {
-  /** The boards as a person's surfaces reach them: the feed, and the doors
-   * they ask through — one object for the page's life. */
+  /** The boards as a person's surfaces reach them: the feed, the doors
+   * they ask through and what is kept for them — one object for the page's life. */
   access: BoardAccess;
   /** Whether the boards are on, and the signal that they were switched —
    * and nothing else of them. */
@@ -74,6 +75,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
   const { doors } = deps;
 
   const feed: BoardFeed = createBoardFeed(deps.channel);
+  const memory = createBoardMemory(feed);
   // The page subscribes once in its life, the boards on or off.
   feed.start().catch((error: unknown) => {
     deps.channel.warn(`tasks: the page could not subscribe to the boards — ${errorMessage(error)}`);
@@ -122,12 +124,15 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
       doors: {
         intent: doors.intent,
         task: doors.task,
+        newBlockers: doors.newBlockers,
+        search: doors.search,
         measure: doors.measure,
         measureLabel: doors.measureLabel,
         status: doors.status,
         restoreBackup: doors.restoreBackup,
         startEmpty: doors.startEmpty,
       },
+      memory,
       warn: deps.channel.warn,
     },
     boards: {

@@ -1,5 +1,13 @@
 import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
+import { cameFromAfter, focusAfter, type BoardTarget, type TaskFocus } from "../presentation/tasks/dialogState";
+
+/** A door that brings a workspace on screen with its dialog: the workspace on
+ * screen `from` which it does, and the one it brings. */
+export interface Arrival {
+  from: string | null;
+  to: string;
+}
 
 /**
  * THE owner of the app-surface dialog layer: which of the seven exclusive
@@ -29,8 +37,14 @@ export function useModalRouter({
   const [mcpOpen, setMcpOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  /** The task the dialog should land on, when a door named one. */
-  const [tasksFocus, setTasksFocus] = useState<string | null>(null);
+  /** The task the dialog should land on, when a door named one — with its
+   * workspace, as the one on screen can change under the dialog. */
+  const [tasksFocus, setTasksFocus] = useState<TaskFocus | null>(null);
+  /** The team whose board a door opened, when it named one. */
+  const [tasksTarget, setTasksTarget] = useState<BoardTarget | null>(null);
+  /** The workspace on screen before a notification brought another one with
+   * the dialog: where its Back leads. */
+  const [tasksCameFrom, setTasksCameFrom] = useState<string | null>(null);
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
   /** The workspace the window shows, when a door named one. */
   const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
@@ -86,24 +100,46 @@ export function useModalRouter({
   /** Tasks, the Stats shape: a deep link naming a task while the dialog is
    * already open refocuses it instead of being swallowed; closing forgets
    * the focus. */
-  const openTasks = (taskId?: string | null): boolean => {
+  const canOpenTasks = tasksOpen || canOpenDialog;
+  const openTasks = (focus?: TaskFocus | null, arrival?: Arrival): boolean => {
+    if (!canOpenTasks) return false;
+    if (arrival) setTasksCameFrom((kept) => cameFromAfter(kept, arrival.from, arrival.to));
     if (tasksOpen) {
-      if (taskId) setTasksFocus(taskId);
+      if (focus) setTasksFocus(focus);
       return true;
     }
-    if (!canOpenDialog) return false;
-    setTasksFocus(taskId ?? null);
+    setTasksFocus(focus ?? null);
     setTasksOpen(true);
     return true;
+  };
+  /** Tasks on a team's board. A door of its own, not a form of `openTasks`:
+   * the card that asks lies under every dialog, so it never finds one open. */
+  const openTeamBoard = (target: BoardTarget): boolean => {
+    if (!canOpenDialog) return false;
+    setTasksTarget(target);
+    setTasksOpen(true);
+    return true;
+  };
+  /** Tasks on `focus`, in the place of the Artifacts window: one step, as a
+   * door asked while another window is up opens nothing. */
+  const openTasksFromArtifacts = (focus: TaskFocus): void => {
+    if (!artifactsOpen || transactionOpen) return;
+    setArtifactsOpen(false);
+    setTasksFocus(focus);
+    setTasksOpen(true);
   };
   const closeTasks = () => {
     if (transactionOpen) return;
     setTasksOpen(false);
+    setTasksTarget(null);
     setTasksFocus(null);
+    setTasksCameFrom(null);
   };
   /** The dialog's own selection moves through the same seam the deep link
-   * uses, so one owner holds which task is open. */
-  const focusTask = (taskId: string | null) => setTasksFocus(taskId);
+   * uses, so one owner holds which task is open. It names the workspace of
+   * the board that asked: an answer can land after another took its place. */
+  const focusTask = (workspaceId: string, taskId: string | null) =>
+    setTasksFocus((now) => focusAfter(now, workspaceId, taskId));
 
   /** The Workspaces window, the Tasks shape: a door naming a workspace while
    * the window is open refocuses it; closing forgets the focus. */
@@ -167,7 +203,13 @@ export function useModalRouter({
     closeArtifacts,
     tasksOpen,
     tasksFocus,
+    tasksTarget,
+    tasksCameFrom,
+    /** Whether `openTasks` would open or refocus the dialog now. */
+    canOpenTasks,
     openTasks,
+    openTeamBoard,
+    openTasksFromArtifacts,
     closeTasks,
     focusTask,
     workspacesOpen,

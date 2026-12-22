@@ -2,7 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { artifactChanges } from "../../app/testing";
+import { artifactChanges, boardRig } from "../../app/testing";
+import { AppRuntimeProvider } from "../../app/runtimeContext";
+import { shownAt } from "../../presentation/tasks/published.test-support";
 import type { ArtifactMetaRow } from "../../app/artifacts/registryRead";
 import {
   installResizeObserver,
@@ -42,6 +44,10 @@ const row = (id: string, over: Partial<ArtifactMetaRow> = {}): ArtifactMetaRow =
   ...over,
 });
 
+/** The workspace's boards, and the way from here to one of their tasks. */
+let boards: ReturnType<typeof boardRig>;
+const onOpenTask = vi.fn();
+
 let host: HTMLDivElement;
 let root: Root;
 // The list is windowed, and happy-dom computes no geometry: without a
@@ -64,12 +70,14 @@ const render = (
   activeWs: { id: string; name: string } | null = { id: "ws-1", name: "KeepDeck" },
 ) => {
   act(() =>
-    root.render(createElement(ArtifactsDialog, { activeWs, reads, onClose: () => {} })),
+    root.render(createElement(AppRuntimeProvider, { runtime: { tasks: boards.access } }, createElement(ArtifactsDialog, { activeWs, reads, onOpenTask, onClose: () => {} }))),
   );
 };
 const settle = () => act(async () => {});
 
 beforeEach(() => {
+  boards = boardRig();
+  onOpenTask.mockClear();
   installResizeObserver();
   restoreViewport = pinListViewport("artifacts__body", 600);
   document.body.innerHTML = "";
@@ -99,6 +107,22 @@ afterEach(() => {
 });
 
 describe("ArtifactsDialog", () => {
+  it("names the tasks that hold an artifact under its row, each a way to that task, and says nothing of one no task holds", async () => {
+    // The last life: task-5 carries kd-tasks.
+    listed.mockResolvedValue([row("kd-tasks"), row("auth-flow")]);
+    render();
+    act(() => boards.feed.switched(true));
+    act(() => boards.publish(shownAt(4, 27)));
+    await settle();
+    const lines = Array.from(document.querySelectorAll(".artifacts__tasks"));
+    expect(lines.map((line) => line.textContent)).toEqual(["task-5"]);
+    expect(lines[0]?.closest(".artifacts__item")?.textContent).toContain("The kd-tasks");
+    act(() => present(lines[0]?.querySelector("button"), "task-5's tag").click());
+    expect(onOpenTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-5");
+    // The artifact itself was not opened by it.
+    expect(resolved).not.toHaveBeenCalled();
+  });
+
   it("gives each row its identity, not its address", async () => {
     // A url is what dies on restart, so a row does not show one at all —
     // its id and its version count are what it says.

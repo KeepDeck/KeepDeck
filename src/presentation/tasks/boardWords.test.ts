@@ -21,27 +21,29 @@ import {
   storeErrorWords,
   unreadWords,
 } from "./boardWords";
-import { notAppliedWords, refusalWords } from "./refusalWords";
+import { notAppliedWords, refusalWords, type AgentReader } from "./refusalWords";
+
+const AGENT: AgentReader = { kind: "agent", address: "impl-1", runners: ["lead"], open: ["todo"], creating: false };
 import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
 
 describe("the banner over how a board stands with its store", () => {
   it("says a store that takes no write first, then a refused write and whether it is tried again", () => {
     expect(savingBanner({ kind: "saved" })).toBeNull();
     expect(savingBanner({ kind: "owed", fault: null, store: null, retrying: true })).toBeNull();
-    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: "damaged", retrying: true })).toBe(readOnlyBanner(conditionWords("damaged")));
-    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: null, retrying: true })).toBe(unsavedBanner(notSavedWords({ code: "busy" })));
+    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: "damaged", retrying: true })).toEqual({ tone: "alarm", words: readOnlyBanner(conditionWords("damaged")) });
+    expect(savingBanner({ kind: "owed", fault: { code: "busy" }, store: null, retrying: true })).toEqual({ tone: "neutral", words: unsavedBanner(notSavedWords({ code: "busy" })) });
     const invalid: NotSaved = { code: "invalid", detail: "a bad row" };
-    expect(savingBanner({ kind: "owed", fault: invalid, store: null, retrying: false })).toBe(stuckBanner(notSavedWords(invalid)));
+    expect(savingBanner({ kind: "owed", fault: invalid, store: null, retrying: false })).toEqual({ tone: "alarm", words: stuckBanner(notSavedWords(invalid)) });
     expect(notSavedWords(invalid)).toBe("the task database refused it as malformed (a bad row)");
   });
 });
 
 describe("a refusal the board hands over", () => {
   it("is said by its own family: the board's, or its rules'", () => {
-    expect(refusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
-    expect(refusalWords({ kind: "read-only", condition: "pending" })).toBe(boardRefusalWords({ kind: "read-only", condition: "pending" }));
-    expect(refusalWords({ kind: "self-blocker" })).toBe("a task cannot block itself");
-    expect(refusalWords({ kind: "blank", field: "title" })).toBe("title must not be blank");
+    expect(refusalWords({ kind: "unknown-task", id: "task-9" }, AGENT)).toBe("no such task: task-9");
+    expect(refusalWords({ kind: "read-only", condition: "pending" }, AGENT)).toBe(boardRefusalWords({ kind: "read-only", condition: "pending" }));
+    expect(refusalWords({ kind: "self-blocker" }, AGENT)).toBe("a task cannot block itself");
+    expect(refusalWords({ kind: "blank", field: "title" }, AGENT)).toBe("title must not be blank");
   });
 });
 
@@ -154,9 +156,9 @@ describe("the words for the boards' codes", () => {
   });
 
   it("say an intent not applied: its refusal, the boards off, and whether what was never answered may be done", () => {
-    expect(notAppliedWords({ kind: "refused", refusal: { kind: "blank", field: "title" } })).toBe(refusalWords({ kind: "blank", field: "title" }));
-    expect(notAppliedWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
-    expect(notAppliedWords({ kind: "not-sent" })).toContain("nothing was done");
-    expect(notAppliedWords({ kind: "unanswered" })).toContain("it may have been done");
+    expect(notAppliedWords({ kind: "refused", refusal: { kind: "blank", field: "title" } }, AGENT)).toBe(refusalWords({ kind: "blank", field: "title" }, AGENT));
+    expect(notAppliedWords({ kind: "off" }, AGENT)).toBe(TASKS_OFF_WORDS);
+    expect(notAppliedWords({ kind: "not-sent" }, AGENT)).toContain("nothing was done");
+    expect(notAppliedWords({ kind: "unanswered" }, AGENT)).toContain("it may have been done");
   });
 });

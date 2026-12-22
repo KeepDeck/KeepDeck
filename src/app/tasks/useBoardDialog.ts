@@ -10,68 +10,135 @@
  * recovered from is the store's own answer, asked while its facts say it is
  * not ready; restoring is the person's act, confirmed.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
+import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
-import { teamsOf, type Workspace } from "../../domain/deck";
+import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
+import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
+import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
-import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
-  boardWithFoldIn,
   epicFoldsAfterOn,
-  findsNothing,
+  foundByKey,
+  narrows,
+  nothingFoundOf,
+  searchNotes,
+  agentAmong,
+  tellText,
+  toHandOver,
+  initialScreen,
+  placeToOpen,
+  focusOn,
+  groupFoldsAfterOn,
   listViewOf,
   newTaskFormViewOf,
   queryOn,
   queryToolbarView,
+  layerOn,
+  filterOpen,
+  assigneeChoices,
+  filterPick,
+  type FilterChange,
+  startingTeam,
+  teamPick,
+  newTaskTeamPick,
+  newTaskBegunOn,
+  formTeamOf,
+  choiceKey,
+  choiceOf,
+  labelsOf,
+  isShown,
+  teamsShown,
+  type NewTaskBegun,
+  teamPickOpen,
+  spotlightText,
+  isStep,
+  foundActsPick,
+  foundOn,
+  foundPickOf,
+  shownLayer,
+  directValues,
+  taskActs,
+  spotlightView,
+  layerOpen,
+  type SpotlightPick,
+  type TasksKey,
+  type TextAnswer,
+  type BoardTarget,
+  type ScreenAction,
+  type ScreenOutcome,
+  plannedAct,
+  formPickOn,
   restoreConfirm,
   restoreView,
+  returnPlace,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
+  trailOn,
+  trailTarget,
+  trailViewOf,
   viewOnScreen,
   wideView,
+  type CardLayer,
+  type CardField,
+  type FormPick,
+  type NotDone,
+  type PaletteKind,
+  type TaskFocus,
+  type TrailPlace,
+  type TrailStep,
+  type Touched,
+  type Written,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
-import { storeErrorWords } from "../../presentation/tasks/boardWords";
-import { isStoreError } from "../../ipc/tasks";
+import { isNotRead, isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
+import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
-import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
-import { addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
-import { assigneeOf, newTaskOf, pickedOrNone, type TaskDraft } from "../../presentation/tasks/formDraft";
-import { notAppliedWords } from "../../presentation/tasks/refusalWords";
-import { savingBanner } from "../../presentation/tasks/words";
-import { personCaller } from "./boardCaller";
+import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
+import { pickedChange } from "../../presentation/tasks/changes";
+import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
+import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
+import { personCaller, teamRoster } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
+import type { BoardMemory } from "./boardMemory";
 import {
-  useBoardError,
+  useActRefusal,
   useBoardPosture,
   useBoardScreen,
-  useOneCopy,
+  useDropEcho,
+  useOneSend,
   useRowDrag,
   useRowWalk,
+  useWindowKeys,
   useTaskArtifacts,
-  type EpicFolds,
-  type Written,
+  type BoardFolds,
 } from "./boardDialogParts";
-import { refusalOf, tasksEnableStatus } from "./enableStatus";
+import { useSettings } from "../useSettings";
+import { tasksDoorOpen } from "./door";
+import type { PaneDoors } from "./tasksDoors";
+import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
+import { useCountOpened, type RecentTasks } from "./useRecentTasks";
+import { useTaskSearch } from "./useTaskSearch";
 
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
@@ -80,6 +147,12 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
+  /** What a task made now on `team`, under `epic` or none, could wait on;
+   * refused with a `NotRead`. */
+  newBlockers(ws: string, team: string, epic: string | null): Promise<Answered<string[]>>;
+  /** A person's search of the tasks of `ws`, every team's; refused with a
+   * `NotRead`. */
+  search(ws: string, query: string): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -100,11 +173,18 @@ export interface BoardDoors {
 export interface BoardAccess {
   feed: BoardFeed;
   doors: BoardDoors;
+  /** What is kept for the person while the dialog is closed. */
+  memory: BoardMemory;
   warn(message: string): void;
 }
 
 /** An intent applied, as its answer says. */
 type Applied = Extract<Asked, { kind: "applied" }>;
+
+const notDone = (why: NotDone): Written => ({ ok: false, why });
+
+/** An act on `field` of `taskId`'s card, or on the task whole. */
+const onTask = (taskId: string, field: CardField | null): Touched => ({ act: "task", taskId, field });
 
 /** What the person can recover the task database from while the store's
  * facts say it cannot be used (`storeUnusable`): the store's own answer,
@@ -167,147 +247,495 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
 export function useBoardDialog(
   access: BoardAccess,
   workspace: Workspace | null,
-  /** The stage's open team as the dialog mounts — the screen's first
-   * choice; later values are not read. */
-  stageTeam: string | null,
-  focus: string | null,
-  onFocus: (taskId: string | null) => void,
+  /** The team the dialog's door named and the one the stage has open, as
+   * the board opens; later values are not read. */
+  openedOn: { target: BoardTarget | null; stageTeam: string | null },
+  /** The task the dialog is on, of whichever workspace it was opened in. */
+  dialogFocus: TaskFocus | null,
+  /** The board of `workspaceId` opened a task, or put its own away. */
+  onFocus: (workspaceId: string, taskId: string | null) => void,
   /** The dialog's own close — what an Escape with nothing left to peel does. */
   onClose: () => void,
+  panes: PaneDoors,
   now: number,
   /** The artifacts registry as this surface may read it — for the open
    * task's attachments. */
   artifactReads: ArtifactsRegistryReadPort,
-  epicFolds: EpicFolds,
+  boardFolds: BoardFolds,
+  recentTasks: RecentTasks,
+  /** The dialog's own node: a key pressed under a layer over it is not its. */
+  surface: RefObject<HTMLElement | null>,
 ) {
   const { feed, doors } = access;
   const workspaceId = workspace?.id ?? null;
+  const focus = focusOn(dialogFocus, workspaceId);
+  const focusHere = useCallback(
+    (taskId: string | null) => {
+      if (workspaceId !== null) onFocus(workspaceId, taskId);
+    },
+    [onFocus, workspaceId],
+  );
   const view = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.view(workspaceId)));
   const refused = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.refused(workspaceId)));
   const on = useSyncExternalStore(feed.subscribe, feed.on);
   // The dialog shows the workspace: the feed opens its board while the
   // boards are on, now and at each turn-on.
   useEffect(() => (workspaceId === null ? undefined : feed.watch(workspaceId)), [feed, workspaceId]);
-  const enableRefusal = refusalOf(useSyncExternalStore(tasksEnableStatus.subscribe, tasksEnableStatus.last, tasksEnableStatus.last));
+  const enableRefusal = useTasksEnableRefusal();
+  const wanted = tasksDoorOpen(useSettings());
   /** The way out a database that cannot be used offers, or null. */
   const offer = restoreView(useStoreRecovery(access), now);
 
-  const teams = workspace ? teamsOf(workspace) : [];
-  const { screen, run, onScreen } = useBoardScreen(stageTeam, onFocus, onClose);
+  const deckTeams = workspace?.teams;
+  /** The teams the deck has, by name: the same until one of them changes. */
+  const teams = useMemo(() => teamsOf({ teams: deckTeams }).map(({ id, name }) => ({ id, name })), [deckTeams]);
+  const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
+  // Asked once, as the board opens: what it starts on, and the place
+  // left there that the person comes back to.
+  const [start] = useState(() => {
+    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read() };
+    const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team) };
+  });
+  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place), focusHere, onClose);
+  // Its task is the router's to hold, given before the board is first seen;
+  // and the place is gone back to once.
+  const arrives = useRef(true);
+  useLayoutEffect(() => {
+    if (!arrives.current || workspaceId === null) return;
+    arrives.current = false;
+    access.memory.leftPlace(workspaceId).forget();
+    if (start.place !== null && start.place.taskId !== null) focusHere(start.place.taskId);
+  }, [access, workspaceId, start, focusHere]);
+  const keyboard = useBoardFocus(surface, focus ?? start.place?.taskId ?? null);
+  const { note, owe } = keyboard;
+  const run = useCallback(
+    (action: ScreenAction): ScreenOutcome => {
+      note(action);
+      const outcome = step(action);
+      owe(outcome.focusOn);
+      return outcome;
+    },
+    [step, note, owe],
+  );
   const { chosenTeam, composing, hover } = screen;
-  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus);
-  const { error, setError, write } = useBoardError();
-  const { copying, copy } = useOneCopy();
-  const { folded, foldedEpics, folds, keepPosture } = useBoardPosture(epicFolds);
+  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
+  const { sending: copying, send: sendCopy } = useOneSend();
+  const { sending: transferring, send: sendTransfer } = useOneSend();
+  const { sending: telling, send: sendTelling } = useOneSend();
   const openArtifactAt = useArtifactOpener();
 
   const held = heldBoard(view);
-  // The team on screen follows the task the dialog is on, then the choice.
+  // What is on screen follows the task the dialog is on, then the choice.
   const focused = held && focus !== null ? taskByKey(held, focus) : undefined;
-  const teamId = teamOnScreen(
-    teams.map((team) => team.id),
-    chosenTeam,
-    focused?.head.teamId ?? null,
+  const choice = teamOnScreen(teamIds, chosenTeam, focused?.head.teamId ?? null);
+  const listKey = choiceKey(choice);
+  /** The teams whose tasks are on screen. */
+  const shown = useMemo(() => teamsShown(teams, listKey === null ? null : choiceOf(listKey, teamIds)), [teams, teamIds, listKey]);
+  const posture = useBoardPosture(boardFolds, listKey);
+  // The task they opened, by the router: a card gone while its board is read
+  // again is not one put away.
+  const { refusal, act, withdrawn, dismiss } = useActRefusal({ task: focus, team: listKey, composing });
+  useEffect(
+    () =>
+      feed.listen((landed) => {
+        if (landed.kind === "withdrawn" && landed.ws === workspaceId) withdrawn(landed.notices);
+      }),
+    [feed, workspaceId, withdrawn],
   );
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
-    onScreen.current = teamId;
+    onScreen.current = choice;
   });
-  const caller = useMemo(() => (workspace && teamId !== null ? personCaller(workspace, teamId) : null), [workspace, teamId]);
-  const roster = useMemo(() => caller?.roster ?? [], [caller]);
-  const query = queryOn(screen, teamId);
-  const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
+  // Whatever brought it on screen, it is the one shown last.
+  useEffect(() => {
+    const last = listKey === null ? null : choiceOf(listKey, teamIds);
+    if (workspaceId !== null && last !== null) access.memory.lastTeam(workspaceId).keep(last);
+  }, [access, workspaceId, listKey, teamIds]);
+  /** The roles on the teams on screen, each once. */
+  const roster = useMemo(() => (workspace ? [...new Set(shown.flatMap((team) => teamRoster(workspace, team.id)))] : []), [workspace, shown]);
+  /** Where a role of the team `of` works, as the deck has it now. */
+  const agentsOf = (of: string | null) => {
+    const members = workspace && of !== null ? membersOf(workspace, of) : [];
+    return (role: string) => agentAmong(members, role);
+  };
+  const query = queryOn(screen, listKey);
+  const searched = useTaskSearch(access, workspaceId, query.text, held);
+  const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
+  // Narrowed, the list starts open whole, and what is shut in it is not kept.
+  const narrowed = narrows(narrowing);
+  const folded = narrowed ? screen.queryFolds : posture.folded;
+  const foldedEpics = narrowed ? screen.queryFolds : posture.foldedEpics;
+  // The person's folds of either list, as one token.
+  const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
+  const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
-  /** An intent asked as the person; whether it was applied. Refused, or
-   * not decided, it says why in the dialog's line of error. */
+  /** Who asks for `op` on the task `id`: the act goes to the roles of the
+   * task's own team, a new task's being the one it is made on — never to
+   * those of the team on screen, which may be another or all of them. One no
+   * longer on the board is any team's: the board says so. Nobody while there
+   * is no team: there is no board to ask then. */
+  const callerOf = useCallback(
+    (id: string | null, op: Op) => {
+      if (workspace === null || shown.length === 0) return null;
+      const board = heldBoard(feed.view(workspace.id));
+      const own = op.kind === "create" ? op.task.teamId : board && id !== null ? taskByKey(board, id)?.head.teamId : undefined;
+      return personCaller(workspace, own ?? shown[0].id);
+    },
+    [feed, workspace, shown],
+  );
+  /** An intent asked as the person, from what they `touched`; what became of
+   * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
-    (op: Op, then?: (applied: Applied) => void): Promise<boolean> => {
-      if (caller === null) return Promise.resolve(false);
-      return write(async (): Promise<Written> => {
+    (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
+      act(touched, async () => {
+        const caller = callerOf(touched.taskId, op);
+        if (caller === null) return notDone({ kind: "not-sent" });
         let asked: Asked;
         try {
           asked = await doors.intent(caller.source, caller.asker, caller.roster, op);
         } catch (thrown: unknown) {
           // No code: whether it was done is not known, and the log says why.
           access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);
-          return { ok: false, words: notAppliedWords({ kind: "unanswered" }) };
+          return notDone({ kind: "unanswered" });
         }
-        if (asked.kind !== "applied") return { ok: false, words: notAppliedWords(asked) };
+        if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
-      });
-    },
-    [access, caller, doors, write],
+      }),
+    [access, act, callerOf, doors],
   );
-  const change = useCallback((id: string, changes: TaskChange[]) => intend({ kind: "change", id, changes }), [intend]);
+  /** A change of the task whose card, or row, the person has in hand. */
+  const change = useCallback(
+    (id: string, field: CardField, asked: TaskChange, then?: (applied: Applied) => void) =>
+      intend(onTask(id, field), { kind: "change", id, changes: [asked] }, then),
+    [intend],
+  );
+  /** What an act asks of others than the board. What breaks there with no
+   * code of its own is `broken`, and what it said is the log's. */
+  const attempt = (touched: Touched, broken: NotDone, work: () => Promise<unknown>) =>
+    void act(touched, async () => {
+      try {
+        await work();
+        return { ok: true };
+      } catch (thrown: unknown) {
+        // Only the store answers in the store's codes.
+        if (touched.act === "restore" && isStoreError(thrown)) return notDone({ kind: "store", error: thrown });
+        access.warn(`tasks: ${broken.kind} — ${errorMessage(thrown)}`);
+        return notDone(broken);
+      }
+    });
 
   const rowDrag = useRowDrag(
     {
-      targetsOf: (id) => {
-        const task = viewOnScreen(held, id, teamId);
-        return task ? new Set(task.facts.moves) : null;
+      movesOf: (id) => {
+        const task = viewOnScreen(held, id, shown);
+        return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, foldedEpics),
-      move: (id, to) => void change(id, [{ kind: "status", to }]),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing, foldedEpics),
+      move: (id, to) => {
+        dropped.forget();
+        void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
+      },
     },
     run,
   );
 
   const ladder = tasksLadderOf({
     workspaceId,
-    hasTeam: teamId !== null,
+    hasTeam: choice !== null,
+    wanted,
     ownerUp: on,
     enableRefusal,
     view,
     refused,
-    taskCount: teamTasks.length,
+    taskCount: listed.length,
   });
 
-  const open = viewOnScreen(held, focus, teamId);
+  const open = viewOnScreen(held, focus, shown);
+  const openTeam = open?.head.teamId ?? null;
+  const seats = useMemo(() => (workspace && openTeam !== null ? seatsOnTeam(workspace, openTeam) : []), [workspace, openTeam]);
   const opened = useOpenTask(access, workspaceId, open?.head ?? null);
-  const detail =
-    open && held
-      ? taskDetailViewOf(
-          open,
-          {
-            details: opened?.details() ?? null,
-            links: opened?.links() ?? null,
-            candidates: opened?.candidates() ?? {},
-            refused: opened?.refused() ?? null,
-          },
-          held,
-          roster,
-          now,
-          knownArtifacts,
-          screen.activityOpen,
-          teams,
-        )
-      : null;
+  const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
+    held &&
+    taskDetailViewOf(
+      task,
+      {
+        details: read?.details() ?? null,
+        links: read?.links() ?? null,
+        candidates: read?.candidates() ?? {},
+        plan: read?.plan() ?? null,
+        refused: read?.refused() ?? null,
+      },
+      held,
+      inTeam,
+      now,
+      knownArtifacts,
+      screen.activityOpen,
+      teams,
+      shown.length > 1,
+    );
+  const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
+  // One the spotlight found, changed without being opened.
+  const foundLayer = foundOn(screen);
+  const found = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const foundRead = useOpenTask(access, workspaceId, found?.head ?? null);
+  const foundCard = found && workspace ? cardOf(found, foundRead, teamRoster(workspace, found.head.teamId)) : null;
   // Stable by identity between renders that change nothing it shows: the
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
+  const openUid = open?.head.uid ?? null;
+  // For an answer that comes late: what is open by then.
+  const openNow = useRef(openId);
+  useLayoutEffect(() => {
+    openNow.current = openId;
+  });
+  const { memory } = access;
+  const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
+  const layer = layerOn(screen, detail);
+  // A confirm says what its act would do as the board stands, all the while.
+  const planned = plannedAct(layer);
+  useEffect(() => opened?.planFor(planned), [opened, planned]);
+  const foundShown = foundCard && foundLayer?.layer ? shownLayer(foundLayer.layer, foundCard) : null;
+  const foundPlanned = plannedAct(foundShown);
+  useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
+  const formPick = formPickOn(screen);
+  const filterPicked = filterOpen(screen);
+  const choosingTeam = teamPickOpen(screen);
+  const newTaskBegun = newTaskBegunOn(screen);
+  const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
+  const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
+  // Once for each time a task was asked for, when it is on screen: the
+  // router's focus is a new one each time, for the same task too. A redraw or
+  // a board read again asks for nothing, and closes no window.
+  const answered = useRef<TaskFocus | null>(null);
+  useEffect(() => {
+    if (openId === null || answered.current === dialogFocus) return;
+    answered.current = dialogFocus;
+    run({ type: "named", id: openId });
+  }, [run, openId, dialogFocus]);
+  // A link, the board or the deck may change these by itself.
+  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
+  const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(
-    () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
-    [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
+    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId, foldedEpics) : []),
+    [held, listed, shown, now, narrowing, folded, openId, foldedEpics],
   );
-  useRowWalk(screen, listItems, openId, run);
-  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, teamId, screen.composeEpic) : null;
+  useRowWalk(surface, screen, listItems, openId, run);
+  useCountOpened(recentTasks, openUid, held);
+  const searchable = held !== null && choice !== null;
+  const onWindowKey = useCallback(
+    (key: TasksKey) => {
+      if (key === "find") run({ type: "find" });
+      else if (searchable) run({ type: "openLayer", task: null, layer: { kind: "spotlight", text: "" } });
+    },
+    [run, searchable],
+  );
+  useWindowKeys(surface, onWindowKey);
+  const onTab = useFocusCarried(surface, keyboard, listItems, openId);
+  const dropped = useDropEcho(held, shown, listItems);
+  const teamName = (id: string) => teamNameIn(teams, id);
+  const formTeam = formTeamOf(screen, shown);
+  const formTeamId = formTeam?.id ?? null;
+  const form = held && workspace && formTeam ? newTaskFormViewOf(teamRoster(workspace, formTeam.id), held, formTeam, knownArtifacts) : null;
+  // The task being written outlives the form: it goes with Create or Discard.
+  const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
+  const written = useSyncExternalStore(newTask.subscribe, newTask.read);
+  const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
+  const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
+  const draft = written ?? empty;
+  /** The form comes up on the draft kept, in the epic when one is named,
+   * begun as the person said already, for `team`. */
+  const composeOn = (team: string, { epic, said }: NewTaskBegun) => {
+    if (empty === null) return;
+    newTask.change((now) => draftOpened(said ? draftBegun(now, said, empty) : now, epic, empty));
+    run({ type: "compose", open: openId, team });
+  };
+  /** A new task: on the team of its epic, on the one on screen, or on the
+   * form's that is up. Among all the teams it is chosen first; `back` leads
+   * from that choice to the spotlight. */
+  const compose = (begun: NewTaskBegun, back?: string) => {
+    const epicTeam = held && begun.epic !== null ? taskByKey(held, begun.epic)?.head.teamId : undefined;
+    const team = epicTeam ?? (shown.length === 1 || composing ? formTeamId : null);
+    if (team !== null) composeOn(team, begun);
+    else run({ type: "openLayer", task: null, layer: { kind: "new-task-team", begun }, back });
+  };
+  /** What the task in the form could wait on, under the epic picked for it;
+   * null when the board would not say: why it cannot be read stands in the
+   * dialog's place then. */
+  const newBlockers = useCallback(
+    async (epic: string | null): Promise<readonly string[] | null> => {
+      if (workspaceId === null || formTeamId === null) return null;
+      try {
+        return (await doors.newBlockers(workspaceId, formTeamId, epic)).answer;
+      } catch (error: unknown) {
+        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
+        return null;
+      }
+    },
+    [access, doors, workspaceId, formTeamId],
+  );
 
   /** The task `id` as the board on screen holds it. */
   const onBoard = (id: string) => (held ? taskByKey(held, id) : undefined);
-  const teamName = (id: string) => teams.find((team) => team.id === id)?.name ?? id;
 
+  /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
+   * the × of what one put there (`pickedChange`). */
+  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
+    const asked = pickedChange(taskId, palette, value, chosen);
+    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
+  };
+  /** Whether the search finds the task `id` for `text`; null when there is
+   * no text, or no answer. */
+  const searchFinds = async (text: string, id: string): Promise<boolean | null> => {
+    if (workspaceId === null || text.trim() === "") return null;
+    try {
+      return foundByKey((await doors.search(workspaceId, text.trim())).answer).has(id);
+    } catch (error: unknown) {
+      access.warn(`tasks: whether a search finds ${id} was not answered — ${errorMessage(error)}`);
+      return null;
+    }
+  };
+  const opensOn = spotlightText(screen);
+  /** `layer` of the found task, still a step from the spotlight. */
+  const openOnFound = (id: string, layer: CardLayer | null) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer }, back: screen.layer?.back });
+
+  /** To an agent's pane: the board is left at this place, to come back to. */
+  const goToPane = (paneId: string) => {
+    if (workspaceId === null || choice === null) return;
+    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide: wideView(screen, detail !== null), query });
+    panes.goTo(workspaceId, paneId);
+  };
   return {
     ladder,
-    teams: teams.map((team) => ({ id: team.id, name: team.name })),
-    teamId,
-    selectTeam: (id: string) => run({ type: "team", id }),
+    teams,
+    /** Whose tasks are on screen, and the word its list is kept by. */
+    choice,
+    listKey,
+    /** A team, or all of them, chosen in the palette. One disbanded while the
+     * palette held its row is no choice: what is on screen stays. */
+    selectTeam: (key: string) => {
+      const to = choiceOf(key, teamIds);
+      if (to !== null) run({ type: "team", to });
+    },
+    /** The choice of whose board is shown, while it is open. */
+    teamPick: choosingTeam && workspace && choice !== null ? teamPick(workspace.name, choice, teams, held) : null,
+    /** The choice of the team a new task goes to, while it is open. */
+    newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teams, held) : null,
+    pickNewTaskTeam: (id: string) => {
+      if (newTaskBegun && teamIds.includes(id)) composeOn(id, newTaskBegun);
+    },
+    openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
+    /** The spotlight, while it is open: what it offers for a text, and what a
+     * pick there does. */
+    spotlight:
+      opensOn !== null && held && choice !== null && workspaceId !== null
+        ? {
+            workspaceId,
+            board: held,
+            opensOn,
+            viewOf: (text: string, answer: TextAnswer | null) =>
+              spotlightView({
+                text,
+                board: held,
+                shown,
+                teams,
+                recent: recentTasks.uids,
+                openId,
+                acts: detail ? taskActs(detail) : [],
+                values: (of: string) => (detail ? directValues(detail, of) : []),
+                query,
+                people,
+                labels: labels.length,
+                writing: titleWriting(written),
+                answer,
+              }),
+          }
+        : null,
+    openSpotlight: () => onWindowKey("spotlight"),
+    pickInSpotlight: (picked: SpotlightPick) => {
+      switch (picked.kind) {
+        case "open":
+          return void run({ type: "row", id: picked.id, open: null, from: "card" });
+        case "only":
+          return void run({ type: "filter", by: picked.by });
+        case "list":
+          return void run({ type: "text", text: picked.text, from: "spotlight" });
+        case "compose":
+          return compose({ epic: picked.epic, said: picked }, picked.title);
+        case "step":
+          return void run({ type: "openLayer", ...picked.open });
+        case "write":
+          return void pick(picked.id, picked.field, picked.value, false);
+        case "goOn":
+          return compose({ epic: null });
+      }
+    },
+    /** The task found that is changed without being opened, while it is: what
+     * may be done with it, or the window open over it. */
+    found: foundCard && {
+      card: foundCard,
+      layer: foundShown,
+      agentAt: agentsOf(foundCard && found ? found.head.teamId : null),
+      acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
+      open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
+      pick: (value: string): Promise<Written> => {
+        const picked = foundPickOf(foundCard, value);
+        if (picked?.kind === "link" && openId !== null) return pick(foundCard.id, picked.side, openId, false);
+        if (picked?.kind === "layer") openOnFound(foundCard.id, picked.layer);
+        else if (picked?.kind === "open") run({ type: "row", id: foundCard.id, open: null, from: "card" });
+        return Promise.resolve({ ok: true });
+      },
+    },
+    /** Where a role works: of the form's team while it is up, else of the
+     * open task's. */
+    agentAt: agentsOf(composing ? formTeamId : openTeam),
+    /** The same of a row's own team. */
+    rowAgentAt: (role: string, team: string) => agentsOf(team)(role),
+    goToPane,
+    /** The seats of the open task's team, for who runs its board. */
+    seats,
+    /** The task's number into the input line of `role`'s agent, then to its
+     * pane; not taken there, the card stays and says so. */
+    tell: (taskId: string, role: string, paneId: string) =>
+      void sendTelling(() =>
+        act(onTask(taskId, null), async () => {
+          const took = await panes.typeInto(paneId, tellText(taskId)).catch((error: unknown) => {
+            access.warn(`tasks: ${taskId} was not typed into ${paneId} — ${errorMessage(error)}`);
+            return null;
+          });
+          if (took !== "taken") return notDone({ kind: "not-typed", to: role });
+          goToPane(paneId);
+          return { ok: true };
+        }),
+      ),
+    telling,
     detail,
+    /** The open task when it was just made here and nobody was told: who
+     * it was made for. */
+    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee } : null,
+    /** The comment being written on the open task; null with none open. */
+    commentDraft,
+    openId,
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
-    close: () => run({ type: "close" }),
+    /** A link on the open card was pressed: its task opens, and the card is
+     * a step back from it. */
+    follow: (taskId: string, place: TrailPlace) => {
+      const to = onBoard(taskId)?.head;
+      if (to && openUid !== null) run({ type: "follow", from: openUid, place, to: { id: to.id, uid: to.uid } });
+    },
+    /** Back and forward among the tasks so opened; null with no way. */
+    trail: held ? trailViewOf(trail, held) : null,
+    /** The link the open card is come back to by; null when it is not. */
+    returnTo: held ? returnPlace(trail, held) : null,
+    walk: (step: TrailStep) => {
+      const target = trail && held ? trailTarget(trail, step, held) : null;
+      if (target) run({ type: "walk", at: target.at, id: target.id });
+    },
+    close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null }),
+    escape: () => run({ type: "escape", open: openId, layerOpen: layerOpen(screen, detail, foundCard) }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -316,43 +744,81 @@ export function useBoardDialog(
     /** The pointer is over a status group, or over none. */
     hoverGroup: rowDrag.hover,
     listItems,
+    /** The row owed the keyboard, until the list has given it. */
+    rowFocus: keyboard.rowFocus,
+    onRowFocused: keyboard.onRowFocused,
+    /** Tab, between the open row and its card. */
+    onTab,
+    /** Where the row dropped last went, while its group's heading says so. */
+    dropEcho: dropped.echo,
     /** A status group folded or unfolded; with no board held there is no
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
-      if (held) keepPosture((stored) => boardWithFoldIn(stored, status, held.facts.statuses));
+      if (narrowed) run({ type: "queryFold", key: status });
+      else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
     },
     foldEpic: (uid: string) => {
-      if (held) epicFolds.onChange(epicFoldsAfterOn(epicFolds.folded, uid, held));
+      if (narrowed) run({ type: "queryFold", key: uid });
+      else if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
     },
     folds,
-    filters: queryToolbarView(query),
-    nothingFound: findsNothing(
-      teamTasks.map((task) => task.head),
-      query,
-    ),
+    filters: queryToolbarView(query, labels),
+    nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? ""),
+    /** What is typed in the search field, over this list. */
+    searchText: query.text,
+    search: (text: string) => run({ type: "text", text }),
+    leaveSearch: () => run({ type: "leaveSearch" }),
+    /** What the search says of its answer, over the list. */
+    searchNotes: held && choice !== null ? searchNotes(searched, held, shown, teams) : [],
+    clearQuery: () => run({ type: "clearQuery" }),
     /** A label clicked on a row narrows the view to it; clicking the one
      * that already does, or clearing its chip, widens it again. */
-    pickLabel: (label: string | null) => run({ type: "label", label }),
+    pickLabel: (label: string) => run({ type: "label", label }),
+    /** By the filters' own controls: their pick, and a chip taken off. */
+    filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
-    compose: () => run({ type: "compose" }),
+    compose: () => compose({ epic: null }),
     /** The form, opened in an epic: the epic picked for the new task. */
-    composeIn: (epicId: string) => run({ type: "compose", epic: epicId }),
-    /** Put a task under the epic a pick names, or under none. */
-    setParent: (taskId: string, picked: string) => void change(taskId, [{ kind: "parent", to: pickedOrNone(picked) }]),
-    cancelCompose: () => run({ type: "cancelCompose" }),
-    toggleCompose: () => run({ type: "toggleCompose" }),
+    composeIn: (epicId: string) => compose({ epic: epicId }),
+    /** Discard: the form is put away, and what was typed goes. */
+    discardDraft: () => {
+      newTask.change(() => null);
+      run({ type: "leaveCompose" });
+    },
+    /** The + Task button: the form comes up, or is put away as it stands. */
+    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose({ epic: null })),
     wide: wideView(screen, detail !== null),
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
+    /** What is open over the open task: a palette, a confirm, or nothing. */
+    layer,
+    openLayer: (taskId: string, opened: CardLayer) => run({ type: "openLayer", task: taskId, layer: opened }),
+    /** The pick open over the new-task form, or null. */
+    formPick,
+    openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
+    /** The pick of what the list is narrowed to, while it is open. */
+    filterPick: filterPicked === undefined ? null : filterPick(query, people, labels, filterPicked),
+    openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
+    closeLayer: () => run({ type: "closeLayer" }),
+    /** Back to the spotlight, from a window opened there; else null. */
+    back: isStep(screen) ? () => void run({ type: "back" }) : null,
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
+    /** The task being written, as it is kept. */
+    draft,
+    changeDraft: (next: (now: TaskDraft) => TaskDraft) => {
+      if (empty !== null) newTask.change((now) => next(now ?? empty));
+    },
+    newBlockers,
     /** A capped field, measured by the board as it is typed. */
     measure: doors.measure,
     /** A label, as the board would keep it, as it is typed. */
     measureLabel: doors.measureLabel,
-    error,
+    /** The act refused last, and its ×. */
+    refusal,
+    dismissRefusal: dismiss,
     /** How the board stands with its store, while it owes it anything. */
-    unsaved: held ? savingBanner(held.saving) : null,
+    saving: held ? savingBanner(held.saving) : null,
     /** The way out a database that cannot be used offers, or null. */
     restore: offer,
     /** The offer, asked to be confirmed; null until it is. */
@@ -363,77 +829,76 @@ export function useBoardDialog(
      * one that cannot be used. The boards read it anew by themselves. */
     confirmRestore: () => {
       if (!run({ type: "confirmRestore" }).restore || !offer) return;
-      const done = offer.choice.kind === "backup" ? doors.restoreBackup(offer.choice.at) : doors.startEmpty();
-      done.then(
-        () => setError(null),
-        (refused: unknown) => setError(isStoreError(refused) ? storeErrorWords(refused) : errorMessage(refused)),
+      const { choice } = offer;
+      attempt({ act: "restore", taskId: null, field: null }, { kind: "restore-failed" }, () =>
+        choice.kind === "backup" ? doors.restoreBackup(choice.at) : doors.startEmpty(),
       );
     },
-    move: (taskId: string, to: TaskStatus) => void change(taskId, [{ kind: "status", to }]),
-    assign: (taskId: string, assignee: string) => void change(taskId, [{ kind: "assign", assignee: assigneeOf(assignee) }]),
-    setPriority: (taskId: string, to: TaskPriority) => void change(taskId, [{ kind: "priority", to }]),
-    /** Resolves to whether the title was taken; the field opens again on
-     * the typed one when not. */
-    rename: (taskId: string, title: string): Promise<boolean> => change(taskId, [{ kind: "title", to: title }]),
-    comment: (taskId: string, body: string) => change(taskId, [{ kind: "comment", body }]),
-    attachArtifact: (taskId: string, slug: string) => {
-      const task = onBoard(taskId);
-      if (task) void change(taskId, [attachArtifact(task.head, slug)]);
-    },
-    /** Link two tasks by a blocker link, `side` as the first stands on it:
-     * the change goes to whichever of them waits (`blockerLink`). */
-    link: (taskId: string, otherId: string, side: BlockerSide) => {
-      const task = onBoard(taskId);
-      const other = onBoard(otherId);
-      if (!task || !other) return;
-      const { taskId: waiting, change: link } = blockerLink(task.head, other.head, side);
-      void change(waiting, [link]);
-    },
-    unblock: (taskId: string, blockerId: string) => void change(taskId, [removeBlocker(blockerId)]),
-    /** Resolves to whether the label landed; the field clears only then. */
-    addLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [addLabel(label)]),
-    removeLabel: (taskId: string, label: string) => void change(taskId, [removeLabel(label)]),
-    detachArtifact: (taskId: string, slug: string) => {
-      const task = onBoard(taskId);
-      if (task) void change(taskId, [detachArtifact(task.head, slug)]);
-    },
-    /** Open an attached artifact in the browser — the registry's own
-     * ladder resolves the live address at the click. */
-    openArtifact: (slug: string) => {
+    move: (taskId: string, to: TaskStatus) => void change(taskId, "status", { kind: "status", to }),
+    setPriority: (taskId: string, to: TaskPriority) => void change(taskId, "priority", { kind: "priority", to }),
+    rename: (taskId: string, title: string) => change(taskId, "title", { kind: "title", to: title }),
+    comment: (taskId: string, body: string) => change(taskId, "comment", { kind: "comment", body }),
+    pick,
+    /** Open an artifact attached to `taskId` in the browser — the registry's
+     * own ladder resolves the live address at the click. */
+    openArtifact: (taskId: string, slug: string) => {
       if (workspaceId === null) return;
-      void openArtifactAt(workspaceId, slug)
-        .then(() => setError(null))
-        .catch((e: unknown) => setError(errorMessage(e)));
+      attempt(onTask(taskId, "artifact"), { kind: "artifact-not-opened" }, () => openArtifactAt(workspaceId, slug));
     },
-    /** Copy a task as a fresh one and open the copy — in the panel as it
-     * stands (wide stays wide). One copy per press (`useOneCopy`). */
-    duplicate: (taskId: string) =>
-      copy(() =>
-        intend({ kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
+    /** Put a task's key on the clipboard, to be named to an agent. */
+    copyId: (taskId: string) => attempt(onTask(taskId, null), { kind: "id-not-copied" }, () => writeText(taskId)),
+    /** Confirmed: copy a task as a fresh one and open the copy — in the
+     * panel as it stands (wide stays wide). One copy per press
+     * (`useOneSend`). */
+    duplicate: (taskId: string) => {
+      run({ type: "closeLayer" });
+      void sendCopy(() =>
+        intend(onTask(taskId, null), { kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
-          if (made) run({ type: "row", id: made.id, open: null });
+          if (made) run({ type: "row", id: made.id, open: null, from: "card" });
         }),
-      ),
+      );
+    },
     copying,
-    /** Hand a task to another team; once it has left this board, the panel
-     * closes. */
+    transferring,
+    /** Confirmed: hand a task to another team; once it has left this board,
+     * its card closes, or of one only found the confirm. The confirm waits
+     * for the answer: a refusal is said in it. */
     transfer: (taskId: string, toTeam: string) => {
-      const task = onBoard(taskId);
-      if (!task) return;
+      const from = onBoard(taskId)?.head.teamId;
+      if (from === undefined) return;
       const teamsOfMove = {
-        from: { id: task.head.teamId, name: teamName(task.head.teamId) },
+        from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void intend({ kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" }));
+      const askedFrom = foundLayer?.id === taskId ? "found" : "card";
+      void sendTransfer(() =>
+        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
+      );
     },
-    /** The form's draft, put on the team on screen; the task made opens. */
-    create: async (draft: TaskDraft) => {
-      if (!held || teamId === null) return;
-      await intend({ kind: "create", task: { ...newTaskOf(draft, held.facts.underEpic), teamId }, uid: mintTaskUid() }, (applied) => {
-        const made = applied.tasks[0]?.task;
-        if (made) run({ type: "created", id: made.id });
-      });
+    /** The draft as the form shows it, put on the form's team. Made, what
+     * was sent goes from the draft, and what was typed since stays. One task
+     * per press, by the draft's own send. */
+    create: () => {
+      if (!held || formTeamId === null || !form || draft === null || empty === null) return;
+      const { underEpic } = held.facts;
+      const { draft: asShown } = form.read(draft);
+      const task = { ...newTaskOf(asShown, underEpic), teamId: formTeamId };
+      void newTask.send(() =>
+        intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
+          newTask.change((now) => draftAfterCreate(now, draft, empty));
+          const made = applied.tasks[0]?.task;
+          if (!made) return;
+          const epic = epicOn(asShown, underEpic);
+          run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
+          void searchFinds(query.text, made.id).then((found) => {
+            run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });
+            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });
+          });
+        }),
+      );
     },
+    creating,
   };
 }
 

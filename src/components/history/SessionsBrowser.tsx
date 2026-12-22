@@ -306,14 +306,11 @@ export function SessionsBrowser({
         <SessionViewer
           target={open}
           api={api}
-          agents={agents}
-          presence={presence}
           readFailed={setReadFailed}
           viewSeq={viewSeq}
-          team={team}
+          back="Back to the sessions list"
           onClose={closeViewer}
-          onResume={onResumeRow}
-          onFork={onForkRow}
+          continuing={{ agents, presence, team, onResume: onResumeRow, onFork: onForkRow }}
         />
       )}
     </div>

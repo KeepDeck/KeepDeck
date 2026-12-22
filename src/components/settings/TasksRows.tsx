@@ -1,8 +1,8 @@
 import { useMcpStatus } from "../../app/mcp/useMcpStatus";
-import { useBoardsOn } from "../../app/tasks/useTasksEnableStatus";
+import { useBoardsOn, useTasksEnableRefusal } from "../../app/tasks/useTasksEnableStatus";
 import { useSettings, useSettingsWrite } from "../../app/useSettings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
-import { offWaitingHint, showTasksSocketHint } from "../../presentation/tasks";
+import { notOnHint, offWaitingHint, showTasksSocketHint } from "../../presentation/tasks";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { ON_OFF } from "../../presentation/choices";
 
@@ -27,6 +27,7 @@ export function TasksRows() {
   // An Off still under way — the boards letting go, each saving what it
   // holds first — is the one state the toggle alone misstates.
   const offWaiting = offWaitingHint(tasks, useBoardsOn());
+  const notOn = notOnHint(tasks, useTasksEnableRefusal());
 
   return (
     <>
@@ -44,6 +45,12 @@ export function TasksRows() {
         mail, never from the board itself. On claims the board store; Off
         releases it.
       </span>
+
+      {notOn !== null && (
+        <span className="settings__hint kd-selectable" role="alert">
+          {notOn}
+        </span>
+      )}
 
       {offWaiting !== null && <span className="settings__hint">{offWaiting}</span>}
 

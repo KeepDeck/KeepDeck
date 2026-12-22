@@ -25,8 +25,10 @@
   /* Above every in-deck layer (the pane exit card sits at 11); below the
      resident plugin overlays (100). */
   z-index: 60;
-  width: 320px;
-  max-height: 420px;
+  /* The bar's buttons after the bell stand to its right: the window's width
+     less theirs is what there is. */
+  width: min(420px, calc(100vw - 240px));
+  max-height: min(560px, calc(100vh - 64px));
   display: flex;
   flex-direction: column;
   border-radius: var(--kd-radius-pop);
@@ -59,6 +61,11 @@
 
 .bell__list--needs {
   max-height: 200px;
+}
+
+/* Whole: such a row's tip says its tasks alone. */
+.bell__list--needs .bell__body {
+  display: block;
 }
 
 .bell__reason--waiting {
@@ -118,11 +125,17 @@
   overflow-y: auto;
 }
 
+/* The line's tip stands over the whole of it. */
+.bell__row {
+  display: flex;
+}
+
 .bell__item {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
   column-gap: 8px;
+  row-gap: 2px;
   width: 100%;
   padding: 8px;
   border: 0;
@@ -171,35 +184,62 @@
   background-color: var(--kd-err);
 }
 
+/* Its lines are the row's own: the first ends at the age, the second runs
+   under it to the row's edge. */
 .bell__text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
+  display: contents;
 }
 
-.bell__item-title {
+/* Who did it goes under where it was when one line has no room for both. */
+.bell__first {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  min-width: 0;
+}
+
+.bell__who {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--kd-font-small);
   line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.bell__item--unread .bell__item-title {
+/* Clamped to two lines by .kd-two-lines. */
+.bell__item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--kd-font-small);
+  line-height: 16px;
+}
+
+.bell__item--unread .bell__item-title,
+.bell__item--unread .bell__who {
   font-weight: 600;
 }
 
+.bell__item--unread .bell__what {
+  color: var(--kd-text-2);
+}
+
+/* Three lines at most; what is longer is whole in the row's tip. */
 .bell__body {
-  font-size: var(--kd-font-small);
-  color: var(--kd-text-3);
+  grid-column: 2 / -1;
+  grid-row: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  font-size: var(--kd-font-small);
+  line-height: 16px;
+  color: var(--kd-text-3);
 }
 
 .bell__age {
+  grid-column: 3;
+  grid-row: 1;
   font-size: var(--kd-font-small);
   line-height: 16px;
   color: var(--kd-text-3);

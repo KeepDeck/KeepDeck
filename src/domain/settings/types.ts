@@ -135,8 +135,10 @@ export interface TasksBoardSettings {
 
 export interface TasksListSettings {
   /** The folded status groups, by the codes the board names them, each
-   * once — absent until the person folds one. Which of them are statuses,
-   * their order and the groups folded before any is chosen are the views'. */
+   * once, as earlier builds kept them for the whole app — absent when none
+   * was folded there. Folds are each team's now, in the workspace's view
+   * (deck.json, `foldedGroups`): this is only read, for a team with none of
+   * its own. Which codes are statuses is the views' to say. */
   folded?: readonly string[];
 }
 

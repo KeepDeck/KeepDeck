@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { publishedFacts } from "./published.test-support";
 import {
+  BOARD_ORDER,
+  LINKS_NAMED,
   blockerLinkWords,
   openWorkWords,
   measureCount,
@@ -16,8 +19,13 @@ import {
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("words", () => {
+  it("reads the board blocked first, then down the ladder, every status once", () => {
+    expect(BOARD_ORDER).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
+    expect(BOARD_ORDER).toEqual(["blocked", ...TASK_STATUSES.filter((status) => status !== "blocked")]);
+  });
+
   it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
-    expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")]).toEqual(["HIGH", null, "LOW"]);
+    expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")].map((mark) => mark?.label)).toEqual(["High priority", undefined, "Low priority"]);
     const statuses: TaskStatus[] = ["in-progress", "review", "blocked", "done", "todo", "cancelled"];
     expect(statuses.map((s) => statusTone(s))).toEqual([
       "working",
@@ -54,22 +62,36 @@ describe("the words over what the board publishes", () => {
 });
 
 describe("openWorkWords — an epic's open work in a phrase", () => {
+  const asCoded = (status: string) => status;
+
   it("names each where it stands, and counts what is past the first five", () => {
-    expect(openWorkWords([{ id: "task-3", status: "todo" }, { id: "task-5", status: "in-progress" }])).toBe("task-3 (to do), task-5 (in progress)");
+    expect(openWorkWords([{ id: "task-3", status: "todo" }, { id: "task-5", status: "in-progress" }], asCoded)).toBe("task-3 (todo), task-5 (in-progress)");
     const seven = Array.from({ length: 7 }, (_, i) => ({ id: `task-${i + 1}`, status: "review" as const }));
-    expect(openWorkWords(seven)).toBe("task-1 (review), task-2 (review), task-3 (review), task-4 (review), task-5 (review) and 2 more");
-    expect(openWorkWords(seven.slice(0, 5))).not.toContain("more");
-    expect(openWorkWords(seven.slice(0, 6))).toMatch(/ and 1 more$/);
+    expect(openWorkWords(seven, asCoded)).toBe("task-1 (review), task-2 (review), task-3 (review), task-4 (review), task-5 (review) and 2 more");
+    expect(openWorkWords(seven.slice(0, 5), asCoded)).not.toContain("more");
+    expect(openWorkWords(seven.slice(0, 6), asCoded)).toMatch(/ and 1 more$/);
   });
 });
 
+/** A link with `other`, of the task itself or of the epic's `member`. */
+const tie = (other: string, member: string | null = null) => ({ member, other });
+
 describe("blockerLinkWords — the links that keep a task on its team", () => {
   it("names what it waits on, then what waits on it", () => {
-    expect(blockerLinkWords({ blockers: ["task-2"], dependants: ["task-3", "task-4"] })).toEqual([
+    expect(blockerLinkWords({ blockers: [tie("task-2")], dependants: [tie("task-3"), tie("task-4")] })).toEqual([
       "it waits on task-2",
       "task-3 waits on it",
       "task-4 waits on it",
     ]);
+  });
+
+  it("names which of an epic's own tasks is tied, and counts the links past the first few", () => {
+    expect(blockerLinkWords({ blockers: [tie("task-7", "task-14")], dependants: [tie("task-8", "task-15")] })).toEqual([
+      "task-14 of this epic waits on task-7",
+      "task-8 waits on task-15 of this epic",
+    ]);
+    const many = blockerLinkWords({ blockers: Array.from({ length: LINKS_NAMED + 2 }, (_, at) => tie(`task-${at}`)), dependants: [] });
+    expect([many.length, many[LINKS_NAMED]]).toEqual([LINKS_NAMED + 1, "and 2 more"]);
   });
 });
 

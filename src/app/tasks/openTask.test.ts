@@ -4,6 +4,7 @@ import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { createBoardFeed } from "./boardFeed";
@@ -418,5 +419,52 @@ describe("an open task closed", () => {
     expect(of("details")).toHaveLength(1);
     expect(of("links")).toHaveLength(1);
     expect(told).not.toHaveBeenCalled();
+  });
+});
+
+describe("the plan of an act whose confirm is up", () => {
+  const copyAt = (version: number, lands: "todo" | "backlog"): Answered<PageAnswer> => ({ life: 1, version, rev: null, answer: { kind: "plan", plan: copy(lands) } });
+  const copy = (lands: "todo" | "backlog"): Plan => ({ act: "copy", lands, epic: null, leavesEpic: null });
+  const planned = () => opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+
+  it("is asked when the confirm opens and again on a Delta, and not without one", async () => {
+    const { open, send, of } = planned();
+    expect(of("plan")).toHaveLength(0);
+    open.planFor("copy");
+    open.planFor("copy");
+    expect(of("plan").map((ask) => ask.read)).toEqual([{ kind: "plan", act: "copy" }]);
+    send(heard[heardAt(1, 4)]);
+    await settle();
+    expect(of("plan")).toHaveLength(2);
+    open.planFor(null);
+    send(heard[heardAt(1, 5)]);
+    await settle();
+    expect(of("plan")).toHaveLength(2);
+  });
+
+  it("is the newest answered, whichever came first, and tells whoever listens", async () => {
+    const { open, send, of } = planned();
+    open.planFor("copy");
+    expect(open.plan()).toBeNull();
+    send(heard[heardAt(1, 4)]);
+    const [early, late] = of("plan");
+    const told = vi.fn();
+    open.subscribe(told);
+    late.answer(copyAt(4, "backlog"));
+    await settle();
+    expect(told).toHaveBeenCalled();
+    early.answer(copyAt(3, "todo"));
+    await settle();
+    expect(open.plan()).toEqual(copy("backlog"));
+  });
+
+  it("is none once another act is asked about, and an answer for the act before is not taken for it", async () => {
+    const { open, of } = planned();
+    open.planFor("copy");
+    const [first] = of("plan");
+    open.planFor("transfer");
+    first.answer(copyAt(3, "todo"));
+    await settle();
+    expect(open.plan()).toBeNull();
   });
 });

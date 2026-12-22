@@ -151,8 +151,12 @@ function buildDeckActions(store: DeckStore) {
     toggleDock: (wsId: string) => dispatch({ type: "toggleDock", wsId }),
     setDockTab: (wsId: string, tabId: string) =>
       dispatch({ type: "setDockTab", wsId, tabId }),
+    setRecentTasks: (wsId: string, uids: readonly string[]) =>
+      dispatch({ type: "setRecentTasks", wsId, uids }),
     setFoldedEpics: (wsId: string, uids: readonly string[]) =>
       dispatch({ type: "setFoldedEpics", wsId, uids }),
+    setFoldedGroups: (wsId: string, list: string, groups: readonly string[]) =>
+      dispatch({ type: "setFoldedGroups", wsId, list, groups }),
     renamePane: (wsId: string, paneId: string, name: string) =>
       dispatch({ type: "renamePane", wsId, paneId, name }),
     setPaneAutoTitle: (wsId: string, paneId: string, title: string) =>
