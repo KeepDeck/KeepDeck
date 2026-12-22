@@ -250,8 +250,11 @@ export function TaskDetail({
     if (asked === null || askedRow === null) return;
     // The line of links stays where it is in view, under what is over it.
     const line = askedRow === LINKS_ROW_KEY ? card.current?.querySelector(".tasks__links") : null;
+    // A card just opened has no row drawn yet and stands at its top, where
+    // its links are in view under the fields: nothing to scroll.
+    const atTop = askedRow === LINKS_ROW_KEY && !card.current?.querySelector(".tasks__detail-body [data-row]");
     if (line) line.scrollIntoView({ block: "nearest" });
-    else show(askedRow);
+    else if (!atTop) show(askedRow);
     onShows();
   }, [asked, askedRow, show, onShows]);
   // The title edits in place — a double click on it, or Rename in the menu —

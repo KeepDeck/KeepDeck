@@ -2961,6 +2961,25 @@ describe("TasksDialog", () => {
     await pressed();
   });
 
+  it("a card just opened by a sign stands at its top, its links in view there under its fields", async () => {
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (asked.kind !== "details" || answered.answer.kind !== "details") return answered;
+        const comments = Array.from({ length: 40 }, (_, at) => ({ n: at + 1, at: 1_000 + at, from: "lead", body: `Word ${at + 1}` }));
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+      },
+    });
+    // Lower than what is in it: there is somewhere to scroll.
+    onTestFinished(pinListViewport("tasks__detail-body", 300, 440, 40));
+    await shown(shownAt(1, 9), rig);
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign").click());
+    await flush();
+    await act(() => new Promise((done) => setTimeout(done, 60)));
+    const body = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card");
+    expect([focus, body.scrollTop]).toEqual([on("task-2"), 0]);
+  });
+
   it("shows a linked task at a glance where the pointer rests on its link — read once, with nothing in it to press — and a press of the link opens it", async () => {
     focus = on("task-2");
     const read: string[] = [];
