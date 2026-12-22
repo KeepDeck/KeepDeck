@@ -746,7 +746,6 @@ export function useBoardDialog(
     follow: (taskId: string) => {
       if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
     },
-    /** What a glance at a task linked from the open card shows. */
     /** What a task named on the open card is glanced at by, and one in the list. */
     glances,
     listGlances,

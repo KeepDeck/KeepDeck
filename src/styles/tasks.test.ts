@@ -165,13 +165,14 @@ describe("Tasks text never widens its box", () => {
     expect([found.width, found["min-width"]]).toEqual(["0", "100%"]);
   });
 
-  it("what stands beside the title keeps a column in a list of 900px, asked of the list and not the window, for the row in flight too", () => {
+  it("what every row has, who and the age, keeps a column in a list of 900px — asked of the list and not the window, for the row in flight too — and what few have keeps none", () => {
     const css = readStyles("tasks.css");
     expect(css).toMatch(/\.tasks__list-item,\s*\.tasks__ghost \{\s*container: tasks-row \/ inline-size;/);
     const wide = css.slice(css.indexOf("@container tasks-row (min-width: 900px)"));
-    expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 160px 96px 98px 30px;/);
-    // By its own column, so one that is not there leaves the others where they stand.
-    for (const [part, column] of [["row-signs", 2], ["epic-progress", 3], ["row-who", 4], ["row-age", 5]] as const) expect(wide).toMatch(new RegExp(`\\.tasks__row > \\.tasks__${part} \\{\\s*grid-column: ${column};`));
+    expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row > \.tasks__row-who \{\s*width: 98px;\s*\}\s*\.tasks__row > \.tasks__row-age \{\s*width: 30px;\s*\}\s*\}/);
+    // The rest of the line is the title's at every width.
+    expect([ruleBody(css, ".tasks__row").display, ruleBody(css, ".tasks__row-main").flex]).toEqual(["flex", "1"]);
+    for (const part of [".tasks__row-control", ".tasks__epic-progress"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);
   });
 
   it("a press anywhere on the row is its own control's, but on what is a control or has a tip", () => {

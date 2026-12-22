@@ -822,33 +822,16 @@ button.tasks__row-open::after {
   font-variant-numeric: tabular-nums;
 }
 
-/* In a list this wide each part keeps its column, there or not, so they
-   stand under one another. In a narrower one each is as wide as it is, and
-   the title has the rest. */
+/* In a list this wide what every row has keeps a column: who has it and the
+   age. What few rows have, a blocker's sign and an epic's bar, stands right
+   before them at its own width, and the title has the rest. */
 @container tasks-row (min-width: 900px) {
-  .tasks__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 160px 96px 98px 30px;
-  }
-
-  .tasks__row > .tasks__row-signs {
-    grid-column: 2;
-  }
-
-  .tasks__row > .tasks__epic-progress {
-    grid-column: 3;
-  }
-
   .tasks__row > .tasks__row-who {
-    grid-column: 4;
+    width: 98px;
   }
 
   .tasks__row > .tasks__row-age {
-    grid-column: 5;
-  }
-
-  .tasks__row > * {
-    grid-row: 1;
+    width: 30px;
   }
 }
 
