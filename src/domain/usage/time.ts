@@ -95,8 +95,7 @@ export function localDayFromOrdinal(value: unknown): LocalDayNumber | null {
   return typeof value === "number" && Number.isInteger(value) && isLocalDayNumber(value) ? value : null;
 }
 
-/** Whether `value` is a day ordinal: a whole number. Non-finite passes, as
- * for [`isUtcDayStart`]. */
+/** Whether `value` is a day ordinal: a whole number. Non-finite passes. */
 function isLocalDayNumber(value: number): value is LocalDayNumber {
   return Number.isInteger(value) || !Number.isFinite(value);
 }
