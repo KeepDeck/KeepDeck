@@ -21,7 +21,7 @@ struct Page {
     comments: BTreeMap<String, Vec<TaskComment>>,
     briefs: BTreeMap<String, Vec<TaskBrief>>,
     bodies: BTreeMap<String, String>,
-    handovers: BTreeMap<String, Option<Handover>>,
+    hand_ins: BTreeMap<String, Option<HandIn>>,
 }
 
 impl Page {
@@ -37,14 +37,14 @@ impl Page {
             comments: BTreeMap::new(),
             briefs: BTreeMap::new(),
             bodies: BTreeMap::new(),
-            handovers: BTreeMap::new(),
+            hand_ins: BTreeMap::new(),
         };
         for task in shown.board.tasks() {
             page.logs.insert(task.uid.clone(), task.log.iter().map(LogChange::of).collect());
             page.comments.insert(task.uid.clone(), task.comments.clone());
             page.briefs.insert(task.uid.clone(), task.briefs.clone());
             page.bodies.insert(task.uid.clone(), task.body.clone());
-            page.handovers.insert(task.uid.clone(), handover_of(task));
+            page.hand_ins.insert(task.uid.clone(), hand_in_of(task));
         }
         page
     }
@@ -57,7 +57,7 @@ impl Page {
             self.comments.remove(uid);
             self.briefs.remove(uid);
             self.bodies.remove(uid);
-            self.handovers.remove(uid);
+            self.hand_ins.remove(uid);
         }
         for view in &changes.changed {
             self.tasks.insert(view.head.uid.clone(), view.clone());
@@ -71,7 +71,7 @@ impl Page {
             self.comments.insert(uid.clone(), Vec::new());
             self.briefs.insert(uid.clone(), Vec::new());
             self.bodies.insert(uid.clone(), String::new());
-            self.handovers.insert(uid, None);
+            self.hand_ins.insert(uid, None);
         }
         for team in &changes.teams_gone {
             self.teams.remove(team);
@@ -84,7 +84,7 @@ impl Page {
             splice(self.logs.entry(log.task.clone()).or_default(), log);
         }
         for details in &changes.details {
-            self.handovers.insert(details.task.clone(), details.handover.clone());
+            self.hand_ins.insert(details.task.clone(), details.hand_in.clone());
             if let Some(body) = &details.body {
                 self.bodies.insert(details.task.clone(), body.clone());
             }
@@ -207,9 +207,9 @@ fn a_move_that_changes_only_the_last_hand_in_sends_it_and_a_new_title_does_not()
 
     let was = shown(review.clone(), 1, None);
     let details = was.changes(&shown(accepted.clone(), 2, Some(&was))).details;
-    let handover = handover_of(accepted.find("task-1").unwrap());
-    assert!(handover.as_ref().is_some_and(|it| it.then.is_some()), "accepted");
-    assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, handover }]);
+    let hand_in = hand_in_of(accepted.find("task-1").unwrap());
+    assert!(hand_in.as_ref().is_some_and(|it| it.then.is_some()), "accepted");
+    assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, hand_in }]);
     assert!(was.changes(&shown(renamed, 2, Some(&was))).details.is_empty());
     carried(&[held(TaskStatus::InProgress, Some("impl-1")), review, accepted], &[1, 2]);
 }

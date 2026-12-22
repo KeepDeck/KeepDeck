@@ -1,23 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { Handover } from "../../ipc/generated/tasks/Handover";
+import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { MoveKind } from "../../ipc/generated/tasks/MoveKind";
-import { handoverWords } from "./handoverWords";
+import { handInWords } from "./handInWords";
 import { momentOf } from "./moment";
 
 const NOW = 100_000_000;
 const AT = NOW - 7_200_000;
 const by = (address: string): LogAuthor => ({ kind: "role", address });
-const handedIn = (fields: Partial<Handover> = {}): Handover => ({ by: by("impl-1"), at: AT, round: 1, comment: null, then: null, ...fields });
+const handedIn = (fields: Partial<HandIn> = {}): HandIn => ({ by: by("impl-1"), at: AT, round: 1, comment: null, then: null, ...fields });
 /** What came of it: `kind` by `who`, `after` ms later. */
 const came = (kind: MoveKind, who: LogAuthor = by("lead"), after = 40_000, closedAt: number | null = null) =>
-  handoverWords(handedIn({ then: { by: who, at: AT + after, kind } }), closedAt, NOW).then;
+  handInWords(handedIn({ then: { by: who, at: AT + after, kind } }), closedAt, NOW).then;
 
 describe("the words of a hand-in", () => {
   it("say who, which time from the second on, and the comment by its number", () => {
-    expect(handoverWords(handedIn(), null, NOW)).toEqual({ label: "Handed in", by: "by impl-1", comment: null, at: momentOf(AT, NOW), then: null });
-    expect(handoverWords(handedIn({ round: 2, comment: 6 }), null, NOW)).toMatchObject({ by: "by impl-1, 2nd time", comment: { words: "comment 6", n: 6 } });
-    const times = [3, 4, 11, 21].map((round) => handoverWords(handedIn({ by: { kind: "person" }, round }), null, NOW).by);
+    expect(handInWords(handedIn(), null, NOW)).toEqual({ label: "Handed in", by: "by impl-1", comment: null, at: momentOf(AT, NOW), then: null });
+    expect(handInWords(handedIn({ round: 2, comment: 6 }), null, NOW)).toMatchObject({ by: "by impl-1, 2nd time", comment: { words: "comment 6", n: 6 } });
+    const times = [3, 4, 11, 21].map((round) => handInWords(handedIn({ by: { kind: "person" }, round }), null, NOW).by);
     expect(times).toEqual(["by you, 3rd time", "by you, 4th time", "by you, 11th time", "by you, 21st time"]);
   });
 

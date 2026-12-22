@@ -13,7 +13,7 @@ use super::moves::{holder_before, kind_at};
 /// The last time a task was handed in for review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "tasks/")]
-pub struct Handover {
+pub struct HandIn {
     pub by: LogAuthor,
     #[ts(type = "number")]
     pub at: i64,
@@ -41,7 +41,7 @@ pub struct Then {
 /// `task`'s last hand-in. None for an epic, whose status is its tasks' sum,
 /// and none once the task was reopened or handed to another team: that round
 /// is over, and the names in it may be another team's.
-pub fn handover_of(task: &Task) -> Option<Handover> {
+pub fn hand_in_of(task: &Task) -> Option<HandIn> {
     if task.kind == TaskKind::Epic {
         return None;
     }
@@ -54,7 +54,7 @@ pub fn handover_of(task: &Task) -> Option<Handover> {
         let moved = &task.log[next];
         kind_at(task, next).map(|kind| Then { by: LogAuthor::of(&moved.from), at: moved.at, kind })
     });
-    Some(Handover {
+    Some(HandIn {
         by: LogAuthor::of(&handed_in.from),
         at: handed_in.at,
         round: hand_ins.len() as u32,

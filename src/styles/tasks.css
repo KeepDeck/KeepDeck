@@ -908,7 +908,7 @@
 
 /* The last hand-in: words in the card's quiet line, under the title while the
    task waits for the verdict, a property after. It wraps, and loses nothing. */
-.tasks__handover {
+.tasks__hand-in {
   margin: 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
@@ -916,16 +916,16 @@
   overflow-wrap: break-word;
 }
 
-.tasks__detail-head > .tasks__handover {
+.tasks__detail-head > .tasks__hand-in {
   margin-top: 4px;
 }
 
 /* Its first line stands beside its name, as a control's value does. */
-.tasks__props > .tasks__handover {
+.tasks__props > .tasks__hand-in {
   padding: 4px 0;
 }
 
-.tasks__handover-comment {
+.tasks__hand-in-comment {
   text-decoration: underline;
   text-decoration-color: var(--kd-seam-strong);
   text-underline-offset: 2px;

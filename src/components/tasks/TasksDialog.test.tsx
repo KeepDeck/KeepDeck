@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { appliedAs, boardRig, exampleDetails, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
-import type { Handover } from "../../ipc/generated/tasks/Handover";
+import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -1166,7 +1166,7 @@ describe("TasksDialog", () => {
      * such a thread. */
     function lateThreads() {
       onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
-      const thread: { said: number; last: string; handover: Handover | null } = { said: 60, last: "lead", handover: null };
+      const thread: { said: number; last: string; handIn: HandIn | null } = { said: 60, last: "lead", handIn: null };
       let waiting: (() => void)[] = [];
       const rig = boardRig({
         task: async (ws, id, read) => {
@@ -1175,7 +1175,7 @@ describe("TasksDialog", () => {
           const answered = await exampleDetails(rig.feed, ws, id);
           if (answered.answer.kind !== "details") return answered;
           const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead", body: `note ${i + 1}` }));
-          return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments, handover: thread.handover } } };
+          return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments, handIn: thread.handIn } } };
         },
       });
       const answer = async () => {
@@ -1273,13 +1273,13 @@ describe("TasksDialog", () => {
 
     it("goes to the comment a hand-in names on every press, from the head in review and from the properties after", async () => {
       const { rig, thread, answer } = lateThreads();
-      thread.handover = { by: { kind: "role", address: "impl-1" }, at: 1_040, round: 2, comment: 40, then: null };
+      thread.handIn = { by: { kind: "role", address: "impl-1" }, at: 1_040, round: 2, comment: 40, then: null };
       focus = on("task-1");
       const { publish } = await shown(shownAt(1, 9), rig);
-      expect(document.querySelector(".tasks__handover")).toBeNull();
+      expect(document.querySelector(".tasks__hand-in")).toBeNull();
       await answer();
-      const line = (place: string) => document.querySelector(`${place} > .tasks__handover`);
-      const door = () => present(document.querySelector<HTMLButtonElement>(".tasks__handover-comment"), "the comment it names");
+      const line = (place: string) => document.querySelector(`${place} > .tasks__hand-in`);
+      const door = () => present(document.querySelector<HTMLButtonElement>(".tasks__hand-in-comment"), "the comment it names");
       expect(line(".tasks__detail-head")?.textContent).toMatch(/^Handed in by impl-1, 2nd time, comment 40 · /);
       expect(line(".tasks__props")).toBeNull();
       for (let press = 0; press < 2; press += 1) {
@@ -1291,7 +1291,7 @@ describe("TasksDialog", () => {
         expect(card().textContent).toContain("note 40");
       }
 
-      thread.handover = { ...thread.handover, then: { by: { kind: "role", address: "lead" }, at: 41_040, kind: "sendBack" } };
+      thread.handIn = { ...thread.handIn, then: { by: { kind: "role", address: "lead" }, at: 41_040, kind: "sendBack" } };
       publish(shownAt(1, 10));
       await flush();
       await answer();

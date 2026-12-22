@@ -4,12 +4,12 @@
  * once: a comment is named by its number, and is not called a report.
  */
 import { formatAge, formatElapsed } from "../../domain/usage";
-import type { Handover } from "../../ipc/generated/tasks/Handover";
+import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { MoveKind } from "../../ipc/generated/tasks/MoveKind";
 import { momentOf, type Moment } from "./moment";
 import { STATUS_LABEL, authorName, commentWords } from "./words";
 
-export interface HandoverWords {
+export interface HandInWords {
   /** "Handed in", which its property is named by too. */
   label: string;
   /** "by impl-1, 2nd time". */
@@ -38,7 +38,7 @@ const OUTCOME: Record<MoveKind, string> = {
 
 /** `closedAt` is when the task was closed, null while it is open: the card
  * says by whom under its heading, so the same move is not signed twice. */
-export function handoverWords({ by, at, round, comment, then }: Handover, closedAt: number | null, now: number): HandoverWords {
+export function handInWords({ by, at, round, comment, then }: HandIn, closedAt: number | null, now: number): HandInWords {
   const sender = authorName(by);
   const outcome = () => {
     if (then === null) return null;

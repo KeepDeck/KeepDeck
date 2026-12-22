@@ -5,7 +5,7 @@ import type { Then } from "./Then";
 /**
  * The last time a task was handed in for review.
  */
-export type Handover = { by: LogAuthor, at: number,
+export type HandIn = { by: LogAuthor, at: number,
 /**
  * Which hand-in it is, from 1, since the task was last reopened or came
  * from another team.

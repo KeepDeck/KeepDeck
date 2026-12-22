@@ -15,7 +15,7 @@ use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blocke
 use super::board::{keys, Board, EpicProgress, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
-use super::handover::{handover_of, Handover};
+use super::hand_in::{hand_in_of, HandIn};
 use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
@@ -538,7 +538,7 @@ pub struct TaskDetails {
     pub comments: Vec<TaskComment>,
     pub briefs: Vec<TaskBrief>,
     pub log: Vec<LogChange>,
-    pub handover: Option<Handover>,
+    pub hand_in: Option<HandIn>,
 }
 
 impl TaskDetails {
@@ -551,7 +551,7 @@ impl TaskDetails {
             comments: task.comments.clone(),
             briefs: task.briefs.clone(),
             log: task.log.iter().map(LogChange::of).collect(),
-            handover: handover_of(task),
+            hand_in: hand_in_of(task),
         }
     }
 }

@@ -12,13 +12,13 @@ fn says(board: &mut Board, at: i64, actor: &Actor) {
     apply(board, at, actor, TaskChange::Comment { body: "Done, all of it.".into() });
 }
 
-fn handover(board: &Board) -> Option<Handover> {
-    handover_of(board.find("task-1").unwrap())
+fn hand_in(board: &Board) -> Option<HandIn> {
+    hand_in_of(board.find("task-1").unwrap())
 }
 
 /// The number of the comment that went with task-1's last hand-in.
 fn comment(board: &Board) -> Option<u64> {
-    handover(board).expect("handed in").comment
+    hand_in(board).expect("handed in").comment
 }
 
 fn role(address: &str) -> LogAuthor {
@@ -43,13 +43,13 @@ fn handed_in() -> Board {
 fn then(actor: &Actor, to: TaskStatus) -> Then {
     let mut board = handed_in();
     moves(&mut board, 30, actor, to);
-    handover(&board).expect("handed in").then.expect("out of review")
+    hand_in(&board).expect("handed in").then.expect("out of review")
 }
 
 #[test]
 fn a_task_never_handed_in_has_none_and_one_in_review_waits_for_what_comes() {
-    assert_eq!(handover(&begun()), None);
-    assert_eq!(handover(&handed_in()), Some(Handover { by: role("impl-1"), at: 20, round: 1, comment: None, then: None }));
+    assert_eq!(hand_in(&begun()), None);
+    assert_eq!(hand_in(&handed_in()), Some(HandIn { by: role("impl-1"), at: 20, round: 1, comment: None, then: None }));
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn what_came_of_it_is_the_next_move_whatever_it_is() {
     let mut board = handed_in();
     moves(&mut board, 30, &lead(), Todo);
     moves(&mut board, 40, &impl1(), InProgress);
-    assert_eq!(handover(&board).unwrap().then, Some(by("lead", MoveKind::SendBack)));
+    assert_eq!(hand_in(&board).unwrap().then, Some(by("lead", MoveKind::SendBack)));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn the_person_hands_in_and_accepts_as_anyone_does() {
     moves(&mut board, 20, &Actor::User, Review);
     moves(&mut board, 30, &Actor::User, Done);
     let then = Some(Then { by: LogAuthor::Person, at: 30, kind: MoveKind::Accept });
-    assert_eq!(handover(&board), Some(Handover { by: LogAuthor::Person, at: 20, round: 1, comment: None, then }));
+    assert_eq!(hand_in(&board), Some(HandIn { by: LogAuthor::Person, at: 20, round: 1, comment: None, then }));
 }
 
 #[test]
@@ -128,11 +128,11 @@ fn a_second_round_is_counted_and_never_points_at_the_first_one_s_comment() {
     moves(&mut board, 20, &impl1(), Review);
     moves(&mut board, 30, &lead(), InProgress);
     moves(&mut board, 40, &impl1(), Review);
-    assert_eq!(handover(&board), Some(Handover { by: role("impl-1"), at: 40, round: 2, comment: None, then: None }));
+    assert_eq!(hand_in(&board), Some(HandIn { by: role("impl-1"), at: 40, round: 2, comment: None, then: None }));
     moves(&mut board, 50, &lead(), InProgress);
     says(&mut board, 55, &impl1());
     moves(&mut board, 60, &impl1(), Review);
-    assert_eq!(handover(&board).map(|it| (it.round, it.comment)), Some((3, Some(2))));
+    assert_eq!(hand_in(&board).map(|it| (it.round, it.comment)), Some((3, Some(2))));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn its_comment_may_be_its_sender_s_or_its_holder_s_at_that_moment() {
     let mut board = begun();
     says(&mut board, 15, &impl1());
     moves(&mut board, 20, &lead(), Review);
-    assert_eq!((handover(&board).unwrap().by, comment(&board)), (role("lead"), Some(1)));
+    assert_eq!((hand_in(&board).unwrap().by, comment(&board)), (role("lead"), Some(1)));
     says(&mut board, 21, &lead());
     assert_eq!(comment(&board), Some(1));
     // Given to another in review: what the new holder says is not it.
@@ -158,18 +158,18 @@ fn a_round_is_over_once_the_task_is_reopened_or_handed_to_another_team() {
     let mut board = handed_in();
     moves(&mut board, 30, &lead(), Done);
     moves(&mut board, 40, &lead(), Todo);
-    assert_eq!(handover(&board), None);
+    assert_eq!(hand_in(&board), None);
     moves(&mut board, 50, &impl1(), InProgress);
     moves(&mut board, 60, &impl1(), Review);
-    assert_eq!(handover(&board).map(|it| (it.at, it.round)), Some((60, 1)), "counted anew");
+    assert_eq!(hand_in(&board).map(|it| (it.at, it.round)), Some((60, 1)), "counted anew");
 
     let mut board = handed_in();
     hands_over(&mut board, 30);
-    assert_eq!(handover(&board), None, "from review");
+    assert_eq!(hand_in(&board), None, "from review");
     let mut board = handed_in();
     moves(&mut board, 30, &lead(), Todo);
     hands_over(&mut board, 40);
-    assert_eq!(handover(&board), None, "a handover that moved no status");
+    assert_eq!(hand_in(&board), None, "a handover that moved no status");
 }
 
 #[test]
@@ -177,5 +177,5 @@ fn an_epic_has_none() {
     let mut board = board(vec![epic("task-1")], vec![]);
     moves(&mut board, 10, &lead(), InProgress);
     moves(&mut board, 20, &lead(), Review);
-    assert_eq!(handover(&board), None);
+    assert_eq!(hand_in(&board), None);
 }

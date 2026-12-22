@@ -12,7 +12,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
-import { handoverWords, type HandoverWords } from "./handoverWords";
+import { handInWords, type HandInWords } from "./handInWords";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
 import {
@@ -114,7 +114,7 @@ export interface TaskDetailView {
   /** The task's last hand-in, and where it is said: in the head while the
    * task waits for the verdict, among the properties after. Null for a task
    * with none, and until its details are read. */
-  handover: { place: "head" | "props"; words: HandoverWords } | null;
+  handIn: { place: "head" | "props"; words: HandInWords } | null;
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
   /** Whether the task's details are read: only then has the card a thread
@@ -336,16 +336,16 @@ function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: rea
 }
 
 /** The last hand-in as the card says it. */
-function handoverOf(
+function handInOf(
   task: Pick<TaskHead, "status" | "moved">,
-  details: Pick<TaskDetails, "handover"> | null,
+  details: Pick<TaskDetails, "handIn"> | null,
   open: readonly TaskStatus[],
   now: number,
-): TaskDetailView["handover"] {
-  const handover = details?.handover ?? null;
-  if (handover === null) return null;
+): TaskDetailView["handIn"] {
+  const handIn = details?.handIn ?? null;
+  if (handIn === null) return null;
   const closedAt = open.includes(task.status) ? null : task.moved.at;
-  return { place: handover.then === null ? "head" : "props", words: handoverWords(handover, closedAt, now) };
+  return { place: handIn.then === null ? "head" : "props", words: handInWords(handIn, closedAt, now) };
 }
 
 /** An artifact as the registry lists it — the two facts a task needs. */
@@ -427,7 +427,7 @@ export function taskDetailViewOf(
     priority: task.priority,
     meta: `${task.id} · by ${shownName(task.author, person)}`,
     stamp: stampOf(task, board.facts.open, now),
-    handover: handoverOf(task, read.details, board.facts.open, now),
+    handIn: handInOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),
     detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,

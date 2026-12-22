@@ -14,7 +14,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::board::Board;
-use crate::domain::handover::{handover_of, Handover};
+use crate::domain::hand_in::{hand_in_of, HandIn};
 use crate::domain::log::LogChange;
 use crate::domain::machine::Saving;
 use crate::domain::model::{Task, TaskBrief, TaskComment};
@@ -93,7 +93,7 @@ pub struct Details {
     pub body: Option<String>,
     pub comments: Option<Tail<TaskComment>>,
     pub briefs: Option<Tail<TaskBrief>>,
-    pub handover: Option<Handover>,
+    pub hand_in: Option<HandIn>,
 }
 
 /// A held board as the page was shown it: what the next changes are counted
@@ -175,10 +175,10 @@ fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
     let body = (was.map_or("", |was| was.body.as_str()) != now.body).then(|| now.body.clone());
     let comments = tail(&now.uid, was.map_or(&[][..], |was| &was.comments), &now.comments);
     let briefs = tail(&now.uid, was.map_or(&[][..], |was| &was.briefs), &now.briefs);
-    let handover = handover_of(now);
-    let handed = handover != was.and_then(handover_of);
+    let hand_in = hand_in_of(now);
+    let handed = hand_in != was.and_then(hand_in_of);
     if body.is_some() || comments.is_some() || briefs.is_some() || handed {
-        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs, handover });
+        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs, hand_in });
     }
 }
 

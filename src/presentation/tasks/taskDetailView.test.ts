@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Change } from "../../ipc/generated/tasks/Change";
-import type { Handover } from "../../ipc/generated/tasks/Handover";
+import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
@@ -65,7 +65,7 @@ const lastOpened = (key: string, opening: Opening = {}) => opened(LAST_LIFE.life
 /** Task-1 at 1@9 opened, with `fields` of its details in place of what the
  * board read: a log or a thread no published life holds. */
 function read(fields: Partial<TaskDetails>, opening: Opening = {}) {
-  const base: TaskDetails = { uid: "uid-1", id: "task-1", body: "Two pages.", bodyV: 2, comments: [], briefs: [], log: [], handover: null };
+  const base: TaskDetails = { uid: "uid-1", id: "task-1", body: "Two pages.", bodyV: 2, comments: [], briefs: [], log: [], handIn: null };
   return opened(1, 9, "task-1", { ...opening, details: { ...base, ...fields } }).panel;
 }
 
@@ -284,18 +284,18 @@ describe("the panel's status, its words and its people", () => {
     const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
     const two = present(taskByKey(board, "task-2"), "task-2");
     const [handedIn, moved] = [NOW - 60_000, NOW - 20_000];
-    const card = (status: TaskStatus, then: Handover["then"]) => {
+    const card = (status: TaskStatus, then: HandIn["then"]) => {
       const view = { ...two, head: { ...two.head, status, moved: { at: moved, by: by("lead"), created: false } } };
-      const base: TaskDetails = { uid: "uid-2", id: "task-2", body: "", bodyV: 1, comments: [], briefs: [], log: [], handover: { by: by("impl-1"), at: handedIn, round: 1, comment: null, then } };
+      const base: TaskDetails = { uid: "uid-2", id: "task-2", body: "", bodyV: 1, comments: [], briefs: [], log: [], handIn: { by: by("impl-1"), at: handedIn, round: 1, comment: null, then } };
       const open: OpenRead = { details: base, links: null, candidates: {}, refused: null };
-      const { handover } = taskDetailViewOf(view, open, board, ROSTER, NOW, published(), false, TEAMS);
-      return [handover?.place, handover?.words.then];
+      const { handIn } = taskDetailViewOf(view, open, board, ROSTER, NOW, published(), false, TEAMS);
+      return [handIn?.place, handIn?.words.then];
     };
     expect(card("review", null)).toEqual(["head", null]);
     expect(card("in-progress", { by: by("lead"), at: moved, kind: "sendBack" })).toEqual(["props", "sent back by lead 40s later"]);
     // "done by lead" stands under its heading.
     expect(card("done", { by: by("lead"), at: moved, kind: "accept" })).toEqual(["props", "accepted 40s later"]);
-    expect(read({}).handover).toBeNull();
+    expect(read({}).handIn).toBeNull();
   });
 
   it("strikes a cancelled task's title, and no other's", () => {

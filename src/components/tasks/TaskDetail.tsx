@@ -25,7 +25,7 @@ import {
   type CardRow,
   type FeedChange,
   type FeedRun,
-  type HandoverWords,
+  type HandInWords,
   type PaletteKind,
   type ShownLayer,
   type TaskAction,
@@ -262,11 +262,11 @@ export function TaskDetail({
               {/* The other properties: label on the left, the value — with its
                   picker and its adds — on the right. */}
               <dl className="tasks__props">
-                {view.handover?.place === "props" && (
+                {view.handIn?.place === "props" && (
                   <>
-                    <dt className="tasks__prop-label">{view.handover.words.label}</dt>
-                    <dd className="tasks__handover">
-                      <HandoverLine words={view.handover.words} onShowComment={showComment} />
+                    <dt className="tasks__prop-label">{view.handIn.words.label}</dt>
+                    <dd className="tasks__hand-in">
+                      <HandInLine words={view.handIn.words} onShowComment={showComment} />
                     </dd>
                   </>
                 )}
@@ -532,9 +532,9 @@ export function TaskDetail({
             {view.title}
           </h3>
         )}
-        {view.handover?.place === "head" && (
-          <p className="tasks__handover">
-            {view.handover.words.label} <HandoverLine words={view.handover.words} onShowComment={showComment} />
+        {view.handIn?.place === "head" && (
+          <p className="tasks__hand-in">
+            {view.handIn.words.label} <HandInLine words={view.handIn.words} onShowComment={showComment} />
           </p>
         )}
         {view.readRefusal !== null && (
@@ -665,7 +665,7 @@ function AddButton({ label, onClick }: { label: string; onClick(): void }) {
 
 /** Who handed the task in, when, and what came of it; the comment that went
  * with it is a door to it. */
-function HandoverLine({ words, onShowComment }: { words: HandoverWords; onShowComment(n: number): void }) {
+function HandInLine({ words, onShowComment }: { words: HandInWords; onShowComment(n: number): void }) {
   const { by, comment, at, then } = words;
   return (
     <>
@@ -673,7 +673,7 @@ function HandoverLine({ words, onShowComment }: { words: HandoverWords; onShowCo
       {comment && (
         <>
           ,{" "}
-          <button type="button" className="tasks__link tasks__handover-comment" onClick={() => onShowComment(comment.n)}>
+          <button type="button" className="tasks__link tasks__hand-in-comment" onClick={() => onShowComment(comment.n)}>
             {comment.words}
           </button>
         </>
