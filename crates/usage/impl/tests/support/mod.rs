@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // Not every test file uses all of it.
 
+pub mod files;
+
 use std::path::Path;
 use std::time::Duration;
 

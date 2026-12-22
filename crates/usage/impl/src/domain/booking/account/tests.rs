@@ -313,7 +313,6 @@ fn a_waiting_account_takes_no_part_in_a_call() {
     assert_eq!(story.amounts(NINE), None);
 }
 
-/// Killed, a process leaves calls in no total: the level stays above it.
 #[test]
 fn what_a_killed_process_left_in_no_total_does_not_hold_back_amounts_worked_out_anew() {
     let mut story = Story::new();
@@ -322,6 +321,7 @@ fn what_a_killed_process_left_in_no_total_does_not_hold_back_amounts_worked_out_
     assert_eq!(story.reads(vec![counted(11.0, 110.0)]), 10.0);
 }
 
+/// Killed, a process leaves calls in no total: the level stays above it.
 #[test]
 fn an_old_total_read_again_after_lost_calls_books_nothing() {
     let mut story = Story::new();
