@@ -49,6 +49,8 @@ function drawn(
         label: "The team's tasks",
         items,
         openId: null,
+        returnTo: null,
+        onPlace: vi.fn(),
         drag: IDLE,
         hover: null,
         echo: null,

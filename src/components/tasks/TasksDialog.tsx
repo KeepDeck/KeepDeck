@@ -195,8 +195,9 @@ function WorkspaceBoard({
       onPriority={board.setPriority}
       onComment={board.comment}
       trail={board.trail}
-      returnTo={board.returnTo}
       onWalk={board.walk}
+      returnTo={board.returned?.card ?? null}
+      onPlace={board.onCardPlace}
       onFollow={board.follow}
       onPick={board.pick}
       onOpenArtifact={board.openArtifact}
@@ -319,6 +320,8 @@ function WorkspaceBoard({
                   label={view.listLabel}
                   items={board.listItems}
                   openId={board.openId}
+                  returnTo={board.returned?.list ?? null}
+                  onPlace={board.onListPlace}
                   drag={board.drag}
                   hover={board.hover}
                   echo={board.dropEcho}

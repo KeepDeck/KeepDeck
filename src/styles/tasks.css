@@ -1014,27 +1014,11 @@
   white-space: nowrap;
 }
 
-/* A link come back to stands with some of its text around it. */
-.tasks__detail-body [data-task] {
-  scroll-margin-block: 120px;
-}
-
-/* The way back and forward, on a line of its own while there is one. */
+/* The way back and forward, before what names the task. */
 .tasks__trail {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  margin-top: 6px;
-  color: var(--kd-text-3);
-  font-size: var(--kd-font-small);
-}
-
-/* The task come from, whole, beside the two arrows at its first line. */
-.tasks__trail-from {
-  min-width: 0;
-  margin-left: 4px;
-  overflow-wrap: anywhere;
+  flex: none;
+  gap: 2px;
 }
 
 .tasks__detail-tools {

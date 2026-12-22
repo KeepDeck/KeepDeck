@@ -4,6 +4,7 @@ import { MenuButton } from "@keepdeck/ui-kit/MenuButton";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
+import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
@@ -50,6 +51,10 @@ interface TaskListProps {
   onHover(status: TaskStatus | null): void;
   /** The open task's row, kept in view as the walk moves it. */
   openId: string | null;
+  /** Where the list was when the open task was left, on the way back to it:
+   * the list stands there again instead of showing the row. */
+  returnTo: ListPlace | null;
+  onPlace(place: ListPlace): void;
   onSelect(id: string): void;
   onFold(status: TaskStatus): void;
   /** An epic's chevron, with the epic's uid: its tasks folded away, or shown. */
@@ -74,7 +79,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ label, items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -95,7 +100,9 @@ export function TaskList({ label, items, openId, drag, hover, echo, folds, onSel
       item={{ as: "li", className: "tasks__list-item" }}
       role="list"
       ariaLabel={label}
-      revealKey={openId}
+      revealKey={returnTo === null ? openId : null}
+      goTo={returnTo}
+      onPlace={onPlace}
       focusItem={focusRow}
       onItemFocused={onRowFocused}
       easeKey={folds}

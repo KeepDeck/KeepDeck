@@ -312,7 +312,7 @@ describe("the Tasks dialog, on the host", () => {
     await dialogOver(d, wsId, [], first.id);
     const card = () => document.querySelector(".tasks__detail")?.getAttribute("aria-label");
     const link = (id: string) => document.querySelector<HTMLElement>(`.tasks__detail-body button[data-task="${id}"]`);
-    const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label="${name}"]`), name);
+    const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label^="${name} · "]`), name);
     for (const id of [middle.id, last.id]) {
       await answered(`a link to ${id}`, () => link(id) !== null);
       act(() => present(link(id), id).click());

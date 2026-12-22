@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
+import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -86,11 +87,12 @@ import {
   restoreConfirm,
   restoreView,
   returnPlace,
+  returnedTo,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
-  trailOn,
+  trailWith,
   trailTarget,
   trailViewOf,
   viewOnScreen,
@@ -102,7 +104,7 @@ import {
   type NotDone,
   type PaletteKind,
   type TaskFocus,
-  type TrailPlace,
+  type CardPlace,
   type TrailStep,
   type Touched,
   type Written,
@@ -295,11 +297,11 @@ export function useBoardDialog(
   // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
   const [start] = useState(() => {
-    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read() };
+    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read(), trail: access.memory.trail(workspaceId).read() };
     const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
-    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team) };
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team), trail: kept?.trail ?? null };
   });
-  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place), focusHere, onClose);
+  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place, start.trail), focusHere, onClose);
   // Its task is the router's to hold, given before the board is first seen;
   // and the place is gone back to once.
   const arrives = useRef(true);
@@ -316,9 +318,10 @@ export function useBoardDialog(
       note(action);
       const outcome = step(action);
       owe(outcome.focusOn);
+      if (workspaceId !== null && outcome.state.trail !== null) access.memory.trail(workspaceId).keep(outcome.state.trail);
       return outcome;
     },
-    [step, note, owe],
+    [step, note, owe, access, workspaceId],
   );
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
@@ -519,7 +522,11 @@ export function useBoardDialog(
   }, [run, openId, dialogFocus]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
-  const trail = trailOn(screen.trail, openUid);
+  const trail = trailWith(screen, openId === null || openUid === null ? null : { id: openId, uid: openUid });
+  const returned = returnedTo(screen, openUid);
+  // Told by the card and by the list as they stand, each for the task it is
+  // drawn beside: one told late lands under its own task still.
+  const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
   const listItems = useMemo(
     () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId, foldedEpics) : []),
     [held, listed, shown, now, narrowing, folded, openId, foldedEpics],
@@ -722,19 +729,28 @@ export function useBoardDialog(
     openId,
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
-    /** A link on the open card was pressed: its task opens, and the card is
-     * a step back from it. */
-    follow: (taskId: string, place: TrailPlace) => {
-      const to = onBoard(taskId)?.head;
-      if (to && openUid !== null) run({ type: "follow", from: openUid, place, to: { id: to.id, uid: to.uid } });
+    /** A link on the open card was pressed: its task opens. */
+    follow: (taskId: string) => {
+      if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
     },
-    /** Back and forward among the tasks so opened; null with no way. */
+    /** Back and forward among the tasks opened, whichever way. */
     trail: held ? trailViewOf(trail, held) : null,
-    /** The link the open card is come back to by; null when it is not. */
-    returnTo: held ? returnPlace(trail, held) : null,
+    /** Where the open task was left, when it is come back to. */
+    returned,
     walk: (step: TrailStep) => {
       const target = trail && held ? trailTarget(trail, step, held) : null;
-      if (target) run({ type: "walk", at: target.at, id: target.id });
+      const to = target && held?.tasks[target.uid]?.head;
+      if (!target || !to) return;
+      // The list it will stand beside: its own team's, when another's is shown.
+      const key = choiceKey(teamOnScreen(teamIds, choice, to.teamId));
+      run({ type: "walk", at: target.at, to: { id: to.id, uid: to.uid }, place: returnPlace(places.read(to.uid), key, queryOn(screen, key)) });
+    },
+    /** Where the open card stands, and the list beside it. */
+    onCardPlace: (card: CardPlace) => {
+      if (openUid !== null) places.keep(openUid, { card });
+    },
+    onListPlace: (at: ListPlace) => {
+      if (openUid !== null && listKey !== null) places.keep(openUid, { list: { at, key: listKey, query } });
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.

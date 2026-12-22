@@ -26,6 +26,10 @@ export interface TaskQuery {
 
 export const NO_QUERY: TaskQuery = { label: null, assignee: null, text: "" };
 
+export function sameQuery(a: TaskQuery, b: TaskQuery): boolean {
+  return a.label === b.label && a.assignee === b.assignee && a.text === b.text;
+}
+
 /** One of the query's filters set to a value, or with null taken off. */
 export type FilterChange = Pick<TaskQuery, "label"> | Pick<TaskQuery, "assignee">;
 

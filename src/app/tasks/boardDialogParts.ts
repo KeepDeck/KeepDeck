@@ -195,7 +195,7 @@ export function useRowWalk(
       const next = stepRow(listItems, openId, step, row?.dataset.itemFocus ?? null);
       if (next === null) return;
       event.preventDefault();
-      run({ type: "row", id: next, open: null, ...(inCard && { from: "card" }) });
+      run({ type: "row", id: next, open: null, step: true, ...(inCard && { from: "card" }) });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

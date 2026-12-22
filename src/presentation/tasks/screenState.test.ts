@@ -4,10 +4,10 @@ import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { NOTHING_CHOSEN, type LinksChoice } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { NOTHING_CHOSEN } from "./linksView";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
-import { trailOn, type TrailPlace } from "./trail";
+import type { CardPlace, ReturnPlace } from "./trail";
 
 /** The teams of a workspace that has two. */
 const TWO = ["team-1", "team-2"];
@@ -273,62 +273,65 @@ describe("screenState", () => {
 
     it("hears of the task on screen as a fact, not as the person's act: the board they chose stays", () => {
       const state = { ...INITIAL_SCREEN, chosenTeam: oneTeam("team-1") };
-      expect(screenReducer(state, { type: "shown", task: { id: "task-3", uid: "uid-3" }, teams: TWO }, oneTeam("team-2")).state).toBe(state);
+      expect(screenReducer(state, { type: "shown", task: { id: "task-3", uid: "uid-3" }, teams: TWO }, oneTeam("team-2")).state.chosenTeam).toEqual(oneTeam("team-1"));
     });
   });
 
-  describe("the trail of tasks opened from one another", () => {
-    const place: TrailPlace = { row: "story", nth: 0, openLines: new Set() };
+  describe("the trail of the tasks opened", () => {
     const task = (n: number) => ({ id: `task-${n}`, uid: `uid-${n}` });
-    const follow = (from: number, to: number): ScreenAction => ({ type: "follow", from: `uid-${from}`, place, to: task(to) });
+    const shows = (n: number | null): ScreenAction => ({ type: "shown", task: n === null ? null : task(n), teams: TWO });
+    const card: CardPlace = { at: null, openLines: new Set(), links: { ...NOTHING_CHOSEN, tab: "unblocks" }, pressed: null };
+    const walk = (at: number, to: number, place: ReturnPlace = { card, list: null }): ScreenAction => ({ type: "walk", at, to: task(to), place });
     /** The screen after `actions`, from a wide card. */
     const after = (...actions: ScreenAction[]) => actions.reduce((state, action) => screenReducer(state, action, oneTeam("team-1")).state, { ...INITIAL_SCREEN, wide: true });
     const stopsOf = (state: ScreenState) => [state.trail?.stops.map((stop) => stop.uid), state.trail?.at];
 
-    it("keeps what was chosen of a card's links on the way back to it, and for no other card", () => {
-      const choice: LinksChoice = { ...NOTHING_CHOSEN, tab: "unblocks" };
-      const chosen: ScreenAction = { type: "links", task: "uid-1", choice };
-      const at2 = after(chosen, follow(1, 2));
-      expect([linksOn(after(chosen), "uid-1"), linksOn(at2, "uid-2")]).toEqual([choice, NOTHING_CHOSEN]);
-      // The card opened from it is on screen: the choice is that stop's alone.
-      const moved = screenReducer(at2, { type: "shown", task: task(2), teams: ["team-1"] }, null).state;
-      expect(linksOn(moved, "uid-1")).toBe(NOTHING_CHOSEN);
-      const back = screenReducer(moved, { type: "walk", at: 0, id: "task-1" }, null).state;
-      expect(linksOn(back, "uid-1")).toBe(choice);
+    it("grows by whatever came on screen, known a moment before it is held, and once", () => {
+      const first = after(shows(1));
+      expect(stopsOf({ ...first, trail: trailWith(first, task(2)) })).toEqual([["uid-1", "uid-2"], 1]);
+      const second = after(shows(1), shows(2));
+      expect(stopsOf(second)).toEqual([["uid-1", "uid-2"], 1]);
+      expect(screenReducer(second, shows(2), null).state).toBe(second);
     });
 
-    it("grows by a followed link, walks both ways, and drops what was ahead for something new; the card stays wide", () => {
-      const at2 = after(follow(1, 2), follow(2, 3), { type: "walk", at: 1, id: "task-2" });
-      expect([stopsOf(at2), at2.wide]).toEqual([[["uid-1", "uid-2", "uid-3"], 1], true]);
-      expect(screenReducer(at2, { type: "walk", at: 0, id: "task-1" }, oneTeam("team-1")).focus).toBe("task-1");
-      expect(stopsOf(screenReducer(at2, follow(2, 4), oneTeam("team-1")).state)).toEqual([["uid-1", "uid-2", "uid-4"], 2]);
-      // There and back by links is a way of its own, not a step back.
-      expect(stopsOf(after(follow(1, 2), follow(2, 1)))).toEqual([["uid-1", "uid-2", "uid-1"], 2]);
+    it("takes a step of the walk for one until its task is on screen, and no other task for it", () => {
+      const step = (n: number): ScreenAction => ({ type: "row", id: `task-${n}`, open: null, step: true });
+      expect(stopsOf(after(shows(1), step(2), shows(2), step(3), shows(3)))[0]).toEqual(["uid-1", "uid-3"]);
+      // A notification's task came first.
+      expect(stopsOf(after(shows(1), step(2), shows(2), step(3), shows(4)))[0]).toEqual(["uid-1", "uid-2", "uid-4"]);
+      expect(stopsOf(after(shows(1), step(2), shows(2), { type: "row", id: "task-3", open: null }, shows(3)))[0]).toEqual(["uid-1", "uid-2", "uid-3"]);
     });
 
-    it("is not begun by the open task's own number", () => {
-      expect(screenReducer(INITIAL_SCREEN, follow(1, 1), null)).toEqual({ state: INITIAL_SCREEN });
+    it("walks to a stop, the card staying wide, and gives the place it was left at until another task, or none, is on screen", () => {
+      const back = after(shows(1), shows(2), walk(0, 1));
+      expect([stopsOf(back), back.wide, returnedTo(back, "uid-1")?.card, returnedTo(back, "uid-2")]).toEqual([[["uid-1", "uid-2"], 0], true, card, null]);
+      expect(linksOn(back, "uid-1")).toBe(card.links);
+      expect(returnedTo(screenReducer(back, shows(1), null).state, "uid-1")?.card).toBe(card);
+      for (const other of [3, null]) expect(returnedTo(screenReducer(back, shows(other), null).state, "uid-1")).toBeNull();
+      // Left before it was told of: it opens by itself.
+      expect(linksOn(after(shows(1), shows(2), walk(0, 1, { card: null, list: null })), "uid-1")).toBe(NOTHING_CHOSEN);
     });
 
     it.each<ScreenAction>([
-      { type: "row", id: "task-3", open: null },
       { type: "row", id: "task-2", open: "task-2" },
-      { type: "close", open: "task-1" },
-      { type: "compose", open: null, team: "team-1" },
+      { type: "close", open: "task-2" },
+      { type: "compose", open: "task-2", team: "team-1" },
       { type: "team", to: oneTeam("team-2") },
-      { type: "shown", task: task(3), teams: TWO },
-    ])("ends with any other way to a task: $type", (action) => {
-      expect(after(follow(1, 2), action).trail).toBeNull();
+      { type: "openLayer", task: "task-2", layer: { kind: "duplicate" } },
+    ])("outlives what puts the task away, or opens over it: $type", (action) => {
+      expect(stopsOf(after(shows(1), shows(2), action, shows(null)))).toEqual([["uid-1", "uid-2"], 1]);
     });
 
-    it.each<ScreenAction>([
-      { type: "shown", task: task(2), teams: TWO },
-      { type: "shown", task: null, teams: TWO },
-      { type: "toggleWide", detailOpen: true },
-      { type: "openLayer", task: "task-2", layer: { kind: "duplicate" } },
-      { type: "toggleActivity" },
-    ])("stays through what keeps the task: $type", (action) => {
-      expect(trailOn(after(follow(1, 2), action).trail, "uid-2")).not.toBeNull();
+    it("a card closed drops what was chosen of its links, and one under the form keeps it", () => {
+      const chosen: ScreenAction = { type: "links", task: "uid-1", choice: card.links };
+      const chosenAfter = (...actions: ScreenAction[]) => linksOn(after(shows(1), chosen, ...actions, shows(1)), "uid-1");
+      expect(chosenAfter({ type: "close", open: "task-1" }, shows(null))).toBe(NOTHING_CHOSEN);
+      expect(chosenAfter({ type: "row", id: "task-1", open: "task-1" }, shows(null))).toBe(NOTHING_CHOSEN);
+      expect(chosenAfter({ type: "compose", open: "task-1", team: "team-1" }, shows(null), { type: "leaveCompose" })).toBe(card.links);
+    });
+
+    it("is not moved by the open task's own number in a text", () => {
+      expect(screenReducer(INITIAL_SCREEN, { type: "follow", from: "task-1", to: "task-1" }, null)).toEqual({ state: INITIAL_SCREEN });
     });
   });
 
@@ -388,14 +391,13 @@ describe("screenState", () => {
   });
 
   describe("where the keyboard goes", () => {
-    const place: TrailPlace = { row: "story", nth: 0, openLines: new Set() };
     const to = { id: "task-2", uid: "uid-2" };
 
     it.each<{ what: string; action: ScreenAction; goes: FocusTarget }>([
       { what: "a row opened", action: { type: "row", id: "task-2", open: null }, goes: { at: "row", key: "task-2" } },
       { what: "the open row put away", action: { type: "row", id: "task-1", open: "task-1" }, goes: { at: "row", key: "task-1" } },
       { what: "a walk from inside the card", action: { type: "row", id: "task-2", open: null, from: "card" }, goes: { at: "card", id: "task-2" } },
-      { what: "a link in the card", action: { type: "follow", from: "uid-1", place, to }, goes: { at: "card", id: "task-2" } },
+      { what: "a link in the card", action: { type: "follow", from: "task-1", to: "task-2" }, goes: { at: "card", id: "task-2" } },
       { what: "the card closed", action: { type: "close", open: "task-1" }, goes: { at: "row", key: "task-1" } },
       { what: "a close with no card", action: { type: "close", open: null }, goes: { at: "list" } },
       { what: "the form left", action: { type: "leaveCompose" }, goes: { at: "list" } },
@@ -407,8 +409,8 @@ describe("screenState", () => {
     });
 
     it("after a step along the trail: the card stepped to", () => {
-      const there = screenReducer(INITIAL_SCREEN, { type: "follow", from: "uid-1", place, to }, null).state;
-      expect(screenReducer(there, { type: "walk", at: 0, id: "task-1" }, null).focusOn).toEqual({ at: "card", id: "task-1" });
+      const there = screenReducer(INITIAL_SCREEN, { type: "shown", task: to, teams: TWO }, null).state;
+      expect(screenReducer(there, { type: "walk", at: 0, to, place: { card: null, list: null } }, null).focusOn).toEqual({ at: "card", id: "task-2" });
     });
 
     it.each<ScreenAction>([

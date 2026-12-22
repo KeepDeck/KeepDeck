@@ -147,6 +147,14 @@ describe("the open list", () => {
     for (const words of ["3 more open", "1 closed"]) expect(of([task(12)], unfolded(unread, words))).toBe("subtasks");
   });
 
+  it("is left as it stands: the list open by itself is still open when what opened it is done", () => {
+    const one = (blocker: TaskView) => ({ ...waiting([blocker]), facts: { ...waiting([blocker]).facts, unblocks: ["task-9"] } });
+    const left = viewOn(one(task(2)), [task(2), task(9)]).asShown;
+    const back = viewOn(one(task(2, "done")), [task(2, "done"), task(9)], left);
+    expect(back.line?.tabs.find((tab) => tab.open)?.kind).toBe("waits");
+    expect(viewOn(one(task(2, "done")), [task(2, "done"), task(9)]).rows).toEqual([]);
+  });
+
   it("strikes a resolved blocker, and nothing else that is closed", () => {
     const done = task(2, "done");
     const struck = (kind: "waits" | "unblocks", one: TaskView) =>

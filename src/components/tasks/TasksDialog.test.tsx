@@ -270,12 +270,6 @@ async function shown(message: Published, rig = boardRig(), workspace: Workspace 
   return { rig, render, publish: (next: Published) => act(() => rig.publish(next)) };
 }
 
-/** Waits out the frames a card come back to takes to land on its link. */
-const landed = () =>
-  act(async () => {
-    for (let frame = 0; frame < 6; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-
 /** Presses the button named so and waits its fold out: the rows it opens are
  * drawn as it runs. */
 const press = async (name: string) => {
@@ -3021,35 +3015,111 @@ describe("TasksDialog", () => {
     expect(field().value).toBe("The second, as ");
   });
 
-  it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row ends the way", async () => {
+  /** One of the open card's two arrows. */
+  const arrow = (way: "Back" | "Forward") => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label^="${way}"]`), `the arrow ${way}`);
+  /** It pressed, and the card come to read. */
+  const walk = async (way: "Back" | "Forward") => {
+    act(() => arrow(way).click());
+    await flush();
+    await flush();
+  };
+  const leads = (way: "Back" | "Forward") => (arrow(way).disabled ? null : arrow(way).getAttribute("aria-label"));
+
+  it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row opened is a stop too", async () => {
     await shownSaying("After task-2.", "Which one?");
     const key = () => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief");
-    const step = async (label: string) => {
-      act(() => button(label).click());
-      await flush();
-      await flush();
-    };
-    const line = () => document.querySelector(".tasks__trail")?.textContent;
-    expect(line()).toBeUndefined();
+    expect([leads("Back"), leads("Forward")]).toEqual([null, null]);
     act(() => key().click());
     await flush();
-    expect(focus).toEqual(on("task-2"));
-    expect(line()).toBe("from task-1 · Write the whole brief");
-    expect(button("Forward").disabled).toBe(true);
+    expect([focus, leads("Back"), leads("Forward")]).toEqual([on("task-2"), "Back to task-1 · Write the whole brief", null]);
 
-    await step("Back to task-1");
-    await landed();
+    await walk("Back");
     expect(focus).toEqual(on("task-1"));
     expect(document.activeElement).toBe(key());
-    expect([line(), button("Back").disabled]).toEqual(["", true]);
-    await step("Forward to task-2");
+    expect([leads("Back"), leads("Forward")]).toEqual([null, "Forward to task-2 · Review the brief"]);
+    await walk("Forward");
     expect(focus).toEqual(on("task-2"));
-    expect(line()).toBe("from task-1 · Write the whole brief");
 
     act(() => rowOpen("Write the whole brief").click());
     await flush();
-    expect(focus).toEqual(on("task-1"));
-    expect(line()).toBeUndefined();
+    expect([focus, leads("Back")]).toEqual([on("task-1"), "Back to task-2 · Review the brief"]);
+  });
+
+  it("goes back through tasks opened by a row, a link and the spotlight to each as it was left, the list too, and keeps the way while Tasks is closed", async () => {
+    // Five of a card's rows are in view, and an epic of thirty more tasks.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 30 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}`, title: `Part ${n}` } }))];
+    });
+    const { rig } = await shown(message);
+    const box = (className: string) => present(document.querySelector<HTMLElement>(`.${className}`), className);
+    const [list, card] = [() => box("tasks__list"), () => box("tasks__detail-body")];
+    const scroll = (of: HTMLElement, top: number) =>
+      act(() => {
+        of.scrollTop = top;
+        of.dispatchEvent(new Event("scroll"));
+      });
+    act(() => rowOpen("Ship the docs").click());
+    await flush();
+    await press("25 more open");
+    scroll(card(), 610);
+    scroll(list(), 300);
+    const part = present([...document.querySelectorAll<HTMLButtonElement>(".tasks__link-row button[data-task]")].find((link) => link.dataset.task?.startsWith("task-1")), "a part in view");
+    const id = present(part.dataset.task, "its key");
+    /** Where the part's row stands under the view's top edge: how high the
+     * rows over it are is a guess until they are drawn. */
+    const partAt = () => {
+      const row = present(document.querySelector<HTMLElement>(`.tasks__link-row [data-task="${id}"]`)?.closest<HTMLElement>(".tasks__card-row"), "its row");
+      return Number(present(/translateY\((-?[\d.]+)px\)/.exec(row.style.transform), "where it is drawn")[1]) - card().scrollTop;
+    };
+    const stood = partAt();
+    act(() => part.click());
+    await flush();
+    await flush();
+    // Nothing is scrolled on it.
+    expect([focus, card().scrollTop]).toEqual([on(id), 0]);
+    const beside = list().scrollTop;
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+    await flush();
+    const field = box("palette__field");
+    if (!(field instanceof HTMLInputElement)) throw new Error("the spotlight's field");
+    typeInto(field, "4");
+    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await flush();
+    await flush();
+    expect(focus).toEqual(on("task-4"));
+    scroll(list(), 0);
+
+    await walk("Back");
+    expect([focus, card().scrollTop, list().scrollTop]).toEqual([on(id), 0, beside]);
+    // Twice in a hurry, a card is left before it stands: its place is kept.
+    act(() => arrow("Back").click());
+    act(() => arrow("Forward").click());
+    await walk("Back");
+    expect([focus, partAt(), list().scrollTop]).toEqual([on("task-6"), stood, 300]);
+    expect(document.activeElement?.getAttribute("data-task")).toBe(id);
+    expect(leads("Forward")).toContain(`Forward to ${id}`);
+
+    // Closed and opened from its row, it is at its top and opens by itself.
+    escapeOn();
+    await flush();
+    scroll(list(), 0);
+    act(() => rowOpen("Ship the docs").click());
+    await flush();
+    await flush();
+    expect([card().scrollTop, buttons().some((one) => one.textContent === "25 more open")]).toEqual([0, true]);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    focus = null;
+    mount(rig)();
+    await flush();
+    act(() => rowOpen("Another's task").click());
+    await flush();
+    expect(leads("Back")).toBe("Back to task-6 · Ship the docs");
   });
 
   it("comes back into a run of edits left open, to the link inside it", async () => {
@@ -3065,9 +3135,7 @@ describe("TasksDialog", () => {
     act(() => present(link(), "the key in the run").click());
     await flush();
     expect(focus).toEqual(on("task-2"));
-    act(() => button("Back to task-1").click());
-    await flush();
-    await landed();
+    await walk("Back");
     expect(button("made 3 changes").getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(present(link(), "the key in the run"));
   });
@@ -3081,9 +3149,7 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('.tasks__detail [data-task="task-2"]'), "a link to task-2").click());
     await flush();
     expect([focus, teamPicked()]).toEqual([on("task-2"), "web"]);
-    act(() => button("Back to task-1").click());
-    await flush();
-    await landed();
+    await walk("Back");
     expect([focus, teamPicked()]).toEqual([on("task-1"), "api"]);
     expect(document.activeElement?.getAttribute("data-task")).toBe("task-2");
   });
@@ -3092,12 +3158,12 @@ describe("TasksDialog", () => {
     await shownSaying("After task-2.", "Which one?");
     act(() => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief").click());
     await flush();
-    act(() => button("Back to task-1").click());
+    act(() => arrow("Back").click());
     expect(document.querySelector(".tasks__body")).toBeNull();
     const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
     act(() => field.focus());
     await flush();
-    await landed();
+    await flush();
     expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
     expect(document.activeElement).toBe(field);
   });

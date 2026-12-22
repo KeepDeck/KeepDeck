@@ -87,6 +87,9 @@ export interface LinksView {
   /** How many tasks it has of each kind. */
   counts: Record<LinkKind, number>;
   choice: LinksChoice;
+  /** The choice that keeps this list open whatever becomes of the links: what
+   * the card is left with, to be come back to. */
+  asShown: LinksChoice;
 }
 
 /** Up to this many open ones are all shown. Of more, the first few: a line
@@ -198,6 +201,7 @@ export function linksViewOf(task: TaskView, links: Links | null, board: HeldBoar
           ],
     counts,
     choice,
+    asShown: { ...choice, tab: chosen },
   };
 }
 

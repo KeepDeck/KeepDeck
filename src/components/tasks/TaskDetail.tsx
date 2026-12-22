@@ -33,12 +33,12 @@ import {
   type PaletteKind,
   type Piece,
   type RefusalView,
-  type ReturnPlace,
+  type CardPlace,
+  type LinkPlace,
   type ShownLayer,
   type TaskAction,
   type TaskDetailView,
   type TaskSessionsView,
-  type TrailPlace,
   type TrailStep,
   type TrailView,
   type Written,
@@ -49,6 +49,7 @@ import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
 import { CardKeys } from "./CardKeys";
@@ -69,7 +70,7 @@ import { TitleRename } from "./TitleRename";
 import { TranscriptWindow } from "./TranscriptWindow";
 import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
-import { placeOf, useReturn } from "./useReturn";
+import { focusLink, placeOf } from "./linkPlace";
 import { useReveal } from "./useReveal";
 
 interface TaskDetailProps {
@@ -134,14 +135,16 @@ interface TaskDetailProps {
   /** The draft is cleared only once it is accepted — a refused comment must
    * not vanish with its refusal. */
   onComment(taskId: string, body: string): Promise<Written>;
-  /** The way back and forward among the tasks opened from one another. */
+  /** The way back and forward among the tasks opened. */
   trail: TrailView | null;
-  /** The link this card was left by, when it is come back to. Read as the
-   * card mounts. */
-  returnTo: ReturnPlace | null;
   onWalk(step: TrailStep): void;
-  /** A link to another task was pressed, at `place` on this card. */
-  onFollow(taskId: string, place: TrailPlace): void;
+  /** Where this card was left, when it is come back to. Read as the card
+   * mounts. */
+  returnTo: CardPlace | null;
+  /** Where the card stands, told all the while from when it is read. */
+  onPlace(place: CardPlace): void;
+  /** A link to another task was pressed. */
+  onFollow(taskId: string): void;
   /** A row of a pick pressed, `chosen` as it stood — or the × of what one
    * put on the card, which is a press on a chosen row. */
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
@@ -193,8 +196,9 @@ export function TaskDetail({
   onPriority,
   onComment,
   trail,
-  returnTo,
   onWalk,
+  returnTo,
+  onPlace,
   onFollow,
   onPick,
   onOpenArtifact,
@@ -270,8 +274,27 @@ export function TaskDetail({
   const rows = useMemo(() => cardRows(view, openLines, sessionsOf(openLines.has(SESSIONS_ROW_KEY))), [view, openLines, sessionsOf]);
   // The rows a person's press moves are eased: the links', the activity's, a run's and a brief's.
   const folds = useMemo(() => ({ links: view.links.choice, activity: view.activity.open, openLines }), [view.links.choice, view.activity.open, openLines]);
-  useReturn(card, returnTo, view.detailsRead, show);
-  const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openLines }), [onFollow, openLines]);
+  // Where the card stands; not read yet, where it is to be.
+  const stands = useRef<ListPlace | null>(returnTo?.at ?? null);
+  const pressed = useRef<LinkPlace | null>(returnTo?.pressed ?? null);
+  const linkOwed = useRef(returnTo?.pressed ?? null);
+  const { asShown } = view.links;
+  const tellPlace = useCallback(() => onPlace({ at: stands.current, openLines, links: asShown, pressed: pressed.current }), [onPlace, openLines, asShown]);
+  const onListPlace = (at: ListPlace) => {
+    stands.current = at;
+    tellPlace();
+    // Come back to and standing: the link it was left by has the keyboard.
+    if (linkOwed.current) focusLink(card.current, linkOwed.current);
+    linkOwed.current = null;
+  };
+  const follow = useCallback(
+    (taskId: string, link: HTMLElement) => {
+      pressed.current = placeOf(link, taskId);
+      tellPlace();
+      onFollow(taskId);
+    },
+    [tellPlace, onFollow],
+  );
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);
   const epicSign = useRef<HTMLSpanElement>(null);
   const rowContent = (row: CardRow) => {
@@ -502,6 +525,16 @@ export function TaskDetail({
         {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
         <div className="tasks__detail-line">
           <div className="tasks__detail-names">
+            {trail && (
+              <span className="tasks__trail">
+                <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
+                  <BackIcon />
+                </TipButton>
+                <TipButton size="sm" tip={trail.forward.tip} disabled={trail.forward.disabled} onClick={() => onWalk("forward")}>
+                  <ForwardIcon />
+                </TipButton>
+              </span>
+            )}
             <StatusRing {...view.statusRing} />
             {view.kindChip && <EpicChip text={view.kindChip} />}
             <span className="tasks__detail-id kd-selectable">{view.id}</span>
@@ -545,19 +578,6 @@ export function TaskDetail({
           {view.meta} · {view.stamp.words}
           {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
         </p>
-        {trail && (
-          <div className="tasks__trail">
-            <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
-              <BackIcon />
-            </TipButton>
-            <TipButton size="sm" tip={trail.forward.tip} disabled={trail.forward.disabled} onClick={() => onWalk("forward")}>
-              <ForwardIcon />
-            </TipButton>
-            {trail.from !== null && (
-              <span className="tasks__trail-from">{trail.from}</span>
-            )}
-          </div>
-        )}
         {rename.editing === view.id ? (
           <TitleRename rename={rename} measure={measure} refusal={refusedIn("title")} />
         ) : (
@@ -622,6 +642,10 @@ export function TaskDetail({
           revealKey={reveal.key}
           revealNth={reveal.nth}
           revealAt="start"
+          // Before it is read most of its rows are not there: no place to
+          // go to, nor one to keep.
+          goTo={view.detailsRead ? (returnTo?.at ?? null) : null}
+          onPlace={view.detailsRead ? onListPlace : undefined}
         />
       </TaskRefs>
       <div className="tasks__detail-composer">
