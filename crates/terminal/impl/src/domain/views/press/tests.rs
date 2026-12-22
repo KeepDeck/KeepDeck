@@ -811,6 +811,112 @@ fn the_thumb_drags_the_view_down_the_rows_held_and_the_track_pages() {
     assert_eq!(draw_of(&effects).jump, None);
 }
 
+/// `V` shown at `grid`, standing at `position`, its thumb dragged halfway
+/// down; and the height it waits for since.
+fn dragged(grid: Grid, position: Position) -> (Views, jump::Wanted) {
+    let mut views = Views::new(grid);
+    on(&mut views, Event::Metrics(METRICS));
+    on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
+    let effects = on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, grid)]));
+    stand(&mut views, &draw_of(&effects), position);
+    let height = f64::from(grid.rows) * ROW_PT;
+    // Grabbed in its middle, its top moved from half the height to a quarter.
+    on(&mut views, bar_press(Action::Down, 0.75 * height));
+    let effects = on(&mut views, bar_press(Action::Move, 0.5 * height));
+    assert_eq!(draw_of(&effects).jump, Some(0.5));
+    let wanted = views.wanted(V).expect("a height to wait for");
+    (views, wanted)
+}
+
+/// `draw` answered: its view stands at `position`, all it owed seated.
+fn stand(views: &mut Views, draw: &Draw, position: Position) -> Vec<Effect> {
+    let seated = Event::Seated {
+        view: draw.view,
+        attempt: draw.attempt,
+        position,
+        used: draw.by,
+        caret: None,
+        thumb: Some(THUMB),
+    };
+    on(views, seated)
+}
+
+fn page(toward: Page) -> Event {
+    Event::Page {
+        view: V,
+        toward,
+        at: ms(1),
+    }
+}
+
+fn pinned(line: u64) -> Position {
+    Position::Pinned {
+        top: RowId {
+            line: LineNo(line),
+            sub: 0,
+        },
+        cell: None,
+        into: 0.0,
+        wipes: 0,
+        revealed: false,
+    }
+}
+
+#[test]
+fn a_page_key_takes_the_view_from_a_jump_not_shown_yet_and_moves_it_once() {
+    let rows = 23.0 * ROW_PT;
+    for (toward, by) in [(Page::Up, -rows), (Page::Down, rows)] {
+        // While its height is counted, and once its place is chosen.
+        for chosen in [false, true] {
+            for shown in [pinned(100), Position::Follow] {
+                let (mut views, wanted) = dragged(SIZE, shown);
+                let answer = Event::Jumped {
+                    wanted,
+                    answer: jump::Answer::Placed(jump::Place::Oldest),
+                };
+                let mut jumping = draw_of(&on(&mut views, Event::Changed { at: ms(0) }));
+                if chosen {
+                    jumping = draw_of(&on(&mut views, answer.clone()));
+                }
+                assert_eq!((jumping.jump, jumping.by), (Some(0.5), 0.0));
+
+                let paged = draw_of(&on(&mut views, page(toward)));
+                assert_eq!((paged.jump, paged.position), (None, shown));
+                assert_eq!(paged.by, by, "one page, from where it stands");
+                assert_eq!(views.wanted(V), None, "no height to count");
+                // The height, and the jump's frame, come late.
+                assert!(on(&mut views, answer).is_empty());
+                assert!(stand(&mut views, &jumping, pinned(0)).is_empty());
+
+                stand(&mut views, &paged, pinned(50));
+                let after = draw_of(&on(&mut views, Event::Changed { at: ms(2) }));
+                assert_eq!((after.jump, after.position), (None, pinned(50)));
+                assert_eq!(after.by, 0.0, "the page is spent");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_of_no_rows_leaves_the_jump_and_what_is_owed_but_not_a_hit_to_show() {
+    let one = Grid { cols: 80, rows: 1 };
+    for toward in [Page::Up, Page::Down] {
+        let (mut views, wanted) = dragged(one, pinned(100));
+        on(&mut views, page(toward));
+        assert_eq!(views.wanted(V), Some(wanted), "it waits on");
+
+        let row = views.rows.get_mut(&V).expect("shown");
+        row.owed = 3.0;
+        row.reveal = Some(TextPoint {
+            line: LineNo(7),
+            col: 0,
+        });
+        let paged = draw_of(&on(&mut views, page(toward)));
+        assert_eq!((paged.jump, paged.by), (Some(0.5), 3.0));
+        assert_eq!(paged.reveal, None);
+    }
+}
+
 // ---- the strip a scrollbar over the grid takes ----
 
 /// `V` shown with its scrollbar over the grid, the screen holding no row

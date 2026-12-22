@@ -1232,11 +1232,8 @@ impl Views {
             row.fold(at);
             if by.is_finite() && by != 0.0 {
                 row.leave_hit();
-                if row.jump.take().is_some() {
-                    // What it owed the jump would have spent.
-                    row.owed = 0.0;
-                }
             }
+            row.leave_jump(by);
             row.owed -= by;
             row.scrolled = true;
         })
@@ -1653,6 +1650,15 @@ impl Row {
     fn leave_hit(&mut self) {
         self.reveal = None;
         self.quiet_pending_steps();
+    }
+
+    /// The person moves it by `by` points itself: a jump not shown yet gives
+    /// way to a move of any distance, which goes on from where it stands.
+    fn leave_jump(&mut self, by: f64) {
+        if by.is_finite() && by != 0.0 && self.jump.take().is_some() {
+            // What it owed the jump would have spent.
+            self.owed = 0.0;
+        }
     }
 
     /// The step on its way shows no hit: the person typed, or moved the view,
@@ -2325,6 +2331,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             state.scrolled(view, |row| {
                 row.leave_hit();
                 row.fold(at);
+                row.leave_jump(by);
                 row.owed -= by;
             })
         }
