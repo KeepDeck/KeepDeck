@@ -634,6 +634,19 @@ fn a_title_a_fall_and_a_last_word_go_to_the_page_but_private_facts_stay_out() {
     );
 }
 
+/// The page counts its views from the first again in each life, so the fact
+/// names the session as well.
+#[test]
+fn a_view_not_taken_where_it_was_sent_is_told_to_the_page_with_its_session() {
+    const S: SessionId = SessionId(7);
+    let (facts, heard) = sink();
+    let out = outlet(Arc::new(Mutex::new(facts)));
+    let view = ViewId(3);
+    out(S, Out::Unreached { view });
+    let heard: Vec<TerminalFact> = heard.try_iter().collect();
+    assert_eq!(heard, [TerminalFact::Unreached { session: S, view }]);
+}
+
 /// `session`'s terminal shown in the page's one view, at the size it
 /// opened with.
 fn one_view(core: &TerminalCore, session: SessionId) -> Hole {

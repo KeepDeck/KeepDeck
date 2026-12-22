@@ -140,8 +140,13 @@
 //! - **A frame that cannot be read** leaves the last one on screen, and the
 //!   view is told so ([`Effect::Unreadable`]) until it shows a frame again or
 //!   is hidden, wherever it is moved meanwhile. Nothing is told when no read
-//!   failed ([`Event::Dropped`]), nor when only what is laid over the frame,
-//!   or a hit to go to, could not be read: the view is drawn without it.
+//!   failed ([`Event::Dropped`]), nor when only what is laid over the frame
+//!   could not be read: the view is drawn without it.
+//! - **A place that cannot be reached**, as the record of the hit to go to, or
+//!   of the height a thumb's share takes, could not be read, leaves the view
+//!   where it stood, and it is told once ([`Effect::Unreached`]): not while it
+//!   is told of a frame that cannot be read, nor while a later search still
+//!   takes it to a hit.
 
 #[cfg(test)]
 mod tests;
@@ -917,6 +922,10 @@ pub enum Effect {
     /// The frame `view` is to show could not be read, and the last one stays
     /// on screen; or it shows one again: told as it changes.
     Unreadable { view: ViewId, unreadable: bool },
+    /// The person sent `view` to a hit, or its thumb to a row, and a record
+    /// that takes could not be read: it stays where it stood. Told once for
+    /// each.
+    Unreached { view: ViewId },
     /// The terminal takes this size; once it has, its screen changed.
     Size(Grid),
     /// Draw a view: seat it ([`seat`]), hand over its Frame, answer
@@ -1755,6 +1764,18 @@ impl Row {
         self.step_active && self.step_quiet
     }
 
+    /// What `view` is told once a record could not be read that would have
+    /// taken it where the person sent it. Nothing while it is told that its
+    /// frame cannot be read, nor while a later search still takes it to a
+    /// hit: one found, or one a step or a Find comes to.
+    fn unreached(&self, view: ViewId) -> Option<Effect> {
+        let finds = self.finding.as_ref().is_some_and(Finding::awaited);
+        let goes_on = self.reveal.is_some()
+            || self.steps.shows()
+            || (finds && !self.steps_quietly());
+        (!self.unreadable && !goes_on).then_some(Effect::Unreached { view })
+    }
+
     /// The readings of its text dropped once it stands as `now`, or is gone.
     fn drops(&self, view: ViewId, now: Option<&Row>) -> Option<Effect> {
         let over = now.map_or(over::Over::Idle, |row| row.over);
@@ -2586,6 +2607,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.read = FrameRead::Idle;
                 let failed = matches!(event, Event::Failed { .. });
                 let counted = (failed && !reveal.replaced).then_some(reveal.hit);
+                // By what the person waits for now, before the search goes
+                // back and asks for pages of its own.
+                let unreached = row.unreached(view).filter(|_| failed);
                 let back = row
                     .finding
                     .as_ref()
@@ -2594,7 +2618,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 if let Some(change) = back {
                     next.search(view, change, &mut asked);
                 }
-                next.asking(asked, view, true)
+                let next = next.asking(asked, view, true);
+                unreached.into_iter().fold(next, Next::run)
             } else {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete. The

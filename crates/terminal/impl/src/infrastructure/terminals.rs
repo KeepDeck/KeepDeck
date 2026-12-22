@@ -132,6 +132,10 @@ pub enum Out {
     /// The frame `view` is to show could not be read, and the last one stays;
     /// or it shows one again.
     Unreadable { view: ViewId, unreadable: bool },
+    /// The person sent `view` to a hit, or its thumb to a row, and what that
+    /// takes of the history could not be read: it stays where it stood. Told
+    /// once for each.
+    Unreached { view: ViewId },
     /// Its history lost lines for want of memory or of room on the disk, or
     /// was wiped since and lacks none: told as it changes. Lines past its
     /// limit are not lost.

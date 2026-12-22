@@ -123,6 +123,11 @@ pub enum TerminalFact {
         view: ViewId,
         unreadable: bool,
     },
+    /// The person sent `view`, as `session`'s terminal shows through it, to a
+    /// search's hit, or its scrollbar's thumb to a row, and what that takes of
+    /// the history could not be read: it stays where it stood. Told once for
+    /// each.
+    Unreached { session: SessionId, view: ViewId },
     /// The terminal's history lost lines for want of memory or of room on
     /// the disk, or was wiped since and lacks none: told as it changes. Lines
     /// past its limit are not lost.
@@ -539,10 +544,10 @@ impl TerminalCore {
 /// terminal's last word, its launch, the person's entry, whether its history
 /// lost lines, and what its views say — where the caret stands, whether one
 /// selects, what the pointer shows over one, what its search finds, whether
-/// its frame is late or cannot be read — go to the page, from the
-/// terminal's feeder thread. The clipboard is the Clipboard
-/// port's, and no request for it comes out; the directory, a prompt's marks
-/// and the icon name have no reader yet.
+/// its frame is late or cannot be read, that it could not be taken where the
+/// person sent it — go to the page, from the terminal's feeder thread. The
+/// clipboard is the Clipboard port's, and no request for it comes out; the
+/// directory, a prompt's marks and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
     move |session, out| {
         let fact = match out {
@@ -581,6 +586,7 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 view,
                 unreadable,
             },
+            Out::Unreached { view } => TerminalFact::Unreached { session, view },
             Out::HistoryLost { lost } => TerminalFact::HistoryLost { session, lost },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),

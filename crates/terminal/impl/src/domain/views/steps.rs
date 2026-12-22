@@ -79,6 +79,11 @@ impl Steps {
         self.shown.push(toward);
     }
 
+    /// One of them shows the hit it comes to.
+    pub(super) fn shows(&self) -> bool {
+        !self.shown.is_empty()
+    }
+
     /// The next step, and whether it shows its hit.
     pub(super) fn next(&mut self) -> Option<(Toward, bool)> {
         if let Some(toward) = self.quiet.next() {

@@ -3487,6 +3487,133 @@ fn a_hit_the_person_left_takes_no_search_back() {
     assert!(views.rows[&V].finding.is_none());
 }
 
+// ---- a place the view was sent to and not taken ----
+
+/// How many times `V` is told it was not taken where the person sent it.
+fn unreached(effects: &[Effect]) -> usize {
+    let told = Effect::Unreached { view: V };
+    effects.iter().filter(|effect| **effect == told).count()
+}
+
+#[test]
+fn a_hit_whose_read_failed_is_told_once_and_one_dropped_is_not() {
+    for (fails, held) in [(true, false), (true, true), (false, false), (false, true)] {
+        let ended = |attempt| if fails { unread(attempt) } else { dropped(attempt) };
+        let case = format!("failed: {fails}, held: {held}");
+        let mut views = third_shown(100);
+        let effects = on(&mut views, asked(Search::Older));
+        let attempt = missing(&mut views, &effects);
+        on(&mut views, Event::Held(held));
+        let effects = on(&mut views, ended(attempt));
+        assert_eq!(unreached(&effects), usize::from(fails), "{case}");
+        assert_eq!(drawn(&effects).is_empty(), held, "{case}");
+        assert!(on(&mut views, ended(attempt)).is_empty(), "{case}: told twice");
+        let mut after = on(&mut views, Event::Held(false));
+        after.extend(on(&mut views, changed()));
+        assert_eq!(unreached(&after), 0, "{case}");
+    }
+}
+
+#[test]
+fn of_quick_steps_only_the_last_is_told_not_to_have_shown_its_hit() {
+    // The second has its hit already: the first one's failure is late.
+    let mut views = third_shown(100);
+    let effects = on(&mut views, asked(Search::Older));
+    let late = missing(&mut views, &effects);
+    let effects = on(&mut views, asked(Search::Older));
+    let attempt = missing(&mut views, &effects);
+    assert!(on(&mut views, unread(late)).is_empty(), "the first one's");
+    assert!(views.rows[&V].reveal.is_some_and(|reveal| reveal.replaced));
+    assert_eq!(unreached(&on(&mut views, unread(attempt))), 1);
+
+    // The second waits for its page: what comes of it is told by itself.
+    let mut views = third_shown(106);
+    let effects = on(&mut views, asked(Search::Older));
+    let attempt = missing(&mut views, &effects);
+    let step = pages(&on(&mut views, asked(Search::Older)))[0].clone();
+    let effects = on(&mut views, unread(attempt));
+    assert_eq!(place(&views), Some(3), "it went back");
+    assert_eq!(unreached(&effects), 0);
+    let effects = on(&mut views, paged_as(&step, 10, 3, &hits_on(103..106)));
+    let attempt = missing(&mut views, &effects);
+    assert_eq!(unreached(&on(&mut views, unread(attempt))), 1);
+}
+
+/// `V`'s thumb dragged halfway down, as a press on its scrollbar leaves it.
+fn thumb_dragged(views: &mut Views) {
+    let row = views.rows.get_mut(&V).expect("shown");
+    row.leave_hit();
+    row.jump = Some(jump::Intent::to(0.5));
+}
+
+/// The height `V`'s thumb waits for cannot be read: how many times it is told.
+fn height_unread(views: &mut Views) -> usize {
+    let wanted = views.wanted(V).expect("a height to wait for");
+    let answer = jump::Answer::Refused(Refusal::Unread);
+    unreached(&on(views, Event::Jumped { wanted, answer }))
+}
+
+#[test]
+fn a_thumb_s_failed_jump_is_told_unless_a_later_search_still_takes_the_view_to_a_hit() {
+    let older = || asked(Search::Older);
+    // The window read ends at the hit shown: a step waits for its page.
+    let mut views = third_shown(107);
+    thumb_dragged(&mut views);
+    assert_eq!(height_unread(&mut views.clone()), 1, "no search meanwhile");
+    assert!(!pages(&on(&mut views, older())).is_empty());
+    assert_eq!(height_unread(&mut views), 0, "a step reads its page");
+
+    // One asked before the thumb was dragged shows nothing: unless another
+    // comes after, which waits for it.
+    let mut views = third_shown(107);
+    on(&mut views, older());
+    thumb_dragged(&mut views);
+    assert_eq!(height_unread(&mut views.clone()), 1, "a step from before");
+    assert!(on(&mut views, older()).is_empty(), "it waits");
+    assert_eq!(height_unread(&mut views), 0, "a step that waits");
+
+    // A hit to show, not drawn yet.
+    let mut views = third_shown(100);
+    thumb_dragged(&mut views);
+    let effects = on(&mut views, older());
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(106)));
+    assert_eq!(height_unread(&mut views), 0, "a hit to show");
+
+    // A Find whose first hit is not chosen yet.
+    let mut views = third_shown(100);
+    thumb_dragged(&mut views);
+    on(&mut views, find("beta", 2));
+    assert_eq!(height_unread(&mut views), 0, "a Find");
+}
+
+#[test]
+fn a_view_told_its_frame_cannot_be_read_is_told_of_no_place_not_reached() {
+    let mut views = third_shown(100);
+    let scrolled = Event::Scrolled {
+        view: V,
+        by: 5.0,
+        at: ms(1),
+    };
+    let effects = on(&mut views, scrolled);
+    let attempt = missing(&mut views, &effects);
+    let effects = on(&mut views, unread(attempt));
+    let told = Effect::Unreadable {
+        view: V,
+        unreadable: true,
+    };
+    assert!(effects.contains(&told), "{effects:?}");
+    assert_eq!(unreached(&effects), 0, "sent nowhere but by the wheel");
+
+    let mut dragged = views.clone();
+    thumb_dragged(&mut dragged);
+    assert_eq!(height_unread(&mut dragged), 0, "a thumb");
+
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(106)));
+    let attempt = missing(&mut views, &effects);
+    assert_eq!(unreached(&on(&mut views, unread(attempt))), 0, "a hit");
+}
+
 // ---- rows that cannot be read ----
 
 #[test]

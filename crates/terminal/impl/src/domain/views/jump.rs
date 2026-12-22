@@ -368,7 +368,8 @@ impl Views {
 /// that ends it while an update is held. A refusal, whatever its reason, ends
 /// the intent alone and draws the view the same way, where it stands and
 /// owing what it did: what was printed while it waited, or the hit that
-/// waited with it, is shown.
+/// waited with it, is shown. One for a record that could not be read is told
+/// at once, held or not ([`Effect::Unreached`]).
 pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
     if state.wanted(wanted.view) != Some(wanted) {
         // Of another share, width, attempt or screen, or of no wait at all.
@@ -378,9 +379,17 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     let Some(row) = next.rows.get_mut(&wanted.view) else {
         return stay();
     };
-    let Answer::Placed(place) = answer else {
-        row.jump = None;
-        return next.drawn([wanted.view]);
+    let place = match answer {
+        Answer::Placed(place) => place,
+        Answer::Refused(refusal) => {
+            row.jump = None;
+            let unreached = match refusal {
+                Refusal::Unread => row.unreached(wanted.view),
+                Refusal::Untold => None,
+            };
+            let next = next.drawn([wanted.view]);
+            return unreached.into_iter().fold(next, Next::run);
+        }
     };
     row.jump = Some(Intent {
         down: wanted.down,

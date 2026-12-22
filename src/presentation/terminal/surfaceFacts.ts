@@ -59,8 +59,8 @@ function unlost(facts: SurfaceFacts, session: SessionId): SurfaceFacts {
  * released terminal outlives it on the page. One that fell has no history to
  * have lost lines, and says so for whoever words it; nothing on the page
  * keeps that yet, nor a launch, an entry, a caret, what a view's search
- * finds or whether its frame is late or cannot be read, which their own
- * readers hear. */
+ * finds, whether its frame is late or cannot be read, or that it could not be
+ * taken where the person sent it, which their own readers hear. */
 export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
   switch (fact.kind) {
     case "cellMetrics":
@@ -87,7 +87,8 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     // Facts other readers hear as they come: a launch, the person's entry,
     // and what a view says — where its text input stands, whether it
     // selects, what the pointer shows over it, what its search finds,
-    // whether its frame is late or cannot be read. Nothing of them is kept here.
+    // whether its frame is late or cannot be read, that it could not be taken
+    // where the person sent it. Nothing of them is kept here.
     case "launched":
     case "programStatus":
     case "entered":
@@ -97,6 +98,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "found":
     case "late":
     case "unreadable":
+    case "unreached":
       return facts;
   }
 }

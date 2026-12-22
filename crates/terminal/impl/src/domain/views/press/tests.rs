@@ -1259,10 +1259,17 @@ fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
             let mut effects = on(&mut views, refused.clone());
             let told = jump::told(&before, &views);
             assert_eq!(told, [jumps::Event::Unwanted(V)], "no count anew");
+            // Told at once, held or not, and only of a failed read.
+            let unreached = |effects: &[Effect]| {
+                let told = Effect::Unreached { view: V };
+                effects.iter().filter(|effect| **effect == told).count()
+            };
+            assert_eq!(unreached(&effects), usize::from(refusal == Refusal::Unread));
             if held {
                 assert_eq!(draws(&effects), 0, "the update's end draws it");
                 on(&mut views, Event::Held(false));
                 effects = on(&mut views, Event::Changed { at: ms(1) });
+                assert_eq!(unreached(&effects), 0, "told once");
             }
             assert_eq!(draws(&effects), 1, "{effects:?}");
             let draw = draw_of(&effects);

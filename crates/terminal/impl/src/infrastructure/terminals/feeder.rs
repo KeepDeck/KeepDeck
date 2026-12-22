@@ -1253,6 +1253,7 @@ impl Feeder {
             views::Effect::Unreadable { view, unreadable } => {
                 self.tell(view, Out::Unreadable { view, unreadable });
             }
+            views::Effect::Unreached { view } => self.tell(view, Out::Unreached { view }),
             views::Effect::Release(view) => self.shown.release(self.session, view),
             views::Effect::Gone(view) => {
                 self.pages.remove(&view);

@@ -2354,10 +2354,126 @@ fn a_thumb_let_go_while_its_row_is_read_takes_the_view_there_and_one_dragged_on_
     }
 }
 
-/// A thumb is dragged from a row whose line's record, on the disk alone,
-/// tells where its rows break: the count waits for that read. One that failed
-/// and one that brought nothing end the wait and show the view where it
-/// stood the same way, but are told apart.
+/// `answer`, a read's, come to `failure`.
+fn failed(mut answer: Inbound, failure: SpillReadFailure) -> Inbound {
+    let Inbound::ReadFinished(result) = &mut answer else {
+        panic!("a read's answer");
+    };
+    result.data = Err(failure);
+    answer
+}
+
+/// A terminal shown at the bottom, its thumb dragged from a row whose line's
+/// record, on the disk alone, tells where its rows break: the count waits for
+/// that read.
+fn height_on_disk(packer: &Arc<Packer>) -> OnDisk {
+    let oldest = format!("界{:028}", 0) + &"\r\n".repeat(256);
+    let mut terminal = on_disk_after(A, packer, oldest.into_bytes());
+    let position = views::Position::Pinned {
+        top: RowId {
+            line: LineNo(0),
+            sub: 1,
+        },
+        cell: Some(20),
+        into: 0.0,
+        wipes: 0,
+        revealed: false,
+    };
+    terminal.feeder.handle(grabbed(10.0, 0.1, position));
+    terminal.feeder.handle(on_bar(Action::Move, 10.1, None));
+    terminal
+}
+
+/// What A's feeder handed out since of places its view was not taken to and
+/// of frames that cannot be read.
+fn unread_told(outs: &Receiver<Out>) -> Vec<Out> {
+    let of_reads = |out: &Out| matches!(out, Out::Unreached { .. } | Out::Unreadable { .. });
+    outs.try_iter().filter(of_reads).collect()
+}
+
+/// The height a thumb waits for takes a record that cannot be read: the page
+/// is told once that the view was not taken there, and the view is shown
+/// where it stood. Of a read the closed history gave up, or one the thumb
+/// left since, it is told nothing.
+#[test]
+fn a_jump_whose_read_failed_is_told_to_the_page_once_and_one_given_up_is_not() {
+    for (fails, left) in [(true, false), (false, false), (true, true)] {
+        let case = format!("failed: {fails}, left: {left}");
+        let dir = TemporaryDir::new();
+        let packer = Arc::new(
+            Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+        );
+        let OnDisk {
+            mut feeder,
+            inbound,
+            outs,
+            heard,
+        } = height_on_disk(&packer);
+        let failure = if fails {
+            SpillReadFailure::Panicked
+        } else {
+            SpillReadFailure::Error(io::Error::from(io::ErrorKind::NotConnected).into())
+        };
+        let answer = failed(read_kept_back(&mut feeder, &inbound), failure);
+        if left {
+            // To the end of its track, which takes no height.
+            feeder.handle(on_bar(Action::Move, 500.0, None));
+        }
+        let _ = said(&heard);
+        assert!(feeder.receive(answer) == Flow::On);
+        settled(&mut feeder, &inbound, |message| {
+            assert!(!matches!(message, Inbound::ReadStarted(_)), "{case}: read again");
+        });
+        let told = unread_told(&outs);
+        if fails && !left {
+            assert_eq!(told, [Out::Unreached { view: VIEW }], "{case}");
+        } else {
+            assert!(told.is_empty(), "{case}: {told:?}");
+        }
+        assert_eq!(feeder.views.wanted(VIEW), None, "{case}");
+        assert!(feeder.counted.is_none(), "{case}");
+        let shown = frames(&said(&heard));
+        let bottom = "line 5996\nline 5997\nline 5998\nline 5999";
+        let expected = if left { vec![] } else { vec![bottom] };
+        assert_eq!(shown, expected, "{case}");
+    }
+}
+
+/// The height is counted, and the row chosen by it cannot be read: the page is
+/// told that of the frame, through the output after it too, and not that the
+/// view was not taken there as well.
+#[test]
+fn a_row_chosen_and_not_read_is_told_to_the_page_as_its_frame_alone() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let OnDisk {
+        mut feeder,
+        inbound,
+        outs,
+        ..
+    } = on_disk_after(A, &packer, lines(0..256));
+    // From the end of its way to a tenth of it, in the record of line 512.
+    feeder.handle(on_shown_bar(Action::Down, 20.0));
+    feeder.handle(on_shown_bar(Action::Move, 15.5));
+    let answer = read_kept_back(&mut feeder, &inbound);
+    assert!(feeder.counted.is_none(), "the row is read, not the height");
+    let answer = failed(answer, SpillReadFailure::Panicked);
+    assert!(feeder.receive(answer) == Flow::On);
+    settled(&mut feeder, &inbound, |_| ());
+    feeder.handle(printed(b"more".to_vec()));
+    settled(&mut feeder, &inbound, |_| ());
+    let told = Out::Unreadable {
+        view: VIEW,
+        unreadable: true,
+    };
+    assert_eq!(unread_told(&outs), [told]);
+}
+
+/// A count waits for the record of the row a thumb is dragged from. One read
+/// that failed and one that brought nothing end the wait and show the view
+/// where it stood the same way, but are told apart.
 #[test]
 fn a_jump_whose_record_brings_nothing_is_told_from_one_whose_read_failed() {
     for fails in [false, true] {
@@ -2365,25 +2481,12 @@ fn a_jump_whose_record_brings_nothing_is_told_from_one_whose_read_failed() {
         let packer = Arc::new(
             Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
         );
-        let oldest = format!("界{:028}", 0) + &"\r\n".repeat(256);
         let OnDisk {
             mut feeder,
             inbound,
             heard,
             ..
-        } = on_disk_after(A, &packer, oldest.into_bytes());
-        let position = views::Position::Pinned {
-            top: RowId {
-                line: LineNo(0),
-                sub: 1,
-            },
-            cell: Some(20),
-            into: 0.0,
-            wipes: 0,
-            revealed: false,
-        };
-        feeder.handle(grabbed(10.0, 0.1, position));
-        feeder.handle(on_bar(Action::Move, 10.1, None));
+        } = height_on_disk(&packer);
         // The disk's own answer is kept back.
         let late = read_kept_back(&mut feeder, &inbound);
         let _ = said(&heard);
