@@ -18,7 +18,7 @@ import { DEEPEST, levelUnder, listRow, type Level, type ListClosed, type ListIte
 import { matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { taskRowViewOf, type RowContext } from "./taskRowView";
-import type { ShownTeam } from "./teamOnScreen";
+import { teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import { NO_PARENT, TREE_WORDS } from "./words";
 
 /** What of the tree is folded. */
@@ -61,8 +61,13 @@ export function treeViewOf(
   const narrowed = narrows(query);
   const matches = narrowed ? matchesOf(tasks, board, query) : null;
   const drawn = (of: readonly TaskView[]) => (matches === null ? of : of.filter((task) => matches.kept.has(task.head.uid)));
+  // The top's team is said by nothing over it: its parent is not drawn.
+  const lineOf = (task: TaskView) => {
+    const line = taskRowViewOf(task, board, now, context);
+    return task === top ? { ...line, team: teamSaidIn(shown, task.head.teamId) } : line;
+  };
   const rowOf = (task: TaskView, level: Level, lead: RowLead | null) =>
-    listRow(taskRowViewOf(task, board, now, context), { open: task.head.id === openId, group: null, branch: { level, lead } });
+    listRow(lineOf(task), { open: task.head.id === openId, group: null, branch: { level, lead } });
 
   const branchOf = (task: TaskView, level: Level): ListItem[] => {
     const { id, uid } = task.head;

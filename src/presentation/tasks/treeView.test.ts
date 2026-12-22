@@ -97,6 +97,9 @@ describe("the list by parent", () => {
     const both = [...API, { id: "team-2", name: "web" }];
     const teams = itemsOf([...FIVE, root(8)], { shown: both }).flatMap((item) => (item.kind === "row" ? [item.line.team] : []));
     expect(teams).toEqual(["api", null, null, "api"]);
+    // A tree that starts deeper has nothing over it to say it.
+    const deeper = itemsOf(FIVE, { shown: both, top: 3 }).flatMap((item) => (item.kind === "row" ? [item.line.team] : []));
+    expect(deeper).toEqual(["api", null, null]);
   });
 });
 
