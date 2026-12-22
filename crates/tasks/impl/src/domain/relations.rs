@@ -76,6 +76,30 @@ impl Board {
         self.present(self.links_to(RelationKind::ChildOf, &epic.uid).map(|link| link.from.as_str()))
     }
 
+    /// Whether any task on the board stands under `task`.
+    pub fn has_subtasks(&self, task: &Task) -> bool {
+        self.links_to(RelationKind::ChildOf, &task.uid).any(|link| self.by_uid(&link.from).is_some())
+    }
+
+    /// Every parent over `task`, the nearest first, up to the top — each once,
+    /// and never `task` itself: a loop in a stored file is walked once round.
+    pub fn parents_of(&self, task: &Task) -> Vec<&Arc<Task>> {
+        let mut parents: Vec<&Arc<Task>> = Vec::new();
+        let mut next = self.epic_of(task);
+        while let Some(parent) = next.filter(|parent| parent.uid != task.uid && parents.iter().all(|seen| seen.uid != parent.uid)) {
+            parents.push(parent);
+            next = self.epic_of(parent);
+        }
+        parents
+    }
+
+    /// Every task under `task`, however deep, in board order; not itself. A
+    /// loop in a stored file is walked once round.
+    pub fn subtree_of(&self, task: &Task) -> Vec<&Arc<Task>> {
+        let under = walk(&task.uid, |at| self.links_to(RelationKind::ChildOf, at).map(|link| link.from.as_str()));
+        self.present(under.into_iter().filter(|&uid| uid != task.uid))
+    }
+
     /// Every task `uid` waits on, however far down — what it waits on, what
     /// that waits on, and so on, by every kind that orders its ends (a
     /// blocker, an epic's tasks before its close); `uid` itself included. One
@@ -256,6 +280,32 @@ mod tests {
         );
         assert_eq!(keys(&b.blockers_of(&b.tasks()[2])), ["task-1", "task-2"]);
         assert_eq!(keys(&b.open_blockers_of(&b.tasks()[2])), ["task-1", "task-2"]);
+    }
+
+    #[test]
+    fn a_family_is_read_up_to_the_top_and_down_to_the_last_task() {
+        let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+        // task-1 over task-4 over task-2 over task-3; task-5 beside task-2.
+        let b = board(
+            vec![task("task-1"), task("task-2"), task("task-3"), epic("task-4"), task("task-5"), task("task-6")],
+            vec![under("task-4", "task-1"), under("task-2", "task-4"), under("task-3", "task-2"), under("task-5", "task-4"), under("task-9", "task-6")],
+        );
+        assert_eq!(keys(&b.parents_of(&b.tasks()[2])), ["task-2", "task-4", "task-1"], "the nearest first");
+        assert!(b.parents_of(&b.tasks()[0]).is_empty());
+        assert_eq!(keys(&b.subtree_of(&b.tasks()[0])), ["task-2", "task-3", "task-4", "task-5"], "in board order, itself not in it");
+        assert_eq!(keys(&b.subtree_of(&b.tasks()[3])), ["task-2", "task-3", "task-5"]);
+        assert!(b.subtree_of(&b.tasks()[2]).is_empty());
+        assert_eq!([0, 1, 2, 3, 4].map(|n| b.has_subtasks(&b.tasks()[n])), [true, true, false, true, false], "whatever kind it was stored as");
+        assert!(!b.has_subtasks(&b.tasks()[5]), "one that is not on the board is none");
+    }
+
+    #[test]
+    fn a_family_stored_in_a_loop_is_walked_once_round() {
+        let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+        let b = board(vec![task("task-1"), task("task-2"), task("task-3"), task("task-4")], vec![under("task-1", "task-2"), under("task-2", "task-3"), under("task-3", "task-1"), under("task-4", "task-1")]);
+        assert_eq!(keys(&b.parents_of(&b.tasks()[0])), ["task-2", "task-3"]);
+        assert_eq!(keys(&b.parents_of(&b.tasks()[3])), ["task-1", "task-2", "task-3"], "from outside the loop");
+        assert_eq!(keys(&b.subtree_of(&b.tasks()[0])), ["task-2", "task-3", "task-4"]);
     }
 
     #[test]
