@@ -69,6 +69,7 @@ Change a task: move it along, reassign it, edit its fields. An assignee moves it
 - artifacts (string): Artifact ids attached, comma-separated; empty string for none
 - labels (string): The task's labels, comma-separated, replacing the set; empty string for none
 - parent (string): The epic it is under (task-N), "none" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call
+- comment (string): A comment for its thread, added with the rest of the call or not at all (≤4000 characters)
 
 ## task_comment
 Add to a task's thread — it stays with the task

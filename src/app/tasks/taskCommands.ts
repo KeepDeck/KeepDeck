@@ -487,6 +487,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "artifacts", type: "string", description: WORDS.update.args.artifacts },
       { name: "labels", type: "string", description: WORDS.update.args.labels },
       { name: "parent", type: "string", description: WORDS.update.args.parent },
+      { name: "comment", type: "string", description: WORDS.update.args.comment },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
@@ -508,12 +509,14 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       if (labels !== undefined) changes.push({ kind: "labels", to: labels });
       const parent = parentArg(args);
       if (parent !== undefined) changes.push({ kind: "parent", to: parent });
+      const comment = typeof args.comment === "string" ? args.comment : undefined;
+      if (comment !== undefined) changes.push({ kind: "comment", body: comment });
       const status = statusArg(args);
       if (status !== undefined) changes.push({ kind: "status", to: status });
       if (changes.length === 0) throw new Error(BAD_ARGUMENT.nothingToChange);
       const applied = await intend(deps, who, { kind: "change", id, changes });
       const { task, changed } = touched(applied);
-      return changedAnswer(task, changed, savedFrom(applied), applied.storeRev);
+      return changedAnswer(task, changed, comment !== undefined, savedFrom(applied), applied.storeRev);
     },
   };
 }

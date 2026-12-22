@@ -177,6 +177,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         artifacts: "Artifact ids attached, comma-separated; empty string for none",
         labels: "The task's labels, comma-separated, replacing the set; empty string for none",
         parent: "The epic it is under (task-N), \"none\" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
+        comment: `A comment for its thread, added with the rest of the call or not at all (≤${caps.comment} characters)`,
       },
     },
     comment: {
@@ -210,5 +211,5 @@ export const BAD_ARGUMENT = {
   noQuery: "say what to find",
   notAPast: (kinds: readonly string[], sent: string) => `kind must be ${kinds.join(", ")}, not "${sent}"`,
   notAMark: (sent: string) => `"${sent}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`,
-  nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent",
+  nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment",
 } as const;

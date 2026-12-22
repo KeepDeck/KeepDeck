@@ -229,6 +229,10 @@ fn a_batch_is_taken_whole_or_not_at_all() {
     let (next, effects) = step(&state, ask(2, lead(), change("task-1", batch)));
     assert!(matches!(refused(&effects, 2), Refusal::Task(TaskRefusal::IllegalTransition { .. })), "the second change refuses the whole batch");
     assert_eq!(next, state, "the first change is not kept");
+    let batch = vec![TaskChange::Comment { body: "Done with it.".into() }, TaskChange::Status { to: TaskStatus::Review }];
+    let (next, effects) = step(&state, ask(3, impl1(), change("task-1", batch)));
+    assert!(matches!(refused(&effects, 3), Refusal::Task(_)), "the pool's task is not handed in");
+    assert_eq!(next, state, "a comment sent with a refused move is not added");
 }
 
 #[test]

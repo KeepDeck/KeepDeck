@@ -240,6 +240,18 @@ describe("the writes", () => {
     expect(answer).toMatchObject({ changed: ["status"], rev: 9 });
   });
 
+  it("take a comment with the move in one ask, and answer its number", async () => {
+    const { run, calls } = setup();
+    const answer = await run("task.update", { id: "task-1", status: "review", comment: "Ready." }, IMPL1);
+    expect(calls.intents.map(({ op }) => op)).toEqual([
+      { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "Ready." }, { kind: "status", to: "review" }] },
+    ]);
+    expect(answer).toHaveProperty("comment");
+    // A blank one is asked too: the board says it is blank.
+    await run("task.update", { id: "task-1", comment: "" }, IMPL1);
+    expect(calls.intents[1]?.op).toMatchObject({ changes: [{ kind: "comment", body: "" }] });
+  });
+
   it("say why an intent was not applied, in the board's words", async () => {
     const refusal = { kind: "blank", field: "title" } as const;
     expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal, { ...TO_LEAD, creating: true }));

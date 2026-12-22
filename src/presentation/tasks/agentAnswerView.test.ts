@@ -122,7 +122,10 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
     const stuck = savedOf({ code: "forgotten" }, false);
     expect(stuck.saved).toBe(false);
-    expect(changedAnswer(task, ["status"], stuck, 7).note).toBe(
+    const commented = { ...task, comments: [{ n: 1, at: 1, from: "lead", body: "a" }, { n: 4, at: 2, from: "lead", body: "b" }] };
+    expect(changedAnswer(commented, ["status"], true, saved, 7)).toMatchObject({ changed: ["status"], comment: 4 });
+    expect(changedAnswer(commented, ["status"], false, saved, 7)).not.toHaveProperty("comment");
+    expect(changedAnswer(task, ["status"], false, stuck, 7).note).toBe(
       "— NOT saved to disk yet (what it was for is closed — nothing more is written for it); the board keeps it in memory, and nothing tries it again",
     );
   });

@@ -196,12 +196,17 @@ export function handedAnswer(task: Written, team: string, heldBy: string | null,
   return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy, runners) + saved.unsaved }, rev, task);
 }
 
-/** A task changed: what of it changed, and where it stands. */
-export function changedAnswer(task: Written, changed: readonly TaskField[], saved: Saved, rev: number | null): Answer {
+/** The number of the comment a write has just added: the thread's last. */
+const lastComment = (task: Written) => task.comments[task.comments.length - 1]?.n ?? 0;
+
+/** A task changed: what of it changed, the number of the comment that came
+ * with it, and where it stands. */
+export function changedAnswer(task: Written, changed: readonly TaskField[], commented: boolean, saved: Saved, rev: number | null): Answer {
   return answered(
     {
       id: task.id,
       changed,
+      ...(commented ? { comment: lastComment(task) } : {}),
       status: task.status,
       assignee: task.assignee,
       priority: task.priority,
@@ -216,7 +221,7 @@ export function changedAnswer(task: Written, changed: readonly TaskField[], save
 /** A comment added: its number in the thread. */
 export function commentedAnswer(task: Written, saved: Saved, rev: number | null): Answer {
   return answered(
-    { id: task.id, n: task.comments[task.comments.length - 1]?.n ?? 0, saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
+    { id: task.id, n: lastComment(task), saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
     rev,
     task,
   );

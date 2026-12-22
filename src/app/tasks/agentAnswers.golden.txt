@@ -490,7 +490,7 @@ refused: a task cannot go from in-progress to done — from in-progress it can g
 refused: this epic still has open work — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
-refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent
+refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment
 
 ## lead: task.update {"id":"task-4","labels":"docs","priority":"low"}
 {
