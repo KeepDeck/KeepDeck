@@ -38,6 +38,7 @@ import {
   queryOn,
   queryToolbarView,
   layerOn,
+  formPickOn,
   restoreConfirm,
   restoreView,
   rowInFlightOf,
@@ -47,6 +48,7 @@ import {
   viewOnScreen,
   wideView,
   type CardLayer,
+  type FormPick,
   type TaskFocus,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
@@ -304,6 +306,7 @@ export function useBoardDialog(
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
   const layer = layerOn(screen, detail);
+  const formPick = formPickOn(screen);
   // A link, or the board, may change the task on screen by itself.
   useEffect(() => void run({ type: "shown", task: openId }), [run, openId]);
   const listItems = useMemo(
@@ -311,11 +314,11 @@ export function useBoardDialog(
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
-  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, teamId, screen.composeEpic) : null;
+  const teamName = (id: string) => teams.find((team) => team.id === id)?.name ?? id;
+  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic) : null;
 
   /** The task `id` as the board on screen holds it. */
   const onBoard = (id: string) => (held ? taskByKey(held, id) : undefined);
-  const teamName = (id: string) => teams.find((team) => team.id === id)?.name ?? id;
 
   return {
     ladder,
@@ -328,7 +331,7 @@ export function useBoardDialog(
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     close: () => run({ type: "close" }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null }),
+    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -367,6 +370,9 @@ export function useBoardDialog(
     /** What is open over the open task: a palette, a confirm, or nothing. */
     layer,
     openLayer: (taskId: string, opened: CardLayer) => run({ type: "openLayer", task: taskId, layer: opened }),
+    /** The pick open over the new-task form, or null. */
+    formPick,
+    openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
     closeLayer: () => run({ type: "closeLayer" }),
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
@@ -395,7 +401,7 @@ export function useBoardDialog(
       );
     },
     move: (taskId: string, to: TaskStatus) => void change(taskId, [{ kind: "status", to }]),
-    assign: (taskId: string, assignee: string) => void change(taskId, [{ kind: "assign", assignee: assigneeOf(assignee) }]),
+    assign: (taskId: string, assignee: string): Promise<boolean> => change(taskId, [{ kind: "assign", assignee: assigneeOf(assignee) }]),
     setPriority: (taskId: string, to: TaskPriority) => void change(taskId, [{ kind: "priority", to }]),
     /** Resolves to whether the title was taken; the field opens again on
      * the typed one when not. */

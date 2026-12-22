@@ -9,7 +9,7 @@
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
-import type { PaletteKind } from "./picks";
+import type { FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import type { RestoreView } from "./words";
 
@@ -21,6 +21,13 @@ export type CardLayer =
   | { kind: "palette"; palette: PaletteKind }
   | { kind: "duplicate" }
   | { kind: "transfer"; team: string | null };
+
+/** What opens over the dialog with no task of its own: a pick of the
+ * new-task form. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick };
+
+/** What is open, and over which task: null for one that is over none. */
+export type OpenLayer = { task: string; layer: CardLayer } | { task: null; layer: BoardLayer };
 
 /** The layer as the card draws it: the transfer's team with its name. */
 export type ShownLayer =
@@ -38,9 +45,10 @@ export interface ScreenState {
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
-  /** What is open over a task, and the task it was opened over — read
-   * through [`layerOn`]: over another task it is not open. */
-  layer: { task: string; open: CardLayer } | null;
+  /** The one thing open over the dialog, and the task it was opened over —
+   * read through [`layerOn`], over another task it is not open, and
+   * [`formPickOn`]. */
+  layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
   /** The open task's activity (its changes) opened under its heading —
@@ -89,8 +97,8 @@ export type ScreenAction =
   | { type: "toggleCompose" }
   | { type: "toggleWide"; detailOpen: boolean }
   | { type: "narrow" }
-  /** Something opens over the task `task`, in place of what was. */
-  | { type: "openLayer"; task: string; layer: CardLayer }
+  /** Something opens over the dialog, in place of what was. */
+  | ({ type: "openLayer" } & OpenLayer)
   | { type: "closeLayer" }
   /** The task the dialog shows now, or null: what a link or the board
    * itself may change, with no act of the person's in the dialog. */
@@ -146,7 +154,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "compose":
       return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, wide: false }, focus: null };
     case "cancelCompose":
-      return { state: { ...state, composing: false } };
+      // A pick of the form goes with it.
+      return { state: { ...state, composing: false, layer: null } };
     case "toggleCompose":
       return step(state, { type: state.composing ? "cancelCompose" : "compose" });
     case "toggleWide":
@@ -155,13 +164,13 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "narrow":
       return { state: { ...state, wide: false } };
     case "openLayer":
-      return { state: { ...state, layer: { task: action.task, open: action.layer } } };
+      return { state: { ...state, layer: action.task === null ? { task: null, layer: action.layer } : { task: action.task, layer: action.layer } } };
     case "closeLayer":
       return { state: { ...state, layer: null } };
     case "shown":
       // What was open over another task is gone for good: it does not wait
       // there for the person to come back.
-      return { state: state.layer !== null && state.layer.task !== action.task ? { ...state, layer: null } : state };
+      return { state: state.layer !== null && state.layer.task !== null && state.layer.task !== action.task ? { ...state, layer: null } : state };
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.detailOpen })) {
         case "form":
@@ -209,11 +218,16 @@ export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, teamId:
  * opened over this very task, and a transfer only while the team picked is
  * one the task may still go to. */
 export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): ShownLayer | null {
-  if (state.layer === null || state.layer.task !== detail?.id) return null;
-  const { open } = state.layer;
-  if (open.kind !== "transfer") return open;
-  const team = detail.transfer.options.find((option) => option.value === open.team);
+  if (state.layer === null || state.layer.task === null || state.layer.task !== detail?.id) return null;
+  const { layer } = state.layer;
+  if (layer.kind !== "transfer") return layer;
+  const team = detail.transfer.options.find((option) => option.value === layer.team);
   return team ? { kind: "transfer", team } : null;
+}
+
+/** The pick open over the new-task form, while the form is up. */
+export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {
+  return state.composing && state.layer?.task === null ? state.layer.layer.pick : null;
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

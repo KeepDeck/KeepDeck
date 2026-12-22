@@ -330,9 +330,10 @@ describe("TasksDialog", () => {
     typeInto(title(), "Kept");
     await flush();
     act(() => present(pickerNamed(FIELD_WORDS.assignee, present(document.querySelector(".tasks__compose"), "the form")), "the assignee").click());
-    expect(list()).not.toBeNull();
+    // Its window: Escape takes it, and the form stands with what is typed.
+    expect(document.querySelector(".palette")).not.toBeNull();
     await press("Escape", "Escape");
-    expect([list(), title().value]).toEqual([null, "Kept"]);
+    expect([document.querySelector(".palette"), title().value]).toEqual([null, "Kept"]);
   });
 
   it("labels the open task from its card and takes a label off — the field keeps a refused one", async () => {
@@ -688,12 +689,21 @@ describe("TasksDialog", () => {
       },
     });
     focus = on("task-1");
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const { publish } = await shown(shownAt(3, 3), rig);
-    const pick = (label: string) => {
-      act(() => present(pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Epic picker").click());
-      act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === label), `option "${label}"`).click());
-    };
-    pick("task-6 · Ship the docs");
+    const openPick = () =>
+      act(() => present(pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Epic field").click());
+    const opened = () => document.querySelector(".palette") !== null;
+    // It opens on where the task stands: Enter there asks nothing.
+    openPick();
+    await flush();
+    act(() => void present(document.querySelector(".palette__field"), "the palette's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await flush();
+    expect([opened(), rig.intents]).toEqual([false, []]);
+    openPick();
+    await flush();
+    act(() => paletteOption("Ship the docs").click());
+    expect(opened()).toBe(false);
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] });
     publish(heardDelta(32, 3, 3));
@@ -706,6 +716,30 @@ describe("TasksDialog", () => {
     act(() => present(detach(), "the epic's ×").click());
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] });
+  });
+
+  it("gives a new task its epic and its assignee from the windows of the card, asking the board only at Create", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const rig = boardRig();
+    await shown(shownAt(3, 4), rig);
+    act(() => button("+ Task").click());
+    await flush();
+    const form = () => present(document.querySelector('aside[aria-label="New task"]'), "the form");
+    const pick = async (field: string, row: string) => {
+      act(() => present(pickerNamed(field, form()), `the ${field} field`).click());
+      await flush();
+      act(() => paletteOption(row).click());
+      await flush();
+      expect(document.querySelector(".palette")).toBeNull();
+      return pickerNamed(field, form())?.querySelector(".dropdown__label")?.textContent;
+    };
+    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
+    expect(await pick("Epic", "Ship the docs")).toBe("task-6 · Ship the docs");
+    expect(await pick("Assignee", "impl-1")).toBe("impl-1");
+    expect(rig.intents).toEqual([]);
+    act(() => button("Create task").click());
+    await flush();
+    expect(lastOf(rig.intents)).toMatchObject({ kind: "create", task: { title: "Fix the index", parent: "task-6", assignee: "impl-1" } });
   });
 
   it("the form can be put away three ways — Cancel, + Task again, Escape — and Escape does not take the dialog with it", async () => {

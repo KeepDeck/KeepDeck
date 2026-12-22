@@ -6,13 +6,23 @@
  */
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import type { PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
-import { statusRing } from "./taskRowView";
-import { LOADING, POOL_LABEL, shownName } from "./words";
+import { epicMarkOf, statusRing } from "./taskRowView";
+import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
-/** What a task's pickers pick: a task it waits on, a task that waits on
- * it, an artifact to attach, a task to put under it. */
-export type PaletteKind = BlockerSide | "artifact" | "epic-task";
+/** What is picked for a task on the board and for one still in the form:
+ * the epic it is under, and who does it. */
+export type FormPick = "epic" | "assignee";
+
+/** What a task's pickers pick: those, a task it waits on, a task that waits
+ * on it, an artifact to attach, a task to put under it. */
+export type PaletteKind = FormPick | BlockerSide | "artifact" | "epic-task";
+
+/** The new task, as a pick for the form names it: it has no number yet. */
+export const NEW_TASK_NAME = "the new task";
 
 const WORDS = {
   blockedBy: "Blocked by",
@@ -35,6 +45,20 @@ const WORDS = {
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
   workspaceArtifacts: "The workspace's artifacts",
+  epicPrompt: (who: string) => `Find an epic for ${who}…`,
+  now: "Now",
+  leaveEpic: "Leave the epic",
+  noEpicRow: (who: string) => `${who} stands on its own`,
+  noEpicMatches: (text: string) => `No epic matches “${text}”`,
+  assigneePrompt: (who: string) => `Assign ${who} to…`,
+  teamOf: (name: string) => `Team ${name}`,
+  nobody: "Nobody",
+  unassigned: "Unassigned",
+  wholeTeam: "whoever takes it",
+  left: "not on the team",
+  noOne: (text: string) => `No one matches “${text}”`,
+  /** How many open tasks of the team somebody has. */
+  holds: (count: number) => (count === 0 ? "nothing open" : count === 1 ? "1 open task" : `${count} open tasks`),
   /** Nothing is left under `text` — what was looked for, and in what. */
   noTask: (text: string, offered: string) => (text === "" ? `No task to choose — ${offered}` : `No task matches “${text}” — ${offered}`),
   noArtifact: (text: string) => (text === "" ? "No artifact to choose" : `No artifact matches “${text}”`),
@@ -136,5 +160,85 @@ export function artifactPick(
       { title: WORDS.workspaceArtifacts, items: (registry ?? []).filter((artifact) => !attached.includes(artifact.id)).map(row(false)) },
     ]),
     several: true,
+  };
+}
+
+/** Where each status stands among the epics offered: the work in hand
+ * first, what is over last. */
+const EPICS_AT: Record<TaskStatus, number> = {
+  "in-progress": 0,
+  review: 1,
+  blocked: 2,
+  todo: 3,
+  backlog: 4,
+  done: 5,
+  cancelled: 6,
+};
+
+/**
+ * The epic `who` (a task's number, or the new task) is under, `current`, and
+ * those the board offers it, by status and in the queue's order. Leaving is
+ * the last row, and no text hides it. Under none, that is the row chosen: it
+ * stands first, and a text hides it as any other — else it would stand
+ * between the field and what was looked for.
+ */
+export function epicPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard, teamId: string): PaletteView {
+  const row = (chosen: boolean) => ({ head, facts }: TaskView): PaletteRowView => ({
+    value: head.id,
+    key: head.id,
+    name: head.title,
+    aside: facts.epicTasks === null ? undefined : epicMarkOf(facts.epicTasks).summary,
+    ring: statusRing(head.status),
+    chosen,
+  });
+  const none = { value: NO_EPIC_CHOICE.value, name: NO_EPIC_CHOICE.label, aside: WORDS.noEpicRow(who) };
+  const inQueue = byQueue(board, teamId);
+  const others = offered.filter((epic) => epic.head.id !== current?.head.id).sort((a, b) => inQueue(a.head.id, b.head.id));
+  const statuses = [...new Set(others.map((epic) => epic.head.status))].sort((a, b) => EPICS_AT[a] - EPICS_AT[b]);
+  return {
+    label: FIELD_WORDS.epic,
+    placeholder: WORDS.epicPrompt(who),
+    empty: WORDS.noEpicMatches,
+    read: true,
+    sections: [
+      { title: WORDS.now, items: [current === null ? { ...none, chosen: true } : row(true)(current)] },
+      ...statuses.map((status) => ({ title: STATUS_LABEL[status], items: others.filter((epic) => epic.head.status === status).map(row(false)) })),
+      ...(current === null ? [] : [{ title: WORDS.leaveEpic, items: [{ ...none, chosen: false, stays: true as const }] }]),
+    ],
+    several: false,
+  };
+}
+
+/** Who may do `who`'s work: the one who has it first, though they left the
+ * team, then the roster, each with how much of the team's open work they
+ * hold; last, nobody. */
+export function assigneePick(
+  who: string,
+  current: string | null,
+  roster: readonly string[],
+  board: HeldBoard,
+  team: { id: string; name: string },
+): PaletteView {
+  const open = viewsOfTeam(board, team.id).filter((task) => board.facts.open.includes(task.head.status));
+  const held = (role: string) => open.filter((task) => task.head.assignee === role).length;
+  const roles = [...(current === null ? [] : [current]), ...roster.filter((role) => role !== current)];
+  return {
+    label: FIELD_WORDS.assignee,
+    placeholder: WORDS.assigneePrompt(who),
+    empty: WORDS.noOne,
+    read: true,
+    sections: filled([
+      {
+        title: WORDS.teamOf(team.name),
+        items: roles.map((role) => ({
+          value: role,
+          name: role,
+          aside: roster.includes(role) ? WORDS.holds(held(role)) : WORDS.left,
+          chosen: role === current,
+        })),
+      },
+      { title: WORDS.nobody, items: [{ value: POOL_PICK, name: WORDS.unassigned, aside: WORDS.wholeTeam, chosen: current === null }] },
+    ]),
+    several: false,
   };
 }

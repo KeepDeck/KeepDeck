@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 
 describe("screenState", () => {
@@ -113,6 +113,18 @@ describe("screenState", () => {
       { type: "label", label: "ui" },
     ])("stays while its task does: $type", (action) => {
       expect(layerOn(screenReducer(over({ kind: "duplicate" }), action, "team-1").state, card)).toEqual({ kind: "duplicate" });
+    });
+
+    it("is a pick of the form's while the form is up, over no task: a card draws none, and it goes with the form", () => {
+      const form = { ...INITIAL_SCREEN, composing: true };
+      const picking = screenReducer(form, { type: "openLayer", task: null, layer: { kind: "form-pick", pick: "epic" } }, null).state;
+      expect([formPickOn(picking), layerOn(picking, card), layerOn(picking, null)]).toEqual(["epic", null, null]);
+      expect(formPickOn(over({ kind: "duplicate" }, form))).toBeNull();
+      // No task on screen is no news to it.
+      expect(formPickOn(screenReducer(picking, { type: "shown", task: null }, null).state)).toBe("epic");
+      // Escape takes it first, the form with what is typed in it stays.
+      expect(screenReducer(picking, { type: "escape", detailOpen: false, layerOpen: true }, null)).toEqual({ state: form });
+      expect(screenReducer(picking, { type: "cancelCompose" }, null).state).toEqual(INITIAL_SCREEN);
     });
 
     it("is Escape's first over a wide task; the task and its width wait for the next presses", () => {

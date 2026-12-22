@@ -34,6 +34,7 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import { PickWindow } from "./PickWindow";
+import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useInlineRename } from "../../ui/useInlineRename";
@@ -71,7 +72,7 @@ interface TaskDetailProps {
   refusal: string | null;
   onClose(): void;
   onMove(taskId: string, to: TaskStatus): void;
-  onAssign(taskId: string, assignee: string): void;
+  onAssign(taskId: string, assignee: string): Promise<boolean>;
   onPriority(taskId: string, priority: TaskPriority): void;
   /** Resolves to whether the comment was accepted; the draft is cleared
    * only then — a refused comment must not vanish with its refusal. */
@@ -133,8 +134,11 @@ export function TaskDetail({
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   const palette = layer?.kind === "palette" ? view.palette(layer.palette) : null;
-  // What a press on a row of each picker asks for: on, or off again.
+  // What a press on a row of each picker asks for: the one picked, or a row
+  // on or off again.
   const pickOf: Record<PaletteKind, (value: string, chosen: boolean) => Promise<boolean>> = {
+    epic: (id) => onParent(view.id, id),
+    assignee: (role) => onAssign(view.id, role),
     artifact: (slug, chosen) => (chosen ? onDetach(view.id, slug) : onAttach(view.id, slug)),
     "blocked-by": (id, chosen) => (chosen ? onUnblock(view.id, id) : onLink(view.id, id, "blocked-by")),
     blocks: (id, chosen) => (chosen ? onUnblock(id, view.id) : onLink(view.id, id, "blocks")),
@@ -200,13 +204,7 @@ export function TaskDetail({
               </dd>
               <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
               <dd>
-                <Dropdown
-                  ariaLabel={FIELD_WORDS.assignee}
-                  options={view.assigneeOptions}
-                  value={view.assignee}
-                  onChange={(value) => onAssign(view.id, value)}
-                  variant="inline"
-                />
+                <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
               </dd>
               <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
               <dd>
@@ -226,16 +224,10 @@ export function TaskDetail({
                 <>
                   <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
                   <dd className="tasks__epic-pick">
-                    {view.parent.fixed !== null ? (
-                      <span className="dropdown-text tasks__epic-fixed">{view.parent.fixed}</span>
+                    {view.parent.picks ? (
+                      <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
                     ) : (
-                      <Dropdown
-                        ariaLabel={FIELD_WORDS.epic}
-                        options={view.parent.options}
-                        value={view.parent.value}
-                        onChange={(value) => void onParent(view.id, value)}
-                        variant="inline"
-                      />
+                      <span className="dropdown-text tasks__epic-fixed">{view.parent.words}</span>
                     )}
                     {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
                   </dd>

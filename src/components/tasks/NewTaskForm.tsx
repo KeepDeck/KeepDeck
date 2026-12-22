@@ -1,5 +1,4 @@
 import { useId, useRef, useState } from "react";
-import { Dropdown } from "@keepdeck/ui-kit";
 import { useMeasure } from "../../app/tasks/useMeasure";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
@@ -7,11 +6,14 @@ import {
   FIELD_WORDS,
   NEW_TASK_WORDS,
   formNow,
+  type FormPick,
   type NewTaskFormView,
   type TaskDraft,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
+import { PickField } from "../../ui/PickField";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { PickWindow } from "./PickWindow";
 
 interface NewTaskFormProps {
   view: NewTaskFormView;
@@ -21,13 +23,17 @@ interface NewTaskFormProps {
   /** The task is on its way: the control waits. */
   creating: boolean;
   onCancel(): void;
+  /** The field whose window is open, or null. */
+  pick: FormPick | null;
+  onOpenPick(pick: FormPick): void;
+  onClosePick(): void;
 }
 
 /** The person's own door onto the board: they name the work and, if they
  * want, who does it. Nothing here delivers anything. No × of its own: the
  * dialog's is right above it, and two stacked read as a mistake — Cancel,
  * + Task again and Escape put the form away. */
-export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: NewTaskFormProps) {
+export function NewTaskForm({ view, measure, onCreate, creating, onCancel, pick, onOpenPick, onClosePick }: NewTaskFormProps) {
   const [draft, setDraft] = useState(view.draft);
   // Touched once the board has measured something the person typed: until
   // then the answer held is still the one for the title they had not begun.
@@ -46,6 +52,12 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
     sending: creating,
   });
   const countId = useId();
+  const picked = view.picked(draft);
+  // What a pick changes in the draft: the board hears of it at Create.
+  const pickOf: Record<FormPick, (value: string) => void> = {
+    epic: (parent) => setDraft({ ...draft, parent }),
+    assignee: (assignee) => setDraft({ ...draft, assignee }),
+  };
   return (
     <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel} aria-busy={now.busy}>
       {/* The fields scroll; the actions do not — a Create button that has
@@ -100,13 +112,11 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
       {now.epicShown && (
         <>
           <span className="tasks__prop-label">{FIELD_WORDS.epic}</span>
-          <Dropdown
-            ariaLabel={FIELD_WORDS.epic}
-            options={view.epicOptions}
-            value={draft.parent}
-            onChange={(parent) => setDraft({ ...draft, parent })}
-            size="sm"
-          />
+          {view.picksEpic ? (
+            <PickField name={FIELD_WORDS.epic} value={picked.epic} look="field" onOpen={() => onOpenPick("epic")} />
+          ) : (
+            <span className="dropdown-text">{picked.epic}</span>
+          )}
         </>
       )}
       <span className="tasks__prop-label">{FIELD_WORDS.status}</span>
@@ -124,15 +134,21 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
         onChange={(priority) => setDraft({ ...draft, priority })}
       />
       <span className="tasks__prop-label">{FIELD_WORDS.assignee}</span>
-      <Dropdown
-        ariaLabel={FIELD_WORDS.assignee}
-        options={view.assigneeOptions}
-        value={draft.assignee}
-        onChange={(assignee) => setDraft({ ...draft, assignee })}
-        size="sm"
-      />
+      <PickField name={FIELD_WORDS.assignee} value={picked.assignee} look="field" onOpen={() => onOpenPick("assignee")} />
       <p className="tasks__muted">{view.addressHint}</p>
       </div>
+      {pick !== null && (
+        <PickWindow
+          key={pick}
+          view={view.palette(pick, draft)}
+          refusal={null}
+          onPick={(value) => {
+            pickOf[pick](value);
+            return Promise.resolve(true);
+          }}
+          onClose={onClosePick}
+        />
+      )}
       <div className="tasks__composer-actions tasks__compose-actions">
         <Button variant="secondary" onClick={onCancel}>
           {NEW_TASK_WORDS.cancel}

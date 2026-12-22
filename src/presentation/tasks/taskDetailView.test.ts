@@ -21,8 +21,9 @@ import {
   type OpenRead,
 } from "./taskDetailView";
 import { taskByKey } from "./boardView";
+import type { PaletteView } from "./palette";
 import { LAST_LIFE, heldAt } from "./published.test-support";
-import { FIELD_WORDS, POOL_CHOICE } from "./words";
+import { FIELD_WORDS } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 import { momentOf } from "./moment";
 
@@ -143,7 +144,7 @@ describe("the open task over what the board publishes", () => {
     expect(panel.parent).toBeNull();
     // Its task, under it, with the epics the board says it could go under.
     const under = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
-    expect(under.parent).toMatchObject({ value: "task-6", fixed: "task-6 · Ship the docs", detach: { to: "" } });
+    expect(under.parent).toMatchObject({ words: "task-6 · Ship the docs", picks: false, detach: { to: "" } });
   });
 
   it("lists an epic's tasks in the team's queue, not in board order", () => {
@@ -193,12 +194,15 @@ describe("task panel and form words and classes", () => {
     expect(taskDetailClassName(true)).toBe("tasks__detail tasks__detail--wide");
   });
 
-  it("the form and the panel share one pool line and one set of field names", () => {
+  it("the form and the panel offer the same rows for the same choice, and share one set of field names", () => {
     // The last life: task-5 carries the artifact kd-tasks.
     const { panel } = lastOpened("task-5", { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) });
-    expect(newTaskFormViewOf(["lead"], heldAt(1, 9).board, "team-1", null).assigneeOptions[0]).toBe(POOL_CHOICE);
-    // The same words, with the pool's mark beside them.
-    expect(panel.assigneeOptions[0]).toEqual(POOL_CHOICE);
+    // Life 3 at 4: task-1 is under the open epic task-6, held by nobody.
+    const card = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
+    const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], "task-6");
+    const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
+    for (const kind of ["epic", "assignee"] as const) expect(rows(form.palette(kind, form.draft))).toEqual(rows(card.palette(kind)));
+    expect(form.picked(form.draft)).toEqual({ epic: card.parent?.words, assignee: card.assignee });
     expect(FIELD_WORDS).toEqual({ title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", kind: "Type", epic: "Epic" });
     // The detach tooltip and its accessible label say the same word.
     expect(panel.artifacts[0].detachLabel).toBe(`${TASK_DETAIL_WORDS.detach} kd-tasks`);
@@ -246,14 +250,13 @@ describe("the panel's status, its words and its people", () => {
     ]);
   });
 
-  it("words its meta, its ring, its blockers, the thread and the log, and offers the pool then the roster", () => {
+  it("words its meta, its ring, its blockers, the thread and the log", () => {
     // Life 1 at 9: task-2, the person's, last moved at 1040; it waits on task-1.
     const { panel } = opened(1, 9, "task-2");
     expect([panel.meta, panel.updated.age]).toEqual(["task-2 · To do · by you · updated", "1m ago"]);
     expect(panel.statusRing).toEqual(statusMark("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
     expect(panel.blockers).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
-    expect(panel.assigneeOptions.map((o) => o.value)).toEqual(["", "lead", "impl-1", "impl-2"]);
     const worded = read({
       comments: [{ n: 1, at: NOW - 60_000, from: "user", body: "go" }],
       log: [
@@ -272,12 +275,14 @@ describe("the panel's status, its words and its people", () => {
     expect(said([led({ kind: "body", versions: null })])).toEqual(["edited the brief (its earlier text was not kept)"]);
   });
 
-  it("says a task with no brief has the title alone, and keeps an off-roster assignee choosable", () => {
+  it("says a task with no brief has the title alone, and names an assignee who left the roster", () => {
     // Life 1 at 3: task-1, made with no brief.
     expect(opened(1, 3, "task-1").panel.bodyEmpty).toBe("No brief — the title is all there is");
     // The last life: task-5 is held by tester-1, whom the roster does not name.
     expect(ROSTER).not.toContain("tester-1");
-    expect(lastOpened("task-5").panel.assigneeOptions.map((o) => o.value)).toContain("tester-1");
+    const { panel } = lastOpened("task-5");
+    expect(panel.assignee).toBe("tester-1");
+    expect(panel.palette("assignee").sections[0].items[0]).toMatchObject({ value: "tester-1", chosen: true, aside: "not on the team" });
   });
 });
 
@@ -290,7 +295,7 @@ describe("the panel of an epic and its tasks", () => {
     expect(panel.epic?.tasks.map((t) => [t.id, t.assignee, t.className])).toEqual([["task-1", "unassigned", "tasks__epic-task tasks__epic-task--todo"]]);
     // No word stands beside the ring there: it says the status itself.
     expect(panel.epic?.tasks[0]?.ring).toEqual(statusRing("todo"));
-    expect(panel.palette("epic-task").sections[0].items.map((item) => item.value)).toEqual(["task-4"]);
+    expect(panel.palette("epic-task").sections.map((section) => section.items.map((item) => item.value))).toEqual([["task-1"], ["task-4"]]);
     // With no task the board would let in, no Add an existing task.
     expect(opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic?.addExisting).toBeNull();
     // The last life: under the epic task-1, the urgent task-9 first, then
@@ -329,26 +334,19 @@ describe("the panel of an epic and its tasks", () => {
     expect(panel.statusNote).toBeNull();
   });
 
-  it("work's Epic picker: where it stands and the epics it could go under — leaving is the ×, not a pick", () => {
+  it("work's Epic field: where it stands, whether it could go elsewhere, and the × to leave", () => {
     // Life 3 at 3: task-1 under no epic, task-6 open.
     const loose = opened(3, 3, "task-1", { links: { ...NO_LINKS, epics: ["task-6"] } }).panel;
-    expect(loose.parent).toEqual({
-      value: "",
-      options: [
-        { value: "", label: "No epic" },
-        { value: "task-6", label: "task-6 · Ship the docs" },
-      ],
-      fixed: null,
-      detach: null,
-    });
+    expect(loose.parent).toEqual({ words: "No epic", picks: true, detach: null });
+    expect(loose.palette("epic").sections.flatMap((section) => section.items.map((row) => row.value))).toEqual(["", "task-6"]);
     expect(loose.kindChip).toBeNull();
     expect(loose.epic).toBeNull();
     // Life 3 at 4: under task-6, it can be taken out.
     expect(opened(3, 4, "task-1", { links: NO_LINKS }).panel.parent?.detach?.label).toBe("Take out of the epic task-6");
   });
 
-  it("with nowhere else to go the Epic is words, not a menu — under none with none open", () => {
-    expect(opened(1, 9, "task-1", { links: NO_LINKS }).panel.parent).toEqual({ value: "", options: [{ value: "", label: "No epic" }], fixed: "No epic", detach: null });
+  it("with nowhere else to go the Epic is words, not a button — under none with none open", () => {
+    expect(opened(1, 9, "task-1", { links: NO_LINKS }).panel.parent).toEqual({ words: "No epic", picks: false, detach: null });
   });
 
   it("says in the activity where a task went among epics", () => {

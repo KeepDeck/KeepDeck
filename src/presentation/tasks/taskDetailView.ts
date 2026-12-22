@@ -12,15 +12,14 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { headsOf, taskByKey, type HeldBoard } from "./boardView";
+import { byQueue, headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
-import { artifactPick, blockerPick, epicTaskPick, type PaletteKind } from "./picks";
+import { artifactPick, assigneePick, blockerPick, epicPick, epicTaskPick, type PaletteKind } from "./picks";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
-  POOL_CHOICE,
   POOL_LABEL,
   STATUS_LABEL,
   EPIC_CHIP,
@@ -28,7 +27,8 @@ import {
   NO_EPIC_CHOICE,
   authorName,
   blockerLinkWords,
-  epicChoice,
+  assigneeWords,
+  epicWords,
   openWorkWords,
   priorityOptions,
   shownName,
@@ -50,15 +50,14 @@ export interface StatusChoiceView extends ChoiceView {
   disabled: boolean;
 }
 
-/** Work's epic: where it stands and where it could go. The menu holds the
- * epic it is under (or No epic) and every epic it could go under; with
- * nowhere to go there is no menu, and `fixed` is the words shown instead.
+/** Work's epic: where it stands, and whether there is another to choose.
  * Taking a task out is the × — `detach`, its name and its pick (none) —
  * never refused, so it stands whenever there is an epic to leave. */
 export interface ParentPickerView {
-  value: string;
-  options: ChoiceView[];
-  fixed: string | null;
+  /** The epic it is under, or that it is under none. */
+  words: string;
+  /** Whether another epic may be picked; else the words stand alone. */
+  picks: boolean;
   detach: { label: string; to: string } | null;
 }
 
@@ -101,10 +100,8 @@ export interface TaskDetailView {
   /** The brief; null while there is none to show — not read, or empty. */
   body: string | null;
   bodyEmpty: string | null;
-  /** The pool first, then the roster — and the current assignee even off
-   * the roster, so the control can show what the task says. */
+  /** Who has it, as its field says it. */
   assignee: string;
-  assigneeOptions: ChoiceView[];
   priorityOptions: (ChoiceView & { value: TaskPriority })[];
   /** What the status picker offers: where the task stands, then where the
    * PERSON may move it — the transition table's answer, in ladder order,
@@ -114,9 +111,7 @@ export interface TaskDetailView {
   statusNote: string | null;
   /** `EPIC` on an epic's head; null for work. */
   kindChip: string | null;
-  /** Work's epic: the picker's value (`""` for none) and its options —
-   * none, the epic it is under, and every epic it could go under. Null on
-   * an epic, which goes under none. */
+  /** Work's epic; null on an epic, which goes under none. */
   parent: ParentPickerView | null;
   /** An epic's tasks, or null for work. */
   epic: EpicSectionView | null;
@@ -368,7 +363,6 @@ export function taskDetailViewOf(
     disabled: refusedMoves.has(to),
   }));
   const refused = BOARD_ORDER.map((to) => refusedMoves.get(to)).find((problem) => problem !== undefined) ?? null;
-  const assigneeValues = [...new Set([...roster, ...(task.assignee ? [task.assignee] : [])])];
   const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
   const blockers = heads(facts.blockedBy).map((blocker) => blockerChipOf(blocker, board.facts.open));
@@ -377,6 +371,7 @@ export function taskDetailViewOf(
     const keys = read.candidates[kind];
     return keys === undefined ? null : heads(keys);
   };
+  const epic = facts.epic === null ? null : (taskByKey(board, facts.epic) ?? null);
   /** Whether the task `id` is under the open task's own epic. */
   const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
@@ -400,17 +395,13 @@ export function taskDetailViewOf(
     loading: read.details === null && read.refused === null ? LOADING : null,
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
-    assignee: task.assignee ?? "",
-    assigneeOptions: [
-      POOL_CHOICE,
-      ...assigneeValues.map((role) => ({ value: role, label: role })),
-    ],
+    assignee: assigneeWords(task.assignee),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
     statusNote: refused === null ? null : familyNote(refused),
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
     parent: board.facts.underEpic.includes(task.kind)
-      ? parentPicker(facts.epic === null ? null : (heads([facts.epic])[0] ?? null), heads(read.links?.epics ?? []))
+      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [])
       : null,
     epic:
       task.kind === "epic" && facts.epicTasks !== null
@@ -425,6 +416,13 @@ export function taskDetailViewOf(
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind) => {
       switch (kind) {
+        case "epic":
+          return epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId);
+        case "assignee":
+          return assigneePick(task.id, task.assignee, roster, board, {
+            id: task.teamId,
+            name: teams.find((team) => team.id === task.teamId)?.name ?? task.teamId,
+          });
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
         case "epic-task":
@@ -508,15 +506,11 @@ type Named = Pick<TaskHead, "id" | "title">;
 /** The tasks under `epic`, in its team's queue — one the queue does not
  * name after those it does. */
 function epicTasksOf(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): TaskHead[] {
-  const queue = board.teams[epic.teamId]?.queue ?? [];
-  const rank = (key: string) => {
-    const at = queue.indexOf(key);
-    return at === -1 ? queue.length : at;
-  };
+  const inQueue = byQueue(board, epic.teamId);
   return Object.values(board.tasks)
     .filter((other) => other.facts.epic === epic.id)
     .map((other) => other.head)
-    .sort((a, b) => rank(a.id) - rank(b.id));
+    .sort((a, b) => inQueue(a.id, b.id));
 }
 
 /** The title a rename commits, or null when there is nothing to change:
@@ -536,15 +530,12 @@ function familyNote(problem: TaskRefusal): string | null {
   return null;
 }
 
-/** Work's epic picker: where it stands, then each epic it could go under
- * — the rule's own list; leaving is the ×, not a pick. */
-function parentPicker(current: Named | null, candidates: readonly Named[]): ParentPickerView {
-  const here = current ? epicChoice(current) : NO_EPIC_CHOICE;
-  const elsewhere = candidates.map(epicChoice);
+/** Work's epic field: where it stands, and whether it could go elsewhere.
+ * With no other epic, leaving is the × beside it. */
+function parentPicker(current: Named | null, elsewhere: readonly string[]): ParentPickerView {
   return {
-    value: here.value,
-    options: [here, ...elsewhere],
-    fixed: elsewhere.length === 0 ? here.label : null,
+    words: epicWords(current),
+    picks: elsewhere.length > 0,
     detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
   };
 }

@@ -58,29 +58,30 @@ describe("the new-task form over what the board publishes", () => {
   it("offers the board's kinds, priorities and start statuses, and the epics it says new work may go under", () => {
     // Life 3 at 4: the epic task-6 is open, and team-1's new work may go under it.
     const { board } = heldAt(3, 4);
-    const view = newTaskFormViewOf(ROSTER, board, "team-1", "task-6");
+    const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-6");
     expect(view.kindOptions).toEqual([{ value: "task", label: "Task" }, { value: "epic", label: "Epic" }]);
     expect(view.kindOptions.map((option) => option.value)).toEqual(board.facts.kinds);
     expect(view.priorityOptions.map((option) => option.value)).toEqual(board.facts.priorities);
     expect(view.statusOptions.map((option) => option.value)).toEqual(board.facts.createStatuses);
-    expect(view.epicOptions).toEqual([{ value: "", label: "No epic" }, { value: "task-6", label: "task-6 · Ship the docs" }]);
+    expect(view.picksEpic).toBe(true);
+    expect(view.picked(view.draft)).toEqual({ epic: "task-6 · Ship the docs", assignee: "unassigned" });
+    expect(view.picked({ parent: "", assignee: "impl-1" })).toEqual({ epic: "No epic", assignee: "impl-1" });
     expect(view.draft).toMatchObject({ parent: "task-6", priority: board.facts.defaultPriority });
     expect(view.bodyPlaceholder).toBe("What to do — markdown. Up to 8,192 characters");
   });
 
   it("opens under no epic when the one it was asked in takes no new work, is not on the board, or the team has none", () => {
     const { board } = heldAt(3, 4);
-    expect(newTaskFormViewOf(ROSTER, board, "team-1", "task-4").draft.parent).toBe("");
-    expect(newTaskFormViewOf(ROSTER, board, "team-1", "task-9").draft.parent).toBe("");
-    expect(newTaskFormViewOf(ROSTER, board, "team-9", null).epicOptions).toEqual([{ value: "", label: "No epic" }]);
+    expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-4").draft.parent).toBe("");
+    expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-9").draft.parent).toBe("");
+    expect(newTaskFormViewOf(ROSTER, board, { id: "team-9", name: "Docs" }, null).picksEpic).toBe(false);
   });
 
-  it("offers the pool first, then the roster, says which addresses teammates use, and names the start statuses", () => {
+  it("says which addresses teammates use, and names the start statuses", () => {
     const { board } = heldAt(3, 4);
-    const view = newTaskFormViewOf(ROSTER, board, "team-1", null);
-    expect(view.assigneeOptions.map((o) => o.value)).toEqual(["", "lead", "impl-1", "impl-2"]);
+    const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, null);
     expect(view.addressHint).toBe("The addresses teammates use: lead · impl-1 · impl-2. Assigning tells no one either.");
-    expect(newTaskFormViewOf([], board, "team-1", null).addressHint).toContain("unassigned");
+    expect(newTaskFormViewOf([], board, { id: "team-1", name: "Docs" }, null).addressHint).toContain("unassigned");
     expect(view.statusOptions).toEqual([
       { value: "todo", label: "To do" },
       { value: "backlog", label: "Backlog" },

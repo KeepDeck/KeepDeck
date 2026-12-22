@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import type { PaletteView } from "./palette";
-import { artifactPick, blockerPick, epicTaskPick } from "./picks";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { present } from "@keepdeck/plugin-api/testing";
+import { taskByKey, type HeldBoard } from "./boardView";
+import { matching, type PaletteView } from "./palette";
+import { artifactPick, assigneePick, blockerPick, epicPick, epicTaskPick } from "./picks";
+import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
 const task = (id: string, assignee: string | null = null, status: TaskStatus = "todo") => ({ id, title: `Title of ${id}`, status, assignee });
@@ -66,5 +70,91 @@ describe("the artifacts a task takes", () => {
   it("are not read until the registry is", () => {
     expect(artifactPick("task-1", [], null).read).toBe(false);
     expect(artifactPick("task-1", [], registry).empty("zzz")).toBe("No artifact matches “zzz”");
+  });
+});
+
+/** Life 3 at 4's board, holding `tasks` alone, its team's queue as given. */
+function boardOf(tasks: readonly TaskView[], queue: readonly string[] = []): HeldBoard {
+  const { board } = heldAt(3, 4);
+  return {
+    ...board,
+    tasks: Object.fromEntries(tasks.map((one) => [one.head.uid, one])),
+    teams: { ...board.teams, "team-1": { ...present(board.teams["team-1"], "team-1"), queue: [...queue] } },
+  };
+}
+
+/** The view of life 3 at 4's epic task-6, as another task. */
+function viewLike(id: string, head: Partial<TaskView["head"]>): TaskView {
+  const epic = present(taskByKey(heldAt(3, 4).board, "task-6"), "task-6");
+  return { ...epic, head: { ...epic.head, uid: `uid-${id}`, id, title: `Title of ${id}`, ...head } };
+}
+
+describe("the epic a task is put under", () => {
+  const epics = [
+    viewLike("task-10", { status: "backlog" }),
+    viewLike("task-11", { status: "todo" }),
+    viewLike("task-12", { status: "in-progress" }),
+    viewLike("task-13", { status: "blocked" }),
+    viewLike("task-14", { status: "review" }),
+    viewLike("task-15", { status: "in-progress" }),
+    viewLike("task-16", { status: "done" }),
+  ];
+  const board = boardOf(epics, ["task-15", "task-12"]);
+
+  it("stands first, chosen, the others by status with the work in hand first, each in the queue's order, and leaving last", () => {
+    const view = epicPick("task-1", epics[1], epics, board, "team-1");
+    expect(shape(view)).toEqual([
+      ["Now", ["task-11"]],
+      ["In progress", ["task-15", "task-12"]],
+      ["Review", ["task-14"]],
+      ["Blocked", ["task-13"]],
+      ["Backlog", ["task-10"]],
+      ["Done", ["task-16"]],
+      ["Leave the epic", [""]],
+    ]);
+    expect(view.sections.flatMap((section) => section.items.filter((row) => row.chosen).map((row) => row.value))).toEqual(["task-11"]);
+    expect([view.several, view.placeholder]).toEqual([false, "Find an epic for task-1…"]);
+    // How far each has come, at its end: task-6 holds one task, to do.
+    expect(view.sections[1].items[0]).toMatchObject({ key: "task-15", name: "Title of task-15", aside: "0 of 1 done", ring: statusRing("in-progress") });
+  });
+
+  it("stands first when it is closed and no longer offered", () => {
+    expect(shape(epicPick("task-1", epics[6], epics.slice(0, 1), board, "team-1"))[0]).toEqual(["Now", ["task-16"]]);
+  });
+
+  it("is none: that row stands first, chosen, and a text that finds an epic hides it", () => {
+    const view = epicPick("the new task", null, epics.slice(0, 2), board, "team-1");
+    expect(shape(view)).toEqual([["Now", [""]], ["To do", ["task-11"]], ["Backlog", ["task-10"]]]);
+    expect(view.sections[0].items[0]).toMatchObject({ name: "No epic", chosen: true, aside: "the new task stands on its own" });
+    expect(matching(view.sections, "task-10").flatMap((section) => section.items.map((row) => row.value))).toEqual(["task-10"]);
+  });
+});
+
+describe("who a task is given to", () => {
+  const team = { id: "team-1", name: "Docs" };
+  const board = boardOf([
+    viewLike("task-10", { assignee: "impl-1", status: "todo" }),
+    viewLike("task-11", { assignee: "impl-1", status: "review" }),
+    viewLike("task-12", { assignee: "impl-1", status: "done" }),
+    viewLike("task-13", { assignee: "impl-1", status: "todo", teamId: "team-2" }),
+    viewLike("task-14", { assignee: "lead", status: "blocked" }),
+  ]);
+  const rows = (current: string | null) =>
+    assigneePick("task-1", current, ["lead", "impl-1", "impl-2"], board, team).sections.map((section) => [section.title, section.items.map((row) => [row.name, row.aside, row.chosen])]);
+
+  it("stands first and chosen, then the roster in its order, each with the team's open work they hold", () => {
+    expect(rows("impl-1")).toEqual([
+      ["Team Docs", [["impl-1", "2 open tasks", true], ["lead", "1 open task", false], ["impl-2", "nothing open", false]]],
+      ["Nobody", [["Unassigned", "whoever takes it", false]]],
+    ]);
+  });
+
+  it("is told as not on the team once they left it", () => {
+    expect(rows("tester-1")[0]).toEqual(["Team Docs", [["tester-1", "not on the team", true], ["lead", "1 open task", false], ["impl-1", "2 open tasks", false], ["impl-2", "nothing open", false]]]);
+  });
+
+  it("is nobody: the last row is the one chosen", () => {
+    expect(rows(null)[1]).toEqual(["Nobody", [["Unassigned", "whoever takes it", true]]]);
+    expect(assigneePick("task-1", null, [], board, team).sections.map((section) => section.title)).toEqual(["Nobody"]);
   });
 });

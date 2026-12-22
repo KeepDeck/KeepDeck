@@ -78,11 +78,22 @@ export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
   return keys.get(key);
 }
 
+/** The order work is handed out in on the team `teamId`: by its queue, one
+ * the queue does not name after those it does. */
+export function byQueue(board: HeldBoard, teamId: string): (a: string, b: string) => number {
+  const queue = board.teams[teamId]?.queue ?? [];
+  const place = new Map(queue.map((key, at) => [key, at]));
+  return (a, b) => (place.get(a) ?? queue.length) - (place.get(b) ?? queue.length);
+}
+
+/** The views of the tasks `keys` name, each found on `board`; a key it does
+ * not hold names none. */
+export function viewsOf(board: HeldBoard, keys: readonly string[]): TaskView[] {
+  return keys.flatMap((key) => taskByKey(board, key) ?? []);
+}
+
 /** The heads of the tasks `keys` name, each found on `board`; a key it
  * does not hold names none. */
 export function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
-  return keys.flatMap((key) => {
-    const found = taskByKey(board, key);
-    return found ? [found.head] : [];
-  });
+  return viewsOf(board, keys).map((task) => task.head);
 }

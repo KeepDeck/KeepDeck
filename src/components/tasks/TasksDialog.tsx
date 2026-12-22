@@ -95,6 +95,9 @@ function WorkspaceBoard({
       onCreate={board.create}
       creating={board.creating}
       onCancel={board.cancelCompose}
+      pick={board.formPick}
+      onOpenPick={board.openFormPick}
+      onClosePick={board.closeLayer}
     />
   ) : view.panel === "detail" && board.detail ? (
     <TaskDetail

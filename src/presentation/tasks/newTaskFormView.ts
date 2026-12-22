@@ -3,13 +3,19 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { sentence } from "../sentence";
-import { taskByKey, type HeldBoard } from "./boardView";
-import { draftUnder, takesAnEpicOn, type TaskDraft } from "./formDraft";
+import { taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { assigneeOf, draftUnder, pickedOrNone, takesAnEpicOn, type TaskDraft } from "./formDraft";
+import type { PaletteView } from "./palette";
+import { assigneePick, epicPick, NEW_TASK_NAME, type FormPick } from "./picks";
 import { taskRefusalWords } from "./refusalWords";
-import { BOARD_TELLS_NO_ONE, KIND_LABEL, NO_EPIC_CHOICE, POOL_CHOICE, STATUS_LABEL, epicChoice, measuredCount, priorityOptions, type ChoiceView } from "./words";
+import { BOARD_TELLS_NO_ONE, KIND_LABEL, STATUS_LABEL, assigneeWords, epicWords, measuredCount, priorityOptions, type ChoiceView } from "./words";
 
 export interface NewTaskFormView {
-  assigneeOptions: ChoiceView[];
+  /** What the fields that open a window say for a draft. */
+  picked(draft: Pick<TaskDraft, "assignee" | "parent">): Record<FormPick, string>;
+  /** The window a field opens, on what the draft holds: the card's own
+   * pick, for a task not made yet. */
+  palette(kind: FormPick, draft: Pick<TaskDraft, "assignee" | "parent">): PaletteView;
   priorityOptions: (ChoiceView & { value: TaskPriority })[];
   /** Where it starts: To do, or the backlog. */
   statusOptions: (ChoiceView & { value: TaskStatus })[];
@@ -19,9 +25,9 @@ export interface NewTaskFormView {
   bodyPlaceholder: string;
   /** Work or an epic. */
   kindOptions: (ChoiceView & { value: TaskKind })[];
-  /** None, then the team's epics new work may go under (the family rule's
-   * own answer for a task made now). */
-  epicOptions: ChoiceView[];
+  /** Whether the team has an epic new work may go under (the family rule's
+   * own answer for a task made now); else the field is plain words. */
+  picksEpic: boolean;
   /** The kinds that go under an epic: the epic picker shows for those. */
   underEpic: readonly TaskKind[];
   /** What the form holds as it opens. */
@@ -83,23 +89,29 @@ export function formNow(form: {
 /** The new-task form over the board as its machine publishes it: the
  * kinds, priorities, start statuses and caps it publishes, and the epics
  * it says new work of the team may go under. */
-export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, teamId: string, epic: string | null): NewTaskFormView {
+export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, team: { id: string; name: string }, epic: string | null): NewTaskFormView {
   const { facts } = board;
-  const epics = (board.teams[teamId]?.newTaskEpics ?? []).flatMap((key) => {
-    const found = taskByKey(board, key);
-    return found ? [found.head] : [];
-  });
+  const epics = viewsOf(board, board.teams[team.id]?.newTaskEpics ?? []);
+  const epicOf = (draft: Pick<TaskDraft, "parent">) => {
+    const key = pickedOrNone(draft.parent);
+    return key === null ? null : (taskByKey(board, key) ?? null);
+  };
   return {
     kindOptions: facts.kinds.map((kind) => ({ value: kind, label: KIND_LABEL[kind] })),
-    epicOptions: [NO_EPIC_CHOICE, ...epics.map(epicChoice)],
+    picked: (draft) => ({ epic: epicWords(epicOf(draft)?.head ?? null), assignee: assigneeWords(assigneeOf(draft.assignee)) }),
+    palette: (kind, draft) => {
+      switch (kind) {
+        case "epic":
+          return epicPick(NEW_TASK_NAME, epicOf(draft), epics, board, team.id);
+        case "assignee":
+          return assigneePick(NEW_TASK_NAME, assigneeOf(draft.assignee), roster, board, team);
+      }
+    },
+    picksEpic: epics.length > 0,
     underEpic: facts.underEpic,
     // Opened in an epic new work cannot go under (closed meanwhile): the
     // form starts under none rather than on a pick it would refuse.
-    draft: draftUnder(epic !== null && epics.some((candidate) => candidate.id === epic) ? epic : null, facts.defaultPriority),
-    assigneeOptions: [
-      POOL_CHOICE,
-      ...roster.map((role) => ({ value: role, label: role })),
-    ],
+    draft: draftUnder(epic !== null && epics.some((candidate) => candidate.head.id === epic) ? epic : null, facts.defaultPriority),
     priorityOptions: priorityOptions(facts.priorities),
     statusOptions: facts.createStatuses.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
     addressHint:

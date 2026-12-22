@@ -141,9 +141,13 @@ export const BOARD_TELLS_NO_ONE = "The board tells no one: ask the lead to hand 
  * word, not the board's internal "pool". */
 export const POOL_LABEL = "unassigned";
 
-/** The assignee choice that leaves a task to whoever takes it — the same
- * line in the new-task form and in the task panel. */
-export const POOL_CHOICE: ChoiceView = { value: "", label: POOL_LABEL };
+/** The pick that leaves a task to whoever takes it. */
+export const POOL_PICK = "";
+
+/** An assignee as its field shows it. */
+export function assigneeWords(assignee: string | null): string {
+  return assignee ?? POOL_LABEL;
+}
 
 /** A task's fields, named once for every surface that edits them. */
 export const FIELD_WORDS = {
@@ -172,9 +176,9 @@ export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show th
 /** The Epic pickers' "none" — the form's and the card's alike. */
 export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
 
-/** An epic as an Epic picker offers it. */
-export function epicChoice(epic: Pick<TaskHead, "id" | "title">): ChoiceView {
-  return { value: epic.id, label: `${epic.id} · ${epic.title}` };
+/** The epic a task is under, as its field shows it. */
+export function epicWords(epic: Pick<TaskHead, "id" | "title"> | null): string {
+  return epic === null ? NO_EPIC_CHOICE.label : `${epic.id} · ${epic.title}`;
 }
 
 /** What stands where something is still being read. */
