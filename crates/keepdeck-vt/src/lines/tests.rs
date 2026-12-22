@@ -1454,6 +1454,19 @@ fn a_whole_line_changed_before_output_sends_it_back_counts_its_rows_once_it_left
         feed(&mut em, b"\r\n");
         assert_eq!(em.check(0), Ok(lost + 1), "given back: {given_back}");
     }
+
+    // The changed line fills the history to the limit, and the one below it
+    // counts nothing while all its rows are on the screen.
+    let mut em = full_history_of(&[&"y".repeat(100)]);
+    em.resize(80, 28);
+    feed(&mut em, b"\x1b[2;5HY\x1b[28;4H\r\n\r\n");
+    assert_eq!(em.check(0), Ok(0), "all of `y` is on the screen");
+    assert!(scan_counts(&mut em).0, "FIRST is held");
+    // Its first row counts one, and so does the whole of it.
+    for what in ["its first row", "all of it"] {
+        feed(&mut em, b"\r\n");
+        assert_eq!(em.check(0), Ok(1), "{what} left the screen");
+    }
 }
 
 #[test]
@@ -1484,6 +1497,20 @@ fn a_limit_below_what_the_open_line_counts_cuts_it_by_its_rows() {
     assert_eq!(x_lines(&mut em), [(9998, "x".repeat(140))]);
     feed(&mut em, b"\r\n");
     assert_eq!(em.check(0), Ok(9999), "its two rows are over the limit");
+
+    // What it counted is forgotten though the limit rises to it again. 400
+    // `x` came in two rows and take five: one is cut, then one more, as
+    // three above the screen count three.
+    let mut em = full_history_from(240, 400, &[]);
+    em.resize(80, 29);
+    feed(&mut em, b"\r\n\r\n");
+    em.set_history_limit(1);
+    assert_eq!(em.view().visible_start(), 1);
+    em.set_history_limit(2);
+    feed(&mut em, b"\r\n\r\n");
+    assert_eq!(em.check(0), Ok(9998));
+    assert_eq!(em.view().visible_start(), 2);
+    assert_eq!(x_lines(&mut em), [(9998, "x".repeat(240))]);
 }
 
 #[test]
