@@ -89,6 +89,11 @@ describe("the Tasks dialog, on the host", () => {
     return { d, wsId: ws.id, make, ask, leadAsks };
   }
 
+  /** The deck's own words wait until a new terminal's program reads, and a
+   * person's do not: waits until the first of them, the line that says mail
+   * is waiting, is through. */
+  const deckTypes = (d: Deck, paneId: string) => host().until("the terminal takes what the deck types", () => d.output(paneId).includes("mail.inbox tool"));
+
   /** The dialog in the deck's page, over the boards the runtime holds, with
    * the task `taskId` open. */
   async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
@@ -464,6 +469,7 @@ describe("the Tasks dialog, on the host", () => {
     const { d, wsId, make } = await board();
     const task = await make("Settle the format");
     const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    await deckTypes(d, lead);
     await dialogOver(d, wsId, [], task.id);
     const tell = () => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === "Tell lead"), "the button");
     await answered("the lead can be told", () => Array.from(document.querySelectorAll("button")).some((one) => one.textContent === "Tell lead" && !one.disabled));
@@ -479,6 +485,7 @@ describe("the Tasks dialog, on the host", () => {
     const { d, wsId, make } = await board();
     await make("Settle the format");
     const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    await deckTypes(d, lead);
     await dialogOver(d, wsId);
     await shownOnce("the board shown", () => rowTitles().length === 1);
     const button = (text: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === text), `button "${text}"`);
@@ -494,6 +501,8 @@ describe("the Tasks dialog, on the host", () => {
     act(() => button("+ Task").click());
     await flush();
     type('textarea[aria-label="Title"]', "Ship it");
+    // Off until the title is measured.
+    await answered("the form can be sent", () => !button("Create task").disabled);
     act(() => button("Create task").click());
     const line = () => document.querySelector(".tasks__hand-over");
     await answered("what to do next said", () => line() !== null);
