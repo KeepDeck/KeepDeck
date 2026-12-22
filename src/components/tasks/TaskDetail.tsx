@@ -428,14 +428,15 @@ export function TaskDetail({
                   {view.artifacts.map((artifact) => (
                     <span key={artifact.slug} className="kd-tag kd-tag--outline tasks__tag--artifact">
                       {/* The title opens it; the slug is the durable half a
-                          teammate is given. A row the registry no longer holds
-                          still reads, but has nothing to open. */}
+                          teammate is given. One the registry does not hold
+                          still reads, and has nothing to open: it stays in the
+                          keyboard's and a reader's way, as its tip says why. */}
                       <button
                         type="button"
                         className={artifact.className}
-                        disabled={!artifact.known}
+                        aria-disabled={!artifact.known}
                         title={artifact.openTitle}
-                        onClick={() => onOpenArtifact(view.id, artifact.slug)}
+                        onClick={artifact.known ? () => onOpenArtifact(view.id, artifact.slug) : undefined}
                       >
                         <span className="kd-two-lines">{artifact.title}</span>
                       </button>

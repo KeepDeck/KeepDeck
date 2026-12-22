@@ -1710,11 +1710,11 @@
   color: var(--kd-text-3);
 }
 
-.tasks__link:hover:not(:disabled) {
+.tasks__link:hover:not([aria-disabled="true"]) {
   color: var(--kd-text);
 }
 
-.tasks__link:disabled {
+.tasks__link[aria-disabled="true"] {
   color: var(--kd-text-3);
   cursor: default;
 }

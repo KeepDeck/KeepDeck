@@ -2533,18 +2533,24 @@ describe("TasksDialog", () => {
     const chip = () => present(buttons().find((b) => b.textContent === "kd-tasks"), "the artifact's chip");
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     focus = on("task-1");
-    const answers: { rows: typeof registry.rows; className: string; unread: boolean }[] = [
-      { rows: "silent", className: "tasks__link", unread: false },
-      { rows: "refuses", className: "tasks__link", unread: true },
-      { rows: [], className: "tasks__link tasks__link--gone", unread: false },
+    const answers: { rows: typeof registry.rows; className: string; unread: boolean; why: string }[] = [
+      { rows: "silent", className: "tasks__link", unread: false, why: "kd-tasks" },
+      { rows: "refuses", className: "tasks__link", unread: true, why: "Artifacts cannot be read — kd-tasks" },
+      { rows: [], className: "tasks__link tasks__link--gone", unread: false, why: "No longer published — kd-tasks" },
     ];
-    for (const { rows, className, unread } of answers) {
+    openArtifact.mockClear();
+    for (const { rows, className, unread, why } of answers) {
       act(() => root.unmount());
       root = createRoot(host);
       registry.rows = rows;
       await shown(withOne);
       await flush();
       expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual([className, unread]);
+      // It opens nothing, and the keyboard still comes to it and to its why.
+      chip().focus();
+      expect([document.activeElement === chip(), chip().getAttribute("aria-disabled"), chip().title]).toEqual([true, "true", why]);
+      act(() => chip().click());
+      expect(openArtifact).not.toHaveBeenCalled();
     }
   });
 
