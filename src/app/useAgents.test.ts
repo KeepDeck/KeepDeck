@@ -199,6 +199,39 @@ describe("useAgents", () => {
     expect(seen.agents[0]?.path).toBe("/usr/local/bin/claude");
   });
 
+  it("keeps the catalog it holds when detection answers the same again, and takes a change", async () => {
+    register(claude);
+    const answers = (installed: boolean) =>
+      ipc.detectBins.mockResolvedValue([{ bin: "claude", installed, path: "/usr/local/bin/claude" }]);
+    answers(true);
+    await mount();
+    act(() => root.unmount());
+
+    // Mounted again, with the detection's answer held back: what the reader
+    // sees before it and after it is one catalog.
+    const remount = async () => {
+      let answer = () => {};
+      const settled = ipc.detectBins.getMockImplementation();
+      ipc.detectBins.mockImplementation(async (bins) => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return present(settled, "the detection's answer")(bins);
+      });
+      root = createRoot(present(document.getElementById("host"), "the host element"));
+      await mount();
+      const before = seen.agents;
+      await act(async () => answer());
+      return { before, after: seen.agents };
+    };
+    const same = await remount();
+    expect(same.after).toBe(same.before);
+    act(() => root.unmount());
+
+    answers(false);
+    const changed = await remount();
+    expect(changed.before[0]?.installed).toBe(true);
+    expect(changed.after[0]?.installed).toBe(false);
+  });
+
   it("an empty registry after boot is an honest empty catalog", async () => {
     await mount();
     expect(seen.agents).toEqual([]);
