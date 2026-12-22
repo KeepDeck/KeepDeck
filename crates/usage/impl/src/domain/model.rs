@@ -386,6 +386,29 @@ mod tests {
         assert_eq!(serde_json::to_string(&place).unwrap(), old);
     }
 
+    /// Those of a store that exists already.
+    #[test]
+    fn a_team_is_written_with_the_place_and_so_is_that_there_was_none() {
+        let written = |team: TeamPlace| {
+            let place = Place {
+                workspace_id: "ws".into(),
+                workspace_name: "W".into(),
+                workspace_cwd: "/w".into(),
+                pane_id: "p".into(),
+                pane_name: "claude".into(),
+                worktree: None,
+                team: Some(team),
+            };
+            let stored = serde_json::to_value(&place).unwrap();
+            assert_eq!(serde_json::from_value::<Place>(stored.clone()).unwrap(), place);
+            stored["team"].clone()
+        };
+        assert_eq!(written(TeamPlace::None), serde_json::json!({ "kind": "none" }));
+        let member = |inferred| TeamPlace::Member { id: "t".into(), name: "api".into(), role: "lead".into(), inferred };
+        assert_eq!(written(member(None)), serde_json::json!({ "kind": "member", "id": "t", "name": "api", "role": "lead" }));
+        assert_eq!(written(member(Some(InferredBy::Journal)))["inferred"], "journal");
+    }
+
     #[test]
     fn what_a_row_counted_is_told_in_the_classes_it_is_billed_in() {
         let tokens = TokenCounts {

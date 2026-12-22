@@ -87,6 +87,26 @@ mod tests {
     use super::super::catalogue::{Ladder, LADDERS};
     use super::*;
 
+    /// Every award there was before version 2, as a file from then may have it.
+    const BEFORE: [&str; 53] = [
+        "tokens-1000000", "tokens-10000000", "tokens-100000000", "tokens-1000000000", "tokens-10000000000", "tokens-100000000000", "tokens-1000000000000",
+        "outputTokens-1000000", "outputTokens-10000000", "outputTokens-100000000", "outputTokens-1000000000",
+        "cacheTokens-100000000", "cacheTokens-1000000000", "cacheTokens-10000000000",
+        "sessions-1", "sessions-10", "sessions-100", "sessions-1000", "sessions-10000",
+        "spendUsd-1", "spendUsd-10", "spendUsd-100", "spendUsd-1000", "spendUsd-10000", "spendUsd-100000",
+        "dayTokens-1000000", "dayTokens-10000000", "dayTokens-100000000", "dayTokens-1000000000",
+        "daySessions-5", "daySessions-15", "daySessions-40",
+        "dayProviders-4",
+        "sessionTokens-10000000", "sessionTokens-100000000", "sessionTokens-1000000000",
+        "sessionTurns-100",
+        "sessionHours-8",
+        "sessionSpendUsd-100",
+        "streakDays-3", "streakDays-7", "streakDays-14", "streakDays-30", "streakDays-100",
+        "providers-2", "providers-3", "providers-4",
+        "models-3", "models-10", "models-25",
+        "workspaces-2", "workspaces-5", "workspaces-10",
+    ];
+
     fn ids(of: &[&str]) -> BTreeSet<String> {
         of.iter().map(|id| id.to_string()).collect()
     }
@@ -104,10 +124,15 @@ mod tests {
     }
 
     #[test]
-    fn every_award_an_old_one_becomes_is_one_of_today() {
+    fn every_old_award_is_one_of_today_or_becomes_one_of_its_own_ladder() {
         let known: BTreeSet<String> = LADDERS.iter().flat_map(Ladder::tiers).map(|tier| tier.id()).collect();
+        for id in BEFORE {
+            assert!(known.contains(today(id).unwrap_or(id)), "{id} is lost");
+        }
+        let ladder = |id: &'static str| id.split_once('-').map(|(ladder, _)| ladder);
         for (from, to) in MOVED {
-            assert!(known.contains(to), "{from} became {to}");
+            assert!(BEFORE.contains(&from), "{from} never was one");
+            assert_eq!(ladder(from), ladder(to));
         }
     }
 }

@@ -224,6 +224,8 @@ mod tests {
         let one = vec![used("a", 5.0)];
         assert_eq!(got(&known(vec![binding("a", 1.0, Some("old")), binding("a", 9.0, Some("new"))]), &one), [journal("new")]);
         assert_eq!(got(&known(vec![binding("a", 9.0, Some("new")), binding("a", 1.0, Some("old"))]), &one), [journal("new")], "not the last in the file");
+        let moved = Binding { workspace_id: "ws-2".into(), ..binding("a", 9.0, Some("new")) };
+        assert_eq!(got(&known(vec![moved, binding("a", 1.0, Some("old"))]), &one), [journal("new")], "in whichever workspace");
         // The session was bound to another agent too.
         let other = Binding { agent: "codex".into(), ..binding("a", 9.0, Some("codex's")) };
         assert_eq!(got(&known(vec![binding("a", 1.0, Some("ours")), other]), &one), [journal("ours")]);

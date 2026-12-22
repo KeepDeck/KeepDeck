@@ -71,6 +71,21 @@ mod tests {
         assert_eq!(days(&[], &[now], now), 1);
     }
 
+    /// Usage late on the day before the short one, and early on the long one:
+    /// days of 24 hours counted back from today would miss it.
+    #[test]
+    fn a_day_the_clocks_change_is_one_like_any_other() {
+        let zone = zone("America/New_York");
+        for (month, day, hour, hours) in [(3, 8, 23, 23), (11, 1, 0, 25)] {
+            let changed = Day::new(2026, month, day).unwrap();
+            let begins = |later: i32| changed.plus(later).unwrap().begins(&zone).unwrap();
+            assert_eq!(begins(1) - begins(0), hours * 3_600_000);
+            let on = |later: i32, hour, minute| changed.plus(later).unwrap().at(Clock::new(hour, minute).unwrap(), &zone).unwrap();
+            let booked = rows(&[on(-1, hour, 30), on(0, hour, 30), on(1, hour, 30)]);
+            assert_eq!(streak(&booked, &[], on(1, 23, 45), &zone), Some(3), "{changed}");
+        }
+    }
+
     /// Half past midnight in Moscow is still yesterday in UTC.
     #[test]
     fn its_days_are_the_reader_s() {
