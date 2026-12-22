@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::to_value;
 
 use super::super::model::{RelationKind, RelationTag, TaskField};
-use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, peer1, relation, stranger, task};
+use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, peer1, relation, roster, stranger, task};
 use super::*;
 
 fn comment(n: u64, at: i64) -> TaskComment {
@@ -45,7 +45,7 @@ fn a_row_shows_a_task_s_standing_and_says_what_only_some_tasks_have_only_where_t
         vec![epic("task-1"), busy, in_status("task-3", TaskStatus::Done), task("task-4")],
         vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-3", "task-1"), blocks("task-4", "task-2")],
     );
-    let work = row(&b, b.find("task-2").unwrap());
+    let work = row(&b, &impl1(), b.find("task-2").unwrap());
     assert_eq!((work.kind, work.progress, work.parent.as_deref()), (None, None, Some("task-1")));
     assert_eq!((work.blocked_by.as_slice(), work.issuable, work.artifacts), (["task-4".to_string()].as_slice(), false, 2));
     assert_eq!((work.assignee.as_deref(), work.labels.as_slice()), (Some("impl-1"), ["ui".to_string()].as_slice()));
@@ -54,9 +54,23 @@ fn a_row_shows_a_task_s_standing_and_says_what_only_some_tasks_have_only_where_t
     for hidden in ["uid", "body", "comments", "kind", "progress"] {
         assert!(wire.get(hidden).is_none(), "{hidden} is not a work task's row's");
     }
-    let whole = row(&b, b.find("task-1").unwrap());
+    let whole = row(&b, &impl1(), b.find("task-1").unwrap());
     assert_eq!((whole.kind, whole.progress), (Some(TaskKind::Epic), Some(EpicProgress { done: 1, open: 1, cancelled: 0 })));
     assert!(to_value(&whole).unwrap().get("parent").is_none(), "under no epic, it names none");
+}
+
+#[test]
+fn a_task_is_issuable_to_whoever_may_start_it_now() {
+    let held = |id: &str, by: &str| Task { assignee: Some(by.into()), ..task(id) };
+    let b = board(vec![held("task-1", "impl-1"), held("task-2", "impl-2"), task("task-3"), task("task-4"), in_status("task-5", TaskStatus::Backlog)], vec![blocks("task-3", "task-4")]);
+    let issuable = |actor: &Actor| b.tasks().iter().filter(|task| row(&b, actor, task).issuable).map(|task| task.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(issuable(&impl1()), ["task-1", "task-3"], "its own and the pool's, never another's");
+    assert_eq!(issuable(&lead()), ["task-1", "task-2", "task-3"], "whoever runs the board starts any that is ready");
+    for actor in [impl1(), lead()] {
+        for task in b.tasks() {
+            assert_eq!(full(&b, &actor, task).issuable, row(&b, &actor, task).issuable, "a task whole says the same");
+        }
+    }
 }
 
 #[test]
@@ -85,7 +99,7 @@ fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
             link(RelationTag::Known(RelationKind::CopiedFrom), "uid-task-4", "uid-gone"),
         ],
     );
-    let whole = full(&b, b.find("task-2").unwrap());
+    let whole = full(&b, &impl1(), b.find("task-2").unwrap());
     assert_eq!(whole.parent, Some(Parent { id: "task-1".into(), title: "The epic".into() }));
     assert_eq!(whole.blockers, [Blocker { id: "task-3".into(), status: TaskStatus::Done }]);
     assert_eq!(whole.blocked_by, ["task-3"]);
@@ -99,12 +113,12 @@ fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
         assert!(wire.get(hidden).is_none(), "{hidden} is not a task whole's");
     }
     assert_eq!((wire["body"].as_str(), wire["bodyV"].as_u64()), (Some("new"), Some(2)));
-    let closed = full(&b, b.find("task-4").unwrap());
+    let closed = full(&b, &impl1(), b.find("task-4").unwrap());
     assert_eq!(closed.comments, None, "a closed task's thread is its past's");
     assert!(to_value(&closed).unwrap().get("comments").is_none());
     assert_eq!(closed.copied_from, Some(CopySource::Gone));
-    assert_eq!(full(&b, b.find("task-5").unwrap()).copied_from, Some(CopySource::Task { id: "task-2".into() }));
-    assert_eq!(full(&b, b.find("task-1").unwrap()).progress, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
+    assert_eq!(full(&b, &impl1(), b.find("task-5").unwrap()).copied_from, Some(CopySource::Task { id: "task-2".into() }));
+    assert_eq!(full(&b, &impl1(), b.find("task-1").unwrap()).progress, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
 }
 
 /// The word an agent writes for nobody is the one a list's holder of nobody
@@ -118,7 +132,7 @@ fn the_pool_is_named_by_one_word() {
 fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     let held = Task { assignee: Some("impl-1".into()), priority: TaskPriority::High, labels: vec!["copy-edit".into()], ..task("task-2") };
     let b = board(vec![epic("task-1"), held, in_status("task-3", TaskStatus::Done), another_team("task-4")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
-    let ids = |filters: Filters| list(&b, &impl1(), "team-1", &filters).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
+    let ids = |filters: Filters| list(&b, &impl1(), &roster(), "team-1", &filters).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(ids(any()), ["task-1", "task-2", "task-3"], "its team's, in board order");
     assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Done]), ..any() }), ["task-3"]);
     assert_eq!(ids(Filters { assignee: Some(Holder::Role("impl-1".into())), ..any() }), ["task-2"]);
@@ -129,9 +143,29 @@ fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     assert_eq!(ids(Filters { parent: Some(Under::Epic("task-1".into())), ..any() }), ["task-2"]);
     assert_eq!(ids(Filters { parent: Some(Under::NoEpic), ..any() }), ["task-1", "task-3"]);
     assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Todo]), assignee: Some(Holder::Pool), ..any() }), ["task-1"], "every filter at once");
-    assert_eq!(list(&b, &impl1(), "team-1", &Filters { label: Some(" _ ".into()), ..any() }), Err(ReadRefusal::NotALabel { label: " _ ".into() }));
-    assert_eq!(list(&b, &stranger(), "team-1", &any()), Err(TaskRefusal::NotOnTeam.into()));
-    assert_eq!(list(&b, &Actor::User, "team-2", &any()).unwrap().len(), 1, "the person names the team");
+    assert_eq!(list(&b, &impl1(), &roster(), "team-1", &Filters { label: Some(" _ ".into()), ..any() }), Err(ReadRefusal::NotALabel { label: " _ ".into() }));
+    assert_eq!(list(&b, &stranger(), &roster(), "team-1", &any()), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(list(&b, &Actor::User, &roster(), "team-2", &any()).unwrap().len(), 1, "the person names the team");
+}
+
+#[test]
+fn a_filter_naming_what_is_not_there_is_refused_not_answered_empty() {
+    let left = Task { assignee: Some("impl-7".into()), ..in_status("task-2", TaskStatus::Done) };
+    let theirs = Task { assignee: Some("impl-8".into()), ..another_team("task-4") };
+    let b = board(vec![epic("task-1"), left, task("task-3"), theirs], vec![]);
+    let asked = |filters: Filters| list(&b, &impl1(), &roster(), "team-1", &filters).map(|rows| rows.into_iter().map(|row| row.id).collect::<Vec<_>>());
+    let by = |role: &str| asked(Filters { assignee: Some(Holder::Role(role.into())), ..any() });
+    assert_eq!(by("impl-2"), Ok(vec![]), "on the roster, holding nothing");
+    assert_eq!(by("impl-7"), Ok(vec!["task-2".into()]), "gone from the team, its task still read");
+    assert_eq!(by("impl-9"), Err(ReadRefusal::UnknownRole { role: "impl-9".into() }));
+    assert_eq!(by("impl-8"), Err(ReadRefusal::UnknownRole { role: "impl-8".into() }), "another team's holder is not this one's");
+    let under = |id: &str| asked(Filters { parent: Some(Under::Epic(id.into())), ..any() });
+    assert_eq!(under("task-1"), Ok(vec![]), "an epic with nothing under it");
+    assert_eq!(under("task-3"), Err(ReadRefusal::NotAnEpic { id: "task-3".into() }));
+    assert_eq!(under("task-9"), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+    assert_eq!(under("task-4"), Err(TaskRefusal::NotOnTeam.into()), "as a task read by its key");
+    let searched = hits(&b, &impl1(), &roster(), "team-1", &Filters { assignee: Some(Holder::Role("impl-9".into())), ..any() }, &[], 5);
+    assert_eq!(searched, Err(ReadRefusal::UnknownRole { role: "impl-9".into() }), "a search is held to the same");
 }
 
 #[test]
@@ -156,6 +190,18 @@ fn a_brief_counts_the_open_work_in_ladder_order_and_lists_what_waits_on_a_decisi
 }
 
 #[test]
+fn a_brief_names_the_labels_the_team_uses_most_with_how_many_tasks_carry_each() {
+    let labelled = |id: &str, labels: &[&str]| Task { labels: labels.iter().map(|label| label.to_string()).collect(), ..task(id) };
+    let told = |tasks: Vec<Task>| brief(&board(tasks, vec![]), &lead(), "team-1").unwrap().labels.into_iter().map(|label| (label.label, label.count)).collect::<Vec<_>>();
+    let closed = Task { status: TaskStatus::Done, ..labelled("task-2", &["ui"]) };
+    let theirs = Task { team_id: "team-2".into(), ..labelled("task-3", &["theirs"]) };
+    assert_eq!(told(vec![labelled("task-1", &["docs", "ui"]), closed, theirs]), [("ui".to_string(), 2), ("docs".to_string(), 1)], "closed work counted, another team's not");
+    let many = (0..50).map(|n| labelled(&format!("task-{n}"), &[&format!("label-{n:02}")])).collect();
+    let told = told(many);
+    assert_eq!((told.len(), told[39].0.as_str()), (40, "label-39"), "no more than the cap, the first of them");
+}
+
+#[test]
 fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
     let past = Task {
         log: vec![entry(1, TaskField::Status), entry(2, TaskField::Title), entry(3, TaskField::Status)],
@@ -177,11 +223,24 @@ fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
     );
     let TaskPast::Log { log, more, .. } = read(Past::Log { field: None }) else { panic!("a log") };
     assert_eq!((log.len(), more), (3, More { comments: 1, history: 3, brief_versions: 1 }));
-    let TaskPast::Comments { comments, .. } = read(Past::Comments) else { panic!("comments") };
+    let TaskPast::Comments { comments, .. } = read(Past::Comments { after: None }) else { panic!("comments") };
     assert_eq!(comments.len(), 1, "a closed task's thread is read here");
+    assert_eq!(serde_json::from_value::<Past>(serde_json::json!({ "kind": "comments" })).unwrap(), Past::Comments { after: None }, "asked with no mark: the whole thread");
     assert_eq!(read(Past::Briefs), TaskPast::Briefs { id: "task-1".into(), current: 2, briefs: vec![TaskBrief { v: 1, body: "old".into() }], more });
-    assert_eq!(history(&b, &impl1(), "task-2", Past::Comments), Err(TaskRefusal::NotOnTeam.into()));
-    assert_eq!(history(&b, &impl1(), "task-9", Past::Comments), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+    assert_eq!(history(&b, &impl1(), "task-2", Past::Comments { after: None }), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(history(&b, &impl1(), "task-9", Past::Comments { after: None }), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+}
+
+#[test]
+fn a_thread_is_read_from_a_comment_on_and_still_counted_whole() {
+    let b = board(vec![Task { comments: vec![comment(1, 10), comment(2, 20), comment(4, 40)], ..task("task-1") }], vec![]);
+    let after = |after| match history(&b, &impl1(), "task-1", Past::Comments { after: Some(after) }).unwrap() {
+        TaskPast::Comments { comments, more, .. } => (comments.iter().map(|comment| comment.n).collect::<Vec<_>>(), more.comments),
+        _ => panic!("comments"),
+    };
+    assert_eq!(after(0), (vec![1, 2, 4], 3));
+    assert_eq!(after(1), (vec![2, 4], 3), "the one named is not read again");
+    assert_eq!(after(4), (vec![], 3));
 }
 
 #[test]
@@ -243,14 +302,19 @@ fn a_search_keeps_the_store_s_ranking_held_to_the_team_its_filters_and_the_limit
     let b = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done), another_team("task-3"), task("task-4")], vec![]);
     let found = |uid: &str, comment| Found { uid: uid.into(), comment, snippet: format!("[{uid}]") };
     let ranked = [found("uid-task-4", Some(2)), found("uid-task-3", None), found("uid-gone", None), found("uid-task-2", None), found("uid-task-1", None)];
-    let ids = |filters: &Filters, limit| hits(&b, &impl1(), "team-1", filters, &ranked, limit).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    let ids = |filters: &Filters, limit| hits(&b, &impl1(), &roster(), "team-1", filters, &ranked, limit).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
     let hit = |id: &str, matched| (id.to_string(), matched);
     assert_eq!(ids(&any(), 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief), hit("task-1", Matched::Brief)]);
     assert_eq!(ids(&Filters { statuses: Some(vec![TaskStatus::Todo]), ..any() }, 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Brief)]);
     assert_eq!(ids(&any(), 2), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief)], "the limit counts what is kept");
-    let first = &hits(&b, &impl1(), "team-1", &any(), &ranked, 1).unwrap()[0];
+    // A task found in several of its texts is one hit, the best of them, and
+    // the limit counts tasks.
+    let twice = [found("uid-task-4", Some(2)), found("uid-task-4", None), found("uid-task-4", Some(1)), found("uid-task-1", Some(3)), found("uid-task-1", None)];
+    let folded = hits(&b, &impl1(), &roster(), "team-1", &any(), &twice, 2).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    assert_eq!(folded, [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Comment { n: 3 })]);
+    let first = &hits(&b, &impl1(), &roster(), "team-1", &any(), &ranked, 1).unwrap()[0];
     assert_eq!(first.snippet, "[uid-task-4]");
-    assert_eq!(hits(&b, &stranger(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(hits(&b, &stranger(), &roster(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
 }
 
 #[test]

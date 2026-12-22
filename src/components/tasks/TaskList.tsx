@@ -1,13 +1,21 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
+import { MenuButton } from "@keepdeck/ui-kit/MenuButton";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
+import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
+import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
+import { TipLines } from "../../ui/TipLines";
+import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
+import { Marked } from "../../ui/Marked";
+import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  headingNote,
   isListHeading,
   listHeadingDropClassName,
   listRowClassName,
@@ -15,8 +23,12 @@ import {
   LIST_HEAD_ESTIMATE_PX,
   listItemEstimate,
   listItemKey,
+  QUERY_WORDS,
+  type AgentAt,
+  type BlockerSign,
   type RowGrip,
   type DragState,
+  type DropEcho,
   type ListHeading,
   type ListItem,
   type ListRow,
@@ -31,10 +43,12 @@ interface TaskListProps {
   drag: DragState;
   /** The group the pointer is over while a task is in flight. */
   hover: TaskStatus | null;
+  /** Where the task dropped last went, said in the heading of its group. */
+  echo: DropEcho | null;
   /** Row `id` pressed by `event`, held at `grip`. */
   onPress(event: PointerEvent, id: string, grip: RowGrip): void;
   onHover(status: TaskStatus | null): void;
-  /** The open task's row, kept in view as J / K move it. */
+  /** The open task's row, kept in view as the walk moves it. */
   openId: string | null;
   onSelect(id: string): void;
   onFold(status: TaskStatus): void;
@@ -42,18 +56,30 @@ interface TaskListProps {
   onFoldEpic(uid: string): void;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
+  /** Where a role of a row's team works. */
+  agentAt(role: string, teamId: string): AgentAt;
+  /** What the list is called, for a reader. */
+  label: string;
   /** The person's folds, of groups and of epics, as one token: a change of
    * it, and only that, eases the list and holds the folded row in place
    * (VirtualList easeKey). Only the person's folds write it. */
   folds: unknown;
+  /** A panel lies over the rows' ends: their labels and signs are no Tab
+   * stops. */
+  covered: boolean;
+  /** The row to give the keyboard; `onRowFocused` once it has it. */
+  focusRow: { key: string; how: FocusHow } | null;
+  onRowFocused(): void;
 }
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
+export function TaskList({ label, items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
+  // It names itself too, for a list that scrolls under a still pointer.
   const dropTarget = (status: TaskStatus) => ({
+    "data-drop-group": status,
     onPointerOver: () => onHover(status),
     onPointerLeave: () => onHover(null),
   });
@@ -63,8 +89,15 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
       itemKey={listItemKey}
       estimate={listItemEstimate}
       className="tasks__list"
-      item={{ className: "tasks__list-item" }}
+      // A list for a reader: Safari takes a list's role from one with no
+      // marks, so it is said.
+      spacer={{ as: "ul", className: "tasks__list-rows" }}
+      item={{ as: "li", className: "tasks__list-item" }}
+      role="list"
+      ariaLabel={label}
       revealKey={openId}
+      focusItem={focusRow}
+      onItemFocused={onRowFocused}
       easeKey={folds}
       sticky={{
         className: "tasks__list-pinned",
@@ -83,6 +116,7 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
                 // one relabelled with the old group's hover.
                 key={heading.status}
                 heading={heading}
+                note={headingNote(heading, echo)}
                 className={listHeadingDropClassName(heading, drag, hover)}
                 onFold={onFold}
                 pinned
@@ -96,6 +130,7 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
         item.kind === "head" ? (
           <GroupHeading
             heading={item}
+            note={headingNote(item, echo)}
             className={listHeadingDropClassName(item, drag, hover)}
             onFold={onFold}
             {...dropTarget(item.status)}
@@ -123,6 +158,8 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
               }}
               onLabel={onLabel}
               onSelect={onSelect}
+              agentAt={agentAt}
+              covered={covered}
             />
           </div>
         )
@@ -133,34 +170,40 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
 
 function GroupHeading({
   heading,
+  note,
   className,
   onFold,
   pinned = false,
   ...drop
 }: {
   heading: ListHeading;
+  note: string | null;
   className: string;
   onFold(status: TaskStatus): void;
   pinned?: boolean;
+  "data-drop-group"?: TaskStatus;
   onPointerOver?(): void;
   onPointerLeave?(): void;
-  onPointerUp?(): void;
 }) {
+  // A heading for a reader; the pinned one is a picture of it.
+  const Box = pinned ? "div" : "h3";
   return (
-    <button
-      type="button"
-      {...drop}
-      className={className}
-      aria-expanded={pinned ? undefined : !heading.folded}
-      aria-hidden={pinned || undefined}
-      tabIndex={pinned ? -1 : undefined}
-      onClick={() => onFold(heading.status)}
-    >
-      <DisclosureChevron open={!heading.folded} />
-      <StatusRing {...heading.ring} />
-      <span className="tasks__group-label">{heading.label}</span>
-      <span className="tasks__group-count">{heading.count}</span>
-    </button>
+    <Box className="tasks__group-box" {...drop}>
+      <button
+        type="button"
+        className={className}
+        aria-expanded={pinned ? undefined : !heading.folded}
+        aria-hidden={pinned || undefined}
+        tabIndex={pinned ? -1 : undefined}
+        onClick={() => onFold(heading.status)}
+      >
+        <DisclosureChevron open={!heading.folded} />
+        <StatusRing {...heading.ring} />
+        <span className="tasks__group-label">{heading.label}</span>
+        <span className="tasks__group-count">{heading.count}</span>
+        {note !== null && <span className="tasks__group-note kd-one-line">{note}</span>}
+      </button>
+    </Box>
   );
 }
 
@@ -195,7 +238,7 @@ function EpicFold({ fold, onFold }: { fold: NonNullable<ListRow["fold"]>; onFold
 
 /**
  * What a row shows, in its columns: priority, status, id, title, labels,
- * what holds it, who has it, how long since it moved. The list draws it
+ * what holds it, who has it, how long it has stood in its status. The list draws it
  * with its labels and blockers as controls; the drag's ghost draws the
  * same line as a picture (no handlers) — the row in flight IS the row.
  */
@@ -204,6 +247,8 @@ export function TaskRowLine({
   open,
   onLabel,
   onSelect,
+  agentAt,
+  covered = false,
 }: {
   line: TaskRowView;
   /** The row's own control — absent on the ghost, a picture. */
@@ -214,15 +259,27 @@ export function TaskRowLine({
   };
   onLabel?(label: string): void;
   onSelect?(id: string): void;
+  agentAt(role: string, teamId: string): AgentAt;
+  /** Its labels and signs lie under a panel. */
+  covered?: boolean;
 }) {
+  const tabIndex = covered ? -1 : undefined;
   const head = (
     <>
-      <span className="tasks__mark tasks__row-mark">{line.priority}</span>
+      <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
+      {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
       {line.epic && <EpicChip text={line.epic.chip} />}
-      <span className="tasks__row-title" dir="auto">
-        {line.title}
+      <span className="tasks__row-text">
+        <span className="tasks__row-title" dir="auto">
+          {line.found?.title ? <Marked pieces={line.found.title} /> : line.title}
+        </span>
+        {line.found?.text && (
+          <span className="tasks__row-found kd-one-line">
+            <span className="tasks__row-place">{line.found.text.place}</span> <bdi><Marked pieces={line.found.text.pieces} /></bdi>
+          </span>
+        )}
       </span>
     </>
   );
@@ -232,6 +289,7 @@ export function TaskRowLine({
         <button
           type="button"
           className="tasks__row-open"
+          data-item-focus={line.id}
           aria-pressed={open.pressed}
           onPointerDown={open.onPointerDown}
           onClick={open.onClick}
@@ -241,42 +299,71 @@ export function TaskRowLine({
       ) : (
         <span className="tasks__row-open">{head}</span>
       )}
-      {line.labels.map((label) =>
-        onLabel ? (
-          <button key={label} type="button" className="kd-tag tasks__row-control" onClick={() => onLabel(label)}>
-            {label}
-          </button>
-        ) : (
-          <span key={label} className="kd-tag">
-            {label}
-          </span>
-        ),
+      {line.labels.length > 0 && (
+        <span className="tasks__row-labels">
+          {line.labels.map(({ name, className }) =>
+            onLabel ? (
+              <button key={name} type="button" tabIndex={tabIndex} className={className} title={name} aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
+                <span className="kd-one-line">{name}</span>
+              </button>
+            ) : (
+              <span key={name} className={className}>
+                <span className="kd-one-line">{name}</span>
+              </span>
+            ),
+          )}
+        </span>
       )}
-      {line.blockerChips.map((chip) =>
-        onSelect ? (
-          <button
-            key={chip.id}
-            type="button"
-            className={`${chip.className} tasks__row-control`}
-            title={chip.text}
-            onClick={() => onSelect(chip.id)}
+      {line.moreLabels &&
+        (onLabel ? (
+          <MenuButton
+            className="tasks__row-control tasks__row-more"
+            ariaLabel={line.moreLabels.label}
+            title={line.moreLabels.label}
+            size="sm"
+            untabbed={covered}
+            actions={line.moreLabels.names.map((name) => ({ id: name, label: name, onSelect: () => onLabel(name) }))}
           >
-            {chip.id}
-          </button>
+            {line.moreLabels.text}
+          </MenuButton>
         ) : (
-          <span key={chip.id} className={chip.className}>
-            {chip.id}
+          <span className="kd-tag tasks__row-control tasks__row-more">{line.moreLabels.text}</span>
+        ))}
+      {line.blockerSigns.map((sign) =>
+        onSelect ? (
+          <Tooltip key={sign.kind} className="tasks__row-control" tip={<TipLines lines={[sign.tip.head, ...sign.tip.lines]} />} delayMs={BAR_TIP_DELAY_MS}>
+            <button type="button" tabIndex={tabIndex} className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
+              <BlockerSignFace sign={sign} />
+            </button>
+          </Tooltip>
+        ) : (
+          <span key={sign.kind} className={`${sign.className} tasks__row-control`}>
+            <BlockerSignFace sign={sign} />
           </span>
         ),
       )}
       {line.epic && (
         <span className="tasks__epic-progress" {...pictureProps(line.epic.label)}>
-          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className="tasks__epic-bar" />
+          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className={line.barClassName} />
           {line.epic.count}
         </span>
       )}
-      <span className="tasks__row-who">{line.assignee}</span>
-      <span className="tasks__row-age">{line.age}</span>
+      <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent, line.teamId)} />
+      <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
+        <span role="img" aria-label={line.age.said}>
+          {line.age.text}
+        </span>
+      </Tooltip>
+    </>
+  );
+}
+
+/** What a blockers' sign shows — on the list's control and the ghost alike. */
+function BlockerSignFace({ sign }: { sign: BlockerSign }) {
+  return (
+    <>
+      {sign.ring && <StatusRing {...sign.ring} />}
+      <span className={sign.wordsClassName ?? undefined}>{sign.text}</span>
     </>
   );
 }

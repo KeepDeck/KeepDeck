@@ -1,35 +1,68 @@
-import { formatAge } from "../format";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskLogEntry } from "../../ipc/generated/tasks/TaskLogEntry";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { taskByKey, type HeldBoard } from "./boardView";
-import { notReadWords } from "./refusalWords";
-import { blockerChipOf, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
+import { versionWords } from "../artifacts/rowMeta";
+import { activityLines, type FeedChange, type FeedRun } from "./activity";
+import { artifactsNamedIn } from "./artifactsNamed";
+import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { handInWords, type HandInWords } from "./handInWords";
+import { agentOn } from "./holderView";
+import { momentOf, type Moment } from "./moment";
+import type { PaletteView } from "./palette";
 import {
+  NO_LABEL_TYPED,
+  artifactPick,
+  assigneePick,
+  blockerPick,
+  epicPick,
+  epicTaskPick,
+  labelPick,
+  priorityPick,
+  statusPick,
+  type PaletteKind,
+  type TypedLabel,
+  transferPick,
+} from "./picks";
+import { copyWords, transferWords } from "./planWords";
+import { byGroupThenQueue } from "./queryView";
+import { PERSON, notReadWords, refusalWords } from "./refusalWords";
+import type { CardLayer } from "./screenState";
+import { taskRefOf, type TaskRefView } from "./taskRef";
+import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
+import {
+  boardTellsNoOne,
   BOARD_ORDER,
-  POOL_CHOICE,
-  POOL_LABEL,
+  FIELD_WORDS,
+  NONE,
   STATUS_LABEL,
   EPIC_CHIP,
+  LOADING,
   NO_EPIC_CHOICE,
-  blockerLinkWords,
-  epicChoice,
-  openWorkWords,
+  authorName,
+  holderOf,
+  priorityMark,
+  commentWords,
+  assigneeWords,
+  epicWords,
   priorityOptions,
   shownName,
+  type HolderView,
+  type PriorityMarkView,
   type ChoiceView,
   statusTone,
   type StatusTone,
+  statusInSentence,
+  teamNameIn,
 } from "./words";
 
 /** A status the person may pick — where the task stands, and every rung
@@ -39,20 +72,24 @@ export interface StatusChoiceView extends ChoiceView {
   tone: StatusTone;
   /** The status's ring beside the label. */
   ring: StatusRingProps;
-  /** Shown and refused: an epic's close while its work is open, or a
-   * reopening under a closed epic — the picker's note says why. */
-  disabled: boolean;
+  /** Why it is shown and refused: an epic's close while its work is open,
+   * or a reopening under a closed epic. Null for one that may be picked. */
+  refusal: string | null;
 }
 
-/** Work's epic: where it stands and where it could go. The menu holds the
- * epic it is under (or No epic) and every epic it could go under; with
- * nowhere to go there is no menu, and `fixed` is the words shown instead.
+/** Work's epic: where it stands, and whether there is another to choose.
  * Taking a task out is the × — `detach`, its name and its pick (none) —
  * never refused, so it stands whenever there is an epic to leave. */
 export interface ParentPickerView {
-  value: string;
-  options: ChoiceView[];
-  fixed: string | null;
+  /** The epic it is under, or that it is under none. */
+  words: string;
+  /** Whether another epic may be picked; else the words stand alone. */
+  picks: boolean;
+  /** Where a closed epic stands ("Done"), said beside its words, which may
+   * be cut; null while it is open. */
+  closed: string | null;
+  /** The way to the epic's own card; null under none. */
+  open: { label: string; id: string } | null;
   detach: { label: string; to: string } | null;
 }
 
@@ -62,7 +99,7 @@ export interface EpicSectionView {
   heading: string;
   /** `2 of 5 done`, and the bar's parts (`epicMarkOf`, the one owner). */
   progress: EpicMarkView;
-  tasks: { id: string; title: string; ring: StatusRingProps; assignee: string; className: string }[];
+  tasks: { id: string; title: string; ring: StatusRingProps; priority: PriorityMarkView | null; holder: HolderView; className: string }[];
   empty: string | null;
   /** Null while it is closed: a closed epic takes no open work. */
   addNew: string | null;
@@ -76,19 +113,36 @@ export interface TaskDetailView {
    * null while nothing is refused. */
   readRefusal: string | null;
   title: string;
+  /** Struck through on a cancelled task, as on its row. */
+  titleClassName: string;
   status: TaskStatus;
   priority: TaskPriority;
-  /** `task-4 · In progress · by you · updated 25m ago` — the head's one
-   * line, after the status dot. */
+  /** `by you` — under the line that names the task, before what happened last. */
   meta: string;
-  /** The status's ring in the head. */
+  /** What it ends with: `updated`, or how it was closed and by whom —
+   * `done by`, `lead,` — and when. Only a name may be cut. */
+  stamp: { words: string; who: string | null; at: Moment };
+  /** The task's last hand-in, and where it is said: in the head while the
+   * task waits for the verdict, among the properties after. Null for a task
+   * with none, and until its details are read. */
+  handIn: { place: "head" | "props"; words: HandInWords } | null;
+  /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
-  body: string;
+  /** Whether the task's details are read: only then has the card a thread
+   * — its rows are drawn, and a new comment is followed at its foot. A
+   * thread that arrives in a card already open must not be: that card is
+   * read from its start. */
+  detailsRead: boolean;
+  /** Said in the brief's place until the details are read; null once they
+   * are, and when the board refused to read them (`readRefusal` says why). */
+  loading: string | null;
+  /** The brief; null while there is none to show — not read, or empty. */
+  body: string | null;
   bodyEmpty: string | null;
-  /** The pool first, then the roster — and the current assignee even off
-   * the roster, so the control can show what the task says. */
+  /** Who has it, as its field says it. */
   assignee: string;
-  assigneeOptions: ChoiceView[];
+  /** The role whose agent is told of beside it, or null. */
+  agent: string | null;
   priorityOptions: (ChoiceView & { value: TaskPriority })[];
   /** What the status picker offers: where the task stands, then where the
    * PERSON may move it — the transition table's answer, in ladder order,
@@ -98,21 +152,23 @@ export interface TaskDetailView {
   statusNote: string | null;
   /** `EPIC` on an epic's head; null for work. */
   kindChip: string | null;
-  /** Work's epic: the picker's value (`""` for none) and its options —
-   * none, the epic it is under, and every epic it could go under. Null on
-   * an epic, which goes under none. */
+  /** Work's epic; null on an epic, which goes under none. */
   parent: ParentPickerView | null;
   /** An epic's tasks, or null for work. */
   epic: EpicSectionView | null;
-  /** Each blocker with where it stands; a resolved one (done, cancelled,
-   * gone) holds nothing and is struck through. */
-  blockers: (BlockerChip & { removeLabel: string })[];
+  /** What it waits on, each a door to that task. A resolved one holds
+   * nothing, and its key is struck. A row's sign tells of the same blockers
+   * without their titles. */
+  blockers: (Omit<BlockerChip, "text"> & { title: string; ring: StatusRingProps; removeLabel: string })[];
   blockersEmpty: string | null;
   unblocks: { id: string; title: string }[];
-  /** The picker the task opens, of each kind (`PaletteView`): what it may
-   * wait on, what may wait on it, what may be attached. Built when asked —
-   * when one is open — not on every render of the panel. */
-  palette(kind: PaletteKind): PaletteView;
+  /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
+   * when one is open — not on every render of the panel. The labels' depends
+   * on what is `typed` in it. */
+  palette(kind: PaletteKind, typed?: TypedLabel): PaletteView;
+  /** The task a text on the card names by `key`, or null for a key that
+   * stays the text it is (`taskRefOf`). */
+  refOf(key: string): TaskRefView | null;
   /** Whether a task could be added on each side — its row's + is offered
    * then, and the menu's item is not refused. */
   canAddBlocker: boolean;
@@ -128,169 +184,155 @@ export interface TaskDetailView {
   copies: CopyRow[];
   /** Attached artifacts, titled when the registry knows them; a slug the
    * registry no longer holds is still shown — the task said so. */
-  artifacts: { slug: string; title: string; known: boolean; openTitle: string; detachLabel: string }[];
+  artifacts: {
+    slug: string;
+    title: string;
+    /** Its version and age; null for one the registry does not know. */
+    version: string | null;
+    known: boolean;
+    className: string;
+    openTitle: string;
+    detachLabel: string;
+  }[];
+  /** What the brief and the comments name of the workspace's artifacts and
+   * the task does not hold, each to be opened or attached; null with none. */
+  named: { heading: string; artifacts: { slug: string; title: string; openTitle: string; attachLabel: string }[] } | null;
   /** The task's labels, each with the name of its × . */
   labels: { label: string; removeLabel: string }[];
-  /** The team's other labels — what the add field offers first. Free text
-   * is a label too: the vocabulary is whatever tasks carry. */
-  labelOptions: string[];
-  /** Null while another label fits; the words for why not when full. */
-  labelsFull: string | null;
+  /** Whether the board has said what the task could be linked to. */
+  linksRead: boolean;
   /** Whether any artifact is left to attach — the + is offered then. */
   canAttach: boolean;
-  /** Nothing published to attach: a one-word value, the reason in its
-   * tooltip. Null when the workspace has artifacts. */
+  /** Said where nothing can be attached: artifacts are off or cannot be
+   * read, or none is published and the task has none. Null while the chips
+   * say it all, and before the registry answers. */
   attachEmpty: { text: string; title: string } | null;
   /** The task's menu (⋯): what else may be done with it, in order. */
   menu: { label: string; actions: TaskAction[] };
   /** Copying it: the confirm's words — a copy is one more task on the
    * board, never made by a stray click. */
-  duplicate: { title: string; message: string; confirm: string; cancel: string };
-  /** Handing it to another team: the teams it may go to, and the words of
-   * its confirm. */
+  duplicate: ActConfirm;
+  /** Handing it to another team: the teams it may go to, their pick, and
+   * the confirm on the one picked. */
   transfer: {
-    title: string;
-    prompt: string;
     options: ChoiceView[];
-    /** The team the picker opens on: the first it may go to, or none. */
-    initial: string | null;
-    confirm: (team: string) => string;
-    move: string;
-    cancel: string;
+    pick: PaletteView;
+    confirm: (team: string) => ActConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
   comments: CommentItem[];
   commentsEmpty: string | null;
-  /** What was changed — the agents' stream of status, label and assignee
-   * moves — under its heading, shut until opened (`changeLines`). */
+  /** What was done to it, from its making on, under its heading, shut
+   * until opened (`activityLines`). */
   activity: { label: string; open: boolean };
-  changes: FeedChange[];
-  changesEmpty: string | null;
+  changes: (FeedChange | FeedRun)[];
   }
 
-export interface FeedChange {
-  kind: "change";
-  key: string;
-  who: string;
-  text: string;
-  age: string;
+/** The confirm of an act on the task, saying what the board would do now. */
+export interface ActConfirm {
+  title: string;
+  message: string;
+  confirm: string;
+  cancel: string;
+  /** The board said what it would do: until then nothing can be agreed to. */
+  ready: boolean;
 }
 
-/** An action the task's menu offers — the component binds each to its
- * intent. A refused one is shown, greyed, with why. */
 /** Whether the menu's action is out of reach now: refused by the board, or
  * — a copy on its way — a second copy. */
 export function menuActionDisabled(action: TaskAction, copying: boolean): boolean {
   return action.refusal !== null || (action.id === "duplicate" && copying);
 }
 
+/** An action the task's menu offers — the component binds each to its
+ * intent. A refused one is shown, greyed, with why. */
 export interface TaskAction {
-  id: "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
+  id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
   label: string;
   refusal: string | null;
-}
-
-/** What a task's pickers pick: a task it waits on, a task that waits on
- * it, an artifact to attach. */
-export type PaletteKind = BlockerSide | "artifact" | "epic-task";
-
-/** One palette, as the component maps it: its name, the prompt that says
- * what is picked, its sections of rows, and what it says when none match. */
-export interface PaletteView {
-  label: string;
-  placeholder: string;
-  empty: string;
-  sections: { title: string; items: { value: string; label: string; hint: string; ring?: StatusRingProps }[] }[];
+  /** The window it opens over the task; null for one done at once. */
+  opens: CardLayer | null;
 }
 
 export interface CommentItem {
-  key: string;
+  /** Its number on the task: it grows, and is never used again. */
+  n: number;
+  /** "comment 6", as the card names it elsewhere. */
+  name: string;
+  /** Written by the person at the screen. */
+  mine: boolean;
   who: string;
-  age: string;
+  at: Moment;
   body: string;
 }
 
 /** Every word the panel says that is not the task's own — the component
  * maps these and spells nothing. */
 export const TASK_DETAIL_WORDS = {
+  briefFace: "Brief version",
+  briefChanges: "Changes",
+  briefVersion: (v: number) => `v${v}`,
+  noEarlierBrief: (v: number) => `v${v} had no brief`,
   panel: (id: string) => `Task ${id}`,
+  /** The key itself onto the clipboard, to be named to an agent. */
+  copyId: (id: string) => `Copy ${id}`,
+  /** What to do next with a task just made, for `assignee` or nobody, on
+   * the board `runner` runs. */
+  handOver: boardTellsNoOne,
   close: "Close",
-  blockers: "Blocked by",
+  updated: "updated",
+  /** Null for a task that was made closed: nobody closed it. */
+  closedBy: (as: TaskStatus | null) => `${as === null ? "created" : statusInSentence(as)} by`,
+  blockers: FIELD_WORDS.blockedBy,
   unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
   copiesLabel: "Copies",
   copyGone: "a task no longer on the board",
-  artifacts: "Artifacts",
-  labels: "Labels",
+  artifacts: FIELD_WORDS.artifacts,
+  labels: FIELD_WORDS.labels,
   addLabel: "Add a label",
-  labelPrompt: "+ label",
-  labelsFull: (max: number) => `${max} labels — take one off to add another`,
   comments: "Comments",
   commentsEmpty: "Nothing said yet",
+  newComments: (count: number) => (count === 1 ? "1 new comment" : `${count} new comments`),
   activity: "Activity",
-  changesEmpty: "Nothing changed yet",
-  labelAdded: (label: string) => `added label ${label}`,
-  copiedFrom: (id: string) => `copied from ${id}`,
-  copiedTo: (id: string) => `copied to ${id}`,
-  transferred: (from: string, to: string) => `moved from ${from} to ${to}`,
   rename: "Rename",
   renameField: "Task title",
   duplicate: "Duplicate",
   duplicateTitle: (id: string) => `Duplicate ${id}`,
-  duplicateMessage: (where: string) =>
-    `A new task with its brief, priority, labels and artifacts, under the same title, in ${where}, unassigned — without its comments or history.`,
   transfer: "Transfer",
   transferTitle: (id: string) => `Transfer ${id}`,
-  transferPrompt: "To team",
-  transferConfirm: (team: string, stops: string | null) =>
-    `Move it to ${team}? It goes unassigned, back to To do.${stops ? ` ${stops}` : ""}`,
-  transferStops: (status: string, holder: string | null) =>
-    holder ? `It is ${status} with ${holder} — that work stops here.` : `It is ${status} — that stops here.`,
   transferMove: "Move",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
-  transferClosed: (status: string) => `A ${status} task stays where it is — duplicate it instead`,
-  transferLinked: (links: string) => `Linked by blockers — ${links}; unlink first`,
   menu: (id: string) => `More for ${id}`,
-  labelRemoved: (label: string) => `removed label ${label}`,
-  briefEdited: (was: string, now: string) => `edited the brief (v${was} → v${now})`,
-  briefEditedUnkept: "edited the brief (its earlier text was not kept)",
   detach: "Detach",
-  none: "none",
+  none: NONE,
   addBlocker: "Add a blocker",
   addDependant: "Add a task that waits on this one",
   blockedByAction: "Blocked by…",
   blocksAction: "Blocks…",
-  blockedByTitle: "Blocked by",
-  blocksTitle: "Blocks",
-  blockedByPrompt: (id: string) => `Find a task ${id} waits on…`,
-  blocksPrompt: (id: string) => `Find a task that waits on ${id}…`,
-  tasksSection: "Tasks",
-  artifactsSection: "Artifacts",
-  noTaskMatches: "No task matches — only the team's open tasks that keep the links free of cycles",
-  noArtifactMatches: "No artifact matches",
   nothingToWaitOn: "No task on its team it could wait on",
   nothingWaitsOn: "No task on its team could wait on it",
   removeBlocker: (id: string) => `Stop waiting on ${id}`,
+  openEpic: (id: string) => `Open the epic ${id}`,
   detachEpic: (id: string) => `Take out of the epic ${id}`,
-  attach: "Attach artifact",
-  attachPrompt: "Find an artifact…",
   addArtifact: "Attach an artifact",
+  attach: "Attach",
+  namedInText: "Named in the text",
+  openArtifact: "Open in the browser",
+  artifactGone: "No longer published",
+  noArtifacts: "Nothing published in this workspace yet",
+  artifactsOff: "Artifacts are off",
+  artifactsUnread: "Artifacts cannot be read",
+  artifactsUnreadHint: "The artifacts dialog says why",
+  artifactsOffHint: "Turn on Fleet artifacts in Settings → General",
   commentPlaceholder: "Add a comment — it stays with the task",
   comment: "Comment",
   epicTasks: "Tasks of the epic",
   epicEmpty: "No tasks under it yet",
   epicAddNew: "New task in the epic",
   epicAddExisting: "Add an existing task",
-  epicTaskTitle: "Add to the epic",
-  epicTaskPrompt: (id: string) => `Find a task to put under ${id}…`,
-  noEpicTaskMatches: "No task matches — only the team's work under no epic, open while the epic is",
-  epicWaits: (open: string) => `Done and Cancelled wait for the epic's tasks: ${open}`,
-  epicClosed: (id: string) => `The epic ${id} is closed — reopen it first`,
-  putUnder: (id: string) => `put under the epic ${id}`,
-  movedUnder: (was: string, now: string) => `moved from the epic ${was} to ${now}`,
-  takenOut: (id: string) => `taken out of the epic ${id}`,
 } as const;
 
 /** What a pick asks for among `options`: the one picked, or nothing when
@@ -317,11 +359,39 @@ export function taskDetailClassName(wide: boolean): string {
   return wide ? "tasks__detail tasks__detail--wide" : "tasks__detail";
 }
 
-/** An artifact as the registry lists it — the two facts a task needs. */
+/** How the head's line ends. A closed task says who closed it, from its
+ * last move: a comment written since changes `updated`, not that. */
+function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: readonly TaskStatus[], now: number): TaskDetailView["stamp"] {
+  if (open.includes(task.status)) return { words: TASK_DETAIL_WORDS.updated, who: null, at: momentOf(task.updated, now) };
+  const { at, by, created } = task.moved;
+  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status), who: `${authorName(by)},`, at: momentOf(at, now) };
+}
+
+/** The last hand-in as the card says it. */
+function handInOf(
+  task: Pick<TaskHead, "status" | "moved">,
+  details: Pick<TaskDetails, "handIn"> | null,
+  open: readonly TaskStatus[],
+  now: number,
+): TaskDetailView["handIn"] {
+  const handIn = details?.handIn ?? null;
+  if (handIn === null) return null;
+  const closedAt = open.includes(task.status) ? null : task.moved.at;
+  return { place: handIn.then === null ? "head" : "props", words: handInWords(handIn, closedAt, now) };
+}
+
+/** An artifact as the registry lists it — the facts a task needs. */
 export interface ArtifactRef {
   id: string;
   title: string;
+  versionCount: number;
+  updatedAt: number;
 }
+
+/** The workspace's artifacts registry as the page has it: switched off, its
+ * answer not here yet, refused (another KeepDeck may hold the store), or
+ * read. Only one that was read says what is published. */
+export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
 
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
@@ -333,6 +403,8 @@ export interface OpenRead {
   refused: NotRead | null;
   /** The keys the board answered each open picker with. */
   candidates: Partial<Record<BlockerSide | "epic-task", readonly string[]>>;
+  /** What the act a confirm asks about would do; null until it is read. */
+  plan: Plan | null;
 }
 
 /** The open task's panel over the board as its machine publishes it: the
@@ -343,13 +415,14 @@ export function taskDetailViewOf(
   board: HeldBoard,
   roster: readonly string[],
   now: number,
-  /** The workspace's artifacts, as the registry lists them; empty when the
-   * feature is off or nothing is published. */
-  artifacts: readonly ArtifactRef[],
+  registry: ArtifactsRegistry,
   /** The activity opened under its heading. */
   activityOpen: boolean,
   /** The workspace's live teams — where a transfer may go (the deck's). */
   teams: readonly { id: string; name: string }[],
+  /** The list beside it has tasks of several teams: the card says whose
+   * this one is. */
+  amongTeams = false,
 ): TaskDetailView {
   const { head: task, facts } = view;
   const { person } = board.facts;
@@ -357,161 +430,190 @@ export function taskDetailViewOf(
   const others = teams.filter((team) => team.id !== task.teamId);
   // A move the family rule refuses is shown, greyed, with why — the only
   // rule that binds the person, so the only one the picker explains.
+  const refusalOf = (problem: TaskRefusal | undefined) => (problem === undefined ? null : refusalWords(problem, PERSON));
   const refusedMoves = new Map(facts.refusedMoves.map((move) => [move.to, move.refusal] as const));
   const statusOptions = BOARD_ORDER.filter((to) => to === task.status || facts.moves.includes(to) || refusedMoves.has(to)).map((to) => ({
     value: to,
     label: STATUS_LABEL[to],
     tone: statusTone(to),
     ring: statusMark(to),
-    disabled: refusedMoves.has(to),
+    refusal: refusalOf(refusedMoves.get(to)),
   }));
-  const refused = BOARD_ORDER.map((to) => refusedMoves.get(to)).find((problem) => problem !== undefined) ?? null;
-  const assigneeValues = [...new Set([...roster, ...(task.assignee ? [task.assignee] : [])])];
   const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
-  const blockers = heads(facts.blockedBy).map((blocker) => blockerChipOf(blocker, board.facts.open));
+  const blockers = heads(facts.blockedBy);
   const unblocks = heads(facts.unblocks);
-  const candidates = (kind: BlockerSide | "epic-task") => heads(read.candidates[kind] ?? []);
+  const offered = (kind: BlockerSide | "epic-task") => {
+    const keys = read.candidates[kind];
+    return keys === undefined ? null : heads(keys);
+  };
+  const epic = facts.epic === null ? null : (taskByKey(board, facts.epic) ?? null);
+  /** Whether the task `id` is under the open task's own epic. */
+  const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
-  const labelsMax = board.facts.caps.labels;
   const body = read.details?.body ?? null;
+  const noBrief = body !== null && body.trim() === "";
   const comments = read.details?.comments ?? null;
   const log = read.details?.log ?? null;
+  const artifacts = registry.kind === "read" ? registry.artifacts : [];
+  const plan = read.plan;
+  /** A confirm whose words are the board's plan of the act. */
+  const confirmOf = (title: string, confirm: string, message: string | null): ActConfirm => ({
+    title,
+    confirm,
+    message: message ?? LOADING,
+    cancel: TASK_DETAIL_WORDS.cancel,
+    ready: message !== null,
+  });
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
+  const named = artifactsNamedIn([body ?? "", ...(comments ?? []).map((comment) => comment.body)].join("\n"), attachable);
   return {
     id: task.id,
-    readRefusal: read.refused === null ? null : notReadWords(read.refused),
+    readRefusal: read.refused === null ? null : notReadWords(read.refused, PERSON),
     title: task.title,
+    titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
     priority: task.priority,
-    meta: [task.id, STATUS_LABEL[task.status], `by ${shownName(task.author, person)}`, `updated ${formatAge(task.updated, now)}`].join(
-      " · ",
-    ),
-    statusRing: statusMark(task.status),
-    body: body ?? "",
-    bodyEmpty: body !== null && body.trim() === "" ? "No brief — the title is all there is" : null,
-    assignee: task.assignee ?? "",
-    assigneeOptions: [
-      POOL_CHOICE,
-      ...assigneeValues.map((role) => ({ value: role, label: role })),
-    ],
+    meta: `${amongTeams ? `${teamNameIn(teams, task.teamId)} · ` : ""}by ${shownName(task.author, person)}`,
+    stamp: stampOf(task, board.facts.open, now),
+    handIn: handInOf(task, read.details, board.facts.open, now),
+    statusRing: statusRing(task.status),
+    detailsRead: read.details !== null,
+    loading: read.details === null && read.refused === null ? LOADING : null,
+    body: noBrief ? null : body,
+    bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
+    assignee: assigneeWords(task.assignee),
+    agent: agentOn(task, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
-    statusNote: refused === null ? null : familyNote(refused),
+    statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
     parent: board.facts.underEpic.includes(task.kind)
-      ? parentPicker(facts.epic === null ? null : (heads([facts.epic])[0] ?? null), heads(read.links?.epics ?? []))
+      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
       : null,
     epic:
       task.kind === "epic" && facts.epicTasks !== null
-        ? epicSection(epicTasksOf(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
+        ? epicSection(headsUnder(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
         : null,
-    blockers: blockers.map((blocker) => ({
-      ...blocker,
-      removeLabel: TASK_DETAIL_WORDS.removeBlocker(blocker.id),
-    })),
-    blockersEmpty: blockers.length > 0 ? null : task.status === "todo" && facts.issuable ? "none — can start now" : "none",
+    blockers: blockers.map((blocker) => {
+      const { id, resolved, className } = blockerChipOf(blocker, board.facts.open);
+      return { id, resolved, className, title: blocker.title, ring: statusRing(blocker.status), removeLabel: TASK_DETAIL_WORDS.removeBlocker(id) };
+    }),
+    blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
+    refOf: (key) => taskRefOf(key, task, board, teams),
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
-    palette: (kind) =>
-      kind === "artifact"
-        ? artifactPalette(attachable)
-        : kind === "epic-task"
-          ? epicTaskPalette(task, candidates(kind))
-          : taskPalette(task, candidates(kind), kind),
+    palette: (kind, typed = NO_LABEL_TYPED) => {
+      switch (kind) {
+        case "label":
+          return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
+        case "epic":
+          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board), read: read.links !== null };
+        case "status":
+          return statusPick(task.id, task.status, statusOptions);
+        case "priority":
+          return priorityPick(task.id, task.priority, priorityOptions(board.facts.priorities));
+        case "assignee":
+          return assigneePick(task.id, task.assignee, roster, board, {
+            id: task.teamId,
+            name: teamNameIn(teams, task.teamId),
+          });
+        case "artifact":
+          return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
+        case "epic-task":
+          return epicTaskPick(task.id, { chosen: headsUnder(board, task), offered: offered(kind) }, person);
+        case "blocked-by":
+          return blockerPick(task.id, kind, { chosen: heads(facts.blockedBy), offered: offered(kind) }, inEpic, person);
+        case "blocks":
+          return blockerPick(task.id, kind, { chosen: unblocks, offered: offered(kind) }, inEpic, person);
+      }
+    },
     canAddBlocker,
     canAddDependant,
     unblocksShown: unblocks.length > 0 || canAddDependant,
     unblocksEmpty: unblocks.length === 0 ? TASK_DETAIL_WORDS.none : null,
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),
-    labelOptions: (board.teams[task.teamId]?.labels ?? []).filter((label) => !task.labels.includes(label)),
-    labelsFull: task.labels.length >= labelsMax ? TASK_DETAIL_WORDS.labelsFull(labelsMax) : null,
     artifacts: task.artifacts.map((slug) => {
       const known = artifacts.find((artifact) => artifact.id === slug);
       return {
         slug,
         title: known?.title ?? slug,
+        version: known === undefined ? null : versionWords(known, now),
         known: known !== undefined,
-        // What a press does, then the durable half a teammate is given.
-        openTitle: `${known ? "Open in the browser" : "No longer published"} — ${slug}`,
+        // Struck where it is gone; a registry not read does not know.
+        className: registry.kind === "read" && known === undefined ? "tasks__link tasks__link--gone" : "tasks__link",
+        openTitle: artifactTitle(registry.kind, slug, known),
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };
     }),
+    named:
+      named.length === 0
+        ? null
+        : {
+            heading: TASK_DETAIL_WORDS.namedInText,
+            artifacts: named.map((artifact) => ({
+              slug: artifact.id,
+              title: artifact.title,
+              openTitle: artifactTitle(registry.kind, artifact.id, artifact),
+              attachLabel: `${TASK_DETAIL_WORDS.attach} ${artifact.id}`,
+            })),
+          },
+    linksRead: read.links !== null,
     canAttach: attachable.length > 0,
-    // With every published artifact attached, the chips say it all.
-    attachEmpty:
-      artifacts.length === 0
-        ? { text: "none", title: "Nothing published in this workspace yet — agents attach with task.update artifacts=<id>" }
-        : null,
+    attachEmpty: attachEmptyOf(registry, task.artifacts),
     menu: {
       label: TASK_DETAIL_WORDS.menu(task.id),
       actions: [
-        { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null },
+        { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null, opens: null },
+        { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null, opens: null },
         {
           id: "blocked-by",
           label: TASK_DETAIL_WORDS.blockedByAction,
           refusal: canAddBlocker ? null : TASK_DETAIL_WORDS.nothingToWaitOn,
+          opens: { kind: "palette", palette: "blocked-by" },
         },
         {
           id: "blocks",
           label: TASK_DETAIL_WORDS.blocksAction,
           refusal: canAddDependant ? null : TASK_DETAIL_WORDS.nothingWaitsOn,
+          opens: { kind: "palette", palette: "blocks" },
         },
-        { id: "duplicate", label: TASK_DETAIL_WORDS.duplicate, refusal: null },
-        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferRefusal(facts.transferRefusal, others.length) },
+        { id: "duplicate", label: TASK_DETAIL_WORDS.duplicate, refusal: null, opens: { kind: "duplicate" } },
+        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length), opens: { kind: "transfer", team: null } },
       ],
     },
-    duplicate: {
-      title: TASK_DETAIL_WORDS.duplicateTitle(task.id),
-      message: TASK_DETAIL_WORDS.duplicateMessage(STATUS_LABEL[facts.copyLands]),
-      confirm: TASK_DETAIL_WORDS.duplicate,
-      cancel: TASK_DETAIL_WORDS.cancel,
-    },
+    duplicate: confirmOf(
+      TASK_DETAIL_WORDS.duplicateTitle(task.id),
+      TASK_DETAIL_WORDS.duplicate,
+      plan?.act === "copy" ? copyWords(plan, { kind: task.kind, openBlockers: facts.openBlockers, tasks: headsUnder(board, task).length }) : null,
+    ),
     transfer: {
-      title: TASK_DETAIL_WORDS.transferTitle(task.id),
-      prompt: TASK_DETAIL_WORDS.transferPrompt,
       options: others.map((team) => ({ value: team.id, label: team.name })),
-      initial: others[0]?.id ?? null,
-      confirm: (team: string) =>
-        TASK_DETAIL_WORDS.transferConfirm(
-          team,
-          facts.transferStops.includes(task.id) ? TASK_DETAIL_WORDS.transferStops(STATUS_LABEL[task.status].toLowerCase(), task.assignee) : null,
-        ),
-      move: TASK_DETAIL_WORDS.transferMove,
-      cancel: TASK_DETAIL_WORDS.cancel,
+      pick: transferPick(task.id, others, board),
+      confirm: (team) =>
+        confirmOf(TASK_DETAIL_WORDS.transferTitle(task.id), TASK_DETAIL_WORDS.transferMove, plan?.act === "transfer" ? transferWords(plan, task, team, person) : null),
     },
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
     activity: { label: TASK_DETAIL_WORDS.activity, open: activityOpen },
-    changes: log === null ? [] : changeLines(log, now, person),
-    changesEmpty: log !== null && log.length === 0 ? TASK_DETAIL_WORDS.changesEmpty : null,
+    changes: log === null ? [] : activityLines(task, log, { artifact: (slug) => artifacts.find((one) => one.id === slug)?.title ?? slug }, (v) => briefTextOf(read.details, v), person, now),
   };
+}
+
+/** The brief's version `v`: the one it has, or an earlier one. */
+function briefTextOf(details: Pick<TaskDetails, "body" | "bodyV" | "briefs"> | null, v: number): string | undefined {
+  return details?.bodyV === v ? details.body : details?.briefs.find((brief) => brief.v === v)?.body;
 }
 
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
 
-/** The heads of the tasks `keys` name, each found on `board`; a key it
- * does not hold names none. */
-function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
-  return keys.flatMap((key) => {
-    const found = taskByKey(board, key);
-    return found ? [found.head] : [];
-  });
-}
-
-/** The tasks under `epic`, in its team's queue — one the queue does not
- * name after those it does. */
-function epicTasksOf(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): TaskHead[] {
-  const queue = board.teams[epic.teamId]?.queue ?? [];
-  const rank = (key: string) => {
-    const at = queue.indexOf(key);
-    return at === -1 ? queue.length : at;
-  };
+/** The tasks under `epic`, in the order the list draws them under it. */
+function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id">): TaskHead[] {
   return Object.values(board.tasks)
     .filter((other) => other.facts.epic === epic.id)
-    .map((other) => other.head)
-    .sort((a, b) => rank(a.id) - rank(b.id));
+    .sort(byGroupThenQueue(board.facts.open, board.queue))
+    .map((other) => other.head);
 }
 
 /** The title a rename commits, or null when there is nothing to change:
@@ -524,44 +626,14 @@ export function renamedTitle(from: string, typed: string): string | null {
   return title === "" || title === from ? null : title;
 }
 
-/** A palette of tasks to link to `task` as `side` says: each by its key
- * and title, its status ring before it and its status after. */
-function taskPalette(task: Pick<TaskHead, "id">, candidates: readonly Pick<TaskHead, "id" | "title" | "status">[], side: BlockerSide): PaletteView {
-  const blockedBy = side === "blocked-by";
+/** Work's epic field: where it stands, and whether it could go elsewhere.
+ * With no other epic, leaving is the × beside it. */
+function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null, elsewhere: readonly string[], open: readonly TaskStatus[]): ParentPickerView {
   return {
-    label: blockedBy ? TASK_DETAIL_WORDS.blockedByTitle : TASK_DETAIL_WORDS.blocksTitle,
-    placeholder: blockedBy ? TASK_DETAIL_WORDS.blockedByPrompt(task.id) : TASK_DETAIL_WORDS.blocksPrompt(task.id),
-    empty: TASK_DETAIL_WORDS.noTaskMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.tasksSection,
-        items: candidates.map((other) => ({
-          value: other.id,
-          label: `${other.id}  ${other.title}`,
-          hint: STATUS_LABEL[other.status],
-          ring: statusMark(other.status),
-        })),
-      },
-    ],
-  };
-}
-
-/** The words for a move the family rule refused. */
-function familyNote(problem: TaskRefusal): string | null {
-  if (problem.kind === "epic-has-open-work") return TASK_DETAIL_WORDS.epicWaits(openWorkWords(problem.open));
-  if (problem.kind === "closed-epic") return TASK_DETAIL_WORDS.epicClosed(problem.id);
-  return null;
-}
-
-/** Work's epic picker: where it stands, then each epic it could go under
- * — the rule's own list; leaving is the ×, not a pick. */
-function parentPicker(current: Named | null, candidates: readonly Named[]): ParentPickerView {
-  const here = current ? epicChoice(current) : NO_EPIC_CHOICE;
-  const elsewhere = candidates.map(epicChoice);
-  return {
-    value: here.value,
-    options: [here, ...elsewhere],
-    fixed: elsewhere.length === 0 ? here.label : null,
+    words: epicWords(current),
+    picks: elsewhere.length > 0,
+    closed: current === null || open.includes(current.status) ? null : STATUS_LABEL[current.status],
+    open: current ? { label: TASK_DETAIL_WORDS.openEpic(current.id), id: current.id } : null,
     detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
   };
 }
@@ -570,7 +642,7 @@ function parentPicker(current: Named | null, candidates: readonly Named[]): Pare
  * open work, and whether some task could be put under it now (`admitsTask`,
  * what the board answered for it). */
 function epicSection(
-  tasks: readonly Pick<TaskHead, "id" | "title" | "status" | "assignee">[],
+  tasks: readonly Pick<TaskHead, "id" | "title" | "status" | "priority" | "assignee">[],
   standing: EpicTasks,
   admitsTask: boolean,
   person: string,
@@ -581,8 +653,10 @@ function epicSection(
     tasks: tasks.map((task) => ({
       id: task.id,
       title: task.title,
-      ring: statusMark(task.status),
-      assignee: shownName(task.assignee ?? POOL_LABEL, person),
+      // Alone here, with no word beside it: the ring says the status.
+      ring: statusRing(task.status),
+      priority: priorityMark(task.priority),
+      holder: holderOf(task.assignee, person),
       className: `tasks__epic-task tasks__epic-task--${task.status}`,
     })),
     empty: tasks.length === 0 ? TASK_DETAIL_WORDS.epicEmpty : null,
@@ -591,53 +665,44 @@ function epicSection(
   };
 }
 
-/** The palette of tasks to put under an epic: each by its key and title,
- * its status ring before it and its status after. */
-function epicTaskPalette(epic: Pick<TaskHead, "id">, candidates: readonly Pick<TaskHead, "id" | "title" | "status">[]): PaletteView {
-  return {
-    label: TASK_DETAIL_WORDS.epicTaskTitle,
-    placeholder: TASK_DETAIL_WORDS.epicTaskPrompt(epic.id),
-    empty: TASK_DETAIL_WORDS.noEpicTaskMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.tasksSection,
-        items: candidates.map((other) => ({
-          value: other.id,
-          label: `${other.id}  ${other.title}`,
-          hint: STATUS_LABEL[other.status],
-          ring: statusMark(other.status),
-        })),
-      },
-    ],
-  };
+/** An attached artifact's tooltip: what a press does or why there is none,
+ * the whole title — the chip cuts it — and the slug, the durable half a
+ * teammate is given. */
+function artifactTitle(registry: ArtifactsRegistry["kind"], slug: string, known: ArtifactRef | undefined): string {
+  if (known) return `${TASK_DETAIL_WORDS.openArtifact} — ${known.title === slug ? slug : `${known.title} (${slug})`}`;
+  switch (registry) {
+    case "off":
+      return `${TASK_DETAIL_WORDS.artifactsOff} — ${slug}`;
+    case "reading":
+      return slug;
+    case "failed":
+      return `${TASK_DETAIL_WORDS.artifactsUnread} — ${slug}`;
+    case "read":
+      return `${TASK_DETAIL_WORDS.artifactGone} — ${slug}`;
+  }
 }
 
-/** The palette of artifacts to attach: each by its title, its slug after. */
-function artifactPalette(attachable: readonly ArtifactRef[]): PaletteView {
-  return {
-    label: TASK_DETAIL_WORDS.attach,
-    placeholder: TASK_DETAIL_WORDS.attachPrompt,
-    empty: TASK_DETAIL_WORDS.noArtifactMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.artifactsSection,
-        items: attachable.map((artifact) => ({ value: artifact.id, label: artifact.title, hint: artifact.id })),
-      },
-    ],
-  };
+/** What stands where the + to attach one would. */
+export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly string[]): TaskDetailView["attachEmpty"] {
+  switch (registry.kind) {
+    case "off":
+      return { text: TASK_DETAIL_WORDS.artifactsOff, title: TASK_DETAIL_WORDS.artifactsOffHint };
+    case "reading":
+      return null;
+    case "failed":
+      return { text: TASK_DETAIL_WORDS.artifactsUnread, title: TASK_DETAIL_WORDS.artifactsUnreadHint };
+    case "read":
+      if (registry.artifacts.length > 0 || attached.length > 0) return null;
+      return { text: TASK_DETAIL_WORDS.none, title: TASK_DETAIL_WORDS.noArtifacts };
+  }
 }
 
 /** Why the person may not hand this task to another team now, in words —
  * the board's answer for the person, plus the one thing only the deck
  * knows: that there is another team to hand it to. */
-function transferRefusal(problem: TaskRefusal | null, otherTeams: number): string | null {
+function transferOff(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
-  if (problem === null) return null;
-  if (problem.kind === "transfer-closed") return TASK_DETAIL_WORDS.transferClosed(STATUS_LABEL[problem.status].toLowerCase());
-  if (problem.kind === "transfer-linked") {
-    return TASK_DETAIL_WORDS.transferLinked(blockerLinkWords(problem).join(", "));
-  }
-  return null;
+  return problem === null ? null : refusalWords(problem, PERSON);
 }
 
 /** One row of a task's copy links: what it names, the tasks it links to
@@ -675,67 +740,11 @@ function copyRows(source: Named | "gone" | null, copies: readonly Named[]): Copy
 /** What was said, oldest first (the order the board keeps). */
 function commentItems(comments: readonly TaskComment[], now: number, person: string): CommentItem[] {
   return comments.map((comment) => ({
-    key: `comment-${comment.n}`,
+    n: comment.n,
+    name: commentWords(comment.n),
+    mine: comment.from === person,
     who: shownName(comment.from, person),
-    age: formatAge(comment.at, now),
+    at: momentOf(comment.at, now),
     body: comment.body,
   }));
-}
-
-/**
- * What was changed, oldest first, every entry — nothing folds: a fold hid
- * the very lines a reader opened the activity for.
- */
-function changeLines(log: readonly TaskLogEntry[], now: number, person: string): FeedChange[] {
-  // A change's key is what it is — its moment and field, counted among
-  // its twins — never its place, so a line keeps its key whatever comes
-  // before it.
-  const seen = new Map<string, number>();
-  return log.flatMap((entry) => {
-    const base = `change-${entry.at}-${entry.field}`;
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    return changeItems(entry, n === 0 ? base : `${base}-${n}`, now, person);
-  });
-}
-
-/** What one log entry says in the timeline — usually one line. A labels
- * entry holds the set before and after; the timeline says what moved: a
- * line per label put on or taken off ("added label ui"), never the two
- * sets side by side. */
-function changeItems(entry: TaskLogEntry, key: string, now: number, person: string): FeedChange[] {
-  const line = (text: string, suffix = ""): FeedChange => ({
-    kind: "change",
-    key: key + suffix,
-    who: shownName(entry.from, person),
-    text,
-    age: formatAge(entry.at, now),
-  });
-  if (entry.field === "labels") {
-    const before = labelSet(entry.was);
-    const after = labelSet(entry.now);
-    return [
-      ...after.filter((label) => !before.includes(label)).map((label) => line(TASK_DETAIL_WORDS.labelAdded(label), `+${label}`)),
-      ...before.filter((label) => !after.includes(label)).map((label) => line(TASK_DETAIL_WORDS.labelRemoved(label), `-${label}`)),
-    ];
-  }
-  if (entry.field === "copiedFrom") return [line(TASK_DETAIL_WORDS.copiedFrom(entry.now ?? "—"))];
-  if (entry.field === "copiedTo") return [line(TASK_DETAIL_WORDS.copiedTo(entry.now ?? "—"))];
-  if (entry.field === "transferred") return [line(TASK_DETAIL_WORDS.transferred(entry.was ?? "—", entry.now ?? "—"))];
-  if (entry.field === "parent") {
-    if (entry.was === null) return [line(TASK_DETAIL_WORDS.putUnder(entry.now ?? "—"))];
-    if (entry.now === null) return [line(TASK_DETAIL_WORDS.takenOut(entry.was))];
-    return [line(TASK_DETAIL_WORDS.movedUnder(entry.was, entry.now))];
-  }
-  if (entry.field === "body") {
-    // A brief edit from the first builds names no versions: its earlier
-    // text was never kept.
-    return [line(entry.was === null && entry.now === null ? TASK_DETAIL_WORDS.briefEditedUnkept : TASK_DETAIL_WORDS.briefEdited(entry.was ?? "—", entry.now ?? "—"))];
-  }
-  return [line(`${entry.field}: ${entry.was ?? "—"} → ${entry.now ?? "—"}`)];
-}
-
-/** A logged label set ("a,b"; null for none) as its labels. */
-function labelSet(joined: string | null): string[] {
-  return joined === null ? [] : joined.split(",");
 }

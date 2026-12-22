@@ -40,7 +40,7 @@ function boardLine(seat: TeamSeat, mates: readonly TeamSeat[]): string {
     );
   }
   return (
-    "This team has a board. A letter naming a task id points you at your work — the board itself sends nothing: task.get reads the task, task.update moves it along (in progress, then review) and task.comment keeps the discussion with it. task.list with status and assignee=<you> shows what is yours." +
+    "This team has a board. A letter naming a task id points you at your work — the board itself sends nothing: task.get reads the task, task.update moves it along (in progress, then review), and takes with the move the comment that hands it in; task.comment keeps the discussion with it. task.list with status and assignee=<you> shows what is yours." +
     (runners.length > 0 ? ` It is run by ${listed(runners, "and")}: who takes a task, how urgent it is, and accepting it.` : " Nobody on this team runs it right now.")
   );
 }

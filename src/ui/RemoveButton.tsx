@@ -12,12 +12,16 @@ export function RemoveButton({
   label,
   onClick,
   size = "md",
+  keepsFocus = false,
 }: {
   /** Tooltip and accessible name — "Remove <what>". */
   label: string;
   onClick(e: MouseEvent<HTMLButtonElement>): void;
   /** `md` (default): a row's. `sm`: inside a tag. */
   size?: "md" | "sm";
+  /** Beside a field in use: a press leaves the keyboard where it is, so the
+   * field does not take it as the person having left. */
+  keepsFocus?: boolean;
 }) {
   return (
     <button
@@ -25,6 +29,7 @@ export function RemoveButton({
       className={size === "sm" ? "ui-remove ui-remove--sm" : "ui-remove"}
       title={label}
       aria-label={label}
+      onMouseDown={keepsFocus ? (e) => e.preventDefault() : undefined}
       onClick={onClick}
     >
       ×

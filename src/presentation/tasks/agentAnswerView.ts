@@ -22,6 +22,15 @@ import { notSavedWords } from "./boardWords";
 
 type Answer = Record<string, unknown>;
 
+/** A moment as an agent reads it: ISO 8601 in UTC, to the second. Rounded
+ * down, so that a task.since from it holds the change it came from. */
+export function timeAnswer(at: number): string {
+  return `${new Date(Math.floor(at / 1000) * 1000).toISOString().slice(0, 19)}Z`;
+}
+
+/** An entry of a task's past, its moment as an agent reads one. */
+const dated = <T extends { at: number }>(entry: T) => ({ ...entry, at: timeAnswer(entry.at) });
+
 /** What a task's history holds, as a count is taken of it. */
 interface Histories {
   comments: readonly { n: number }[];
@@ -54,7 +63,7 @@ export function rowAnswer(row: Row): Answer {
     labels: row.labels,
     issuable: row.issuable,
     artifacts: row.artifacts,
-    updated: row.updated,
+    updated: timeAnswer(row.updated),
     more: row.more,
   };
 }
@@ -81,11 +90,11 @@ export function fullAnswer(full: Full): Answer {
     author: full.author,
     artifacts: full.artifacts,
     labels: full.labels,
-    created: full.created,
-    updated: full.updated,
+    created: timeAnswer(full.created),
+    updated: timeAnswer(full.updated),
     parent: full.parent,
     ...(full.progress !== undefined ? { progress: full.progress } : {}),
-    ...(full.comments !== undefined ? { comments: full.comments } : {}),
+    ...(full.comments !== undefined ? { comments: full.comments.map(dated) } : {}),
     more: full.more,
     blockedBy: full.blockedBy,
     issuable: full.issuable,
@@ -100,9 +109,9 @@ export function fullAnswer(full: Full): Answer {
 export function pastAnswer(past: TaskPast): Answer {
   switch (past.kind) {
     case "log":
-      return { id: past.id, log: past.log, more: past.more };
+      return { id: past.id, log: past.log.map(dated), more: past.more };
     case "comments":
-      return { id: past.id, comments: past.comments, more: past.more };
+      return { id: past.id, comments: past.comments.map(dated), more: past.more };
     case "briefs":
       return { id: past.id, current: past.current, briefs: past.briefs, more: past.more };
   }
@@ -115,7 +124,7 @@ export function sinceAnswer(tasks: readonly Since[]): Answer {
 
 /** The board at a glance, for whoever runs it. */
 export function briefAnswer(brief: Brief): Answer {
-  return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer) };
+  return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer), labels: brief.labels.map(({ label, count }) => ({ label, tasks: count })) };
 }
 
 /** A search's hits, best first, each with where it matched. */
@@ -196,12 +205,17 @@ export function handedAnswer(task: Written, team: string, heldBy: string | null,
   return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy, runners) + saved.unsaved }, rev, task);
 }
 
-/** A task changed: what of it changed, and where it stands. */
-export function changedAnswer(task: Written, changed: readonly TaskField[], saved: Saved, rev: number | null): Answer {
+/** The number of the comment a write has just added: the thread's last. */
+const lastComment = (task: Written) => task.comments[task.comments.length - 1]?.n ?? 0;
+
+/** A task changed: what of it changed, the number of the comment that came
+ * with it, and where it stands. */
+export function changedAnswer(task: Written, changed: readonly TaskField[], commented: boolean, saved: Saved, rev: number | null): Answer {
   return answered(
     {
       id: task.id,
       changed,
+      ...(commented ? { comment: lastComment(task) } : {}),
       status: task.status,
       assignee: task.assignee,
       priority: task.priority,
@@ -216,7 +230,7 @@ export function changedAnswer(task: Written, changed: readonly TaskField[], save
 /** A comment added: its number in the thread. */
 export function commentedAnswer(task: Written, saved: Saved, rev: number | null): Answer {
   return answered(
-    { id: task.id, n: task.comments[task.comments.length - 1]?.n ?? 0, saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
+    { id: task.id, n: lastComment(task), saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
     rev,
     task,
   );

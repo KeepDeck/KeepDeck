@@ -1,0 +1,82 @@
+//! A task's last hand-in for review, read back from its log and its thread:
+//! who handed it in, which time it was, the comment that went with it, and
+//! what came of it. Pure; nothing here is stored.
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use super::ladder::MoveKind;
+use super::log::LogAuthor;
+use super::model::{LogField, LogLink, Task, TaskKind};
+use super::moves::{holder_before, kind_at};
+
+/// The last time a task was handed in for review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct HandIn {
+    pub by: LogAuthor,
+    #[ts(type = "number")]
+    pub at: i64,
+    /// Which hand-in it is, from 1, since the task was last reopened or came
+    /// from another team.
+    pub round: u32,
+    /// The number of the comment made with it. The last one its people made
+    /// for it, not certainly a report: no comment is marked as one.
+    #[ts(type = "number | null")]
+    pub comment: Option<u64>,
+    /// The move that took the task out of review; none while it stands there.
+    pub then: Option<Then>,
+}
+
+/// The move that ended a review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct Then {
+    pub by: LogAuthor,
+    #[ts(type = "number")]
+    pub at: i64,
+    pub kind: MoveKind,
+}
+
+/// `task`'s last hand-in. None for an epic, whose status is its tasks' sum,
+/// and none once the task was reopened or handed to another team: that round
+/// is over, and the names in it may be another team's.
+pub fn hand_in_of(task: &Task) -> Option<HandIn> {
+    if task.kind == TaskKind::Epic {
+        return None;
+    }
+    let over = |index: usize| task.log[index].field == LogField::Link(LogLink::Transferred) || kind_at(task, index) == Some(MoveKind::Reopen);
+    let begun = (0..task.log.len()).rev().find(|&index| over(index)).map_or(0, |index| index + 1);
+    let hand_ins: Vec<usize> = (begun..task.log.len()).filter(|&index| kind_at(task, index) == Some(MoveKind::HandIn)).collect();
+    let &index = hand_ins.last()?;
+    let handed_in = &task.log[index];
+    let then = (index + 1..task.log.len()).find_map(|next| {
+        let moved = &task.log[next];
+        kind_at(task, next).map(|kind| Then { by: LogAuthor::of(&moved.from), at: moved.at, kind })
+    });
+    Some(HandIn {
+        by: LogAuthor::of(&handed_in.from),
+        at: handed_in.at,
+        round: hand_ins.len() as u32,
+        comment: comment_with(task, index, then.as_ref().map(|then| then.at)),
+        then,
+    })
+}
+
+/// The number of the comment that went with the hand-in at `index` of
+/// `task`'s log: the last one by who handed it in, or by its holder then,
+/// since the move before it — else their first one after it, before the
+/// review `ended`. A comment sent in one call with a move has the move's own
+/// moment and belongs to it.
+fn comment_with(task: &Task, index: usize, ended: Option<i64>) -> Option<u64> {
+    let handed_in = &task.log[index];
+    let holder = holder_before(task, index);
+    let since = (0..index).rev().find(|&at| kind_at(task, at).is_some()).map(|at| task.log[at].at);
+    let theirs = || task.comments.iter().filter(|comment| comment.from == handed_in.from || Some(comment.from.as_str()) == holder);
+    let before = theirs().rfind(|comment| comment.at <= handed_in.at && since.is_none_or(|since| comment.at > since));
+    let after = || theirs().find(|comment| comment.at > handed_in.at && ended.is_none_or(|ended| comment.at < ended));
+    before.or_else(after).map(|comment| comment.n)
+}
+
+#[cfg(test)]
+mod tests;

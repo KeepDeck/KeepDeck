@@ -252,7 +252,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
           options={targets}
           value={target}
           onChange={setTarget}
-          ariaLabel="Run target directory"
+          ariaLabel="Run in"
         />
 
         {/* The same target, opened in an application from the plugin's
@@ -266,7 +266,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
                 options={apps.map((app) => ({ value: app, label: app }))}
                 value={openApp}
                 onChange={openIn.setPick}
-                ariaLabel="Application to open the target in"
+                ariaLabel="Open in"
               />
               <Button
                 size="sm"

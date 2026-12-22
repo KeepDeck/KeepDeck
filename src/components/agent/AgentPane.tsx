@@ -28,6 +28,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
 import { keyboardMark, paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
+import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
 import { shownSession } from "../../presentation/terminal/paneTerminalView";
 import { PaneExitStrip } from "./PaneExitStrip";
 import { useFocusInside } from "./useFocusInside";
@@ -68,6 +69,11 @@ export interface AgentPaneProps {
    * runs more than one. Settled by the deck, which is the only level that
    * can see the other teams. */
   showTeamName?: boolean;
+  /** The task its agent is on, as its header names it; null while none is
+   * under way, or its board is not held. */
+  task?: PaneTaskView | null;
+  /** Open that task. */
+  onOpenTask?(taskId: string): void;
   /** Whether this pane is currently on screen. */
   visible: boolean;
   /** Whether this pane is maximized to fill the grid. */
@@ -214,6 +220,8 @@ export function AgentPane({
   yolo,
   team,
   showTeamName,
+  task = null,
+  onOpenTask,
   visible,
   focused,
   hidden,
@@ -384,6 +392,8 @@ export function AgentPane({
         keyboardFocusEnabled={keyboardFocusEnabled}
         mark={mark}
         yolo={runsYolo}
+        task={task}
+        onOpenTask={(taskId) => onOpenTask?.(taskId)}
         minimize={minimize}
         keep={keep}
         onRename={onRename}

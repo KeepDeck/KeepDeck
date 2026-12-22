@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closesMenu, dropdownView } from "./dropdownView";
+import { dropdownView, pickerKeyOf } from "./dropdownView";
 
 const base = { options: [{ value: "a", label: "A" }, { value: "b", label: "B", disabled: true }], value: "a", open: true, variant: "field" as const, size: "md" as const, quiet: false };
 
@@ -47,7 +47,13 @@ describe("dropdownView — the Dropdown's decisions", () => {
     expect(dropdownView({ ...base, size: "sm" }).widthFrom).toBe("content");
   });
 
-  it("closes on Escape while open, and on nothing else", () => {
-    expect([closesMenu("Escape", true), closesMenu("Escape", false), closesMenu("Enter", true)]).toEqual([true, false, false]);
+  it("takes every plain key while open, and none but a held Enter's repeat while closed", () => {
+    const does = (key: string, menuOpen: boolean, more: object = {}) =>
+      pickerKeyOf({ key, repeat: false, metaKey: false, ctrlKey: false, altKey: false, ...more }, menuOpen);
+    const keys = ["Escape", "Tab", "Enter", " ", "ArrowDown", "k", "F5"];
+    expect(keys.map((key) => does(key, true))).toEqual(["close", "close", "press", "press", "seek", "seek", "seek"]);
+    expect(keys.map((key) => does(key, false))).toEqual(keys.map(() => "pass"));
+    expect([does("Enter", true, { repeat: true }), does("Enter", false, { repeat: true })]).toEqual(["drop", "drop"]);
+    expect([{ metaKey: true }, { ctrlKey: true }, { altKey: true }].map((chord) => does("k", true, chord))).toEqual(["pass", "pass", "pass"]);
   });
 });

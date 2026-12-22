@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::board::{Board, COUNTER_MAX};
-use super::model::{is_task_key, is_task_uid, Task, TaskRelation};
+use super::model::{is_task_key, is_task_uid, Task, TaskRelation, TASK_KEY_PREFIX};
 
 /// The board of `tasks` and `relations` with the counter `next_id`, or the
 /// first way it does not hold together.
@@ -101,7 +101,7 @@ fn exact(value: i64) -> bool {
 /// The number in a key known to be `task-N`; a number too long for one is
 /// past any counter.
 fn number(key: &str) -> u64 {
-    key["task-".len()..].parse().unwrap_or(u64::MAX)
+    key[TASK_KEY_PREFIX.len()..].parse().unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::intent::{decide, rebind, Refusal};
+use crate::domain::log::LogAuthor;
+
+use super::intent::{decide, rebind, AskedAct, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
 
@@ -48,6 +50,9 @@ pub struct Notice {
     /// The keys of the tasks its caller heard it touched: what the change
     /// withdrawn was about.
     pub tasks: Vec<String>,
+    /// Who asked for it, and for what.
+    pub by: LogAuthor,
+    pub asked: AskedAct,
     pub refusal: Refusal,
 }
 
@@ -154,7 +159,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
                     let waiter = held.waiting.remove(at);
                     effects.push(Effect::Reply { ask: waiter.ask, answer: Answer::Refused { refusal } });
                 }
-                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, refusal }),
+                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, by: LogAuthor::of(unsaved.actor.name()), asked: AskedAct::of(&unsaved.op), refusal }),
             },
         }
     }

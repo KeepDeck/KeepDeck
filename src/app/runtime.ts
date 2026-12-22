@@ -15,6 +15,7 @@ import {
 } from "./agentOrchestrator";
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
+import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
@@ -86,6 +87,8 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
+import { tasksDoorOpen } from "./tasks/door";
+import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
 import { announceLanded } from "./tasks/producers";
@@ -96,9 +99,11 @@ import {
   tasksIntent,
   tasksMeasure,
   tasksMeasureLabel,
+  tasksNewBlockers,
   tasksOpen,
   tasksRead,
   tasksRestoreBackup,
+  tasksSearch,
   tasksStartEmpty,
   tasksStatus,
   tasksSubscribe,
@@ -127,7 +132,7 @@ import {
   replyToBridgeHook,
 } from "../ipc/status";
 import { createSessionBinding } from "./sessionBinding";
-import { notify } from "./notificationCenter";
+import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
@@ -400,6 +405,8 @@ export function createAppRuntime(
       find: tasksFind,
       intent: tasksIntent,
       task: tasksTask,
+      newBlockers: tasksNewBlockers,
+      search: tasksSearch,
       measure: tasksMeasure,
       measureLabel: tasksMeasureLabel,
       status: tasksStatus,
@@ -753,6 +760,7 @@ export function createAppRuntime(
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });
+  const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application, offered: () => tasksDoorOpen(getSettings()) });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
   const logger: HostLoggerPort = log;
   const clipboard: ClipboardPort = { writeText, readText, readImageTempPath };
@@ -770,6 +778,7 @@ export function createAppRuntime(
   let paneUnbinds: ReturnType<typeof listenPaneUnbinds> | null = null;
   let noticeCarrier: ReturnType<typeof createNoticeCarrier> | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
+  let bannerClicks: ReturnType<typeof listenBannerClicks> | null = null;
   let disposed = false;
 
   return {
@@ -783,6 +792,7 @@ export function createAppRuntime(
     worktrees,
     skills,
     application,
+    openReference,
     terminals,
     paneInputFocus,
     stageActions,
@@ -901,11 +911,13 @@ export function createAppRuntime(
       });
       usageRepair.start();
       usageReadings.start();
+      bannerClicks ??= listenBannerClicks(notificationCenter, application);
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      bannerClicks?.dispose();
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();

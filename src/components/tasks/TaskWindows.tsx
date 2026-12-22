@@ -1,0 +1,105 @@
+import type { ReactNode } from "react";
+import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
+import type { AgentAt, CardLayer, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
+import { ConfirmDialog } from "../../ui/ConfirmDialog";
+import { LabelPickWindow } from "./LabelPickWindow";
+import { PickWindow } from "./PickWindow";
+
+interface TaskWindowsProps {
+  /** The task they are of: the one on screen, or one only found. */
+  view: TaskDetailView;
+  /** What is open over it, if anything. */
+  layer: ShownLayer | null;
+  onOpenLayer(taskId: string, layer: CardLayer): void;
+  onCloseLayer(): void;
+  /** Back to where it was opened, from a window opened in the spotlight;
+   * else null. */
+  onBack: (() => void) | null;
+  /** A label as it is typed, as the board would keep it. */
+  measureLabel(text: string): Promise<LabelMeasure>;
+  /** Where a role of the task's team works. */
+  agentAt(role: string): AgentAt;
+  onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
+  onDuplicate(taskId: string): void;
+  onTransfer(taskId: string, teamId: string): void;
+  transferring: boolean;
+  /** The transfer's confirm put away. */
+  onDropTransfer(): void;
+  /** Why the transfer was refused, drawn in its confirm. */
+  transferRefusal?: ReactNode;
+}
+
+/** What opens over a task: its picks, the copy's confirm and the
+ * transfer's. */
+export function TaskWindows({
+  view,
+  layer,
+  onOpenLayer,
+  onCloseLayer,
+  onBack,
+  measureLabel,
+  agentAt,
+  onPick,
+  onDuplicate,
+  onTransfer,
+  transferring,
+  onDropTransfer,
+  transferRefusal,
+}: TaskWindowsProps) {
+  const step = onBack && { of: view.id, onBack };
+  const pickIn = (palette: PaletteKind) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
+  const transfer = layer?.kind === "transfer" && layer.team !== null ? { team: layer.team.value, words: view.transfer.confirm(layer.team.label) } : null;
+  return (
+    <>
+      {layer?.kind === "palette" && layer.palette !== "label" && (
+        <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} agentAt={agentAt} step={step} />
+      )}
+      {layer?.kind === "palette" && layer.palette === "label" && (
+        <LabelPickWindow
+          viewOf={(typed) => view.palette("label", typed)}
+          measure={measureLabel}
+          onPick={pickIn("label")}
+          onClose={onCloseLayer}
+          step={step}
+        />
+      )}
+      {layer?.kind === "duplicate" && (
+        <ConfirmDialog
+          title={view.duplicate.title}
+          message={view.duplicate.message}
+          confirmLabel={view.duplicate.confirm}
+          confirmDisabled={!view.duplicate.ready}
+          cancelLabel={view.duplicate.cancel}
+          onConfirm={() => onDuplicate(view.id)}
+          onCancel={onCloseLayer}
+        />
+      )}
+      {/* Where to first, then what it means there: the house confirm,
+          centred over everything. */}
+      {layer?.kind === "transfer" && layer.team === null && (
+        <PickWindow
+          view={view.transfer.pick}
+          onPick={(team) => {
+            onOpenLayer(view.id, { kind: "transfer", team });
+            return Promise.resolve({ ok: true });
+          }}
+          onClose={onCloseLayer}
+          step={step}
+        />
+      )}
+      {transfer && (
+        <ConfirmDialog
+          title={transfer.words.title}
+          message={transfer.words.message}
+          confirmLabel={transfer.words.confirm}
+          confirmDisabled={!transfer.words.ready || transferring}
+          cancelLabel={transfer.words.cancel}
+          onConfirm={() => onTransfer(view.id, transfer.team)}
+          onCancel={onDropTransfer}
+        >
+          {transferRefusal}
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}

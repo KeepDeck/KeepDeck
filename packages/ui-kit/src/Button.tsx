@@ -69,6 +69,8 @@ export interface ButtonProps {
    *  filter, a panel it shows in place). Absent on a plain action, which has
    *  no state to report. */
   pressed?: boolean;
+  /** No Tab stop, still the pointer's: for one that lies under a panel. */
+  untabbed?: boolean;
   /** The open layer's id, while it exists. Omitted when closed so the
    *  reference never dangles. */
   controls?: string;
@@ -93,6 +95,7 @@ export function Button({
   expanded,
   pressed,
   controls,
+  untabbed,
   ref,
   children,
 }: ButtonProps) {
@@ -116,6 +119,7 @@ export function Button({
           : undefined
       }
       aria-controls={controls}
+      tabIndex={untabbed ? -1 : undefined}
     >
       {children}
     </button>

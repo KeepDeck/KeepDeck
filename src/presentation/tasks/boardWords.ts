@@ -227,3 +227,7 @@ export function unreadWords(unread: Unread): string {
       return boardRefusalWords(unread.refusal);
   }
 }
+
+/** That the boards did not turn on, with the reason the turn-on was refused
+ * with. */
+export const notOnWords = (reason: string): string => `Tasks did not turn on: ${reason}`;

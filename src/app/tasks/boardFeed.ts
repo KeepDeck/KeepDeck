@@ -69,6 +69,7 @@ function held(snapshot: Snapshot): HeldBoard {
   return {
     rev: snapshot.rev,
     tasks: Object.fromEntries(snapshot.tasks.map((task) => [task.head.uid, task])),
+    queue: snapshot.queue,
     teams: snapshot.teams,
     facts: snapshot.board,
     saving: snapshot.saving,
@@ -106,7 +107,7 @@ function carried(board: HeldBoard, delta: Delta): HeldBoard {
     if (!gone.has(team)) teams[team] = facts;
   }
   Object.assign(teams, delta.teams);
-  return { rev: delta.rev, tasks, teams, facts: board.facts, saving: delta.saving ?? board.saving };
+  return { rev: delta.rev, tasks, queue: delta.queue ?? board.queue, teams, facts: board.facts, saving: delta.saving ?? board.saving };
 }
 
 export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {

@@ -1,0 +1,17 @@
+/** The tasks a person opened last in a workspace, by uid, the latest first:
+ * kept in the workspace's view, offered by the spotlight. */
+import type { HeldBoard } from "./boardView";
+
+/** How many are kept. */
+export const RECENT_TASKS = 8;
+
+/** How long a task stays open to count as opened: J and K pass over many
+ * that nobody reads. */
+export const OPENED_AFTER_MS = 1000;
+
+/** The list once the task `uid` was opened. One gone from the board leaves
+ * with the write. The same list when nothing in it changes. */
+export function recentAfter(recent: readonly string[], uid: string, board: Pick<HeldBoard, "tasks">): readonly string[] {
+  if (recent[0] === uid) return recent;
+  return [uid, ...recent.filter((other) => other !== uid && other in board.tasks)].slice(0, RECENT_TASKS);
+}

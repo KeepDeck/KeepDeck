@@ -118,12 +118,14 @@ export interface PaneWindowInput {
   /** On loan to the maximize (`onLoan`): shown into it, still hidden by
    * its reason, so the maximize's end puts it back on the shelf. */
   keep: boolean;
+  /** The task its agent is on, or null. */
+  task: string | null;
   /** Its title is being renamed. */
   renaming: boolean;
 }
 
 /** What a line of the header's menu does. */
-export type PaneAct = "maximize" | "minimize" | "close";
+export type PaneAct = "openTask" | "maximize" | "minimize" | "close";
 
 /** A line of the header's menu: its act, its words, and — when it is
  * greyed — why. */
@@ -167,12 +169,14 @@ const WINDOW_WORDS = {
  * the rule's own words when it may not be (`minimizeRefusalText`) — a
  * maximized pane may be: minimizing it ends the maximize. Maximize, or
  * Restore when maximized, is no control on a pane alone on the grid, and a
- * greyed line in the menu. Close always. A pane on loan to the maximize is
+ * greyed line in the menu. Close always. The task its agent is on is opened
+ * from the menu's first line, as by the header's chip, which a narrow header
+ * drops. A pane on loan to the maximize is
  * offered Keep on the stage, a control and no line: it is the pane's
  * offer while the loan lasts, not an act of every pane's window.
  */
 export function paneWindowView(input: PaneWindowInput): PaneWindowView {
-  const { title, focused, solo, minimize, keep, renaming } = input;
+  const { title, focused, solo, minimize, keep, task, renaming } = input;
   const spotlight = focused ? WINDOW_WORDS.restore : WINDOW_WORDS.maximize;
   return {
     controls: {
@@ -183,6 +187,7 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
     },
     menuOpens: !renaming,
     menu: [
+      ...(task === null ? [] : [{ act: "openTask" as const, label: `Open ${task}`, refusal: null }]),
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
       { act: "close", label: WINDOW_WORDS.close, refusal: null },

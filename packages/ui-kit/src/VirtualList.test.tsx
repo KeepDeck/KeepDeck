@@ -193,8 +193,65 @@ describe("VirtualList", () => {
     });
   });
 
+  it("says each li its place in the whole list, wherever it is scrolled", () => {
+    restore = pinListViewport("list", 200, 300, ROW);
+    act(() =>
+      root.render(
+        createElement(VirtualList<string>, {
+          items,
+          itemKey: (item) => item,
+          estimate: () => ROW,
+          render: (item) => item,
+          className: "list",
+          spacer: { as: "ul" },
+          item: { as: "li" },
+          revealKey: "row 30",
+        }),
+      ),
+    );
+    act(() => void present(host.querySelector(".list"), "the list").dispatchEvent(new Event("scroll")));
+    const row = present([...host.querySelectorAll("li")].find((li) => li.textContent === "row 30"), "row 30");
+    expect([row.getAttribute("aria-posinset"), row.getAttribute("aria-setsize")]).toEqual(["31", "500"]);
+  });
+
+  describe("the item given the keyboard (focusItem)", () => {
+    const onItemFocused = vi.fn();
+    const renderFocusing = (key: string | null, list: readonly string[] = items) =>
+      act(() =>
+        root.render(
+          createElement(VirtualList<string>, {
+            items: list,
+            itemKey: (item) => item,
+            estimate: () => ROW,
+            render: (item) => createElement("div", null, createElement("button", null, "fold"), createElement("button", { "data-item-focus": true }, item)),
+            className: "list",
+            focusItem: key === null ? null : { key, how: {} },
+            onItemFocused,
+          }),
+        ),
+      );
+
+    it("brings a row that is not on the page into view, then focuses its own control, and says so", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderFocusing(null);
+      onItemFocused.mockClear();
+      renderFocusing("row 90");
+      act(() => void present(host.querySelector(".list"), "the list").dispatchEvent(new Event("scroll")));
+      expect(document.activeElement?.textContent).toBe("row 90");
+      expect(onItemFocused).toHaveBeenCalled();
+    });
+
+    it("lets go of an item the list does not have", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      onItemFocused.mockClear();
+      renderFocusing("row 900");
+      expect(onItemFocused).toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   describe("the item kept in view (revealKey)", () => {
-    const renderRevealing = (revealKey: string | null, list: readonly string[] = items) =>
+    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number) =>
       act(() =>
         root.render(
           createElement(VirtualList<string>, {
@@ -204,6 +261,7 @@ describe("VirtualList", () => {
             render: (item) => createElement("span", { className: "row" }, item),
             className: "list",
             revealKey,
+            revealNth,
           }),
         ),
       );
@@ -211,6 +269,18 @@ describe("VirtualList", () => {
     // The scroll event a browser sends after a script scrolls — happy-dom
     // sends none, and the list learns where it stands from that event.
     const scrolled = () => act(() => void list().dispatchEvent(new Event("scroll")));
+
+    it("shows the same item again when it is asked for once more, and not on a render between", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 30", items, 1);
+      const shown = list().scrollTop;
+      act(() => void (list().scrollTop = 0));
+      scrolled();
+      renderRevealing("row 30", [...items], 1);
+      expect(list().scrollTop).toBe(0);
+      renderRevealing("row 30", items, 2);
+      expect(list().scrollTop).toBe(shown);
+    });
 
     it("scrolls just enough to show it when it changes — to the foot from above, to the top from below", () => {
       restore = pinListViewport("list", 200, 300, ROW);
@@ -271,6 +341,9 @@ describe("VirtualList", () => {
   describe("a list that grows at its foot (followEnd)", () => {
     onFakeFrames();
     const thread = Array.from({ length: 30 }, (_, i) => `row ${i}`);
+    const onFootChange = vi.fn<(atFoot: boolean) => void>();
+    const told = () => onFootChange.mock.calls.map(([atFoot]) => atFoot);
+    beforeEach(() => onFootChange.mockClear());
     const renderThread = (list: readonly string[], easeKey?: unknown, followEnd = true) =>
       act(() =>
         root.render(
@@ -281,6 +354,7 @@ describe("VirtualList", () => {
             render: (item) => createElement("span", { className: "row" }, item),
             className: "list",
             followEnd,
+            onFootChange,
             easeKey,
           }),
         ),
@@ -315,8 +389,10 @@ describe("VirtualList", () => {
       const few = thread.slice(0, 5);
       renderThread(few);
       expect(list().scrollTop).toBe(0);
-      // A render with the same rows (a keystroke elsewhere) must not jump to the foot.
+      // Neither the same rows drawn again nor one more may jump to the foot.
       renderThread([...few]);
+      expect(list().scrollTop).toBe(0);
+      renderThread(thread.slice(0, 6));
       expect(list().scrollTop).toBe(0);
     });
 
@@ -334,6 +410,42 @@ describe("VirtualList", () => {
       expect(list().scrollHeight).toBe(40 * ROW);
       renderThread([...grown], opened);
       expect(list().scrollTop).toBe(held);
+    });
+
+    it("says it is at its foot once when all its rows are in view", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread.slice(0, 5));
+      renderThread(thread.slice(0, 5));
+      expect(told()).toEqual([true]);
+    });
+
+    it("says when the view leaves the foot and when it is back, not each scroll between", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread);
+      scrollTo(30 * ROW - 200);
+      onFootChange.mockClear();
+      for (const top of [200, 100, 30 * ROW - 200]) scrollTo(top);
+      expect(told()).toEqual([false, true]);
+    });
+
+    it("does not say it left the foot while a row it followed is still being measured", () => {
+      // Guessed 20 tall, measured 60: the foot runs away from the view.
+      restore = pinListViewport("list", 200, 300, 60);
+      renderThread(thread);
+      scrollTo(list().scrollHeight - 200);
+      scrollTo(list().scrollHeight - 200);
+      onFootChange.mockClear();
+      renderThread([...thread, "row 30"]);
+      renderThread([...thread, "row 30"]);
+      expect(told()).toEqual([]);
+    });
+
+    it("says nothing of its foot while it does not follow", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderThread(thread, undefined, false);
+      scrollTo(30 * ROW - 200);
+      scrollTo(0);
+      expect(told()).toEqual([]);
     });
 
     it("follows nothing once the list stops following", () => {
@@ -910,6 +1022,24 @@ describe("VirtualList as a grouped list", () => {
       // Done: no box, the layout final — the group's rows in their places.
       expect(box()).toBeNull();
       expect(top("g9r0") + list().scrollTop).toBe(100 * H);
+    });
+
+    it("keeps the element of a row that stays, and so the focus on it, as a group opens and as it shuts", async () => {
+      const open = new Set<number>();
+      render(grouped(30, shut), shut);
+      await scrollTo(95 * H);
+      const itemOf = (key: string) => [...host.querySelectorAll<HTMLElement>("[data-index]")].find((el) => el.textContent === key);
+      const head = present(itemOf("head:9"), "the heading folded");
+      head.tabIndex = 0;
+      head.focus();
+      for (const [list, token] of [[grouped(30), open], [grouped(30, shut), shut]] as const) {
+        render(list, token);
+        expect(box()).not.toBeNull();
+        expect([itemOf("head:9") === head, document.activeElement === head]).toEqual([true, true]);
+        await frames(300);
+        expect(box()).toBeNull();
+        expect([itemOf("head:9") === head, document.activeElement === head]).toEqual([true, true]);
+      }
     });
 
     it("rolls a shut group up into its heading, its rows drawn as ghosts until it is done", async () => {

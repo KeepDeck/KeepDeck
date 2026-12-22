@@ -1,8 +1,7 @@
 /**
- * The two places a person types into the board — the comment composer
- * and the new-task form — decided apart from the markup: whether what
- * they typed may be sent, as the board measured it, never by a second
- * copy of its rule.
+ * The comment composer, decided apart from the markup: whether what the
+ * person typed may be sent, as the board measured it, never by a second
+ * copy of its rule. The new-task form's is `formNow`.
  */
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 
@@ -11,10 +10,4 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
  * problem the board would refuse it for. */
 export function canSendMeasured(draft: Measure | null, sending: boolean): boolean {
   return !sending && draft !== null && draft.problem === null;
-}
-
-/** Whether a new task may be created, as the board measured its title and
- * brief. */
-export function canCreateMeasured(title: Measure | null, body: Measure | null): boolean {
-  return title !== null && title.problem === null && body !== null && body.problem === null;
 }

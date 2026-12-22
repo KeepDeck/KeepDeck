@@ -54,6 +54,31 @@ export type NotificationSource =
 
 export type NotificationSeverity = "info" | "warning" | "error";
 
+/** How loud an entry is, as whoever raised it says: `history` is kept to be
+ * read back and calls nobody — it lands read, with no banner; `urgent` is
+ * never lost behind another entry's banner. */
+export type NotificationWeight = "urgent" | "news" | "history";
+
+/** The voice a banner belongs to, and how long it is quiet after one. */
+export interface BannerPause {
+  key: string;
+  ms: number;
+}
+
+/** What a list says of an event of a task, part by part: the title and the
+ * body are the banner's. */
+export interface TaskLine {
+  /** Null when the board does not have the task. */
+  team: string | null;
+  who: string;
+  what: string;
+  /** The task's title — or, of a change withdrawn, why it was. */
+  title: string;
+  /** Where the task stood after it, as the board spells it; null for a
+   * change that was not made. */
+  status: string | null;
+}
+
 /** Shadows the DOM global of the same name on purpose (user decision) —
  * always import it; the shapes are incompatible enough that a missed import
  * fails to typecheck. */
@@ -66,6 +91,8 @@ export interface Notification {
   icon?: string;
   severity: NotificationSeverity;
   source: NotificationSource;
+  /** A task's event, for a list to lay out its own way. */
+  task?: TaskLine;
   /** Replace-not-stack key (the Web Notifications `tag` semantics): a new
    * notification with the same tag replaces the previous one instead of
    * piling up — a flapping source holds one slot, not a column. */
@@ -77,7 +104,7 @@ export interface Notification {
 }
 
 /** Center history cap — enough to scroll back a busy day, small enough to
- * never matter for memory. Oldest entries fall off first. */
+ * never matter for memory. The oldest read entries fall off first. */
 export const NOTIFICATIONS_CAP = 200;
 
 /** Minimum quiet time between system banners for the same flapping unit:
@@ -120,10 +147,20 @@ export function bannerCooldownKey(
   }
 }
 
+/** The pause after a banner of `notification`: its unit's own — but what is
+ * urgent about a task waits only for what is urgent about the same task. */
+export function bannerPause(notification: Pick<Notification, "tag" | "source">, weight: NotificationWeight): BannerPause {
+  const unit = bannerCooldownKey(notification);
+  const { source } = notification;
+  const key = weight === "urgent" && source.type === "tasks" ? `${unit}:urgent:${source.taskId ?? ""}` : unit;
+  return { key, ms: BANNER_COOLDOWN_MS };
+}
+
 /**
  * Add `next` to the list (newest first). A same-tag predecessor is removed —
- * replaced, not stacked — and the newcomer arrives unread even if the old
- * entry had been read (it is NEWS again). The cap trims the oldest.
+ * replaced, not stacked — and the newcomer is read or not by itself, even
+ * if the old entry had been read (it is NEWS again). Past the cap the
+ * oldest read entry goes, and an unread one only when none was read.
  */
 export function addNotification(
   items: readonly Notification[],
@@ -133,7 +170,9 @@ export function addNotification(
     next.tag === undefined
       ? items
       : items.filter((n) => n.tag !== next.tag);
-  return [next, ...kept].slice(0, NOTIFICATIONS_CAP);
+  if (kept.length < NOTIFICATIONS_CAP) return [next, ...kept];
+  const goes = kept.reduce((found, n, at) => (n.readAt === undefined ? found : at), -1);
+  return [next, ...kept.filter((_, at) => at !== (goes === -1 ? kept.length - 1 : goes))];
 }
 
 /** Mark one notification read. Returns the same array when nothing changed
@@ -203,8 +242,10 @@ export interface BannerContext {
    * active and the pane is actually visible). Callers resolve this; pass
    * `false` when unknown — a spurious banner beats a swallowed one. */
   sourceVisible: boolean;
-  /** When this tag last produced a banner, if ever. */
+  /** When this voice last produced a banner, if ever. */
   lastBannerAt?: number;
+  /** How long it is quiet after one. */
+  pauseMs: number;
   now: number;
 }
 
@@ -238,7 +279,7 @@ export function bannerVerdict(ctx: BannerContext): BannerVerdict {
   if (seenInPlace(ctx)) return "seen-in-place";
   if (
     ctx.lastBannerAt !== undefined &&
-    ctx.now - ctx.lastBannerAt < BANNER_COOLDOWN_MS
+    ctx.now - ctx.lastBannerAt < ctx.pauseMs
   ) {
     return "cooldown";
   }

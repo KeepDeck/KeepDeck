@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -9,17 +10,20 @@ import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
-import { emptyDraft } from "../../presentation/tasks/formDraft";
+import { focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks/dialogState";
+import type { Written } from "../../presentation/tasks/actRefusal";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
-import { storeErrorWords } from "../../presentation/tasks/boardWords";
-import { notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { PERSON, notReadWords } from "../../presentation/tasks/refusalWords";
 import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
+import type { PaneDoors } from "./tasksDoors";
+import { teamRoster } from "./boardCaller";
+import { createBoardMemory } from "./boardMemory";
 import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
 
 // The dialog's hook over the feed, fed the board's real lives
@@ -27,7 +31,8 @@ import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } f
 
 const settingsStore = vi.hoisted(() => ({ current: null as Settings | null }));
 vi.mock("../useSettings", async () => (await import("../testing")).settingsHooksOver(settingsStore));
-vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => async () => "http://x" }));
+const openArtifact = vi.hoisted(() => vi.fn(async (): Promise<unknown> => "http://x"));
+vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => openArtifact }));
 
 const WS = "ws-1";
 const artifactReads: ArtifactsRegistryReadPort = { list: async () => [], versions: async () => [] };
@@ -58,7 +63,9 @@ const applied = (made?: string): Asked => ({
 let host: HTMLDivElement;
 let root: Root;
 let shown: BoardDialog | null;
-let focus: string | null;
+let focus: TaskFocus | null;
+/** Task `taskId` of the workspace the dialog is shown first. */
+const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** Every frame the hook rendered: its open task and that task's brief. */
 let frames: { id: string | null; body: string | null }[];
 
@@ -76,7 +83,7 @@ afterEach(() => {
 
 /** The feed, its channel, the doors' asks, and the dialog's hook mounted on
  * ws-1 over them. */
-function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doors: Partial<BoardDoors> = {}) {
+function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doors: Partial<BoardDoors> = {}, target: BoardTarget | null = null) {
   const channel: { send: ((message: Published) => void) | null } = { send: null };
   const opens: string[] = [];
   const feed = createBoardFeed({
@@ -109,6 +116,8 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
         const task = details.find((one) => one.life === 1 && one.version === 9 && one.task.id === id)?.task;
         return task ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "details", task } }) : new Promise(() => {});
       },
+      newBlockers: () => new Promise(() => {}),
+      search: () => new Promise(() => {}),
       measure: (_field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: null }),
       measureLabel: (text) => Promise.resolve({ kept: text, problem: null }),
       status: () => Promise.resolve({ kind: "ready" }),
@@ -116,24 +125,31 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       startEmpty: () => Promise.resolve(),
       ...doors,
     },
+    memory: createBoardMemory(feed),
     warn,
   };
-  const workspace = teamedWorkspaces()[0];
+  let workspace = teamedWorkspaces()[0];
+  let door = { target, stageTeam: null as string | null };
   const onClose = vi.fn();
+  const onGroups = vi.fn();
+  const panes = { goTo: vi.fn(), typeInto: vi.fn<PaneDoors["typeInto"]>(async () => "taken") };
   function Probe() {
     shown = useBoardDialog(
       access,
       workspace,
-      null,
+      door,
       focus,
-      (id) => {
-        focus = id;
+      (workspaceId, taskId) => {
+        focus = focusAfter(focus, workspaceId, taskId);
         render();
       },
       onClose,
+      panes,
       1_000,
       artifactReads,
-      { folded: [], onChange: vi.fn() },
+      { epics: [], onEpics: vi.fn(), groups: {}, onGroups },
+      { uids: [], onChange: vi.fn() },
+      { current: null },
     );
     frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
     return null;
@@ -143,7 +159,20 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   const render = () => act(() => root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   const send = (message: Published) => act(() => channel.send?.(message));
   render();
-  return { feed, send, opens, intents, reads, warn, render, onClose };
+  /** Team `teamId` left the workspace. */
+  const disband = (teamId: string) => {
+    workspace = { ...workspace, teams: workspace.teams?.filter((team) => team.id !== teamId) };
+    render();
+  };
+  /** Tasks closed, and opened again by a door that names `by`. */
+  const reopened = (by: { target?: BoardTarget; stageTeam?: string; focus?: TaskFocus } = {}) => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    focus = by.focus ?? null;
+    door = { target: by.target ?? null, stageTeam: by.stageTeam ?? null };
+    render();
+  };
+  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, panes, disband, reopened };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -161,14 +190,16 @@ const dialog = (): BoardDialog => {
 
 describe("the board dialog over the feed", () => {
   it("shows the board the feed holds, opening it while the boards are on and the dialog shows it", async () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
     const { feed, send, opens } = mounted();
     expect(opens).toEqual([]);
-    expect(dialog().ladder).toEqual({ kind: "loading" });
+    expect(dialog().ladder).toEqual({ kind: "turningOn" });
     act(() => feed.switched(true));
     expect(opens).toEqual([WS]);
+    expect(dialog().ladder).toEqual({ kind: "loading" });
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "board" });
-    expect(dialog().teamId).toBe("team-1");
+    expect(dialog().listKey).toBe("team-1");
     expect(dialog().listItems.some((item) => item.kind === "row" && item.key === "task-1")).toBe(true);
     // Shown no more, it is not opened at the next turn-on.
     act(() => root.unmount());
@@ -179,24 +210,36 @@ describe("the board dialog over the feed", () => {
     await settle();
   });
 
+  it("keeps the board and its open card when the team chosen is gone", async () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    act(() => dialog().selectTeam("team-gone"));
+    expect([dialog().listKey, dialog().openId]).toEqual(["team-1", "task-1"]);
+    act(() => dialog().selectTeam("team-2"));
+    expect([dialog().listKey, dialog().openId]).toEqual(["team-2", null]);
+    await settle();
+  });
+
   it("asks every act as the person, on the team on screen, and says a refusal until an act lands", async () => {
     const refusal = { kind: "blank", field: "title" } as const;
     let refuse = true;
     const { feed, send, intents } = mounted(async () => (refuse ? { kind: "refused", refusal } : applied()));
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    let taken: boolean | undefined;
+    let taken: Written | undefined;
     await act(async () => {
       taken = await dialog().rename("task-1", "");
     });
-    expect(taken).toBe(false);
+    expect(taken).toEqual({ ok: false, why: { kind: "refused", refusal } });
     expect(intents[0]).toEqual({
       source: { workspace: WS },
       actor: { kind: "user" },
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "title", to: "" }] },
     });
-    expect(dialog().error).toBe(refusalWords(refusal));
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "title", why: { kind: "refused", refusal } });
     refuse = false;
     await act(async () => {
       dialog().move("task-1", "in-progress");
@@ -204,7 +247,124 @@ describe("the board dialog over the feed", () => {
     });
     await settle();
     expect(intents[1]?.op).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] });
-    expect(dialog().error).toBeNull();
+    expect(dialog().refusal).toBeNull();
+  });
+
+  it("holds a refusal by the task touched, and lets it go as the person moves on — but not one that comes after", async () => {
+    const refusal = { kind: "self-blocker" } as const;
+    const answers: ((asked: Asked) => void)[] = [];
+    focus = on("task-1");
+    const { feed, send, intents } = mounted(() => new Promise((resolve) => void answers.push(resolve)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => void dialog().pick("task-1", "blocks", "task-2", false));
+    // The change is the other task's; the refusal is of the card's own field.
+    expect(intents[0]?.op).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "addBlocker", id: "task-1" }] });
+    await act(async () => answers[0]?.({ kind: "refused", refusal }));
+    const held = { act: "task", taskId: "task-1", field: "blocks", why: { kind: "refused", refusal } };
+    expect(dialog().refusal).toEqual(held);
+    act(() => dialog().select("task-2"));
+    expect(dialog().refusal).toBeNull();
+    act(() => void dialog().pick("task-2", "label", "docs", false));
+    act(() => dialog().select("task-1"));
+    await act(async () => answers[1]?.({ kind: "refused", refusal }));
+    expect(dialog().refusal).toEqual({ ...held, taskId: "task-2", field: "label" });
+    act(() => dialog().dismissRefusal());
+    expect(dialog().refusal).toBeNull();
+    await settle();
+  });
+
+  it("says an act on no board as one not sent, and what broke with no code by its act, the text in the log alone", async () => {
+    focus = on("task-1");
+    const { feed, send, warn, disband } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    openArtifact.mockRejectedValueOnce(new Error("the server is gone"));
+    act(() => dialog().openArtifact("task-1", "kd-a"));
+    await settle();
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "artifact", why: { kind: "artifact-not-opened" } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the server is gone"));
+    disband("team-1");
+    disband("team-2");
+    disband("team-r");
+    await act(async () => void (await dialog().comment("task-1", "hi")));
+    expect(dialog().refusal?.why).toEqual({ kind: "not-sent" });
+  });
+
+  it("a confirm over the open task goes with its answer, before the board's, and with an Escape that leaves the task", async () => {
+    focus = on("task-1");
+    const { feed, send, onClose } = mounted(() => new Promise(() => {}));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    const answers: (() => void)[] = [() => dialog().escape(), () => void dialog().duplicate("task-1")];
+    for (const answer of answers) {
+      act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+      expect(dialog().layer).toEqual({ kind: "transfer", team: { value: "team-2", label: "web" } });
+      act(answer);
+      expect(dialog().layer).toBeNull();
+      expect(dialog().detail?.id).toBe("task-1");
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  it("a transfer's confirm asks for its plan, waits for its answer, and stays with a refusal said in it", async () => {
+    focus = on("task-1");
+    let answer: (asked: Asked) => void = () => {};
+    const { feed, send, reads } = mounted(() => new Promise((resolve) => (answer = resolve)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    const plans = () => reads.filter(({ read }) => read.kind === "plan");
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: null }));
+    expect(plans()).toEqual([]);
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+    expect(plans()).toEqual([{ id: "task-1", read: { kind: "plan", act: "transfer" } }]);
+    act(() => dialog().transfer("task-1", "team-2"));
+    expect(dialog().transferring).toBe(true);
+    await act(async () => answer({ kind: "refused", refusal: { kind: "transfer-same-team" } }));
+    expect(dialog().transferring).toBe(false);
+    expect(dialog().layer).toEqual({ kind: "transfer", team: { value: "team-2", label: "web" } });
+    expect(dialog().refusal).toMatchObject({ taskId: "task-1", field: "transfer" });
+    await settle();
+  });
+
+  it("a transfer answered late leaves open the card the person has gone on to", async () => {
+    let answer: (asked: Asked) => void = () => {};
+    const { feed, send } = mounted(() => new Promise((done) => (answer = done)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    act(() => dialog().transfer("task-1", "team-2"));
+    act(() => dialog().select("task-2"));
+    await act(async () => answer(applied()));
+    expect(dialog().openId).toBe("task-2");
+  });
+
+  it("a transfer whose team is gone asks nothing: an Escape is the card's then", async () => {
+    focus = on("task-1");
+    const { feed, send, onClose, disband } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+    disband("team-2");
+    expect(dialog().layer).toBeNull();
+    act(() => dialog().escape());
+    expect(dialog().detail).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  it("tells the card whether the artifacts feature is on", async () => {
+    focus = on("task-1");
+    const { feed, send, render } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    await settle();
+    expect(dialog().detail?.attachEmpty?.text).toBe("Artifacts are off");
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    render();
+    await settle();
+    expect(dialog().detail?.attachEmpty?.text).toBe("none");
   });
 
   it("opens the copy it made and the task it created, and closes the panel on a handover", async () => {
@@ -214,15 +374,17 @@ describe("the board dialog over the feed", () => {
     act(() => dialog().duplicate("task-1"));
     await settle();
     expect(intents[0]?.op).toMatchObject({ kind: "duplicate", id: "task-1" });
-    expect(focus).toBe("task-9");
-    await act(async () => {
-      await dialog().create({ ...emptyDraft("normal"), title: "Ship it" });
-    });
+    expect(focus).toEqual(on("task-9"));
+    act(() => dialog().compose());
+    act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+    act(() => dialog().create());
+    await settle();
     expect(intents[1]?.op).toMatchObject({
       kind: "create",
       task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
     });
-    expect(focus).toBe("task-10");
+    expect(focus).toEqual(on("task-10"));
+    act(() => dialog().select("task-1"));
     act(() => dialog().transfer("task-1", "team-2"));
     await settle();
     expect(intents[2]?.op).toEqual({
@@ -247,7 +409,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("reads the open task's details through the board's door", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, reads, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
@@ -259,15 +421,37 @@ describe("the board dialog over the feed", () => {
     expect(JSON.stringify(dialog().detail)).toContain(JSON.stringify(body).slice(1, -1));
   });
 
+  it("a task asked for from outside puts the spotlight away, the open one too, and a redraw or the board published again does not", async () => {
+    focus = on("task-1");
+    const { feed, send, render } = mounted();
+    const open = () => [dialog().detail?.id, dialog().spotlight === null ? null : "spotlight"];
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    await settle();
+    act(() => dialog().openSpotlight());
+    expect(open()).toEqual(["task-1", "spotlight"]);
+    render();
+    send(shownAt(1, 9));
+    await settle();
+    expect(open()).toEqual(["task-1", "spotlight"]);
+    focus = on("task-1");
+    render();
+    expect(open()).toEqual(["task-1", null]);
+    act(() => dialog().openSpotlight());
+    focus = on("task-2");
+    render();
+    expect(open()).toEqual(["task-2", null]);
+  });
+
   it("never shows one task's details on another's panel, not for a frame", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     render();
     await settle();
     expect(dialog().detail?.body).toBe("Two pages.");
-    focus = "task-2";
+    focus = on("task-2");
     render();
     await settle();
     expect(frames.filter((frame) => frame.id === "task-2" && frame.body === "Two pages.")).toEqual([]);
@@ -275,7 +459,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("offers each picker what the board answered it", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
@@ -286,9 +470,13 @@ describe("the board dialog over the feed", () => {
   });
 
   it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {
-    const { feed, send } = mounted();
+    const { feed, send, render } = mounted();
     send(shownAt(1, 9));
-    expect(dialog().ladder).toEqual({ kind: "loading" });
+    expect(dialog().ladder).toEqual({ kind: "off" });
+    // Switched on in the settings, the feed is told a moment later.
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
+    render();
+    expect(dialog().ladder).toEqual({ kind: "turningOn" });
     act(() => feed.switched(true));
     expect(dialog().ladder).toEqual({ kind: "board" });
   });
@@ -297,11 +485,11 @@ describe("the board dialog over the feed", () => {
     const { feed, send } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    expect(dialog().unsaved).toBeNull();
+    expect(dialog().saving).toBeNull();
     send(owedAt9());
     const board = owedAt9();
-    expect(dialog().unsaved).toBe(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : "");
-    expect(dialog().unsaved).not.toBeNull();
+    expect(dialog().saving).toEqual(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : null);
+    expect(dialog().saving).not.toBeNull();
   });
 
   it("sends each act's change as the board takes it", async () => {
@@ -309,42 +497,44 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     await act(async () => {
-      dialog().link("task-1", "task-2", "blocked-by");
-      dialog().link("task-1", "task-2", "blocks");
-      dialog().assign("task-1", "");
-      dialog().setParent("task-1", "");
-      await dialog().addLabel("task-1", "docs");
+      void dialog().pick("task-1", "blocked-by", "task-2", false);
+      void dialog().pick("task-1", "blocks", "task-2", false);
+      void dialog().pick("task-1", "assignee", "", false);
+      dialog().setPriority("task-1", "high");
+      await dialog().pick("task-1", "label", "docs", false);
     });
     expect(intents.map((one) => one.op)).toEqual([
       { kind: "change", id: "task-1", changes: [{ kind: "addBlocker", id: "task-2" }] },
       { kind: "change", id: "task-2", changes: [{ kind: "addBlocker", id: "task-1" }] },
       { kind: "change", id: "task-1", changes: [{ kind: "assign", assignee: null }] },
-      { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
+      { kind: "change", id: "task-1", changes: [{ kind: "priority", to: "high" }] },
       { kind: "change", id: "task-1", changes: [{ kind: "addLabel", label: "docs" }] },
     ]);
   });
 
-  it("folds a status group in the person's settings", () => {
-    const { feed, send } = mounted();
+  it("folds a status group for the team on screen, from what stands there, and writes no setting", () => {
+    const { feed, send, onGroups } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    // Nothing chosen yet: the settings hold no folds of their own.
-    expect(settingsStore.current?.tasksBoard.list.folded).toBeUndefined();
     act(() => dialog().fold("todo"));
-    expect(settingsStore.current?.tasksBoard.list.folded).toEqual(["backlog", "todo", "done", "cancelled"]);
+    expect(onGroups.mock.calls).toEqual([["team-1", ["backlog", "todo", "done", "cancelled"]]]);
+    act(() => dialog().selectTeam("team-2"));
+    act(() => dialog().fold("done"));
+    expect(onGroups).toHaveBeenLastCalledWith("team-2", ["backlog", "cancelled"]);
+    expect(settingsStore.current?.tasksBoard).toEqual(DEFAULT_SETTINGS.tasksBoard);
   });
 
   it("shows the team of the task it is on, and offers that team's people", () => {
-    focus = "task-3";
+    focus = on("task-3");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     // Life 2 at 14: task-3 was handed to web.
     send(shownAt(2, 14));
     render();
-    expect(dialog().teamId).toBe("team-2");
+    expect(dialog().listKey).toBe("team-2");
     focus = null;
     render();
-    expect(dialog().teamId).toBe("team-1");
+    expect(dialog().listKey).toBe("team-1");
     expect(JSON.stringify(dialog().form)).toContain("impl-2");
   });
 
@@ -353,7 +543,7 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
     act(() => dialog().select("task-1"));
     expect(focus).toBeNull();
     act(() => dialog().select("task-1"));
@@ -406,7 +596,7 @@ describe("the board dialog over the feed", () => {
     act(() => dialog().confirmRestore());
     await settle();
     expect(startEmpty).toHaveBeenCalledTimes(1);
-    expect(dialog().error).toBe(storeErrorWords({ code: "busy" }));
+    expect(dialog().refusal).toEqual({ act: "restore", taskId: null, field: null, why: { kind: "store", error: { code: "busy" } } });
   });
 
   it("offers nothing for a database a newer build wrote: the store's answer says no restore is taken", async () => {
@@ -448,7 +638,7 @@ describe("the board dialog over the feed", () => {
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     await settle();
-    expect(dialog().detail?.readRefusal).toBe(notReadWords(refusal));
+    expect(dialog().detail?.readRefusal).toBe(notReadWords(refusal, PERSON));
   });
 
   it("hands the form the board's measure of what is typed", async () => {
@@ -465,7 +655,204 @@ describe("the board dialog over the feed", () => {
     await act(async () => {
       await dialog().comment("task-1", "hi");
     });
-    expect(dialog().error).toContain("it may have been done");
+    expect(dialog().refusal?.why).toEqual({ kind: "unanswered" });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
+  });
+
+  it("says the person's own change withdrawn after it was taken where a refused one is said, and no agent's", () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    const asked = { kind: "move", to: "done" } as const;
+    const refusal = { kind: "unknown-task", id: "task-1" } as const;
+    const taken = { id: 1, rev: 2, tasks: ["task-1"], asked, refusal };
+    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "role", address: "impl-1" } }] });
+    expect(dialog().refusal).toBeNull();
+    send({ kind: "withdrawn", ws: "ws-2", life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    expect(dialog().refusal).toBeNull();
+    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "status", why: { kind: "withdrawn", asked, refusal } });
+    // It goes with the place it was read at, as any refusal does.
+    act(() => dialog().select("task-2"));
+    expect(dialog().refusal).toBeNull();
+  });
+
+  it("tells whoever runs the board: the number typed, then their pane — and not taken there, the card stays and says so", async () => {
+    const { feed, send, panes, warn } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    const tell = () => act(async () => dialog().tell("task-1", "lead", "pane-1"));
+    panes.typeInto.mockResolvedValueOnce("noTerminal");
+    await tell();
+    expect(panes.goTo).not.toHaveBeenCalled();
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: null, why: { kind: "not-typed", to: "lead" } });
+    panes.typeInto.mockRejectedValueOnce(new Error("the bridge is gone"));
+    await tell();
+    expect(panes.goTo).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
+    await tell();
+    expect(panes.typeInto).toHaveBeenLastCalledWith("pane-1", "task-1 ");
+    expect(panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-1");
+    expect(dialog().refusal).toBeNull();
+  });
+
+  it("a task made is seen in the list: the label and the text that hide it go", async () => {
+    const asked: string[] = [];
+    const search: BoardDoors["search"] = async (_ws, text) => {
+      asked.push(text);
+      return { life: 1, version: 9, rev: null, answer: { hits: [], more: false } };
+    };
+    const { feed, send } = mounted(async () => applied("task-10"), { search });
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().filterBy({ label: "nowhere" }));
+    act(() => void dialog().search("brief"));
+    act(() => dialog().compose());
+    act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+    act(() => dialog().create());
+    await settle();
+    expect(asked).toContain("brief");
+    expect(dialog().searchText).toBe("");
+    expect(dialog().filters.chips).toEqual([]);
+  });
+
+  describe("the place left for an agent's pane", () => {
+    /** The board at 1@9, left from task-1 wide with a search typed. */
+    function left() {
+      const rig = mounted();
+      act(() => rig.feed.switched(true));
+      rig.send(shownAt(1, 9));
+      act(() => void dialog().search("brief"));
+      act(() => dialog().select("task-1"));
+      act(() => dialog().toggleWide());
+      act(() => dialog().goToPane("pane-2"));
+      expect(rig.panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
+      return rig;
+    }
+    const place = () => [dialog().listKey, dialog().openId, dialog().wide, dialog().searchText];
+    const CLEAN = ["team-1", null, false, ""];
+
+    it("comes back at the plain door: the task, wide as it was, over the search as it was typed — once", async () => {
+      const { reopened } = left();
+      reopened();
+      expect(place()).toEqual(["team-1", "task-1", true, "brief"]);
+      reopened();
+      expect(place()).toEqual(CLEAN);
+      await settle();
+    });
+
+    it("is not gone back to at a door that names a task or a team, nor on another team — and is not kept for later", async () => {
+      for (const [door, expected] of [
+        [{ focus: on("task-2") }, ["team-1", "task-2", false, ""]],
+        [{ target: { workspaceId: WS, teamId: "team-1" } }, CLEAN],
+        [{ stageTeam: "team-2" }, ["team-2", null, false, ""]],
+      ] as const) {
+        const { reopened } = left();
+        reopened(door);
+        expect(place()).toEqual(expected);
+        reopened({ stageTeam: "team-1" });
+        expect(place()).toEqual(CLEAN);
+        act(() => root.unmount());
+        root = createRoot(host);
+        focus = null;
+      }
+      await settle();
+    });
+  });
+
+  describe("over all teams", () => {
+    /** Life 4 at 27, every team's tasks listed: task-1 is api's, task-6
+     * web's. */
+    function everyTeam(...args: Parameters<typeof mounted>) {
+      const rig = mounted(...args);
+      act(() => rig.feed.switched(true));
+      rig.send(shownAt(4, 27));
+      act(() => dialog().selectTeam("all"));
+      return rig;
+    }
+    const ws = () => teamedWorkspaces()[0];
+    const listed = () => dialog().listItems.flatMap((item) => (item.kind === "row" ? [item.key] : []));
+
+    it("lists every team's tasks, and stays there over a task a door leads to", async () => {
+      const { render } = everyTeam();
+      expect([dialog().listKey, listed().includes("task-1"), listed().includes("task-6")]).toEqual(["all", true, true]);
+      focus = on("task-6");
+      render();
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
+      expect(dialog().detail?.meta).toMatch(/^web · by /);
+      await settle();
+    });
+
+    it("asks every act for the task's own team, with that team's roster", async () => {
+      const { intents } = everyTeam();
+      const rosters = [teamRoster(ws(), "team-1"), teamRoster(ws(), "team-2")];
+      expect(rosters[0]).not.toEqual(rosters[1]);
+      await act(async () => void (await dialog().comment("task-1", "hi")));
+      await act(async () => void (await dialog().comment("task-6", "hi")));
+      expect(intents.map(({ roster }) => roster)).toEqual(rosters);
+      await settle();
+    });
+
+    it("finds a row's agent on the row's own team", async () => {
+      everyTeam();
+      for (const team of ["team-1", "team-2"]) {
+        const member = present(ws().panes.find((pane) => pane.team.teamId === team), `a member of ${team}`);
+        expect(dialog().rowAgentAt(member.team.role, team).pane).toEqual({ kind: "pane", paneId: member.id });
+      }
+      await settle();
+    });
+
+    it("asks on which team a new task goes, and makes it there, for its roles", async () => {
+      const { intents } = everyTeam();
+      act(() => dialog().toggleCompose());
+      expect(dialog().composing).toBe(false);
+      expect(dialog().newTaskTeamPick?.sections[0]?.items.map((row) => row.value)).toEqual(["team-1", "team-2", "team-r"]);
+      act(() => dialog().pickNewTaskTeam("team-2"));
+      expect([dialog().composing, dialog().newTaskTeamPick, dialog().form?.title]).toEqual([true, null, "New task · web"]);
+      act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+      act(() => dialog().create());
+      await settle();
+      expect(intents[0]).toMatchObject({ roster: teamRoster(ws(), "team-2"), op: { kind: "create", task: { teamId: "team-2" } } });
+      expect(dialog().listKey).toBe("all");
+    });
+
+    it("puts a task begun on an epic's card on the epic's team, unasked", async () => {
+      everyTeam();
+      act(() => dialog().select("task-1"));
+      act(() => dialog().composeIn("task-1"));
+      expect([dialog().composing, dialog().form?.title]).toEqual([true, "New task · api"]);
+      await settle();
+    });
+
+    it("lets a disbanded team's tasks go, and with one team left shows that one", async () => {
+      const { disband } = everyTeam();
+      disband("team-2");
+      expect([dialog().listKey, listed().includes("task-1"), listed().includes("task-6")]).toEqual(["all", true, false]);
+      disband("team-r");
+      expect([dialog().listKey, dialog().teams.length]).toEqual(["team-1", 1]);
+      await settle();
+    });
+
+    it("folds its own groups, and is gone back to from an agent's pane of the task's team", async () => {
+      const { onGroups, reopened } = everyTeam();
+      act(() => dialog().fold("todo"));
+      expect(onGroups.mock.calls[0]?.[0]).toBe("all");
+      act(() => dialog().select("task-6"));
+      act(() => dialog().goToPane("pane-2"));
+      reopened({ stageTeam: "team-2" });
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
+      reopened({ stageTeam: "team-2" });
+      expect([dialog().listKey, dialog().openId]).toEqual(["team-2", null]);
+      // With no team on the stage it starts on the list shown last, and is
+      // gone back to there as well.
+      act(() => dialog().selectTeam("all"));
+      act(() => dialog().select("task-6"));
+      act(() => dialog().goToPane("pane-2"));
+      reopened();
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
+      await settle();
+    });
   });
 });

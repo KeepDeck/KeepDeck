@@ -26,7 +26,7 @@ const paneSource = {
 describe("NotificationBell", () => {
   let root: Root;
   let center: NotificationCenter;
-  const onOpen = vi.fn();
+  const onOpen = vi.fn(() => true);
   const onOpenRow = vi.fn();
   const notify = (input: NotifyInput) => center.notify(input);
   const mount = (rows: readonly NeedsYouRow[], feedOn = true) =>
@@ -34,7 +34,7 @@ describe("NotificationBell", () => {
       root.render(
         createElement(NotificationBell, {
           needsYou: { rows, onOpen: onOpenRow },
-          notifications: feedOn ? { center, onOpen } : null,
+          notifications: feedOn ? { center, onOpen, places: { workspaces: [], onScreen: null } } : null,
         }),
       );
     });
@@ -133,6 +133,33 @@ describe("NotificationBell", () => {
     expect(warning.querySelector(".bell__dot--warning")).not.toBeNull();
   });
 
+  it("draws a task's line part by part, and holds all of it in the app's own tip", () => {
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        notify({
+          title: "task-12 moved to Blocked",
+          source: { type: "tasks", workspace: paneSource.workspace, taskId: "task-12" },
+          task: { team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" },
+        });
+      });
+      act(() => bellButton().click());
+      const item = present(document.querySelector<HTMLElement>(".bell__item"), "the task's line");
+      expect(item.querySelector(".bell__first")?.textContent).toBe("web, impl-1");
+      expect(item.querySelector(".bell__who")?.textContent).toBe("impl-1");
+      expect(item.querySelector(".bell__body")?.textContent).toBe("moved task-12 to Blocked · Draft");
+      expect(item.querySelector(".bell__leading .status-ring")).not.toBeNull();
+      expect(document.querySelector(".bell__list [title]")).toBeNull();
+      act(() => {
+        item.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(1_000);
+      });
+      expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["web, impl-1", "moved task-12 to Blocked", "Draft", "now"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stamps entries with the exact time today, the plain date when older", () => {
     vi.useFakeTimers();
     // An entry from the 15th, read from the 19th: older than today.
@@ -151,13 +178,6 @@ describe("NotificationBell", () => {
         ...document.querySelectorAll<HTMLElement>(".bell__age"),
       ].map((el) => el.textContent);
       expect(ages).toEqual(["12:00", "15.08"]);
-      // The relative age rides along as the tooltip.
-      const older = present([...document.querySelectorAll(".bell__item")].find(
-        (item) => item.textContent?.includes("older"),
-      ), "the .bell__item elements");
-      expect(older.querySelector(".bell__age")?.getAttribute("title")).toBe(
-        "4d ago",
-      );
     } finally {
       vi.useRealTimers();
     }
@@ -176,6 +196,17 @@ describe("NotificationBell", () => {
     );
     expect(document.querySelector(".bell__panel")).toBeNull();
     expect(document.querySelector(".bell__badge")).toBeNull(); // read
+  });
+
+  it("an entry that could not be opened stays unread", () => {
+    onOpen.mockReturnValueOnce(false);
+    act(() => {
+      notify({ title: "crash", source: paneSource });
+    });
+    act(() => bellButton().click());
+    act(() => present(document.querySelector<HTMLButtonElement>(".bell__item"), "the entry").click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".bell__badge")?.textContent).toBe("1");
   });
 
   it("mark-all-read clears the badge but keeps history clearable", () => {
@@ -255,7 +286,8 @@ describe("NotificationBell", () => {
       paneId,
       tone,
       title: `agent ${paneId}`,
-      where: "ws-1 · team",
+      about: "ws-1 · team",
+      tip: null,
       label: tone === "failed" ? "Rate limited" : "Needs approval",
       since: Date.now(),
     });
@@ -288,6 +320,25 @@ describe("NotificationBell", () => {
       act(() => item.click());
       expect(onOpenRow).toHaveBeenCalledWith(expect.objectContaining({ paneId: "p1" }));
       expect(document.querySelector(".bell__panel")).toBeNull();
+    });
+
+    it("a row on a task says its title in a tip, and one on none has no tip", () => {
+      vi.useFakeTimers();
+      try {
+        mount([{ ...row("p1", "waiting"), about: "task-7 · ws-1", tip: ["task-7 · In progress · Fix it"] }, row("p2", "waiting")]);
+        act(() => bellButton().click());
+        const [on, off] = [...document.querySelectorAll(".bell__list--needs .bell__row")];
+        const rest = (anchor: Element) => act(() => {
+          anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+          vi.advanceTimersByTime(2_000);
+        });
+        rest(off);
+        expect(document.querySelector(".kd-tip")).toBeNull();
+        rest(on);
+        expect(document.querySelector(".kd-tip")?.textContent).toBe("task-7 · In progress · Fix it");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("ages the rows from the moment the panel opened, not on every render", () => {

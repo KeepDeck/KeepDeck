@@ -409,6 +409,7 @@ fn terminals_of_waits(
         waits,
         blink,
         clipboard,
+        |_| Vec::new(),
         move |session, out| {
             outlet.say(session, Said::Out(out));
         },

@@ -2,11 +2,13 @@
  * The open task's card as rows of one windowed list (task-280) — the way
  * a RecyclerView lays a whole screen out as items of several kinds: the
  * story with its properties, the comments' heading, each comment, the
- * activity's toggle, each change. The head above the rows and the comment
+ * sessions it is named in, the activity's toggle, each change or run of changes. The head above the rows and the comment
  * field under them stay put; everything between scrolls as one list, and
  * only what is in view is drawn.
  */
-import type { CommentItem, FeedChange, TaskDetailView } from "./taskDetailView";
+import type { BriefEdit, FeedChange, FeedRun } from "./activity";
+import type { CommentItem, TaskDetailView } from "./taskDetailView";
+import type { TaskSessionsView } from "./taskSessionsView";
 
 export type CardRow =
   /** The brief and the task's properties — one block, side by side when
@@ -15,32 +17,78 @@ export type CardRow =
   /** The comments' heading, and the word for none (null: some). */
   | { kind: "comments"; empty: string | null }
   | { kind: "comment"; comment: CommentItem }
-  /** The activity's toggle, and — opened with nothing in it — the word
-   * for none (null otherwise). */
-  | { kind: "activity"; empty: string | null }
-  | { kind: "change"; change: FeedChange };
+  /** The sessions the task is named in, under their heading. */
+  | { kind: "sessions"; view: TaskSessionsView }
+  /** The activity's toggle. It is never empty: a task was made. */
+  | { kind: "activity" }
+  /** One change; `open` when it is an edit of the brief whose earlier
+   * version stands under it. */
+  | { kind: "change"; change: FeedChange; open: boolean; className: string }
+  /** What the edit `key` did to the brief — or, `whole`, the brief as it was
+   * before it. */
+  | { kind: "brief"; key: string; brief: BriefEdit; whole: boolean; className: string }
+  /** A run of edits: its line, which opens and folds them under it. */
+  | { kind: "run"; run: FeedRun; open: boolean };
 
-/** The card's rows, in reading order: the activity's changes only while it is open. */
+/** The card's rows, in reading order: the story alone until the task's
+ * details are read, the activity's changes only while it is open. What stands
+ * under a line — a run's edits, a brief's earlier version — is there while the
+ * line's own row is one of `openLines` (`cardRowKey`); a brief's own row there
+ * shows the earlier version whole. `sessions`: null when the task is named in
+ * none. */
 export function cardRows(
-  view: Pick<TaskDetailView, "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
+  view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "activity">,
+  openLines: ReadonlySet<string>,
+  sessions: TaskSessionsView | null,
 ): CardRow[] {
+  if (!view.detailsRead) return [{ kind: "story" }];
   return [
     { kind: "story" },
     { kind: "comments", empty: view.commentsEmpty },
     ...view.comments.map((comment): CardRow => ({ kind: "comment", comment })),
-    { kind: "activity", empty: view.activity.open ? view.changesEmpty : null },
-    ...(view.activity.open ? view.changes.map((change): CardRow => ({ kind: "change", change })) : []),
+    ...(sessions === null ? [] : [{ kind: "sessions" as const, view: sessions }]),
+    { kind: "activity" },
+    ...(view.activity.open
+      ? view.changes.flatMap((line): CardRow[] => {
+          if (line.kind === "change") return changeRows(line, openLines, "");
+          const open = openLines.has(runRowKey(line));
+          const held = open ? line.changes.flatMap((change) => changeRows(change, openLines, " tasks__log--held")) : [];
+          return [{ kind: "run", run: line, open }, ...held];
+        })
+      : []),
   ];
 }
 
-/** A row's identity: its kind, and the comment's or change's own key —
- * never the index (a new comment must not hand its height to the toggle). */
+function changeRows(change: FeedChange, openLines: ReadonlySet<string>, held: string): CardRow[] {
+  const open = change.brief !== null && openLines.has(changeRowKey(change));
+  const line: CardRow = { kind: "change", change, open, className: `tasks__log${held}` };
+  return open && change.brief ? [line, { kind: "brief", key: change.key, brief: change.brief, whole: openLines.has(briefRowKey(change.key)), className: `tasks__log-brief${held}` }] : [line];
+}
+
+const changeRowKey = (change: FeedChange) => `change:${change.key}`;
+const briefRowKey = (key: string) => `brief:${key}`;
+const runRowKey = (run: FeedRun) => `run:${run.key}`;
+
+/** The sessions' own row: open in `openLines`, all of them are shown. */
+export const SESSIONS_ROW_KEY: CardRow["kind"] = "sessions";
+
+/** The row of the comment `n`, as `cardRowKey` names it. */
+export function commentRowKey(n: number): string {
+  return `comment:${n}`;
+}
+
+/** A row's identity: its kind, and the comment's number or the
+ * change's own key — never the index (a new comment must not hand its height to the toggle). */
 export function cardRowKey(row: CardRow): string {
   switch (row.kind) {
     case "comment":
-      return `comment:${row.comment.key}`;
+      return commentRowKey(row.comment.n);
     case "change":
-      return `change:${row.change.key}`;
+      return changeRowKey(row.change);
+    case "brief":
+      return briefRowKey(row.key);
+    case "run":
+      return runRowKey(row.run);
     default:
       return row.kind;
   }
@@ -53,6 +101,14 @@ const COMMENT_LINE_PX = 19;
 /** A comment tile's who line, padding and the gap under it. */
 const COMMENT_FRAME_PX = 46;
 
+/** A brief drawn under its edit: its frame, over its lines. */
+const BRIEF_FRAME_PX = 30;
+
+/** A session's line and its piece, two lines of it. */
+const SESSION_PX = 62;
+
+const textLines = (text: string) => text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / COMMENT_CHARS_PER_LINE)), 0);
+
 /** A row's first-paint height, corrected by measurement. */
 export function cardRowEstimate(row: CardRow): number {
   switch (row.kind) {
@@ -60,13 +116,16 @@ export function cardRowEstimate(row: CardRow): number {
       return 320;
     case "comments":
       return 34;
-    case "comment": {
-      const lines = row.comment.body.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / COMMENT_CHARS_PER_LINE)), 0);
-      return COMMENT_FRAME_PX + lines * COMMENT_LINE_PX;
-    }
+    case "comment":
+      return COMMENT_FRAME_PX + textLines(row.comment.body) * COMMENT_LINE_PX;
+    case "brief":
+      return BRIEF_FRAME_PX + textLines(row.brief.was) * COMMENT_LINE_PX;
+    case "sessions":
+      return 34 + row.view.rows.length * SESSION_PX;
     case "activity":
       return 36;
     case "change":
+    case "run":
       return 24;
   }
 }

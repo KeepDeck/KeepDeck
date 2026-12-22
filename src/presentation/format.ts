@@ -14,6 +14,11 @@ export function formatCountdown(resetsAt: number | null, now: number): string | 
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
+/** Whether a moment is too fresh for an age to be counted: under a minute. */
+export function isJustNow(at: number, now: number): boolean {
+  return now - at < 60_000;
+}
+
 /** "now" / "3m ago" / "2h ago" — THE relative-age formatter: the usage
  * chips/tables and the notification bell's tooltip are the two surfaces a
  * user compares when asking "when did this happen", so they share one set of
@@ -24,9 +29,9 @@ export function formatAge(
   now: number,
   form: "ago" | "bare" = "ago",
 ): string {
-  const s = Math.max(0, Math.floor((now - reportedAt) / 1000));
+  if (isJustNow(reportedAt, now)) return "now";
+  const s = Math.floor((now - reportedAt) / 1000);
   const suffix = form === "ago" ? " ago" : "";
-  if (s < 60) return "now";
   if (s < 3600) return `${Math.floor(s / 60)}m${suffix}`;
   if (s < 86_400) return `${Math.floor(s / 3600)}h${suffix}`;
   return `${Math.floor(s / 86_400)}d${suffix}`;

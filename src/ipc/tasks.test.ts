@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksNewBlockers, tasksOpen, tasksRead, tasksSearch, tasksSubscribe, tasksTask } from "./tasks";
 
 describe("the boards' refusal to go on", () => {
   it("is told by its kind, and nothing else is taken for it", () => {
@@ -66,13 +66,17 @@ describe("the boards' doors", () => {
     const op: Op = { kind: "change", id: "task-1", changes: [] };
     await tasksIntent(source, asker, ["lead"], op);
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: wire, asker, roster: ["lead"], op });
-    await tasksRead(source, asker, "team-1", { kind: "brief" });
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, asker, team: "team-1", read: { kind: "brief" } });
+    await tasksRead(source, asker, ["lead"], { kind: "brief" });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, asker, roster: ["lead"], read: { kind: "brief" } });
     const search = { query: "word", filters: {}, limit: 5 };
-    await tasksFind(source, asker, "team-1", search);
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, team: "team-1", search });
+    await tasksFind(source, asker, ["lead"], search);
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, roster: ["lead"], search });
+    await tasksSearch("ws-1", "word");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { workspace: "ws-1", query: "word" });
     await tasksTask("ws-1", "task-1", { kind: "details" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_task", { workspace: "ws-1", id: "task-1", read: { kind: "details" } });
+    await tasksNewBlockers("ws-1", "team-1", "task-6");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_new_blockers", { workspace: "ws-1", team: "team-1", epic: "task-6" });
     await tasksOpen("ws-1");
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_open", { workspace: "ws-1" });
     await tasksMeasure("title", "A title");
@@ -81,12 +85,10 @@ describe("the boards' doors", () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_measure_label", { text: "Copy Edit" });
   });
 
-  it("names the person's writes by the workspace alone, and a read of the caller's own team by none", async () => {
+  it("names the person's writes by the workspace alone", async () => {
     const op: Op = { kind: "change", id: "task-1", changes: [] };
     await tasksIntent({ workspace: "ws-1" }, asker, [], op);
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: { workspaceId: "ws-1", team: null, pane: null }, asker, roster: [], op });
-    await tasksRead(source, asker, null, { kind: "brief" });
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, asker, team: null, read: { kind: "brief" } });
   });
 
   it("subscribes a channel whose messages reach the page", async () => {

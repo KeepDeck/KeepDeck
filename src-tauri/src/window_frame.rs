@@ -31,7 +31,7 @@ use crate::terminal_core::TerminalCore;
 
 /// The label of the app's one window: the one Tauri gives a window
 /// tauri.conf.json does not name, and capabilities/default.json grants.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Where the log says why the window, or a reading, did not come.
 const LOG: &str = "window-frame";

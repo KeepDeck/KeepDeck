@@ -2,6 +2,7 @@ mod agents;
 mod apps;
 mod arrangement;
 mod asker;
+mod banners;
 mod app_updater;
 mod artifacts;
 mod bridge;
@@ -447,6 +448,8 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            menu::menu_show_tasks,
+            banners::banner_show,
             pointer::pointer_in_window,
             pointer::pointer_on_window,
             pointer::double_click_interval,
@@ -478,7 +481,9 @@ fn compose<R: tauri::Runtime>(
             tasks::tasks_intent,
             tasks::tasks_read,
             tasks::tasks_find,
+            tasks::tasks_search,
             tasks::tasks_task,
+            tasks::tasks_new_blockers,
             tasks::tasks_measure,
             tasks::tasks_measure_label,
             tasks::tasks_status,
@@ -578,6 +583,7 @@ fn compose<R: tauri::Runtime>(
             history::index_prune,
             history::index_search,
             history::index_lookup,
+            history::index_mentions,
             recent_projects::recent_projects,
             plugins_sqlite::plugins_sqlite_query,
             plugins_fs_write::plugins_fs_write_mkdir,
@@ -603,6 +609,7 @@ fn compose<R: tauri::Runtime>(
             roles::roles_admit,
             roles::roles_carry,
             roles::roles_open,
+            roles::roles_board_runners,
             roles::roles_preview,
             roles::roles_reassign,
             roles::roles_spawn,

@@ -143,10 +143,11 @@ describe("the design tokens", () => {
     expect(app).toContain('import "@fontsource-variable/inter";');
   });
 
-  it("keep --kd-text-3, the floor for readable text, readable on a tile and a hover", () => {
+  it("keep --kd-text-3, the floor for readable text, readable on every surface it stands on", () => {
     const text3 = declared(tokens, "--kd-text-3");
-    expect(contrast(text3, declared(tokens, "--kd-tile"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(text3, declared(tokens, "--kd-hover"))).toBeGreaterThanOrEqual(4);
+    for (const surface of ["--kd-tile", "--kd-float", "--kd-hover", "--kd-selected"]) {
+      expect(contrast(text3, declared(tokens, surface)), surface).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("paint every terminal on the tile, in the status palette's hues", () => {

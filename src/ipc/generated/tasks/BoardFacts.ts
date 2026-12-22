@@ -19,6 +19,10 @@ statuses: Array<TaskStatus>,
  */
 open: Array<TaskStatus>,
 /**
+ * The ones work is under way in.
+ */
+underWay: Array<TaskStatus>,
+/**
  * Every priority, highest first, and the one a task gets unasked.
  */
 priorities: Array<TaskPriority>, defaultPriority: TaskPriority,

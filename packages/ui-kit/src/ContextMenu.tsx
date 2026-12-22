@@ -13,6 +13,7 @@
  */
 import { useId, useRef } from "react";
 import { createPortal } from "react-dom";
+import type { FocusHow } from "./focusShown";
 import { MenuList, type MenuAction } from "./MenuButton";
 import { useAwayClose } from "./useAwayClose";
 
@@ -43,9 +44,9 @@ export function ContextMenu({ at, actions, ariaLabel, onClose }: ContextMenuProp
   };
   useAwayClose(true, close, anchorRef, listRef);
 
-  const closeAndRestore = () => {
+  const closeAndRestore = (how?: FocusHow) => {
     close();
-    returnTo.current?.focus();
+    returnTo.current?.focus(how);
   };
 
   return (

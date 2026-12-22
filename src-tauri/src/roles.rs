@@ -123,6 +123,12 @@ pub async fn roles_open(state: State<'_, RolesState>, held: Vec<Seat>) -> Result
     Ok(judged(&state, |roles| roster::open_to(roles, &held)).await)
 }
 
+/// Who runs the board of a team holding `held`, whoever is spoken to first.
+#[tauri::command]
+pub async fn roles_board_runners(state: State<'_, RolesState>, held: Vec<Seat>) -> Result<Judged<Vec<Seat>>, ()> {
+    Ok(judged(&state, |roles| roster::board_runners(roles, &held)).await)
+}
+
 /// What a role made under `label` at `place` would come to, as the folder
 /// stands: the id and pseudonym it would take, or the create's refusal —
 /// nothing with no catalog this run.

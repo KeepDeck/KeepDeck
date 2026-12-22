@@ -8,6 +8,7 @@
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Role } from "../ipc/generated/roles/Role";
 import { CAPABILITY_WORDS } from "./roleCatalogWords";
+import { sentence } from "./sentence";
 import type { RoleDraft } from "./teamRolesView";
 
 const isPower = (key: string): key is Capability => Object.prototype.hasOwnProperty.call(CAPABILITY_WORDS, key);
@@ -53,9 +54,8 @@ export function grantsView(draft: RoleDraft, role: Role | null): GrantsView {
   const drafted = draft.grants;
   const granted = drafted ?? role?.grants ?? [];
   const rows = POWERS.map((power): GrantRow => {
-    const words = CAPABILITY_WORDS[power];
     const ticked = granted.includes(power);
-    return { power, label: words.charAt(0).toUpperCase() + words.slice(1), ticked, flipped: drafted === null ? null : withGrant(drafted, power, !ticked) };
+    return { power, label: sentence(CAPABILITY_WORDS[power]), ticked, flipped: drafted === null ? null : withGrant(drafted, power, !ticked) };
   });
   return { rows, hint: drafted === null ? BUILT_IN_GRANTS_HINT : GRANTS_HINT };
 }

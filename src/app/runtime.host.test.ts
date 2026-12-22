@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
+import { BANNER_OPENED_EVENT } from "../ipc/notify";
 import { useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
@@ -32,5 +33,16 @@ describe("the page on the host", () => {
     });
     expect(added.kind).toBe("accepted");
     await host().until("the agent bound its conversation", () => runtime.deckStore.getSnapshot().workspaces[0]?.panes[0]?.session !== undefined, 15_000);
+  });
+
+  it("hears of system banners opened while it lives, and no longer", async () => {
+    const asked = (command: string) =>
+      host().tape.some(({ way, line }) => way === "page →" && line.startsWith(`{"cmd":"plugin:event|${command}"`) && line.includes(`"event":"${BANNER_OPENED_EVENT}"`));
+    deck = await startDeck(host());
+    await host().until("the page listens to banners", () => asked("listen"));
+    expect(asked("unlisten")).toBe(false);
+    deck.dispose();
+    deck = null;
+    await host().until("the page stops listening", () => asked("unlisten"));
   });
 });

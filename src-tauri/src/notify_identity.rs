@@ -1,6 +1,9 @@
 //! Make sure the OS can tell who posts our notification banners. macOS only —
 //! `lib.rs` compiles this module solely for that target.
 //!
+//! Banners go out by our own sender (`banners`), as this process; the plugin
+//! is the fallback, for a banner ours could not send. All below is about it.
+//!
 //! The stack under `tauri-plugin-notification` cannot post as itself:
 //! `mac-notification-sys` swizzles `NSBundle.bundleIdentifier` and answers with
 //! whatever `set_application` accepted, and the banner's icon is that bundle's

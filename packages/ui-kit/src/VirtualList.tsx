@@ -1,6 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { marksOf, type ChangeMarks } from "./listMotion";
 import { foldSpacer } from "./foldMotion";
+import type { FocusHow } from "./focusShown";
 import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pinAfterScroll } from "./followEnd";
 import { useFoldMotion } from "./useFoldMotion";
 import { useFocusHandoff } from "./useFocusHandoff";
@@ -48,6 +49,19 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * it on every render would pull the list back from wherever the person
    * scrolled to. */
   revealKey?: string | null;
+  /** Which asking for `revealKey` this is, for a list that may be asked for
+   * the same item twice: another number reveals it again. */
+  revealNth?: number;
+  /** Reveal an item by its start: its top at the view's top, for one that
+   * may be taller than the view and is read from its first line. Absent,
+   * the list scrolls just enough. */
+  revealAt?: "start";
+  /** The item to give the keyboard: revealed, and focused once it is
+   * mounted — on its control marked `data-item-focus`, else its first. A
+   * new object is a new ask; `onItemFocused` says it was carried out, or
+   * that the item is not in the list, and the consumer takes it back. */
+  focusItem?: { key: string; how: FocusHow } | null;
+  onItemFocused?: () => void;
   /** A heading pinned over the list's top edge, drawn from the first row
    * in view — a grouped list's "which group am I in". Items are placed
    * absolutely, so CSS `position: sticky` cannot reach one of them; this
@@ -78,6 +92,11 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * chat holds it. Scrolled away from the end, an addition moves nothing.
    * The person's own change (`easeKey`) stays where its fold holds it. */
   followEnd?: boolean;
+  /** Told whether the view stands at the list's foot, each time the answer
+   * changes — the same answer `followEnd` follows by, so a row followed is
+   * never reported as left behind while it is measured. Nothing is said
+   * while the list does not follow. */
+  onFootChange?: (atFoot: boolean) => void;
 }
 
 /**
@@ -128,11 +147,16 @@ export function VirtualList<T>({
   id,
   onReachEnd,
   revealKey = null,
+  revealNth,
+  revealAt,
+  focusItem = null,
+  onItemFocused,
   sticky,
   easeKey,
   spacer,
   item,
   followEnd = false,
+  onFootChange,
 }: VirtualListProps<T>) {
   const RowContent = useMemo(() => rowContentOf<T>(), []);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -167,16 +191,16 @@ export function VirtualList<T>({
   useFocusHandoff(scrollRef);
 
   const { atEnd, reveal, revealEnd } = rowWindow;
-  useFollowEnd(scrollRef, followEnd, items, marks.eased, revealEnd);
+  useFollowEnd(scrollRef, followEnd, items, itemKey, marks.eased, revealEnd, onFootChange);
   useEffect(() => {
     if (atEnd) onReachEnd?.();
   }, [atEnd, items.length, onReachEnd]);
 
   // The reveal's render inputs, read through a ref: the effect below is
-  // triggered by a CHANGE of revealKey alone (see the prop), and a render
-  // with the same key must never scroll even when its items changed.
-  const revealRef = useRef({ fold, items, itemKey, reveal });
-  revealRef.current = { fold, items, itemKey, reveal };
+  // triggered by a CHANGE of revealKey or revealNth alone (see the props),
+  // and a render with the same two must never scroll even when its items changed.
+  const revealRef = useRef({ fold, items, itemKey, reveal, revealAt });
+  revealRef.current = { fold, items, itemKey, reveal, revealAt };
   // In the layout phase: the frame painted is already scrolled — a passive
   // effect paints one frame with the cursor out of view first, a stutter
   // on every held arrow key.
@@ -189,9 +213,14 @@ export function VirtualList<T>({
     // first: the reveal reads the final layout, and so must the scroll.
     if (index >= 0) {
       latest.fold.settle();
-      latest.reveal(index);
+      latest.reveal(index, latest.revealAt);
     }
-  }, [revealKey]);
+  }, [revealKey, revealNth]);
+
+  useFocusItem(scrollRef, focusItem, items, itemKey, onItemFocused, (index) => {
+    fold.settle();
+    reveal(index);
+  });
 
   const frame = fold.frame;
   const pinned = usePinnedHeading(
@@ -209,6 +238,8 @@ export function VirtualList<T>({
   // announced.
   const named = { role, "aria-label": ariaLabel, id };
   const spacerIsList = Spacer === "ul";
+  // Only the rows in view are on the page: each says its place in the whole.
+  const placeOf = (index: number) => (Item === "li" ? { "aria-posinset": index + 1, "aria-setsize": items.length } : {});
   return (
     // Focusable by script only — the handoff's landing, never a Tab stop.
     <div
@@ -238,16 +269,18 @@ export function VirtualList<T>({
         }}
         {...(spacerIsList ? named : {})}
       >
+        {/* One list of keyed items, in a fold as out of it: a row that stays is
+            the same element, and the focus on it stays too. */}
         {frame ? (
-          <>
-            {frame.rows
+          [
+            ...frame.rows
               .filter((row) => row.box === null)
               .map((row) => (
-                <Item key={row.key} ref={rowWindow.measure} data-index={row.index} className={item?.className} style={placed(row.top)}>
+                <Item key={row.key} ref={rowWindow.measure} data-index={row.index} {...placeOf(row.index)} className={item?.className} style={placed(row.top)}>
                   <RowContent item={items[row.index]} index={row.index} render={render} />
                 </Item>
-              ))}
-            {frame.boxes.map((box) => (
+              )),
+            ...frame.boxes.map((box) => (
               // One clipping box per place the rows changed: the group
               // unrolls from under its heading, or rolls up into it. CLIP,
               // not hidden: a hidden box is a scroll container, and takes
@@ -256,7 +289,7 @@ export function VirtualList<T>({
                 {frame.rows
                   .filter((row) => row.box === box.segment)
                   .map((row) => (
-                    <Item key={row.key} ref={rowWindow.measure} data-index={row.index} className={item?.className} style={placed(row.top)}>
+                    <Item key={row.key} ref={rowWindow.measure} data-index={row.index} {...placeOf(row.index)} className={item?.className} style={placed(row.top)}>
                       <RowContent item={items[row.index]} index={row.index} render={render} />
                     </Item>
                   ))}
@@ -274,11 +307,11 @@ export function VirtualList<T>({
                     );
                   })}
               </div>
-            ))}
-          </>
+            )),
+          ]
         ) : (
           rowWindow.items.map((slot) => (
-            <Item key={slot.key} ref={rowWindow.measure} data-index={slot.index} className={item?.className} style={placed(slot.start)}>
+            <Item key={slot.key} ref={rowWindow.measure} data-index={slot.index} {...placeOf(slot.index)} className={item?.className} style={placed(slot.start)}>
               <RowContent item={items[slot.index]} index={slot.index} render={render} />
             </Item>
           ))
@@ -301,10 +334,21 @@ function useFollowEnd<T>(
   scrollRef: RefObject<HTMLElement | null>,
   on: boolean,
   items: readonly T[],
+  itemKey: (item: T) => string,
   eased: boolean,
   revealEnd: () => void,
+  onFootChange: ((atFoot: boolean) => void) | undefined,
 ) {
   const atFoot = useRef(false);
+  const told = useRef<boolean | null>(null);
+  const tell = useRef(onFootChange);
+  tell.current = onFootChange;
+  const stand = useCallback((now: boolean) => {
+    atFoot.current = now;
+    if (told.current === now) return;
+    told.current = now;
+    tell.current?.(now);
+  }, []);
   const pinned = useRef(false);
   /** The lowest the view has stood since it was held at the foot. */
   const peak = useRef(0);
@@ -316,26 +360,56 @@ function useFollowEnd<T>(
       const after = pinAfterScroll({ pinned: pinned.current, scrollTop: box.scrollTop, peak: peak.current });
       pinned.current = after.pinned;
       peak.current = after.peak;
-      atFoot.current = footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) });
+      stand(footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) }));
     };
     box.addEventListener("scroll", onScroll, { passive: true });
     return () => box.removeEventListener("scroll", onScroll);
-  }, [on, scrollRef]);
+  }, [on, scrollRef, stand]);
   useLayoutEffect(() => {
     const box = scrollRef.current;
     const kept = holdWhileOff({ on, pinned: pinned.current, atFoot: atFoot.current });
     pinned.current = kept.pinned;
     atFoot.current = kept.atFoot;
     if (!on || !box) return;
-    const changed = seen.current !== items;
+    const before = seen.current;
+    const changed = before !== items;
+    const sameRows = !changed || (before.length === items.length && items.every((item, i) => itemKey(item) === itemKey(before[i])));
     seen.current = items;
-    const followed = followsChange({ on, changed, wasAtFoot: atFoot.current, eased });
+    const followed = followsChange({ on, changed, sameRows, atStart: box.scrollTop <= 0, wasAtFoot: atFoot.current, eased });
     if (followed) revealEnd();
     pinned.current = pinAfterCommit({ pinned: pinned.current, followed, eased: changed && eased });
     // `peak` is the scroll events' alone: the list commits inside a scroll
     // event, before the handler hears it, and a commit writing it would
     // hide the very move up the handler is there to see.
-    atFoot.current = footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) });
+    stand(footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) }));
+  });
+}
+
+/** `focusItem` carried out: the item revealed once per ask, and its control
+ * focused at the first commit that has it — the window mounts a row far away
+ * only after the scroll. */
+function useFocusItem<T>(
+  scrollRef: RefObject<HTMLElement | null>,
+  ask: { key: string; how: FocusHow } | null,
+  items: readonly T[],
+  itemKey: (item: T) => string,
+  onDone: (() => void) | undefined,
+  reveal: (index: number) => void,
+) {
+  const revealed = useRef<typeof ask>(null);
+  useLayoutEffect(() => {
+    if (ask === null) return;
+    const index = items.findIndex((item) => itemKey(item) === ask.key);
+    if (index < 0) return onDone?.();
+    if (revealed.current !== ask) {
+      revealed.current = ask;
+      reveal(index);
+    }
+    const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
+    const control = row?.querySelector<HTMLElement>("[data-item-focus]") ?? row?.querySelector<HTMLElement>("button, a[href]");
+    if (!control) return;
+    control.focus({ ...ask.how, preventScroll: true });
+    onDone?.();
   });
 }
 

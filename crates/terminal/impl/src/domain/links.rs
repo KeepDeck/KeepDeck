@@ -17,12 +17,17 @@
 //!   line, past the spaces it is indented by, resumes with one ([`seam`]).
 //!   The indent is not the link's. A line too long to store whole goes on in
 //!   the next too. No more than [`SEAMED`] lines are read together.
+//! - **A reference** the app knows by its looks ([`FindReferences`]), where
+//!   it is no part of a URL or a path. It is short, and one cut wrong is
+//!   another whole one: it is read across lines only where the terminal
+//!   itself goes on, never across a program's own wrap, and one such a wrap
+//!   may have cut — a digit goes on below it — is none.
 //!
 //! The link under a cell is the hyperlink first, then the text's
 //! ([`link_at`]); one under the pointer is exact, one a click opens forgives
 //! a cell either side ([`PAD`]).
 
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 
 use keepdeck_vt::{LineNo, LineText, ShownRow, Toward, VtEmulator};
 use serde::Serialize;
@@ -40,7 +45,13 @@ pub enum LinkKind {
     /// A file: its path, absolute, from home (`~`) or from the pane's
     /// working directory.
     Path,
+    /// Something of the app's own, named in the text: its name.
+    Reference,
 }
+
+/// Where a text names what the app refers to: the bytes of each name, in
+/// order.
+pub type FindReferences = fn(&str) -> Vec<Range<usize>>;
 
 /// A link to open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -98,7 +109,7 @@ pub fn detect(text: &str) -> Vec<Detected> {
 /// `:line(:col)`.
 pub fn target(kind: LinkKind, text: &str) -> String {
     match kind {
-        LinkKind::Url => text.to_owned(),
+        LinkKind::Url | LinkKind::Reference => text.to_owned(),
         LinkKind::Path => {
             let cut = text
                 .char_indices()
@@ -162,10 +173,51 @@ fn seam(upper: &Piece, lower: &Piece, cols: usize) -> Option<usize> {
     (full && ends && resumes).then_some(indent)
 }
 
-/// The URLs and paths in line `line`'s text and in the lines it goes on
-/// from and into across the seams of a terminal `cols` wide ([`seam`]) — no
-/// more than [`SEAMED`] lines, `line` among them — by cell.
-pub fn around(screen: &mut VtEmulator, line: LineNo, cols: usize) -> Vec<Found> {
+/// The references `find` names in `pieces`, whose texts joined are `joined`,
+/// each from its byte of `starts`: asked of each stretch of lines the
+/// terminal itself goes on through. One that ends where a program wrapped
+/// its line, over a digit, is left out: its number may go on there.
+fn references(
+    pieces: &[Piece],
+    starts: &[usize],
+    joined: &str,
+    find: FindReferences,
+) -> Vec<Detected> {
+    let mut found = Vec::new();
+    let mut first = 0;
+    while first < pieces.len() {
+        let next = (first + 1..pieces.len())
+            .find(|&at| !pieces[at].continues)
+            .unwrap_or(pieces.len());
+        let start = starts[first];
+        let end = starts.get(next).copied().unwrap_or(joined.len());
+        let text = joined[start..end].trim_end_matches(' ');
+        let goes_on = at(joined, end).is_some_and(|ch| ch.is_ascii_digit());
+        found.extend(
+            find(text)
+                .into_iter()
+                .filter(|name| !(goes_on && name.end == text.len()))
+                .map(|name| Detected {
+                    start: start + name.start,
+                    end: start + name.end,
+                    kind: LinkKind::Reference,
+                }),
+        );
+        first = next;
+    }
+    found
+}
+
+/// The URLs, the paths and the references `find` names in line `line`'s text
+/// and in the lines it goes on from and into across the seams of a terminal
+/// `cols` wide ([`seam`]) — no more than [`SEAMED`] lines, `line` among
+/// them — by cell.
+pub fn around(
+    screen: &mut VtEmulator,
+    line: LineNo,
+    cols: usize,
+    find: FindReferences,
+) -> Vec<Found> {
     // From the line up, then down from it.
     let mut pieces: Vec<Piece> = Vec::new();
     screen.scan(line, Toward::Older, |at, text| {
@@ -211,7 +263,16 @@ pub fn around(screen: &mut VtEmulator, line: LineNo, cols: usize) -> Vec<Found> 
         starts.push(joined.len());
         joined.push_str(&piece.text[piece.indent..]);
     }
-    let detected = detect(&joined);
+    let mut detected = detect(&joined);
+    let named: Vec<Detected> = references(&pieces, &starts, &joined, find)
+        .into_iter()
+        .filter(|name| {
+            !detected
+                .iter()
+                .any(|link| name.start < link.end && name.end > link.start)
+        })
+        .collect();
+    detected.extend(named);
     if detected.is_empty() {
         return Vec::new();
     }

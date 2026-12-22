@@ -216,7 +216,7 @@ export async function handleMcpLine(
       }
       if (outcome.ok) {
         return resultReply(line, {
-          content: [{ type: "text", text: JSON.stringify(outcome.value, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(outcome.value) }],
           isError: false,
         });
       }

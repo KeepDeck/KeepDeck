@@ -3,12 +3,15 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { log } from "./log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
- * System (OS) notifications — the thin wrapper over
- * `tauri-plugin-notification`. The OS's grant state is re-read on every use
+ * System (OS) notifications — the app's own sender (`banners.rs`), whose
+ * banner says when it is opened, over `tauri-plugin-notification`, which
+ * holds the permission and sends what the app cannot. The OS's grant state is re-read on every use
  * (it is the OS's fact, not ours — the user can flip it in System Settings
  * mid-run, and a cached boolean would keep banners dead after a grant while
  * the settings page truthfully shows "allowed"). What IS cached is the
@@ -41,11 +44,32 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   return notificationPermissionGranted();
 }
 
-/** Post a system banner. Fire-and-forget: a failure (or denied permission)
- * is logged, never thrown — the in-app center is the fallback record. */
-export function sendSystemNotification(title: string, body?: string): void {
-  void ensureNotificationPermission().then((granted) => {
+/** The event a banner opened is told by, its id the payload — the IPC
+ * contract with `src-tauri/src/banners.rs` (OPENED_EVENT). */
+export const BANNER_OPENED_EVENT = "deck://banner-opened";
+
+/** Hear each banner the person opens, by the id it was sent under; resolves
+ * to an unlisten fn. A banner the plugin sent is never told of. */
+export function onBannerOpened(handler: (id: string) => void): Promise<() => void> {
+  return listen<string>(BANNER_OPENED_EVENT, ({ payload }) => handler(payload));
+}
+
+/** Whether the app sent the banner itself; false leaves it to the plugin. */
+export function showBanner(id: string, title: string, body?: string): Promise<boolean> {
+  return invoke<boolean>("banner_show", { id, title, body: body ?? null });
+}
+
+/** Post a system banner under `id`, which it is told by when opened.
+ * Fire-and-forget: a failure (or denied permission) is logged, never thrown
+ * — the in-app center is the fallback record. */
+export function sendSystemNotification(id: string, title: string, body?: string): void {
+  void ensureNotificationPermission().then(async (granted) => {
     if (!granted) return;
+    const shown = await showBanner(id, title, body).catch((e) => {
+      log.warn("web:notify", `own banner failed, the plugin sends it: ${errorMessage(e)}`);
+      return false;
+    });
+    if (shown) return;
     try {
       sendNotification(body === undefined ? { title } : { title, body });
     } catch (e) {

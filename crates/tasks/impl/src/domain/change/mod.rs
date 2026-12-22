@@ -17,6 +17,7 @@ use super::blockers::validate_blockers;
 use super::board::{keys, Board};
 use super::family::{parent_problem, Joining};
 use super::ladder::{moved, reachable_statuses};
+use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
 use super::refusal::{CappedField, TaskRefusal};
 use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem, trimmed};
@@ -40,7 +41,12 @@ pub enum TaskChange {
     /// the change lands, so one set meanwhile stays.
     AddBlocker { id: String },
     RemoveBlocker { id: String },
+    /// The whole list, replacing what is there.
     Artifacts { to: Vec<String> },
+    /// One artifact on, last, or off — applied to the list as it stands when
+    /// the change lands, so one attached meanwhile stays.
+    AddArtifact { id: String },
+    RemoveArtifact { id: String },
     /// The whole set, replacing what is there.
     Labels { to: Vec<String> },
     /// One label on, or off — applied to the labels as they stand when the
@@ -132,11 +138,6 @@ pub(super) fn logged(task: &Task, entries: impl IntoIterator<Item = TaskLogEntry
     next.log.extend(entries);
     next.updated = at;
     next
-}
-
-/// A list as one log value: its items joined by commas, or nothing for none.
-pub(super) fn joined(ids: &[String]) -> Option<String> {
-    (!ids.is_empty()).then(|| ids.join(","))
 }
 
 /// Keys as a caller named them: trimmed, each once, the blank ones dropped.
@@ -292,6 +293,15 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             let mut next = logged(task, [entry(at, by, TaskField::Artifacts, joined(&task.artifacts), joined(&ids))], at);
             next.artifacts = ids;
             Ok(Some(next))
+        }
+        TaskChange::AddArtifact { id } => {
+            let mut to = task.artifacts.clone();
+            to.push(id.clone());
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
+        }
+        TaskChange::RemoveArtifact { id } => {
+            let to = task.artifacts.iter().filter(|artifact| *artifact != id).cloned().collect();
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
         }
         TaskChange::Labels { to } => {
             if !may_label(actor, task.assignee.as_deref()) {

@@ -823,6 +823,57 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
     assert!(store.search("brief", &["b2".into()], 10).unwrap().iter().all(|h| h.board == "b2"));
 }
 
+/// `text` with what was found in it between `[` and `]`.
+fn shown(text: &MarkedText) -> String {
+    let mut shown = text.text.clone();
+    for mark in text.marks.iter().rev() {
+        shown.insert(mark.end, ']');
+        shown.insert(mark.start, '[');
+    }
+    shown
+}
+
+#[test]
+fn a_marked_search_tells_the_title_from_the_brief_and_where_each_word_was_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let written = |uid: &str, key: &str, title: &str, body: &str| StoredTask { title: title.into(), body: body.into(), ..task(uid, key) };
+    let mut talked = written("u4", "task-4", "Other", "work");
+    talked.comments = vec![StoredComment { n: 7, at: 1, author: "lead".into(), body: "Парсер, a [parser] of\nlines".into() }];
+    let tasks = vec![
+        written("u1", "task-1", "The parser", "Tokens"),
+        written("u2", "task-2", "Tokens", "The parser\nand its parser"),
+        written("u3", "task-3", "Parser first", "then the parser"),
+        talked,
+        written("u5", "task-5", "Ends in lexer", "rules begin it"),
+    ];
+    let elsewhere = written("u6", "task-1", "The parser", "");
+    seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![elsewhere])]);
+    let mut told = |query: &str| {
+        let hits = store.search_marked(query, "b1", 10).unwrap();
+        let mut told: Vec<_> = hits.iter().map(|hit| (hit.uid.clone(), hit.comment, hit.title.as_ref().map(shown), shown(&hit.text))).collect();
+        told.sort();
+        told
+    };
+    let own = |uid: &str, title: &str, text: &str| (uid.to_string(), None, Some(title.to_string()), text.to_string());
+    assert_eq!(
+        told("parser"),
+        [
+            own("u1", "The [parser]", "Tokens"),
+            own("u2", "Tokens", "The [parser]\nand its [parser]"),
+            own("u3", "[Parser] first", "then the [parser]"),
+            // The text's own brackets are its own.
+            ("u4".to_string(), Some(7), None, "Парсер, a [[parser]] of\nlines".to_string()),
+        ],
+        "of its own board alone"
+    );
+    assert_eq!(told("парс"), [("u4".to_string(), Some(7), None, "[Парсер], a [parser] of\nlines".to_string())]);
+    // Words found as one, over the title's end.
+    assert_eq!(told("lexer-rules"), [own("u5", "Ends in [lexer]", "[rules] begin it")]);
+    assert!(told("").is_empty());
+    assert_eq!(store.search_marked("parser", "b1", 2).unwrap().len(), 2, "at most its limit");
+}
+
 #[test]
 fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     let dir = tempfile::tempdir().unwrap();

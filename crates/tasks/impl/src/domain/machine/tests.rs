@@ -7,6 +7,7 @@ use keepdeck_fsm::Work;
 
 use super::super::change::TaskChange;
 use super::super::create::NewTask;
+use super::super::log::LogAuthor;
 use super::super::model::{Actor, RelationKind, RelationTag, Task, TaskPriority, TaskStatus};
 use super::super::refusal::TaskRefusal;
 use super::super::support::{blocks, board, epic, impl1, lead, link, roster, task};
@@ -228,6 +229,10 @@ fn a_batch_is_taken_whole_or_not_at_all() {
     let (next, effects) = step(&state, ask(2, lead(), change("task-1", batch)));
     assert!(matches!(refused(&effects, 2), Refusal::Task(TaskRefusal::IllegalTransition { .. })), "the second change refuses the whole batch");
     assert_eq!(next, state, "the first change is not kept");
+    let batch = vec![TaskChange::Comment { body: "Done with it.".into() }, TaskChange::Status { to: TaskStatus::Review }];
+    let (next, effects) = step(&state, ask(3, impl1(), change("task-1", batch)));
+    assert!(matches!(refused(&effects, 3), Refusal::Task(_)), "the pool's task is not handed in");
+    assert_eq!(next, state, "a comment sent with a refused move is not added");
 }
 
 #[test]
@@ -587,7 +592,7 @@ fn an_intent_whose_caller_already_heard_it_taken_is_withdrawn_and_the_board_says
     let (state, effects) = reread(&state, read_back(held_by_another, "elsewhere"));
     assert!(effects.is_empty(), "nobody to answer");
     let refusal = Refusal::Task(TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() });
-    assert_eq!(state.notices, [Notice { id: 1, rev: 1, tasks: vec!["task-1".into()], refusal }]);
+    assert_eq!(state.notices, [Notice { id: 1, rev: 1, tasks: vec!["task-1".into()], by: role("impl-1"), asked: AskedAct::Edit, refusal }]);
     assert!(held(&state).unsaved.is_empty());
 }
 
@@ -1087,8 +1092,41 @@ fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
     let (state, effects) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
     assert!(effects.is_empty(), "nobody waits");
     let gone = Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() });
-    let notice = |id| Notice { id, rev: 1, tasks: vec!["task-1".into()], refusal: gone.clone() };
+    let notice = |id| Notice { id, rev: 1, tasks: vec!["task-1".into()], by: role("lead"), asked: AskedAct::Edit, refusal: gone.clone() };
     assert_eq!(state.notices, [notice(1), notice(2)]);
+}
+
+fn role(address: &str) -> LogAuthor {
+    LogAuthor::Role { address: address.into() }
+}
+
+#[test]
+fn a_change_withdrawn_names_who_asked_for_it_and_what_the_person_s_own_too() {
+    let moved = change("task-1", vec![TaskChange::Status { to: TaskStatus::InProgress }, TaskChange::Comment { body: "On it.".into() }]);
+    for (actor, by) in [(impl1(), role("impl-1")), (Actor::User, LogAuthor::Person)] {
+        let state = ready(board(vec![task("task-1")], vec![]));
+        let (mut state, _) = step(&state, ask(1, actor, moved.clone()));
+        for attempt in 0..UNKNOWNS_TOLD {
+            state = wrote(&state, WriteOutcome::Unknown).0;
+            state = step(&state, Event::Resend { id: "run-1/ws-1/1/1".into(), attempt }).0;
+        }
+        let (state, _) = wrote(&state, WriteOutcome::Conflict);
+        let (state, _) = reread(&state, read_back(board(vec![], vec![]), "elsewhere"));
+        let told: Vec<_> = state.notices.iter().map(|notice| (notice.by.clone(), notice.asked)).collect();
+        assert_eq!(told, [(by, AskedAct::Move { to: TaskStatus::InProgress })]);
+    }
+}
+
+#[test]
+fn what_an_intent_asked_for_is_said_in_a_word() {
+    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
+    let ops = [
+        change("task-1", vec![TaskChange::Comment { body: "Seen.".into() }]),
+        Op::Create { task: NewTask::default(), uid: "uid-new".into() },
+        Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() },
+        Op::Transfer { id: "task-1".into(), teams },
+    ];
+    assert_eq!(ops.each_ref().map(AskedAct::of), [AskedAct::Edit, AskedAct::Create, AskedAct::Duplicate, AskedAct::Transfer]);
 }
 
 #[test]

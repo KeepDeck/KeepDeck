@@ -9,7 +9,11 @@ import type { TaskStatus } from "./TaskStatus";
 /**
  * A task the search found, as a list shows it.
  */
-export type Hit = { matched: Matched, snippet: string, id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>, issuable: boolean,
+export type Hit = { matched: Matched, snippet: string, id: string, title: string, kind?: TaskKind, progress?: EpicProgress, parent?: string, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, blockedBy: Array<string>, labels: Array<string>,
+/**
+ * Whether its reader may start it now ([`may_start`]).
+ */
+issuable: boolean,
 /**
  * How many artifacts it carries.
  */

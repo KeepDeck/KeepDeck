@@ -9,6 +9,7 @@ import type { Delta } from "../../ipc/generated/tasks/Delta";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { TeamFacts } from "../../ipc/generated/tasks/TeamFacts";
 
@@ -19,6 +20,8 @@ export interface HeldBoard {
   /** Every task, by uid. A Delta carries no order, and every list sorts by
    * its own: the queue, or the history. */
   tasks: Readonly<Record<string, TaskView>>;
+  /** Their keys in the order work is handed out in, all teams together. */
+  queue: readonly string[];
   /** Each team with tasks on the board. */
   teams: Readonly<Record<string, TeamFacts>>;
   facts: BoardFacts;
@@ -75,4 +78,23 @@ export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
     byKey.set(board, keys);
   }
   return keys.get(key);
+}
+
+/** The order work is handed out in: by the board's queue, one the queue does
+ * not name after those it does. */
+export function byQueue({ queue }: HeldBoard): (a: string, b: string) => number {
+  const place = new Map(queue.map((key, at) => [key, at]));
+  return (a, b) => (place.get(a) ?? queue.length) - (place.get(b) ?? queue.length);
+}
+
+/** The views of the tasks `keys` name, each found on `board`; a key it does
+ * not hold names none. */
+export function viewsOf(board: HeldBoard, keys: readonly string[]): TaskView[] {
+  return keys.flatMap((key) => taskByKey(board, key) ?? []);
+}
+
+/** The heads of the tasks `keys` name, each found on `board`; a key it
+ * does not hold names none. */
+export function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
+  return viewsOf(board, keys).map((task) => task.head);
 }

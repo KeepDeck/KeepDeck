@@ -84,7 +84,7 @@ export function statsScopeView(
   }
   const idle = panelSpec(tab, repairing).scoped !== true;
   return {
-    label: "Workspaces",
+    label: "Scope",
     value,
     options,
     idle,

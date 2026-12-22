@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, useEffect, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
@@ -540,7 +541,7 @@ describe("UsageStats", () => {
     const menuReply = (docs: UsedWorkspace) => overviewReply({ groups: { workspace: [workspaceGroup(KEEPDECK, sumOf({ input: 9 })), workspaceGroup(docs, sumOf({ input: 1 }))] } });
     figures.snapshot = { reply: menuReply(DOCS), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
-    const menu = () => present(host.querySelector<HTMLButtonElement>('button[aria-label="Workspaces"]'), "the workspace menu");
+    const menu = () => present(pickerNamed("Scope", host), "the workspace menu");
     expect(menu().textContent).toBe("All workspaces");
     expect(figures.asked[0]).toMatchObject({ scope: null });
 

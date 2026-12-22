@@ -11,6 +11,7 @@ import type { CappedField } from "./generated/tasks/CappedField";
 import type { Enabling } from "./generated/tasks/Enabling";
 import type { Hit } from "./generated/tasks/Hit";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
+import type { Matches } from "./generated/tasks/Matches";
 import type { Measure } from "./generated/tasks/Measure";
 import type { NotRead } from "./generated/tasks/NotRead";
 import type { Op } from "./generated/tasks/Op";
@@ -85,22 +86,35 @@ export function tasksIntent(source: WriteSource, asker: Asker, roster: string[],
   return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op });
 }
 
-/** What an agent reads of `team`'s tasks — its own team's for null.
+/** What an agent, of the team's `roster`, reads of its own team's tasks.
  * Refused with a `NotRead`. */
-export function tasksRead(source: WriteSource, asker: Asker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>> {
-  return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), asker, team, read });
+export function tasksRead(source: WriteSource, asker: Asker, roster: string[], read: AgentRead): Promise<Answered<AgentAnswer>> {
+  return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), asker, roster, read });
 }
 
-/** An agent's search of `team`'s tasks — its own team's for null. Refused
- * with a `NotRead`. */
-export function tasksFind(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>> {
-  return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, team, search });
+/** A search of its own team's tasks by an agent of the team's `roster`.
+ * Refused with a `NotRead`. */
+export function tasksFind(source: WriteSource, asker: Asker, roster: string[], search: TaskSearch): Promise<Answered<Hit[]>> {
+  return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, roster, search });
+}
+
+/** A person's search of `workspace`'s tasks, every team's and the closed
+ * ones too, best first. It sees what is saved, and a task's number at once.
+ * Refused with a `NotRead`. */
+export function tasksSearch(workspace: string, query: string): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_search", { workspace, query });
 }
 
 /** What the page reads of the task a person has open. Refused with a
  * `NotRead`. */
 export function tasksTask(workspace: string, id: string, read: PageRead): Promise<Answered<PageAnswer>> {
   return invoke<Answered<PageAnswer>>("tasks_task", { workspace, id, read });
+}
+
+/** The keys a task the person makes now on `team`, under `epic` or none,
+ * could wait on: what the create would take. Refused with a `NotRead`. */
+export function tasksNewBlockers(workspace: string, team: string, epic: string | null): Promise<Answered<string[]>> {
+  return invoke<Answered<string[]>>("tasks_new_blockers", { workspace, team, epic });
 }
 
 /** A capped field as it is typed: kept length, cap, and what it would be

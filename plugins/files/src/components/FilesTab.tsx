@@ -118,7 +118,7 @@ export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
           options={targets}
           value={target}
           onChange={setTarget}
-          ariaLabel="File tree root directory"
+          ariaLabel="File tree root"
         />
         <button
           type="button"

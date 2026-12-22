@@ -23,10 +23,22 @@ export interface WorkspaceView {
    * the dialog (`epicFoldsAfterOn`, which drops the epics the board no
    * longer has); it leaves with the workspace. */
   foldedEpics?: readonly string[];
+  /** The status groups the Tasks list folds away on each team's board, by
+   * team id, by the codes the board names them — a team absent until the
+   * person folds or unfolds one there. An entry leaves with its team. The
+   * list of all teams has its own, by `ALL_TEAMS`. */
+  foldedGroups?: Readonly<Record<string, readonly string[]>>;
+  /** The tasks opened last on this workspace's board, by uid, the latest
+   * first; absent, none was. Written whole by the dialog (`recentAfter`). */
+  recentTasks?: readonly string[];
   /** The stored view's fields this build does not know (a newer
    * revision's) — kept so a save writes them back, never read. */
   extras?: Record<string, unknown>;
 }
+
+/** What the list of every team's tasks is kept by where a team's own is by
+ * its id: no team has it for an id (`mintTeamId`). */
+export const ALL_TEAMS = "all";
 
 export type WorkspaceViewMap = Record<string, WorkspaceView>;
 type HiddenViewField = "minimized" | "suspendedTray";
@@ -41,6 +53,8 @@ function isEmptyView(view: WorkspaceView): boolean {
     view.suspendedTray === undefined &&
     view.teamOpen === undefined &&
     view.foldedEpics === undefined &&
+    view.foldedGroups === undefined &&
+    view.recentTasks === undefined &&
     view.extras === undefined
   );
 }
@@ -69,6 +83,19 @@ export function setViewField<K extends keyof WorkspaceView>(
     return rest;
   }
   return { ...viewByWs, [wsId]: next };
+}
+
+/** The folded groups of one team's board, by its id, or of the list of all,
+ * as the person left them. Folding nothing is a choice too, and is kept. */
+export function foldGroups(viewByWs: WorkspaceViewMap, wsId: string, list: string, groups: readonly string[]): WorkspaceViewMap {
+  return setViewField(viewByWs, wsId, "foldedGroups", { ...viewByWs[wsId]?.foldedGroups, [list]: groups });
+}
+
+/** The view once a team is gone: what it kept of that team goes too. */
+export function forgetTeamFolds(viewByWs: WorkspaceViewMap, wsId: string, teamId: string): WorkspaceViewMap {
+  const { [teamId]: gone, ...rest } = viewByWs[wsId]?.foldedGroups ?? {};
+  if (gone === undefined) return viewByWs;
+  return setViewField(viewByWs, wsId, "foldedGroups", Object.keys(rest).length > 0 ? rest : undefined);
 }
 
 /** Add a pane to one hidden-placement set, and end the maximize it held.

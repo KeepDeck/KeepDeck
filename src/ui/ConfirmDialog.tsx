@@ -14,6 +14,9 @@ interface ConfirmDialogProps {
   /** Style the confirm button as destructive (red) for irreversible actions,
    * and default focus to Cancel so Enter/Esc don't trigger it. */
   destructive?: boolean;
+  /** The confirm waits: what it would do is still being read, or it is on
+   * its way. */
+  confirmDisabled?: boolean;
   /** Extra content between the message and the actions (e.g. an opt-in
    * checkbox); optional so plain confirm/notice dialogs stay unchanged. */
   children?: ReactNode;
@@ -50,6 +53,7 @@ export function ConfirmDialog({
   confirmLabel = "OK",
   cancelLabel,
   destructive,
+  confirmDisabled,
   children,
   secondaryAction,
   onConfirm,
@@ -114,7 +118,7 @@ export function ConfirmDialog({
             </button>
           ))}
           {destructive ? (
-            <DestructiveButton onClick={onConfirm} autoFocus={!hasCancel}>
+            <DestructiveButton onClick={onConfirm} disabled={confirmDisabled} autoFocus={!hasCancel}>
               {confirmLabel}
             </DestructiveButton>
           ) : (
@@ -122,6 +126,7 @@ export function ConfirmDialog({
               type="button"
               className="form__create"
               onClick={onConfirm}
+              disabled={confirmDisabled}
               autoFocus={!hasCancel}
             >
               {confirmLabel}

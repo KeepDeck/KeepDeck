@@ -36,6 +36,16 @@ pub struct OpenWork {
     pub status: TaskStatus,
 }
 
+/// A blocker link that ties what is handed over to its team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct TeamTie {
+    /// The epic's own task at this end; none for the task handed over itself.
+    pub member: Option<String>,
+    /// The task at the other end, which stays.
+    pub other: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
@@ -85,8 +95,8 @@ pub enum TaskRefusal {
     /// Under the epic, the task would wait on its own epic's close: the epic
     /// already waits on these, which the task comes after.
     CyclicEpic { id: String, ids: Vec<String> },
-    /// An epic closed while work under it is open.
-    EpicHasOpenWork { open: Vec<OpenWork> },
+    /// An epic, `id`, closed while work under it is open.
+    EpicHasOpenWork { id: String, open: Vec<OpenWork> },
     /// A task asked to be made as something that is neither work nor epic.
     BadCreateKind { value: String, allowed: Vec<TaskKind> },
     /// A field past its cap, measured as it would be kept.
@@ -102,7 +112,7 @@ pub enum TaskRefusal {
     NotYoursToTransfer,
     /// A task still linked by blockers to its team: what it waits on, and
     /// what waits on it — a link across teams is not kept.
-    TransferLinked { blockers: Vec<String>, dependants: Vec<String> },
+    TransferLinked { blockers: Vec<TeamTie>, dependants: Vec<TeamTie> },
     /// A task asked to start anywhere but where a task may be made.
     BadCreateStatus { status: String, allowed: Vec<TaskStatus> },
     /// A label that is not a word: empty, too long, or with a character a
@@ -155,7 +165,7 @@ mod tests {
             TaskRefusal::CrossTeamEpic { id: "task-1".into() },
             TaskRefusal::ClosedEpic { id: "task-1".into() },
             TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
-            TaskRefusal::EpicHasOpenWork { open: vec![] },
+            TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![] },
             TaskRefusal::BadCreateKind { value: "x".into(), allowed: vec![] },
             TaskRefusal::FieldCap { field: CappedField::Title, max: 1, length: 2 },
             TaskRefusal::TransferClosed { status: TaskStatus::Done },
@@ -184,10 +194,15 @@ mod tests {
     fn a_refusal_carries_its_data_as_the_page_reads_it() {
         let cap = TaskRefusal::FieldCap { field: CappedField::Comment, max: 4000, length: 4001 };
         assert_eq!(to_value(&cap).unwrap(), json!({ "kind": "field-cap", "field": "comment", "max": 4000, "length": 4001 }));
+        let tied = TaskRefusal::TransferLinked { blockers: vec![TeamTie { member: Some("task-14".into()), other: "task-7".into() }], dependants: vec![TeamTie { member: None, other: "task-3".into() }] };
+        assert_eq!(
+            to_value(&tied).unwrap(),
+            json!({ "kind": "transfer-linked", "blockers": [{ "member": "task-14", "other": "task-7" }], "dependants": [{ "member": null, "other": "task-3" }] })
+        );
         let field = TaskRefusal::NotYoursToAssign { field: TaskField::BlockedBy };
         assert_eq!(to_value(&field).unwrap(), json!({ "kind": "not-yours-to-assign", "field": "blockedBy" }));
-        let open = TaskRefusal::EpicHasOpenWork { open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::InProgress }] };
-        assert_eq!(to_value(&open).unwrap(), json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "in-progress" }] }));
+        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::InProgress }] };
+        assert_eq!(to_value(&open).unwrap(), json!({ "kind": "epic-has-open-work", "id": "task-1", "open": [{ "id": "task-2", "status": "in-progress" }] }));
     }
 
     #[test]

@@ -40,13 +40,23 @@ export interface ViewerTarget {
 export interface SessionViewerProps {
   target: ViewerTarget;
   api: Pick<SessionsBrowserApi, "transcript">;
+  /** Where the failure of a row's links is kept, for a list that names it on
+   * the row. */
+  readFailed?: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  viewSeq: MutableRefObject<number>;
+  /** What the way out says it leads back to. */
+  back: string;
+  onClose(): void;
+  /** What the session may be continued by; absent where it is only read. */
+  continuing?: SessionContinuing;
+}
+
+/** The row's own actions, and the facts they go by. */
+export interface SessionContinuing {
   agents: AgentInfo[];
   presence: ReadonlyMap<string, boolean>;
-  readFailed: Dispatch<SetStateAction<ReadonlySet<string>>>;
-  viewSeq: MutableRefObject<number>;
   /** The team a resume would join — null when no team is asking. */
   team: { cwd: string | null } | null;
-  onClose(): void;
   onResume(row: UnifiedSessionRow): void;
   onFork(row: UnifiedSessionRow): void;
 }
@@ -64,20 +74,17 @@ export interface SessionViewerProps {
 export function SessionViewer({
   target,
   api,
-  agents,
-  presence,
   readFailed: setReadFailed,
   viewSeq,
-  team,
+  back,
   onClose,
-  onResume,
-  onFork,
+  continuing,
 }: SessionViewerProps) {
   /** The ROW's verdict about its handles: marked together, because the first
    * must not read as alive when its spare has just refused too. */
   const markLinks = useCallback(
     (links: readonly string[], failed: boolean) => {
-      setReadFailed((current) => {
+      setReadFailed?.((current) => {
         const next = new Set(current);
         for (const link of links) {
           if (failed) next.add(link);
@@ -143,24 +150,26 @@ export function SessionViewer({
           type="button"
           className="browser__back"
           onClick={onClose}
-          title="Back to the sessions list"
-          aria-label="Back to the sessions list"
+          title={back}
+          aria-label={back}
         >
           <BackIcon />
           <span className="browser__backlabel">
             {target.title ?? target.sessionId}
           </span>
         </button>
-        <SessionRowActions
-          row={target.row}
-          agents={agents}
-          dirMissing={
-            target.row.cwd !== "" && !dirPresent(presence, target.row.cwd)
-          }
-          team={team}
-          onResume={onResume}
-          onFork={onFork}
-        />
+        {continuing && (
+          <SessionRowActions
+            row={target.row}
+            agents={continuing.agents}
+            dirMissing={
+              target.row.cwd !== "" && !dirPresent(continuing.presence, target.row.cwd)
+            }
+            team={continuing.team}
+            onResume={continuing.onResume}
+            onFork={continuing.onFork}
+          />
+        )}
       </div>
       <div
         className="browser__viewer-body"

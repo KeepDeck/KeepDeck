@@ -27,6 +27,11 @@ fn line(field: impl Into<LogField>, was: Option<&str>, now: Option<&str>) -> (Lo
     (field.into(), was.map(str::to_owned), now.map(str::to_owned))
 }
 
+/// A link of the task handed over, or of its `member`, with `other`.
+fn tie(member: Option<&str>, other: &str) -> TeamTie {
+    TeamTie { member: member.map(Into::into), other: other.into() }
+}
+
 #[test]
 fn the_task_keeps_its_key_words_and_history_and_is_handed_over_unheld_back_at_todo() {
     let t = Task {
@@ -123,10 +128,10 @@ fn a_transfer_that_names_another_team_than_the_task_s_own_is_refused_and_writes_
 fn live_blocker_links_tie_it_to_its_team_and_the_ones_that_hold_nothing_go() {
     let mut b = board(vec![task("task-1"), in_status("task-2", TaskStatus::InProgress)], vec![blocks("task-2", "task-1")]);
     let before = b.clone();
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec!["task-2".into()], dependants: vec![] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(None, "task-2")], dependants: vec![] }));
     assert_eq!(b, before, "a refused transfer leaves the board as it was");
     let mut b = board(vec![task("task-1"), task("task-3")], vec![blocks("task-1", "task-3")]);
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec!["task-3".into()] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie(None, "task-3")] }));
     // A done blocker and a cancelled dependant hold nothing: it goes, the stale links with it.
     let closed_dependant = Task { status: TaskStatus::Cancelled, updated: 5, ..task("task-3") };
     let mut b = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done), closed_dependant], vec![blocks("task-2", "task-1"), blocks("task-1", "task-3")]);
@@ -182,7 +187,7 @@ fn an_epic_moves_with_every_task_under_it_open_work_back_to_the_start_closed_wor
 #[test]
 fn an_epic_whose_family_is_tied_by_live_links_to_what_stays_is_refused_naming_them() {
     let mut b = board(vec![epic("task-1"), task("task-2"), in_status("task-3", TaskStatus::InProgress)], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-3", "task-2")]);
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec!["task-3".into()], dependants: vec![] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(Some("task-2"), "task-3")], dependants: vec![] }));
     // Both ends inside the family: nothing ties it to what stays.
     let mut inside = board(
         vec![epic("task-1"), task("task-2"), in_status("task-3", TaskStatus::InProgress)],
@@ -218,8 +223,57 @@ fn a_task_moved_alone_leaves_its_epic_and_says_so() {
 fn a_task_is_transferable_by_the_person_when_nothing_live_ties_it() {
     let b = board(vec![task("task-1"), task("task-2"), in_status("task-3", TaskStatus::Done)], vec![blocks("task-1", "task-2")]);
     let at = |id: &str| Arc::clone(b.find(id).unwrap());
-    assert_eq!(transfer_problem(&b, &at("task-1"), &Actor::User), Some(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec!["task-2".into()] }));
+    assert_eq!(transfer_problem(&b, &at("task-1"), &Actor::User), Some(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie(None, "task-2")] }));
     assert_eq!(transfer_problem(&b, &at("task-3"), &Actor::User), Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
     let free = board(vec![task("task-1")], vec![link(RelationTag::Unknown("relates".into()), "uid-task-1", "uid-task-9")]);
     assert_eq!(transfer_problem(&free, &Arc::clone(free.find("task-1").unwrap()), &Actor::User), None);
+}
+
+/// Every kind of transfer there is: after it, each task the plan named stands
+/// where it said, held by no one, and nothing else has moved.
+#[test]
+fn a_transfer_does_what_its_plan_said() {
+    let held = |id: &str, status| Task { status, assignee: Some("impl-1".into()), ..task(id) };
+    let mover = |id: &str, was, lands, holder: Option<&str>, stops| TransferMover { id: id.into(), was, lands, holder: holder.map(str::to_owned), stops };
+    let all = || {
+        board(
+            vec![
+                Task { assignee: Some("lead".into()), ..epic("task-1") },
+                in_status("task-2", TaskStatus::Backlog),
+                held("task-3", TaskStatus::Blocked),
+                held("task-4", TaskStatus::InProgress),
+                held("task-5", TaskStatus::Done),
+                held("task-6", TaskStatus::Review),
+            ],
+            ["task-2", "task-3", "task-4", "task-5"].map(|id| relation(RelationKind::ChildOf, id, "task-1")).to_vec(),
+        )
+    };
+    let whole = TransferPlan {
+        movers: vec![
+            mover("task-1", TaskStatus::Todo, TaskStatus::Todo, Some("lead"), false),
+            mover("task-2", TaskStatus::Backlog, TaskStatus::Backlog, None, false),
+            mover("task-3", TaskStatus::Blocked, TaskStatus::Todo, Some("impl-1"), true),
+            mover("task-4", TaskStatus::InProgress, TaskStatus::Todo, Some("impl-1"), true),
+            mover("task-5", TaskStatus::Done, TaskStatus::Done, Some("impl-1"), false),
+        ],
+        leaves_epic: None,
+    };
+    let under = TransferPlan { movers: vec![mover("task-4", TaskStatus::InProgress, TaskStatus::Todo, Some("impl-1"), true)], leaves_epic: Some("task-1".into()) };
+    let alone = TransferPlan { movers: vec![mover("task-6", TaskStatus::Review, TaskStatus::Todo, Some("impl-1"), true)], leaves_epic: None };
+    for (id, said) in [("task-1", whole), ("task-4", under), ("task-6", alone)] {
+        let before = all();
+        assert_eq!(transfer_plan(&before, before.find(id).unwrap()), said, "{id}");
+        let mut after = all();
+        hand(&mut after, id, &lead()).unwrap();
+        for task in before.tasks() {
+            let now = after.find(&task.id).unwrap();
+            match said.movers.iter().find(|mover| mover.id == task.id) {
+                Some(mover) => assert_eq!((now.team_id.as_str(), now.status, now.assignee.as_deref()), ("team-2", mover.lands, None), "{id}: {}", task.id),
+                None => assert_eq!(now, task, "{id}: {} stays", task.id),
+            }
+            let epic_was = before.epic_of(task).map(|epic| epic.id.clone());
+            let left = task.id == id && said.leaves_epic.is_some();
+            assert_eq!(after.epic_of(now).map(|epic| epic.id.clone()), if left { None } else { epic_was }, "{id}: the epic of {}", task.id);
+        }
+    }
 }

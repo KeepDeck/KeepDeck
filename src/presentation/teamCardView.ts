@@ -65,6 +65,8 @@ export const TEAM_CARD_WORDS = {
   card: (name: string) => `Team ${name}`,
   /** How many agents are on the team. */
   agents: (size: number) => (size === 0 ? "No agents" : `${size} agent${size === 1 ? "" : "s"}`),
+  /** The tasks line's tip: what a press on it opens. */
+  board: (name: string) => `Open ${name}'s board`,
   openHint: "Open the team — double-click to rename",
 } as const;
 

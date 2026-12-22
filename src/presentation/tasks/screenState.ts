@@ -1,83 +1,206 @@
 /**
  * The dialog's screen as a state machine with no React in it: which
- * team, whether the form or the wide view is up,
- * which status group a drag hovers — and every transition between them,
- * with the effects a transition owes the outside (the open task to set,
- * the dialog to close). The hook holds one state and applies what this
- * answers; it decides nothing.
+ * team, whether the form or the wide view is up, what is open over the
+ * open task, which status group a drag hovers — and every transition
+ * between them, with the effects a transition owes the outside (the open
+ * task to set, the dialog to close). The hook holds one state and applies
+ * what this answers; it decides nothing.
  */
+import type { BoundSessionRow } from "../../domain/journal";
+import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
+import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { escapeTarget, selectionAfterClick } from "./dialogState";
-import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
+import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
+import type { FocusTarget } from "./focusTarget";
+import { NO_QUERY, isQuery, queryShowing, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
+import type { FilterKind, FormPick, PaletteKind } from "./picks";
+import type { TaskDetailView } from "./taskDetailView";
+import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
 
+/** What opens over the open task, one at a time: a palette to pick from,
+ * the copy's confirm (a stray click must not make a task), the transfer:
+ * the pick of a team, then its confirm on the team picked, or the transcript
+ * of a session the task is named in. */
+export type CardLayer =
+  | { kind: "palette"; palette: PaletteKind }
+  | { kind: "duplicate" }
+  | { kind: "transfer"; team: string | null }
+  | { kind: "session"; row: BoundSessionRow };
+
+/** What is open on the task `id`, found and not opened: a window of its
+ * card, or with null the choice of what to do with it. */
+export interface FoundLayer {
+  kind: "found";
+  id: string;
+  layer: CardLayer | null;
+}
+
+/** What a new task was begun as before its form is up: the epic it goes in,
+ * and what the person said of it in the spotlight. */
+export interface NewTaskBegun {
+  epic: string | null;
+  said?: { as: TaskKind; title: string };
+}
+
+/** What opens over the dialog with no task of its own: a pick of the
+ * new-task form, the pick of what the list is narrowed to, of the team
+ * whose board is shown, or of the one a new task goes to, the spotlight, with
+ * the text it opens on, or what is
+ * done there with a task it found. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | { kind: "spotlight"; text: string } | FoundLayer;
+
+/** What is open, and over which task: null for one that is over none. `back`
+ * is on one opened from the spotlight: the text that stood in it, to go back
+ * to. */
+export type OpenLayer = ({ task: string; layer: CardLayer } | { task: null; layer: BoardLayer }) & { back?: string };
+
+/** The layer as the card draws it: the transfer's team with its name, null
+ * while it is being picked. */
+export type ShownLayer =
+  | Exclude<CardLayer, { kind: "transfer" }>
+  | { kind: "transfer"; team: TaskDetailView["transfer"]["options"][number] | null };
+
 export interface ScreenState {
-  /** The team they picked; the team on screen is `teamOnScreen`'s call. */
-  chosenTeam: string | null;
+  /** What they picked, a team or all; what is on screen is `teamOnScreen`'s
+   * call. */
+  chosenTeam: TeamChoice | null;
   /** The new-task form is up. */
   composing: boolean;
-  /** The epic the form was opened in (an epic card's "new task in the
-   * epic"), picked for it; null for a form opened on its own. */
-  composeEpic: string | null;
+  /** The team the form was opened for — read through [`formTeamOf`]. */
+  composeTeam: string | null;
+  /** The task the form was opened over, given back when it is left; null
+   * for none, or once another came on screen by itself. */
+  composeOver: string | null;
+  /** The task just made, whose card says what to do next, until another
+   * opens — read through [`toHandOver`]. */
+  made: { id: string; assignee: string | null } | null;
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
+  /** The one thing open over the dialog, and the task it was opened over —
+   * read through [`layerOn`], over another task it is not open,
+   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`], [`newTaskBegunOn`],
+   * [`spotlightText`] and [`foundOn`]. */
+  layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
   /** The open task's activity (its changes) opened under its heading —
    * a reading posture for the dialog's life, kept from task to task. */
   activityOpen: boolean;
-  /** What the views narrow to, and the team whose board it was set on —
+  /** What the views narrow to, and the list it was set on, a team's or that
+   * of all (`choiceKey`) —
    * read through [`queryOn`]: another team's board shows unnarrowed, its
    * labels being its own, however it came on screen (a pick, or a link to
    * one of its tasks). */
   query: TaskQuery;
   queryTeam: string | null;
+  /** What is shut while the list is narrowed: status groups and, by uid,
+   * epics. All start open at each change of the query, and the person's kept
+   * folds are not touched. */
+  queryFolds: ReadonlySet<string>;
+  /** How many times one of these was shut or opened by hand. */
+  queryFoldTurns: number;
+  /** The tasks opened from one another's cards — read through `trailOn`. It
+   * is this chain's alone: any other way to a task ends it. */
+  trail: Trail | null;
   /** The restore's confirm is up: a stray click never replaces the
    * database — only a confirmed one does. */
   restoring: boolean;
 }
 
+const NOTHING_SHUT: ReadonlySet<string> = new Set();
+
 export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
   composing: false,
-  composeEpic: null,
+  composeTeam: null,
+  composeOver: null,
+  made: null,
   wide: false,
+  layer: null,
   hover: null,
   query: NO_QUERY,
   queryTeam: null,
+  queryFolds: NOTHING_SHUT,
+  queryFoldTurns: 0,
   activityOpen: false,
+  trail: null,
   restoring: false,
 };
 
-/** The screen a dialog opens on: the team the stage has open is the
- * choice it starts from — the person was looking at that team. Null
- * at the cards level, and the board falls back to the first team. */
-export function initialScreen(stageTeam: string | null): ScreenState {
-  return { ...INITIAL_SCREEN, chosenTeam: stageTeam };
+/** The screen a dialog opens on: its choice is what the board starts on
+ * (`startingTeam`); null, and the board falls back to the first team. `place`
+ * is the one gone back to there (`placeToOpen`): its open task is not the
+ * screen's to hold. */
+export function initialScreen(startsOn: TeamChoice | null, place: BoardPlace | null = null): ScreenState {
+  if (place === null) return { ...INITIAL_SCREEN, chosenTeam: startsOn };
+  return { ...INITIAL_SCREEN, chosenTeam: place.shown, wide: place.wide, query: place.query, queryTeam: choiceKey(place.shown) };
 }
 
 export type ScreenAction =
-  /** A row was clicked; `open` is the task open now, if any. */
-  | { type: "row"; id: string; open: string | null }
+  /** A row was clicked, or walked to; `open` is the task open now, if any.
+   * `from` the card when it was there that the person asked. */
+  | { type: "row"; id: string; open: string | null; from?: "card" }
+  /** A link on the card of `from` was pressed, at `place`: its task opens. */
+  | { type: "follow"; from: string; place: TrailPlace; to: { id: string; uid: string } }
+  /** Back or forward along the trail, to its stop `at` (`trailTarget`). */
+  | { type: "walk"; at: number; id: string }
   /** Put the open task away. */
-  | { type: "close" }
-  /** The form, opened on its own or in an epic. */
-  | { type: "compose"; epic?: string }
-  | { type: "cancelCompose" }
-  /** The + Task button: opens the form, or closes it when it is up. */
-  | { type: "toggleCompose" }
+  | { type: "close"; open: string | null }
+  /** The form comes up over the task `open`, or over none, for `team`. */
+  | { type: "compose"; open: string | null; team: string }
+  /** The form is put away; what becomes of its draft is not the screen's. */
+  | { type: "leaveCompose" }
   | { type: "toggleWide"; detailOpen: boolean }
   | { type: "narrow" }
-  | { type: "escape"; detailOpen: boolean }
-  | { type: "team"; id: string }
+  /** Something opens over the dialog, in place of what was. */
+  | ({ type: "openLayer" } & OpenLayer)
+  | { type: "closeLayer" }
+  /** From a window opened there, back to the spotlight; from one of a found
+   * task's, first to the choice of what to do with it. */
+  | { type: "back" }
+  /** The task the dialog shows now, or null, and the teams there are
+   * to choose from: what a link, the board or the deck may change, with no
+   * act of the person's in the dialog. */
+  | { type: "shown"; task: { id: string; uid: string } | null; teams: readonly string[] }
+  /** The task `id` is on screen, just asked for: from outside the board, by a
+   * system banner, a pane's chip, a number in a terminal, or by an act here,
+   * which left nothing over it. */
+  | { type: "named"; id: string }
+  | { type: "escape"; open: string | null; layerOpen: boolean }
+  | { type: "team"; to: TeamChoice }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
   | { type: "toggleActivity" }
-  /** A label to narrow to; null, or the one already narrowing, widens. */
-  | { type: "label"; label: string | null }
-  /** A task was created from the form: it opens, the form goes. */
-  | { type: "created"; id: string }
+  /** A row's label to narrow to; the one already narrowing widens. */
+  | { type: "label"; label: string }
+  /** A filter set or taken off by its own control, or from the spotlight:
+   * the list is to be seen. */
+  | { type: "filter"; by: FilterChange }
+  /** What is typed in the search field, or put there from the spotlight to
+   * be seen in the list. */
+  | { type: "text"; text: string; from?: "spotlight" }
+  /** The label and the text both go. */
+  | { type: "clearQuery" }
+  /** A group (its status) or an epic (its uid) of the narrowed list, shut or
+   * opened. */
+  | { type: "queryFold"; key: string }
+  /** The search field is to have the keyboard, or lets it go. */
+  | { type: "find" }
+  | { type: "leaveSearch" }
+  /** The task sent from the form was made, `assignee`'s or nobody's, under
+   * `epic` or none; `typedOn`: the form holds more, typed since. */
+  | { type: "created"; id: string; assignee: string | null; epic: string | null; typedOn: boolean }
+  /** The task `id` was handed over, asked `from` its card or the window of
+   * one found. `open` is the task open by then. */
+  | { type: "transferred"; id: string; from: "card" | "found"; open: string | null }
+  /** A task made on the board of `team` is to be seen in its list: whatever
+   * of the query hides it goes (`queryShowing`). */
+  | { type: "show"; team: string; task: Filtered; searched: { text: string; found: boolean | null } }
   /** The restore's button: its confirm comes up. */
   | { type: "askRestore" }
   | { type: "cancelRestore" }
@@ -88,6 +211,8 @@ export interface ScreenOutcome {
   state: ScreenState;
   /** The task to make the open one — null to open none. Absent: unchanged. */
   focus?: string | null;
+  /** Where the keyboard goes. Absent: it is left where it is. */
+  focusOn?: FocusTarget;
   /** The whole dialog closes. */
   closeDialog?: true;
   /** The person confirmed the restore: run it. */
@@ -95,76 +220,285 @@ export interface ScreenOutcome {
 }
 
 /**
- * The one way in. `onScreen` is the team the board shows as the person
- * acts, null when it shows none: whatever that is becomes their choice
+ * The one way in. `onScreen` is what the board shows as the person acts, a
+ * team or all of them, null when it shows none: whatever that is becomes
+ * their choice
  * from then on, so putting a task away or opening the form never moves
  * the board — a board opened on another team's task by a link used to
  * fall back to the first team the moment the task was put away, and the
  * form on it created into that team. Pinned once, here, before `step`
- * and every transition it delegates to.
+ * and every transition it delegates to. Only `shown` and `named` pin
+ * nothing: they are no act of the person's on the board.
  */
-export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: string | null): ScreenOutcome {
-  return step(onScreen === null || onScreen === state.chosenTeam ? state : { ...state, chosenTeam: onScreen }, action);
+export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: TeamChoice | null): ScreenOutcome {
+  if (action.type === "shown" || action.type === "named") return step(state, action);
+  return step(onScreen === null || choiceKey(onScreen) === choiceKey(state.chosenTeam) ? state : { ...state, chosenTeam: onScreen }, action);
 }
 
 function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
   switch (action.type) {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
-      return { state: { ...state, composing: false, wide: focus === null ? false : state.wide }, focus };
+      const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
+      return { state: { ...state, composing: false, composeOver: null, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus, focusOn };
     }
+    case "follow":
+      // The open task's own number leads nowhere.
+      if (action.to.uid === action.from) return { state };
+      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, action.to.uid) }, focus: action.to.id, focusOn: { at: "card", id: action.to.id } };
+    case "walk":
+      if (state.trail === null) return { state };
+      return { state: { ...state, layer: null, trail: walked(state.trail, action.at) }, focus: action.id, focusOn: { at: "card", id: action.id } };
     case "close":
-      return { state: { ...state, wide: false }, focus: null };
+      return {
+        state: { ...state, layer: null, trail: null, wide: false },
+        focus: null,
+        focusOn: action.open === null ? { at: "list" } : { at: "row", key: action.open },
+      };
     case "compose":
-      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, wide: false }, focus: null };
-    case "cancelCompose":
-      return { state: { ...state, composing: false } };
-    case "toggleCompose":
-      return step(state, { type: state.composing ? "cancelCompose" : "compose" });
+      // The form takes the keyboard to its title.
+      // Up already, it is still over what it was opened over.
+      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, trail: null, wide: false }, focus: null, focusOn: { at: "form" } };
+    case "leaveCompose": {
+      // A pick of the form goes with it.
+      const left = { ...state, composing: false, composeOver: null, layer: null };
+      const over = state.composeOver;
+      return over === null ? { state: left, focusOn: { at: "list" } } : { state: left, focus: over, focusOn: { at: "card", id: over } };
+    }
     case "toggleWide":
       // Wide only with a task to fill the stage.
       return { state: { ...state, wide: action.detailOpen ? !state.wide : false } };
     case "narrow":
       return { state: { ...state, wide: false } };
+    case "openLayer":
+      return { state: { ...state, layer: openedBy(action) } };
+    case "back":
+      return { state: { ...state, layer: backFrom(state) } };
+    case "closeLayer":
+      return { state: { ...state, layer: null }, focusOn: { at: "opener" } };
+    case "shown": {
+      // What was open over another task is gone for good: it does not wait
+      // there for the person to come back. Nor does the trail, when another
+      // task came by itself; none on screen is only a board being read.
+      // The choice of a team goes when there is none left to make, and the
+      // form with the team it is for, what is typed in it being kept. And
+      // what the form was opened over is not given back in another's place.
+      const choiceGoes = (teamPickOpen(state) || newTaskBegunOn(state) !== null) && action.teams.length < 2;
+      const formGoes = state.composing && state.chosenTeam?.kind === "all" && state.composeTeam !== null && !action.teams.includes(state.composeTeam);
+      if (formGoes) return { state: { ...state, composing: false, composeOver: null, layer: null } };
+      const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
+      const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
+      const overGoes = state.composeOver !== null && action.task !== null;
+      const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made.id;
+      if (!layerGoes && !trailGoes && !overGoes && !madeGoes) return { state };
+      return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
+    }
+    case "named":
+      // The form, or a window of the board, would hide the task they asked
+      // for: it gives way, and what is typed in the form is kept. A window of
+      // another task's card goes by `shown`.
+      if (!state.composing && state.layer?.task !== null) return { state };
+      return { state: { ...state, composing: false, composeOver: null, layer: null }, focusOn: { at: "card", id: action.id } };
     case "escape":
-      switch (escapeTarget({ composing: state.composing, wide: state.wide, detailOpen: action.detailOpen })) {
+      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, choiceKey(state.chosenTeam))) })) {
         case "form":
-          return step(state, { type: "cancelCompose" });
+          return step(state, { type: "leaveCompose" });
+        case "layer":
+          return step(state, { type: "closeLayer" });
         case "wide":
           return step(state, { type: "narrow" });
         case "detail":
-          return step(state, { type: "close" });
+          return step(state, { type: "close", open: action.open });
+        case "query":
+          return step(state, { type: "clearQuery" });
         case "dialog":
           return { state, closeDialog: true };
       }
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.id, wide: false }, focus: null };
+      // The form that is up goes with the person to a team, and stays for it
+      // when all are shown next.
+      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
-    case "created":
-      return { state: { ...state, composing: false, wide: false }, focus: action.id };
+    case "created": {
+      // An answer that comes late moves nobody: they left the form, or type
+      // the next task in it.
+      if (!state.composing || action.typedOn) return { state };
+      // Made in the epic whose card the form was opened over, they are still
+      // in it; any other task opens.
+      const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
+      // The epic's card has its own to say; the task's says what comes next.
+      return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? { id: action.id, assignee: action.assignee } : null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+    }
+    case "transferred": {
+      // Late, it closes only what it was asked from: the person may be in
+      // another by then.
+      if (action.from === "card") return action.open === action.id ? step(state, { type: "close", open: action.id }) : { state };
+      const found = foundOn(state);
+      return found?.id === action.id && found.layer?.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
+    }
+    case "show": {
+      // Only the list on screen, and only when the task is one of its: a
+      // filter set on another is not touched unseen.
+      const listsIt = state.chosenTeam?.kind === "all" || state.chosenTeam?.id === action.team;
+      if (!listsIt || state.queryTeam !== choiceKey(state.chosenTeam)) return { state };
+      const query = queryShowing(state.query, action.task, action.searched);
+      const same = query.label === state.query.label && query.assignee === state.query.assignee && query.text === state.query.text;
+      return { state: same ? state : { ...state, query, queryFolds: NOTHING_SHUT } };
+    }
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
-      return { state: { ...state, query: withLabel(queryOn(state, state.chosenTeam), action.label), queryTeam: state.chosenTeam } };
+      return { state: asking(state, withLabel(queryOn(state, choiceKey(state.chosenTeam)), action.label)) };
+    case "filter":
+      return { state: { ...asking(state, { ...queryOn(state, choiceKey(state.chosenTeam)), ...action.by }), ...LIST_IN_SIGHT }, focusOn: { at: "filter" } };
+    case "text": {
+      const narrowed = asking(state, { ...queryOn(state, choiceKey(state.chosenTeam)), text: action.text });
+      return action.from === "spotlight" ? { state: { ...narrowed, ...LIST_IN_SIGHT }, focusOn: { at: "list" } } : { state: narrowed };
+    }
+    case "clearQuery":
+      return { state: asking(state, NO_QUERY), focusOn: { at: "list" } };
+    case "queryFold": {
+      const queryFolds = new Set(state.queryFolds);
+      if (!queryFolds.delete(action.key)) queryFolds.add(action.key);
+      return { state: { ...state, queryFolds, queryFoldTurns: state.queryFoldTurns + 1 } };
+    }
+    case "find":
+      // The form has the head under it. A wide card has too, and narrows.
+      return state.composing ? { state } : { state: { ...state, wide: false }, focusOn: { at: "search" } };
+    case "leaveSearch":
+      // Another object, though nothing in it changed: the keyboard is given
+      // as the dialog is drawn again.
+      return { state: { ...state }, focusOn: { at: "list" } };
     case "askRestore":
       return { state: { ...state, restoring: true } };
     case "cancelRestore":
-      return { state: { ...state, restoring: false } };
+      return { state: { ...state, restoring: false }, focusOn: { at: "opener" } };
     case "confirmRestore":
       // Only a confirm that is up says yes.
-      return state.restoring ? { state: { ...state, restoring: false }, restore: true } : { state };
+      // The button that asked goes with the need for it.
+      return state.restoring ? { state: { ...state, restoring: false }, restore: true, focusOn: { at: "list" } } : { state };
   }
   return { state };
 }
 
-/** The query the board of `teamId` shows: the one set on it, or none — a
- * filter set on another team's board does not follow to this one. */
-export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, teamId: string | null): TaskQuery {
-  return state.queryTeam === teamId ? state.query : NO_QUERY;
+function openedBy({ back, ...opened }: Extract<ScreenAction, { type: "openLayer" }>): OpenLayer {
+  const layer: OpenLayer = opened.task === null ? { task: null, layer: opened.layer } : { task: opened.task, layer: opened.layer };
+  return back === undefined ? layer : { ...layer, back };
+}
+
+/** Nothing over the list: no form, no window, no wide card. */
+const LIST_IN_SIGHT = { composing: false, composeOver: null, layer: null, wide: false } as const;
+
+/** What a step leads back to; what is open stays when it is none. */
+function backFrom(state: ScreenState): OpenLayer | null {
+  const back = state.layer?.back;
+  if (back === undefined) return state.layer;
+  const found = foundOn(state);
+  if (found !== null && found.layer !== null) return { task: null, layer: { ...found, layer: null }, back };
+  return { task: null, layer: { kind: "spotlight", text: back } };
+}
+
+/** The board on screen narrowed by `query`, with nothing shut in it. */
+function asking(state: ScreenState, query: TaskQuery): ScreenState {
+  return { ...state, query, queryTeam: choiceKey(state.chosenTeam), queryFolds: NOTHING_SHUT };
+}
+
+/** Whether the open task was just made and nobody was told of it: not once it
+ * is past the statuses a task is made in, nor once it went to another than
+ * it was made for — whoever did that knows of it. */
+export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead, "id" | "assignee" | "status"> | null, facts: Pick<BoardFacts, "createStatuses">): boolean {
+  return open !== null && state.made?.id === open.id && open.assignee === state.made.assignee && facts.createStatuses.includes(open.status);
+}
+
+/** The query the list `key` (`choiceKey`) shows: the one set on it, or none
+ * — a filter set on another team's board does not follow to this one, nor
+ * from a team's to all of them. */
+export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, key: string | null): TaskQuery {
+  return state.queryTeam === key ? state.query : NO_QUERY;
+}
+
+/** The team the form's task is put on, of those `shown`: the one on screen,
+ * and among all the one the form was opened for. */
+export function formTeamOf(state: Pick<ScreenState, "composeTeam">, shown: readonly ShownTeam[]): ShownTeam | null {
+  if (shown.length === 1) return shown[0];
+  return shown.find((team) => team.id === state.composeTeam) ?? null;
+}
+
+/** What is open over the task on screen, as its card draws it: what was
+ * opened over this very task, and a transfer only while the team picked is
+ * one the task may still go to. */
+export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): ShownLayer | null {
+  if (state.layer === null || state.layer.task === null || state.layer.task !== detail?.id) return null;
+  return shownLayer(state.layer.layer, detail);
+}
+
+/** `layer` as it is drawn over the task `detail`. */
+export function shownLayer(layer: CardLayer, detail: Pick<TaskDetailView, "transfer">): ShownLayer | null {
+  if (layer.kind !== "transfer") return layer;
+  if (layer.team === null) return detail.transfer.options.length === 0 ? null : { kind: "transfer", team: null };
+  const team = detail.transfer.options.find((option) => option.value === layer.team);
+  return team ? { kind: "transfer", team } : null;
+}
+
+/** The act a confirm that is up asks about: what its plan is read for. */
+export function plannedAct(layer: ShownLayer | null): PlannedAct | null {
+  if (layer?.kind === "duplicate") return "copy";
+  return layer?.kind === "transfer" && layer.team !== null ? "transfer" : null;
+}
+
+/** The pick open over the new-task form, while the form is up. */
+export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {
+  const open = state.layer?.task === null ? state.layer.layer : null;
+  return state.composing && open?.kind === "form-pick" ? open.pick : null;
+}
+
+/** The filters the pick that is open offers: one kind, or with null those
+ * not set yet. Undefined while it is not open. */
+export function filterOpen(state: Pick<ScreenState, "layer">): FilterKind | null | undefined {
+  return state.layer?.task === null && state.layer.layer.kind === "filter" ? (state.layer.layer.only ?? null) : undefined;
+}
+
+/** Whether the choice of a team is open. */
+export function teamPickOpen(state: Pick<ScreenState, "layer">): boolean {
+  return state.layer?.task === null && state.layer.layer.kind === "team";
+}
+
+/** What the new task was begun as, while its team is being chosen; else
+ * null. */
+export function newTaskBegunOn(state: Pick<ScreenState, "layer">): NewTaskBegun | null {
+  return state.layer?.task === null && state.layer.layer.kind === "new-task-team" ? state.layer.layer.begun : null;
+}
+
+/** The text the spotlight opens on, while it is open; else null. */
+export function spotlightText(state: Pick<ScreenState, "layer">): string | null {
+  return state.layer?.task === null && state.layer.layer.kind === "spotlight" ? state.layer.layer.text : null;
+}
+
+/** What is open on a task found and not opened, or null. */
+export function foundOn(state: Pick<ScreenState, "layer">): FoundLayer | null {
+  return state.layer?.task === null && state.layer.layer.kind === "found" ? state.layer.layer : null;
+}
+
+/** Whether what is open was opened from the spotlight. */
+export function isStep(state: Pick<ScreenState, "layer">): boolean {
+  return state.layer?.back !== undefined;
+}
+
+/** Whether a window stands over the dialog, over `detail`, the task on
+ * screen, or over `found`, one not opened: Escape is its own then. */
+export function layerOpen(
+  state: Pick<ScreenState, "layer" | "composing">,
+  detail: Pick<TaskDetailView, "id" | "transfer"> | null,
+  found: Pick<TaskDetailView, "transfer"> | null,
+): boolean {
+  if (state.layer?.task !== null) return layerOn(state, detail) !== null;
+  const { layer } = state.layer;
+  if (layer.kind === "found") return found !== null && (layer.layer === null || shownLayer(layer.layer, found) !== null);
+  return layer.kind !== "form-pick" || formPickOn(state) !== null;
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —
@@ -173,7 +507,7 @@ export function restoreConfirm(state: Pick<ScreenState, "restoring">, offer: Res
   return state.restoring ? offer : null;
 }
 
-/** Whether J / K walk the list: never while the new-task form is up —
+/** Whether J / K and the arrows walk the list: never while the new-task form is up —
  * its controls have the keys, a field or not. */
 export function walksRows(state: Pick<ScreenState, "composing">): boolean {
   return !state.composing;

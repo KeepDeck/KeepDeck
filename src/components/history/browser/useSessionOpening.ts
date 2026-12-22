@@ -2,6 +2,23 @@ import { useCallback, useRef, useState } from "react";
 import type { UnifiedSessionRow } from "../../../domain/journal";
 import type { ViewerTarget } from "./SessionViewer";
 
+/** A row to be read, on every link it has. A FRESH object every time,
+ * deliberately — do not memoize it per row. Its IDENTITY is what tells the
+ * reading that a new opening began: reopening a row after both its links
+ * refused carries the very same links, so nothing else here distinguishes
+ * the retry from the reading that just failed. A type cannot express "a new
+ * reference", so this comment is the guard. */
+export function viewerTargetOf(row: UnifiedSessionRow): ViewerTarget {
+  return {
+    agent: row.agent,
+    sessionId: row.sessionId,
+    title: row.title ?? null,
+    fallbacks: row.readLinks,
+    tried: 0,
+    row,
+  };
+}
+
 export function useSessionOpening() {
   const [open, setOpen] = useState<ViewerTarget | null>(null);
   /** Rows whose LAST read by link fell. The row stays and stays
@@ -25,20 +42,7 @@ export function useSessionOpening() {
    * every row that receives it. */
   const openRow = useCallback((row: UnifiedSessionRow) => {
     if (row.read === null) return;
-    // A FRESH object every time, deliberately — do not memoize this and do
-    // not reuse one per row. Its IDENTITY is what tells the reading that a
-    // new opening began: reopening a row after both its links refused
-    // carries the very same links, so nothing else here distinguishes the
-    // retry from the reading that just failed. A type cannot express "a new
-    // reference", so this comment is the guard.
-    openViewer({
-      agent: row.agent,
-      sessionId: row.sessionId,
-      title: row.title ?? null,
-      fallbacks: row.readLinks,
-      tried: 0,
-      row,
-    });
+    openViewer(viewerTargetOf(row));
   }, [openViewer]);
 
   const closeViewer = () => {

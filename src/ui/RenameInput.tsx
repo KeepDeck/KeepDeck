@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { noAutoCorrect } from "./inputProps";
 import type { InlineRename } from "./useInlineRename";
+import { useCaretAtEnd } from "./useCaretAtEnd";
 import { useGrowingField } from "./useGrowingField";
 
 interface RenameInputProps {
@@ -11,6 +12,8 @@ interface RenameInputProps {
   className: string;
   /** What a screen reader calls the field. */
   label: string;
+  /** The id of what describes the field: a count of what is typed. */
+  describedBy?: string;
   /** Keep presses inside the field from reaching a clickable parent (a
    * card whose click opens it). */
   contained?: boolean;
@@ -20,27 +23,14 @@ interface RenameInputProps {
   multiline?: boolean;
 }
 
-/** Focus the field as it opens, its caret at the END of the name — where a
- * rename goes on from. WebKit's autofocus lands a textarea's caret at the
- * start, which reads as "type over the beginning". */
-function useCaretAtEnd(field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>): void {
-  useLayoutEffect(() => {
-    const node = field.current;
-    if (!node) return;
-    node.focus();
-    const end = node.value.length;
-    node.setSelectionRange(end, end);
-  }, [field]);
-}
-
 /** The field an inline rename edits in: focused on mount with the caret at
  * the end, no autocorrect, committing and cancelling as `useInlineRename`
  * says. One markup for every surface that renames something in place. */
-export function RenameInput({ rename, className, label, contained, multiline }: RenameInputProps) {
+export function RenameInput({ rename, className, label, describedBy, contained, multiline }: RenameInputProps) {
   const stop = contained ? (event: { stopPropagation(): void }) => event.stopPropagation() : undefined;
   const field = useRef<HTMLInputElement>(null);
-  useCaretAtEnd(field);
-  if (multiline) return <MultilineRename rename={rename} className={className} label={label} stop={stop} />;
+  useCaretAtEnd(field, rename.focus);
+  if (multiline) return <MultilineRename rename={rename} className={className} label={label} describedBy={describedBy} stop={stop} />;
   return (
     <input
       {...noAutoCorrect}
@@ -48,6 +38,7 @@ export function RenameInput({ rename, className, label, contained, multiline }: 
       ref={field}
       className={`rename-input ${className}`}
       aria-label={label}
+      aria-describedby={describedBy}
       onMouseDown={stop}
       onClick={stop}
     />
@@ -58,16 +49,18 @@ function MultilineRename({
   rename,
   className,
   label,
+  describedBy,
   stop,
 }: {
   rename: InlineRename;
   className: string;
   label: string;
+  describedBy: string | undefined;
   stop: ((event: { stopPropagation(): void }) => void) | undefined;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useGrowingField(field, rename.inputProps.value);
-  useCaretAtEnd(field);
+  useCaretAtEnd(field, rename.focus);
   return (
     <textarea
       {...noAutoCorrect}
@@ -76,6 +69,7 @@ function MultilineRename({
       rows={1}
       className={`rename-input rename-input--multiline ${className}`}
       aria-label={label}
+      aria-describedby={describedBy}
       onMouseDown={stop}
       onClick={stop}
       onKeyDown={(event) => {

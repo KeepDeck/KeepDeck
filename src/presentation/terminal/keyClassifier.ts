@@ -1,6 +1,8 @@
+import { composes } from "@keepdeck/ui-kit/composing";
 import type { CharCode } from "../../ipc/generated/terminal/CharCode";
 import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PressKey } from "../../ipc/generated/terminal/PressKey";
+import { isCmdChord, isFindChord, type ChordFields } from "../chords";
 
 /** The fields of a keyboard event a hole's keys are classified by: plain
  * data, so a DOM event and a fixture's row are read alike. `code` is the
@@ -54,17 +56,6 @@ export function typesText(inputType: string): boolean {
   return TYPED.has(inputType);
 }
 
-/** The modifiers and physical key a chord is read by. */
-type ChordFields = Pick<KeyEventFields, "code" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">;
-
-/** Cmd with the physical key `code`, Shift or not: by the key, so a
- * Cyrillic layout's letter on it is the same chord; never with Ctrl — Ctrl
- * and a letter is the program's, ⌃⌘ and one the system's — nor with
- * Option. */
-export function isCmdChord(event: ChordFields, code: string): boolean {
-  return event.metaKey && !event.ctrlKey && !event.altKey && event.code === code;
-}
-
 /** Cmd+C, the copy, Shift or not: never Ctrl+C, which a terminal sends as
  * SIGINT. */
 export function isCopyChord(event: ChordFields): boolean {
@@ -74,12 +65,6 @@ export function isCopyChord(event: ChordFields): boolean {
 /** Cmd+A, with nothing else held: xterm's select all. */
 function isSelectAllChord(event: ChordFields): boolean {
   return isCmdChord(event, "KeyA") && !event.shiftKey;
-}
-
-/** Cmd+F, with nothing else held: the find. Never ⌃⌘F, the system's Enter
- * Full Screen. */
-export function isFindChord(event: ChordFields): boolean {
-  return isCmdChord(event, "KeyF") && !event.shiftKey;
 }
 
 /** The keys that type no character, by their DOM `key`: no keypress
@@ -119,11 +104,6 @@ const MODIFIERS: ReadonlySet<string> = new Set(["Shift", "Control", "Alt", "AltG
 /** xterm's classes of a character key's `keyCode` beyond letters and
  * digits. */
 const CODES: Readonly<Record<number, CharCode>> = { 32: "Space", 219: "BracketLeft", 220: "Backslash", 221: "BracketRight" };
-
-/** The keydown that composes: an input method's, or a dead key's. */
-export function composes(event: Pick<KeyEventFields, "isComposing" | "keyCode" | "key">): boolean {
-  return event.isComposing || event.keyCode === 229 || event.key === "Dead";
-}
 
 /** A character key's press off its keydown: the class of its `keyCode`,
  * its DOM `key` when that is one character, and the modifiers held. What it

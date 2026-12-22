@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
-use crate::domain::machine::{update, work, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start};
+use crate::domain::log::LogAuthor;
+use crate::domain::machine::{update, work, AskedAct, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start};
 use crate::infrastructure::board::hub::Channel;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
@@ -62,7 +63,7 @@ fn done() -> State {
 
 /// The change `id` withdrawn.
 fn notice(id: u64) -> Notice {
-    Notice { id, rev: id, tasks: vec![format!("task-{id}")], refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
+    Notice { id, rev: id, tasks: vec![format!("task-{id}")], by: LogAuthor::Person, asked: AskedAct::Edit, refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
 }
 
 fn with_notices(mut state: State, ids: &[u64]) -> State {
@@ -662,11 +663,11 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
     let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
     let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "saving"];
+    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
     expected.sort_unstable();
     assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
     assert_eq!(delta["kind"], serde_json::json!("delta"));
-    let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "refusal": { "kind": "unknown-task", "id": "task-1" } });
+    let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "by": { "kind": "person" }, "asked": { "kind": "edit" }, "refusal": { "kind": "unknown-task", "id": "task-1" } });
     assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
     assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));
 }

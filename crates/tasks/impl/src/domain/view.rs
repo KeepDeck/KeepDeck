@@ -6,23 +6,22 @@
 //! itself is untouched. So a view is a value, and a publisher compares the
 //! views it sent with the ones it has by value.
 
-use std::sync::Arc;
-
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
-use super::create::{copy_lands, CREATE_STATUSES};
+use super::board::{keys, labels_of, ready, Board, EpicProgress, LabelCount, StatusCounts};
+use super::create::CREATE_STATUSES;
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
+use super::moves::Moved;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
-use super::transfer::{transfer_family, transfer_problem};
+use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
-/// brief, earlier briefs, thread and log.
+/// brief, earlier briefs, thread and log, but for the log's last move.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -44,6 +43,8 @@ pub struct TaskHead {
     pub created: i64,
     #[ts(type = "number")]
     pub updated: i64,
+    /// When its status last moved, and by whom.
+    pub moved: Moved,
 }
 
 impl TaskHead {
@@ -63,6 +64,7 @@ impl TaskHead {
             labels: task.labels.clone(),
             created: task.created,
             updated: task.updated,
+            moved: Moved::of(task),
         }
     }
 }
@@ -96,15 +98,9 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
-    /// Where a copy of it would start.
-    pub copy_lands: TaskStatus,
     /// Why the person may not hand it to another team now; none when they
     /// may.
     pub transfer_refusal: Option<TaskRefusal>,
-    /// The tasks a handover would interrupt the work of — it, and for an
-    /// epic every task under it that moves with it — whose work under way
-    /// goes back to the new team's queue. By key, it first.
-    pub transfer_stops: Vec<String>,
 }
 
 /// A move the person may not make, and why.
@@ -154,12 +150,10 @@ pub struct TaskView {
 pub struct TeamFacts {
     /// How many of its tasks stand in each status.
     pub counts: StatusCounts,
-    /// Its tasks in the order work is handed out in.
-    pub queue: Vec<String>,
     /// What waits on whoever hands out its work, most urgent first.
     pub awaiting: Vec<String>,
-    /// The labels its tasks carry, most used first.
-    pub labels: Vec<String>,
+    /// The labels its tasks carry, closed ones too, most used first.
+    pub labels: Vec<LabelCount>,
     /// The epics a task it makes now could go under, in board order.
     pub new_task_epics: Vec<String>,
 }
@@ -176,6 +170,8 @@ pub struct BoardFacts {
     pub statuses: Vec<TaskStatus>,
     /// The ones on the board's live half.
     pub open: Vec<TaskStatus>,
+    /// The ones work is under way in.
+    pub under_way: Vec<TaskStatus>,
     /// Every priority, highest first, and the one a task gets unasked.
     pub priorities: Vec<TaskPriority>,
     pub default_priority: TaskPriority,
@@ -212,6 +208,7 @@ impl BoardFacts {
             caps: Caps { title: TITLE_MAX, body: BODY_MAX, comment: COMMENT_MAX, labels: LABELS_MAX, label: LABEL_MAX },
             statuses: TaskStatus::ALL.to_vec(),
             open: TaskStatus::ALL.into_iter().filter(|status| status.is_open()).collect(),
+            under_way: TaskStatus::ALL.into_iter().filter(|status| status.under_way()).collect(),
             priorities: TaskPriority::ALL.to_vec(),
             default_priority: TaskPriority::default(),
             kinds: TaskKind::ALL.to_vec(),
@@ -253,19 +250,14 @@ impl Board {
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
-            copy_lands: copy_lands(task),
             transfer_refusal: transfer_problem(self, task, &Actor::User),
-            transfer_stops: transfer_family(self, task).into_iter().filter(|mover| mover.status.under_way()).map(|mover| mover.id.clone()).collect(),
         }
     }
 
     /// What the board's rules know about the tasks of `team_id`.
     pub fn team_facts(&self, team_id: &str) -> TeamFacts {
-        let mut queue: Vec<&Arc<Task>> = self.tasks_of_team(team_id).collect();
-        queue.sort_by(|a, b| queue_order(a, b));
         TeamFacts {
             counts: StatusCounts::of(self.tasks_of_team(team_id).map(|task| task.status)),
-            queue: keys(queue),
             awaiting: keys(self.awaiting_decision(team_id)),
             labels: labels_of(self.tasks_of_team(team_id)),
             new_task_epics: keys(epic_candidates(self, Joining { kind: TaskKind::Task, team_id, status: TaskStatus::Todo, uid: None })),
@@ -282,7 +274,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_head_is_every_field_of_a_task_but_its_brief_its_earlier_briefs_its_thread_and_its_log() {
+    fn a_head_is_every_field_of_a_task_but_what_is_read_once_it_is_opened_and_its_last_move() {
         let full = Task {
             body: "the brief".into(),
             body_v: 2,
@@ -297,6 +289,8 @@ mod tests {
         for field in ["body", "briefs", "comments", "log"] {
             assert!(object.remove(field).is_some(), "{field}");
         }
+        // Read off the log the head does not carry: never moved, so its making.
+        object.insert("moved".into(), json!({ "at": 1_000, "by": { "kind": "role", "address": "lead" }, "created": true }));
         assert_eq!(to_value(TaskHead::of(&full)).unwrap(), wire);
     }
 
@@ -349,7 +343,7 @@ mod tests {
             vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, in_status("task-4", TaskStatus::Done)],
             vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-4", "task-3")],
         );
-        let open = TaskRefusal::EpicHasOpenWork { open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
+        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
         let facts = b.facts(&b.tasks()[0]);
         let refused: Vec<(TaskStatus, &TaskRefusal)> = facts.refused_moves.iter().map(|refused| (refused.to, &refused.refusal)).collect();
         assert_eq!(refused, [(TaskStatus::Done, &open), (TaskStatus::Cancelled, &open)], "an epic does not close over open work");
@@ -362,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_says_why_it_may_not_be_handed_over_and_whether_that_stops_work_under_way() {
+    fn a_task_says_why_it_may_not_be_handed_over() {
         let b = board(
             vec![in_status("task-1", TaskStatus::InProgress), in_status("task-2", TaskStatus::Done), in_status("task-3", TaskStatus::Backlog), task("task-4")],
             vec![blocks("task-4", "task-1")],
@@ -371,18 +365,6 @@ mod tests {
         assert_eq!(facts(1).transfer_refusal, Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
         assert!(matches!(facts(0).transfer_refusal, Some(TaskRefusal::TransferLinked { .. })), "a live link ties it to its team");
         assert_eq!(facts(2).transfer_refusal, None);
-        let stops = [0, 1, 2, 3].map(|at| facts(at).transfer_stops);
-        assert_eq!(stops, [vec!["task-1".to_string()], vec![], vec![], vec![]], "only work under way goes back to the queue");
-    }
-
-    #[test]
-    fn an_epic_handed_over_names_the_work_under_way_of_every_task_that_moves_with_it() {
-        let b = board(
-            vec![epic("task-1"), in_status("task-2", TaskStatus::InProgress), task("task-3"), in_status("task-4", TaskStatus::Review), in_status("task-5", TaskStatus::Blocked)],
-            ["task-2", "task-3", "task-4"].map(|id| relation(RelationKind::ChildOf, id, "task-1")).to_vec(),
-        );
-        assert_eq!(b.facts(&b.tasks()[0]).transfer_stops, ["task-2", "task-4"], "the epic waits in todo; its work under way goes back to the queue");
-        assert_eq!(b.facts(&b.tasks()[1]).transfer_stops, ["task-2"], "work moves alone, out of its epic");
     }
 
     #[test]
@@ -391,6 +373,7 @@ mod tests {
         assert_eq!(facts["caps"], json!({ "title": 120, "body": 8192, "comment": 4000, "labels": 5, "label": 24 }));
         assert_eq!(facts["statuses"], json!(["backlog", "todo", "in-progress", "blocked", "review", "done", "cancelled"]));
         assert_eq!(facts["open"], json!(["backlog", "todo", "in-progress", "blocked", "review"]));
+        assert_eq!(facts["underWay"], json!(["in-progress", "blocked", "review"]));
         assert_eq!((facts["priorities"].clone(), facts["defaultPriority"].clone()), (json!(["high", "normal", "low"]), json!("normal")));
         assert_eq!((facts["kinds"].clone(), facts["underEpic"].clone()), (json!(["task", "epic"]), json!(["task"])));
         assert_eq!((facts["createStatuses"].clone(), facts["person"].clone()), (json!(["todo", "backlog"]), json!("user")));
@@ -411,7 +394,7 @@ mod tests {
     fn a_view_is_spelled_for_the_page() {
         let b = board(vec![epic("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::CopiedFrom, "task-2", "task-9")]);
         let facts = to_value(b.facts(&b.tasks()[0])).unwrap();
-        let open = json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "todo" }] });
+        let open = json!({ "kind": "epic-has-open-work", "id": "task-1", "open": [{ "id": "task-2", "status": "todo" }] });
         assert_eq!(
             facts,
             json!({
@@ -423,7 +406,7 @@ mod tests {
                     "progress": { "done": 0, "open": 1, "cancelled": 0 },
                     "admitsWork": true
                 },
-                "copiedFrom": null, "copies": [], "copyLands": "todo", "transferRefusal": null, "transferStops": []
+                "copiedFrom": null, "copies": [], "transferRefusal": null
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
@@ -434,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_team_s_facts_are_its_own_tasks_counted_queued_awaiting_and_labelled() {
+    fn a_team_s_facts_are_its_own_tasks_counted_awaiting_and_labelled() {
         let b = board(
             vec![
                 Task { priority: TaskPriority::Low, labels: vec!["ui".into()], ..in_status("task-1", TaskStatus::Review) },
@@ -446,12 +429,12 @@ mod tests {
         );
         let facts = b.team_facts("team-1");
         assert_eq!(facts.counts, StatusCounts { todo: 1, blocked: 1, review: 1, ..StatusCounts::default() });
-        assert_eq!(facts.queue, ["task-2", "task-4", "task-1"]);
+        assert_eq!(keys(b.queue()), ["task-2", "task-3", "task-4", "task-1"], "one queue, the teams together");
         assert_eq!(facts.awaiting, ["task-4", "task-1"]);
-        assert_eq!(facts.labels, ["ui", "bell"]);
+        assert_eq!(facts.labels, [LabelCount { label: "ui".into(), count: 2 }, LabelCount { label: "bell".into(), count: 1 }]);
         assert_eq!(
             b.team_facts("team-9"),
-            TeamFacts { counts: StatusCounts::default(), queue: vec![], awaiting: vec![], labels: vec![], new_task_epics: vec![] }
+            TeamFacts { counts: StatusCounts::default(), awaiting: vec![], labels: vec![], new_task_epics: vec![] }
         );
     }
 
@@ -486,7 +469,7 @@ mod tests {
             to_value(b.team_facts("team-2")).unwrap(),
             json!({
                 "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
-                "queue": ["task-4"], "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
+                "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
             }),
             "spelled for the page"
         );

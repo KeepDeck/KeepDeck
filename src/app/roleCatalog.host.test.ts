@@ -74,6 +74,8 @@ describe("the role catalog on the app", () => {
     // A roster kept under an older spelling reads, and takes its next member.
     const kept = [seat("lead"), seat("impl-1"), seat("impl-01")];
     expect((await rosterDoors.open(kept)).verdict.find((open) => open.role === "impl")?.address).toBe("impl-2");
+    // Its board is run by whoever's role grants it.
+    expect((await rosterDoors.boardRunners(kept)).verdict).toEqual([seat("lead")]);
     // A role changed by the lead to the one held moves no address; to
     // another, the member takes that role's place.
     expect((await rosterDoors.reassign(seat("lead"), kept.slice(0, 2), seat("impl-01"), "impl")).verdict).toEqual({ kind: "admitted", seat: seat("impl-01") });

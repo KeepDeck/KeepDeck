@@ -73,9 +73,7 @@ export function TeamCrumb({
         className="deck__team-menu"
         actions={actions}
         ariaLabel={TEAM_MENU_WORDS.ariaLabel(name)}
-      >
-        ⋯
-      </MenuButton>
+      />
     </>
   );
 }

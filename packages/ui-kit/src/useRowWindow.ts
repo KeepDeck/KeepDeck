@@ -68,8 +68,9 @@ export interface RowWindow {
    * is resolved by its `data-index`. */
   measure(element: HTMLElement | null): void;
   /** Scroll just enough to show row `index` — nothing when it is in view
-   * already. Mounted or not: the window owns the offsets. */
-  reveal(index: number): void;
+   * already — or, asked for its `start`, until its top is the view's.
+   * Mounted or not: the window owns the offsets. */
+  reveal(index: number, at?: "start"): void;
   /** Scroll the last row's foot to the viewport's foot. */
   revealEnd(): void;
 }
@@ -156,7 +157,7 @@ export function useRowWindow<Row>({
     [virtualizer],
   );
   const reveal = useCallback(
-    (index: number) => virtualizer.scrollToIndex(index, { align: "auto" }),
+    (index: number, at?: "start") => virtualizer.scrollToIndex(index, { align: at ?? "auto" }),
     // The instance is stable for the mount, so the callback is too.
     [virtualizer],
   );

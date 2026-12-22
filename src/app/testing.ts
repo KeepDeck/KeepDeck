@@ -28,6 +28,8 @@ export { createNotificationCenter, type NotificationCenter, type NotifyInput } f
 export { createHintChannel, type HintChannel } from "./hintChannel";
 export { createStageGesture, type StageGesture } from "./stageGesture";
 export { createStageMeasure } from "./stageMeasure";
+export { createBoardMemory, type BoardMemory } from "./tasks/boardMemory";
+export { SEARCH_DELAY_MS } from "./tasks/useTaskSearch";
 export {
   createSessionIndexManager,
   type SessionIndexManager,
@@ -82,6 +84,5 @@ export function settingsHooksOver(stand: SettingsStand, write?: SettingsWrite): 
   return {
     useSettings: () => useSyncExternalStore(subscribe, read),
     useSettingsWrite: () => writer,
-    useSettingsNow: () => read,
   };
 }

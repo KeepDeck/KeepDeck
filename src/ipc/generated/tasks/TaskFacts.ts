@@ -54,17 +54,7 @@ copiedFrom: CopySource | null,
  */
 copies: Array<string>,
 /**
- * Where a copy of it would start.
- */
-copyLands: TaskStatus,
-/**
  * Why the person may not hand it to another team now; none when they
  * may.
  */
-transferRefusal: TaskRefusal | null,
-/**
- * The tasks a handover would interrupt the work of — it, and for an
- * epic every task under it that moves with it — whose work under way
- * goes back to the new team's queue. By key, it first.
- */
-transferStops: Array<string>, };
+transferRefusal: TaskRefusal | null, };

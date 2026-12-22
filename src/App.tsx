@@ -114,6 +114,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     addTeamMember,
     runView,
     browserShared,
+    taskSessions,
     setCreating,
     setFrozenAck,
     openSettings,
@@ -125,12 +126,20 @@ function App({ runtime }: { runtime: AppRuntime }) {
     openArtifacts,
     dockControl,
     closeArtifacts,
+    openTaskFromArtifacts,
     openTasks,
     closeTasks,
     tasksOpen,
     tasksFocus,
+    tasksTarget,
+    openTeamBoard,
+    openTask,
+    tasksBack,
+    goBackFromTasks,
+    panesFromTasks,
     stageTeamId,
-    epicFolds,
+    boardFolds,
+    recentTasks,
     focusTask,
     openStats,
     closeStats,
@@ -201,7 +210,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         needsYou={needsYou}
         notifications={
           showBell
-            ? { center: notificationCenter, onOpen: openNotification }
+            ? { center: notificationCenter, onOpen: openNotification, places: { workspaces: deck.workspaces, onScreen: deck.activeId } }
             : null
         }
       />
@@ -236,6 +245,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}
               onEnterTeam={runtime.stageActions.enterFromCard}
+              onOpenTeamBoard={openTeamBoard}
+              onOpenTask={openTask}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}
@@ -420,6 +431,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             <ArtifactsDialog
               activeWs={active ? { id: active.id, name: active.name } : null}
               reads={registryReads}
+              onOpenTask={openTaskFromArtifacts}
               onClose={closeArtifacts}
               canClose={canCloseDialog}
             />
@@ -447,13 +459,21 @@ function App({ runtime }: { runtime: AppRuntime }) {
           {tasksOpen && (
             <TasksDialog
               stageTeam={stageTeamId}
-              epicFolds={epicFolds}
+              target={tasksTarget}
+              boardFolds={boardFolds}
+              recentTasks={recentTasks}
+              sessions={taskSessions}
+              agents={agents}
               tasks={tasks}
               artifactReads={registryReads}
+              onOpenUrl={runtime.shell.openUrl}
               workspace={active}
               focus={tasksFocus}
               onFocus={focusTask}
               onClose={closeTasks}
+              backTo={tasksBack}
+              onBack={goBackFromTasks}
+              panes={panesFromTasks}
               canClose={canCloseDialog}
             />
           )}
