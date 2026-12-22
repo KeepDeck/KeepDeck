@@ -10,13 +10,15 @@ use tokio::task::JoinHandle;
 
 use super::calendar::ReadersCalendar;
 use super::file::{PeaksFile, PEAKS_FILE};
+use super::handler::Handler;
 use super::journal::{JournalFile, JOURNAL_FILE};
 use super::last_windows::{LastFile, LAST_FILE};
 use super::page::{Page, Told};
 use super::readings::{AlarmsHandler, ReadingsHandler};
 use super::wire::{AccountForm, ClaimForm};
-use super::{links, now, LimitPeaks, PeaksForm};
+use super::{links, now, PeaksForm};
 use crate::domain::alarms;
+use crate::domain::peaks;
 use crate::domain::port::{Calendar, JournalStore, LastStore, PeakStore};
 use crate::domain::readings::{self, Event};
 
@@ -31,7 +33,7 @@ pub struct Stores {
 pub struct Limits {
     readings: Runtime<readings::State, Event>,
     alarms: Runtime<alarms::State, alarms::Event>,
-    peaks: LimitPeaks,
+    peaks: Runtime<peaks::State, peaks::Event>,
     told: Arc<Told>,
     _links: Links,
 }
@@ -50,8 +52,7 @@ impl Limits {
     /// Call where a tokio runtime is entered.
     pub fn start(stores: Stores, calendar: Arc<dyn Calendar>) -> Limits {
         let told = Arc::new(Told::default());
-        let peaks = LimitPeaks::start(stores.peaks, Arc::clone(&calendar));
-        let machine = peaks.machine.machine();
+        let peaks = Runtime::start(peaks::State::default(), peaks::update, peaks::work, Handler::new(stores.peaks));
         let alarms = Runtime::start(
             alarms::State::default(),
             alarms::update,
@@ -59,7 +60,7 @@ impl Limits {
             AlarmsHandler { told: Arc::clone(&told) },
         );
         let (to_peaks, portions) = mpsc::unbounded_channel();
-        let hand = tokio::spawn(links::hand(portions, calendar, machine.clone()));
+        let hand = tokio::spawn(links::hand(portions, calendar, peaks.clone()));
         let handler = ReadingsHandler {
             journal: stores.journal,
             last: stores.last,
@@ -68,7 +69,7 @@ impl Limits {
             told: Arc::clone(&told),
         };
         let readings = Runtime::start(readings::State::default(), readings::update, readings::work, handler);
-        let settle = tokio::spawn(links::settle(machine.state(), readings.clone()));
+        let settle = tokio::spawn(links::settle(peaks.state(), readings.clone()));
         let publish = tokio::spawn(links::publish(readings.state(), Arc::clone(&told)));
         Limits { readings, alarms, peaks, told, _links: Links([hand, settle, publish]) }
     }
@@ -126,8 +127,8 @@ impl Limits {
         self.alarms.send(alarms::Event::Announced { attempt, shown });
     }
 
-    /// [`LimitPeaks::between`].
+    /// [`PeaksForm::between`].
     pub fn between(&self, from: &str, to: &str) -> Option<PeaksForm> {
-        self.peaks.between(from, to)
+        PeaksForm::between(&self.peaks.state().borrow().value, from, to)
     }
 }

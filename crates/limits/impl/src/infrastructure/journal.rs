@@ -89,11 +89,6 @@ pub fn on_days(lines: Vec<Line>, calendar: &dyn Calendar) -> Vec<Reading> {
     lines.into_iter().filter_map(reading).collect()
 }
 
-/// The readings `lines` hold, each on its day of `calendar`.
-pub fn readings(lines: &[String], calendar: &dyn Calendar) -> Vec<Reading> {
-    on_days(lines.iter().filter_map(|line| decode(line)).collect(), calendar)
-}
-
 /// The journal stored at `path`.
 pub struct JournalFile {
     path: PathBuf,

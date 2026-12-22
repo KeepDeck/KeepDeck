@@ -1,6 +1,6 @@
 //! The limits at work: the peaks' file and the reader's calendar behind the
-//! domain's ports, the machine run with its handler, and what the app's
-//! doors hold of it — one [`LimitPeaks`].
+//! domain's ports, the machines run with their handlers and linked, and what
+//! the app holds of it — one [`doors::Limits`].
 
 mod calendar;
 pub mod doors;
@@ -14,28 +14,16 @@ pub mod page;
 mod readings;
 pub mod wire;
 
-use std::path::Path;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use keepdeck_fsm_runtime::request::{PendingReplies, Requester};
-use keepdeck_fsm_runtime::{supervised, Runtime};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::domain::peaks::{update, work, Ask, Event, LaterKnown, State, WindowPeak};
-use crate::domain::port::{Calendar, PeakStore};
-use calendar::ReadersCalendar;
-use file::{PeaksFile, PEAKS_FILE};
+use crate::domain::peaks::{LaterKnown, State, WindowPeak};
 use form::{day_named, WindowForm};
-use handler::Handler;
 
 /// Where the log says what became of the peaks' file.
 const LOG: &str = "limits-peaks";
-
-/// How long whoever hands readings in waits for their peaks to land. Past
-/// it the peaks stay owed, and [`LimitPeaks::owes`] says so.
-const KEEP_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The time by the clock, in milliseconds since the epoch.
 fn now() -> i64 {
@@ -111,54 +99,11 @@ impl From<WindowPeak> for PeakForm {
     }
 }
 
-/// The limits' peaks of this run.
-pub struct LimitPeaks {
-    machine: Requester<State, Event, Ask, ()>,
-    calendar: Arc<dyn Calendar>,
-}
-
-impl LimitPeaks {
-    /// The peaks' machine, reading `store` at once. Call where a tokio
-    /// runtime is entered.
-    pub fn start(store: Arc<dyn PeakStore>, calendar: Arc<dyn Calendar>) -> LimitPeaks {
-        let replies = PendingReplies::default();
-        let runtime = Runtime::start(State::default(), update, work, Handler::new(store, replies.clone()));
-        LimitPeaks { machine: Requester::new(runtime, replies, Ask), calendar }
-    }
-
-    /// [`LimitPeaks::start`] with the peaks kept in `home`'s [`PEAKS_FILE`],
-    /// by the reader's calendar.
-    pub fn start_at(home: &Path) -> LimitPeaks {
-        LimitPeaks::start(Arc::new(PeaksFile::new(home.join(PEAKS_FILE))), Arc::new(ReadersCalendar))
-    }
-
-    /// Take in every reading the journal's `lines` hold, and answer once
-    /// their peaks are in the file — or stay owed.
-    pub async fn keep(&self, lines: &Arc<Vec<String>>) {
-        let (lines, calendar) = (Arc::clone(lines), Arc::clone(&self.calendar));
-        let read = supervised(move || Ok(journal::readings(&lines, calendar.as_ref()))).await;
-        let readings = match read {
-            Ok(readings) => readings,
-            Err(why) => {
-                log::warn!(target: LOG, "the journal's readings were not taken in: {why}");
-                return;
-            }
-        };
-        let taken = self.machine.request(|ask| Event::Kept { ask, readings, now: now() });
-        let _ = tokio::time::timeout(KEEP_PATIENCE, taken).await;
-    }
-
-    /// [`State::owes`], as the machine stands.
-    pub fn owes(&self) -> bool {
-        self.machine.machine().state().borrow().value.owes()
-    }
-
+impl PeaksForm {
     /// The peaks from `from` to `to`, both days included and named as
     /// "2026-12-22": [`State::between`]. None for what names no day.
-    pub fn between(&self, from: &str, to: &str) -> Option<PeaksForm> {
+    fn between(peaks: &State, from: &str, to: &str) -> Option<PeaksForm> {
         let (from, to) = (day_named(from)?, day_named(to)?);
-        let state = self.machine.machine().state();
-        let peaks = &state.borrow().value;
         Some(PeaksForm {
             peaks: peaks.between(from, to).into_iter().map(PeakForm::from).collect(),
             known_since: peaks.known_since(),

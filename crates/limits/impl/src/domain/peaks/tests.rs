@@ -50,27 +50,21 @@ fn highest(on: u8, used_pct: f64, at: i64) -> Line {
     Line::Highest { window: window("claude"), day: day(on), peak: peak(used_pct, at) }
 }
 
-/// The machine, what it was asked to do and has not been told the end of,
-/// and the callers it answered.
+/// The machine, and what it was asked to do and has not been told the end
+/// of.
 struct Run {
     state: State,
-    taken: Vec<Ask>,
 }
 
 impl Run {
     fn new() -> Run {
-        Run { state: State::default(), taken: Vec::new() }
+        Run { state: State::default() }
     }
 
     fn send(&mut self, event: Event) {
         let next = update(&self.state, event);
         self.state = next.state.unwrap_or_else(|| self.state.clone());
-        for effect in next.effects {
-            match effect {
-                Effect::Taken(ask) => self.taken.push(ask),
-                other => panic!("work asked for by an event: {other:?}"),
-            }
-        }
+        assert_eq!(next.effects, [], "all it asks for is owed by its state");
     }
 
     fn load_attempt(&self) -> Option<u64> {
@@ -85,8 +79,8 @@ impl Run {
         self.send(Event::Loaded { attempt, contents });
     }
 
-    fn kept(&mut self, ask: u64, readings: Vec<Reading>) {
-        self.send(Event::Kept { ask: Ask(ask), readings, now: NOW });
+    fn kept(&mut self, portion: u64, readings: Vec<Reading>) {
+        self.send(Event::Handed { portion, readings, moves: vec![], now: NOW });
     }
 
     fn writing(&self) -> Option<(u64, Save)> {
@@ -157,10 +151,9 @@ fn the_same_lines_twice_change_nothing() {
     run.loaded(file(vec![]));
     run.kept(1, readings.clone());
     run.written(true);
-    let before = run.state.clone();
     run.kept(2, readings);
-    assert_eq!(run.state, before);
-    assert_eq!(run.taken, [Ask(1), Ask(2)]);
+    assert_eq!((run.week(), run.writing()), (vec![(90.0, 100)], None));
+    assert_eq!(run.state.settled(), 2);
 }
 
 #[test]
@@ -241,9 +234,7 @@ fn a_failed_write_is_owed_and_lands_later() {
     run.loaded(file(vec![]));
     run.kept(1, vec![reading(21, 40.0, 100)]);
     assert!(run.state.owes(), "not in the file before the write landed");
-    assert_eq!(run.taken, []);
     let first = run.written(false);
-    assert_eq!(run.taken, [Ask(1)], "who waits is not held up by a disk that refuses");
     assert_eq!(run.week(), [(40.0, 100)], "the answer is right meanwhile");
     let mut waited = Vec::new();
     for _ in 0..5 {
@@ -279,9 +270,9 @@ fn a_raise_during_a_write_goes_into_the_next() {
     run.kept(2, vec![reading(21, 50.0, 200)]);
     assert_eq!(run.writing(), under_way, "one write at a time");
     run.written(true);
-    assert_eq!(run.taken, [], "the second's reading is still to land");
+    assert_eq!(run.state.settled(), 0, "the second's reading is still to land");
     assert_eq!(run.written(true), Save::Append(vec![highest(21, 50.0, 200)]));
-    assert_eq!(run.taken, [Ask(1), Ask(2)]);
+    assert_eq!(run.state.settled(), 2);
 }
 
 #[test]
@@ -293,7 +284,7 @@ fn a_file_that_could_not_be_read_is_never_written_anew() {
     assert_eq!(run.wait(), 5);
     assert_eq!(run.load_attempt(), None, "it is not read again while it is written");
     assert_eq!(run.written(true), Save::Append(vec![covered(500), highest(22, 30.0, 500)]));
-    assert_eq!(run.taken, [Ask(1)]);
+    assert_eq!(run.state.settled(), 1);
     run.loaded(None);
     assert_eq!(run.wait(), 15);
     // Read at last: the older peaks are there, and only now it is tidied.
@@ -323,8 +314,7 @@ fn with_nothing_known_no_file_is_made() {
     run.loaded(file(vec![]));
     run.kept(1, vec![]);
     assert_eq!(run.writing(), None);
-    assert!(!run.state.owes());
-    assert_eq!(run.taken, [Ask(1)]);
+    assert_eq!(run.state.settled(), 1);
 }
 
 #[test]

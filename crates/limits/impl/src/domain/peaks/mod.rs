@@ -22,7 +22,7 @@
 //!   there and cannot be read is only added to, and read again later:
 //!   written anew, it would lose every peak whose readings are gone.
 //! - WHAT DID NOT LAND STAYS OWED, and is tried again. Whoever holds the
-//!   readings must not drop any while [`State::owes`] says so.
+//!   readings may drop only those of the portions [`State::settled`] names.
 //! - ONE WRITE AT A TIME, and no read beside it: a read would find the line
 //!   being written half there.
 
@@ -41,10 +41,6 @@ use super::slots::Move;
 /// How far ahead of the clock a reading may be stamped and still be
 /// believed: beyond it, the stamp is wrong and so is the day.
 const AHEAD_MS: i64 = 60_000;
-
-/// A caller waiting for its readings to be taken in, by a number of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Ask(pub u64);
 
 /// What is known of one window.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +98,6 @@ pub struct State {
     seeded: bool,
     lacks: BTreeSet<Lacks>,
     write: Write,
-    waiting: Vec<Ask>,
     /// The last portion of readings that was handed in, and the last by
     /// which nothing was owed.
     heard: u64,
@@ -121,7 +116,6 @@ impl Default for State {
             seeded: false,
             lacks: BTreeSet::new(),
             write: Write::Idle,
-            waiting: Vec::new(),
             heard: 0,
             settled: 0,
             next: 1,
@@ -159,7 +153,7 @@ impl State {
     /// Some peak is not in the file yet, or may not be: the readings kept
     /// were not handed in since the start, so what they hold is not known.
     /// Dropped from where its reading is kept, it would be in neither place.
-    pub fn owes(&self) -> bool {
+    fn owes(&self) -> bool {
         !self.seeded || !self.lacks.is_empty() || matches!(self.write, Write::Flight { .. })
     }
 
@@ -388,8 +382,8 @@ impl State {
     }
 
     /// Start the write that is due, unless one is under way or waits, the
-    /// `tries` before it having failed; and answer whoever waited, once
-    /// their readings are in the file or it is plain they are not yet.
+    /// `tries` before it having failed; and settle what was handed in once
+    /// nothing of it is owed.
     fn go_on(mut self, tries: u32) -> Next<State, Effect> {
         if let (File::Due { tries }, false) = (&self.file, matches!(self.write, Write::Flight { .. })) {
             self.file = File::Reading { tries: *tries, attempt: self.attempt() };
@@ -403,10 +397,7 @@ impl State {
         if !self.owes() {
             self.settled = self.heard;
         }
-        let first_read = matches!(self.file, File::Reading { tries: 0, .. });
-        let waits = first_read || matches!(self.write, Write::Flight { .. });
-        let answered = if waits { Vec::new() } else { std::mem::take(&mut self.waiting) };
-        answered.into_iter().fold(to(self), |next, ask| next.run(Effect::Taken(ask)))
+        to(self)
     }
 }
 
@@ -417,8 +408,6 @@ pub enum Event {
     Loaded { attempt: u64, contents: Option<Contents> },
     /// The time to read again, of the attempt named.
     ReadDue(u64),
-    /// Every reading still kept, at `now` by the clock.
-    Kept { ask: Ask, readings: Vec<Reading>, now: i64 },
     /// The readings of the portion named, at `now` by the clock, and what
     /// they show to have moved. The first of a start holds every reading
     /// still kept, each next one what is new.
@@ -433,8 +422,6 @@ pub enum Event {
 pub enum Effect {
     Load { attempt: u64 },
     Write { attempt: u64, write: Save },
-    /// The readings of the ask are in the file, or stay owed.
-    Taken(Ask),
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -463,11 +450,6 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             _ => stay(),
         },
-        Event::Kept { ask, readings, now } => {
-            next.hand_in(readings, now);
-            next.waiting.push(ask);
-            next.go_on(0)
-        }
         Event::Handed { portion, readings, moves, now } => {
             next.hand_in(readings, now);
             moves.into_iter().for_each(|moved| next.note_move(moved));

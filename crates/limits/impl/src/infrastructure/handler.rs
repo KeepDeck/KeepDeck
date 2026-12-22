@@ -5,25 +5,23 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::request::PendingReplies;
 use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 
 use super::LOG;
-use crate::domain::peaks::{Ask, Effect, Event, Save};
+use crate::domain::peaks::{Effect, Event, Save};
 use crate::domain::port::PeakStore;
 
-/// How long the file's read may take before it counts as failed: whoever
-/// hands readings in waits for it.
+/// How long the file's read may take before it counts as failed: until then
+/// nothing is written, and no reading settled.
 const LOAD_LIMIT: Duration = Duration::from_secs(5);
 
 pub struct Handler {
     store: Arc<dyn PeakStore>,
-    replies: PendingReplies<Ask, ()>,
 }
 
 impl Handler {
-    pub fn new(store: Arc<dyn PeakStore>, replies: PendingReplies<Ask, ()>) -> Handler {
-        Handler { store, replies }
+    pub fn new(store: Arc<dyn PeakStore>) -> Handler {
+        Handler { store }
     }
 }
 
@@ -49,9 +47,6 @@ impl Effects<Effect, Event> for Handler {
                 let landed = written.await.inspect_err(|why| log::warn!(target: LOG, "the peaks were not written: {why}")).is_ok();
                 Some(Event::Written { attempt, landed })
             }),
-            Effect::Taken(ask) => {
-                self.replies.complete(ask, ());
-            }
         }
     }
 }
