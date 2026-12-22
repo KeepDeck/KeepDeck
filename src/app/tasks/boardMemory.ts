@@ -2,7 +2,8 @@
  * What the tracker remembers for a person longer than its dialog is open:
  * one keeper for the page's life, by workspace, on no disk — a quit loses
  * it. It holds the comments being written, each by its task's uid: a key
- * may become another task's, and a draft must not go with it.
+ * may become another task's, and a draft must not go with it; and the team
+ * whose board was shown last.
  */
 import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/composer";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
@@ -17,8 +18,16 @@ export interface CommentDraft {
   subscribe(listener: () => void): () => void;
 }
 
+/** The team whose board a workspace showed last. */
+export interface LastTeam {
+  /** Null before one was shown. */
+  read(): string | null;
+  keep(teamId: string): void;
+}
+
 export interface BoardMemory {
   comment(ws: string, uid: string): CommentDraft;
+  lastTeam(ws: string): LastTeam;
 }
 
 /** The keeper over the boards `feed` hears of: a task that left its board
@@ -26,6 +35,7 @@ export interface BoardMemory {
 export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory {
   const comments = new Map<string, Map<string, ComposerState>>();
   const listeners = new Set<() => void>();
+  const lastTeams = new Map<string, string>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
   function put(ws: string, uid: string, state: ComposerState): void {
@@ -50,6 +60,10 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
   });
 
   return {
+    lastTeam: (ws) => ({
+      read: () => lastTeams.get(ws) ?? null,
+      keep: (teamId) => void lastTeams.set(ws, teamId),
+    }),
     comment(ws, uid) {
       const read = () => comments.get(ws)?.get(uid) ?? EMPTY_COMPOSER;
       return {

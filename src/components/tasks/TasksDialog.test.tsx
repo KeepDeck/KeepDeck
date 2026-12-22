@@ -1790,6 +1790,32 @@ describe("TasksDialog", () => {
     expect(teamPicked()).toBe("api");
   });
 
+  it("the team is chosen in the palette, and Tasks opened again with none on the stage is on the team shown last", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const rig = boardRig();
+    await shown(shownAt(1, 9), rig);
+    expect(teamPicked()).toBe("api");
+    act(() => present(pickerNamed("Team"), "the team's field").click());
+    await flush();
+    expect(paletteOption("api").getAttribute("aria-checked")).toBe("true");
+    act(() => paletteOption("web").click());
+    await flush();
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(teamPicked()).toBe("web");
+
+    /** Tasks closed and opened again over the same boards. */
+    const reopened = async (stage: string | null) => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      stageTeam = stage;
+      mount(rig)();
+      await flush();
+      return teamPicked();
+    };
+    expect(await reopened(null)).toBe("web");
+    expect(await reopened("team-1")).toBe("api");
+  });
+
   it("a board opened by a team's line starts on that team, and another workspace under it on ITS stage's", async () => {
     const rig = boardRig();
     const [ws] = teamedWorkspaces();

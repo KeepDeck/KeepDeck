@@ -63,9 +63,16 @@ export interface BoardTarget {
 }
 
 /** The team the board of `workspaceId` starts on: the one its door named,
- * when it is of this workspace, else the one the stage has open. */
-export function startingTeam(target: BoardTarget | null, workspaceId: string | null, stageTeam: string | null): string | null {
-  return target !== null && target.workspaceId === workspaceId ? target.teamId : stageTeam;
+ * when it is of this workspace, else the one the stage has open, else the
+ * one shown last, else the first. One no longer among `teamIds` is passed
+ * over. */
+export function startingTeam(
+  { target, stageTeam, last }: { target: BoardTarget | null; stageTeam: string | null; last: string | null },
+  workspaceId: string | null,
+  teamIds: readonly string[],
+): string | null {
+  const named = target?.workspaceId === workspaceId ? target.teamId : null;
+  return [named, stageTeam, last].find((team) => team !== null && teamIds.includes(team)) ?? teamIds[0] ?? null;
 }
 
 /** The workspace a door took the person from, once one took them to `target`
@@ -87,10 +94,9 @@ export function backTo<T extends Pick<Workspace, "id" | "name" | "archived">>(ca
 export function teamControlView(
   teams: readonly { id: string; name: string }[],
   teamId: string | null,
-): { kind: "pick"; options: { value: string; label: string }[]; value: string } | { kind: "word"; name: string } | { kind: "none" } {
-  if (teams.length > 1 && teamId !== null) {
-    return { kind: "pick", options: teams.map((team) => ({ value: team.id, label: team.name })), value: teamId };
-  }
+): { kind: "pick"; name: string } | { kind: "word"; name: string } | { kind: "none" } {
+  const shown = teams.find((team) => team.id === teamId);
+  if (teams.length > 1 && shown) return { kind: "pick", name: shown.name };
   if (teams.length === 1) return { kind: "word", name: teams[0].name };
   return { kind: "none" };
 }
@@ -103,7 +109,6 @@ const WALK_HINT = "J / K: next and previous task";
  * and the panel head's Expand/Collapse by state. */
 export const DIALOG_WORDS = {
   title: "Tasks",
-  team: "Team",
   place: (workspace: string) => `· ${workspace}`,
   back: (workspace: string) => `Back to ${workspace}`,
   newTask: NEW_TASK_LABEL,

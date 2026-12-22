@@ -1,12 +1,12 @@
 import { useRef } from "react";
-import { Dropdown } from "@keepdeck/ui-kit";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, startingTeam, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { ModalOverlay } from "../../ui/ModalOverlay";
+import { PickField } from "../../ui/PickField";
 import { useEscape } from "../../ui/useEscape";
 import { useWallClock } from "../../ui/useWallClock";
 import { NewTaskForm } from "./NewTaskForm";
@@ -82,7 +82,7 @@ function WorkspaceBoard({
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, startingTeam(target, workspace?.id ?? null, stageTeam), focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
+  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -191,13 +191,7 @@ function WorkspaceBoard({
             {view.toolbar && (
               <div className="tasks__toolbar">
                 {view.team.kind === "pick" && (
-                  <Dropdown
-                    ariaLabel={DIALOG_WORDS.team}
-                    size="sm"
-                    options={view.team.options}
-                    value={view.team.value}
-                    onChange={board.selectTeam}
-                  />
+                  <PickField name={FIELD_WORDS.team} value={view.team.name} look="field" onOpen={board.openTeams} />
                 )}
                 {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
                 {board.filters.label && (
@@ -282,6 +276,17 @@ function WorkspaceBoard({
             its head included — under the dialog's own toolbar it showed a
             second close and a second row of controls beneath the first. */}
         {view.body.kind === "stage" && panel}
+        {board.teamPick !== null && (
+          <PickWindow
+            view={board.teamPick}
+            refusal={null}
+            onPick={(team) => {
+              board.selectTeam(team);
+              return Promise.resolve(true);
+            }}
+            onClose={board.closeLayer}
+          />
+        )}
         {board.filterPick !== null && (
           <PickWindow
             view={board.filterPick}

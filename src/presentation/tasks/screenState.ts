@@ -24,8 +24,9 @@ export type CardLayer =
   | { kind: "transfer"; team: string | null };
 
 /** What opens over the dialog with no task of its own: a pick of the
- * new-task form, or the pick of what the list is narrowed to. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" };
+ * new-task form, the pick of what the list is narrowed to, or of the team
+ * whose board is shown. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" } | { kind: "team" };
 
 /** What is open, and over which task: null for one that is over none. */
 export type OpenLayer = { task: string; layer: CardLayer } | { task: null; layer: BoardLayer };
@@ -48,7 +49,7 @@ export interface ScreenState {
   wide: boolean;
   /** The one thing open over the dialog, and the task it was opened over —
    * read through [`layerOn`], over another task it is not open,
-   * [`formPickOn`] and [`filterOpen`]. */
+   * [`formPickOn`], [`filterOpen`] and [`teamPickOpen`]. */
   layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
@@ -83,11 +84,10 @@ export const INITIAL_SCREEN: ScreenState = {
   restoring: false,
 };
 
-/** The screen a dialog opens on: the team the stage has open is the
- * choice it starts from — the person was looking at that team. Null
- * at the cards level, and the board falls back to the first team. */
-export function initialScreen(stageTeam: string | null): ScreenState {
-  return { ...INITIAL_SCREEN, chosenTeam: stageTeam };
+/** The screen a dialog opens on: its choice is the team the board starts on
+ * (`startingTeam`); null, and the board falls back to the first team. */
+export function initialScreen(startsOn: string | null): ScreenState {
+  return { ...INITIAL_SCREEN, chosenTeam: startsOn };
 }
 
 export type ScreenAction =
@@ -109,9 +109,10 @@ export type ScreenAction =
   /** Something opens over the dialog, in place of what was. */
   | ({ type: "openLayer" } & OpenLayer)
   | { type: "closeLayer" }
-  /** The task the dialog shows now, or null: what a link or the board
-   * itself may change, with no act of the person's in the dialog. */
-  | { type: "shown"; task: { id: string; uid: string } | null }
+  /** The task the dialog shows now, or null, and how many teams there are
+   * to choose from: what a link, the board or the deck may change, with no
+   * act of the person's in the dialog. */
+  | { type: "shown"; task: { id: string; uid: string } | null; teams: number }
   | { type: "escape"; detailOpen: boolean; layerOpen: boolean }
   | { type: "team"; id: string }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
@@ -187,7 +188,9 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // What was open over another task is gone for good: it does not wait
       // there for the person to come back. Nor does the trail, when another
       // task came by itself; none on screen is only a board being read.
-      const layerGoes = state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null);
+      // The choice of a team goes when there is none left to make.
+      const choiceGoes = teamPickOpen(state) && action.teams < 2;
+      const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
       if (!layerGoes && !trailGoes) return { state };
       return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail } };
@@ -255,6 +258,11 @@ export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): For
 /** Whether the pick of a filter is open. */
 export function filterOpen(state: Pick<ScreenState, "layer">): boolean {
   return state.layer?.task === null && state.layer.layer.kind === "filter";
+}
+
+/** Whether the choice of a team is open. */
+export function teamPickOpen(state: Pick<ScreenState, "layer">): boolean {
+  return state.layer?.task === null && state.layer.layer.kind === "team";
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

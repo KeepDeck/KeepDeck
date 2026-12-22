@@ -130,7 +130,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     shown = useBoardDialog(
       access,
       workspace,
-      null,
+      { target: null, stageTeam: null },
       focus,
       (workspaceId, taskId) => {
         focus = focusAfter(focus, workspaceId, taskId);

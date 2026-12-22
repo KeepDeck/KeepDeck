@@ -4,7 +4,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, teamPick, type TypedLabel } from "./picks";
 import { taskRefusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
@@ -234,5 +234,28 @@ describe("the label the list is narrowed to", () => {
     expect(view.sections[0].items.map((row) => [row.aside, row.chosen])).toEqual([["2 tasks", true], ["88 tasks", false], ["31 tasks", false], ["1 task", false]]);
     expect(view.several).toBe(false);
     expect(shape(filterPick(null, TEAM_LABELS))[0][1]).toEqual(["tasks", "usage", "copy-edit", "lane"]);
+  });
+});
+
+describe("the team whose board is shown", () => {
+  const teams = [
+    { id: "team-1", name: "api" },
+    { id: "team-2", name: "web" },
+    { id: "team-3", name: "docs" },
+  ];
+
+  it("stands first and chosen, the rest in the deck's order, each with its card's line", () => {
+    // Life 1 at 9: api has two tasks to do, web and docs none.
+    const { board } = heldAt(1, 9);
+    const web = { ...present(board.teams["team-1"], "api's facts"), counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 3, cancelled: 1 } };
+    const view = teamPick("KeepDeck", "team-2", teams, { ...board, teams: { ...board.teams, "team-2": web } });
+    expect(shape(view)).toEqual([["KeepDeck", ["team-2", "team-1", "team-3"]]]);
+    // With history only it says so; with no task, nothing.
+    expect(view.sections[0].items.map((row) => [row.name, row.aside, row.chosen])).toEqual([["web", "3 done", true], ["api", "2 open", false], ["docs", undefined, false]]);
+    expect(view.several).toBe(false);
+  });
+
+  it("is offered by name alone while no board is held", () => {
+    expect(teamPick("KeepDeck", "team-1", teams, null).sections[0].items.map((row) => row.aside)).toEqual([undefined, undefined, undefined]);
   });
 });

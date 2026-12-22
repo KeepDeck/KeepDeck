@@ -74,3 +74,12 @@ describe("the comments being written", () => {
     expect(draft.read().draft).toBe("a note");
   });
 });
+
+describe("the team shown last", () => {
+  it("is each workspace's own, and none before one was shown", () => {
+    const { memory } = kept(shownAt(1, 9));
+    memory.lastTeam(WS).keep("team-1");
+    memory.lastTeam(WS).keep("team-2");
+    expect([memory.lastTeam(WS).read(), memory.lastTeam("ws-3").read()]).toEqual(["team-2", null]);
+  });
+});

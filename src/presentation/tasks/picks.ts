@@ -14,6 +14,7 @@ import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
 import { taskRefusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
+import { countsLine } from "./teamCardTasksLine";
 import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
@@ -70,6 +71,8 @@ const WORDS = {
   closeLabels: "Close to it",
   labelsFull: (max: number) => `A task holds ${max} labels. Take one off to add another`,
   noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
+  boardOf: "Show the board of…",
+  noTeam: (text: string) => `No team matches “${text}”`,
   filter: "Filter",
   filterPrompt: "Show only the label…",
   carriedBy: (count: number) => (count === 1 ? "1 task" : `${count} tasks`),
@@ -306,6 +309,26 @@ export function labelPick(who: string, on: readonly string[], team: readonly Lab
     search: said?.kept || typed.of,
     made,
     note: said !== null && said.problem !== null ? taskRefusalWords(said.problem) : on.length >= max ? WORDS.labelsFull(max) : null,
+  };
+}
+
+/** A row for each of `teams`: its name, and at the end what its card says of
+ * its board. */
+export function teamRows(teams: readonly { id: string; name: string }[], board: HeldBoard | null): PaletteRowView[] {
+  return teams.map((team) => ({ value: team.id, name: team.name, aside: countsLine(board?.teams[team.id]?.counts) ?? undefined }));
+}
+
+/** Whose board is shown, of the teams of `workspace`: `current` first, the
+ * rest as the deck orders them. */
+export function teamPick(workspace: string, current: string, teams: readonly { id: string; name: string }[], board: HeldBoard | null): PaletteView {
+  const rows = teamRows(teams, board).map((row) => ({ ...row, chosen: row.value === current }));
+  return {
+    label: FIELD_WORDS.team,
+    placeholder: WORDS.boardOf,
+    empty: WORDS.noTeam,
+    read: true,
+    sections: [{ title: workspace, items: [...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    several: false,
   };
 }
 

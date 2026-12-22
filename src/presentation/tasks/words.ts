@@ -157,6 +157,7 @@ export function assigneeWords(assignee: string | null): string {
 
 /** A task's fields, named once for every surface that edits them. */
 export const FIELD_WORDS = {
+  team: "Team",
   title: "Title",
   brief: "Brief",
   status: "Status",

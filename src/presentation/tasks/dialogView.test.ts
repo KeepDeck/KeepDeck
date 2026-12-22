@@ -39,7 +39,7 @@ describe("tasksDialogView", () => {
     expect(view()).toEqual({
       className: "form tasks",
       toolbar: true,
-      team: { kind: "pick", options: [{ value: "team-1", label: "api" }, { value: "team-2", label: "web" }], value: "team-1" },
+      team: { kind: "pick", name: "api" },
       newTaskDisabled: false,
       body: { kind: "stage", main: { kind: "list" } },
       panel: null,

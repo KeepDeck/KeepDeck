@@ -40,6 +40,10 @@ import {
   layerOn,
   filterOpen,
   filterPick,
+  startingTeam,
+  teamPick,
+  teamPickOpen,
+  type BoardTarget,
   formPickOn,
   restoreConfirm,
   restoreView,
@@ -190,9 +194,9 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
 export function useBoardDialog(
   access: BoardAccess,
   workspace: Workspace | null,
-  /** The stage's open team as the dialog mounts — the screen's first
-   * choice; later values are not read. */
-  stageTeam: string | null,
+  /** The team the dialog's door named and the one the stage has open, as
+   * the board opens; later values are not read. */
+  openedOn: { target: BoardTarget | null; stageTeam: string | null },
   /** The task the dialog is on, of whichever workspace it was opened in. */
   dialogFocus: TaskFocus | null,
   /** The board of `workspaceId` opened a task, or put its own away. */
@@ -228,7 +232,16 @@ export function useBoardDialog(
   const offer = restoreView(useStoreRecovery(access), now);
 
   const teams = workspace ? teamsOf(workspace) : [];
-  const { screen, run, onScreen } = useBoardScreen(stageTeam, focusHere, onClose);
+  const { screen, run, onScreen } = useBoardScreen(
+    () =>
+      startingTeam(
+        { ...openedOn, last: workspaceId === null ? null : access.memory.lastTeam(workspaceId).read() },
+        workspaceId,
+        teams.map((team) => team.id),
+      ),
+    focusHere,
+    onClose,
+  );
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
   const { error, setError, write } = useBoardError();
@@ -249,6 +262,10 @@ export function useBoardDialog(
   useLayoutEffect(() => {
     onScreen.current = teamId;
   });
+  // Whatever brought it on screen, it is the one shown last.
+  useEffect(() => {
+    if (workspaceId !== null && teamId !== null) access.memory.lastTeam(workspaceId).keep(teamId);
+  }, [access, workspaceId, teamId]);
   const caller = useMemo(() => (workspace && teamId !== null ? personCaller(workspace, teamId) : null), [workspace, teamId]);
   const roster = useMemo(() => caller?.roster ?? [], [caller]);
   const query = queryOn(screen, teamId);
@@ -329,9 +346,10 @@ export function useBoardDialog(
   const layer = layerOn(screen, detail);
   const formPick = formPickOn(screen);
   const narrowing = filterOpen(screen);
+  const choosingTeam = teamPickOpen(screen);
   const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
-  // A link, or the board, may change the task on screen by itself.
-  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid } }), [run, openId, openUid]);
+  // A link, the board or the deck may change these by itself.
+  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teams.length }), [run, openId, openUid, teams.length]);
   const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(
     () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
@@ -364,6 +382,9 @@ export function useBoardDialog(
     teams: teams.map((team) => ({ id: team.id, name: team.name })),
     teamId,
     selectTeam: (id: string) => run({ type: "team", id }),
+    /** The choice of the team whose board is shown, while it is open. */
+    teamPick: choosingTeam && workspace && teamId !== null ? teamPick(workspace.name, teamId, teams, held) : null,
+    openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
     detail,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
@@ -386,7 +407,7 @@ export function useBoardDialog(
     },
     close: () => run({ type: "close" }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null || narrowing }),
+    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null || narrowing || choosingTeam }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,

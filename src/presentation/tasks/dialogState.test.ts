@@ -12,12 +12,21 @@ describe("dialogState", () => {
     expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false })).toBe("dialog");
   });
 
-  it("starts a board on the team its door named, in that team's workspace only; else on the stage's", () => {
+  describe("the team a board starts on", () => {
     const target = { workspaceId: "ws-1", teamId: "team-2" };
-    expect(startingTeam(target, "ws-1", "team-1")).toBe("team-2");
-    expect(startingTeam(target, "ws-2", "team-1")).toBe("team-1");
-    expect(startingTeam(target, null, null)).toBeNull();
-    expect(startingTeam(null, "ws-1", "team-1")).toBe("team-1");
+    const all = ["team-1", "team-2", "team-3", "team-4"];
+    const from = { target, stageTeam: "team-3", last: "team-4" };
+    it.each([
+      ["the one its door named", from, "ws-1", all, "team-2"],
+      ["the stage's in another workspace than the door's", from, "ws-2", all, "team-3"],
+      ["the stage's with the door's gone", from, "ws-1", ["team-1", "team-3", "team-4"], "team-3"],
+      ["the one shown last with none on the stage", { ...from, target: null, stageTeam: null }, "ws-1", all, "team-4"],
+      ["the one shown last with the stage's gone", { ...from, target: null }, "ws-1", ["team-1", "team-4"], "team-4"],
+      ["the first with the last one gone", { ...from, target: null, stageTeam: null }, "ws-1", ["team-1", "team-2"], "team-1"],
+      ["none with no team", from, "ws-1", [], null],
+    ])("is %s", (_, door, workspace, teams, expected) => {
+      expect(startingTeam(door, workspace, teams)).toBe(expected);
+    });
   });
 
   it("remembers the workspace a notification took the person from: the first one, and none when nothing was switched", () => {
@@ -71,21 +80,14 @@ describe("dialogState", () => {
       { id: "team-1", name: "Tasks" },
       { id: "team-2", name: "Docs" },
     ];
-    expect(teamControlView(teams, "team-2")).toEqual({
-      kind: "pick",
-      options: [
-        { value: "team-1", label: "Tasks" },
-        { value: "team-2", label: "Docs" },
-      ],
-      value: "team-2",
-    });
+    expect(teamControlView(teams, "team-2")).toEqual({ kind: "pick", name: "Docs" });
     expect(teamControlView(teams, null)).toEqual({ kind: "none" });
     expect(teamControlView([teams[0]], "team-1")).toEqual({ kind: "word", name: "Tasks" });
     expect(teamControlView([], null)).toEqual({ kind: "none" });
   });
 
   it("says the bar's and the head's words by state", () => {
-    expect([DIALOG_WORDS.title, DIALOG_WORDS.team, DIALOG_WORDS.newTask, DIALOG_WORDS.close]).toEqual(["Tasks", "Team", "+ Task", "Close tasks"]);
+    expect([DIALOG_WORDS.title, DIALOG_WORDS.newTask, DIALOG_WORDS.close]).toEqual(["Tasks", "+ Task", "Close tasks"]);
     expect(DIALOG_WORDS.wideTip(false)).toBe("Expand — J / K: next and previous task");
     expect(DIALOG_WORDS.wideTip(true)).toBe("Collapse — J / K: next and previous task");
     expect(DIALOG_WORDS.closeTip).toBe("Close — J / K: next and previous task");

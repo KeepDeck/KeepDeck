@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen,
+  teamPickOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -101,14 +102,14 @@ describe("screenState", () => {
       { type: "toggleCompose" },
       { type: "created", id: "task-4" },
       { type: "team", id: "team-2" },
-      { type: "shown", task: { id: "task-2", uid: "uid-2" } },
-      { type: "shown", task: null },
+      { type: "shown", task: { id: "task-2", uid: "uid-2" }, teams: 2 },
+      { type: "shown", task: null, teams: 2 },
     ])("goes with its task: $type", (action) => {
       expect(screenReducer(over({ kind: "duplicate" }), action, "team-1").state.layer).toBeNull();
     });
 
     it.each<ScreenAction>([
-      { type: "shown", task: { id: "task-1", uid: "uid-1" } },
+      { type: "shown", task: { id: "task-1", uid: "uid-1" }, teams: 2 },
       { type: "toggleWide", detailOpen: true },
       { type: "toggleActivity" },
       { type: "label", label: "ui" },
@@ -122,7 +123,7 @@ describe("screenState", () => {
       expect([formPickOn(picking), layerOn(picking, card), layerOn(picking, null)]).toEqual(["epic", null, null]);
       expect(formPickOn(over({ kind: "duplicate" }, form))).toBeNull();
       // No task on screen is no news to it.
-      expect(formPickOn(screenReducer(picking, { type: "shown", task: null }, null).state)).toBe("epic");
+      expect(formPickOn(screenReducer(picking, { type: "shown", task: null, teams: 2 }, null).state)).toBe("epic");
       // Escape takes it first, the form with what is typed in it stays.
       expect(screenReducer(picking, { type: "escape", detailOpen: false, layerOpen: true }, null)).toEqual({ state: form });
       expect(screenReducer(picking, { type: "cancelCompose" }, null).state).toEqual(INITIAL_SCREEN);
@@ -135,6 +136,14 @@ describe("screenState", () => {
       expect(screenReducer(open, { type: "escape", detailOpen: false, layerOpen: true }, null)).toEqual({ state: INITIAL_SCREEN });
     });
 
+    it("is the choice of a team: gone once it is made, or once there is none to make", () => {
+      const open = screenReducer({ ...INITIAL_SCREEN, chosenTeam: "team-1" }, { type: "openLayer", task: null, layer: { kind: "team" } }, "team-1").state;
+      expect([teamPickOpen(open), filterOpen(open)]).toEqual([true, false]);
+      expect(teamPickOpen(screenReducer(open, { type: "team", id: "team-2" }, "team-1").state)).toBe(false);
+      expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: 2 }, "team-1").state)).toBe(true);
+      expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: 1 }, "team-1").state)).toBe(false);
+    });
+
     it("is Escape's first over a wide task; the task and its width wait for the next presses", () => {
       const state = over({ kind: "duplicate" }, { ...INITIAL_SCREEN, wide: true });
       expect(screenReducer(state, { type: "escape", detailOpen: true, layerOpen: true }, null)).toEqual({ state: { ...INITIAL_SCREEN, wide: true } });
@@ -142,7 +151,7 @@ describe("screenState", () => {
 
     it("hears of the task on screen as a fact, not as the person's act: the board they chose stays", () => {
       const state = { ...INITIAL_SCREEN, chosenTeam: "team-1" };
-      expect(screenReducer(state, { type: "shown", task: { id: "task-3", uid: "uid-3" } }, "team-2").state).toBe(state);
+      expect(screenReducer(state, { type: "shown", task: { id: "task-3", uid: "uid-3" }, teams: 2 }, "team-2").state).toBe(state);
     });
   });
 
@@ -174,14 +183,14 @@ describe("screenState", () => {
       { type: "compose" },
       { type: "created", id: "task-4" },
       { type: "team", id: "team-2" },
-      { type: "shown", task: task(3) },
+      { type: "shown", task: task(3), teams: 2 },
     ])("ends with any other way to a task: $type", (action) => {
       expect(after(follow(1, 2), action).trail).toBeNull();
     });
 
     it.each<ScreenAction>([
-      { type: "shown", task: task(2) },
-      { type: "shown", task: null },
+      { type: "shown", task: task(2), teams: 2 },
+      { type: "shown", task: null, teams: 2 },
       { type: "toggleWide", detailOpen: true },
       { type: "openLayer", task: "task-2", layer: { kind: "duplicate" } },
       { type: "toggleActivity" },
