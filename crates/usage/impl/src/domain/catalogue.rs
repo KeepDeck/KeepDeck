@@ -18,10 +18,11 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use keepdeck_calendar::Day;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::domain::pricing::{Journal, Price, PriceRow, Rates, Tier};
+use crate::domain::pricing::{Alias, Journal, Price, PriceRow, Rates, Served, Tier};
 
 /// The makers list both this crate and the seed builder read — one copy.
 const MAKERS_JSON: &str = include_str!("../../../../../resources/pricing/makers.json");
@@ -59,26 +60,55 @@ pub fn makers() -> &'static [String] {
 const ALIASES_JSON: &str = include_str!("../../../../../resources/pricing/model-aliases.json");
 
 /// The ids a non-maker provider books that the model's maker lists under
-/// another id of the same model: id → maker key.
-pub fn aliases() -> &'static BTreeMap<String, String> {
-    static ALIASES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    ALIASES.get_or_init(|| {
-        #[derive(Deserialize)]
-        struct File {
-            aliases: Vec<Alias>,
+/// another id of the same model, and the ids of plans.
+pub fn aliases() -> &'static BTreeMap<String, Alias> {
+    static ALIASES: OnceLock<BTreeMap<String, Alias>> = OnceLock::new();
+    ALIASES.get_or_init(|| parse_aliases(ALIASES_JSON).expect("resources/pricing/model-aliases.json is an aliases list"))
+}
+
+/// The aliases in `text`. A row holds the one model it stands for, or a name
+/// and the models it has stood for, each from the midnight, UTC, of a day.
+/// Days that do not follow each other are a slip of the hand, and refused.
+fn parse_aliases(text: &str) -> Result<BTreeMap<String, Alias>, String> {
+    #[derive(Deserialize)]
+    struct File {
+        aliases: Vec<Row>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        id: String,
+        model: Option<String>,
+        name: Option<String>,
+        models: Option<Vec<From>>,
+    }
+    #[derive(Deserialize)]
+    struct From {
+        from: String,
+        model: String,
+    }
+    let served = |row: From| {
+        let from = Day::read(&row.from).and_then(Day::begins_in_utc).ok_or_else(|| format!("{:?} is no day", row.from))?;
+        Ok::<_, String>(Served { from: from as f64, model: row.model })
+    };
+    let file: File = serde_json::from_str(text).map_err(|e| format!("not an aliases list: {e}"))?;
+    let mut aliases = BTreeMap::new();
+    for Row { id, model, name, models } in file.aliases {
+        let alias = match (model, name, models) {
+            (Some(model), None, None) => Alias::Fixed { model },
+            (None, Some(name), Some(models)) => {
+                let models = models.into_iter().map(served).collect::<Result<Vec<Served>, String>>()?;
+                if models.is_empty() || !models.windows(2).all(|pair| pair[0].from < pair[1].from) {
+                    return Err(format!("{id}: its days do not follow each other"));
+                }
+                Alias::Dated { name, models }
+            }
+            _ => return Err(format!("{id}: neither one model nor a name and its models")),
+        };
+        if aliases.insert(id.clone(), alias).is_some() {
+            return Err(format!("{id} is there twice"));
         }
-        #[derive(Deserialize)]
-        struct Alias {
-            id: String,
-            model: String,
-        }
-        serde_json::from_str::<File>(ALIASES_JSON)
-            .expect("resources/pricing/model-aliases.json is an aliases list")
-            .aliases
-            .into_iter()
-            .map(|alias| (alias.id, alias.model))
-            .collect()
-    })
+    }
+    Ok(aliases)
 }
 
 /// Whether `maker` made the model whose base model is `base` (`<lab>/<model>`,
@@ -304,22 +334,102 @@ mod tests {
         Journal::new(rows, makers().to_vec(), aliases().clone())
     }
 
+    /// The start of a day of 2026, unix ms.
+    fn day(text: &str) -> f64 {
+        Day::read(text).and_then(Day::begins_in_utc).unwrap() as f64
+    }
+
     #[test]
-    fn every_shipped_alias_names_a_maker_key_the_seed_prices() {
+    fn every_shipped_alias_names_a_makers_key_and_one_without_a_price_is_known_by_name() {
         let journal = journal(seed().unwrap().rows);
-        for (id, key) in aliases() {
-            assert!(makers().iter().any(|maker| key.starts_with(&format!("{maker}/"))), "{id} → {key}: no maker's key");
-            assert!(journal.latest(key).is_some(), "{id} → {key}: the seed has no price for it");
+        let mut unpriced = Vec::new();
+        for (id, alias) in aliases() {
+            let (keys, dated) = match alias {
+                Alias::Fixed { model } => (vec![model], false),
+                Alias::Dated { models, .. } => (models.iter().map(|served| &served.model).collect(), true),
+            };
+            for key in keys {
+                assert!(makers().iter().any(|maker| key.starts_with(&format!("{maker}/"))), "{id} → {key}: no maker's key");
+                match journal.latest(key) {
+                    Some(_) => {}
+                    None if dated => unpriced.push((id.as_str(), key.as_str())),
+                    None => panic!("{id} → {key}: the seed has no price for it"),
+                }
+            }
         }
-        assert_eq!(journal.resolve("opencode/deepseek-v4.1-flash"), Some("deepseek/deepseek-flash"));
-        assert_eq!(journal.resolve("kimi-code/k3-256k"), Some("moonshotai/kimi-k3"));
+        // A slip in a key would read as "no price yet": whoever adds one that
+        // has none says so here.
+        assert_eq!(unpriced, [("kimi-for-coding", "moonshotai/kimi-k2.8-preview")]);
+        assert_eq!(journal.resolve("opencode/deepseek-v4.1-flash", 0.0), Some("deepseek/deepseek-flash"));
+        assert_eq!(journal.resolve("kimi-code/k3-256k", 0.0), Some("moonshotai/kimi-k3"));
+    }
+
+    #[test]
+    fn every_shipped_alias_says_how_it_is_known() {
+        let file: Value = serde_json::from_str(ALIASES_JSON).unwrap();
+        for row in file["aliases"].as_array().unwrap() {
+            let dated = row["models"].as_array().map(Vec::as_slice);
+            for said in dated.unwrap_or(std::slice::from_ref(row)) {
+                assert!(said["why"].as_str().is_some_and(|why| !why.is_empty()), "{said}");
+            }
+        }
+    }
+
+    #[test]
+    fn kimis_plan_ids_keep_the_names_the_user_gave_them() {
+        let names: Vec<_> = aliases()
+            .iter()
+            .filter_map(|(id, alias)| match alias {
+                Alias::Dated { name, .. } => Some((id.as_str(), name.as_str())),
+                Alias::Fixed { .. } => None,
+            })
+            .collect();
+        assert_eq!(names, [("kimi-for-coding", "Kimi for Coding"), ("kimi-for-coding-highspeed", "Kimi for Coding Highspeed")]);
+    }
+
+    #[test]
+    fn kimis_plan_ids_stand_for_a_model_from_their_first_day_on() {
+        let journal = journal(seed().unwrap().rows);
+        let (plan, fast) = ("kimi-code/kimi-for-coding", "kimi-code/kimi-code/kimi-for-coding-highspeed");
+        let moment = 1.0;
+        assert_eq!(journal.resolve(fast, day("2026-06-12") - moment), None);
+        assert_eq!(journal.resolve(fast, day("2026-06-12")), Some("moonshotai/kimi-k2.7-code-highspeed"));
+        assert_eq!(journal.resolve(plan, day("2026-09-11")), None, "it has no list price");
+        let rates = Rates { input: 1.0, output: 1.0, cache_read: None, cache_write: None, cache_write_1h: None };
+        let price = Price { rates, tiers: Vec::new(), modes: BTreeMap::new() };
+        let journal = journal.with(&[PriceRow { model: "moonshotai/kimi-k2.8-preview".into(), from: day("2026-12-31"), name: None, price }]);
+        assert_eq!(journal.resolve(plan, day("2026-09-11")), Some("moonshotai/kimi-k2.8-preview"));
+        assert_eq!(journal.resolve(plan, day("2026-09-11") - moment), None);
+    }
+
+    #[test]
+    fn a_row_of_aliases_with_a_slip_is_refused() {
+        let read = |row: &str| parse_aliases(&format!(r#"{{"aliases":[{row}]}}"#));
+        let dated = |days: &[&str]| {
+            let models: Vec<String> = days.iter().map(|day| format!(r#"{{"from":"{day}","model":"m/{day}"}}"#)).collect();
+            read(&format!(r#"{{"id":"plan","name":"Plan","models":[{}]}}"#, models.join(",")))
+        };
+        assert!(dated(&["2026-06-12", "2026-09-11"]).is_ok());
+        for days in [&["2026-09-11", "2026-06-12"][..], &["2026-09-11", "2026-09-11"], &["2026-02-30"], &["11 Sep 2026"], &[]] {
+            assert!(dated(days).is_err(), "{days:?}");
+        }
+        assert!(read(r#"{"id":"k3","model":"m/k3"}"#).is_ok());
+        for row in [
+            r#"{"id":"k3"}"#,
+            r#"{"id":"k3","name":"K3"}"#,
+            r#"{"id":"k3","models":[{"from":"2026-06-12","model":"m/k3"}]}"#,
+            r#"{"id":"k3","model":"m/k3","name":"K3","models":[{"from":"2026-06-12","model":"m/k3"}]}"#,
+            r#"{"id":"k3","model":"m/k3"},{"id":"k3","model":"m/k4"}"#,
+        ] {
+            assert!(read(row).is_err(), "{row}");
+        }
     }
 
     #[test]
     fn kimis_k3_1_pro_is_priced_as_its_maker_lists_it_under_both_keys_it_was_booked_by() {
         let journal = journal(seed().unwrap().rows);
         for key in ["kimi-code/k3.1-pro", "kimi-code/kimi-code/k3.1-pro"] {
-            assert_eq!(journal.resolve(key), Some("moonshotai/kimi-k3.1-pro"), "{key}");
+            assert_eq!(journal.resolve(key, 0.0), Some("moonshotai/kimi-k3.1-pro"), "{key}");
         }
     }
 
@@ -327,7 +437,7 @@ mod tests {
     fn kimis_k3_1_pro_highspeed_is_priced_as_the_highspeed_model_not_the_plain_one() {
         let journal = journal(seed().unwrap().rows);
         for key in ["kimi-code/k3.1-pro-highspeed", "kimi-code/kimi-code/k3.1-pro-highspeed"] {
-            assert_eq!(journal.resolve(key), Some("moonshotai/kimi-k3.1-pro-highspeed"), "{key}");
+            assert_eq!(journal.resolve(key, 0.0), Some("moonshotai/kimi-k3.1-pro-highspeed"), "{key}");
         }
     }
 

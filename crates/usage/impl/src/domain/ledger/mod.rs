@@ -216,7 +216,7 @@ impl Contents {
             let first = first_used.entry(&slot.model).or_insert(bucket.first_at);
             *first = first.min(bucket.first_at);
         }
-        first_used.into_iter().filter(|(model, _)| self.journal.resolve(model).is_none()).map(|(_, at)| at).reduce(f64::max)
+        first_used.into_iter().filter(|(model, at)| self.journal.resolve(model, *at).is_none()).map(|(_, at)| at).reduce(f64::max)
     }
 }
 

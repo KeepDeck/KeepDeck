@@ -131,6 +131,11 @@ impl Day {
     pub fn begins(self, zone: &Zone) -> Option<i64> {
         self.at(Clock(civil::Time::midnight()), zone)
     }
+
+    /// The day's first moment in UTC, which no computer has to be asked for.
+    pub fn begins_in_utc(self) -> Option<i64> {
+        self.begins(&Zone(TimeZone::UTC))
+    }
 }
 
 /// A time of day, as a clock shows it.
@@ -257,6 +262,12 @@ mod tests {
         for text in ["", "2026-02-29", "20261222", "2026-12-22T10:00:00", " 2026-12-22", "22.12.2026"] {
             assert_eq!(Day::read(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_day_begins_in_utc_wherever_its_reader_is() {
+        assert_eq!(day(1970, 1, 2).begins_in_utc(), Some(24 * HOUR));
+        assert_eq!(day(2026, 9, 11).begins_in_utc(), Some("2026-09-11T00:00:00Z".parse::<Timestamp>().unwrap().as_millisecond()));
     }
 
     #[test]

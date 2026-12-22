@@ -127,22 +127,50 @@ pub struct Usage<'a> {
     pub tokens: &'a TokenCounts,
 }
 
+/// The model behind an id its maker does not list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Alias {
+    /// Always the same one, by its maker's key.
+    Fixed { model: String },
+    /// A plan's own id: which model it serves changes over time, and what it
+    /// is called does not.
+    Dated { name: String, models: Vec<Served> },
+}
+
+/// The model a plan's id stands for from `from` (unix ms) until the next.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Served {
+    pub from: f64,
+    /// By its maker's key.
+    pub model: String,
+}
+
+impl Alias {
+    /// The model it stood for at `at`; none before the first one known.
+    fn at(&self, at: f64) -> Option<&str> {
+        match self {
+            Alias::Fixed { model } => Some(model),
+            Alias::Dated { models, .. } => models.iter().rev().find(|served| served.from <= at).map(|served| served.model.as_str()),
+        }
+    }
+}
+
 /// Every known price, by maker key, oldest first.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Journal {
     rows: BTreeMap<String, Vec<PriceRow>>,
     makers: Vec<String>,
-    aliases: BTreeMap<String, String>,
+    aliases: BTreeMap<String, Alias>,
 }
 
 impl Journal {
     /// `makers` in resolve preference order — see [`crate::domain::catalogue::makers`];
-    /// `aliases` by the id a provider books to the maker key of the same
-    /// model — see [`crate::domain::catalogue::aliases`].
+    /// `aliases` by the id a provider books, a dated one's models oldest
+    /// first — see [`crate::domain::catalogue::aliases`].
     pub fn new(
         rows: impl IntoIterator<Item = PriceRow>,
         makers: Vec<String>,
-        aliases: BTreeMap<String, String>,
+        aliases: BTreeMap<String, Alias>,
     ) -> Self {
         let mut by_model: BTreeMap<String, Vec<PriceRow>> = BTreeMap::new();
         for row in rows {
@@ -173,8 +201,8 @@ impl Journal {
         self.rows.get(model).and_then(|rows| rows.last())
     }
 
-    /// The maker key a booked model is priced under, or None when no maker
-    /// lists it.
+    /// The maker key a model booked at `at` is priced under, or None when no
+    /// maker lists it.
     ///
     /// A booked key names whoever SERVED the call: claude's is the maker
     /// already (`anthropic/claude-opus-5-5`), but opencode books its own
@@ -183,10 +211,11 @@ impl Journal {
     /// list, and a non-maker provider resolves by the model id among the
     /// makers, in preference order — or, when no maker lists that id, by the
     /// alias its maker lists the same model under ("k3" → `moonshotai/kimi-k3`).
+    /// What a plan's id stands for depends on `at`, and on nothing else here.
     /// The id is never rewritten into a "similar" model, nor priced at
     /// another maker's rate: an id its maker does not list, or no maker
     /// lists under any name, is unpriced.
-    pub fn resolve(&self, booked: &str) -> Option<&str> {
+    pub fn resolve(&self, booked: &str, at: f64) -> Option<&str> {
         let (provider, model) = booked.split_once('/')?;
         let mut ids = vec![model];
         if let Some((_, last)) = model.rsplit_once('/') {
@@ -208,7 +237,7 @@ impl Journal {
         }
         ids.iter()
             .find_map(|id| self.aliases.get(*id))
-            .and_then(|key| self.rows.get_key_value(key))
+            .and_then(|alias| self.rows.get_key_value(alias.at(at)?))
             .map(|(key, _)| key.as_str())
     }
 
@@ -228,7 +257,7 @@ impl Journal {
     /// unknown. Decided when the call is booked: a bucket of summed calls no
     /// longer knows any one call's prompt.
     pub fn tier_of(&self, booked: &str, at: f64, prompt: f64) -> u64 {
-        let Some(key) = self.resolve(booked) else {
+        let Some(key) = self.resolve(booked, at) else {
             return 0;
         };
         let Some((row, _)) = self.row_at(key, at) else {
@@ -245,7 +274,7 @@ impl Journal {
 
     /// What `usage` cost.
     pub fn price(&self, usage: Usage<'_>) -> Priced {
-        let Some(key) = self.resolve(usage.model) else {
+        let Some(key) = self.resolve(usage.model, usage.at) else {
             return unpriced();
         };
         let Some((row, before_first)) = self.row_at(key, usage.at) else {
@@ -401,8 +430,16 @@ mod tests {
         Journal::new(
             rows,
             vec!["zai".into(), "zhipuai".into(), "anthropic".into(), "moonshotai".into(), "openai".into()],
-            BTreeMap::from([("k3".to_string(), "moonshotai/kimi-k3".to_string())]),
+            BTreeMap::from([("k3".to_string(), Alias::Fixed { model: "moonshotai/kimi-k3".into() })]),
         )
+    }
+
+    /// A plan's id that stood for `old` from the second day and stands for
+    /// `new` from the tenth.
+    fn plan(rows: Vec<PriceRow>) -> Journal {
+        let models = [(2.0, "moonshotai/old"), (10.0, "moonshotai/new")].map(|(day, model)| Served { from: day * DAY, model: model.into() });
+        let alias = Alias::Dated { name: "The Plan".into(), models: models.into() };
+        Journal::new(rows, vec!["moonshotai".into()], BTreeMap::from([("plan".to_string(), alias)]))
     }
 
     fn tokens(input: f64, output: f64, read: f64, write: f64, write_1h: f64) -> TokenCounts {
@@ -539,11 +576,11 @@ mod tests {
             row("zhipuai/glm-5.3", 0.0, plain(rates(1.2, 4.2, 0.3, 0.0))),
             row("zai/glm-5.3", 0.0, plain(rates(1.4, 4.4, 0.26, 0.0))),
         ]);
-        assert_eq!(j.resolve("zai-coding-plan/glm-5.3"), Some("zai/glm-5.3"));
-        assert_eq!(j.resolve("zhipuai/glm-5.3"), Some("zhipuai/glm-5.3"));
-        assert_eq!(j.resolve("openrouter/z-ai/glm-5.3"), Some("zai/glm-5.3"));
-        assert_eq!(j.resolve("zai/glm-5.4"), None);
-        assert_eq!(j.resolve("no-slash"), None);
+        assert_eq!(j.resolve("zai-coding-plan/glm-5.3", DAY), Some("zai/glm-5.3"));
+        assert_eq!(j.resolve("zhipuai/glm-5.3", DAY), Some("zhipuai/glm-5.3"));
+        assert_eq!(j.resolve("openrouter/z-ai/glm-5.3", DAY), Some("zai/glm-5.3"));
+        assert_eq!(j.resolve("zai/glm-5.4", DAY), None);
+        assert_eq!(j.resolve("no-slash", DAY), None);
     }
 
     #[test]
@@ -552,12 +589,46 @@ mod tests {
             row("moonshotai/kimi-k3", 0.0, plain(rates(3.0, 15.0, 0.3, 3.0))),
             row("zai/k3", 0.0, plain(rates(9.0, 9.0, 9.0, 9.0))),
         ]);
-        assert_eq!(j.resolve("kimi-code/kimi-k3"), Some("moonshotai/kimi-k3"));
-        assert_eq!(j.resolve("opencode/k3"), Some("zai/k3"), "an id a maker lists itself is that maker's");
+        assert_eq!(j.resolve("kimi-code/kimi-k3", DAY), Some("moonshotai/kimi-k3"));
+        assert_eq!(j.resolve("opencode/k3", DAY), Some("zai/k3"), "an id a maker lists itself is that maker's");
         let j = journal(vec![row("moonshotai/kimi-k3", 0.0, plain(rates(3.0, 15.0, 0.3, 3.0)))]);
-        assert_eq!(j.resolve("kimi-code/k3"), Some("moonshotai/kimi-k3"));
-        assert_eq!(j.resolve("moonshotai/k3"), None, "a maker's own id is its own, never an alias");
-        assert_eq!(j.resolve("kimi-code/k4"), None);
+        assert_eq!(j.resolve("kimi-code/k3", DAY), Some("moonshotai/kimi-k3"));
+        assert_eq!(j.resolve("moonshotai/k3", DAY), None, "a maker's own id is its own, never an alias");
+        assert_eq!(j.resolve("kimi-code/k4", DAY), None);
+    }
+
+    #[test]
+    fn a_plans_id_is_priced_and_tiered_as_the_model_it_stood_for_then() {
+        let tiered = |input: f64, over| Price { tiers: vec![Tier { over, rates: rates(input * 2.0, 1.0, 1.0, 1.0) }], ..plain(rates(input, 1.0, 1.0, 1.0)) };
+        let j = plan(vec![row("moonshotai/old", 0.0, tiered(1.0, 100)), row("moonshotai/new", 0.0, tiered(5.0, 300))]);
+        let t = tokens(1_000_000.0, 0.0, 0.0, 0.0, 0.0);
+        let at = |day: f64| {
+            let used = j.price(usage("kimi-code/plan", day * DAY, &t));
+            (used.cost_usd, used.basis, j.tier_of("kimi-code/kimi-code/plan", day * DAY, 200.0), j.tier_of("kimi-code/plan", day * DAY, 400.0))
+        };
+        assert_eq!(at(2.0), (Some(1.0), CostBasis::Estimated, 100, 100), "from that very moment");
+        assert_eq!(at(9.99), (Some(1.0), CostBasis::Estimated, 100, 100));
+        assert_eq!(at(10.0), (Some(5.0), CostBasis::Estimated, 0, 300));
+        assert_eq!(at(99.0), (Some(5.0), CostBasis::Estimated, 0, 300));
+        assert_eq!(at(1.99), (None, CostBasis::Unpriced, 0, 0), "nobody knows what it stood for");
+    }
+
+    #[test]
+    fn a_plans_id_gets_a_cost_for_its_old_calls_once_its_model_has_a_price() {
+        let t = tokens(1_000_000.0, 0.0, 0.0, 0.0, 0.0);
+        let j = plan(vec![row("moonshotai/old", 0.0, plain(rates(1.0, 1.0, 1.0, 1.0)))]);
+        assert_eq!(j.price(usage("kimi-code/plan", 20.0 * DAY, &t)).cost_usd, None, "never the price of the one before");
+        let j = j.with(&[row("moonshotai/new", 50.0 * DAY, plain(rates(7.0, 1.0, 1.0, 1.0)))]);
+        let priced = j.price(usage("kimi-code/plan", 20.0 * DAY, &t));
+        assert_eq!((priced.cost_usd, priced.basis), (Some(7.0), CostBasis::Approximate));
+    }
+
+    #[test]
+    fn a_maker_that_lists_an_id_itself_does_not_mean_the_plan() {
+        let own = row("moonshotai/plan", 0.0, plain(rates(3.0, 1.0, 1.0, 1.0)));
+        assert_eq!(plan(vec![own]).resolve("kimi-code/plan", 5.0 * DAY), Some("moonshotai/plan"));
+        let old = row("moonshotai/old", 0.0, plain(rates(1.0, 1.0, 1.0, 1.0)));
+        assert_eq!(plan(vec![old]).resolve("moonshotai/plan", 5.0 * DAY), None);
     }
 
     #[test]
@@ -565,8 +636,8 @@ mod tests {
         // zhipuai does not list glm-5.2; zai does. A maker that served a
         // model it does not list is not priced at another maker's rate.
         let j = journal(vec![row("zai/glm-5.2", 0.0, plain(rates(1.0, 3.0, 0.2, 0.0)))]);
-        assert_eq!(j.resolve("zhipuai/glm-5.2"), None);
-        assert_eq!(j.resolve("zai/glm-5.2"), Some("zai/glm-5.2"));
+        assert_eq!(j.resolve("zhipuai/glm-5.2", DAY), None);
+        assert_eq!(j.resolve("zai/glm-5.2", DAY), Some("zai/glm-5.2"));
     }
 
     #[test]
