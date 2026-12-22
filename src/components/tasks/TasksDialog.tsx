@@ -199,6 +199,7 @@ function WorkspaceBoard({
       returnTo={board.returned?.card ?? null}
       onPlace={board.onCardPlace}
       onFollow={board.follow}
+      onStep={board.stepTo}
       onPick={board.pick}
       onOpenArtifact={board.openArtifact}
       onOpenUrl={onOpenUrl}

@@ -1187,7 +1187,8 @@
    the whole turn. Now the layout turns when the card is wide enough,
    mid-ease, both ways. */
 .tasks__detail {
-  container-type: inline-size;
+  /* Its height too: the path of parents takes its share of it. */
+  container-type: size;
 }
 
 @container (min-width: 720px) {
@@ -1268,6 +1269,102 @@
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: break-word;
+}
+
+/* Its parents, a line each, over the title. */
+.tasks__path {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+}
+
+/* Unfolded far down a tree, it leaves the card its room. */
+.tasks__path-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-height: 40cqh;
+  overflow-y: auto;
+}
+
+.tasks__path-line {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* The nearest parent, right under the topmost. */
+.tasks__path-line--under::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 9px;
+  margin-left: 6px;
+  border: solid var(--kd-seam-strong);
+  border-width: 0 0 1px 1px;
+}
+
+.tasks__path-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__path-open:hover {
+  color: var(--kd-text);
+}
+
+.tasks__path-open:focus-visible,
+.tasks__path-fold:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+.tasks__path-open > .status-ring-box {
+  align-items: center;
+  height: 18px;
+}
+
+.tasks__path-open > .tasks__row-id {
+  min-width: 0;
+}
+
+.tasks__path-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks__path-fold {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.tasks__path-fold:hover {
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
 }
 
 /* Who made it and what happened last, whole, on a line of its own. */
@@ -1493,6 +1590,7 @@
 
 .tasks__link-count {
   flex: none;
+  white-space: nowrap;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
@@ -1554,6 +1652,7 @@
 /* Cancelled work is struck wherever its title stands. */
 .tasks__row--cancelled .tasks__row-title,
 .tasks__link-row--cancelled .tasks__row-title,
+.tasks__path-open--cancelled bdi,
 .tasks__detail-title--cancelled {
   text-decoration: line-through;
 }

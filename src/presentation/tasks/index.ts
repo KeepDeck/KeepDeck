@@ -22,6 +22,7 @@ export * from "./palette";
 export * from "./picks";
 export * from "./planWords";
 export * from "./linksView";
+export * from "./pathView";
 export * from "./taskDetailView";
 export * from "./cardRows";
 export * from "./taskSessionsView";

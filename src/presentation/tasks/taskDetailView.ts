@@ -18,6 +18,7 @@ import { handInWords, type HandInWords } from "./handInWords";
 import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView } from "./linksView";
 import { agentOn } from "./holderView";
 import { momentOf, type Moment } from "./moment";
+import { pathViewOf, type PathView } from "./pathView";
 import type { PaletteView } from "./palette";
 import {
   NO_LABEL_TYPED,
@@ -133,6 +134,9 @@ export interface TaskDetailView {
   statusNote: string | null;
   /** `EPIC` on an epic's head; null for work. */
   kindChip: string | null;
+  /** Its parents and the steps beside it, over the title (`pathViewOf`);
+   * null for a task under nothing. */
+  path: PathView | null;
   /** Work's epic; null on an epic, which goes under none. */
   parent: ParentPickerView | null;
   /** The tasks it is linked to, over the brief (`linksViewOf`). */
@@ -449,6 +453,7 @@ export function taskDetailViewOf(
     statusOptions,
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
+    path: pathViewOf(view, board),
     parent: board.facts.underEpic.includes(task.kind)
       ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
       : null,

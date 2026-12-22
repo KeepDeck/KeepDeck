@@ -3129,6 +3129,54 @@ describe("TasksDialog", () => {
     expect(leads("Back")).toBe("Back to task-6 · Ship the docs");
   });
 
+  it("shows the parents over the title: one opens by a press and Back returns to it, the path as it was; a step beside is a step of the walk", async () => {
+    // Three over task-1 and two more under its nearest.
+    const message = shownWith(3, 5, (tasks) => {
+      const [work, epic] = ["task-1", "task-6"].map((id) => present(tasks.find((task) => task.head.id === id), id));
+      const as = (from: typeof work, n: number, title: string, under: string | null) => ({ head: { ...from.head, id: `task-${n}`, uid: `uid-${n}`, title }, facts: { ...from.facts, epic: under } });
+      return [
+        ...tasks.map((task) => (task === work ? { ...task, facts: { ...task.facts, epic: "task-52" } } : task)),
+        as(epic, 50, "The topmost", null),
+        as(epic, 51, "The middle", "task-50"),
+        as(epic, 52, "The nearest", "task-51"),
+        as(work, 53, "The second part", "task-52"),
+        as(work, 54, "The third part", "task-52"),
+      ];
+    });
+    focus = on("task-1");
+    await shown(message);
+    const parents = () => [...document.querySelectorAll<HTMLElement>(".tasks__path [data-task]")].map((one) => one.dataset.task);
+    const step = async (way: "Previous" | "Next") => {
+      act(() => present(document.querySelector<HTMLButtonElement>(`.tasks__path button[aria-label^="${way}"]`), way).click());
+      await flush();
+      await flush();
+    };
+    expect(parents()).toEqual(["task-50", "task-52"]);
+    const more = button("1 more");
+    act(() => more.focus());
+    act(() => more.click());
+    expect(parents()).toEqual(["task-50", "task-51", "task-52"]);
+    expect([document.activeElement, more.textContent]).toEqual([more, "Show less"]);
+
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__path [data-task="task-51"]'), "the middle parent").click());
+    await flush();
+    await flush();
+    expect([focus, parents()]).toEqual([on("task-51"), ["task-50"]]);
+    await walk("Back");
+    expect([focus, parents()]).toEqual([on("task-1"), ["task-50", "task-51", "task-52"]]);
+    expect(document.activeElement?.getAttribute("data-task")).toBe("task-51");
+
+    // Folded for another task, and the two steps are one stop.
+    await step("Next");
+    expect(parents()).toEqual(["task-50", "task-52"]);
+    const second = focus;
+    await step("Next");
+    expect([second, focus]).toEqual([on("task-53"), on("task-54")]);
+    expect(leads("Back")).toBe("Back to task-1 · Write the whole brief");
+    await step("Previous");
+    expect(focus).toEqual(on("task-53"));
+  });
+
   it("comes back into a run of edits left open, to the link inside it", async () => {
     const edit = (at: number, change: LogChange["change"]): LogChange => ({ at, by: { kind: "role", address: "lead" }, change });
     await shownSaying("Brief", "Said", () => [

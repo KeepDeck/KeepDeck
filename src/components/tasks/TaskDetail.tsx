@@ -54,6 +54,7 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
 import { CardKeys } from "./CardKeys";
 import { CardLinkRow, CardLinksLine } from "./CardLinks";
+import { CardPath } from "./CardPath";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
@@ -145,6 +146,8 @@ interface TaskDetailProps {
   onPlace(place: CardPlace): void;
   /** A link to another task was pressed. */
   onFollow(taskId: string): void;
+  /** A step to the task beside this one was pressed. */
+  onStep(taskId: string): void;
   /** A row of a pick pressed, `chosen` as it stood — or the × of what one
    * put on the card, which is a press on a chosen row. */
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
@@ -200,6 +203,7 @@ export function TaskDetail({
   returnTo,
   onPlace,
   onFollow,
+  onStep,
   onPick,
   onOpenArtifact,
   onOpenUrl,
@@ -267,6 +271,7 @@ export function TaskDetail({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  const [wholePath, setWholePath] = useState(returnTo?.wholePath ?? false);
   // Asked while a brief's line is open; a keystroke or a scroll asks again.
   const [changesOf] = useState(briefChangesOnce);
   // Built once per view: a keystroke in the comment field re-renders the
@@ -279,7 +284,7 @@ export function TaskDetail({
   const pressed = useRef<LinkPlace | null>(returnTo?.pressed ?? null);
   const linkOwed = useRef(returnTo?.pressed ?? null);
   const { asShown } = view.links;
-  const tellPlace = useCallback(() => onPlace({ at: stands.current, openLines, links: asShown, pressed: pressed.current }), [onPlace, openLines, asShown]);
+  const tellPlace = useCallback(() => onPlace({ at: stands.current, openLines, wholePath, links: asShown, pressed: pressed.current }), [onPlace, openLines, wholePath, asShown]);
   const onListPlace = (at: ListPlace) => {
     stands.current = at;
     tellPlace();
@@ -578,6 +583,7 @@ export function TaskDetail({
           {view.meta} · {view.stamp.words}
           {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
         </p>
+        {view.path && <CardPath path={view.path} whole={wholePath} onToggle={() => setWholePath(!wholePath)} onFollow={follow} onStep={onStep} />}
         {rename.editing === view.id ? (
           <TitleRename rename={rename} measure={measure} refusal={refusedIn("title")} />
         ) : (

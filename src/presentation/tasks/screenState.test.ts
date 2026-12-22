@@ -280,7 +280,7 @@ describe("screenState", () => {
   describe("the trail of the tasks opened", () => {
     const task = (n: number) => ({ id: `task-${n}`, uid: `uid-${n}` });
     const shows = (n: number | null): ScreenAction => ({ type: "shown", task: n === null ? null : task(n), teams: TWO });
-    const card: CardPlace = { at: null, openLines: new Set(), links: { ...NOTHING_CHOSEN, tab: "unblocks" }, pressed: null };
+    const card: CardPlace = { at: null, openLines: new Set(), wholePath: false, links: { ...NOTHING_CHOSEN, tab: "unblocks" }, pressed: null };
     const walk = (at: number, to: number, place: ReturnPlace = { card, list: null }): ScreenAction => ({ type: "walk", at, to: task(to), place });
     /** The screen after `actions`, from a wide card. */
     const after = (...actions: ScreenAction[]) => actions.reduce((state, action) => screenReducer(state, action, oneTeam("team-1")).state, { ...INITIAL_SCREEN, wide: true });

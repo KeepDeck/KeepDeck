@@ -123,7 +123,7 @@ describe("the place left for an agent's pane", () => {
 describe("the way back", () => {
   const at = { key: "task-1", by: 0, group: null, top: 40 };
   const list = { at, key: "team-1", query: NO_QUERY };
-  const card = { at, openLines: new Set<string>(), links: NOTHING_CHOSEN, pressed: null };
+  const card = { at, openLines: new Set<string>(), wholePath: false, links: NOTHING_CHOSEN, pressed: null };
 
   it("is each workspace's own, and a task's place is told in two parts, each kept by itself", () => {
     const { memory } = kept(shownAt(1, 9));

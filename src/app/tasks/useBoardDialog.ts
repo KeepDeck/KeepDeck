@@ -733,6 +733,11 @@ export function useBoardDialog(
     follow: (taskId: string) => {
       if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
     },
+    /** A step to a task beside the open one, under the same parent: a step
+     * of the walk, as one by the list's rows is. */
+    stepTo: (taskId: string) => {
+      if (onBoard(taskId)) run({ type: "row", id: taskId, open: null, from: "card", step: true });
+    },
     /** Back and forward among the tasks opened, whichever way. */
     trail: held ? trailViewOf(trail, held) : null,
     /** Where the open task was left, when it is come back to. */

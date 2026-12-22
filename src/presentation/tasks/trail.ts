@@ -89,6 +89,8 @@ export interface CardPlace {
   at: ListPlace | null;
   /** The lines of the activity that were open. */
   openLines: ReadonlySet<string>;
+  /** Every parent was shown over the title, not the two ends alone. */
+  wholePath: boolean;
   links: LinksChoice;
   /** The link pressed last. */
   pressed: LinkPlace | null;
