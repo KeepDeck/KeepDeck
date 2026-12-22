@@ -48,7 +48,8 @@ running it. For a source build, see [Package (macOS)](#package-macos).
   programs in a pane can set the clipboard (OSC 52). Shift+Enter inserts a
   newline instead of submitting.
 - **Native menu + hotkeys** — ⌘N new workspace, ⌘T new agent, ⌘W close agent,
-  ⇧⌘W suspend agent, ⇧⌘M maximize the focused pane.
+  ⇧⌘W suspend agent, ⇧⌘M maximize the focused pane,
+  ⇧⌘T tasks (while the task board is on).
 - **Usage statistics** — the top bar shows provider account limits. Explore
   tokens and cost by model and session for today, the last 7, 30 or 90
   calendar days, or all recorded history. OpenCode reports session usage

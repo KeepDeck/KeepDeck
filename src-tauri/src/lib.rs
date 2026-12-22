@@ -434,6 +434,7 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            menu::menu_show_tasks,
             pointer::pointer_in_window,
             pointer::pointer_on_window,
             pointer::double_click_interval,

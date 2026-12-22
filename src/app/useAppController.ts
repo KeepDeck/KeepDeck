@@ -16,6 +16,7 @@ import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
 import { useMenuHotkeys } from "./useMenuHotkeys";
+import { useTasksMenuItem } from "./useTasksMenuItem";
 import { useModalRouter } from "./useModalRouter";
 import { useStatsSessions } from "./useStatsSessions";
 import { teamHistory } from "../domain/usage/stats/teams";
@@ -190,8 +191,8 @@ export function useAppController(runtime: AppRuntime) {
   /** The dialog layer (settings / statistics / skills) has one owner: its
    * flags, gate and open/close/retarget verbs all live in the router. */
   const modal = useModalRouter({ transactionOpen: dialogOpen });
-  const statsView = useStatsView();
   const tasksDoors = tasksDoorsOf(settings, modal, deck, runtime.application.selectWorkspace);
+  const statsView = useStatsView();
   const canOpenDialog = modal.canOpenDialog;
   useApplicationUiBinding(runtime.application, {
     agents,
@@ -329,7 +330,9 @@ export function useAppController(runtime: AppRuntime) {
     onOpen: (row: NeedsYouRow) =>
       runtime.application.showPane(row.wsId, row.paneId),
   };
+  useTasksMenuItem(settings === null ? null : tasksDoors.offered);
   useMenuHotkeys({
+    openTasks: () => tasksDoors.open?.(),
     newWorkspace: () => {
       if (windows.modal) return;
       newWorkspace();
