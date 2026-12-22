@@ -17,6 +17,10 @@ rev: number,
  */
 tasks: Array<TaskView>,
 /**
+ * Their keys in the order work is handed out in, all teams together.
+ */
+queue: Array<string>,
+/**
  * Each team with tasks on the board.
  */
 teams: { [key in string]: TeamFacts }, board: BoardFacts, saving: Saving, };

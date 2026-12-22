@@ -6,12 +6,10 @@
 //! itself is untouched. So a view is a value, and a publisher compares the
 //! views it sent with the ones it has by value.
 
-use std::sync::Arc;
-
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, LabelCount, StatusCounts};
+use super::board::{keys, labels_of, ready, Board, EpicProgress, LabelCount, StatusCounts};
 use super::create::CREATE_STATUSES;
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
@@ -152,8 +150,6 @@ pub struct TaskView {
 pub struct TeamFacts {
     /// How many of its tasks stand in each status.
     pub counts: StatusCounts,
-    /// Its tasks in the order work is handed out in.
-    pub queue: Vec<String>,
     /// What waits on whoever hands out its work, most urgent first.
     pub awaiting: Vec<String>,
     /// The labels its tasks carry, closed ones too, most used first.
@@ -260,11 +256,8 @@ impl Board {
 
     /// What the board's rules know about the tasks of `team_id`.
     pub fn team_facts(&self, team_id: &str) -> TeamFacts {
-        let mut queue: Vec<&Arc<Task>> = self.tasks_of_team(team_id).collect();
-        queue.sort_by(|a, b| queue_order(a, b));
         TeamFacts {
             counts: StatusCounts::of(self.tasks_of_team(team_id).map(|task| task.status)),
-            queue: keys(queue),
             awaiting: keys(self.awaiting_decision(team_id)),
             labels: labels_of(self.tasks_of_team(team_id)),
             new_task_epics: keys(epic_candidates(self, Joining { kind: TaskKind::Task, team_id, status: TaskStatus::Todo, uid: None })),
@@ -424,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_team_s_facts_are_its_own_tasks_counted_queued_awaiting_and_labelled() {
+    fn a_team_s_facts_are_its_own_tasks_counted_awaiting_and_labelled() {
         let b = board(
             vec![
                 Task { priority: TaskPriority::Low, labels: vec!["ui".into()], ..in_status("task-1", TaskStatus::Review) },
@@ -436,12 +429,12 @@ mod tests {
         );
         let facts = b.team_facts("team-1");
         assert_eq!(facts.counts, StatusCounts { todo: 1, blocked: 1, review: 1, ..StatusCounts::default() });
-        assert_eq!(facts.queue, ["task-2", "task-4", "task-1"]);
+        assert_eq!(keys(b.queue()), ["task-2", "task-3", "task-4", "task-1"], "one queue, the teams together");
         assert_eq!(facts.awaiting, ["task-4", "task-1"]);
         assert_eq!(facts.labels, [LabelCount { label: "ui".into(), count: 2 }, LabelCount { label: "bell".into(), count: 1 }]);
         assert_eq!(
             b.team_facts("team-9"),
-            TeamFacts { counts: StatusCounts::default(), queue: vec![], awaiting: vec![], labels: vec![], new_task_epics: vec![] }
+            TeamFacts { counts: StatusCounts::default(), awaiting: vec![], labels: vec![], new_task_epics: vec![] }
         );
     }
 
@@ -476,7 +469,7 @@ mod tests {
             to_value(b.team_facts("team-2")).unwrap(),
             json!({
                 "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
-                "queue": ["task-4"], "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
+                "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
             }),
             "spelled for the page"
         );

@@ -203,6 +203,14 @@ impl Board {
         self.tasks.iter().filter(move |task| task.team_id == team_id)
     }
 
+    /// Every task in the order work is handed out in (`queue_order`), all
+    /// teams together: a team's own queue is its tasks out of this one.
+    pub fn queue(&self) -> Vec<&Arc<Task>> {
+        let mut queue: Vec<&Arc<Task>> = self.tasks.iter().collect();
+        queue.sort_by(|a, b| queue_order(a, b));
+        queue
+    }
+
     /// What waits on whoever runs the board, most urgent first: the team's
     /// tasks in review (to accept or send back) and the ones blocked (to
     /// unblock or rethink). Nothing else on the board needs that decision.
@@ -238,7 +246,7 @@ impl Board {
 }
 
 /// The keys of `tasks`, in their order — how a fact or a refusal names them.
-pub(super) fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
+pub(crate) fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
     tasks.into_iter().map(|task| task.id.clone()).collect()
 }
 

@@ -35,7 +35,7 @@ export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: strin
 export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: string; role: string }): PaneTaskView | null {
   if (board === null) return null;
   const { underWay } = board.facts;
-  const inQueue = byQueue(board, teamId);
+  const inQueue = byQueue(board);
   const held = viewsOfTeam(board, teamId)
     .map((task) => task.head)
     .filter((task) => task.assignee === role && underWay.includes(task.status))

@@ -505,7 +505,7 @@ export function taskDetailViewOf(
         case "label":
           return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
         case "epic":
-          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId), read: read.links !== null };
+          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board), read: read.links !== null };
         case "status":
           return statusPick(task.id, task.status, statusOptions);
         case "priority":
@@ -606,10 +606,10 @@ function briefTextOf(details: Pick<TaskDetails, "body" | "bodyV" | "briefs"> | n
 type Named = Pick<TaskHead, "id" | "title">;
 
 /** The tasks under `epic`, in the order the list draws them under it. */
-function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): TaskHead[] {
+function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id">): TaskHead[] {
   return Object.values(board.tasks)
     .filter((other) => other.facts.epic === epic.id)
-    .sort(byGroupThenQueue(board.facts.open, board.teams[epic.teamId]?.queue ?? []))
+    .sort(byGroupThenQueue(board.facts.open, board.queue))
     .map((other) => other.head);
 }
 

@@ -90,7 +90,7 @@ export type ListItem = ListHeading | ListRow;
 /** The list's items over the board as its machine publishes it: `tasks`,
  * team `teamId`'s in any order. Every status's heading, always — an empty
  * group with its 0 — and the rows of each open group: its tasks in the
- * order of the team's queue as the board publishes it, each epic with its
+ * order of the board's queue, each epic with its
  * tasks under it unless the epic is folded (`foldedEpics`, by uid). The
  * query keeps a task under its epic, the epic shown over it whether or not
  * it matches itself. A heading counts the tasks of its status, not the
@@ -106,7 +106,7 @@ export function listViewOf(
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
   const team = board.teams[teamId];
-  const queue = team?.queue ?? [];
+  const { queue } = board;
   const underEpic = byGroupThenQueue(board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
   const epicHere = (task: TaskView) => {

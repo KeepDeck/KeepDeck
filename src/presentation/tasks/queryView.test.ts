@@ -24,7 +24,7 @@ describe("the order within a status, as the board publishes it", () => {
     // Life 2 at 19: task-1, task-4, task-5, all to do, queued in that order.
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
-    const queue = board.teams["team-1"]?.queue ?? [];
+    const queue = board.queue;
     expect(queue).toEqual(["task-1", "task-4", "task-5"]);
     expect([...snapshot.tasks].reverse().sort(compareViewsInStatus("todo", open, queue)).map((view) => view.head.id)).toEqual(queue);
     expect([...snapshot.tasks].sort(compareViewsInStatus("todo", open, ["task-5"])).map((view) => view.head.id)).toEqual(["task-5", "task-1", "task-4"]);

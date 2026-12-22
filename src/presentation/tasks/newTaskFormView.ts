@@ -176,7 +176,7 @@ export function newTaskFormViewOf(
     palette: (kind, draft, read = {}) => {
       switch (kind) {
         case "epic":
-          return epicPick(NEW_TASK_NAME, epicPicked(draft), epics, board, team.id);
+          return epicPick(NEW_TASK_NAME, epicPicked(draft), epics, board);
         case "assignee":
           return assigneePick(NEW_TASK_NAME, assigneeOf(draft.assignee), roster, board, team);
         case "label": {

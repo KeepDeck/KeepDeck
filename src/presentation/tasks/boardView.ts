@@ -20,6 +20,8 @@ export interface HeldBoard {
   /** Every task, by uid. A Delta carries no order, and every list sorts by
    * its own: the queue, or the history. */
   tasks: Readonly<Record<string, TaskView>>;
+  /** Their keys in the order work is handed out in, all teams together. */
+  queue: readonly string[];
   /** Each team with tasks on the board. */
   teams: Readonly<Record<string, TeamFacts>>;
   facts: BoardFacts;
@@ -78,10 +80,9 @@ export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
   return keys.get(key);
 }
 
-/** The order work is handed out in on the team `teamId`: by its queue, one
- * the queue does not name after those it does. */
-export function byQueue(board: HeldBoard, teamId: string): (a: string, b: string) => number {
-  const queue = board.teams[teamId]?.queue ?? [];
+/** The order work is handed out in: by the board's queue, one the queue does
+ * not name after those it does. */
+export function byQueue({ queue }: HeldBoard): (a: string, b: string) => number {
   const place = new Map(queue.map((key, at) => [key, at]));
   return (a, b) => (place.get(a) ?? queue.length) - (place.get(b) ?? queue.length);
 }

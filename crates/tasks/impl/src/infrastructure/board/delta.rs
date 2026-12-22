@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::domain::board::Board;
+use crate::domain::board::{keys, Board};
 use crate::domain::hand_in::{hand_in_of, HandIn};
 use crate::domain::log::LogChange;
 use crate::domain::machine::Saving;
@@ -31,6 +31,8 @@ pub struct Snapshot {
     pub rev: u64,
     /// Every task, in board order.
     pub tasks: Vec<TaskView>,
+    /// Their keys in the order work is handed out in, all teams together.
+    pub queue: Vec<String>,
     /// Each team with tasks on the board.
     pub teams: BTreeMap<String, TeamFacts>,
     pub board: BoardFacts,
@@ -49,6 +51,9 @@ pub struct Changes {
     pub born: Vec<TaskView>,
     /// The uids of the tasks that left it.
     pub removed: Vec<String>,
+    /// The board's queue, when its order changed: a task made or gone, or
+    /// another urgency. A move from status to status changes none of it.
+    pub queue: Option<Vec<String>>,
     /// Each team whose facts changed, or that came onto the board.
     pub teams: BTreeMap<String, TeamFacts>,
     /// The teams with no task on the board any more.
@@ -108,6 +113,7 @@ pub(super) struct Shown {
     saving: Saving,
     /// Each task's view by uid, with the task it was made of.
     views: HashMap<String, (Arc<Task>, TaskView)>,
+    queue: Vec<String>,
     teams: BTreeMap<String, TeamFacts>,
 }
 
@@ -127,7 +133,8 @@ impl Shown {
                 teams.insert(task.team_id.clone(), board.team_facts(&task.team_id));
             }
         }
-        Shown { board, rev, saving, views, teams }
+        let queue = keys(board.queue());
+        Shown { board, rev, saving, views, queue, teams }
     }
 
     pub(super) fn rev(&self) -> u64 {
@@ -137,7 +144,7 @@ impl Shown {
     /// The board whole, for a view that starts here.
     pub(super) fn snapshot(&self) -> Snapshot {
         let tasks = self.board.tasks().iter().map(|task| self.views[&task.uid].1.clone()).collect();
-        Snapshot { rev: self.rev, tasks, teams: self.teams.clone(), board: BoardFacts::now(), saving: self.saving.clone() }
+        Snapshot { rev: self.rev, tasks, queue: self.queue.clone(), teams: self.teams.clone(), board: BoardFacts::now(), saving: self.saving.clone() }
     }
 
     /// What changed from this board to `next`.
@@ -164,6 +171,7 @@ impl Shown {
             }
         }
         changes.removed = self.board.tasks().iter().filter(|task| !next.views.contains_key(&task.uid)).map(|task| task.uid.clone()).collect();
+        changes.queue = (self.queue != next.queue).then(|| next.queue.clone());
         changes.teams = next.teams.iter().filter(|(team, facts)| self.teams.get(*team) != Some(*facts)).map(|(team, facts)| (team.clone(), facts.clone())).collect();
         changes.teams_gone = self.teams.keys().filter(|team| !next.teams.contains_key(*team)).cloned().collect();
         changes.saving = (self.saving != next.saving).then(|| next.saving.clone());

@@ -34,6 +34,11 @@ born: Array<TaskView>,
  */
 removed: Array<string>,
 /**
+ * The board's queue, when its order changed: a task made or gone, or
+ * another urgency. A move from status to status changes none of it.
+ */
+queue: Array<string> | null,
+/**
  * Each team whose facts changed, or that came onto the board.
  */
 teams: { [key in string]: TeamFacts },

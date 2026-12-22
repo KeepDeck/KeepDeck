@@ -216,7 +216,7 @@ const EPICS_AT: Record<TaskStatus, number> = {
  * hides it as any other: Enter must not take a task out of its epic because
  * the name of another was mistyped.
  */
-export function epicPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard, teamId: string): PaletteView {
+export function epicPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard): PaletteView {
   const row = (chosen: boolean) => ({ head, facts }: TaskView): PaletteRowView => ({
     value: head.id,
     key: head.id,
@@ -226,7 +226,7 @@ export function epicPick(who: string, current: TaskView | null, offered: readonl
     chosen,
   });
   const none = { value: NO_EPIC_CHOICE.value, name: NO_EPIC_CHOICE.label, aside: WORDS.noEpicRow(who) };
-  const inQueue = byQueue(board, teamId);
+  const inQueue = byQueue(board);
   const others = offered.filter((epic) => epic.head.id !== current?.head.id).sort((a, b) => inQueue(a.head.id, b.head.id));
   const statuses = [...new Set(others.map((epic) => epic.head.status))].sort((a, b) => EPICS_AT[a] - EPICS_AT[b]);
   return {

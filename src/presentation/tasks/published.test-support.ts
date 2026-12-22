@@ -21,6 +21,7 @@ export function heldAt(life: number, version: number): { snapshot: Snapshot; boa
   const board: HeldBoard = {
     rev: snapshot.rev,
     tasks: Object.fromEntries(snapshot.tasks.map((task) => [task.head.uid, task])),
+    queue: snapshot.queue,
     teams: snapshot.teams,
     facts: snapshot.board,
     saving: snapshot.saving,
@@ -38,8 +39,8 @@ export function heldAt(life: number, version: number): { snapshot: Snapshot; boa
  * - the epic task-7 (labelled site), done with task-8 under it;
  * - task-3 cancelled; and task-6, team-2's, carrying five labels.
  *
- * Team-1's queue: task-9, task-1, task-2, task-3, task-4, task-5, task-7,
- * task-8. */
+ * The queue: task-9, task-1, task-2, task-3, task-4, task-5, task-6,
+ * task-7, task-8. */
 export const LAST_LIFE = { life: 4, version: 27 } as const;
 
 /** Team `team`'s tasks on the board a page subscribing at `(life,

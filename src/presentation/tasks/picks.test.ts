@@ -97,13 +97,13 @@ describe("the artifacts a task takes", () => {
   });
 });
 
-/** Life 3 at 4's board, holding `tasks` alone, its team's queue as given. */
+/** Life 3 at 4's board, holding `tasks` alone, its queue as given. */
 function boardOf(tasks: readonly TaskView[], queue: readonly string[] = []): HeldBoard {
   const { board } = heldAt(3, 4);
   return {
     ...board,
     tasks: Object.fromEntries(tasks.map((one) => [one.head.uid, one])),
-    teams: { ...board.teams, "team-1": { ...present(board.teams["team-1"], "team-1"), queue: [...queue] } },
+    queue,
   };
 }
 
@@ -126,7 +126,7 @@ describe("the epic a task is put under", () => {
   const board = boardOf(epics, ["task-15", "task-12"]);
 
   it("stands first, chosen, the others by status with the work in hand first, each in the queue's order, and leaving last", () => {
-    const view = epicPick("task-1", epics[1], epics, board, "team-1");
+    const view = epicPick("task-1", epics[1], epics, board);
     expect(shape(view)).toEqual([
       ["Now", ["task-11"]],
       ["In progress", ["task-15", "task-12"]],
@@ -143,7 +143,7 @@ describe("the epic a task is put under", () => {
   });
 
   it("is left by the words of that row alone: a text that finds no epic leaves nothing to press", () => {
-    const view = epicPick("task-1", epics[1], epics, board, "team-1");
+    const view = epicPick("task-1", epics[1], epics, board);
     const left = (text: string) => matching(view.sections, text).flatMap((section) => section.items.map((row) => row.value));
     expect(left("no epic")).toEqual([""]);
     expect(left("telegarm")).toEqual([]);
@@ -151,11 +151,11 @@ describe("the epic a task is put under", () => {
   });
 
   it("stands first when it is closed and no longer offered", () => {
-    expect(shape(epicPick("task-1", epics[6], epics.slice(0, 1), board, "team-1"))[0]).toEqual(["Now", ["task-16"]]);
+    expect(shape(epicPick("task-1", epics[6], epics.slice(0, 1), board))[0]).toEqual(["Now", ["task-16"]]);
   });
 
   it("is none: that row stands first, chosen, and a text that finds an epic hides it", () => {
-    const view = epicPick("the new task", null, epics.slice(0, 2), board, "team-1");
+    const view = epicPick("the new task", null, epics.slice(0, 2), board);
     expect(shape(view)).toEqual([["Now", [""]], ["To do", ["task-11"]], ["Backlog", ["task-10"]]]);
     expect(view.sections[0].items[0]).toMatchObject({ name: "No epic", chosen: true, aside: "the new task stands on its own" });
     expect(matching(view.sections, "task-10").flatMap((section) => section.items.map((row) => row.value))).toEqual(["task-10"]);

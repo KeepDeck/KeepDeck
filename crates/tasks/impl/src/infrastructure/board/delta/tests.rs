@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::domain::change::TaskChange;
 use crate::domain::machine::{Condition, NotSaved};
-use crate::domain::model::{Actor, RelationKind, RelationTag, TaskLogEntry, TaskStatus};
+use crate::domain::model::{Actor, RelationKind, RelationTag, TaskLogEntry, TaskPriority, TaskStatus};
 use crate::domain::ladder::MoveKind;
 use crate::domain::news::What;
 use crate::domain::support::{apply, blocks, board, epic, held, impl1, in_status, lead, link, moves, relation, task};
@@ -17,6 +17,7 @@ use crate::domain::support::{apply, blocks, board, epic, held, impl1, in_status,
 struct Page {
     rev: u64,
     tasks: BTreeMap<String, TaskView>,
+    queue: Vec<String>,
     teams: BTreeMap<String, TeamFacts>,
     saving: Saving,
     logs: BTreeMap<String, Vec<LogChange>>,
@@ -33,6 +34,7 @@ impl Page {
         let mut page = Page {
             rev: snapshot.rev,
             tasks: snapshot.tasks.into_iter().map(|view| (view.head.uid.clone(), view)).collect(),
+            queue: snapshot.queue,
             teams: snapshot.teams,
             saving: snapshot.saving,
             logs: BTreeMap::new(),
@@ -74,6 +76,9 @@ impl Page {
             self.briefs.insert(uid.clone(), Vec::new());
             self.bodies.insert(uid.clone(), String::new());
             self.hand_ins.insert(uid, None);
+        }
+        if let Some(queue) = &changes.queue {
+            self.queue = queue.clone();
         }
         for team in &changes.teams_gone {
             self.teams.remove(team);
@@ -169,6 +174,22 @@ fn a_blocker_closing_changes_the_waiting_task_s_view_though_the_task_is_untouche
     let changed: Vec<&str> = changes.changed.iter().map(|view| view.head.id.as_str()).collect();
     assert_eq!(changed, ["task-1", "task-2"], "the waiting task's facts changed");
     assert!(changes.log.is_empty() && changes.details.is_empty(), "the untouched task's history is not sent");
+}
+
+/// One queue of both teams' work, sent when its order changed alone.
+#[test]
+fn the_board_s_queue_is_sent_for_a_new_urgency_and_not_for_a_move() {
+    let of = |status, priority| {
+        let theirs = Task { team_id: "team-2".into(), created: 2_000, priority, ..in_status("task-2", status) };
+        board(vec![Task { created: 3_000, ..task("task-1") }, theirs], vec![])
+    };
+    let before = shown(of(TaskStatus::Todo, TaskPriority::Normal), 1, None);
+    assert_eq!(before.snapshot().queue, ["task-2", "task-1"]);
+    let moved = shown(of(TaskStatus::InProgress, TaskPriority::Normal), 2, Some(&before));
+    let changes = before.changes(&moved);
+    assert_eq!((changes.queue, changes.teams.len()), (None, 1), "its team's counts alone");
+    let lowered = shown(of(TaskStatus::InProgress, TaskPriority::Low), 3, Some(&moved));
+    assert_eq!(moved.changes(&lowered).queue, Some(vec!["task-1".to_string(), "task-2".to_string()]));
 }
 
 #[test]

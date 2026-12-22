@@ -58,7 +58,7 @@ export function isOf({ head, facts }: Pick<Filtered, "facts"> & { head: Pick<Tas
 
 /**
  * The order within one status, as the board publishes it: open work in the
- * order of the team's `queue` (its keys, the next to hand out first),
+ * order of the board's `queue` (its keys, the next to hand out first),
  * closed work newest first, the way a history does.
  */
 export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {

@@ -12,10 +12,6 @@ export type TeamFacts = {
  */
 counts: StatusCounts,
 /**
- * Its tasks in the order work is handed out in.
- */
-queue: Array<string>,
-/**
  * What waits on whoever hands out its work, most urgent first.
  */
 awaiting: Array<string>,
