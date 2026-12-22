@@ -289,6 +289,10 @@ describe("UsageStats", () => {
     act(() => root.render(createElement(Host)));
     expect(host.querySelector(".stats__range")?.textContent).toBe("Today, 22 Dec · 1 session");
     expect(panel().getAttribute("aria-busy")).toBe("false");
+
+    figures.snapshot = { reply: null, current: true, failedAt: null };
+    act(() => root.render(createElement(Host)));
+    expect(panel().getAttribute("aria-busy"), "nothing to show yet").toBe("true");
   });
 
   it("draws nothing before Overview's first answer, and not over the answer of another tab", () => {

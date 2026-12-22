@@ -85,7 +85,9 @@ describe("Overview's panel", () => {
     overviewPanelView({ reply, current: true, failedAt: null, ...over }, status, false);
 
   it("waits in words while the history loads, and without any for the first answer", () => {
-    expect(shown(null, { status: null })).toEqual({ kind: "loading", text: "Loading usage history…" });
+    for (const status of [null, statusOf({ loading: true })]) {
+      expect(shown(null, { status })).toEqual({ kind: "loading", text: "Loading usage history…" });
+    }
     expect(shown(null)).toEqual({ kind: "pending" });
     expect(shown(replyOf([menuAnswer([])])), "Breakdown's answer is none of it").toEqual({ kind: "pending" });
   });

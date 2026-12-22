@@ -177,6 +177,16 @@ describe("the figures of the open screen", () => {
     expect(asks).toHaveLength(2);
   });
 
+  it("notices within a minute that its answer ran out while the computer slept", async () => {
+    const { feed, asks, last } = harness();
+    feed.look([WEEK]);
+    await last().answer({ holdsUntil: NOW + HOUR });
+    // The clock went on, and no timer with it.
+    vi.setSystemTime(NOW + 10 * HOUR);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asks).toHaveLength(2);
+  });
+
   it("keeps the figures after a failed ask, says since when, and tries again after 5 s, 30 s and every 2 min", async () => {
     const { feed, asks, last, books } = harness();
     feed.look([WEEK]);

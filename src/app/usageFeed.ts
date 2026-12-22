@@ -9,6 +9,9 @@ const NEWS_EVERY_MS = 500;
 /** How long after a failed ask the next one is made: the first, the second,
  * and every one from then on. */
 const RETRY_AFTER_MS = [5_000, 30_000, 120_000] as const;
+/** How long the clock goes unread at most. Timers stand still while the
+ * computer sleeps, so one set for hours would come hours late. */
+const CLOCK_READ_EVERY_MS = 60_000;
 
 export interface UsageFeedSnapshot {
   /** The last answer; null while there is none. */
@@ -106,7 +109,7 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
     const ms = wait();
     if (ms === null) return;
     if (ms <= 0) askNow();
-    else timer = setTimeout(plan, ms);
+    else timer = setTimeout(plan, Math.min(ms, CLOCK_READ_EVERY_MS));
   }
 
   function windowChanged(): void {

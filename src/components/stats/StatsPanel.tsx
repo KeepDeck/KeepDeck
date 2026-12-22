@@ -19,7 +19,7 @@ export function StatsPanel({
       id="stats-tabpanel"
       role="tabpanel"
       aria-labelledby={`stats-tab-${tab}`}
-      aria-busy={old}
+      aria-busy={old || view.kind === "pending"}
       className={`stats__tabpanel${fills ? " stats__tabpanel--fill" : ""}${old ? " stats__tabpanel--old" : ""}`}
     >
       <PanelBody view={view}>{children}</PanelBody>

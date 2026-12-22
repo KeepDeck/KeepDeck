@@ -152,7 +152,7 @@ export function overviewPanelView(figures: StatsFigures, status: LedgerStatus | 
   if (status !== null && trouble !== null && (reply === null || reply.ledgerSince === null)) return unavailable(status, trouble, backups);
   if (reply === null) {
     if (failedAt !== null) return { kind: "unavailable", text: NO_FIGURES };
-    return status === null ? LOADING : { kind: "pending" };
+    return status === null || status.loading ? LOADING : { kind: "pending" };
   }
   const said = [status && ledgerNotice(status, backups), failedAt === null ? null : oldFiguresWords(reply.now, failedAt)].filter((words) => words !== null);
   return { kind: "tab", tab: "overview", warning: said.length === 0 ? null : said.join(" "), fills: false, old: !current };
