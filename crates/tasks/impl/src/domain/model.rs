@@ -56,6 +56,11 @@ impl TaskStatus {
         }
     }
 
+    /// The status spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskStatus> {
+        TaskStatus::ALL.into_iter().find(|status| status.name() == name)
+    }
+
     /// Whether a task in this status is still on the board's live half.
     pub fn is_open(self) -> bool {
         !matches!(self, TaskStatus::Done | TaskStatus::Cancelled)
@@ -97,6 +102,11 @@ impl TaskPriority {
             TaskPriority::Low => "low",
         }
     }
+
+    /// The priority spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskPriority> {
+        TaskPriority::ALL.into_iter().find(|priority| priority.name() == name)
+    }
 }
 
 /// Work, or an epic — a task that groups others under it, one level deep.
@@ -119,6 +129,11 @@ impl TaskKind {
             TaskKind::Task => "task",
             TaskKind::Epic => "epic",
         }
+    }
+
+    /// The kind spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskKind> {
+        TaskKind::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
     /// Whether a task of this kind may stand under an epic — what a

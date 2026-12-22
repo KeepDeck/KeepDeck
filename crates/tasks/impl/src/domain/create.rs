@@ -108,7 +108,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         return Err(TaskRefusal::NotYoursToLabel { assignee });
     }
     let kind_word = input.kind.as_deref().unwrap_or(TaskKind::Task.name());
-    let Some(kind) = TaskKind::ALL.into_iter().find(|kind| kind.name() == kind_word) else {
+    let Some(kind) = TaskKind::named(kind_word) else {
         return Err(TaskRefusal::BadCreateKind { value: kind_word.into(), allowed: TaskKind::ALL.to_vec() });
     };
     // Validated: every one is on the board.

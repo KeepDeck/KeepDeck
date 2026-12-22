@@ -87,8 +87,8 @@ impl LogChange {
 fn read(entry: &TaskLogEntry) -> Option<Change> {
     let (was, now) = (&entry.was, &entry.now);
     Some(match entry.field {
-        LogField::Field(TaskField::Status) => Change::Status { was: status(was)?, now: status(now)? },
-        LogField::Field(TaskField::Priority) => Change::Priority { was: priority(was)?, now: priority(now)? },
+        LogField::Field(TaskField::Status) => Change::Status { was: TaskStatus::named(was.as_deref()?)?, now: TaskStatus::named(now.as_deref()?)? },
+        LogField::Field(TaskField::Priority) => Change::Priority { was: TaskPriority::named(was.as_deref()?)?, now: TaskPriority::named(now.as_deref()?)? },
         LogField::Field(TaskField::Assignee) => Change::Assignee { was: was.clone(), now: now.clone() },
         LogField::Field(TaskField::Parent) => Change::Parent { was: was.clone(), now: now.clone() },
         LogField::Field(TaskField::Title) => Change::Title { was: was.clone()?, now: now.clone()? },
@@ -105,14 +105,6 @@ fn read(entry: &TaskLogEntry) -> Option<Change> {
         LogField::Link(LogLink::CopiedTo) => Change::CopiedTo { id: now.clone()? },
         LogField::Link(LogLink::Transferred) => Change::Transferred { from: was.clone()?, to: now.clone()? },
     })
-}
-
-fn status(value: &Option<String>) -> Option<TaskStatus> {
-    TaskStatus::ALL.into_iter().find(|status| Some(status.name()) == value.as_deref())
-}
-
-fn priority(value: &Option<String>) -> Option<TaskPriority> {
-    TaskPriority::ALL.into_iter().find(|priority| Some(priority.name()) == value.as_deref())
 }
 
 fn version(value: &Option<String>) -> Option<u32> {
