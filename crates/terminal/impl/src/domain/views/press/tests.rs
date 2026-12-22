@@ -2,14 +2,17 @@
 //! under the pointer is given as the feeder reads it.
 
 use keepdeck_fsm::Work;
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
 
 use super::super::*;
+use crate::domain::display::{DrawnThumb, FrameSource};
 use crate::domain::frame::TextPoint;
 use crate::domain::jumps;
 use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
+use crate::domain::screen_for_tests;
 use crate::domain::selection::{Kind, Unit, Word, LINE_END};
 use crate::domain::theme::Rgba;
 
@@ -975,6 +978,118 @@ fn a_drag_forgets_its_row_once_the_width_the_screen_or_the_history_is_another() 
         let wanted = views.wanted(V).expect("a height to wait for");
         assert_eq!(wanted.top(), None);
     }
+
+    // Twice the rows, so a track twice as tall, and nothing else changed.
+    let mut views = grabbed(80, 0.5);
+    on(&mut views, bar_press(Action::Move, 56.0));
+    let revision = views.revision();
+    let tall = Grid { rows: 48, ..SIZE };
+    on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, tall)]));
+    assert_eq!(views.revision(), revision, "the same screen");
+    // Where it was grabbed is 30 of the 120 points its top has to go now.
+    let draw = draw_of(&on(&mut views, bar_press(Action::Move, 50.0)));
+    assert_eq!(draw.jump, Some(0.25));
+    let wanted = views.wanted(V).expect("a height to wait for");
+    assert_eq!(wanted.top(), None);
+}
+
+/// The thumb `V` was drawn with at [`HOME`], `views` as they are now.
+fn drawn_home(views: &Views) -> DrawnThumb {
+    DrawnThumb {
+        thumb: THUMB,
+        rows: SIZE.rows,
+        top: RowId {
+            line: LineNo(100),
+            sub: 1,
+        },
+        start: 80,
+        offset_px: 4.0,
+        source: FrameSource {
+            session: SessionId(1),
+            revision: views.revision(),
+            buffer: views.buffer(),
+            cols: SIZE.cols,
+            rows: SIZE.rows,
+            metrics: Some(METRICS),
+        },
+    }
+}
+
+#[test]
+fn a_thumb_is_not_seen_once_the_screen_the_view_or_its_top_row_is_another() {
+    let mut views = legacy();
+    observed(&mut views, 80, 0);
+    let drawn = drawn_home(&views);
+    // Its top row is of the first line held.
+    let first = LineNo(100);
+    let seen = Seen {
+        thumb: THUMB,
+        position: HOME,
+    };
+    assert_eq!(views.seen(V, drawn, first), Some(seen));
+
+    let changes: [(&str, fn(&mut Views)); 4] = [
+        ("the screen", |views| observed(views, 80, 1)),
+        ("the width", |views| {
+            let narrow = Grid { cols: 60, ..SIZE };
+            on(views, laid(ScrollerStyle::Legacy, vec![(V, narrow)]));
+        }),
+        ("the height", |views| {
+            let short = Grid { rows: 12, ..SIZE };
+            on(views, laid(ScrollerStyle::Legacy, vec![(V, short)]));
+        }),
+        // As many points on a finer screen, so as many cells.
+        ("the cell", |views| {
+            let cell = CellMetrics {
+                width: 16,
+                height: 20,
+            };
+            on(views, Event::Metrics(Metrics { cell, scale: 4.0 }));
+            assert_eq!(views.rows[&V].grid, SIZE, "the same grid");
+        }),
+    ];
+    for (changed, change) in changes {
+        let mut views = views.clone();
+        change(&mut views);
+        assert_eq!(views.seen(V, drawn, first), None, "{changed}");
+    }
+    // Fewer rows drawn than the view has.
+    let fewer = DrawnThumb { rows: 23, ..drawn };
+    assert_eq!(views.seen(V, fewer, first), None);
+    assert_eq!(views.seen(V, drawn, LineNo(101)), None, "its row left");
+}
+
+#[test]
+fn a_frame_has_a_drawn_thumb_only_with_rows_above_the_bottom_s() {
+    let thumb_of = |lines: usize| {
+        let mut em = screen_for_tests::screen(80, 24, "\r\n".repeat(lines - 1).as_bytes());
+        let drawn = screen_for_tests::drawn(&mut em, 80, 24, Viewport::Bottom, METRICS);
+        DrawnThumb::of(&drawn)
+    };
+    assert_eq!(thumb_of(24), None);
+    let thumb = thumb_of(30).expect("six lines above");
+    assert_eq!((thumb.top.line, thumb.start), (LineNo(6), 0));
+    assert_eq!(thumb.rows, 24);
+}
+
+#[test]
+fn a_press_on_a_scrollbar_not_known_as_it_is_seen_moves_nothing() {
+    let mut views = legacy();
+    let mut unseen = bar_press(Action::Down, 70.0);
+    if let Event::Pointer { seen, .. } = &mut unseen {
+        *seen = None;
+    }
+    for event in [unseen, bar_press(Action::Move, 40.0)] {
+        let effects = on(&mut views, event);
+        let drawn = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Draw(_) | Effect::Refresh(_)));
+        assert!(!drawn, "{effects:?}");
+        assert_eq!(views.wanted(V), None);
+    }
+    let draw = refresh_of(&on(&mut views, bar_press(Action::Up, 40.0)));
+    let stands = (None, Position::Follow, 0.0);
+    assert_eq!((draw.jump, draw.position, draw.by), stands);
 }
 
 fn page(toward: Page) -> Event {
