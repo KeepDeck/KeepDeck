@@ -212,6 +212,17 @@ describe("Dropdown", () => {
     expect(menu()?.querySelector(".dropdown__note")).toBeNull();
   });
 
+  it("grows to the shared cap, or as high as it is told: a menu read whole is bounded by the window alone", () => {
+    const render = (maxHeight?: number) => act(() => root.render(createElement(Dropdown, { options: OPTIONS, value: "/wt/a", onChange, ariaLabel: "Pick", maxHeight })));
+    render();
+    act(() => button().click());
+    expect(menu()?.style.maxHeight).toBe("240px");
+    act(() => button().click());
+    render(Infinity);
+    act(() => button().click());
+    expect(parseFloat(menu()?.style.maxHeight ?? "")).toBeGreaterThan(240);
+  });
+
   it("names a rich option by its own closed words, and idles without losing its value", () => {
     const rich = [
       { value: "/wt/a", label: "kd/a · 3 files", current: "kd/a" },

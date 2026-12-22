@@ -31,6 +31,9 @@ interface DropdownProps {
   /** Words under the options, inside the menu — why an option is
    *  disabled, said where the person meets it. */
   note?: ReactNode;
+  /** How high the menu may grow, in px (`FloatingListbox`): a menu read
+   *  whole, its note with it, names `Infinity`. */
+  maxHeight?: number;
   /** The whole control idles: it keeps its value on show and opens
    *  nothing — where the choice stands but does not apply here. */
   disabled?: boolean;
@@ -58,6 +61,7 @@ export function Dropdown({
   size = "md",
   quiet = false,
   note,
+  maxHeight,
   disabled = false,
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
@@ -138,6 +142,7 @@ export function Dropdown({
           id={listId}
           aria-label={ariaLabel}
           widthFrom={view.widthFrom}
+          maxHeight={maxHeight}
           onAnchorHidden={() => letGo(false)}
           onShown={() => {
             typed.current = null;

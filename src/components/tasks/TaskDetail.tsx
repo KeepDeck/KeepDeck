@@ -239,6 +239,7 @@ export function TaskDetail({
                         ),
                       }))}
                       note={view.statusNote}
+                      maxHeight={Infinity}
                       value={view.status}
                       onChange={(value) => {
                         const to = pickedStatus(view.status, value, view.statusOptions);
