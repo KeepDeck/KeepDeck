@@ -1,6 +1,7 @@
 import { formatTokens, formatUsd } from "../usage/format";
 import type { StatsMeasure, UsageTally } from "../../domain/usage/stats/measure";
-import { costCoverage, displayCost } from "./statsCost";
+import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import { costCoverage, displayCost, partCost } from "./statsCost";
 
 /**
  * How the Statistics screen speaks of an amount in the measure the reader
@@ -24,6 +25,11 @@ export const MEASURE_LABELS: Record<StatsMeasure, string> = {
  * priced, "+" beside unpriced usage), or its tokens less cache reads. */
 export function displayAmount(tally: UsageTally, measure: StatsMeasure): string {
   return measure === "spend" ? displayCost(tally) : formatTokens(tally.tokensLessCacheReads);
+}
+
+/** What a sum the core tells adds up to, in the measure. */
+export function sumAmount(sum: UsageSum, measure: StatsMeasure): string {
+  return measure === "spend" ? partCost(sum.all) : formatTokens(sum.tokens);
 }
 
 /** A bare amount — a chart's bar or axis — in the measure. */

@@ -156,6 +156,11 @@
   white-space: nowrap;
 }
 
+.stats__scope-name small {
+  margin-left: 6px;
+  color: var(--kd-text-3);
+}
+
 .stats__scope-bar {
   height: 4px;
   overflow: hidden;

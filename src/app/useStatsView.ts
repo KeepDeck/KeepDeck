@@ -3,6 +3,7 @@ import type { SessionClaimKey } from "../domain/deck";
 import type { StatsDimension } from "../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../domain/usage/stats/measure";
 import type { StatsPeriod } from "../domain/usage/stats/period";
+import type { UsedWorkspace } from "../ipc/generated/usage/UsedWorkspace";
 import { DEFAULT_BREAKDOWN_DIMENSION, DEFAULT_BREAKDOWN_ORDER, type BreakdownOrder } from "../presentation/stats/breakdownView";
 import { DEFAULT_STATS_MEASURE } from "../presentation/stats/statsMeasures";
 import { DEFAULT_STATS_PERIOD } from "../presentation/stats/statsPeriods";
@@ -13,7 +14,7 @@ import { DEFAULT_STATS_PERIOD } from "../presentation/stats/statsPeriods";
 export interface StatsView {
   measure: StatsMeasure;
   period: StatsPeriod;
-  workspace: string | null;
+  workspace: UsedWorkspace | null;
   /** The week Weekly reports, by its Monday's day ordinal; null follows the
    * calendar's current week. */
   week: number | null;
@@ -21,7 +22,7 @@ export interface StatsView {
   order: BreakdownOrder;
   selectMeasure(measure: StatsMeasure): void;
   selectPeriod(period: StatsPeriod): void;
-  selectWorkspace(workspace: string | null): void;
+  selectWorkspace(workspace: UsedWorkspace | null): void;
   selectWeek(week: number | null): void;
   selectDimension(dimension: StatsDimension): void;
   selectOrder(order: BreakdownOrder): void;
@@ -44,7 +45,7 @@ export interface StatsSessions {
 export function useStatsView(): StatsView {
   const [measure, selectMeasure] = useState<StatsMeasure>(DEFAULT_STATS_MEASURE);
   const [period, selectPeriod] = useState<StatsPeriod>(DEFAULT_STATS_PERIOD);
-  const [workspace, selectWorkspace] = useState<string | null>(null);
+  const [workspace, selectWorkspace] = useState<UsedWorkspace | null>(null);
   const [week, selectWeek] = useState<number | null>(null);
   const [dimension, selectDimension] = useState<StatsDimension>(DEFAULT_BREAKDOWN_DIMENSION);
   const [order, selectOrder] = useState<BreakdownOrder>(DEFAULT_BREAKDOWN_ORDER);

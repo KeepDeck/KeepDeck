@@ -6,6 +6,10 @@ import type { UsageRow } from "../../domain/usage/history/event";
 import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
+import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
+import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import type { UsageFeedSnapshot } from "../../app/usageFeed";
+import { menuAnswer, replyOf, sumOf, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
@@ -30,6 +34,18 @@ const ledger = (events: UsageRow[]) => ({
 });
 vi.mock("../../app/useUsageHistorySnapshot", () => ({
   useUsageHistorySnapshot: () => history.snapshot,
+}));
+
+/** What the core answered last, and what the shell asks for. */
+const figures = vi.hoisted(() => ({
+  snapshot: { reply: null, current: true, failedAt: null } as UsageFeedSnapshot,
+  asked: [] as readonly UsageQuestion[],
+}));
+vi.mock("../../app/useUsageFigures", () => ({
+  useUsageFigures: (questions: readonly UsageQuestion[]) => {
+    figures.asked = questions;
+    return figures.snapshot;
+  },
 }));
 
 const limits = vi.hoisted(() => ({ standing: null as LimitsStanding | null }));
@@ -118,6 +134,11 @@ const achievements = () => handed(panels.achievements, "Achievements");
 /** No pane holds any session in these cases. */
 const NO_SESSIONS = { held: () => false, reveal: () => {} };
 
+/** The deck has KeepDeck still, and Docs no more. */
+const KEEPDECK = workspaceOf("KeepDeck");
+const DOCS = workspaceOf("Docs");
+const DECK = [{ id: "KeepDeck", name: "KeepDeck", cwd: KEEPDECK.folder }];
+
 /** The selected tab, as the app-layer owner keeps it. */
 function useTab(initialTab: StatsTab) {
   const [tab, onSelectTab] = useState(initialTab);
@@ -125,11 +146,11 @@ function useTab(initialTab: StatsTab) {
 }
 
 function Host({ initialTab = "overview" }: { initialTab?: StatsTab }) {
-  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS });
+  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces: DECK, teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS });
 }
 
 function DialogHost({ onClose = () => {} }: { onClose?: () => void }) {
-  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS, onClose });
+  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), workspaces: DECK, teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS, onClose });
 }
 
 const NOW = TEST_NOW;
@@ -165,6 +186,7 @@ describe("UsageStats", () => {
   beforeEach(() => {
     vi.setSystemTime(NOW);
     history.snapshot = ledger([usageEvent()]);
+    figures.snapshot = { reply: null, current: true, failedAt: null };
     limits.standing = null;
     kept.backups = [];
     vi.clearAllMocks();
@@ -426,7 +448,8 @@ describe("UsageStats", () => {
   });
 
   it("narrows Overview and Breakdown to a workspace picked from the menu, idles it on Limits, and clears it", () => {
-    history.snapshot = ledger([usageEvent({ workspaceName: "KeepDeck" }), usageEvent({ workspaceName: "Docs" })]);
+    const menuReply = (docs: UsedWorkspace) => replyOf([menuAnswer([[KEEPDECK, sumOf({ input: 9 })], [docs, sumOf({ input: 1 })]])]);
+    figures.snapshot = { reply: menuReply(DOCS), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
     const menu = () => present(host.querySelector<HTMLButtonElement>('button[aria-label="Workspaces"]'), "the workspace menu");
     expect(menu().textContent).toBe("All workspaces");
@@ -438,15 +461,21 @@ describe("UsageStats", () => {
       "the Docs option",
     );
     act(() => docs.click());
-    expect(overview().workspace).toBe("Docs");
-    expect(menu().textContent).toBe("Docs");
+    expect(overview().workspace).toEqual(DOCS.identity);
+    expect(menu().textContent).toBe("Docs · closed");
     clickTab("Breakdown");
-    expect(breakdown().workspace).toBe("Docs");
+    expect(breakdown().workspace).toEqual(DOCS.identity);
+    expect(figures.asked.map((question) => question.kind)).toEqual(["menu"]);
 
-    // Limits never narrows: the menu keeps the pick on show and opens nothing.
+    // Limits never narrows: the menu keeps the pick on show, by the name the
+    // last answer had for it, asks for nothing and opens nothing.
+    figures.snapshot = { ...figures.snapshot, reply: menuReply({ ...DOCS, name: "Manual" }) };
+    act(() => root.render(createElement(Host)));
+    figures.snapshot = { ...figures.snapshot, reply: null };
     clickTab("Limits");
     expect(menu().disabled).toBe(true);
-    expect(menu().textContent).toBe("Docs");
+    expect(menu().textContent).toBe("Manual · closed");
+    expect(figures.asked).toEqual([]);
     expect(host.querySelector('button[aria-label="Show every workspace"]')).toBeNull();
 
     clickTab("Overview");

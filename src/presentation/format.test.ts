@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inZone } from "../domain/usage/time.testSupport";
-import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep } from "./format";
+import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep, formatDays } from "./format";
 
 describe("formatCountdown", () => {
   const NOW = 1_000_000_000_000;
@@ -136,5 +136,20 @@ describe("formatElapsed", () => {
 
   it("reads a clock that went backwards as no time at all", () => {
     expect(formatElapsed(-5_000)).toBe("0s");
+  });
+});
+
+describe("formatDays", () => {
+  const days = (first: string, last: string, today = "2026-12-22") => formatDays(first, last, "–", today);
+  it("says a month once, and one day alone", () => {
+    expect(days("2026-12-16", "2026-12-22")).toBe("16 – 22 Dec");
+    expect(days("2026-11-23", "2026-12-22")).toBe("23 Nov – 22 Dec");
+    expect(days("2026-12-22", "2026-12-22")).toBe("22 Dec");
+  });
+
+  it("says the years unless both are this one", () => {
+    expect(days("2025-12-27", "2026-01-02", "2026-01-02")).toBe("27 Dec 2025 – 2 Jan 2026");
+    expect(days("2025-12-01", "2025-12-09")).toBe("1 – 9 Dec 2025");
+    expect(days("2025-11-30", "2025-12-09")).toBe("30 Nov – 9 Dec 2025");
   });
 });

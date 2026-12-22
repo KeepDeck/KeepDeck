@@ -8,6 +8,7 @@ import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import {
   BREAKDOWN_ROW_ESTIMATE_PX,
   breakdownRowKey,
@@ -44,7 +45,7 @@ export function Breakdown({
   /** The ledger view — derived values are keyed on it, not on its array. */
   ledger: UsageLedger;
   period: StatsPeriod;
-  workspace: string | null;
+  workspace: WorkspaceIdentity | null;
   now: number;
   colors: ReadonlyMap<string, string>;
   perModelSince: number | null;

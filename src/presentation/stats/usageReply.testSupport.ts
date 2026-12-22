@@ -1,10 +1,14 @@
 import type { TokenClasses } from "../../ipc/generated/usage/TokenClasses";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
+import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import type { Answered } from "./usageQuestions";
 
 /**
  * Answers as the core tells them, for tests of what the page makes of them.
@@ -46,4 +50,26 @@ export function answerOf(question: UsageQuestion, found: UsageFound, over: Parti
 
 export function replyOf(answers: UsageAnswer[], over: Partial<UsageReply> = {}): UsageReply {
   return { rev: 1, now: Date.UTC(2026, 11, 22, 12), holdsUntil: Date.UTC(2026, 11, 23), ledgerSince: "2026-02-02", heldBack: 0, answers, ...over };
+}
+
+/** A workspace of the ledger by its name, which is its id too. */
+export function workspaceOf(name: string, over: Partial<UsedWorkspace> = {}): UsedWorkspace {
+  return { identity: { kind: "token", id: name }, name, folder: `/work/${name}`, first: "2026-12-01", last: "2026-12-22", ...over };
+}
+
+/** The menu of the last seven days: each workspace with what it used, in the
+ * order given. */
+export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMeasure = "tokens", span: UsagePeriod = { kind: "last", days: 7 }): Answered<"menu"> {
+  const amount = (sum: UsageSum) => (measure === "spend" ? sum.all.costUsd : sum.tokens);
+  const total = (of: (sum: UsageSum) => number) => lines.reduce((held, [, sum]) => held + of(sum), 0);
+  const sum = sumOf(
+    { input: total((sum) => sum.tokens), cacheReads: total((sum) => sum.classes.cacheReads.tokens) },
+    { costs: { input: total((sum) => sum.all.costUsd ?? 0) }, unpriced: { input: total((sum) => sum.all.unpriced) } },
+  );
+  const whole = amount(sum) ?? 0;
+  const workspaces = lines.map(([workspace, sum]) => {
+    const part = amount(sum);
+    return { workspace, sum, share: part === null || whole === 0 ? null : part / whole };
+  });
+  return { ...answerOf({ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }), found: { kind: "menu", workspaces, sum } };
 }

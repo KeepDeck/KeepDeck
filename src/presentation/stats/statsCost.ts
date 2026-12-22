@@ -1,5 +1,6 @@
 import { formatUsd } from "../usage/format";
 import type { CostTally } from "../../domain/usage/history/event";
+import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 
 /**
  * How the Statistics screen speaks of money: a cost figure, and the note
@@ -11,8 +12,13 @@ import type { CostTally } from "../../domain/usage/history/event";
  * nothing priced must never read as "free" — and a "+" on a sum that has
  * unpriced usage in it, which the coverage note explains. */
 export function displayCost(cost: Pick<CostTally, "costUsd" | "pricedEvents" | "unpricedTokens">): string {
-  if (cost.pricedEvents === 0) return "—";
-  return `${formatUsd(cost.costUsd, { approx: true })}${cost.unpricedTokens > 0 ? "+" : ""}`;
+  return partCost({ costUsd: cost.pricedEvents === 0 ? null : cost.costUsd, unpriced: cost.unpricedTokens });
+}
+
+/** The same of a part of a sum the core tells: all of it, or one class. */
+export function partCost({ costUsd, unpriced }: Pick<UsagePart, "costUsd" | "unpriced">): string {
+  if (costUsd === null) return "—";
+  return `${formatUsd(costUsd, { approx: true })}${unpriced > 0 ? "+" : ""}`;
 }
 
 const COST_SOURCE =

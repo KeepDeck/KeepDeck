@@ -397,6 +397,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               tab={statsTab}
               onSelectTab={selectStatsTab}
               view={statsView}
+              workspaces={deck.workspaces}
               teams={statsTeams}
               sessions={statsSessions}
               onClose={closeStats}

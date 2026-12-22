@@ -6,6 +6,7 @@ import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
 import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { STATS_MEASURES, type StatsMeasure } from "../../domain/usage/stats/measure";
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
 import { periodless, TAB_SPECS } from "./statsTabs";
@@ -94,7 +95,7 @@ export interface StatsHistoryState {
 export interface StatsPanelScope {
   period: StatsPeriod;
   now: number;
-  workspace: string | null;
+  workspace: WorkspaceIdentity | null;
   /** Whether copies of the history are listed in the dialog. */
   backups: boolean;
 }

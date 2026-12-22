@@ -5,6 +5,7 @@ import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { limitsGlanceView, type LimitsGlanceView } from "../../presentation/stats/limitsGlanceView";
 import { overviewView, type FigureView, type TopListView } from "../../presentation/stats/overviewView";
@@ -39,7 +40,7 @@ export function Overview({
   period: StatsPeriod;
   /** The workspace the reader narrowed to — the limits glance stays
    * account-wide whatever it is. */
-  workspace: string | null;
+  workspace: WorkspaceIdentity | null;
   /** What the figures count: money, or tokens less cache reads. */
   measure: StatsMeasure;
   now: number;

@@ -10,6 +10,7 @@ import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { seriesColorFor } from "../usagePalette";
 import { changeView, displayAmount, measureNote, type ChangeView } from "./statsMeasures";
 import type { SessionClaimKey } from "../../domain/deck";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import { teamProvenance, type TeamHistory, type TeamProvenance } from "../../domain/usage/stats/teams";
 import { agentName, modelNames, sessionName, teamName, workspaceName, type GroupName } from "./statsNames";
 
@@ -137,7 +138,7 @@ export function breakdownView(
     /** What the session journal says about teams. */
     teams: TeamHistory;
     /** The workspace the reader narrowed to, or null for every one. */
-    workspace: string | null;
+    workspace: WorkspaceIdentity | null;
     /** Whether a pane still holds a session. */
     held(session: SessionClaimKey): boolean;
     measure: StatsMeasure;

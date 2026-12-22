@@ -7,7 +7,8 @@ import type { CostBasis, UsageRow } from "./event";
  * re-copying the whole shape.
  *
  * A row is unpriced unless the test gives it a cost; a cost without a basis
- * is an estimate.
+ * is an estimate. A row given a workspace of another id or name is another
+ * workspace's.
  */
 
 export const TEST_NOW = Date.parse("2026-07-22T12:00:00.000Z");
@@ -34,6 +35,7 @@ export function usageEvent(over: UsageRowOverrides = {}): UsageRow {
     workspaceId: "ws-1",
     workspaceName: "KeepDeck",
     workspaceCwd: "/repo",
+    workspaceIdentity: { kind: "token" as const, id: over.workspaceId ?? over.workspaceName ?? "ws-1" },
     paneId: "pane-1",
     paneName: "Agent 1",
     sessionId: "s1",

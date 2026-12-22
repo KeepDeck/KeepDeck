@@ -1,17 +1,20 @@
-import { useMemo, type ReactElement } from "react";
+import { useEffect, useMemo, type ReactElement } from "react";
 import { useLimits } from "../../app/useLimits";
 import { useUsageHistorySnapshot } from "../../app/useUsageHistorySnapshot";
 import { useAgents } from "../../app/useAgents";
 import { usageSeriesColors } from "../../presentation/usagePalette";
 import { useUsageBackups } from "../../app/useUsageBackups";
+import { useUsageFigures } from "../../app/useUsageFigures";
 import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import { latestOccurredAt } from "../../domain/usage/history/ledger";
 import { backupsView } from "../../presentation/stats/backupsView";
-import { statsScopeView } from "../../presentation/stats/statsScopeView";
+import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { STATS_DIALOG, statsHeaderView, statsPanelView, type LensView } from "../../presentation/stats/statsDialogView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
+import { menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
+import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
@@ -33,6 +36,7 @@ export function StatsDialog({
   tab,
   onSelectTab,
   view,
+  workspaces,
   teams,
   sessions,
   onClose,
@@ -43,6 +47,9 @@ export function StatsDialog({
   /** What the reader set the statistics to — held by the app-layer owner,
    * so it outlives the dialog. */
   view: StatsView;
+  /** The deck's workspaces, whose names a workspace of the history that is
+   * still there goes by. */
+  workspaces: readonly DeckWorkspace[];
   /** What the session journal says of past sessions' teams. */
   teams: TeamHistory;
   /** Whether a pane holds a session, and bringing it in front. */
@@ -66,7 +73,7 @@ export function StatsDialog({
           <CloseButton label={STATS_DIALOG.close} onClick={onClose} />
         </div>
         <div className="stats-dialog__body">
-          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} teams={teams} sessions={sessions} />
+          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} workspaces={workspaces} teams={teams} sessions={sessions} />
         </div>
         <div className="confirm__actions stats-dialog__actions">
           <StreakBadge />
@@ -91,12 +98,14 @@ export function UsageStats({
   tab,
   onSelectTab,
   view,
+  workspaces,
   teams,
   sessions,
 }: {
   tab: StatsTab;
   onSelectTab(tab: StatsTab): void;
   view: StatsView;
+  workspaces: readonly DeckWorkspace[];
   teams: TeamHistory;
   sessions: StatsSessions;
 }) {
@@ -123,18 +132,25 @@ export function UsageStats({
   );
   const now = useWallClock(latest);
   const header = statsHeaderView(tab, period, now, view.measure);
-  const scope = useMemo(
-    () => statsScopeView(ledger.events, { tab, period, now, workspace: view.workspace, measure: view.measure }),
-    [ledger, tab, period, now, view.workspace, view.measure],
-  );
+  const { measure, workspace: picked, selectWorkspace } = view;
+  const workspace = picked?.identity ?? null;
+  const questions = useMemo(() => tabQuestions(tab, { period, workspace, measure }), [tab, period, workspace, measure]);
+  const { reply } = useUsageFigures(questions);
+  const menu = menuOf(reply);
+  // Kept with the pick, for the tabs that ask for no menu.
+  const known = pickedNow(menu, picked);
+  useEffect(() => {
+    if (known !== picked) selectWorkspace(known);
+  }, [known, picked, selectWorkspace]);
+  const scope = useMemo(() => statsScopeView(menu, { tab, picked, deck: workspaces }), [menu, tab, picked, workspaces]);
   const panel = useMemo(
     () =>
       statsPanelView(
         tab,
         { ready: history.ready, status: history.status, rows: ledger.events },
-        { period, now, workspace: view.workspace, backups: backupsListed },
+        { period, now, workspace, backups: backupsListed },
       ),
-    [tab, history.ready, history.status, ledger, period, now, view.workspace, backupsListed],
+    [tab, history.ready, history.status, ledger, period, now, workspace, backupsListed],
   );
 
   /** The tab body. The switch is exhaustive — a new tab id fails to compile
@@ -146,7 +162,7 @@ export function UsageStats({
           <Overview
             ledger={ledger}
             period={period}
-            workspace={view.workspace}
+            workspace={workspace}
             measure={view.measure}
             now={now}
             colors={seriesColors}
@@ -164,7 +180,7 @@ export function UsageStats({
           <Breakdown
             ledger={ledger}
             period={period}
-            workspace={view.workspace}
+            workspace={workspace}
             now={now}
             colors={seriesColors}
             perModelSince={history.perModelSince}
@@ -209,7 +225,7 @@ export function UsageStats({
         <p className="stats__range">{header.range}</p>
         <div className="stats__filters">
           <Lens lens={header.measure} onPick={view.selectMeasure} />
-          <StatsScope scope={scope} onPick={view.selectWorkspace} />
+          <StatsScope scope={scope} onPick={selectWorkspace} />
           <Lens lens={header.period} onPick={view.selectPeriod} />
         </div>
       </div>

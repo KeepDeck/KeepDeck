@@ -127,8 +127,8 @@ describe("statsPanelView", () => {
 
 describe("an empty period inside a workspace", () => {
   it("is judged where the tab looks — inside the workspace it narrows to", () => {
-    const elsewhere = { ...SCOPE, workspace: "B" };
+    const elsewhere = { ...SCOPE, workspace: { kind: "token" as const, id: "B" } };
     expect(statsPanelView("breakdown", history(), elsewhere)).toMatchObject({ kind: "empty" });
-    expect(statsPanelView("breakdown", history(), { ...SCOPE, workspace: "A" })).toMatchObject({ kind: "tab" });
+    expect(statsPanelView("breakdown", history(), { ...SCOPE, workspace: { kind: "token", id: "A" } })).toMatchObject({ kind: "tab" });
   });
 });

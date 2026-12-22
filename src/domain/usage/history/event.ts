@@ -1,5 +1,6 @@
 import type { TokenCounts } from "@keepdeck/plugin-api";
 import { addMoney } from "../money";
+import type { WorkspaceIdentity } from "../workspaceIdentity";
 import type { UsageTeam } from "./capture";
 import { finiteNonNegative } from "./guards";
 
@@ -30,6 +31,8 @@ interface UsageRowBase {
   workspaceId: string;
   workspaceName: string;
   workspaceCwd: string;
+  /** What tells its workspace from every other. */
+  workspaceIdentity: WorkspaceIdentity;
   paneId: string;
   paneName: string;
   sessionId: string;

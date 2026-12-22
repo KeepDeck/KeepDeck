@@ -18,7 +18,7 @@ function view(
 ) {
   let result: ReturnType<typeof overviewView> | undefined;
   inZone("Asia/Nicosia", () => {
-    result = overviewView(rows.map((row) => usageEvent(row)), { period, now: NOW, colors: COLORS, workspace, measure });
+    result = overviewView(rows.map((row) => usageEvent(row)), { period, now: NOW, colors: COLORS, workspace: workspace === null ? null : { kind: "token", id: workspace }, measure });
   });
   if (result === undefined) throw new Error("no view");
   return result;

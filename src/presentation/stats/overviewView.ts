@@ -7,7 +7,9 @@ import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { seriesColorFor } from "../usagePalette";
 import { usageChartView, type UsageChartView } from "./usageChartView";
 import { changeView, displayAmount, measureNote, nothingToDraw, type ChangeView } from "./statsMeasures";
-import { PERIOD_PHRASES } from "./statsPeriods";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
+import { periodPhrase } from "./statsPeriods";
+import { spanOf } from "./usageQuestions";
 import { agentName, modelNames, workspaceName, type GroupName } from "./statsNames";
 
 /**
@@ -85,7 +87,7 @@ export function overviewView(
     period: StatsPeriod;
     now: number;
     colors: ReadonlyMap<string, string>;
-    workspace: string | null;
+    workspace: WorkspaceIdentity | null;
     measure: StatsMeasure;
   },
 ): OverviewView {
@@ -107,8 +109,8 @@ export function overviewView(
   // or a "$0". Tokens are known for every row.
   const idle = current.length === 0;
   const unpriced = measure === "spend" && !idle && totals.pricedEvents === 0;
-  const noUsage = `no usage ${PERIOD_PHRASES[period]}`;
-  const empty = idle ? `No usage ${PERIOD_PHRASES[period]}` : null;
+  const noUsage = `no usage ${periodPhrase(spanOf(period))}`;
+  const empty = idle ? `No usage ${periodPhrase(spanOf(period))}` : null;
   return {
     label: "Summary",
     headline: {

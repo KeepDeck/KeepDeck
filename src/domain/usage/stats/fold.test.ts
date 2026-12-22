@@ -49,9 +49,14 @@ describe("span totals", () => {
     expect(statsTotals([])).toMatchObject({ costUsd: 0, pricedEvents: 0, totalTokens: 0, sessions: 0 });
   });
 
-  it("narrows rows to one workspace by name, and keeps every one for none", () => {
-    const rows = [usageEvent({ workspaceName: "A" }), usageEvent({ workspaceName: "B" })];
-    expect(rowsOf(rows, "B")).toEqual([rows[1]]);
+  it("narrows rows to one workspace, whatever it was called then, and keeps every one for none", () => {
+    const workspaceIdentity = { kind: "token", id: "ws-a" } as const;
+    const rows = [
+      usageEvent({ workspaceName: "Before", workspaceIdentity }),
+      usageEvent({ workspaceName: "Before", workspaceIdentity: { kind: "token", id: "ws-b" } }),
+      usageEvent({ workspaceName: "Renamed", workspaceIdentity }),
+    ];
+    expect(rowsOf(rows, { ...workspaceIdentity })).toEqual([rows[0], rows[2]]);
     expect(rowsOf(rows, null)).toBe(rows);
   });
 

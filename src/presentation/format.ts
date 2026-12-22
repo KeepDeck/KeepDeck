@@ -92,6 +92,25 @@ export function formatLocalDay(at: number, withYear = false): string {
   });
 }
 
+/** "22 Dec" / "22 Dec 2025": a date the core tells, day first. */
+function formatDay(date: string, withYear: boolean): string {
+  const day = new Date(date);
+  const month = day.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  return `${day.getUTCDate()} ${month}${withYear ? ` ${day.getUTCFullYear()}` : ""}`;
+}
+
+/** The days from one date the core tells to another: "16 – 22 Dec",
+ * "26 Nov – 22 Dec", "22 Dec" for a single one. The years are said unless
+ * both are that of `today`. */
+export function formatDays(first: string, last: string, joint: "–" | "to", today: string): string {
+  const year = (date: string) => date.slice(0, 4);
+  const years = year(first) !== year(today) || year(last) !== year(today);
+  const end = formatDay(last, years);
+  if (first === last) return end;
+  const oneMonth = first.slice(0, 7) === last.slice(0, 7);
+  return `${oneMonth ? new Date(first).getUTCDate() : formatDay(first, years && year(first) !== year(last))} ${joint} ${end}`;
+}
+
 /** THE timeline step label, both granularities and both surfaces (axis tick
  * and hover card). Local, like the steps: a day is the reader's calendar
  * day and an hour their clock hour. The long (hover) form names the

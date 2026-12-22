@@ -28,7 +28,7 @@ function view(
     result = breakdownView(rows.map((row) => usageEvent({ occurredAt: THIS_WEEK, ...row })), {
       period: 7, now: NOW, dimension, order, open, colors: new Map([["claude", "#111111"]]), perModelSince,
       teams: NO_TEAM_HISTORY,
-      workspace,
+      workspace: workspace === null ? null : { kind: "token", id: workspace },
       held: (session) => held.has(session.sessionId),
       measure,
     });

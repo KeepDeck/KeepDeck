@@ -4,6 +4,7 @@ import { tokenTotal, usageSessionKey, type UsageRow } from "../history/event";
 import { HOUR_MS, localDayNumber, localDayStart, localHourStart, shiftDay } from "../time";
 import { addUsage, amountOf, emptyUsageTally, rowAmount, type StatsMeasure, type UsageTally } from "./measure";
 import { inSpan, type Span } from "./period";
+import { sameWorkspace, type WorkspaceIdentity } from "../workspaceIdentity";
 
 /**
  * THE Statistics folds — what every tab of the dialog adds up, in one
@@ -17,12 +18,10 @@ export function rowsIn(rows: readonly UsageRow[], span: Span): UsageRow[] {
   return rows.filter((row) => inSpan(row.occurredAt, span));
 }
 
-/** The rows of one workspace, by name — the reader's scope; null keeps
- * every workspace. By name, as the workspace dimension keys: the rows reach
- * back to decks whose ws-N ids were reused slots, and the name is what the
- * reader picked. */
-export function rowsOf(rows: readonly UsageRow[], workspace: string | null): readonly UsageRow[] {
-  return workspace === null ? rows : rows.filter((row) => row.workspaceName === workspace);
+/** The rows of one workspace — the reader's scope; null keeps every
+ * workspace. */
+export function rowsOf(rows: readonly UsageRow[], workspace: WorkspaceIdentity | null): readonly UsageRow[] {
+  return workspace === null ? rows : rows.filter((row) => sameWorkspace(row.workspaceIdentity, workspace));
 }
 
 export interface StatsTotals extends UsageTally {
