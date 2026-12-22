@@ -110,7 +110,6 @@
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
-  container-type: size;
 }
 
 /* Content rides above the decoration. The decorative layers are named by ONE
@@ -166,6 +165,11 @@
    Every fallback keeps a rim that arrives without these running the level's
    own pace from the top, rather than not running at all. */
 .stats__achievement-rim::before {
+  top: 50%;
+  left: 50%;
+  width: 260%;
+  margin: -130% 0 0 -130%;
+  aspect-ratio: 1;
   --rim-period: 5.5s;
   --rim-turn: calc(var(--rim-period) * var(--rim-drift, 1));
   animation: stats-achievement-rim var(--rim-turn) linear infinite;
@@ -270,6 +274,11 @@
 .stats__achievement--legendary .stats__achievement-dress::before {
   content: "";
   position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  margin: -120% 0 0 -120%;
+  aspect-ratio: 1;
   opacity: 0.26;
   background: conic-gradient(
     from 0deg,
@@ -280,21 +289,6 @@
     var(--rarity-rare)
   );
   animation: stats-achievement-spectrum 16s linear infinite;
-}
-
-/* The squares that turn under a card: as wide as the card is from corner to
-   corner, the least that covers it at every angle. Their colours go round the
-   centre, so their size is not seen, but every pixel of it is held in memory
-   for every badge. The two spare pixels keep the square's own soft edge off
-   the card. */
-.stats__achievement-dress::before,
-.stats__achievement-rim::before {
-  --square: calc(hypot(100cqw, 100cqh) + 2px);
-  top: 50%;
-  left: 50%;
-  width: var(--square);
-  height: var(--square);
-  margin: calc(var(--square) / -2) 0 0 calc(var(--square) / -2);
 }
 
 @keyframes stats-achievement-spectrum {
