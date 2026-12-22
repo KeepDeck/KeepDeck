@@ -98,14 +98,16 @@ export interface CopySourceView extends Pick<TaskHead, "kind"> {
 
 /** What the confirm of a copy says. */
 export function copyWords(plan: CopyPlan, source: CopySourceView): string {
+  const waits = source.openBlockers.length === 0 ? null : `still blocked by ${keysNamed(source.openBlockers)}`;
   const where = `its brief, priority, labels and artifacts under the same title, in ${STATUS_LABEL[plan.lands]}, unassigned`;
   if (source.kind === "epic") {
-    return `An empty epic: ${where} — without its ${source.tasks === 0 ? "" : `${tasks(source.tasks)}, `}comments or history.`;
+    const empty = `An empty epic: ${where} — without its ${source.tasks === 0 ? "" : `${tasks(source.tasks)}, `}comments or history.`;
+    return [empty, ...(waits === null ? [] : [`${sentence(waits)}.`])].join("\n");
   }
   const ties = [
     ...(plan.epic === null ? [] : [`under the epic ${plan.epic}`]),
     ...(plan.leavesEpic === null ? [] : [`not under the epic ${plan.leavesEpic}, which is closed`]),
-    ...(source.openBlockers.length === 0 ? [] : [`still blocked by ${keysNamed(source.openBlockers)}`]),
+    ...(waits === null ? [] : [waits]),
   ];
   return [
     `A new task with ${where}.`,

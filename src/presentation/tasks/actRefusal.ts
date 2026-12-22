@@ -89,7 +89,7 @@ export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocks
 
 /** The panel drawn over the dialog: the form, or a task's card — with the
  * confirm of its transfer up or not. */
-export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard; transferring: boolean } | null;
+export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard; transferConfirm: boolean } | null;
 
 /** Where `refusal` is said over the panel that is open, and in what words:
  * away from what it is about, they name it. */
@@ -105,7 +105,7 @@ export function refusalView(refusal: ActRefusal | null, panel: OpenPanel): Refus
 
 /** Whether the card has the field now: some are drawn only while there is
  * something to say in them. */
-function showsField({ card, transferring }: Extract<OpenPanel, { kind: "card" }>, field: CardField): boolean {
+function showsField({ card, transferConfirm }: Extract<OpenPanel, { kind: "card" }>, field: CardField): boolean {
   switch (field) {
     case "epic":
       return card.parent !== null;
@@ -114,7 +114,7 @@ function showsField({ card, transferring }: Extract<OpenPanel, { kind: "card" }>
     case "blocks":
       return card.unblocksShown;
     case "transfer":
-      return transferring;
+      return transferConfirm;
     default:
       return true;
   }

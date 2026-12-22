@@ -106,9 +106,9 @@ export function tasksDialogView(input: {
   };
 }
 
-function openPanel(composing: boolean, card: OpenCard | null, transferring: boolean): OpenPanel {
+function openPanel(composing: boolean, card: OpenCard | null, transferConfirm: boolean): OpenPanel {
   if (composing) return { kind: "form" };
-  return card === null ? null : { kind: "card", card, transferring };
+  return card === null ? null : { kind: "card", card, transferConfirm };
 }
 
 function stageMain(

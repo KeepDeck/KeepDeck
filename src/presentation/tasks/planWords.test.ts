@@ -102,5 +102,7 @@ describe("what a copy's confirm says", () => {
       "An empty epic: its brief, priority, labels and artifacts under the same title, in To do, unassigned — without its 8 tasks, comments or history.",
     );
     expect(copyWords(plan(), { ...source, kind: "epic" })).toContain("without its comments or history");
+    // It waits on what its source does.
+    expect(copyWords(plan(), { ...source, kind: "epic", openBlockers: ["task-9"] }).split("\n")[1]).toBe("Still blocked by task-9.");
   });
 });
