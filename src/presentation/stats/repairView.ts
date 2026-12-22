@@ -1,4 +1,3 @@
-import { tokenTotal } from "../../domain/usage/history/event";
 import type { TokenCounts } from "../../ipc/generated/usage/TokenCounts";
 import type { UsageRepairDecided } from "../../ipc/generated/usage/UsageRepairDecided";
 import type { UsageRepairDecision } from "../../ipc/generated/usage/UsageRepairDecision";
@@ -46,6 +45,7 @@ export const REPAIR = {
 
 const several = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
+/** What tokens are told in. Reasoning is a share of the output. */
 const CLASSES: readonly { label: string; of(tokens: TokenCounts): number }[] = [
   { label: "Input", of: ({ input }) => input ?? 0 },
   { label: "Output", of: ({ output }) => output ?? 0 },
@@ -61,7 +61,7 @@ const holdCacheReads = (rows: readonly UsageRepairRow[]) => rows.some(({ tokens 
 
 /** "1.2M tokens with cache reads": Overview's own Tokens leave those out. */
 function tokensOf(rows: readonly UsageRepairRow[]): string {
-  const tokens = rows.reduce((sum, row) => sum + tokenTotal(row.tokens), 0);
+  const tokens = rows.reduce((sum, row) => CLASSES.reduce((all, { of }) => all + of(row.tokens), sum), 0);
   return `${formatTokens(tokens)} tokens${holdCacheReads(rows) ? " with cache reads" : ""}`;
 }
 

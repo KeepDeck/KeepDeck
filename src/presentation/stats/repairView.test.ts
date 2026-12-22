@@ -25,6 +25,11 @@ describe("the line that leads to what was counted twice", () => {
     expect(viewOf(both, null, new Set([viewOf(both).offered[1]?.key ?? ""])).totalNote).toBeNull();
   });
 
+  it("adds up every class the lines tell, both kinds of cache writes among them, and no reasoning beside the output", () => {
+    const tokens = { input: 1_000, output: 2_000, reasoning: 500, cacheRead: 4_000, cacheWrite: 8_000, cacheWrite1h: 16_000 };
+    expect(repairNotice(repairsOf({ offered: [repairRow({ tokens })] }))).toBe("1 session was counted too high by 31k tokens with cache reads.");
+  });
+
   it("is not there while nothing is to decide", () => {
     expect(repairNotice(null)).toBeNull();
     expect(repairNotice(repairsOf({ decided: [{ id: 1, decision: "applied", row: repairRow() }] }))).toBeNull();

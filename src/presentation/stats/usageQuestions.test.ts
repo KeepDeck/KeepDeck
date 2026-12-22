@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
-import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
+import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
 import { awardsOf, groupsOf, menuOf, openedOf, rhythmOf, shortList, streakOf, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
 import { achievementsReply, agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
