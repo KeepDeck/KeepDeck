@@ -6,7 +6,7 @@
  */
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import type { HeldBoard } from "./boardView";
-import type { LinksChoice, MentionsRead } from "./linksView";
+import type { LinksChoice, MentionsAnswer } from "./linksView";
 import { sameQuery, type TaskQuery } from "./queryView";
 
 interface TrailStop {
@@ -103,7 +103,7 @@ export interface TaskPlace {
   list: { at: ListPlace; key: string; query: TaskQuery } | null;
   /** The tasks that named it, as last read: they stand there at once, until
    * they are read again. */
-  mentions: MentionsRead | null;
+  mentions: MentionsAnswer | null;
 }
 
 /** Where a task is come back to. */

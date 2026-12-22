@@ -38,7 +38,7 @@ import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
-import type { MentionsRead } from "../../presentation/tasks/linksView";
+import type { MentionsAnswer, MentionsRead } from "../../presentation/tasks/linksView";
 import type { OpenRead } from "../../presentation/tasks/taskDetailView";
 import type { BoardFeed } from "./boardFeed";
 
@@ -104,7 +104,7 @@ function spliced<T>(list: T[], tail: Tail<T> | null | undefined): T[] {
 }
 
 /** `known`: where the task was mentioned when that was last read, if it was. */
-export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: MentionsRead | null = null): OpenTask {
+export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: MentionsAnswer | null = null): OpenTask {
   let key = id;
   /** The task followed: the one the view holds under `id` when it is
    * opened, else the one the first answer names. */
@@ -125,10 +125,12 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   /** The act whose confirm is up, and the newest plan of it taken. */
   let planned: PlannedAct | null = null;
   let plan: { life: number; version: number; plan: Plan } | null = null;
-  let mentions = known;
+  let mentions: MentionsRead | null = known;
   let mentionAsks = 0;
-  /** The ask that brought them. */
+  /** The ask that brought the answer; a failure is none. */
   let mentionsOf = 0;
+  /** The newest ask that failed. */
+  let mentionsFailed = 0;
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -263,22 +265,22 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   function readMentions(): void {
     const ask = ++mentionAsks;
     const asked = keyNow();
-    const took = (read: MentionsRead) => {
-      mentionsOf = ask;
-      mentions = read;
-      changed();
-    };
     deps.task(ws, asked, { kind: "mentions" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "mentions" || ask < mentionsOf) return;
-        took({ kind: "read", mentions: answered.answer.mentions });
+        mentionsOf = ask;
+        mentions = { kind: "read", mentions: answered.answer.mentions };
+        changed();
       },
       (error: unknown) => {
         if (closed) return;
         const why = isNotRead(error) ? error : null;
         if (why === null) warned(error, "mentions");
         else if (keyNow() !== asked) return readMentions();
-        if (mentions?.kind !== "read" && ask > mentionsOf) took({ kind: "failed", why });
+        if (mentions?.kind === "read" || ask < mentionsFailed) return;
+        mentionsFailed = ask;
+        mentions = { kind: "failed", why };
+        changed();
       },
     );
   }

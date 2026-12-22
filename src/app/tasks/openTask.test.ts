@@ -368,6 +368,21 @@ describe("where an open task is mentioned", () => {
     expect(uids(open.mentions())).toEqual(["uid-2"]);
   });
 
+  it("an answer stands whichever of two crossed asks brings it, the other failed; of two that failed, the newer says why", async () => {
+    const { open, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.readMentions();
+    open.readMentions();
+    open.readMentions();
+    of("mentions")[2].refuse(off);
+    await settle();
+    of("mentions")[1].refuse(new Error("the bridge is down"));
+    await settle();
+    expect(open.mentions()).toEqual({ kind: "failed", why: off });
+    of("mentions")[0].answer(named("uid-2"));
+    await settle();
+    expect(uids(open.mentions())).toEqual(["uid-2"]);
+  });
+
   it("is asked again under the key the task has now, when refused under one it has since left", async () => {
     const { open, send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
     open.readMentions();

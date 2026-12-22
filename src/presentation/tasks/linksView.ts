@@ -10,11 +10,12 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, viewsOf, type HeldBoard } from "./boardView";
+import { FOUND_WORDS } from "./foundView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
 import { EPIC_ORDER, epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
-import { BOARD_ORDER, holderOf, type HolderView } from "./words";
+import { BOARD_ORDER, commentWords, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
 
@@ -24,7 +25,10 @@ export type CardShown = { kind: "links"; of: LinkKind } | { kind: "brief" } | { 
 
 /** The tasks that name the open one, newest first, as the board last answered
  * — or why it did not: null for no code. */
-export type MentionsRead = { kind: "read"; mentions: readonly Mention[] } | { kind: "failed"; why: NotRead | null };
+export type MentionsRead = MentionsAnswer | { kind: "failed"; why: NotRead | null };
+
+/** The board's answer to it: what is kept, as a failure is not. */
+export type MentionsAnswer = { kind: "read"; mentions: readonly Mention[] };
 
 /** What the person chose of the open card's links: which list is open, and
  * what of the lists is unfolded. One value, so a card is left and come back to
@@ -142,8 +146,6 @@ const WORDS = {
   mentionsUnread: "The mentions were not read",
   more: (tasks: number) => `${tasks} more`,
   inTitle: "in the title",
-  inBrief: "in the brief",
-  inComment: (n: number) => `comment ${n}`,
   morePlaces: (places: number) => ` and ${places} more ${places === 1 ? "place" : "places"}`,
 };
 
@@ -264,18 +266,22 @@ function progressRow({ summary, composition, parts, label }: EpicMarkView): Link
   return { kind: "progress", key: "links:progress", className: "tasks__links-progress", progress: { summary, composition, parts, label } };
 }
 
+/** What the list `kind` shows of `all` until it is asked for whole. */
+function shownOf<T>(kind: LinkKind, all: readonly T[], choice: LinksChoice): readonly T[] {
+  return all.length <= SHOWN_WHOLE || choice.whole.has(kind) ? all : all.slice(0, SHOWN_FIRST);
+}
+
 /** The list `kind` with what is folded in it. To unfold it is to read it: a
  * list open by itself is chosen by that, and stays when what holds the task
  * comes or goes. */
 function listRows(kind: Exclude<LinkKind, "mentions">, { open, closed }: InLinkOrder, choice: LinksChoice, board: HeldBoard): LinkRowView[] {
-  const whole = open.length <= SHOWN_WHOLE || choice.whole.has(kind);
-  const shown = whole ? open : open.slice(0, SHOWN_FIRST);
+  const shown = shownOf(kind, open, choice);
   const closedShown = choice.closed.has(kind);
   const row = (task: TaskView) => taskRow(kind, task, board);
   const fold = (of: "open" | "closed", words: string, unfolded: boolean, press: LinksChoice) => foldRow(kind, of, words, unfolded, press);
   return [
     ...shown.map(row),
-    ...(whole ? [] : [fold("open", WORDS.moreOpen(open.length - shown.length), false, { ...choice, tab: kind, whole: toggled(choice.whole, kind) })]),
+    ...(shown.length === open.length ? [] : [fold("open", WORDS.moreOpen(open.length - shown.length), false, { ...choice, tab: kind, whole: toggled(choice.whole, kind) })]),
     ...(closed.length === 0 ? [] : [fold("closed", WORDS.closed(closed.length), closedShown, { ...choice, tab: kind, closed: toggled(choice.closed, kind) })]),
     ...(closedShown ? closed.map(row) : []),
   ];
@@ -306,11 +312,10 @@ function mentionRows(naming: readonly NamingTask[], read: MentionsRead | null, c
   if (read?.kind === "failed") {
     return [{ kind: "failed", key: "links:mentions:failed", className: "", words: read.why === null ? WORDS.mentionsUnread : notReadWords(read.why, PERSON) }];
   }
-  const whole = naming.length <= SHOWN_WHOLE || choice.whole.has("mentions");
-  const shown = whole ? naming : naming.slice(0, SHOWN_FIRST);
+  const shown = shownOf("mentions", naming, choice);
   return [
     ...shown.map(({ task, mention }) => ({ ...taskRow("mentions", task, board), ...placeIn(mention) })),
-    ...(whole ? [] : [foldRow("mentions", "more", WORDS.more(naming.length - shown.length), false, { ...choice, tab: "mentions", whole: toggled(choice.whole, "mentions") })]),
+    ...(shown.length === naming.length ? [] : [foldRow("mentions", "more", WORDS.more(naming.length - shown.length), false, { ...choice, tab: "mentions", whole: toggled(choice.whole, "mentions") })]),
   ];
 }
 
@@ -321,7 +326,7 @@ function placeIn({ title, places }: Mention): Pick<TaskLinkRow, "where" | "show"
   const [newest] = places;
   const more = places.length - 1 + (title ? 1 : 0);
   return {
-    where: `${newest.kind === "brief" ? WORDS.inBrief : WORDS.inComment(newest.n)}${more === 0 ? "" : WORDS.morePlaces(more)}`,
+    where: `${newest.kind === "brief" ? FOUND_WORDS.brief : commentWords(newest.n)}${more === 0 ? "" : WORDS.morePlaces(more)}`,
     show: newest,
   };
 }

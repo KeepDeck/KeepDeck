@@ -3573,6 +3573,23 @@ describe("TasksDialog", () => {
     expect([document.querySelector(".tasks__link-failed"), document.querySelector(".tasks__link-where")?.textContent]).toEqual([null, "in the title"]);
   });
 
+  it("starts a card opened again with no mentions when they were not read before, not with that failure", async () => {
+    let fails = true;
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: (ws, id, read) => (read.kind !== "mentions" ? exampleDetails(rig.feed, ws, id) : fails ? Promise.reject(new Error("the bridge is down")) : new Promise(() => {})),
+    });
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
+    const tabs = () => [...document.querySelectorAll(".tasks__link-tab")].map((tab) => tab.textContent).filter((words) => words?.startsWith("Mentions"));
+    expect(tabs()).toEqual(["Mentions ?"]);
+    fails = false;
+    for (const id of ["task-2", "task-1"]) {
+      act(() => present(document.querySelector<HTMLButtonElement>(`.tasks__row-open[data-item-focus="${id}"]`), id).click());
+      await flush();
+    }
+    expect([focus, tabs()]).toEqual([on("task-1"), []]);
+  });
+
   it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row opened is a stop too", async () => {
     await shownSaying("After task-2.", "Which one?");
     const key = () => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief");

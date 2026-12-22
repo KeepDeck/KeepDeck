@@ -254,7 +254,8 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
     const opened = openTask({ feed, task: read, warn }, ws, key.current, known);
     setOpen({ ws, uid, task: opened });
     const unsubscribe = opened.subscribe(() => {
-      if (opened.mentions() !== known) places.keep(uid, { mentions: (known = opened.mentions()) });
+      const read = opened.mentions();
+      if (read?.kind === "read" && read !== known) places.keep(uid, { mentions: (known = read) });
       setRead((n) => n + 1);
     });
     return () => {
