@@ -3,7 +3,7 @@ import { cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows"
 import { momentOf } from "./moment";
 
 const comment = (n: number, body = "said") => ({ n, name: `comment ${n}`, mine: false, who: "lead", at: momentOf(0, 0), body });
-const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", at: momentOf(0, 0) });
+const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", at: momentOf(0, 0), brief: null });
 const run = (...keys: string[]) => ({ kind: "run" as const, key: keys[0], who: "lead", text: `made ${keys.length} changes`, at: momentOf(0, 0), changes: keys.map(change) });
 const NONE_OPEN: ReadonlySet<string> = new Set();
 const view = (open: boolean) => ({
@@ -29,14 +29,29 @@ describe("cardRows — the open task as rows of one list", () => {
   });
 
   it("holds a run's edits under its line once the person opened it, still open as it grows", () => {
-    const keys = (openRuns: ReadonlySet<string>, ...edits: string[]) =>
-      cardRows({ ...view(true), comments: [], changes: [change("made"), run(...edits), change("z")] }, openRuns)
+    const keys = (openLines: ReadonlySet<string>, ...edits: string[]) =>
+      cardRows({ ...view(true), comments: [], changes: [change("made"), run(...edits), change("z")] }, openLines)
         .slice(3)
         .map(cardRowKey);
     expect(keys(NONE_OPEN, "a", "b", "c")).toEqual(["change:made", "run:a", "change:z"]);
-    const opened = new Set(["a"]);
+    const opened = new Set(["run:a"]);
     expect(keys(opened, "a", "b", "c")).toEqual(["change:made", "run:a", "change:a", "change:b", "change:c", "change:z"]);
     expect(keys(opened, "a", "b", "c", "d")).toEqual(["change:made", "run:a", "change:a", "change:b", "change:c", "change:d", "change:z"]);
+  });
+
+  it("holds a brief's earlier version under its opened line — one inside a run stays open as the run grows, and goes with it", () => {
+    const edit = (key: string) => ({ ...change(key), brief: { v: 1, was: "Old.", now: "New." } });
+    const keys = (openLines: ReadonlySet<string>, changes: Parameters<typeof cardRows>[0]["changes"]) =>
+      cardRows({ ...view(true), comments: [], changes }, openLines)
+        .slice(3)
+        .map(cardRowKey);
+    // The run and its first edit go by one key: opening one leaves the other.
+    const grown = (...more: string[]) => [{ ...run("a", "b", "c", ...more), changes: [edit("a"), ...["b", "c", ...more].map(change)] }];
+    expect(keys(new Set(["run:a"]), grown())).toEqual(["run:a", "change:a", "change:b", "change:c"]);
+    expect(keys(new Set(["change:a"]), grown())).toEqual(["run:a"]);
+    expect(keys(new Set(["run:a", "change:a"]), grown("d"))).toEqual(["run:a", "change:a", "brief:a", "change:b", "change:c", "change:d"]);
+    // A change with nothing to open stays one row.
+    expect(keys(new Set(["change:a"]), [change("a")])).toEqual(["change:a"]);
   });
 
   it("is the story alone until the details are read — no heading over a thread nobody knows yet, the activity open or not", () => {
@@ -57,7 +72,7 @@ describe("cardRows — the open task as rows of one list", () => {
     const after = cardRows({ ...view(true), comments: [comment(1), comment(2), comment(3)] }, NONE_OPEN).map(cardRowKey);
     expect(after.filter((key) => key !== "comment:3")).toEqual(before);
     // A comment and a change sharing a key are still two rows.
-    expect(new Set([cardRowKey({ kind: "comment", comment: comment(7) }), cardRowKey({ kind: "change", change: change("7"), className: "" })]).size).toBe(2);
+    expect(new Set([cardRowKey({ kind: "comment", comment: comment(7) }), cardRowKey({ kind: "change", change: change("7"), open: false, className: "" })]).size).toBe(2);
   });
 
   it("guesses a comment's height by its lines, so a long one is not placed as a short one", () => {
@@ -78,8 +93,9 @@ describe("cardRows — the open task as rows of one list", () => {
       { kind: "story" },
       { kind: "comments", empty: null },
       { kind: "activity" },
-      { kind: "change", change: change("a"), className: "" },
+      { kind: "change", change: change("a"), open: false, className: "" },
       { kind: "run", run: run("a", "b", "c"), open: false },
+      { kind: "brief", key: "a", brief: { v: 1, was: "", now: "x" }, className: "" },
     ];
     for (const row of kinds) expect(cardRowEstimate(row)).toBeGreaterThan(0);
   });

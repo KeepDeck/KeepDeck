@@ -118,8 +118,8 @@ interface TaskDetailProps {
   onNewInEpic(epicId: string): void;
 }
 
-/** No run of edits opened yet. */
-const NO_RUNS: ReadonlySet<string> = new Set();
+/** No line of the activity opened yet. */
+const NONE_OPEN: ReadonlySet<string> = new Set();
 
 /** The right panel: one task whole. Every word comes from the view; every
  * control emits an intent. */
@@ -202,21 +202,21 @@ export function TaskDetail({
   useGrowingField(commentField, composer.draft);
   const detach = view.parent?.detach ?? null;
   const epicDoor = view.parent?.open ?? null;
-  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(returnTo?.openRuns ?? NO_RUNS);
-  const toggleRun = (key: string) =>
-    setOpenRuns((open) => {
+  const [openLines, setOpenLines] = useState<ReadonlySet<string>>(returnTo?.openLines ?? NONE_OPEN);
+  const toggleLine = (key: string) =>
+    setOpenLines((open) => {
       const next = new Set(open);
       if (!next.delete(key)) next.add(key);
       return next;
     });
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
-  const rows = useMemo(() => cardRows(view, openRuns), [view, openRuns]);
-  // The rows a person's press moves are eased: the activity's and a run's.
-  const folds = useMemo(() => ({ activity: view.activity.open, openRuns }), [view.activity.open, openRuns]);
+  const rows = useMemo(() => cardRows(view, openLines), [view, openLines]);
+  // The rows a person's press moves are eased: the activity's, a run's and a brief's.
+  const folds = useMemo(() => ({ activity: view.activity.open, openLines }), [view.activity.open, openLines]);
   const card = useRef<HTMLElement>(null);
   useReturn(card, returnTo, view.detailsRead, show);
-  const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openRuns }), [onFollow, openRuns]);
+  const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openLines }), [onFollow, openLines]);
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);
   const epicSign = useRef<HTMLSpanElement>(null);
   const rowContent = (row: CardRow) => {
@@ -483,9 +483,21 @@ export function TaskDetail({
           </div>
         );
       case "change":
-        return <FeedChangeLine change={row.change} className={row.className} />;
+        return <FeedChangeLine change={row.change} open={row.open} className={row.className} onToggle={() => toggleLine(cardRowKey(row))} />;
+      case "brief":
+        return (
+          <div className={row.className}>
+            <div className="tasks__brief-was">
+              {row.brief.was.trim() === "" ? (
+                <p className="tasks__muted">{TASK_DETAIL_WORDS.noEarlierBrief(row.brief.v)}</p>
+              ) : (
+                <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} />
+              )}
+            </div>
+          </div>
+        );
       case "run":
-        return <FeedRunLine run={row.run} open={row.open} onToggle={() => toggleRun(row.run.key)} />;
+        return <FeedRunLine run={row.run} open={row.open} onToggle={() => toggleLine(cardRowKey(row))} />;
     }
   };
   const renderRow = (row: CardRow) => <div data-row={cardRowKey(row)}>{rowContent(row)}</div>;
@@ -721,14 +733,32 @@ function HandInLine({ words, onShowComment }: { words: HandInWords; onShowCommen
   );
 }
 
-function FeedChangeLine({ change, className }: { change: FeedChange; className: string }) {
+/** One change; an edit of the brief opens the version it replaced. */
+function FeedChangeLine({ change, open, className, onToggle }: { change: FeedChange; open: boolean; className: string; onToggle(): void }) {
   return (
     <div className={className}>
-      <span className="tasks__log-who">{change.who}</span> <span className="tasks__log-text"><TaskLine text={change.text} /></span>{" "}
+      <span className="tasks__log-who">{change.who}</span>{" "}
+      {change.brief ? (
+        <LineToggle text={change.text} open={open} onToggle={onToggle} />
+      ) : (
+        <span className="tasks__log-text">
+          <TaskLine text={change.text} />
+        </span>
+      )}{" "}
       <span className="tasks__log-age">
         · <MomentText moment={change.at} />
       </span>
     </div>
+  );
+}
+
+/** The words of a line that opens what stands under it. */
+function LineToggle({ text, open, onToggle }: { text: string; open: boolean; onToggle(): void }) {
+  return (
+    <button type="button" className="tasks__log-open" aria-expanded={open} onClick={onToggle}>
+      {text}
+      <DisclosureChevron open={open} />
+    </button>
   );
 }
 
@@ -737,10 +767,7 @@ function FeedRunLine({ run, open, onToggle }: { run: FeedRun; open: boolean; onT
   return (
     <div className="tasks__log">
       <span className="tasks__log-who">{run.who}</span>{" "}
-      <button type="button" className="tasks__log-run" aria-expanded={open} onClick={onToggle}>
-        {run.text}
-        <DisclosureChevron open={open} />
-      </button>{" "}
+      <LineToggle text={run.text} open={open} onToggle={onToggle} />{" "}
       <span className="tasks__log-age">
         · <MomentText moment={run.at} />
       </span>

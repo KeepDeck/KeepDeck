@@ -6,7 +6,7 @@
  * field under them stay put; everything between scrolls as one list, and
  * only what is in view is drawn.
  */
-import type { FeedChange, FeedRun } from "./activity";
+import type { BriefEdit, FeedChange, FeedRun } from "./activity";
 import type { CommentItem, TaskDetailView } from "./taskDetailView";
 
 export type CardRow =
@@ -18,16 +18,21 @@ export type CardRow =
   | { kind: "comment"; comment: CommentItem }
   /** The activity's toggle. It is never empty: a task was made. */
   | { kind: "activity" }
-  | { kind: "change"; change: FeedChange; className: string }
+  /** One change; `open` when it is an edit of the brief whose earlier
+   * version stands under it. */
+  | { kind: "change"; change: FeedChange; open: boolean; className: string }
+  /** The brief as it was before the edit `key`. */
+  | { kind: "brief"; key: string; brief: BriefEdit; className: string }
   /** A run of edits: its line, which opens and folds them under it. */
   | { kind: "run"; run: FeedRun; open: boolean };
 
 /** The card's rows, in reading order: the story alone until the task's
- * details are read, the activity's changes only while it is open, and those of
- * a run only while it is one of `openRuns`. */
+ * details are read, the activity's changes only while it is open. What stands
+ * under a line — a run's edits, a brief's earlier version — is there while the
+ * line's own row is one of `openLines` (`cardRowKey`). */
 export function cardRows(
   view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "activity">,
-  openRuns: ReadonlySet<string>,
+  openLines: ReadonlySet<string>,
 ): CardRow[] {
   if (!view.detailsRead) return [{ kind: "story" }];
   return [
@@ -37,14 +42,23 @@ export function cardRows(
     { kind: "activity" },
     ...(view.activity.open
       ? view.changes.flatMap((line): CardRow[] => {
-          if (line.kind === "change") return [{ kind: "change", change: line, className: "tasks__log" }];
-          const open = openRuns.has(line.key);
-          const held = open ? line.changes.map((change): CardRow => ({ kind: "change", change, className: "tasks__log tasks__log--held" })) : [];
+          if (line.kind === "change") return changeRows(line, openLines, "");
+          const open = openLines.has(runRowKey(line));
+          const held = open ? line.changes.flatMap((change) => changeRows(change, openLines, " tasks__log--held")) : [];
           return [{ kind: "run", run: line, open }, ...held];
         })
       : []),
   ];
 }
+
+function changeRows(change: FeedChange, openLines: ReadonlySet<string>, held: string): CardRow[] {
+  const open = change.brief !== null && openLines.has(changeRowKey(change));
+  const line: CardRow = { kind: "change", change, open, className: `tasks__log${held}` };
+  return open && change.brief ? [line, { kind: "brief", key: change.key, brief: change.brief, className: `tasks__log-brief${held}` }] : [line];
+}
+
+const changeRowKey = (change: FeedChange) => `change:${change.key}`;
+const runRowKey = (run: FeedRun) => `run:${run.key}`;
 
 /** The row of the comment `n`, as `cardRowKey` names it. */
 export function commentRowKey(n: number): string {
@@ -58,9 +72,11 @@ export function cardRowKey(row: CardRow): string {
     case "comment":
       return commentRowKey(row.comment.n);
     case "change":
-      return `change:${row.change.key}`;
+      return changeRowKey(row.change);
+    case "brief":
+      return `brief:${row.key}`;
     case "run":
-      return `run:${row.run.key}`;
+      return runRowKey(row.run);
     default:
       return row.kind;
   }
@@ -73,6 +89,11 @@ const COMMENT_LINE_PX = 19;
 /** A comment tile's who line, padding and the gap under it. */
 const COMMENT_FRAME_PX = 46;
 
+/** A brief drawn under its edit: its frame, over its lines. */
+const BRIEF_FRAME_PX = 30;
+
+const textLines = (text: string) => text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / COMMENT_CHARS_PER_LINE)), 0);
+
 /** A row's first-paint height, corrected by measurement. */
 export function cardRowEstimate(row: CardRow): number {
   switch (row.kind) {
@@ -80,10 +101,10 @@ export function cardRowEstimate(row: CardRow): number {
       return 320;
     case "comments":
       return 34;
-    case "comment": {
-      const lines = row.comment.body.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / COMMENT_CHARS_PER_LINE)), 0);
-      return COMMENT_FRAME_PX + lines * COMMENT_LINE_PX;
-    }
+    case "comment":
+      return COMMENT_FRAME_PX + textLines(row.comment.body) * COMMENT_LINE_PX;
+    case "brief":
+      return BRIEF_FRAME_PX + textLines(row.brief.was) * COMMENT_LINE_PX;
     case "activity":
       return 36;
     case "change":

@@ -1124,7 +1124,7 @@ describe("TasksDialog", () => {
     let log = [edit(2_000), edit(3_000), edit(4_000)];
     const { publish } = await shownSaying("Brief", "Said", () => log);
     act(() => button("Activity").click());
-    const run = () => present(document.querySelector<HTMLButtonElement>(".tasks__log-run"), "the run's line");
+    const run = () => present(document.querySelector<HTMLButtonElement>(".tasks__log-open"), "the run's line");
     const held = () => document.querySelectorAll(".tasks__log--held").length;
     expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 3 changes", "false", 0]);
     act(() => run().click());
@@ -1138,6 +1138,20 @@ describe("TasksDialog", () => {
     expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 4 changes", "true", 4]);
     act(() => run().click());
     expect(held()).toBe(0);
+  });
+
+  it("opens the version of the brief an edit replaced under its line, and folds it again", async () => {
+    focus = on("task-1");
+    // Life 1 at 9: the brief of task-1 was empty in v1.
+    await shown(shownAt(1, 9));
+    act(() => button("Activity").click());
+    const line = () => button("edited the brief (v1 → v2)");
+    const under = () => document.querySelector(".tasks__log-brief")?.textContent;
+    expect([line().getAttribute("aria-expanded"), under()]).toEqual(["false", undefined]);
+    act(() => line().click());
+    expect([line().getAttribute("aria-expanded"), under()]).toEqual(["true", "v1 had no brief"]);
+    act(() => line().click());
+    expect(under()).toBeUndefined();
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {

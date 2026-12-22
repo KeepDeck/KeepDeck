@@ -15,6 +15,17 @@ export interface FeedChange {
   who: string;
   text: string;
   at: Moment;
+  /** What an edit of the brief changed: its line opens it. Null for any
+   * other change, and for an edit whose earlier text was not kept. */
+  brief: BriefEdit | null;
+}
+
+/** An earlier version of the brief and the one that replaced it. */
+export interface BriefEdit {
+  /** The earlier one's number. */
+  v: number;
+  was: string;
+  now: string;
 }
 
 /** Edits one author made in a row, told as one line until it is opened. */
@@ -48,11 +59,14 @@ export interface Run<E extends Entry> {
   entries: E[];
 }
 
-/** What a sentence names by something other than what the log holds. */
+/** What the log only names. */
 export interface ChangeNames {
   /** An attached artifact's title, or its slug when nothing knows it. */
   artifact(slug: string): string;
 }
+
+/** The text of the brief's version `v`; undefined for one not kept. */
+type BriefText = (v: number) => string | undefined;
 
 /** A run goes on while the next edit comes within this of the one before. */
 const RUN_GAP_MS = 60_000;
@@ -89,6 +103,7 @@ export function activityLines(
   task: Pick<TaskHead, "author" | "created">,
   log: readonly LogChange[],
   names: ChangeNames,
+  briefText: BriefText,
   person: string,
   now: number,
 ): (FeedChange | FeedRun)[] {
@@ -100,6 +115,7 @@ export function activityLines(
       who: shownName(task.author, person),
       text: first === null ? "created the task" : `created it as a copy of ${first.id}`,
       at: task.created,
+      brief: null,
       alone: true,
     },
     ...(first === null ? log : log.slice(1)).map((entry) => ({
@@ -107,15 +123,23 @@ export function activityLines(
       who: authorName(entry.by),
       text: changeWords(entry.change, names),
       at: entry.at,
+      brief: briefEditOf(entry.change, briefText),
       alone: standsAlone(entry.change),
     })),
   ];
-  const lineOf = ({ key, who, text, at }: (typeof entries)[number]): FeedChange => ({ kind: "change", key, who, text, at: momentOf(at, now) });
+  const lineOf = ({ key, who, text, at, brief }: (typeof entries)[number]): FeedChange => ({ kind: "change", key, who, text, at: momentOf(at, now), brief });
   return foldRuns(entries).map((one) =>
     "entries" in one
       ? { kind: "run", key: one.key, who: one.who, text: `made ${one.entries.length} changes`, at: momentOf(one.at, now), changes: one.entries.map(lineOf) }
       : lineOf(one),
   );
+}
+
+function briefEditOf(change: Change, briefText: BriefText): BriefEdit | null {
+  if (change.kind !== "body" || change.versions === null) return null;
+  const was = briefText(change.versions.was);
+  const now = briefText(change.versions.now);
+  return was === undefined || now === undefined ? null : { v: change.versions.was, was, now };
 }
 
 /** Keys for the entries of one log, asked in its order. A change's key is

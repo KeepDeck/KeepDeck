@@ -8,7 +8,9 @@ const NOW = 10_000_000;
 const NAMES = { artifact: (slug: string) => (slug === "kd-plan" ? "The plan" : slug) };
 const TASK = { author: "lead", created: 1_000 };
 const entry = (at: number, change: Change, who = "lead"): LogChange => ({ at, by: { kind: "role", address: who }, change });
-const activityOf = (log: LogChange[], task = TASK) => activityLines(task, log, NAMES, "user", NOW);
+const activityOf = (log: LogChange[], task = TASK) => activityLines(task, log, NAMES, (v) => BRIEFS[v - 1], "user", NOW);
+/** The brief's versions the board kept: v1, v2, v3. */
+const BRIEFS = ["One.", "Two.", "Three."];
 /** Its lines with every run laid out. */
 const linesOf = (log: LogChange[], task = TASK) => activityOf(log, task).flatMap((line) => (line.kind === "run" ? line.changes : [line]));
 const renamed = (was: string): Change => ({ kind: "title", was, now: "x" });
@@ -47,7 +49,7 @@ describe("activityLines — what was done to a task", () => {
     const log = [entry(2_000, { kind: "assignee", was: null, now: "impl-1" }, "impl-1"), entry(2_000, { kind: "status", was: "todo", now: "in-progress" }, "impl-1")];
     // Started from the pool: two entries of one moment, two lines.
     expect(linesOf(log).map(({ who, text }) => `${who} ${text}`)).toEqual(["lead created the task", "impl-1 assigned it to impl-1", "impl-1 moved it to In progress"]);
-    expect(linesOf([])).toEqual([{ kind: "change", key: "created", who: "lead", text: "created the task", at: momentOf(1_000, NOW) }]);
+    expect(linesOf([])).toEqual([{ kind: "change", key: "created", who: "lead", text: "created the task", at: momentOf(1_000, NOW), brief: null }]);
     expect(linesOf([], { ...TASK, author: "user" })[0].who).toBe("you");
   });
 
@@ -55,6 +57,13 @@ describe("activityLines — what was done to a task", () => {
     const from: Change = { kind: "copiedFrom", id: "task-5" };
     expect(linesOf([entry(1_000, from), entry(2_000, renamed("a"))]).map((line) => line.text)).toEqual(["created it as a copy of task-5", "renamed it, was “a”"]);
     expect(linesOf([entry(1_001, from)]).map((line) => line.text)).toEqual(["created the task", "copied it from task-5"]);
+  });
+
+  it("gives an edit of the brief the two texts it stands between, and nothing to open where one was not kept", () => {
+    const edited = (versions: { was: number; now: number } | null) => linesOf([entry(2_000, { kind: "body", versions })])[1].brief;
+    expect(edited({ was: 1, now: 2 })).toEqual({ v: 1, was: "One.", now: "Two." });
+    expect(edited({ was: 2, now: 3 })).toEqual({ v: 2, was: "Two.", now: "Three." });
+    expect([edited(null), edited({ was: 3, now: 4 })]).toEqual([null, null]);
   });
 
   it("keys each line by what it is, never its place: twins apart, and a log cut from the front keeps the rest", () => {

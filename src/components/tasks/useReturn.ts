@@ -7,7 +7,7 @@ import { isTypingTarget } from "../../ui/typingTarget";
 const linksTo = (row: Element, id: string) => Array.from(row.querySelectorAll<HTMLElement>("[data-task]")).filter((link) => link.dataset.task === id);
 
 /** Where on the card the link `pressed` stands. */
-export function placeOf(pressed: HTMLElement): Omit<TrailPlace, "openRuns"> {
+export function placeOf(pressed: HTMLElement): Omit<TrailPlace, "openLines"> {
   const row = pressed.closest<HTMLElement>("[data-row]");
   const links = row ? linksTo(row, pressed.dataset.task ?? "") : [];
   return { row: row?.dataset.row ?? "", nth: Math.max(0, links.indexOf(pressed)) };

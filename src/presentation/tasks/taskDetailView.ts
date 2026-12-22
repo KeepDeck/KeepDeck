@@ -236,6 +236,7 @@ export interface CommentItem {
 /** Every word the panel says that is not the task's own — the component
  * maps these and spells nothing. */
 export const TASK_DETAIL_WORDS = {
+  noEarlierBrief: (v: number) => `v${v} had no brief`,
   panel: (id: string) => `Task ${id}`,
   /** The key itself onto the clipboard, to be named to an agent. */
   copyId: (id: string) => `Copy ${id}`,
@@ -534,8 +535,13 @@ export function taskDetailViewOf(
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
     activity: { label: TASK_DETAIL_WORDS.activity, open: activityOpen },
-    changes: log === null ? [] : activityLines(task, log, { artifact: (slug) => artifacts.find((one) => one.id === slug)?.title ?? slug }, person, now),
+    changes: log === null ? [] : activityLines(task, log, { artifact: (slug) => artifacts.find((one) => one.id === slug)?.title ?? slug }, (v) => briefTextOf(read.details, v), person, now),
   };
+}
+
+/** The brief's version `v`: the one it has, or an earlier one. */
+function briefTextOf(details: Pick<TaskDetails, "body" | "bodyV" | "briefs"> | null, v: number): string | undefined {
+  return details?.bodyV === v ? details.body : details?.briefs.find((brief) => brief.v === v)?.body;
 }
 
 /** A task as the panel names it: its key and title. */

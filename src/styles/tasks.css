@@ -1561,7 +1561,8 @@
   font-size: var(--kd-font-small);
 }
 
-.tasks__log::before {
+.tasks__log::before,
+.tasks__log-brief::before {
   content: "";
   position: absolute;
   top: 0;
@@ -1592,8 +1593,8 @@
   color: var(--kd-text-3);
 }
 
-/* A run of edits: its words open it. */
-.tasks__log-run {
+/* A line that opens: a run of edits, an edit of the brief. */
+.tasks__log-open {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -1605,16 +1606,35 @@
   cursor: pointer;
 }
 
-.tasks__log-run:hover {
+.tasks__log-open:hover {
   color: var(--kd-text);
 }
 
-.tasks__log-run .kd-chevron svg {
+.tasks__log-open .kd-chevron svg {
   width: 10px;
   height: 10px;
 }
 
-/* An edit under its run's line. */
+/* The brief's earlier version, under the line of its edit. */
+.tasks__log-brief {
+  position: relative;
+  padding: 3px 0 8px 14px;
+}
+
+.tasks__brief-was {
+  max-width: 72ch;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+  background-color: var(--kd-hover);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+/* What stands under a run's line. */
 .tasks__log--held {
   padding-left: 28px;
 }

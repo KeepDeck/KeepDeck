@@ -8,7 +8,7 @@ const one = present(heldAt(1, 9).snapshot.tasks[0], "a task");
 const board = (...ns: number[]) => ({
   tasks: Object.fromEntries(ns.map((n) => [`uid-${n}`, { ...one, head: { ...one.head, uid: `uid-${n}`, id: `task-${n}`, title: `Title ${n}` } }])),
 });
-const placeAt = (row: string): TrailPlace => ({ row, nth: 1, openRuns: new Set(["run"]) });
+const placeAt = (row: string): TrailPlace => ({ row, nth: 1, openLines: new Set(["run:a"]) });
 /** The trail through the tasks `ns`, each opened from the one before. */
 const through = (first: number, ...rest: number[]): Trail => {
   let trail: Trail | null = null;

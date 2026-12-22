@@ -313,6 +313,7 @@ describe("the panel's status, its words and its people", () => {
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
     expect(panel.blockers).toEqual([{ id: "task-1", title: "Write the brief", ring: statusRing("todo"), resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
     const worded = read({
+      briefs: [{ v: 1, body: "One page." }],
       comments: [{ n: 1, at: NOW - 60_000, from: "user", body: "go" }],
       log: [
         led({ kind: "assignee", was: null, now: "impl-1" }, NOW - 3_600_000),
@@ -320,8 +321,8 @@ describe("the panel's status, its words and its people", () => {
       ],
     });
     expect(worded.changes.slice(1).map(({ key: _key, ...rest }) => rest)).toEqual([
-      { kind: "change", who: "lead", text: "assigned it to impl-1", at: momentOf(NOW - 3_600_000, NOW) },
-      { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", at: momentOf(NOW - 60_000, NOW) },
+      { kind: "change", who: "lead", text: "assigned it to impl-1", at: momentOf(NOW - 3_600_000, NOW), brief: null },
+      { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", at: momentOf(NOW - 60_000, NOW), brief: { v: 1, was: "One page.", now: "Two pages." } },
     ]);
     expect(worded.comments).toEqual([{ n: 1, name: "comment 1", mine: true, who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
   });

@@ -147,7 +147,7 @@ describe("screenState", () => {
   });
 
   describe("the trail of tasks opened from one another", () => {
-    const place: TrailPlace = { row: "story", nth: 0, openRuns: new Set() };
+    const place: TrailPlace = { row: "story", nth: 0, openLines: new Set() };
     const task = (n: number) => ({ id: `task-${n}`, uid: `uid-${n}` });
     const follow = (from: number, to: number): ScreenAction => ({ type: "follow", from: `uid-${from}`, place, to: task(to) });
     /** The screen after `actions`, from a wide card. */

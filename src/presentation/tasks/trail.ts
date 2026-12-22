@@ -11,8 +11,8 @@ export interface TrailPlace {
   row: string;
   /** Which of that row's links to the same task it was. */
   nth: number;
-  /** The runs of edits that were open: the row may be inside one. */
-  openRuns: ReadonlySet<string>;
+  /** The lines of the activity that were open: the row may be under one. */
+  openLines: ReadonlySet<string>;
 }
 
 interface TrailStop {
