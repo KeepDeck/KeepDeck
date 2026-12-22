@@ -245,18 +245,13 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
 
 #[test]
 fn style_content_errors_are_checked_even_for_unused_styles() {
-    let mut builder = Builder::default();
-    builder.push(Input::Rows(&printed(b"plain", 20, 40), None));
-    assert!(builder.view().palette().offsets.is_empty());
-    builder.push(Input::Rows(&printed(b"\x1b[31mred", 20, 40), None));
-    assert_eq!(builder.view().palette().offsets.len(), 4);
-    assert!(!builder.view().palette().bytes.is_empty());
-
-    builder.truncate(1);
-    let raw = builder.close();
-    let original = raw.as_ref();
-    assert_eq!(check_sections(original, 1, |_| Some(shape(5))), Ok(()));
-    let view = BlockView::of(original);
+    // A builder drops the last styles no line uses, so this body is made by
+    // hand: the check trusts no writer.
+    let mut red = Vec::new();
+    put_style(&mut red, &printed(b"\x1b[31mred", 20, 40)[0].cells()[0]);
+    let original = raw(1, 1, &[0], &red, &[[5, 0, 0]], b"plain", b"", b"");
+    assert_eq!(check_sections(&original, 1, |_| Some(shape(5))), Ok(()));
+    let view = BlockView::of(&original);
     assert_eq!(view.line(0).text, "plain");
     assert!(view.line(0).runs.is_empty());
     assert!(view.line(0).layout.is_empty());
@@ -266,7 +261,7 @@ fn style_content_errors_are_checked_even_for_unused_styles() {
     assert_eq!(palette.bytes[0], 1);
 
     let style_at = crate::lines::HEAD + palette.offsets.len();
-    let mut bad = original.to_vec();
+    let mut bad = original.clone();
     assert_eq!(bad[style_at], 1);
     bad[style_at] = 3;
     assert_eq!(&bad[..style_at], &original[..style_at]);

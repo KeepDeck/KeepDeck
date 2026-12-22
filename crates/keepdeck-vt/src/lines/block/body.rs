@@ -26,6 +26,9 @@ pub(in crate::lines) struct Prefix {
     runs: Vec<u8>,
     layout: Vec<u8>,
     header: LineHeader,
+    /// How many of the builder's first styles its ids need: the highest it
+    /// uses and those before it.
+    styles: u32,
 }
 
 /// The open block: its lines' bytes as they grow, and the styles they use.
@@ -41,11 +44,21 @@ pub(in crate::lines) struct Builder {
     offsets: Vec<u8>,
     /// Each style's id, by its bytes.
     ids: BTreeMap<Vec<u8>, u32>,
+    /// How many styles there were after each line. Ids are given in the
+    /// order styles are first used, so the lines up to one use only ids
+    /// below its count.
+    styles: Vec<u32>,
 }
 
 impl Builder {
     /// Encodes `input` as the next line.
     pub(in crate::lines) fn push(&mut self, input: Input<'_>) -> LineHeader {
+        // A prefix was encoded before its line left, by the ids it had.
+        let kept = match &input {
+            Input::Encoded(prefix) => prefix.styles.max(self.styles_used()),
+            _ => self.styles_used(),
+        };
+        self.forget_styles(kept);
         let Self {
             text,
             runs,
@@ -122,6 +135,28 @@ impl Builder {
         for end in [self.text.len(), self.runs.len(), self.layout.len()] {
             self.ends.extend_from_slice(&(end as u32).to_le_bytes());
         }
+        self.styles.push(self.style_count());
+    }
+
+    fn style_count(&self) -> u32 {
+        (self.offsets.len() / 4) as u32
+    }
+
+    /// How many of the first styles its lines need.
+    fn styles_used(&self) -> u32 {
+        self.styles.last().copied().unwrap_or(0)
+    }
+
+    /// Drops the styles after the first `kept`: those that only lines gone
+    /// since used. The others keep their ids.
+    fn forget_styles(&mut self, kept: u32) {
+        while self.style_count() > kept {
+            let at = self.offsets.len() - 4;
+            let start = read_u32_verified(&self.offsets, at) as usize;
+            self.ids.remove(&self.palette[start..]);
+            self.palette.truncate(start);
+            self.offsets.truncate(at);
+        }
     }
 
     /// Encodes the logical line `rows` as the next line without its styles:
@@ -170,11 +205,14 @@ impl Builder {
         let mut text = Vec::new();
         let mut runs = Vec::new();
         let mut layout = Vec::new();
+        let mut styles = 0;
         let mut intern = |style: &[u8]| {
-            *self
+            let id = *self
                 .ids
                 .get(style)
-                .expect("a prefix style is already in the builder palette")
+                .expect("a prefix style is already in the builder palette");
+            styles = styles.max(id + 1);
+            id
         };
         let header = encode_stored(
             line,
@@ -193,6 +231,7 @@ impl Builder {
             runs,
             layout,
             header,
+            styles,
         }
     }
 
@@ -201,7 +240,8 @@ impl Builder {
         self.lines() >= BLOCK_LINES || self.text.len() >= BLOCK_TEXT
     }
 
-    /// Its lines from `lines` on leave.
+    /// Its lines from `lines` on leave. Styles only they used stay until the
+    /// next line or the close: a prefix of the last one may name them still.
     pub(in crate::lines) fn truncate(&mut self, lines: usize) {
         let view = self.view();
         let (text, runs, layout) = view.starts(lines);
@@ -209,6 +249,7 @@ impl Builder {
         self.runs.truncate(runs);
         self.layout.truncate(layout);
         self.ends.truncate(lines * ENDS_LINE_LEN);
+        self.styles.truncate(lines);
     }
 
     pub(in crate::lines) fn view(&self) -> BlockView<'_> {
@@ -235,7 +276,8 @@ impl Builder {
     }
 
     /// The closed block's body.
-    pub(in crate::lines) fn close(self) -> Arc<[u8]> {
+    pub(in crate::lines) fn close(mut self) -> Arc<[u8]> {
+        self.forget_styles(self.styles_used());
         let mut body = Vec::with_capacity(self.body_len());
         for word in [
             self.lines(),

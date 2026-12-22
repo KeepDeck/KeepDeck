@@ -1,9 +1,11 @@
 use super::partial::split_and_seal;
-use super::{line_bytes, line_texts, scanned};
+use super::{assert_same_rows, line_bytes, line_texts, scanned};
+use crate::lines::block::tests::closed_bytes;
+use crate::lines::block::BlockView;
 use crate::lines::pack::Source;
 use crate::lines::tests::{printed, texts};
 use crate::lines::LineStore;
-use crate::TermColor;
+use crate::{Row, TermColor};
 
 #[derive(Debug, PartialEq, Eq)]
 struct BytesState {
@@ -349,6 +351,52 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
     store
         .check()
         .expect("the split colored open store is valid");
+}
+
+#[test]
+fn open_split_forgets_the_styles_of_the_tail_alone() {
+    let shown = |store: &LineStore| {
+        let (mut rows, mut starts) = (Vec::<Row>::new(), Vec::new());
+        let mut walk = store.rows_from(0, 4).expect("the body is available");
+        while walk
+            .next_line(&mut rows, &mut starts)
+            .expect("the body is available")
+            .is_some()
+        {}
+        rows
+    };
+    let styles = |store: &LineStore| palette_snapshot(store).offsets.len / 4;
+    let green = printed(b"\x1b[32ma", 4, 20);
+    // The head shares the green of the line before and brings red; the blue
+    // is the tail's alone.
+    let long = printed(b"\x1b[32mab\x1b[31mcdefgh\x1b[34mij", 4, 20);
+    assert_eq!(long.len(), 3);
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&green, 0, None);
+    store.push(&long, 1, None);
+    assert_eq!(styles(&store), 3);
+
+    let tail = split_and_seal(&mut store);
+    assert_eq!((tail.number, tail.rows.len()), (2, 1));
+    assert_eq!(styles(&store), 2, "the blue went with the tail");
+    let mut want = [&green[..], &long[..2]].concat();
+    assert_same_rows(&shown(&store), &want, "the head keeps its colors");
+
+    // The blue comes again, as a style of its own.
+    let blue = printed(b"\x1b[34mz", 4, 20);
+    store.push(&blue, tail.number, None);
+    assert_eq!((store.blocks.len(), styles(&store)), (1, 3));
+    want.extend_from_slice(&blue);
+    assert_same_rows(&shown(&store), &want, "the next line has its color");
+
+    // A line that left is not followed by another: the close forgets too.
+    store.pull().expect("the newest line");
+    store.blocks[0].close();
+    let body = closed_bytes(&store.blocks[0]).expect("a closed body");
+    assert_eq!(BlockView::of(body).palette().offsets.len() / 4, 2);
+    want.truncate(3);
+    assert_same_rows(&shown(&store), &want, "the closed lines keep theirs");
+    store.check().expect("the split store is valid");
 }
 
 #[test]

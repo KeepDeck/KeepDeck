@@ -21,6 +21,9 @@ pub(in crate::lines) fn builder_memory(builder: &Builder) -> BuilderMemory {
         buffers += bytes.capacity();
         spare += bytes.capacity() - bytes.len();
     }
+    let styles = &builder.styles;
+    buffers += styles.capacity() * std::mem::size_of::<u32>();
+    spare += (styles.capacity() - styles.len()) * std::mem::size_of::<u32>();
     BuilderMemory {
         boxed: std::mem::size_of::<Builder>(),
         buffers,
