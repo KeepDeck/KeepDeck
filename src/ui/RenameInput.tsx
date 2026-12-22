@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { noAutoCorrect } from "./inputProps";
 import type { InlineRename } from "./useInlineRename";
+import { useCaretAtEnd } from "./useCaretAtEnd";
 import { useGrowingField } from "./useGrowingField";
 
 interface RenameInputProps {
@@ -20,20 +21,6 @@ interface RenameInputProps {
    * it, a line at a time, rather than scrolling one line sideways. Enter
    * still commits — a name holds no line break. */
   multiline?: boolean;
-}
-
-/** Give the field the keyboard when the rename asks (`focus`), its caret at
- * the END of the name — where a rename goes on from. WebKit's autofocus
- * lands a textarea's caret at the start, which reads as "type over the
- * beginning". */
-function useCaretAtEnd(field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>, focus: number): void {
-  useLayoutEffect(() => {
-    const node = field.current;
-    if (!node || focus === 0) return;
-    node.focus();
-    const end = node.value.length;
-    node.setSelectionRange(end, end);
-  }, [field, focus]);
 }
 
 /** The field an inline rename edits in: focused on mount with the caret at
