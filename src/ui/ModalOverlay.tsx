@@ -1,7 +1,7 @@
 import { dropBlocker } from "@keepdeck/ui-kit/dropBlocker";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { tabStops, trappedTab } from "./focusTrap";
+import { stopsBefore, tabStops, trappedTab } from "./focusTrap";
 import { inertBackground } from "./inertBackground";
 
 /**
@@ -54,7 +54,13 @@ export function ModalOverlay({ children }: { children: ReactNode }) {
         const layer = layerRef.current;
         if (event.key !== "Tab" || !layer) return;
         const stops = tabStops(layer);
-        const to = trappedTab(stops.length, document.activeElement instanceof HTMLElement ? stops.indexOf(document.activeElement) : -1, event.shiftKey);
+        const active = document.activeElement;
+        const to = trappedTab(
+          stops.length,
+          active instanceof HTMLElement ? stops.indexOf(active) : -1,
+          event.shiftKey,
+          layer.contains(active) ? stopsBefore(stops, active) : 0,
+        );
         if (to === null) return;
         event.preventDefault();
         if (to >= 0) stops[to].focus();
