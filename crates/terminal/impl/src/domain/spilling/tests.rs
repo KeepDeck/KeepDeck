@@ -431,3 +431,33 @@ fn removals_confirmed_in_any_order_leave_the_rest_to_two_rounds() {
         unheld(&state, reserve);
     }
 }
+
+/// By a cleanup, or by a quota that refuses still after another terminal
+/// freed room: every record stuck is asked for, in the order of the keys and
+/// not of the refusals. One stored, one waiting for its round and one whose
+/// removal is out are not.
+#[test]
+fn all_records_stuck_and_no_others_are_tried_once_more() {
+    for by_quota in [false, true] {
+        let mut state = Spilling::new();
+        stored(&mut state);
+        let [first, waits, second, _out] = [(); 4].map(|()| removing(&mut state));
+        for event in [
+            came(second, RemovalOutcome::Refused),
+            came(first, RemovalOutcome::Refused),
+            came(waits, RemovalOutcome::Failed),
+        ] {
+            assert_eq!(step(&mut state, event), []);
+        }
+
+        let asked = if by_quota {
+            assert_eq!(step(&mut state, Event::RoomFreed), []);
+            stopped(&mut state, lacks(8))
+        } else {
+            step(&mut state, Event::Cleaned)
+        };
+        let removals = [first, second].map(|reserve| Effect::Remove { reserve });
+        assert_eq!(asked, removals, "by the quota: {by_quota}");
+        assert_eq!(step(&mut state, Event::Cleaned), [], "asked for already");
+    }
+}
