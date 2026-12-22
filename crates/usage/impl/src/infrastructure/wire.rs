@@ -75,7 +75,7 @@ pub enum TroubleForm {
     Gone { copies: String },
     /// There is no room to write.
     Full,
-    /// It kept changing under our writes.
+    /// Another program holds it, or kept writing between our writes.
     Busy,
     /// It could not be opened, read or written.
     Refused,

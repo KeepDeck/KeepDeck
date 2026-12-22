@@ -12,7 +12,7 @@ export function ledgerTroubleWords(trouble: LedgerTrouble): string {
     case "full":
       return "the disk is full.";
     case "busy":
-      return "another KeepDeck keeps writing to it.";
+      return "another program is using the file, perhaps a second KeepDeck.";
     case "refused":
       return "the file could not be read or written. The log says why.";
     case "stopped":

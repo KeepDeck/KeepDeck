@@ -108,7 +108,8 @@ fn a_commit_that_is_refused_leaves_nothing_behind() {
     let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
     let reader = Connection::open(&path).unwrap();
     reader.execute_batch("BEGIN; SELECT * FROM meta;").unwrap();
-    assert_eq!(store.write(mark, &write, Some(sum)), Err(Error::Busy));
+    let held = store.write(mark, &write, Some(sum)).unwrap_err();
+    assert!(matches!(super::super::trouble(held), Trouble { code: TroubleCode::Busy, .. }));
     let (after, contents) = store.load().unwrap();
     assert_eq!((after, output(&contents)), (mark, 0.0));
     reader.execute_batch("COMMIT").unwrap();

@@ -183,7 +183,7 @@ pub enum TroubleCode {
     Gone,
     /// There is no room to write.
     Full,
-    /// It kept changing under our writes.
+    /// Another program holds it, or kept writing between our writes.
     Busy,
     /// It could not be opened, read or written.
     Refused,
@@ -575,6 +575,8 @@ impl State {
                 self.flight = Some(Flight { ticket: self.ticket(), step });
             } else {
                 self.trouble = None;
+                self.troubles = 0;
+                self.refusals = 0;
             }
         }
         if matches!(self.store, Store::Ready { .. } | Store::Unusable { .. }) {

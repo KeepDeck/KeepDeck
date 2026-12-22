@@ -32,8 +32,8 @@ pub fn start(path: PathBuf) -> LedgerMachine {
 fn trouble(error: Error) -> Trouble {
     let code = match error {
         Error::DiskFull => TroubleCode::Full,
-        Error::Busy
-        | Error::Damaged { .. }
+        Error::Busy => TroubleCode::Busy,
+        Error::Damaged { .. }
         | Error::NotADatabase { .. }
         | Error::Refused { .. }
         | Error::Io { .. }

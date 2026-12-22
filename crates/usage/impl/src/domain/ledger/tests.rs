@@ -360,6 +360,24 @@ fn the_calls_a_pane_reports_in_a_quarter_second_are_one_batch() {
 }
 
 #[test]
+fn two_panes_on_one_session_gather_apart_and_each_calls_place_is_its_own() {
+    let (mut run, mut disk) = bound("s");
+    let from = |pane: &str, id: &str| {
+        let place = Place { pane_id: pane.into(), ..place() };
+        Event::Arrived(Box::new(Batch { agent: "claude".into(), session: "s".into(), place, captured_at: AT, calls: vec![call(id, AT, 5.0)] }))
+    };
+    for (pane, id) in [("pane-1", "a"), ("pane-2", "b"), ("pane-1", "c")] {
+        run.hear(from(pane, id));
+    }
+    let gathered = run.state.queue.iter().map(|waiting| (waiting.batch.place.pane_id.as_str(), waiting.batch.calls.len()));
+    assert_eq!(gathered.collect::<Vec<_>>(), [("pane-1", 2), ("pane-2", 1)]);
+    while run.timer() {
+        run.settle(&mut disk);
+    }
+    assert_eq!((run.state.status().waiting, disk.output("s")), (0, 15.0));
+}
+
+#[test]
 fn a_write_whose_answer_never_comes_is_decided_again_and_booked_once() {
     let (mut run, mut disk) = about_to_write();
     run.carry_out(&mut disk);
@@ -808,6 +826,33 @@ fn a_trouble_is_over_once_the_store_is_read_and_nothing_is_owed() {
     assert_eq!(run.state.status().trouble, Some(refused()), "not known yet");
     run.settle(&mut disk);
     assert_eq!(run.state.status().trouble, None);
+}
+
+#[test]
+fn a_trouble_that_is_over_makes_no_later_pause_longer() {
+    let mut run = Run::default();
+    let mut disk = Disk::default();
+    let pause = |run: &Run| run.owed.iter().find_map(|work| match work {
+        Work::After(delay, Event::RetryDue(_)) => Some(delay.as_secs()),
+        _ => None,
+    });
+    let mut pauses = Vec::new();
+    for round in 0..3 {
+        if round == 2 {
+            run.settle(&mut disk);
+            run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+            let ticket = run.ticket();
+            run.todo.clear();
+            run.send(Event::Failed { ticket, store: Some(refused()) });
+        } else {
+            let (Store::Preparing { ticket } | Store::Loading { ticket }) = run.state.store else { panic!("{:?}", run.state.store) };
+            run.todo.clear();
+            run.send(Event::NotLoaded { ticket, trouble: refused() });
+        }
+        pauses.extend(pause(&run));
+        run.timer();
+    }
+    assert_eq!(pauses, [5, 15, 5], "the store was read, and nothing was owed, before the last");
 }
 
 #[test]
