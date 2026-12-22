@@ -5,7 +5,7 @@ import {
   CHART_HEIGHT,
   CHART_TEXT_SIZE,
   CHART_TICK_INK,
-} from "../../domain/usage/chartPalette";
+} from "../../presentation/stats/chartPalette";
 import type { UsageStep } from "../../domain/usage/stats/fold";
 import {
   stepValue,

@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { CHART_ITEM_INK, CHART_LABEL_INK, CHART_TOOLTIP_BG, CHART_TOOLTIP_BORDER } from "../../../domain/usage/chartPalette";
+import { CHART_ITEM_INK, CHART_LABEL_INK, CHART_TOOLTIP_BG, CHART_TOOLTIP_BORDER } from "../../../presentation/stats/chartPalette";
 import { useAnchoredTooltipPosition, type TooltipAnchorRect } from "../../../ui/tooltip/useAnchoredTooltipPosition";
 import type { BurnTooltipView } from "../../../presentation/usage/burnInspection";
 

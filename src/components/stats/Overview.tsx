@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo } from "react";
 import type { AgentIcon } from "../../domain/agents/agents";
-import { CHART_HEIGHT } from "../../domain/usage/chartPalette";
+import { CHART_HEIGHT } from "../../presentation/stats/chartPalette";
 import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";

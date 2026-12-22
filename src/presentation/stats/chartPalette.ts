@@ -19,9 +19,8 @@ export const CHART_BAR_RADIUS = 2;
  * cannot read CSS custom properties, so each is the value of a token in
  * tokens.css, and tokens.test.ts holds it there. */
 export const CHART_TICK_INK = "#55555c";
-export const CHART_LEGEND_INK = "#7e7e87";
-/** The chart's text size, in px — the chrome's small step (tokens.css),
- * for the tick labels and the legend alike. */
+/** The size of the tick labels, in px — the chrome's small step
+ * (tokens.css). */
 export const CHART_TEXT_SIZE = 11;
 export const CHART_ITEM_INK = "#a6a6ae";
 export const CHART_LABEL_INK = "#55555c";
