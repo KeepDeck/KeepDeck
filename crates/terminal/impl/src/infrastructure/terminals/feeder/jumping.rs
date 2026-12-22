@@ -93,12 +93,12 @@ impl Feeder {
                     self.queue_read(reads::Event::Cancel { source, request }, queue);
                 }
             }
-            Effect::Refused { pass, .. } => {
+            Effect::Refused { pass, refusal, .. } => {
                 let wanted = self
                     .release_count(pass)
                     .and_then(|counted| counted.wanted(&self.views));
                 if let Some(wanted) = wanted {
-                    self.answer(wanted, Answer::Refused, queue);
+                    self.answer(wanted, Answer::Refused(refusal), queue);
                 }
             }
         }

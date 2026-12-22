@@ -4,6 +4,7 @@ use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{ExactStep, LineNo, Palette, Setup, VtEmulator};
 
 use super::*;
+use crate::domain::jumps::Refusal;
 use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
 use crate::domain::pointer::{Action, Button};
 use crate::domain::routes::{self, Routes};
@@ -1141,7 +1142,7 @@ fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood(
         assert_eq!(refused, wanted);
         on(&mut views, Event::Undrawn { view: V });
 
-        let answer = jump::Answer::Refused;
+        let answer = jump::Answer::Refused(Refusal::Untold);
         let effects = on(&mut views, Event::Jumped { wanted, answer });
         assert_eq!(drawn(&effects), [V]);
         let shown = draw_of(&effects, V);

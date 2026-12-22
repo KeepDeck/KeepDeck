@@ -9,6 +9,7 @@ use super::{Feeder, Step};
 use crate::domain::frame::area::Area;
 use crate::domain::frame::shown::{Painted, Shown, Whole};
 use crate::domain::frame::{self, Overlay, Prepared};
+use crate::domain::jumps::Refusal;
 use crate::domain::search::{live_text, Hit, Tints};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::jump::Answer;
@@ -276,9 +277,9 @@ impl Feeder {
                 return None;
             }
             // Before anything else queued, so no other draw looks for the
-            // same row again.
+            // same row again. No reading failed: the row is not there.
             Outcome::Refused(wanted) => {
-                let answer = Answer::Refused;
+                let answer = Answer::Refused(Refusal::Untold);
                 queue.push_front(Step::Views(views::Event::Jumped { wanted, answer }));
                 return None;
             }

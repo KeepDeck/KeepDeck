@@ -21,7 +21,7 @@ use keepdeck_vt::{
 use super::relative::{self, Progress, Walked};
 use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
 use crate::domain::frame::TextPoint;
-use crate::domain::jumps;
+use crate::domain::jumps::{self, Refusal};
 
 #[cfg(test)]
 mod tests;
@@ -296,9 +296,9 @@ pub enum Place {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Placed(Place),
-    /// The height, or the row chosen by it, cannot be told: the view is
-    /// shown where it stands.
-    Refused,
+    /// There is no place to tell, for this reason: the view is shown where
+    /// it stands.
+    Refused(Refusal),
 }
 
 /// A view's wait for the exact height, as it stands now. An answer names the
@@ -365,9 +365,10 @@ impl Views {
 
 /// The exact height's `answer` to `wanted`: a place is kept with the intent,
 /// for the same attempt, and the view drawn there — by the screen's change
-/// that ends it while an update is held. A refusal ends the intent alone and
-/// draws the view the same way, where it stands and owing what it did: what
-/// was printed while it waited, or the hit that waited with it, is shown.
+/// that ends it while an update is held. A refusal, whatever its reason, ends
+/// the intent alone and draws the view the same way, where it stands and
+/// owing what it did: what was printed while it waited, or the hit that
+/// waited with it, is shown.
 pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
     if state.wanted(wanted.view) != Some(wanted) {
         // Of another share, width, attempt or screen, or of no wait at all.

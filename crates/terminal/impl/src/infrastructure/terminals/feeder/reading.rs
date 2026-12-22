@@ -258,6 +258,7 @@ impl Feeder {
                 Source::Jump(pass) => {
                     let event = match effect {
                         Effect::Loaded { .. } => jumps::Event::Loaded { pass, request },
+                        Effect::Dropped { .. } => jumps::Event::Dropped { pass, request },
                         _ => jumps::Event::Failed { pass, request },
                     };
                     deliveries.push_back(Step::Jumps(event));

@@ -21,8 +21,8 @@
 //!   read, and for an open frame until it is closed. Each is ended by its
 //!   own event alone, and nothing is asked again meanwhile.
 //! - **Refusal.** A count that cannot be made leaves its slot and is told
-//!   once. Nothing of the wish is kept, so it is not tried again until the
-//!   view wants anew.
+//!   once, with its [`Refusal`]. Nothing of the wish is kept, so it is not
+//!   tried again until the view wants anew.
 //!
 //! Whatever names a pass or a read of a pass that is gone changes nothing.
 
@@ -33,6 +33,9 @@ use keepdeck_vt::Need;
 
 use super::layout::ViewId;
 use super::reads::RequestId;
+
+#[cfg(test)]
+mod tests;
 
 /// One pass over the history; the machine never gives the same one twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,6 +79,16 @@ pub struct Jumps {
     next_request: u64,
 }
 
+/// Why a view gets no place by the exact height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A record the count takes could not be read.
+    Unread,
+    /// No reading failed: a read brought nothing, or the height, or the row
+    /// chosen by it, cannot be told.
+    Untold,
+}
+
 /// What reaches the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -99,6 +112,8 @@ pub enum Event {
     Loaded { pass: PassId, request: RequestId },
     /// It cannot be read.
     Failed { pass: PassId, request: RequestId },
+    /// It brings nothing, though no reading failed.
+    Dropped { pass: PassId, request: RequestId },
     /// The count cannot begin before the frame is closed.
     Open(PassId),
     /// The frame is closed.
@@ -134,7 +149,11 @@ pub enum Effect {
         read: Option<RequestId>,
     },
     /// Drop the pass's count: `view` gets no height for this wish.
-    Refused { pass: PassId, view: ViewId },
+    Refused {
+        pass: PassId,
+        view: ViewId,
+        refusal: Refusal,
+    },
 }
 
 impl Jumps {
@@ -217,11 +236,12 @@ impl Jumps {
     }
 
     /// The pass ends with no height.
-    fn refuse(&mut self, effects: &mut Vec<Effect>) {
+    fn refuse(&mut self, refusal: Refusal, effects: &mut Vec<Effect>) {
         if let Some(pass) = self.pass.take() {
             effects.push(Effect::Refused {
                 pass: pass.id,
                 view: pass.wish.view,
+                refusal,
             });
         }
     }
@@ -281,7 +301,12 @@ pub fn update(state: &Jumps, event: Event) -> Next<Jumps, Effect> {
         }
         Event::Failed { pass, request } => {
             if next.reading(pass, request).is_some() {
-                next.refuse(&mut effects);
+                next.refuse(Refusal::Unread, &mut effects);
+            }
+        }
+        Event::Dropped { pass, request } => {
+            if next.reading(pass, request).is_some() {
+                next.refuse(Refusal::Untold, &mut effects);
             }
         }
         Event::Open(pass) => {
@@ -306,7 +331,7 @@ pub fn update(state: &Jumps, event: Event) -> Next<Jumps, Effect> {
         }
         Event::Impossible(pass) => {
             if next.counting(pass).is_some() {
-                next.refuse(&mut effects);
+                next.refuse(Refusal::Untold, &mut effects);
             }
         }
     }

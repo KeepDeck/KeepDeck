@@ -8,7 +8,7 @@ use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
 use super::super::*;
 use crate::domain::display::{DrawnThumb, FrameSource};
 use crate::domain::frame::TextPoint;
-use crate::domain::jumps;
+use crate::domain::jumps::{self, Refusal};
 use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
@@ -939,7 +939,7 @@ fn a_thumb_back_where_it_was_grabbed_puts_the_view_back_and_drops_the_count() {
                 stand(&mut views, &draw, pinned(40));
             }
             _ => {
-                let answer = jump::Answer::Refused;
+                let answer = jump::Answer::Refused(Refusal::Untold);
                 let draw = draw_of(&on(&mut views, Event::Jumped { wanted, answer }));
                 assert_eq!((draw.jump, draw.position), (None, HOME));
                 let told = jump::told(&counting, &views);
@@ -1205,7 +1205,12 @@ fn draws(effects: &[Effect]) -> usize {
 
 #[test]
 fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
-    for held in [false, true] {
+    for (held, refusal) in [
+        (false, Refusal::Unread),
+        (false, Refusal::Untold),
+        (true, Refusal::Unread),
+        (true, Refusal::Untold),
+    ] {
         for shown in [pinned(100), Position::Follow] {
             let (mut views, wanted) = dragged(SIZE, shown);
             views.rows.get_mut(&V).expect("shown").owed = 3.0;
@@ -1217,7 +1222,7 @@ fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
 
             let refused = Event::Jumped {
                 wanted,
-                answer: jump::Answer::Refused,
+                answer: jump::Answer::Refused(refusal),
             };
             let before = views.clone();
             let mut effects = on(&mut views, refused.clone());
@@ -1278,7 +1283,7 @@ fn a_jump_refused_as_the_screens_switch_leaves_the_view_its_place_on_the_main_on
     let wanted = views.wanted(V).expect("the switch is not told yet");
     let refused = Event::Jumped {
         wanted,
-        answer: jump::Answer::Refused,
+        answer: jump::Answer::Refused(Refusal::Untold),
     };
     assert_eq!(draws(&on(&mut views, refused.clone())), 0);
 

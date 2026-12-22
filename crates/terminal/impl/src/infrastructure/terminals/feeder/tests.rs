@@ -3,6 +3,7 @@
 //! tells the machine it read, and the timers it arms for the machine, its
 //! own timer stepped by hand.
 
+use std::collections::VecDeque;
 use std::io;
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
@@ -18,17 +19,19 @@ use keepdeck_vt::{
     WindowBoundary, WindowFacts, WindowOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
+use super::{Feeder, Flow, Inbound, PackedReply, Step, WINDOW_ROWS};
 use crate::domain::clipboard::Turns;
 use crate::domain::display::{FrameSource, ScrollerStyle};
 use crate::domain::frame::{TextPoint, Thumb};
 use crate::domain::gesture::CssPoint;
+use crate::domain::jumps::{self, Refusal};
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
 use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
+use crate::domain::reads;
 use crate::domain::search::{Search, SearchOptions};
 use crate::domain::selection::Unit;
 use crate::domain::spilling::{Phase, Stop};
@@ -624,7 +627,7 @@ fn a_refused_jump_shows_what_was_printed_while_it_waited_with_no_other_event() {
     assert!(frames(&said(&heard)).is_empty(), "the frame from before stays");
     assert_eq!(feeder.views.wanted(VIEW), Some(wanted), "it waits on");
 
-    let answer = views::jump::Answer::Refused;
+    let answer = views::jump::Answer::Refused(Refusal::Untold);
     feeder.handle(Inbound::View(views::Event::Jumped { wanted, answer }));
     let shown = frames(&said(&heard));
     assert_eq!(shown, ["line 5996\nline 5997\nline 5998\nline 5999\nlast"]);
@@ -2262,6 +2265,81 @@ fn reads_answered(
         assert!(feeder.receive(message) == Flow::On);
     }
     panic!("A never settled");
+}
+
+/// A thumb is dragged from a row whose line's record, on the disk alone,
+/// tells where its rows break: the count waits for that read. One that failed
+/// and one that brought nothing end the wait and show the view where it
+/// stood the same way, but are told apart.
+#[test]
+fn a_jump_whose_record_brings_nothing_is_told_from_one_whose_read_failed() {
+    for fails in [false, true] {
+        let dir = TemporaryDir::new();
+        let packer = Arc::new(
+            Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+        );
+        let oldest = format!("界{:028}", 0) + &"\r\n".repeat(256);
+        let OnDisk {
+            mut feeder,
+            inbound,
+            heard,
+            ..
+        } = on_disk_after(A, &packer, oldest.into_bytes());
+        let position = views::Position::Pinned {
+            top: RowId {
+                line: LineNo(0),
+                sub: 1,
+            },
+            cell: Some(20),
+            into: 0.0,
+            wipes: 0,
+            revealed: false,
+        };
+        feeder.handle(grabbed(10.0, 0.1, position));
+        feeder.handle(on_bar(Action::Move, 10.1, None));
+        // The disk's own answer is kept back.
+        let late = loop {
+            worker_done(&packer);
+            match inbound.try_recv().expect("the record's read") {
+                message @ Inbound::ReadFinished(_) => break message,
+                message => assert!(feeder.receive(message) == Flow::On),
+            }
+        };
+        let _ = said(&heard);
+        feeder.handle(printed(b"last".to_vec()));
+        assert!(frames(&said(&heard)).is_empty(), "the frame from before stays");
+
+        let attempt = feeder.reads.attempt().expect("the read").id;
+        let outcome = match fails {
+            true => reads::Outcome::Failed,
+            false => reads::Outcome::Cancelled,
+        };
+        let mut queue = VecDeque::new();
+        feeder.queue_read(reads::Event::Finished { attempt, outcome }, &mut queue);
+        let told: Vec<bool> = queue
+            .iter()
+            .filter_map(|step| match step {
+                Step::Jumps(jumps::Event::Failed { .. }) => Some(true),
+                Step::Jumps(jumps::Event::Dropped { .. }) => Some(false),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [fails]);
+
+        assert!(feeder.run_steps(queue) == Flow::On);
+        assert_eq!(feeder.views.wanted(VIEW), None, "failed: {fails}");
+        assert!(feeder.counted.is_none(), "failed: {fails}");
+        let shown = frames(&said(&heard));
+        let bottom = "line 5996\nline 5997\nline 5998\nline 5999\nlast";
+        assert_eq!(shown, [bottom], "failed: {fails}");
+
+        // Not read again, and the late answer is no one's.
+        assert!(feeder.receive(late) == Flow::On);
+        settled(&mut feeder, &inbound, |message| {
+            assert!(!matches!(message, Inbound::ReadStarted(_)), "read again");
+        });
+        assert!(frames(&said(&heard)).is_empty(), "shown once");
+    }
 }
 
 /// A rectangle's anchor is on the second row of a line whose record is on the
