@@ -97,11 +97,14 @@ export interface TaskDetailView {
    * null while nothing is refused. */
   readRefusal: string | null;
   title: string;
+  /** Struck through on a cancelled task, as on its row. */
+  titleClassName: string;
   status: TaskStatus;
   priority: TaskPriority;
   /** `task-4 · by you` — the head's one line, after the status's ring. */
   meta: string;
-  /** What it ends with, never cut: `updated`, and when. */
+  /** What it ends with: `updated`, or who closed it — `done by lead,` —
+   * and when. The moment is never cut. */
   stamp: { words: string; at: Moment };
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
@@ -233,6 +236,8 @@ export const TASK_DETAIL_WORDS = {
   copyId: (id: string) => `Copy ${id}`,
   close: "Close",
   updated: "updated",
+  /** Null for a task that was made closed: nobody closed it. */
+  closedBy: (as: TaskStatus | null, who: string) => `${as === null ? "created" : statusInSentence(as)} by ${who},`,
   blockers: FIELD_WORDS.blockedBy,
   unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
@@ -327,6 +332,14 @@ export function taskDetailClassName(wide: boolean): string {
   return wide ? "tasks__detail tasks__detail--wide" : "tasks__detail";
 }
 
+/** How the head's line ends. A closed task says who closed it, from its
+ * last move: a comment written since changes `updated`, not that. */
+function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: readonly TaskStatus[], now: number): TaskDetailView["stamp"] {
+  if (open.includes(task.status)) return { words: TASK_DETAIL_WORDS.updated, at: momentOf(task.updated, now) };
+  const { at, by, created } = task.moved;
+  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status, authorName(by)), at: momentOf(at, now) };
+}
+
 /** An artifact as the registry lists it — the two facts a task needs. */
 export interface ArtifactRef {
   id: string;
@@ -401,10 +414,11 @@ export function taskDetailViewOf(
     id: task.id,
     readRefusal: read.refused === null ? null : notReadWords(read.refused),
     title: task.title,
+    titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
     priority: task.priority,
     meta: `${task.id} · by ${shownName(task.author, person)}`,
-    stamp: { words: TASK_DETAIL_WORDS.updated, at: momentOf(task.updated, now) },
+    stamp: stampOf(task, board.facts.open, now),
     statusRing: statusRing(task.status),
     detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,

@@ -4,6 +4,7 @@ import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
@@ -255,6 +256,30 @@ describe("the panel's status, its words and its people", () => {
       "done:done",
       "cancelled:none",
     ]);
+  });
+
+  it("says who closed a task and when, from its last move and not its last change", () => {
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    const two = present(taskByKey(board, "task-2"), "task-2");
+    const lead: LogAuthor = { kind: "role", address: "lead" };
+    const line = (status: TaskStatus, by: LogAuthor, created = false) => {
+      // Closed an hour ago, commented on a minute ago.
+      const closed = { ...two, head: { ...two.head, status, updated: NOW - 60_000, moved: { at: NOW - 3_600_000, by, created } } };
+      const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+      const { stamp } = taskDetailViewOf(closed, open, board, ROSTER, NOW, published(), false, TEAMS);
+      return `${stamp.words} ${stamp.at.age}`;
+    };
+    expect(line("done", lead)).toBe("done by lead, 1h ago");
+    expect(line("cancelled", lead)).toBe("cancelled by lead, 1h ago");
+    expect(line("done", { kind: "person" })).toBe("done by you, 1h ago");
+    expect(line("done", lead, true)).toBe("created by lead, 1h ago");
+    expect(line("review", lead)).toBe("updated 1m ago");
+  });
+
+  it("strikes a cancelled task's title, and no other's", () => {
+    // The last life: task-3 cancelled, task-7 done.
+    expect(lastOpened("task-3").panel.titleClassName).toContain("tasks__detail-title--cancelled");
+    expect(lastOpened("task-7").panel.titleClassName).not.toContain("cancelled");
   });
 
   it("words its meta, its ring, its blockers, the thread and the log", () => {

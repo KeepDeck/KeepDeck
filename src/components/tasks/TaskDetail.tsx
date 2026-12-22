@@ -439,8 +439,10 @@ export function TaskDetail({
           {view.kindChip && <EpicChip text={view.kindChip} />}
           <span className="tasks__detail-meta kd-selectable">
             <span className="kd-one-line">{view.meta}</span>
+            <span className="kd-one-line">&nbsp;· {view.stamp.words}</span>
             <span className="tasks__detail-age">
-              &nbsp;· {view.stamp.words} <MomentText moment={view.stamp.at} />
+              &nbsp;
+              <MomentText moment={view.stamp.at} />
             </span>
           </span>
           {/* The task's own menu stands with what names the task — its id
@@ -480,7 +482,7 @@ export function TaskDetail({
           <TitleRename rename={rename} measure={measure} />
         ) : (
           <h3
-            className="tasks__detail-title kd-selectable"
+            className={view.titleClassName}
             dir="auto"
             onDoubleClick={() => rename.start(view.id, view.title)}
           >

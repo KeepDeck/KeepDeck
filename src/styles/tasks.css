@@ -602,11 +602,6 @@
   height: 4px;
 }
 
-.tasks__row--cancelled .tasks__row-title {
-  color: var(--kd-text-3);
-  text-decoration: line-through;
-}
-
 .tasks__row--done .tasks__row-title {
   color: var(--kd-text-2);
 }
@@ -983,7 +978,10 @@
   color: var(--kd-text-2);
 }
 
-.tasks__epic-task--cancelled .tasks__row-title {
+/* Cancelled work is struck wherever its title stands. */
+.tasks__row--cancelled .tasks__row-title,
+.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__detail-title--cancelled {
   color: var(--kd-text-3);
   text-decoration: line-through;
 }
