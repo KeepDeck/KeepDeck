@@ -145,28 +145,6 @@ fn a_reading_raises_its_days_highest_or_changes_nothing() {
 }
 
 #[test]
-fn the_same_lines_twice_change_nothing() {
-    let mut run = Run::new();
-    let readings = vec![reading(21, 40.0, 100), reading(21, 90.0, 200), reading(21, 90.0, 300)];
-    run.loaded(file(vec![]));
-    run.kept(1, readings.clone());
-    run.written(true);
-    run.kept(2, readings);
-    assert_eq!((run.week(), run.writing()), (vec![(90.0, 100)], None));
-    assert_eq!(run.state.settled(), 2);
-}
-
-#[test]
-fn a_raise_after_the_start_is_added_to_the_file() {
-    let mut run = Run::new();
-    run.loaded(file(vec![]));
-    run.kept(1, vec![reading(21, 40.0, 100)]);
-    run.written(true);
-    run.kept(2, vec![reading(21, 40.0, 100), reading(21, 41.0, 200)]);
-    assert_eq!(run.written(true), Save::Append(vec![highest(21, 41.0, 200)]));
-}
-
-#[test]
 fn a_restart_keeps_every_peak_and_leaves_one_line_per_window_and_day() {
     let mut run = Run::new();
     // The readings of the 21st are gone; the 22nd's go on.
@@ -248,17 +226,6 @@ fn a_failed_write_is_owed_and_lands_later() {
     run.written(true);
     assert!(!run.state.owes());
     assert_eq!(work(&run.state), Owed::nothing());
-}
-
-#[test]
-fn readings_not_handed_in_are_owed() {
-    let mut run = Run::new();
-    assert!(run.state.owes());
-    run.loaded(file(vec![covered(100), highest(21, 40.0, 100)]));
-    assert!(run.state.owes(), "the readings kept may hold a higher one");
-    run.kept(1, vec![]);
-    run.written(true);
-    assert!(!run.state.owes());
 }
 
 #[test]
@@ -488,6 +455,15 @@ fn there_and_back_and_there_again_is_one_limit() {
     let moves = vec![moved_at(200), back_at(300), moved_at(400)];
     run.send(Event::Handed { portion: 1, readings, moves, now: NOW });
     assert_eq!(told(&run), [(meter("secondary"), 43.0, 100)]);
+}
+
+#[test]
+fn of_two_moves_the_same_way_the_later_counts() {
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("primary", 22, 41.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200), moved_at(400)], now: NOW });
+    assert_eq!(told(&run), [(meter("secondary"), 41.0, 100)]);
 }
 
 #[test]

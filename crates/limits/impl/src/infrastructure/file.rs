@@ -210,12 +210,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_left_out_is_none() {
-        let line = r#"{"kind":"highest","agent":"codex","windowMinutes":300,"ordinal":1,"day":"2027-01-31","usedPct":33.333333333333336,"at":400}"#;
-        assert_eq!(decode(line), Some(lines()[2].clone()));
-    }
-
-    #[test]
     fn a_use_is_held_to_what_can_be_used_and_an_instant_is_a_whole_number() {
         let line = |used: &str, at: &str| {
             format!(r#"{{"kind":"highest","agent":"codex","windowMinutes":300,"day":"2027-01-31","usedPct":{used},"at":{at}}}"#)

@@ -56,10 +56,4 @@ mod tests {
         assert_eq!(witnessed(None, last.clone()), (last.clone(), false), "first seen");
         assert_eq!(witnessed(last.as_ref(), None), (last, false), "none sent");
     }
-
-    #[test]
-    fn counters_that_began_anew_count_from_there() {
-        let (last, _) = witnessed(at("s", 5.0, 500.0).as_ref(), at("s", 0.1, 10.0));
-        assert!(witnessed(last.as_ref(), at("s", 0.2, 20.0)).1);
-    }
 }

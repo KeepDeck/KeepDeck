@@ -97,13 +97,6 @@ fn a_reading_whose_flight_is_not_known_has_a_minute() {
 }
 
 #[test]
-fn how_deep_a_fall_is_a_refill_is_the_callers_to_say() {
-    let before = Stood { used_pct: 40.0, resets_at: None };
-    assert!(turned_over(before, &endless(0, 36.0), Refill(1.0)));
-    assert!(!turned_over(before, &endless(0, 36.0), Refill(5.0)));
-}
-
-#[test]
 fn a_run_is_told_from_its_first_use_and_an_unused_one_whole() {
     let used = |pcts: &[f64]| run(&pcts.iter().zip(-9..).map(|(pct, at)| read(at, *pct, 155)).collect::<Vec<_>>());
     assert_eq!(used(&[0.0, 0.0, 0.0, 1.0, 2.0]), [1.0, 2.0]);

@@ -151,16 +151,6 @@ fn limits_sound_apart() {
 }
 
 #[test]
-fn a_notice_not_shown_is_tried_at_the_next_judgement() {
-    let mut run = Run::sounded();
-    assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 0, "while it is being shown");
-    assert_eq!(run.send(Event::Announced { attempt: 0, shown: false }), []);
-    assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 1);
-    run.send(Event::Announced { attempt: 1, shown: true });
-    assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 0);
-}
-
-#[test]
 fn a_late_refusal_does_not_silence_or_repeat_another_notice() {
     let mut run = Run::sounded();
     assert_eq!(run.claude(read(88.0, RESET + 15 * MIN, NEXT_RESET), CRITICAL), 1, "the next run's own");

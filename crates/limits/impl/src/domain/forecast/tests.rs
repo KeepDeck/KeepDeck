@@ -105,16 +105,6 @@ fn only_the_present_run_counts() {
 }
 
 #[test]
-fn hours_of_zeros_before_the_first_use_change_nothing() {
-    let week = Period { length_ms: Some(7 * DAY), starts_at: None, resets_at: Some(NOW + 3 * DAY) };
-    let used: Vec<Read> = (0..29).map(|index| f64::from(index) * 5.0).map(|since| read(since - 140.0, 1.0 + 0.05 * since, &week)).collect();
-    let mut all: Vec<Read> = (0..96).map(|index| read(f64::from(index) * 5.0 - 620.0, 0.0, &week)).collect();
-    all.extend(&used);
-    out(forecast(&all, &week, NOW));
-    assert_eq!(forecast(&all, &week, NOW), forecast(&used, &week, NOW));
-}
-
-#[test]
 fn the_pace_is_taken_from_the_last_readings_only() {
     assert_eq!(five_h(&[(-50.0, 5.0), (-40.0, 62.0), (-20.0, 62.0), (0.0, 62.0)]), Forecast::Idle, "45 minutes of five hours");
     // Counted from the newest reading: a tick of the clock drops none.

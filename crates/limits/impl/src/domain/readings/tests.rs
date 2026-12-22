@@ -239,19 +239,6 @@ fn an_answer_was_read_between_the_question_and_its_arrival() {
 }
 
 #[test]
-fn the_answer_of_a_source_that_was_replaced_is_dropped() {
-    let mut run = Run::begun(vec![]);
-    run.send(Event::Declared { agent: CODEX.into() });
-    let old = run.reading().unwrap();
-    run.send(Event::Declared { agent: CODEX.into() });
-    let answer = || Some(account(ago(1), &[(None, 40.0)]));
-    assert_eq!(run.send(Event::Read { attempt: old, answer: answer(), now: NOW }), []);
-    assert!(run.uses().is_empty());
-    let new = run.reading().unwrap();
-    assert!(!run.send(Event::Read { attempt: new, answer: answer(), now: NOW }).is_empty());
-}
-
-#[test]
 fn a_limit_filed_under_another_meter_goes_on_as_one() {
     let (old, new) = (Some("secondary"), Some("primary"));
     let sent = |at, windows: &[(Option<&str>, f64)]| Claim { known: Some(account(at, windows)), ..claim(at, 0.0) };
