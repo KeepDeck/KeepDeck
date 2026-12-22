@@ -28,7 +28,7 @@ export function askBannerPermission(): Promise<Permission> {
 function permissionBy(command: "banner_permission" | "banner_permission_ask"): Promise<Permission> {
   return invoke<Permission>(command).catch((e) => {
     log.warn("web:notify", `${command} failed: ${errorMessage(e)}`);
-    return "unavailable";
+    return "noAnswer";
   });
 }
 

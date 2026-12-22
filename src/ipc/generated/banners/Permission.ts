@@ -3,4 +3,4 @@
 /**
  * What macOS allows the app, as the settings page tells it.
  */
-export type Permission = "notAsked" | "allowed" | "denied" | "unavailable";
+export type Permission = "notAsked" | "allowed" | "denied" | "unavailable" | "noAnswer";

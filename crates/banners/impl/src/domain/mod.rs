@@ -27,6 +27,8 @@ pub enum Permission {
     Denied,
     /// No banner can be shown in this run, whatever the person says.
     Unavailable,
+    /// It has not said within the limit.
+    NoAnswer,
 }
 
 /// What the person is told, under the id it is known by when they open it.

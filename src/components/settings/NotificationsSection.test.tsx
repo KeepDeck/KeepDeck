@@ -107,6 +107,17 @@ describe("NotificationsSection permission handling", () => {
     expect(allowButton()).toBeUndefined();
   });
 
+  it("no answer from the OS is said, and Allow is offered all the same", async () => {
+    notifyIpc.bannerPermission.mockResolvedValue("noAnswer");
+    withPrefs({});
+    mount();
+    await flush();
+    expect(document.querySelector(".settings__hint--warn")?.textContent).toContain("hasn't said");
+    act(() => present(allowButton(), "button \"Allow notifications\"").click());
+    await flush();
+    expect(document.querySelector(".settings__hint--warn")).toBeNull();
+  });
+
   it("asks once while the OS's question is open, and may again when it was left alone", async () => {
     let answer = (_permission: Permission) => {};
     notifyIpc.askBannerPermission.mockImplementation(() => new Promise((resolve) => (answer = resolve)));

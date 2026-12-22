@@ -27,9 +27,9 @@ describe("the permission to show banners", () => {
     await expect(askBannerPermission()).resolves.toBe("denied");
   });
 
-  it.each([bannerPermission, askBannerPermission])("is unavailable when the app cannot say, never a throw", async (asked) => {
+  it.each([bannerPermission, askBannerPermission])("is no answer when the call fails, never a throw", async (asked) => {
     app.invoke.mockRejectedValue(new Error("no bridge"));
-    await expect(asked()).resolves.toBe("unavailable");
+    await expect(asked()).resolves.toBe("noAnswer");
     expect(logged.warn).toHaveBeenCalledTimes(1);
   });
 });

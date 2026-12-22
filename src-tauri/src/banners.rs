@@ -48,7 +48,7 @@ pub async fn banner_show<R: Runtime>(
 pub async fn banner_permission<R: Runtime>(app: AppHandle<R>) -> Permission {
     #[cfg(target_os = "macos")]
     {
-        of_macos(app, Permission::Unavailable, center::permission).await
+        of_macos(app, Permission::NoAnswer, center::permission).await
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -62,7 +62,7 @@ pub async fn banner_permission<R: Runtime>(app: AppHandle<R>) -> Permission {
 pub async fn banner_permission_ask<R: Runtime>(app: AppHandle<R>) -> Permission {
     #[cfg(target_os = "macos")]
     {
-        of_macos(app, Permission::Unavailable, center::ask_permission).await
+        of_macos(app, Permission::NoAnswer, center::ask_permission).await
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -103,14 +103,11 @@ impl Center for SystemCenter {
                 // SAFETY: a completion handler's settings, alive while it runs.
                 let settings = unsafe { settings.as_ref() };
                 // Nobody hears it past the limit.
-                let _ = tell.send(allowed(settings.authorizationStatus()));
+                let _ = tell.send(settings.authorizationStatus());
             });
         });
         UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&read);
-        heard.recv_timeout(limit).unwrap_or_else(|_| {
-            log::warn!("banners: macOS has not said what it allows");
-            Permission::Unavailable
-        })
+        allowed(heard.recv_timeout(limit).ok())
     }
 
     fn add(&self, banner: &Banner, limit: Duration) -> Added {
@@ -146,13 +143,14 @@ fn request_permission(question: Question) {
         .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
 }
 
-/// macOS's word for what it allows. It lets the app show banners in every
-/// state but these two.
-fn allowed(status: UNAuthorizationStatus) -> Permission {
+/// What macOS's `status` allows; none is one it has not told. It lets the app
+/// show banners in every state but these two.
+fn allowed(status: Option<UNAuthorizationStatus>) -> Permission {
     match status {
-        UNAuthorizationStatus::NotDetermined => Permission::NotAsked,
-        UNAuthorizationStatus::Denied => Permission::Denied,
-        _ => Permission::Allowed,
+        None => Permission::NoAnswer,
+        Some(UNAuthorizationStatus::NotDetermined) => Permission::NotAsked,
+        Some(UNAuthorizationStatus::Denied) => Permission::Denied,
+        Some(_) => Permission::Allowed,
     }
 }
 

@@ -49,10 +49,11 @@ fn without_a_center_banners_are_unavailable_and_nobody_is_asked() {
 #[test]
 fn what_macos_allows_is_told_by_its_status() {
     for (status, told) in [
-        (UNAuthorizationStatus::NotDetermined, Permission::NotAsked),
-        (UNAuthorizationStatus::Denied, Permission::Denied),
-        (UNAuthorizationStatus::Authorized, Permission::Allowed),
-        (UNAuthorizationStatus::Provisional, Permission::Allowed),
+        (Some(UNAuthorizationStatus::NotDetermined), Permission::NotAsked),
+        (Some(UNAuthorizationStatus::Denied), Permission::Denied),
+        (Some(UNAuthorizationStatus::Authorized), Permission::Allowed),
+        (Some(UNAuthorizationStatus::Provisional), Permission::Allowed),
+        (None, Permission::NoAnswer),
     ] {
         assert_eq!(allowed(status), told, "{status:?}");
     }

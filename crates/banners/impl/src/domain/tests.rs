@@ -71,7 +71,7 @@ fn a_banner_unanswered_is_handed_over_where_macos_allows_it() {
 
 #[test]
 fn a_banner_unanswered_is_not_handed_over_where_macos_does_not_allow_it() {
-    for permission in [Permission::NotAsked, Permission::Denied, Permission::Unavailable] {
+    for permission in [Permission::NotAsked, Permission::Denied, Permission::Unavailable, Permission::NoAnswer] {
         let sent = sent_where(Answer::Unanswered, Some(permission), Added::Taken);
         assert_eq!(sent, (Err(NotShown::Unanswered), 0), "{permission:?}");
     }
