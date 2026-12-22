@@ -8,6 +8,7 @@ import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
 import { field } from "../testing/host/tails";
+import { limitsClaim } from "../ipc/limits";
 import { TAIL_RETRY_MS } from "./usageChannelTails";
 
 /**
@@ -258,6 +259,18 @@ describe("the usage channel, on the host", () => {
 
   describe("the account's limits", () => {
     const limits = (usedPct: number, sourceAt = Date.now()): LimitsRead => ({ body: JSON.stringify({ usedPct }), sourceAt });
+    let probes = 0;
+    /** Wait until the limits' machine has decided on all the page told it by
+     * this call, and asked the page for what it made of that: it takes what
+     * it is told in order and asks before it goes on, so a claim for an agent
+     * nobody runs, told last, shows only after it. A round trip would not do:
+     * a read is asked for by the app itself. */
+    const limitsDecided = async (d: Deck) => {
+      const agent = `probe-${(probes += 1)}`;
+      const account = { kind: "unavailable" as const, reportedAt: Date.now() };
+      await limitsClaim({ agent, pane: null, account, witness: { kind: "notNeeded" }, replay: false, takenAt: null });
+      await until("the limits have what was told last", () => d.runtime.limits.getSnapshot()?.agents.some((known) => known.agent === agent) === true);
+    };
 
     it("reads its plugin's limits at boot, and an agent starting right after asks nothing more", async () => {
       let reads = 0;
@@ -265,7 +278,7 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is in", () => account(d) !== undefined);
       expect(pcts(d)).toEqual([25]);
       await d.agentUp();
-      await roundTrip();
+      await limitsDecided(d);
       expect(reads).toBe(1);
     });
 
@@ -274,7 +287,7 @@ describe("the usage channel, on the host", () => {
       const d = await open({
         limitsRead: () => ((reads += 1), reads === 1 ? Promise.reject(new Error("HTTP 401")) : Promise.resolve(limits(25))),
       });
-      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits boot fetch failed").length === 1);
+      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits cannot be read: HTTP 401").length === 1);
       await d.agentUp();
       await until("a live pane's read", () => reads === 2);
       await until("its answer is in", () => account(d) !== undefined);
@@ -304,18 +317,18 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is out", () => answers.length === 1);
       // A live pane asks while the boot read is out: it waits for it.
       await d.agentUp();
-      await roundTrip();
+      await limitsDecided(d);
       expect(answers).toHaveLength(1);
       answers[0]?.reject(new Error("HTTP 401"));
       await until("the live read follows", () => answers.length === 2);
       // The page shown again while that read is out asks nothing more.
       document.dispatchEvent(new Event("visibilitychange"));
-      await roundTrip();
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       const seen = Date.now() - 2_000;
       answers[1]?.resolve(limits(20, seen));
       await until("it is in", () => account(d)?.reportedAt === seen);
-      await roundTrip();
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       expect(most).toBe(1);
     });

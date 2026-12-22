@@ -305,7 +305,7 @@ struct Outside {
 /// lifecycle machines — and its one list of commands. Built on the window's
 /// builder by [`run`], whose `shell` runs first in setup: what only the
 /// windowed app does — its banner and notifications, the updater, the legacy
-/// migrations, the price catalogue. `home` is the settings folder this copy
+/// migrations. `home` is the settings folder this copy
 /// owns — its claim and its lifecycle journal — taken before anything else
 /// ran ([`single`]): there is no app without it. `window` says how the
 /// window's terminal display is attached: below the page in the windowed
