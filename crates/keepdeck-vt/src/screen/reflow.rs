@@ -86,6 +86,7 @@ impl Screen {
                 continue;
             }
             let mut group: Vec<Row> = (y..end).map(|i| mem::take(&mut lines[i])).collect();
+            let filled = group[group.len() - 1].filled();
             let mut dest_line = 0;
             let mut dest_col = wrapped_len(&group, 0, old_cols);
             let mut src_line = 1;
@@ -140,6 +141,7 @@ impl Screen {
                 .take_while(|&i| i > dest_line || group[i].trimmed_len() == 0)
                 .count();
             let len = group.len();
+            group[len - count - 1].keep_filled(filled);
             for (i, row) in group.into_iter().enumerate() {
                 lines[y + i] = row;
             }
@@ -237,6 +239,8 @@ impl Screen {
             for (row, &length) in group.iter_mut().zip(&lengths) {
                 row.replace_cells(length, old_cols, &null, false);
             }
+            let end = group.len() - 1;
+            group[end].keep_filled(source[len - 1].filled());
             let new_rows = group.split_off(len);
             for (i, row) in group.into_iter().enumerate() {
                 self.ring.lines[first + i] = row;

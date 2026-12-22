@@ -91,7 +91,7 @@ fn push_stored_keeps_styles_and_arrival_across_palettes() {
             source_line.continues,
             source_line.hash
         ),
-        (7, true, 4, false, 0x8fa8_1b71_12da_7c83)
+        (7, true, 4, false, 0x8fa8_1d71_12da_7fe9)
     );
     assert!(source_line.styles[0].is_some());
     assert!(source_line.styles[1].is_some());

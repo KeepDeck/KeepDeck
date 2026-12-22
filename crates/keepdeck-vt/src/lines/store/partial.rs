@@ -74,11 +74,11 @@ impl LineStore {
 
     /// Takes `rows`, the ring's first ones, back into the newest held line
     /// when they are the first rows of its tail as they were given: the same
-    /// cells, wrapped the same. `ended` tells that their line ends with them,
-    /// which only the line's end may do. None, with nothing changed, when no
-    /// boundary stands or they differ. The rows are laid out with a link's
-    /// presence alone and its address compared apart, so that no URI is
-    /// copied.
+    /// cells, wrapped the same, and the line's last one as full. `ended` tells
+    /// that their line ends with them, which only the line's end may do. None,
+    /// with nothing changed, when no boundary stands or they differ. The rows
+    /// are laid out with a link's presence alone and its address compared
+    /// apart, so that no URI is copied.
     pub(crate) fn return_tail(&mut self, rows: &[Row], ended: bool) -> Option<Returned> {
         self.clip?;
         let limit = NonZeroUsize::new(rows.len())?;
@@ -120,6 +120,7 @@ impl LineStore {
             if ended != next.is_none()
                 || tail.len() != rows.len()
                 || !tail.iter().zip(rows).all(|(was, is)| same(was, is))
+                || ended && tail.last().map(Row::filled) != rows.last().map(Row::filled)
                 || !same_links(line, view.palette(), &starts, end, rows)
             {
                 return None;

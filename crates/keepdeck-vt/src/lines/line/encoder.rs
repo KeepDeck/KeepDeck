@@ -7,8 +7,8 @@ use super::exceptions::{CLUSTER, EMPTY_RUN, GAP, UNIT};
 use super::items::Items;
 use super::runs::Runs;
 use super::{
-    carried_padding, fills, head_gap, is_default_style, kept_len, pack_cells, same_style,
-    unit_columns, wrapped_len, Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
+    carried_padding, head_gap, is_default_style, kept_len, pack_cells, same_style, unit_columns,
+    wrapped_len, Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
 };
 use crate::{Cell, Row};
 
@@ -55,7 +55,7 @@ pub(super) fn encode_parts<'r>(
     );
     // The line ends in the last of its rows, else where the stored one does.
     let filled = match rows.last() {
-        Some(row) => fills(row),
+        Some(row) => row.filled(),
         None => prefix.is_some_and(|prefix| prefix.filled()),
     };
     if let (Some(prefix), Some(first)) = (prefix, rows.first()) {
@@ -320,7 +320,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
         hash.write(b"T");
         hash.number(text.len() as u64);
         hash.write(text);
-        hash.write(&[b'C', u8::from(continues)]);
+        hash.write(&[b'C', u8::from(continues) | (u8::from(filled) << 1)]);
         LineHeader {
             cells: pack_cells(at, unit),
             width: width as u16,

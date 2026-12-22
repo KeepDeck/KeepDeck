@@ -64,11 +64,11 @@ pub(crate) struct LineHeader {
     /// Its first row continued the row above: it is a piece of a longer
     /// line, or its start was dropped.
     pub(crate) continues: bool,
-    /// Its last row was full ([`fills`]) when its rows were read.
+    /// Its last row was full when its cells were written ([`Row::filled`]).
     pub(crate) filled: bool,
     /// FNV-1a 64 over its text, its runs with their styles, its layout but
-    /// the gaps (which depend on the width) and `continues`: equal lines
-    /// have equal hashes, whatever `filled` says of them.
+    /// the gaps (which depend on the width), `continues` and `filled`: equal
+    /// lines have equal hashes.
     pub(crate) hash: u64,
 }
 
@@ -325,26 +325,7 @@ fn head_gap(free: usize, next: &Row, cols: usize) -> usize {
 
 /// How many cells `row` gives its line when `next` continues it.
 pub(crate) fn given_len(row: &Row, next: &Row, cols: usize) -> usize {
-    cols - head_gap(cols - covered_len(row, cols), next, cols)
-}
-
-/// The column after the row's last cluster, its padding included.
-fn covered_len(row: &Row, cols: usize) -> usize {
-    let cells = &row.cells()[..cols];
-    cells
-        .iter()
-        .rposition(Cell::has_content)
-        .map_or(0, |at| match &cells[at] {
-            head if head.width() == 2 => (at + head.span(cols)).min(cols),
-            _ => at + 1,
-        })
-}
-
-/// Whether the row's last cluster, its padding included, ends at the row's
-/// last column.
-fn fills(row: &Row) -> bool {
-    let cols = row.cells().len();
-    cols > 0 && covered_len(row, cols) == cols
+    cols - head_gap(cols - row.covered_len(cols), next, cols)
 }
 
 /// A cell that may pad a unit: empty, no head and no spacer.
@@ -641,7 +622,8 @@ pub(super) fn rearrived_simple(prefix: LinePrefix, row: u32, width: usize) -> Op
 /// Lays `line` out at `width` columns (at least 1) up to `prefix`'s boundary:
 /// its rows from `skip` on go to `rows`, and the line's cell offset of each
 /// row's first cell to `starts`. Rows before `skip` are followed through their
-/// items but not built.
+/// items but not built. The row `prefix` ends in keeps what the line tells of
+/// its last row.
 pub(super) fn layout(
     line: Encoded<'_>,
     prefix: LinePrefix,
@@ -730,7 +712,9 @@ pub(super) fn layout_until(
     }
     if row >= skip {
         cells.resize(width, Cell::default());
-        rows.push(Row::of(cells, wrapped));
+        let mut last = Row::of(cells, wrapped);
+        last.keep_filled(prefix.filled());
+        rows.push(last);
         starts.push(start);
     }
     None

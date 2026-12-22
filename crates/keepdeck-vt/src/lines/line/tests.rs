@@ -504,6 +504,31 @@ fn a_line_is_filled_when_a_cluster_ends_its_last_row_and_a_copy_of_it_stays_so()
 }
 
 #[test]
+fn the_hash_tells_a_full_last_row_and_a_line_laid_out_anywhere_keeps_it() {
+    let hash = |rows: &[Row]| with_encoded(rows, |header, _, _, _| header.hash);
+    let full = printed(b"abcd", 4, 8);
+    let short = hash(&printed(b"abcd", 5, 8));
+    assert_ne!(hash(&full), short);
+    assert_eq!(
+        hash(&printed(b"abcd", 8, 8)),
+        short,
+        "the width is not in it"
+    );
+
+    let laid = |width| {
+        with_encoded(&full, |_, line, shape, palette| {
+            let (mut rows, mut starts) = (Vec::new(), Vec::new());
+            let whole = LinePrefix::all(shape);
+            layout(line, whole, palette, width, 0, &mut rows, &mut starts);
+            rows
+        })
+    };
+    for width in [3, 4, 8] {
+        assert_eq!(hash(&laid(width)), hash(&full), "at {width} columns");
+    }
+}
+
+#[test]
 fn a_head_cut_off_a_line_is_not_filled_and_with_rows_the_last_of_them_tells() {
     let full = printed(b"abcdefgh", 4, 8);
     let mut builder = Builder::default();
@@ -594,7 +619,7 @@ fn encoded_line_bytes_and_hash_match_the_format() {
                 ),
                 (7, true, 4, false)
             );
-            assert_eq!(header.hash, 0x8fa8_1b71_12da_7c83);
+            assert_eq!(header.hash, 0x8fa8_1d71_12da_7fe9);
         },
     );
 

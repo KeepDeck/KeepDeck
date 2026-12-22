@@ -17,6 +17,7 @@ use crate::record::prepare_spill;
 use crate::record::GeometryLine;
 use crate::{Cell, CellFlags, Palette, Row, Setup, TermColor, VtEmulator};
 
+mod filled;
 mod restore;
 pub(crate) use restore::{assert_restored, with_background};
 
