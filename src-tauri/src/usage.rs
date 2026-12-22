@@ -7,7 +7,7 @@ use std::sync::Arc;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::publisher::Page;
-use keepdeck_usage::infrastructure::wire::{CallReport, LedgerTold};
+use keepdeck_usage::infrastructure::wire::{readable, LedgerTold};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -57,9 +57,9 @@ pub fn usage_bound(state: State<UsageState>, agent: String, session_id: String, 
 /// main thread, for a file read again is thousands of them; the page keeps
 /// the order, it hands nothing more over before this has answered.
 #[tauri::command(async)]
-pub fn usage_book_calls(state: State<'_, UsageState>, reports: Vec<CallReport>) {
+pub fn usage_book_calls(state: State<'_, UsageState>, reports: Vec<serde_json::Value>) {
     if let Some(usage) = &state.usage {
-        for report in reports {
+        for report in readable(reports) {
             usage.book(report);
         }
     }
