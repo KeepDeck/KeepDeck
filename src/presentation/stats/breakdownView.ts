@@ -12,7 +12,7 @@ import { seriesColorFor } from "../usagePalette";
 import { noUsageLine } from "./comparisonWords";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
-import { changeView, measureNote, sumAmount, type ChangeView } from "./statsMeasures";
+import { changeView, sumAmount, type ChangeView } from "./statsMeasures";
 import type { GroupName } from "./statsNames";
 import { groupId, groupKey, groupKeyId } from "./usageGroups";
 import { groupingIn, groupingsIn, type Answered } from "./usageQuestions";
@@ -227,7 +227,6 @@ export function breakdownView(
     rows: listView(inOrder(table.found.groups, order), null)
       .flatMap((row) => (row.open && opened !== null ? [row, ...listView(opened.found.groups, row.key)] : [row])),
     notes: [
-      measureNote(totals.found.sum, measure, totals.found.sum.classes.cacheWrites),
       perModelSince === null ? null : perModelNote(formatDays(perModelSince, perModelSince, "–", today), measure),
       someInferred ? TEAM_NOTE : null,
     ].filter((note) => note !== null),

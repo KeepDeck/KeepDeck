@@ -174,9 +174,8 @@ describe("Overview", () => {
     expect(name.querySelector("svg")).not.toBeNull();
   });
 
-  it("says what the money is and what it is missing", async () => {
+  it("says that the money leaves out what has no price", async () => {
     await render({ measure: "spend", sum: sumOf({ input: 4_000 }, { costs: { input: 0.25 }, unpriced: { input: 3_000 } }) });
-    expect(present(host.querySelector(".stats__coverage"), "the note").textContent).toContain("a sum marked “+” leaves them out");
     expect(host.querySelector(".stats__figure-value")?.textContent).toBe("≈$0.25+");
   });
 });

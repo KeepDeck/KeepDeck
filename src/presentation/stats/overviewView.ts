@@ -9,7 +9,7 @@ import { formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
 import { comparisonView, noUsageLine, noUsageWords, type ComparedView } from "./comparisonWords";
 import { partCost } from "./statsCost";
-import { measureNote, NOTHING_USED, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
+import { NOTHING_USED, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
 import { groupModelNames, type GroupName } from "./statsNames";
 import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
 import { groupId } from "./usageGroups";
@@ -62,8 +62,6 @@ export interface OverviewView {
   /** Each agent's amount over the period, for the chart's legend. */
   legend: { agent: string; color: string; amount: string }[];
   lists: TopListView[];
-  /** Null when there is nothing to say of the figures. */
-  coverage: string | null;
   /** What shows where the chart could not be loaded. */
   chartError: string;
 }
@@ -103,7 +101,6 @@ export function overviewView(
         : topList("Workspaces", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
       topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
-    coverage: measureNote(sum, measure),
     chartError: "The chart could not be loaded.",
   };
 }

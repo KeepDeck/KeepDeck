@@ -127,13 +127,6 @@ describe("Overview's lists and legend", () => {
   });
 });
 
-describe("Overview's foot", () => {
-  it("says where the money comes from and what it leaves out, and nothing of tokens", () => {
-    expect(view({ sum: MIXED }).coverage).toBeNull();
-    expect(view({ sum: MIXED, measure: "spend" }).coverage).toMatch(/^Costs are estimated .*“\+” leaves them out\.$/);
-  });
-});
-
 it("is nothing where one of its answers is missing", () => {
   expect(overviewView(replyOf([menuAnswer([])]), { deck: [], colors: COLORS })).toBeNull();
 });

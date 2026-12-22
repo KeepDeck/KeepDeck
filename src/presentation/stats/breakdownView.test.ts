@@ -200,15 +200,8 @@ describe("an opened group", () => {
 });
 
 describe("the notes under the table", () => {
-  const written = sumOf({ input: 100, cacheWrites: 64_900_000 }, { costs: { input: 1, cacheWrites: 260 } });
-
-  it("say where the money comes from and how much of it went to the cache, and nothing of tokens", () => {
-    expect(view({ sum: written }).notes).toEqual([]);
-    expect(view({ sum: written, measure: "spend" }).notes).toEqual([expect.stringMatching(/subscription charges\. Cache writes are ≈\$260\.00 of the total\.$/)]);
-  });
-
   it("say under models since when they are booked, if the answer does", () => {
-    const notes = (measure: UsageMeasure, perModelSince: string | null) => view({ dimension: "model", measure, found: { perModelSince } }).notes.slice(measure === "spend" ? 1 : 0);
+    const notes = (measure: UsageMeasure, perModelSince: string | null) => view({ dimension: "model", measure, found: { perModelSince } }).notes;
     expect(notes("spend", "2026-11-04")).toEqual(["Before 4 Nov, a session's whole cost is listed under one model, by the name shown at the time."]);
     expect(notes("tokens", "2025-11-04")).toEqual(["Before 4 Nov 2025, a session's whole token count is listed under one model, by the name shown at the time."]);
     expect(notes("tokens", null)).toEqual([]);

@@ -114,10 +114,10 @@ describe("Breakdown", () => {
   });
 
   it("says its notes in the panel's foot, after the table — not under its rows, where an opened group would move them", () => {
-    render(shut());
+    render(shut({ found: { someInferred: true } }));
     const notes = present(host.querySelector(".stats__bd-panel > .stats__bd-notes"), "the panel's notes");
     expect(notes.previousElementSibling?.classList.contains("stats__bd")).toBe(true);
-    expect([...notes.querySelectorAll(".stats__coverage")].map((note) => note.textContent)).not.toEqual([]);
+    expect([...notes.querySelectorAll(".stats__note")].map((note) => note.textContent)).not.toEqual([]);
   });
 
   it("opens a group once its sessions are there, and not at the click", () => {

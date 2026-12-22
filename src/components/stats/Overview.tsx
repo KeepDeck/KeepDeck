@@ -96,7 +96,6 @@ export function Overview({
         ))}
         <LimitsGlance view={limitsView} icons={agentIcons} onOpen={onOpenLimits} />
       </div>
-      {view.coverage !== null && <p className="stats__coverage">{view.coverage}</p>}
     </>
   );
 }

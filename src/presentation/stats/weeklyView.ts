@@ -14,7 +14,7 @@ import { localDayNamed, localDayNumber } from "./calendar";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
-import { measureNote, nothingToDraw, sumAmount, sumValue, usedAmount } from "./statsMeasures";
+import { nothingToDraw, sumAmount, sumValue, usedAmount } from "./statsMeasures";
 import type { GroupName } from "./statsNames";
 import { groupId } from "./usageGroups";
 import { awardsOf, CALENDAR_WEEKS, groupsOf, rhythmOf, shortList, timelineOf, totalsOf, type Answered } from "./usageQuestions";
@@ -85,7 +85,7 @@ export interface WeeklyView {
   lists: { title: string; rows: WeeklyListRowView[]; empty: string | null }[];
   /** Of the running week alone: how near a badge is, is about now. */
   badges: BadgesView | null;
-  notes: string[];
+  note: string | null;
 }
 
 export interface PeaksView {
@@ -148,7 +148,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     ],
     lists: [list("Teams", teams, deck, calendar.last, noUsage), list("Models", models, deck, calendar.last, noUsage)],
     badges: over || awards === null ? null : badgesView(awards.found.awards),
-    notes: [measureNote(sum, measure), teams.found.someInferred ? TEAM_NOTE : null].filter((note) => note !== null),
+    note: teams.found.someInferred ? TEAM_NOTE : null,
   };
 }
 

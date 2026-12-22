@@ -39,9 +39,9 @@ const part = (tokens: number, costUsd: number, unpriced: number): UsagePart => (
  * the classes theirs; `unpriced` is then how many still have none. */
 export function sumOf(
   tokens: ByClass,
-  over: { costs?: ByClass; unpriced?: ByClass; sessions?: number; approximate?: boolean } = {},
+  over: { costs?: ByClass; unpriced?: ByClass; sessions?: number } = {},
 ): UsageSum {
-  const { costs, unpriced = costs ? {} : tokens, sessions = 1, approximate = false } = over;
+  const { costs, unpriced = costs ? {} : tokens, sessions = 1 } = over;
   const of = (name: keyof ByClass) => part(tokens[name] ?? 0, costs?.[name] ?? 0, unpriced[name] ?? 0);
   const total = (of: ByClass = {}) => (of.input ?? 0) + (of.output ?? 0) + (of.cacheWrites ?? 0) + (of.cacheReads ?? 0);
   const all = part(total(tokens), total(costs), total(unpriced));
@@ -50,7 +50,6 @@ export function sumOf(
     tokens: all.tokens - (tokens.cacheReads ?? 0),
     all,
     savedUsd: all.costUsd === null ? null : 0,
-    approximate,
     sessions,
   };
 }

@@ -1,13 +1,11 @@
 import { formatTokens, formatUsd } from "../usage/format";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
-import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
-import { partCost, sumCoverage, type CoveredSum } from "./statsCost";
+import { partCost } from "./statsCost";
 
 /**
  * How the Statistics screen speaks of an amount in the measure the reader
- * picked — the switch's words, a sum's figure, a bare value, and the note
- * on what the figures count. Money goes through statsCost, its one voice;
+ * picked — the switch's words, a sum's figure and a bare value. Money goes through statsCost, its one voice;
  * every Record here is exhaustive, so a new measure fails to compile until
  * it names itself everywhere.
  */
@@ -65,15 +63,6 @@ export function changeView(change: number, measure: UsageMeasure): ChangeView {
   const text = pct > 0 ? `↑ ${pct}%` : `↓ ${-pct}%`;
   if (measure === "tokens") return { text, tone: "flat" };
   return { text, tone: pct > 0 ? "bad" : "good" };
-}
-
-/** Where the money of a tab comes from and what it leaves out, said once
- * under its figures, with how much of it `cacheWrites` are where the tab says
- * that nowhere else. Null for tokens: they need no note. */
-export function measureNote(sum: CoveredSum, measure: UsageMeasure, cacheWrites: UsagePart | null = null): string | null {
-  if (measure === "tokens") return null;
-  const known = cacheWrites !== null && cacheWrites.tokens > 0 && cacheWrites.costUsd !== null;
-  return `${sumCoverage(sum)}${known ? ` Cache writes are ${partCost(cacheWrites)} of the total.` : ""}`;
 }
 
 /** Why a chart in the measure has nothing to draw, or null when it has:

@@ -57,8 +57,6 @@ pub struct Cost {
     pub classes: Classes<f64>,
     /// What the cache reads saved against fresh input.
     pub saved: f64,
-    /// A price stood in for the one it should have.
-    pub approximate: bool,
 }
 
 /// What an amount is counted in.
@@ -107,8 +105,6 @@ pub struct Sum {
     /// What the cache reads saved against fresh input; none when `all` has no
     /// cost.
     pub saved_usd: Option<f64>,
-    /// Some of the cost comes from a price that stood in for the right one.
-    pub approximate: bool,
     pub sessions: u32,
 }
 
@@ -120,7 +116,6 @@ pub struct Tally<'a> {
     costs: Classes<f64>,
     unpriced: Classes<f64>,
     saved: f64,
-    approximate: bool,
     sessions: BTreeSet<&'a Session>,
 }
 
@@ -138,7 +133,6 @@ impl<'a> Tally<'a> {
             Some(cost) => {
                 self.costs = self.costs.with(cost.classes, |held, more| held + more);
                 self.saved += cost.saved;
-                self.approximate |= cost.approximate;
             }
             None => self.unpriced = self.unpriced.with(entry.tokens, |held, more| held + more),
         }
@@ -153,7 +147,6 @@ impl<'a> Tally<'a> {
         self.costs = self.costs.with(other.costs, add);
         self.unpriced = self.unpriced.with(other.unpriced, add);
         self.saved += other.saved;
-        self.approximate |= other.approximate;
         self.sessions.extend(&other.sessions);
     }
 
@@ -200,7 +193,6 @@ impl<'a> Tally<'a> {
             tokens: self.tokens(),
             all,
             saved_usd: all.cost_usd.map(|_| self.saved),
-            approximate: self.approximate,
             sessions: u32::try_from(self.sessions.len()).unwrap_or(u32::MAX),
         }
     }
@@ -231,7 +223,7 @@ pub mod fixtures {
             workspace: Arc::new(Identity::Token { id: "ws-a".into() }),
             pane: Arc::new(Pane { name: String::new(), team: Team::Unknown }),
             tokens,
-            cost: Some(Cost { classes: tokens.with(tokens, dollars), saved: 0.0, approximate: false }),
+            cost: Some(Cost { classes: tokens.with(tokens, dollars), saved: 0.0 }),
         }
     }
 
@@ -263,13 +255,13 @@ mod tests {
     #[test]
     fn every_class_is_counted_with_its_cost() {
         let mut second = entry(2, "a", tokens(10.0, 20.0, 30.0, 40.0));
-        second.cost = second.cost.map(|cost| Cost { saved: 0.5, approximate: true, ..cost });
+        second.cost = second.cost.map(|cost| Cost { saved: 0.5, ..cost });
         let sum = Tally::of(&[entry(1, "a", tokens(1_000.0, 2_000.0, 3_000.0, 4_000.0)), second]).sum();
         let part = |tokens: f64| Part { tokens, cost_usd: Some(tokens / 1_000.0), unpriced: 0.0 };
         assert_eq!(sum.classes, Classes { input: part(1_010.0), output: part(2_020.0), cache_writes: part(3_030.0), cache_reads: part(4_040.0) });
         assert_eq!((sum.tokens, sum.all.tokens), (6_060.0, 10_100.0), "what was read from the cache is beside the tokens");
         assert!((sum.all.cost_usd.unwrap() - 10.1).abs() < 1e-9);
-        assert_eq!((sum.saved_usd, sum.approximate, sum.sessions), (Some(0.5), true, 1));
+        assert_eq!((sum.saved_usd, sum.sessions), (Some(0.5), 1));
     }
 
     #[test]

@@ -467,7 +467,7 @@
   color: var(--kd-text-3);
 }
 
-.stats__coverage {
+.stats__note {
   margin: 8px 2px 20px;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);

@@ -18,8 +18,4 @@ all: UsagePart,
  * What the cache reads saved against fresh input; none when `all` has no
  * cost.
  */
-savedUsd: number | null, 
-/**
- * Some of the cost comes from a price that stood in for the right one.
- */
-approximate: boolean, sessions: number, };
+savedUsd: number | null, sessions: number, };

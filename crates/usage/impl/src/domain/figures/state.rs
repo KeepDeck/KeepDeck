@@ -8,7 +8,7 @@ use super::teams::Team;
 use crate::domain::model::{Classes, Place};
 use crate::domain::models;
 use crate::domain::places::{Identity, Workspaces};
-use crate::domain::pricing::{CostBasis, Usage};
+use crate::domain::pricing::Usage;
 use crate::domain::snapshot::Snapshot;
 
 /// One state of the ledger, as the figures are worked out from it.
@@ -63,7 +63,6 @@ impl Figures {
                     cost: priced.costs.map(|classes| Cost {
                         classes,
                         saved: priced.saved_usd.unwrap_or(0.0),
-                        approximate: priced.basis == CostBasis::Approximate,
                     }),
                 });
             }
@@ -132,19 +131,19 @@ mod tests {
         assert_eq!((row.at, &*row.session), (AT as i64 + 1_000, &session("s")));
         assert_eq!(row.model, Some(model("anthropic", "anthropic/opus", Some("Opus"))));
         let classes = Classes { input: 3.0, output: 2.0, cache_writes: 0.0, cache_reads: 2.0 };
-        assert_eq!(row.cost, Some(Cost { classes, saved: 2.0, approximate: false }));
+        assert_eq!(row.cost, Some(Cost { classes, saved: 2.0 }));
         assert_eq!(*row.workspace, Identity::Token { id: place().workspace_id });
     }
 
     #[test]
-    fn a_price_that_is_not_stated_makes_a_cost_approximate_and_one_not_known_makes_none() {
+    fn a_class_without_a_price_of_its_own_costs_what_fresh_input_does_and_a_model_without_any_nothing() {
         let mut disk = Disk::default();
         let tokens = CallTokens { cache_write: 2e6, ..CallTokens::default() };
         disk.book("s", AT, vec![UsageCall { tokens, ..call("a", AT, 0.0) }]);
         assert_eq!(figures(&disk).rows[0].cost, None);
         priced(&mut disk);
         let cost = figures(&disk).rows[0].cost.expect("it has a price now");
-        assert_eq!((cost.classes.cache_writes, cost.approximate), (2.0, true), "at the rate of fresh input");
+        assert_eq!(cost.classes.cache_writes, 2.0);
     }
 
     #[test]

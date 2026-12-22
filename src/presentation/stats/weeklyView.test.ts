@@ -192,14 +192,11 @@ describe("the teams and models of a week", () => {
   });
 });
 
-describe("the notes under a week", () => {
-  const TEAMS = "Teams of usage booked before teams were recorded are inferred, and marked so.";
-
-  it("say where the money comes from, and that teams are inferred when one is that no row names", () => {
+describe("the note under a week", () => {
+  it("says that teams are inferred when one is that no row names", () => {
     const team = [teamGroup("Core", sumOf({ input: 1 }))];
-    expect(shown({ groups: { team } }).notes).toEqual([]);
-    expect(shown({ groups: { team }, found: { someInferred: true } }).notes).toEqual([TEAMS]);
-    expect(shown({ measure: "spend", sum: priced(1, 1) }).notes[0]).toMatch(/^Costs are estimated/);
+    expect(shown({ groups: { team } }).note).toBeNull();
+    expect(shown({ groups: { team }, found: { someInferred: true } }).note).toBe("Teams of usage booked before teams were recorded are inferred, and marked so.");
   });
 });
 
