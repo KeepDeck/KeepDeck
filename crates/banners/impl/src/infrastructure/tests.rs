@@ -1,0 +1,96 @@
+//! What needs a process of its own is played by a copy of this test binary:
+//! the first call is made once for a process. No copy asks for the
+//! permission: macOS shows nothing.
+
+use std::path::Path;
+use std::process::Command;
+use std::{env, fs};
+
+use objc2::msg_send;
+
+use super::first_call::{self, NoCenter};
+use super::*;
+
+/// Set for a copy playing a scenario.
+const COPY: &str = "KEEPDECK_BANNERS_COPY";
+
+fn is_copy() -> bool {
+    env::var_os(COPY).is_some()
+}
+
+/// Play the test `name` in a process of its own, started from `binary`.
+fn play(binary: &Path, name: &str) {
+    let out = Command::new(binary)
+        .args([&format!("infrastructure::tests::{name}"), "--exact", "--nocapture"])
+        .env(COPY, "1")
+        .output()
+        .expect("a copy of this test binary starts");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{}\n{said}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_process_that_is_no_application_never_asks_for_the_center() {
+    // Asked, it would be `Refused`, as the next test shows.
+    assert_eq!(first_call::open(), Err(NoCenter::NotAnApp));
+}
+
+#[test]
+fn a_center_macos_refuses_is_none_and_the_process_lives() {
+    if is_copy() {
+        assert_eq!(first_call::call(), Err(NoCenter::Refused));
+        return;
+    }
+    play(&env::current_exe().expect("this test binary"), "a_center_macos_refuses_is_none_and_the_process_lives");
+}
+
+/// An application macOS has never heard of: no LaunchServices, no installer.
+#[test]
+fn an_application_started_directly_gets_the_center() {
+    if is_copy() {
+        let first: *const SystemCenter = center(|_| {}).expect("an application has a center");
+        let again: *const SystemCenter = center(|_| {}).expect("the same one");
+        assert_eq!(first, again);
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let contents = folder.path().join("Banners Test.app/Contents");
+    let binary = contents.join("MacOS/banners-test");
+    fs::create_dir_all(contents.join("MacOS")).expect("the application's folders");
+    fs::copy(env::current_exe().expect("this test binary"), &binary).expect("its binary");
+    fs::write(contents.join("Info.plist"), INFO).expect("its Info.plist");
+    play(&binary, "an_application_started_directly_gets_the_center");
+}
+
+const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>ai.keepdeck.banners-test</string>
+	<key>CFBundleExecutable</key>
+	<string>banners-test</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+</dict>
+</plist>
+"#;
+
+#[test]
+fn a_banner_is_handed_over_under_its_id_with_its_title_and_text_to_show_at_once() {
+    let whole = request(&Banner { id: "b-1".into(), title: "Review".into(), body: Some("task-7 waits".into()) });
+    assert_eq!(whole.identifier().to_string(), "b-1");
+    assert_eq!(whole.content().title().to_string(), "Review");
+    assert_eq!(whole.content().body().to_string(), "task-7 waits");
+    assert!(whole.trigger().is_none());
+    let bare = request(&Banner { id: "b-2".into(), title: "Done".into(), body: None });
+    // The generated accessor panics on nil, which no text is.
+    // SAFETY: the content's own accessor, which answers a string or nil.
+    let none: Option<Retained<NSString>> = unsafe { msg_send![&*bare.content(), body] };
+    assert_eq!(none, None);
+}
