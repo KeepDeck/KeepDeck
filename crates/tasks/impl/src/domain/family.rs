@@ -169,7 +169,8 @@ fn brings_work(board: &Board, change: &TaskChange, next: &Task) -> bool {
 
 /// Puts in progress every parent over `task` whose work has not begun, up to
 /// the top, when `change` brought work under it: signed as the change is, by
-/// `by` at `at`. It is nobody's own move, so it asks nothing
+/// `by` at `at`, which is how the log tells what raised them
+/// ([`super::moves::raised_by`]). It is nobody's own move, so it asks nothing
 /// of the parents and leaves their holders. A parent in progress does not end
 /// the way up: a stored board may have one not begun over it.
 pub(super) fn raise_parents(board: &mut Board, change: &TaskChange, task: &Task, by: &str, at: i64) {

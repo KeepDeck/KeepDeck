@@ -308,7 +308,7 @@ impl Registry {
                 let board = &reading.held.data;
                 read::visible(board, &Actor::User, id)
                     .map(|task| match ask {
-                        PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(task)) }),
+                        PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(board, task)) }),
                         PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
                         PageRead::Candidates { pick } => Taken::Answer(PageAnswer::Candidates { candidates: read::candidates(board, task, pick) }),
                         PageRead::Plan { act } => Taken::Answer(PageAnswer::Plan { plan: Plan::of(board, task, act) }),

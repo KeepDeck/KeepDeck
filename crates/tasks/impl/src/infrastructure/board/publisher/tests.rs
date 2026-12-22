@@ -493,7 +493,7 @@ impl Lives {
             for (version, state) in states.iter().enumerate() {
                 let Ok(held) = state.met(false, crate::domain::machine::Asks::ToRead) else { continue };
                 for task in held.data.tasks() {
-                    let task = crate::domain::read::TaskDetails::of(task);
+                    let task = crate::domain::read::TaskDetails::of(&held.data, task);
                     details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
                 }
             }

@@ -15,6 +15,11 @@ pub struct LogChange {
     pub at: i64,
     pub by: LogAuthor,
     pub change: Change,
+    /// The key of the task whose move put this one, its parent, in progress;
+    /// none for any other change, and for one it can no longer be told of.
+    #[serde(rename = "raisedBy", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub raised_by: Option<String>,
 }
 
 /// Who made a change: the person, or the role at an address of the team the
@@ -77,9 +82,11 @@ impl LogAuthor {
 }
 
 impl LogChange {
+    /// The entry by itself: what raised a parent the board tells
+    /// ([`super::moves::log_from`]).
     pub fn of(entry: &TaskLogEntry) -> LogChange {
         let change = read(entry).unwrap_or_else(|| Change::Unread { field: entry.field, was: entry.was.clone(), now: entry.now.clone() });
-        LogChange { at: entry.at, by: LogAuthor::of(&entry.from), change }
+        LogChange { at: entry.at, by: LogAuthor::of(&entry.from), change, raised_by: None }
     }
 }
 

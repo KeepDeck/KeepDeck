@@ -22,6 +22,7 @@ use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
+use super::moves::log_from;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::normalize_label;
@@ -591,7 +592,7 @@ pub struct TaskDetails {
 }
 
 impl TaskDetails {
-    pub fn of(task: &Task) -> TaskDetails {
+    pub fn of(board: &Board, task: &Task) -> TaskDetails {
         TaskDetails {
             uid: task.uid.clone(),
             id: task.id.clone(),
@@ -599,7 +600,7 @@ impl TaskDetails {
             body_v: task.body_v,
             comments: task.comments.clone(),
             briefs: task.briefs.clone(),
-            log: task.log.iter().map(LogChange::of).collect(),
+            log: log_from(board, task, 0),
             hand_in: hand_in_of(task),
         }
     }

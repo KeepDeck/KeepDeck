@@ -327,7 +327,7 @@ fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_link
     // task-3 → task-1 → task-2: each waits on the one before.
     let b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-3", "task-1"), blocks("task-1", "task-2")]);
     let at = |id: &str| b.find(id).unwrap();
-    let details = TaskDetails::of(at("task-2"));
+    let details = TaskDetails::of(&b, at("task-2"));
     assert_eq!((details.uid.as_str(), details.id.as_str()), ("uid-task-2", "task-2"), "the page follows it by uid");
     // task-2 may still wait on task-3 directly; nothing may wait on it
     // without a loop.
