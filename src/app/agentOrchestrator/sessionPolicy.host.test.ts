@@ -208,7 +208,11 @@ describe("how an agent comes up, on the host", () => {
     const mark = host().tape.length;
     const d = await open();
     await host().until("its card says its folder is gone", () => view(d).blocked[paneId] === folder, 15_000);
-    await host().until("the machine holds it for its folder", () => d.decided() && d.cause(paneId) === "missingDir", 15_000);
+    // It may hold it so already on the facts it was first held on: decided
+    // anew, it has had later ones to look again on.
+    await host().until("the machine holds it for its folder", () => d.cause(paneId) === "missingDir", 15_000);
+    await d.decidedAnew();
+    expect(d.cause(paneId)).toBe("missingDir");
     expect(d.pane(paneId).idle).toEqual(restoring);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(d.launches(paneId)).toHaveLength(1);

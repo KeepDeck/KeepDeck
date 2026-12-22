@@ -134,6 +134,8 @@ describe("the usage channel, on the host", () => {
       const d = await open({ keepsStore: false });
       const { paneId } = await d.agentUp();
       await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, paneId));
+      // A follow asks this at once, and is sent only on the answer.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
 

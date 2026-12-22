@@ -378,6 +378,8 @@ describe("following a pane's file, on the host", () => {
       const d = await open({ keepsStore: false, lookupMisses: true });
       const { paneId, session } = await d.agentUp();
       await until("its plugin searched, and found nothing", () => searchedInVain(host(), d, paneId));
+      // A follow asks this at once, and is sent only on the answer.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(host(), paneId)).toEqual([]);
       const lookups = d.stub.lookups;
       storeFile(d, "t-2.jsonl");

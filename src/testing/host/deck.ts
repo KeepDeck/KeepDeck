@@ -220,10 +220,13 @@ export interface Deck {
    * machine besides its facts, which `decidedAnew` waits for. */
   decided(): boolean;
   /** Move the deck — the first team's name, which no start reads — and wait
-   * until the machine has decided on it. It takes what the page tells it in
-   * order, so all the page had told it by this call it has taken too, and
-   * what it made of that is in the snapshot heard: even an answer that
-   * changed nothing, which no snapshot would show. */
+   * until the machine has decided on it. The page's answers to commands, its
+   * facts and its saves reach the machine in the order the page made them,
+   * so all of those it made by this call the machine has taken too, and what
+   * it made of them is in the snapshot heard: even an answer that changed
+   * nothing, which no snapshot would show. An intent and an exit reported
+   * are not in that order: the facts may overtake one still unanswered, so
+   * this covers only those answered before the call. */
   decidedAnew(): Promise<void>;
   /** Why the machine is not starting the pane now, as the page last heard
    * it: the first cause that holds — `running` for one that is up — or null
