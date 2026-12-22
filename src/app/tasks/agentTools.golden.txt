@@ -2,7 +2,7 @@
 Put a task on the team's board
 - title (string, required): What to do, in one line (≤120 characters)
 - body (string): The brief, markdown (≤8192 characters); a long one belongs in an artifact named under artifacts
-- assignee (string): A role address on the team (impl-1); omit for the pool. Unless your role runs the team's board, only yourself
+- assignee (string): A role address on the team (impl-1); "none" or absent for the pool. Unless your role runs the team's board, only yourself
 - priority (string): high | normal | low — normal by default; unless your role runs the team's board, normal
 - blockedBy (string): Task ids this one waits on, comma-separated — same board only
 - artifacts (string): Artifact ids to attach, comma-separated
@@ -62,14 +62,14 @@ For whoever runs the team's board: the board at a glance — how many tasks stan
 Change a task: move it along, reassign it, edit its fields. Any member adds artifacts and comments; an assignee also moves its own task and sets its labels; the rest is for whoever runs the team's board
 - id (string, required): The task id (task-N)
 - status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog → todo, todo → backlog, todo → in-progress, in-progress → blocked, blocked → in-progress, in-progress → review, review → in-progress. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is
-- assignee (string): A role address on the team; "pool" to unassign
+- assignee (string): A role address on the team; "pool", "none" or an empty string to unassign
 - priority (string): high | normal | low
 - title (string): A new title
 - body (string): A new brief
 - blockedBy (string): Task ids this one waits on, comma-separated; empty string for none
 - artifacts (string): Artifact ids attached, comma-separated; empty string for none
 - labels (string): The task's labels, comma-separated, replacing the set; empty string for none
-- parent (string): The epic it is under (task-N), "none" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call
+- parent (string): The epic it is under (task-N), "none" or an empty string for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call
 - comment (string): A comment for its thread, added with the rest of the call or not at all (≤4000 characters)
 
 ## task_comment

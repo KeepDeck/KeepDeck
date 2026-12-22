@@ -10,7 +10,7 @@ import type { Op } from "../../ipc/generated/tasks/Op";
 import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
-import { OPEN_STATUSES } from "../../ipc/generated/tasks/ladder";
+import { OPEN_STATUSES, TASK_PRIORITIES, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
@@ -240,6 +240,32 @@ describe("the writes", () => {
       ],
     });
     expect(answer).toMatchObject({ changed: ["status"], rev: 9 });
+  });
+
+  it("read pool, none and a blank as nobody and no epic, in a new task and in a change", async () => {
+    const { run, calls } = setup();
+    for (const none of ["pool", "none", "", " "]) {
+      calls.intents.length = 0;
+      await run("task.create", { title: "x", assignee: none, parent: none }, LEAD);
+      await run("task.update", { id: "task-1", assignee: none, parent: none }, LEAD);
+      const [made, changed] = calls.intents.map(({ op }) => op);
+      expect(made).toMatchObject({ kind: "create", task: { assignee: null } });
+      expect(made).not.toMatchObject({ task: { parent: expect.anything() } });
+      expect(changed).toMatchObject({ changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
+    }
+  });
+
+  it("refuse a blank status or priority, which names none", async () => {
+    const { run, refused, calls } = setup();
+    expect(await refused("task.update", { id: "task-1", title: "T", status: "" }, LEAD)).toBe(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, ""));
+    for (const [id, args] of [["task.update", { id: "task-1", title: "T" }], ["task.create", { title: "T" }], ["task.list", { status: "todo" }]] as const) {
+      expect(await refused(id, { ...args, priority: " " }, LEAD), id).toBe(BAD_ARGUMENT.notOneOf("priority", TASK_PRIORITIES, ""));
+    }
+    expect(await refused("task.search", { query: "x", status: "" }, LEAD)).toContain("name the statuses you want");
+    expect(calls.intents).toEqual([]);
+    // Which statuses a task may be made in is the board's to say, of a blank too.
+    await run("task.create", { title: "T", status: "" }, LEAD);
+    expect(calls.intents[0]?.op).toMatchObject({ task: { status: "" } });
   });
 
   it("take a comment with the move in one ask, and answer its number", async () => {

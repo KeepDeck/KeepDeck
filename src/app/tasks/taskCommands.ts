@@ -47,8 +47,6 @@ import type { Mark } from "../../ipc/generated/tasks/Mark";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
-import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { CAPS, OPEN_STATUSES, POOL, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
@@ -139,36 +137,25 @@ function ids(args: CommandArgs, name: string): string[] | undefined {
     .filter((id) => id !== "");
 }
 
-function priorityArg(args: CommandArgs): TaskPriority | undefined {
-  const value = str(args, "priority");
-  if (value === undefined) return undefined;
-  if (!isOneOf(TASK_PRIORITIES, value)) throw new Error(BAD_ARGUMENT.notOneOf("priority", TASK_PRIORITIES, value));
-  return value;
+/** The one of `values` an argument names; absent when not given. A blank is
+ * none of them, and is refused as any other such word: dropped, it would
+ * leave the caller thinking it had been heard. */
+function oneOf<const T extends string>(args: CommandArgs, name: string, values: readonly T[]): T | undefined {
+  const value = args[name];
+  if (typeof value !== "string") return undefined;
+  const named = value.trim();
+  if (!isOneOf(values, named)) throw new Error(BAD_ARGUMENT.notOneOf(name, values, named));
+  return named;
 }
 
-/** Whether an argument is a status word, as the ladder spells it. */
-const isTaskStatus = (value: string): value is TaskStatus => isOneOf(TASK_STATUSES, value);
-
-function statusArg(args: CommandArgs): TaskStatus | undefined {
-  const value = str(args, "status");
-  if (value === undefined) return undefined;
-  if (!isTaskStatus(value)) throw new Error(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, value));
-  return value;
-}
-
-function kindArg(args: CommandArgs): TaskKind | undefined {
-  const value = str(args, "kind");
-  if (value === undefined) return undefined;
-  if (!isOneOf(TASK_KINDS, value)) throw new Error(BAD_ARGUMENT.notOneOf("kind", TASK_KINDS, value));
-  return value;
-}
-
-/** The epic an argument names — a key, or null for none ("none"); absent
- * when not given. The one reading of the word, for every command. */
-function parentArg(args: CommandArgs): string | null | undefined {
-  const value = str(args, "parent");
-  if (value === undefined) return undefined;
-  return value === "none" ? null : value;
+/** The role or the epic an argument names, or null for nobody and none:
+ * "pool", "none" and a blank all say so, for either; absent when not given.
+ * The one reading of these words, for every command. */
+function namedOrNone(args: CommandArgs, name: "assignee" | "parent"): string | null | undefined {
+  const value = args[name];
+  if (typeof value !== "string") return undefined;
+  const named = value.trim();
+  return named === "" || named === "none" || named === POOL ? null : named;
 }
 
 /** A task's key as an argument spells it: `task-N`. Read as the call's
@@ -249,7 +236,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const parent = parentArg(args);
+      const parent = namedOrNone(args, "parent");
       // On the caller's own team: it names none. Where it may start is the
       // board's to judge.
       const applied = await intend(deps, who, {
@@ -257,13 +244,13 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
         task: {
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
-          assignee: str(args, "assignee") ?? null,
-          priority: priorityArg(args),
+          assignee: namedOrNone(args, "assignee") ?? null,
+          priority: oneOf(args, "priority", TASK_PRIORITIES),
           blockedBy: ids(args, "blockedBy"),
           artifacts: ids(args, "artifacts"),
           labels: ids(args, "labels"),
-          status: str(args, "status"),
-          kind: kindArg(args),
+          status: typeof args.status === "string" ? args.status.trim() : undefined,
+          kind: oneOf(args, "kind", TASK_KINDS),
           parent: parent ?? undefined,
         },
         uid: mintTaskUid(),
@@ -330,13 +317,11 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
  * one a status there is. */
 function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undefined {
   const named = ids(args, "status");
-  if (named === undefined || named.length === 0) {
-    if (required) throw new Error(BAD_ARGUMENT.noStatuses(RULES));
-    return undefined;
-  }
+  if (named === undefined && !required) return undefined;
+  if (named === undefined || named.length === 0) throw new Error(BAD_ARGUMENT.noStatuses(RULES));
   const statuses: TaskStatus[] = [];
   for (const status of named) {
-    if (!isTaskStatus(status)) throw new Error(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, status));
+    if (!isOneOf(TASK_STATUSES, status)) throw new Error(BAD_ARGUMENT.notOneOf("status", TASK_STATUSES, status));
     statuses.push(status);
   }
   return statuses;
@@ -344,14 +329,15 @@ function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undef
 
 /** The filters every list-shaped answer shares, as the call names them. */
 function filtersOf(args: CommandArgs, statuses: readonly TaskStatus[] | undefined): Filters {
-  const assignee = str(args, "assignee");
-  const parent = parentArg(args);
+  // A blank filter holds the list to nothing, as one not given.
+  const assignee = str(args, "assignee") === undefined ? undefined : namedOrNone(args, "assignee");
+  const parent = str(args, "parent") === undefined ? undefined : namedOrNone(args, "parent");
   return {
     statuses: statuses === undefined ? null : [...statuses],
-    assignee: assignee === undefined ? null : assignee === POOL ? { kind: "pool" } : { kind: "role", value: assignee },
-    priority: priorityArg(args) ?? null,
+    assignee: assignee === undefined ? null : assignee === null ? { kind: "pool" } : { kind: "role", value: assignee },
+    priority: oneOf(args, "priority", TASK_PRIORITIES) ?? null,
     label: str(args, "label") ?? null,
-    kind: kindArg(args) ?? null,
+    kind: oneOf(args, "kind", TASK_KINDS) ?? null,
     parent: parent === undefined ? null : parent === null ? { kind: "no-epic" } : { kind: "epic", value: parent },
   };
 }
@@ -508,9 +494,9 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       // The board applies a status move after the rest of the batch,
       // whatever order the changes come in.
       const changes: TaskChange[] = [];
-      const assignee = str(args, "assignee");
-      if (assignee !== undefined) changes.push({ kind: "assign", assignee: assignee === POOL ? null : assignee });
-      const priority = priorityArg(args);
+      const assignee = namedOrNone(args, "assignee");
+      if (assignee !== undefined) changes.push({ kind: "assign", assignee });
+      const priority = oneOf(args, "priority", TASK_PRIORITIES);
       if (priority !== undefined) changes.push({ kind: "priority", to: priority });
       if (typeof args.title === "string") changes.push({ kind: "title", to: args.title });
       if (typeof args.body === "string") changes.push({ kind: "body", to: args.body });
@@ -520,11 +506,11 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       if (artifacts !== undefined) changes.push({ kind: "artifacts", to: artifacts });
       const labels = ids(args, "labels");
       if (labels !== undefined) changes.push({ kind: "labels", to: labels });
-      const parent = parentArg(args);
+      const parent = namedOrNone(args, "parent");
       if (parent !== undefined) changes.push({ kind: "parent", to: parent });
       const comment = typeof args.comment === "string" ? args.comment : undefined;
       if (comment !== undefined) changes.push({ kind: "comment", body: comment });
-      const status = statusArg(args);
+      const status = oneOf(args, "status", TASK_STATUSES);
       if (status !== undefined) changes.push({ kind: "status", to: status });
       if (changes.length === 0) throw new Error(BAD_ARGUMENT.nothingToChange);
       const applied = await intend(deps, who, { kind: "change", id, changes });
