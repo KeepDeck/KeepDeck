@@ -283,6 +283,10 @@ export function VirtualList<T>({
     const first = pinned.firsts[level] ?? -1;
     return first >= 0 && (first === heading || headingOver(level, first) === heading) ? pinned.heightOf(level) : null;
   };
+  // Taken to a place it was left at, the list stands there, not at the item.
+  useLayoutEffect(() => {
+    if (goTo !== null) revealed.current = null;
+  }, [goTo]);
   // An item revealed under a heading never drawn stopped below its guessed
   // height; once that heading is pinned, it is shown again by the true one.
   useLayoutEffect(() => {

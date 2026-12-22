@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLD_MOTION_MS } from "./useFoldMotion";
 import { headingAt } from "./listHeading";
+import type { ListPlace } from "./useListPlace";
 import { VirtualList } from "./VirtualList";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -1378,12 +1379,13 @@ describe("VirtualList with headings of two levels", () => {
     restore();
   });
 
-  const render = (revealKey: string | null = null) =>
+  const render = (revealKey: string | null = null, goTo: ListPlace | null = null) =>
     act(() =>
       root.render(
         createElement(VirtualList<string>, {
           items,
           revealKey,
+          goTo,
           itemKey: (item) => item,
           estimate: H,
           render: (item) => createElement("span", null, item),
@@ -1472,6 +1474,17 @@ describe("VirtualList with headings of two levels", () => {
     expect(list().scrollTop).toBe(foot);
     await scrollTo(at("row 2a4") - H - 5);
     expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a4") - H - 5]);
+  });
+
+  it("lets go of a revealed row once taken to a place: scrolled on there, the list is not pulled to it", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    const place = { key: "row 1b3", by: 0, group: "group 1", top: at("row 1b3") };
+    render("row 2a14", place);
+    await scrollTo(list().scrollTop);
+    expect(list().scrollTop).toBe(place.top);
+    await scrollTo(at("row 2a2"));
+    expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a2")]);
   });
 
   it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {
