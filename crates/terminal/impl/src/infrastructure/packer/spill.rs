@@ -44,7 +44,9 @@ pub(super) struct SpillDirs {
 struct Removals {
     /// Full Reserves whose removal was requested and awaits confirmation.
     pending: BTreeSet<(u64, u64, u64)>,
-    /// Successful removals whose one expected repeat may still arrive.
+    /// Removals that waited for a read and came as it ended, whose one
+    /// expected repeat may still arrive: the terminal sends it once the
+    /// read's result tells it of them. Nothing else is repeated.
     confirmed: BTreeSet<(u64, u64, u64)>,
 }
 
@@ -173,8 +175,9 @@ impl SpillDirs {
             }) => {
                 // The owner registered the actual bytes before returning
                 // Leftover, including when zero bytes reached the file.
+                // Its terminal knows no record of it and asks for nothing.
                 self.clear_removal(sender, reserve);
-                let _ = self.remove_record(sender, reserve, true);
+                let _ = self.remove_record(sender, reserve);
                 Err(WriteError::Leftover {
                     write,
                     cleanup,
@@ -197,26 +200,20 @@ impl SpillDirs {
     }
 
     /// Removes one record from an open directory through the same owner.
-    /// A direct successful removal leaves no confirmation marker; only a
-    /// single expected repeat from a special removal path is redeemed here,
-    /// once, by the full Reserve. An unknown or foreign record still reports
-    /// `WrongRecord`.
+    /// Only the single expected repeat of a removal that waited for a read
+    /// ([`SpillDirs::operation_done`]) is redeemed here, once, by the full
+    /// Reserve. An unknown or foreign record still reports `WrongRecord`.
     #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
-        let result = self.remove_record(sender, reserve, false);
+        let result = self.remove_record(sender, reserve);
         self.publish(sender);
         result
     }
 
-    /// Performs one removal; `expect_repeat` is true only for a deletion the
-    /// worker itself initiated (a Leftover cleanup), whose one repeat may
-    /// consume a confirmation. Direct removals do not retain confirmation.
-    fn remove_record(
-        &mut self,
-        sender: Sender,
-        reserve: Reserve,
-        expect_repeat: bool,
-    ) -> Result<Removal, Error> {
+    /// Performs one removal, asked for by the terminal or a leftover's
+    /// clean-up. One done here is never repeated, so no confirmation of it is
+    /// kept.
+    fn remove_record(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
         let key = reserve_key(reserve);
         if let Some(state) = self.removals.get_mut(&sender) {
             if state.confirmed.remove(&key) {
@@ -229,12 +226,8 @@ impl SpillDirs {
         };
         match result {
             Ok(Removal::Removed) => {
-                let state = self.removals.entry(sender).or_default();
-                state.pending.remove(&key);
-                if expect_repeat {
-                    state.confirmed.insert(key);
-                } else {
-                    state.confirmed.remove(&key);
+                if let Some(state) = self.removals.get_mut(&sender) {
+                    state.pending.remove(&key);
                 }
                 Ok(Removal::Removed)
             }
@@ -312,9 +305,7 @@ impl SpillDirs {
     /// each open pair's failed writes' leftovers, and every closing or
     /// retained pair's remaining files, which close again. Records of open
     /// pairs that are still to go stay with their feeder, which asks again
-    /// itself. A leftover removed here keeps its one expected repeat, so a
-    /// late removal of it still hears it removed. Each pair touched publishes
-    /// what remains after.
+    /// itself. Each pair touched publishes what remains after.
     pub(super) fn retry(&mut self) {
         let senders: Vec<Sender> = self
             .entries
@@ -326,7 +317,7 @@ impl SpillDirs {
             match self.entries.get(&sender) {
                 Some(Entry::Open(dir)) => {
                     for reserve in dir.leftovers() {
-                        let _ = self.remove_record(sender, reserve, true);
+                        let _ = self.remove_record(sender, reserve);
                     }
                 }
                 // A read ends within one worker job, so a closing pair
@@ -434,3 +425,6 @@ fn not_open() -> Error {
         "spill session is not open",
     ))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,7 +82,7 @@ fn pack_all(emulator: &mut VtEmulator) {
     }
 }
 
-fn emulator_with_packed_block(first: u32) -> VtEmulator {
+pub(crate) fn emulator_with_packed_block(first: u32) -> VtEmulator {
     let mut emulator = emulator_with_history(first);
     pack_all(&mut emulator);
     emulator
@@ -96,7 +96,7 @@ fn reserve(id: u64) -> Reserve {
     }
 }
 
-fn with_prepared<T>(
+pub(crate) fn with_prepared<T>(
     mut emulator: VtEmulator,
     reserve: Reserve,
     use_prepared: impl FnOnce(&PreparedSpill<'_>) -> T,
@@ -503,11 +503,11 @@ fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
 
 /// What the other terminals' files take of the quota [`left_over`] is under:
 /// a record of its own counted out twice would take from them.
-const OTHERS: u64 = 10_000;
+pub(crate) const OTHERS: u64 = 10_000;
 
 /// An empty directory for `reserve`'s session under a quota with room, of
 /// which others take [`OTHERS`].
-fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) {
+pub(crate) fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) {
     let quota = Arc::new(Quota::with_available(1 << 20, 0, |_| Ok(u64::MAX)));
     let others = quota.reserve(OTHERS, &root.0).expect("room for the others");
     others.commit(OTHERS);
@@ -523,8 +523,13 @@ fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) 
 
 /// The record of `reserve` left behind by its write with `bytes` of it in its
 /// file. The file is real; that its write and its clean-up failed is told to
-/// `dir` as the write itself tells it, not brought about.
-fn left_over(dir: &SpillDir, quota: &Arc<Quota>, reserve: Reserve, bytes: u64) {
+/// `dir` as the write itself tells it, not brought about: what `dir` answers.
+pub(crate) fn left_over(
+    dir: &SpillDir,
+    quota: &Arc<Quota>,
+    reserve: Reserve,
+    bytes: u64,
+) -> WriteError {
     let path = dir.path.join(block_file_name(reserve.id));
     let written = vec![7u8; usize::try_from(bytes).expect("a few bytes")];
     fs::write(&path, written).expect("the leftover file");
@@ -536,10 +541,14 @@ fn left_over(dir: &SpillDir, quota: &Arc<Quota>, reserve: Reserve, bytes: u64) {
         path,
         bytes,
     };
-    match dir.settle(FileKey::from(reserve), Some(reservation), attempt) {
-        Err(WriteError::Leftover { bytes: told, .. }) => assert_eq!(told, bytes),
+    let told = dir
+        .settle(FileKey::from(reserve), Some(reservation), attempt)
+        .expect_err("the write failed");
+    match &told {
+        WriteError::Leftover { bytes: left, .. } => assert_eq!(*left, bytes),
         other => panic!("not told as left over: {other:?}"),
     }
+    told
 }
 
 /// `dir` counts `files` leftovers of `bytes` in all, every one of them to go,
@@ -561,16 +570,16 @@ fn assert_left(dir: &SpillDir, quota: &Quota, files: usize, bytes: u64) {
     assert_eq!(quota.reserved_bytes(), 0);
 }
 
-/// `work` done while no file of `dir` can be reached, so none can be removed,
-/// whoever runs the test: a plain file stands where the directory was, which
-/// comes back after with its files as they were.
-fn out_of_reach<T>(dir: &mut SpillDir, work: impl FnOnce(&mut SpillDir) -> T) -> T {
-    let aside = dir.path.with_extension("aside");
-    fs::rename(&dir.path, &aside).expect("move the directory aside");
-    fs::write(&dir.path, b"").expect("a file in its place");
-    let done = work(dir);
-    fs::remove_file(&dir.path).expect("take the file away");
-    fs::rename(&aside, &dir.path).expect("put the directory back");
+/// `work` done while no file in the directory at `path` can be reached, so
+/// none can be removed, whoever runs the test: a plain file stands where the
+/// directory was, which comes back after with its files as they were.
+pub(crate) fn out_of_reach<T>(path: &Path, work: impl FnOnce() -> T) -> T {
+    let aside = path.with_extension("aside");
+    fs::rename(path, &aside).expect("move the directory aside");
+    fs::write(path, b"").expect("a file in its place");
+    let done = work();
+    fs::remove_file(path).expect("take the file away");
+    fs::rename(&aside, path).expect("put the directory back");
     done
 }
 
@@ -595,13 +604,13 @@ fn a_leftover_is_counted_until_its_removal_succeeds_and_let_go_of_once() {
         }
         assert_left(&dir, &quota, 1, bytes);
 
-        out_of_reach(&mut dir, |dir| {
+        out_of_reach(&root.0, || {
             for _ in 0..2 {
                 match dir.remove(reserve) {
                     Err(Error::Io(_)) => {}
                     other => panic!("the removal cannot succeed: {other:?}"),
                 }
-                assert_left(dir, &quota, 1, bytes);
+                assert_left(&dir, &quota, 1, bytes);
             }
             // Refused by the registry: no file could be opened to find the
             // name taken.
@@ -614,7 +623,7 @@ fn a_leftover_is_counted_until_its_removal_succeeds_and_let_go_of_once() {
                 }
                 other => panic!("a leftover's record is not written again: {other:?}"),
             }
-            assert_left(dir, &quota, 1, bytes);
+            assert_left(&dir, &quota, 1, bytes);
         });
 
         let path = dir.path.join(block_file_name(reserve.id));
@@ -647,12 +656,12 @@ fn a_close_removes_the_leftovers_and_one_refused_keeps_them_counted() {
     left_over(&dir, &quota, none, 0);
     assert_left(&dir, &quota, 2, 5);
 
-    out_of_reach(&mut dir, |dir| {
+    out_of_reach(&root.0, || {
         match dir.close() {
             Err(Error::Io(_)) => {}
             other => panic!("the close cannot succeed: {other:?}"),
         }
-        assert_left(dir, &quota, 2, 5);
+        assert_left(&dir, &quota, 2, 5);
     });
 
     assert_eq!(dir.close().expect("the retried close"), CloseOutcome::Closed);
