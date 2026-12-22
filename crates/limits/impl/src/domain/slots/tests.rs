@@ -34,8 +34,11 @@ fn a_limit_that_changed_its_meter_goes_on() {
 fn a_meter_still_reported_or_still_read_did_not_move() {
     let both = [told("secondary", 40.0), told("primary", 41.0)];
     assert_eq!(moved(&[told("secondary", 40.0)], &both), []);
+    assert_eq!(moved(&both, &[told("primary", 41.0)]), [], "one of two went, and nothing came");
     let beside = [kept("secondary", (100, 301), 40.0), kept("primary", (300, 400), 41.0)];
     assert_eq!(moved_among(&beside), []);
+    let one_report = [kept("secondary", (100, 100), 40.0), kept("primary", (100, 100), 40.0)];
+    assert_eq!(moved_among(&one_report), []);
 }
 
 #[test]
@@ -53,6 +56,10 @@ fn only_like_windows_of_one_reset_are_one_limit() {
     assert_eq!(differs(|new| new.window.length_ms = Some(18_000_000)), []);
     assert_eq!(differs(|new| new.window.scope = Some("model".into())), []);
     assert_eq!(differs(|new| new.window.filed = Filed::Position(0)), []);
+    let by_place = Told { window: LimitWindow { filed: Filed::Position(0), ..meter("") }, read: read(1, 40.0) };
+    assert_eq!(moved(&[by_place], &[told("primary", 40.0)]), []);
+    let endless = |name| Told { read: Read { resets_at: None, ..read(1, 40.0) }, ..told(name, 40.0) };
+    assert_eq!(moved(&[endless("secondary")], &[endless("primary")]), []);
 }
 
 #[test]

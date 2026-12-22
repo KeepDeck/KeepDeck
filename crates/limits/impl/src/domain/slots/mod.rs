@@ -9,7 +9,8 @@
 //! - same agent, same length, same scope;
 //! - their resets lie less than a minute apart;
 //! - the old one is over: missing from the whole report that brought the new
-//!   one, or, of what was kept, with no reading after the new one's first;
+//!   one, or, of what was kept, with none as late as the new one's first: two
+//!   read at one instant come from one report;
 //! - the new reading is not lower by more than [`MOVED_FALL`];
 //! - it is the only one that fits, and so is the old one. Of two that fit,
 //!   neither is joined.
@@ -66,7 +67,7 @@ pub fn moved(held: &[Told], reported: &[Told]) -> Vec<Move> {
 /// joined here.
 pub fn moved_among(kept: &[Kept]) -> Vec<Move> {
     let fits = |old: &Kept, new: &Kept| {
-        old.last.at <= new.first.at && continues((&old.window, &old.last), (&new.window, &new.first))
+        old.last.at < new.first.at && continues((&old.window, &old.last), (&new.window, &new.first))
     };
     pairs(kept, kept, fits)
         .into_iter()

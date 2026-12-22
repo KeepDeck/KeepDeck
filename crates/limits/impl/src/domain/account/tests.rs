@@ -84,6 +84,25 @@ fn whichever_lands_first_the_account_is_the_same() {
 }
 
 #[test]
+fn a_window_as_old_as_a_whole_statement_is_left_as_it_was() {
+    let held = whole(10, vec![a(1.0, 10)]);
+    assert_eq!(uses(&merged(Some(&held), whole(10, vec![]))), [(Some("a"), 1.0)], "read as late, it stays");
+    assert_eq!(uses(&merged(Some(&held), partial(10, vec![b(5.0, 10)]))), [(Some("a"), 1.0)], "read as late, it does not join");
+}
+
+#[test]
+fn the_account_names_the_pane_of_its_newest_report() {
+    let from = |name: &str, at| {
+        let account = Account::Reported { windows: vec![a(1.0, at)], extra: None, at, pane: Some(name.into()) };
+        Known { account, stated_at: Some(at) }
+    };
+    for reports in [vec![from("old", 10), from("new", 20)], vec![from("new", 20), from("old", 10)]] {
+        let Account::Reported { pane, .. } = folded(reports).account else { panic!("reported") };
+        assert_eq!(pane.as_deref(), Some("new"));
+    }
+}
+
+#[test]
 fn extra_usage_is_merged_as_a_window_is() {
     let with = |at: i64, stated: bool, amount: Option<(f64, i64)>| {
         let account =
@@ -125,6 +144,8 @@ fn a_meter_waits_beside_an_account_told_wholly_by_order() {
     assert_eq!(uses(&merged(Some(&by_order), partial(20, vec![a(2.0, 20)]))), [(None, 1.0)]);
     assert_eq!(uses(&merged(Some(&by_order), whole(20, vec![a(2.0, 20)]))), [(Some("a"), 2.0)]);
     assert_eq!(uses(&merged(Some(&whole(10, vec![])), partial(20, vec![a(2.0, 20)]))), [(Some("a"), 2.0)]);
+    let both = whole(10, vec![window(None, 1.0, 10), b(5.0, 10)]);
+    assert_eq!(uses(&merged(Some(&both), partial(20, vec![a(2.0, 20)]))), [(None, 1.0), (Some("b"), 5.0), (Some("a"), 2.0)]);
 }
 
 #[test]
