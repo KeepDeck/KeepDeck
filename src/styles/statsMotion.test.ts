@@ -16,4 +16,11 @@ describe("what moves in the stats styles", () => {
     expect(all.map(({ name }) => name)).toEqual(expect.arrayContaining(["stats-achievement-breathe", "streak-coal"]));
     expect(all.filter(({ body }) => body.includes("box-shadow")).map(({ name }) => name)).toEqual([]);
   });
+
+  it("never runs backwards: WebKit draws such a motion itself, every frame", () => {
+    const animations = sheets.flatMap((file) => [...readStyles(file).matchAll(/animation(?:-direction)?:[^;}]+/g)].map(([said]) => said));
+    // Read at all, and the one that used to among them.
+    expect(animations.some((said) => said.includes("streak-core 0.72s"))).toBe(true);
+    expect(animations.filter((said) => /reverse/.test(said))).toEqual([]);
+  });
 });

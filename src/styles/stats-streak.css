@@ -129,9 +129,12 @@
   transform-origin: 50% 79.15%;
 }
 
+/* The hot core shrinks first where the outer one grows: it is one turn ahead.
+   Said as a head start and not as `alternate-reverse`, which WebKit does not
+   hand to the system: the page would draw the whole mark anew every frame. */
 .stats__streak-hot {
   fill: #fff7d6;
-  animation: streak-core 0.72s ease-in-out infinite alternate-reverse;
+  animation: streak-core 0.72s ease-in-out -0.72s infinite alternate;
   transform-origin: 50% 77.08%;
 }
 
