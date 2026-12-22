@@ -185,6 +185,13 @@ export function VirtualList<T>({
   // The fold's hand-offs reach it through a ref: the anchoring is set up
   // before the fold, which needs the layout the window lays out.
   const foldRef = useRef<ReturnType<typeof useFoldMotion<T>> | null>(null);
+  /** The heading of `level` over item `index`, by its own index; -1 with
+   * none there, or for that heading itself. */
+  const headingOver = (level: number, index: number) => {
+    const heading = headingIndexAt(items, index, (one) => sticky.slice(0, level + 1).some(({ heads }) => heads(one)));
+    return heading >= 0 && heading < index && sticky[level].heads(items[heading]) ? heading : -1;
+  };
+  const pinnedHeightRef = useRef<(level: number, heading: number) => number | null>(() => null);
   const rowWindow = useRowWindow({
     rows: items,
     keyOf: itemKey,
@@ -193,9 +200,10 @@ export function VirtualList<T>({
     coveredTop: (index, heightOf) =>
       sticky.reduce((covered, { height }, at) => {
         if (height !== undefined) return covered + height;
-        const heading = headingIndexAt(items, index, (one) => sticky.slice(0, at + 1).some(({ heads }) => heads(one)));
-        // Under a heading of this very level, and not that heading itself.
-        return heading >= 0 && heading < index && sticky[at].heads(items[heading]) ? covered + heightOf(heading) : covered;
+        const heading = headingOver(at, index);
+        // One shown there is as tall as it stands; else as its own item was
+        // measured, or is guessed to be until it is drawn.
+        return heading < 0 ? covered : covered + (pinnedHeightRef.current(at, heading) ?? heightOf(heading));
       }, 0),
     holdKey: marks.held,
     holdWalk: (from, to) => foldRef.current?.takeWalk(from, to) ?? false,
@@ -217,7 +225,15 @@ export function VirtualList<T>({
   // A focused row scrolled out keeps the keyboard's place on the list.
   useFocusHandoff(scrollRef);
 
-  const { atEnd, reveal, revealEnd } = rowWindow;
+  const { atEnd, revealEnd } = rowWindow;
+  /** The item just revealed right below its headings, until they are drawn
+   * over it. One that stands lower needs no more. */
+  const revealed = useRef<{ items: readonly T[]; index: number; at?: "start" } | null>(null);
+  const reveal = (index: number, at?: "start") => {
+    const covered = rowWindow.reveal(index, at);
+    const top = (rowWindow.rowOf(index)?.start ?? 0) - (scrollRef.current?.scrollTop ?? 0);
+    revealed.current = top <= covered + 1 ? { items, index, at } : null;
+  };
   useFollowEnd(scrollRef, followEnd, items, itemKey, marks.eased, revealEnd, onFootChange);
   useEffect(() => {
     if (atEnd) onReachEnd?.();
@@ -262,6 +278,23 @@ export function VirtualList<T>({
     frame ? frame.occupancy : rowWindow.items,
     sticky.map(({ height, heads }) => ({ height, heads: (index) => heads(items[index]) })),
   );
+
+  pinnedHeightRef.current = (level, heading) => {
+    const first = pinned.firsts[level] ?? -1;
+    return first >= 0 && (first === heading || headingOver(level, first) === heading) ? pinned.heightOf(level) : null;
+  };
+  // An item revealed under a heading never drawn stopped below its guessed
+  // height; once that heading is pinned, it is shown again by the true one.
+  useLayoutEffect(() => {
+    const last = revealed.current;
+    if (last === null) return;
+    if (last.items === items) {
+      const over = sticky.flatMap(({ height }, level) => (height === undefined ? [[level, headingOver(level, last.index)] as const] : [])).filter(([, heading]) => heading >= 0);
+      if (over.some(([level, heading]) => pinnedHeightRef.current(level, heading) === null)) return;
+      if (over.length > 0) rowWindow.reveal(last.index, last.at);
+    }
+    revealed.current = null;
+  });
 
   const { layerRef } = pinned;
   const layerRefs = useMemo(() => Array.from({ length: sticky.length }, (_, at) => layerRef(at)), [layerRef, sticky.length]);

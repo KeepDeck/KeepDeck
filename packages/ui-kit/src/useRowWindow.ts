@@ -70,8 +70,9 @@ export interface RowWindow {
   measure(element: HTMLElement | null): void;
   /** Scroll just enough to show row `index` — nothing when it is in view
    * already — or, asked for its `start`, until its top is the view's.
+   * Returns the room at the top it was kept out of (`coveredTop`).
    * Mounted or not: the window owns the offsets. */
-  reveal(index: number, at?: "start"): void;
+  reveal(index: number, at?: "start"): number;
   /** Scroll the last row's foot to the viewport's foot. */
   revealEnd(): void;
   /** Take the height of every row drawn as it is now. One whose content
@@ -183,6 +184,7 @@ export function useRowWindow<Row>({
       covered.current = latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0;
       virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
       virtualizer.scrollToIndex(index, { align: at ?? "auto" });
+      return covered.current;
     },
     // The instance is stable for the mount, so the callback is too.
     [virtualizer],

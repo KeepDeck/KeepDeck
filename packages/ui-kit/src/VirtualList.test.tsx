@@ -1444,6 +1444,30 @@ describe("VirtualList with headings of two levels", () => {
     expect([pinned(), room()]).toEqual([["group 2", ""], `${2 * H + 10}px`]);
   });
 
+  it("reveals a row below a heading that turns out taller than its guess, and is not pulled back there later", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    const tall = 2 * H + 8;
+    Object.defineProperty(layer("inner"), "offsetHeight", { get: () => (layer("inner").textContent === "work 2a" ? tall : H) });
+    const under = at("row 2a14") - H - tall;
+    render("row 2a14");
+    await scrollTo(list().scrollTop);
+    expect([pinned(), list().scrollTop]).toEqual([["group 2", "work 2a"], under]);
+    // The person goes on from there, then where the row is under it again.
+    await scrollTo(under + 100);
+    await scrollTo(under + 10);
+    expect(list().scrollTop).toBe(under + 10);
+
+    // One brought in at the foot is no such row, whatever heads the view.
+    await scrollTo(0);
+    render("row 2a4");
+    const foot = at("row 2a4") + H - 200;
+    await scrollTo(list().scrollTop);
+    expect(list().scrollTop).toBe(foot);
+    await scrollTo(at("row 2a4") - H - 5);
+    expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a4") - H - 5]);
+  });
+
   it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {
     render();
     await scrollTo(at("row 3b5"));

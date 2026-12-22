@@ -33,7 +33,7 @@ export function usePinnedHeadings(
   scrollRef: RefObject<HTMLElement | null>,
   rows: readonly PinnedRow[],
   levels: readonly PinnedLevel[],
-): { firsts: readonly number[]; layerRef: (level: number) => (layer: HTMLDivElement | null) => void } {
+): { firsts: readonly number[]; heightOf: (level: number) => number; layerRef: (level: number) => (layer: HTMLDivElement | null) => void } {
   const layers = useRef<(HTMLDivElement | null)[]>([]);
   const [firsts, setFirsts] = useState<readonly number[]>(() => levels.map(() => -1));
   const latest = useRef({ rows, levels });
@@ -92,5 +92,7 @@ export function usePinnedHeadings(
     },
     [],
   );
-  return { firsts, layerRef };
+  /** How tall a level stands on the page, by what it shows. */
+  const heightOf = useCallback((level: number) => layers.current[level]?.offsetHeight ?? 0, []);
+  return { firsts, heightOf, layerRef };
 }
