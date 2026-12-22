@@ -59,7 +59,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
   describe("what a session spent", () => {
     interface Call {
       id: string;
-      tokens: Partial<Record<"input" | "cacheRead" | "cacheWrite" | "output", number>>;
+      tokens: Omit<Spent, "calls">;
       /** A running total since then, not a call. */
       began?: number;
     }
@@ -90,9 +90,9 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       const d = await open();
       const { paneId, session } = await agentFollowed(d);
       expect(d.usage.spent(session)).toEqual({ calls: 0 });
-      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, cacheRead: 40, cacheWrite: 7, output: 20 } }]));
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, cacheRead: 40, cacheWrite: 7, cacheWrite1h: 9, output: 20, reasoning: 5 } }]));
       await until("the call is counted", () => d.usage.spent(session).calls > 0);
-      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 100, cacheRead: 40, cacheWrite: 7, output: 20 });
+      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 100, cacheRead: 40, cacheWrite: 7, cacheWrite1h: 9, output: 20, reasoning: 5 });
     });
 
     it("counts a file read whole again only for what it did not hold before", async () => {
@@ -136,12 +136,12 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       const d = await open();
       const { paneId, session } = await agentFollowed(d);
       const began = now();
-      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
-      await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, output: 2 } }]));
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20, reasoning: 8 } }]));
+      await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, cacheWrite1h: 50, output: 2 } }]));
       await until("both calls are counted", () => d.usage.spent(session).calls === 2);
-      await writes(d, paneId, line([{ id: "total", tokens: { input: 130, cacheRead: 40, output: 26 }, began }]));
+      await writes(d, paneId, line([{ id: "total", tokens: { input: 130, cacheRead: 40, cacheWrite1h: 60, output: 26, reasoning: 8 }, began }]));
       await until("the total is set against them", () => d.usage.spent(session).input !== 100);
-      const spent = { calls: 2, input: 130, cacheRead: 40, output: 26 };
+      const spent = { calls: 2, input: 130, cacheRead: 40, cacheWrite1h: 60, output: 26, reasoning: 8 };
       expect(d.usage.spent(session)).toEqual(spent);
       await d.closeAgent(paneId);
       const next = await again(d, how);
@@ -165,6 +165,20 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       expect(await next.upAndBound(paneId)).toBe(session);
       await until("the file is read again", () => next.usage.spent(session).calls > 1);
       await hasSpent(next, paneId, session, { calls: 2, input: 146, output: 25 });
+    });
+
+    it("counts hour-long cache writes once, whether or not a running total tells them apart", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      const began = now();
+      await writes(d, paneId, line([{ id: "a", tokens: { cacheWrite: 10, cacheWrite1h: 50, output: 1 } }]));
+      // The call's own 60, all told as five-minute ones: nothing beside it.
+      await writes(d, paneId, line([{ id: "total", tokens: { cacheWrite: 60, output: 1 }, began }]));
+      await writes(d, paneId, line([{ id: "b", tokens: { cacheWrite1h: 5, output: 1 } }]));
+      // Now it tells them apart, and holds 30 hour-long ones no call shows.
+      await writes(d, paneId, line([{ id: "total", tokens: { cacheWrite: 10, cacheWrite1h: 85, output: 2 }, began }]));
+      await until("the total is set against its calls", () => (d.usage.spent(session).cacheWrite1h ?? 0) > 55);
+      await hasSpent(d, paneId, session, { calls: 2, cacheWrite: 10, cacheWrite1h: 85, output: 2 });
     });
 
     it("does not count the calls a new conversation's file held before it", async () => {

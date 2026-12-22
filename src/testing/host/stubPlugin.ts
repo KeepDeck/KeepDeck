@@ -217,7 +217,14 @@ function stubAccount(limits: unknown, at: number): AccountUsage | null {
 /** What a stub's call says it spent: a class it does not name, nothing. */
 function stubTokens(said: Record<string, unknown>): CallTokens {
   const count = (kind: string) => (typeof said[kind] === "number" ? said[kind] : 0);
-  return { input: count("input"), cacheRead: count("cacheRead"), cacheWrite: count("cacheWrite"), output: count("output") };
+  return {
+    input: count("input"),
+    cacheRead: count("cacheRead"),
+    cacheWrite: count("cacheWrite"),
+    cacheWrite1h: count("cacheWrite1h"),
+    output: count("output"),
+    reasoning: count("reasoning"),
+  };
 }
 
 /** The calls a stub names, made at the record's own time: each by its id
