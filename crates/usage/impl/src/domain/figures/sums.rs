@@ -199,6 +199,16 @@ pub mod fixtures {
         }
     }
 
+    /// The same row, of another agent.
+    pub fn agent(agent: &str, entry: Entry) -> Entry {
+        Entry { session: Arc::new(Session { agent: agent.into(), id: entry.session.id.clone() }), ..entry }
+    }
+
+    /// The same row, in another workspace.
+    pub fn workspace(id: &str, entry: Entry) -> Entry {
+        Entry { workspace: Arc::new(Identity::Token { id: id.into() }), ..entry }
+    }
+
     pub fn unpriced(at: i64, session: &str, tokens: Classes<f64>) -> Entry {
         Entry { cost: None, model: Some(Model { key: "acme/new".into(), name: None }), ..entry(at, session, tokens) }
     }

@@ -6,9 +6,15 @@
 //! - [`spans`] — the time a period is, what it is compared with, and how
 //!   long an answer holds;
 //! - [`sums`] — how anything is added up;
-//! - [`compare`] — whether two sums can be compared, and how they do.
+//! - [`compare`] — whether two sums can be compared, and how they do;
+//! - [`groups`] — by what it was spent on or by whom;
+//! - [`timeline`] — step by step;
+//! - [`answer`] — the questions answered from one state of the ledger.
 
+pub mod answer;
 pub mod ask;
 pub mod compare;
+pub mod groups;
 pub mod spans;
 pub mod sums;
+pub mod timeline;
