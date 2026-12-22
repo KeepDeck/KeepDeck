@@ -6,6 +6,7 @@ use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
 
 use super::super::*;
 use crate::domain::frame::TextPoint;
+use crate::domain::jumps;
 use crate::domain::layout::Measure;
 use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
@@ -919,6 +920,105 @@ fn a_page_of_no_rows_leaves_the_jump_and_what_is_owed_but_not_a_hit_to_show() {
         assert_eq!((paged.jump, paged.by), (Some(0.5), 3.0));
         assert_eq!(paged.reveal, None);
     }
+}
+
+/// The views drawn whole.
+fn draws(effects: &[Effect]) -> usize {
+    let whole = |effect: &&Effect| matches!(effect, Effect::Draw(_));
+    effects.iter().filter(whole).count()
+}
+
+#[test]
+fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
+    for held in [false, true] {
+        for shown in [pinned(100), Position::Follow] {
+            let (mut views, wanted) = dragged(SIZE, shown);
+            views.rows.get_mut(&V).expect("shown").owed = 3.0;
+            // Output the view does not show while it waits.
+            let waiting = draw_of(&on(&mut views, Event::Changed { at: ms(0) }));
+            assert_eq!(waiting.jump, Some(0.5));
+            on(&mut views, Event::Undrawn { view: V });
+            on(&mut views, Event::Held(held));
+
+            let refused = Event::Jumped {
+                wanted,
+                answer: jump::Answer::Refused,
+            };
+            let before = views.clone();
+            let mut effects = on(&mut views, refused.clone());
+            let told = jump::told(&before, &views);
+            assert_eq!(told, [jumps::Event::Unwanted(V)], "no count anew");
+            if held {
+                assert_eq!(draws(&effects), 0, "the update's end draws it");
+                on(&mut views, Event::Held(false));
+                effects = on(&mut views, Event::Changed { at: ms(1) });
+            }
+            assert_eq!(draws(&effects), 1, "{effects:?}");
+            let draw = draw_of(&effects);
+            assert_eq!((draw.jump, draw.position, draw.by), (None, shown, 3.0));
+
+            // The same answer, another one and the jump's frame come late.
+            assert!(on(&mut views, refused).is_empty());
+            let placed = Event::Jumped {
+                wanted,
+                answer: jump::Answer::Placed(jump::Place::Oldest),
+            };
+            assert!(on(&mut views, placed).is_empty());
+            assert!(stand(&mut views, &waiting, pinned(0)).is_empty());
+
+            stand(&mut views, &draw, pinned(50));
+            let paged = draw_of(&on(&mut views, page(Page::Up)));
+            assert_eq!((paged.jump, paged.position), (None, pinned(50)));
+            assert_eq!(paged.by, -23.0 * ROW_PT, "what it owed is spent");
+        }
+    }
+}
+
+/// The program goes to the alternate screen in an update still open, which
+/// the views are told only as it ends.
+#[test]
+fn a_jump_refused_as_the_screens_switch_leaves_the_view_its_place_on_the_main_one() {
+    let buffer = |alt| Event::Buffer {
+        alt,
+        history: History {
+            first: LineNo(0),
+            live: LineNo(200),
+            wipes: 0,
+            lost: false,
+        },
+        at: ms(1),
+    };
+    let (mut views, _) = dragged(SIZE, pinned(100));
+    on(&mut views, buffer(false));
+    on(&mut views, Event::Changed { at: ms(1) });
+    views.rows.get_mut(&V).expect("shown").owed = 3.0;
+    on(&mut views, Event::Held(true));
+    views.observe(seating::Screen {
+        alt: true,
+        wipes: 0,
+        pending: false,
+        cols: 80,
+        rows: 24,
+    });
+    let wanted = views.wanted(V).expect("the switch is not told yet");
+    let refused = Event::Jumped {
+        wanted,
+        answer: jump::Answer::Refused,
+    };
+    assert_eq!(draws(&on(&mut views, refused.clone())), 0);
+
+    on(&mut views, Event::Held(false));
+    assert_eq!(draws(&on(&mut views, buffer(true))), 0);
+    let effects = on(&mut views, Event::Changed { at: ms(2) });
+    assert_eq!(draws(&effects), 1);
+    let draw = draw_of(&effects);
+    assert_eq!((draw.jump, draw.position), (None, Position::Follow));
+    assert!(on(&mut views, refused).is_empty(), "late");
+    stand(&mut views, &draw, Position::Follow);
+
+    on(&mut views, buffer(false));
+    let back = draw_of(&on(&mut views, Event::Changed { at: ms(3) }));
+    assert_eq!((back.jump, back.position, back.by), (None, pinned(100), 3.0));
 }
 
 // ---- the strip a scrollbar over the grid takes ----

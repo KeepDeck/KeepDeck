@@ -8,7 +8,7 @@ use std::time::Duration;
 use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
 
 use super::corners::Missing;
-use super::jump::Landed;
+use super::jump::{Landed, Wanted};
 use super::published::Published;
 use super::relative::{self, Tail, Walked};
 use super::revealing;
@@ -51,6 +51,9 @@ pub(crate) enum Outcome {
     Absolute,
     Ready(Seated),
     Need { need: Need, progress: Progress },
+    /// The row its jump chose cannot be told: what it waited for is to be
+    /// answered so ([`Answer::Refused`](super::jump::Answer::Refused)).
+    Refused(Wanted),
 }
 
 impl<P: Into<Progress>> From<Walked<P>> for Outcome {
@@ -447,10 +450,7 @@ impl Views {
                 Landed::Seat(walked) => return Some(walked.into()),
                 Landed::Unanswered if alt => {}
                 Landed::Unanswered => return None,
-                Landed::Refused => {
-                    self.refuse(draw.view);
-                    return None;
-                }
+                Landed::Refused => return self.wanted(draw.view).map(Outcome::Refused),
             }
         }
         let reveals = draw.reveal.is_some() || draw.stays_revealed();
@@ -468,6 +468,7 @@ impl Views {
             return Some(walked.into());
         }
         let jump = &mut row.jump;
+        let mut refused = false;
         let stand = |progress: Option<relative::Progress>| {
             let landed = jump
                 .as_mut()
@@ -476,15 +477,18 @@ impl Views {
                 Some(Landed::Seat(walked)) => return Some(walked),
                 Some(Landed::Unanswered) => return None,
                 Some(Landed::Refused) => {
-                    // The hit is shown from where the view stands instead.
-                    *jump = None;
-                    None
+                    refused = true;
+                    return None;
                 }
                 None => progress,
             };
             Some(relative::stand(screen, draw, wipes, tail, progress, at_hand))
         };
-        revealing::seat(screen, draw, wipes, shown, revealed, stand).map(Outcome::from)
+        let walked = revealing::seat(screen, draw, wipes, shown, revealed, stand);
+        if refused {
+            return self.wanted(draw.view).map(Outcome::Refused);
+        }
+        walked.map(Outcome::from)
     }
 
     pub(crate) fn stamp(&self, screen: &RenderView<'_>, wipes: u64) -> Stamp {

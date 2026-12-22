@@ -1,7 +1,7 @@
 use keepdeck_fsm::Work;
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal_api::{HoleForm, StageArea};
-use keepdeck_vt::{LineNo, Palette, Setup, VtEmulator};
+use keepdeck_vt::{ExactStep, LineNo, Palette, Setup, VtEmulator};
 
 use super::*;
 use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
@@ -1082,6 +1082,97 @@ fn a_thumb_s_jump_stands_the_view_as_far_down_the_rows_owing_nothing() {
     assert_eq!(line_of(jump(0.5, -7.0)), Some((10, 0.0)));
     assert_eq!(jump(1.0, 0.0), Position::Follow);
     assert_eq!(line_of(jump(-3.0, 0.0)), Some((0, 0.0)));
+}
+
+/// `V`, one row high at line 3 and owing 2 points, its thumb dragged `down`
+/// the rows of `em`: the views, what they waited for and its draw at the row
+/// chosen.
+fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::Wanted, Draw) {
+    let one = Grid { cols: 4, rows: 1 };
+    let mut views = measured(one);
+    let effects = on(&mut views, laid(vec![(V, one)]));
+    seated(&mut views, &effects, pinned(3, 0.0));
+    views.observe(seating::Screen {
+        alt: false,
+        wipes: em.wipes(),
+        pending: false,
+        cols: 4,
+        rows: 2,
+    });
+    let row = views.rows.get_mut(&V).expect("shown");
+    row.jump = Some(jump::Intent::to(down));
+    row.owed = 2.0;
+    row.reveal = reveal;
+    let wanted = views.wanted(V).expect("a height to wait for");
+    let screen = em.view_for_step(4);
+    let mut height = screen.exact_height().expect("a history to count");
+    let ExactStep::Done(rows) = screen.count_exact(&mut height) else {
+        panic!("so few lines are one portion");
+    };
+    let place = views.place(&wanted, &rows).expect("a row chosen");
+    assert!(matches!(place, jump::Place::Row(_)), "{place:?}");
+    let answer = jump::Answer::Placed(place);
+    let draw = draw_of(&on(&mut views, Event::Jumped { wanted, answer }), V);
+    assert_eq!(draw.jump, Some(down));
+    (views, wanted, draw)
+}
+
+#[test]
+fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood() {
+    // Row 19 of 21, still live; the shorter screen has none at its place.
+    let em = twenty(100);
+    let mut other = emulator(100);
+    print(&mut other, 0..10);
+    other.close_frame();
+    let hit = Reveal {
+        point: TextPoint {
+            line: LineNo(5),
+            col: 0,
+        },
+        from: None,
+    };
+    for reveal in [None, Some(hit)] {
+        let (mut views, wanted, draw) = chosen(&em, 0.95, reveal);
+        let screen = other.view_for_step(4);
+        let stamp = views.stamp(&screen, other.wipes());
+        let Some(seating::Outcome::Refused(refused)) =
+            views.seat_frame(&screen, &draw, stamp, other.wipes())
+        else {
+            panic!("no row to stand at");
+        };
+        assert_eq!(refused, wanted);
+        on(&mut views, Event::Undrawn { view: V });
+
+        let answer = jump::Answer::Refused;
+        let effects = on(&mut views, Event::Jumped { wanted, answer });
+        assert_eq!(drawn(&effects), [V]);
+        let shown = draw_of(&effects, V);
+        assert_eq!((shown.jump, shown.reveal), (None, draw.reveal));
+        assert_eq!((shown.position, shown.by), (pinned(3, 0.0), 2.0));
+        assert_eq!(views.wanted(V), None, "not looked for again");
+        assert!(on(&mut views, Event::Jumped { wanted, answer }).is_empty());
+    }
+}
+
+#[test]
+fn a_row_that_left_takes_the_jump_to_the_oldest_one_held() {
+    let mut em = twenty(30);
+    let (mut views, _, draw) = chosen(&em, 0.1, None);
+    // Row 2, printed over until it leaves.
+    let mut next = 20;
+    while em.view().first() <= LineNo(2) {
+        print(&mut em, next..next + 1);
+        em.close_frame();
+        next += 1;
+    }
+    let screen = em.view_for_step(4);
+    let stamp = views.stamp(&screen, em.wipes());
+    let Some(seating::Outcome::Ready(at)) =
+        views.seat_frame(&screen, &draw, stamp, em.wipes())
+    else {
+        panic!("a row that left is no refusal");
+    };
+    assert_eq!(line_of(at.position), Some((screen.first().0, 0.0)));
 }
 
 #[test]

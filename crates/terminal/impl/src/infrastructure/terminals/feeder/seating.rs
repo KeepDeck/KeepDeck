@@ -11,6 +11,7 @@ use crate::domain::frame::shown::{Painted, Shown, Whole};
 use crate::domain::frame::{self, Overlay, Prepared};
 use crate::domain::search::{live_text, Hit, Tints};
 use crate::domain::theme::TerminalTheme;
+use crate::domain::views::jump::Answer;
 use crate::domain::views::published::{Origin, Published};
 use crate::domain::views::seating::{Miss, Outcome, Screen, Seat};
 use crate::domain::views::tinting::Laid;
@@ -270,6 +271,13 @@ impl Feeder {
             Outcome::Ready(seated) => seated,
             Outcome::Need { need, progress } => {
                 self.request_frame_read(draw.view, draw.attempt, need, Some(progress), None, queue);
+                return None;
+            }
+            // Before anything else queued, so no other draw looks for the
+            // same row again.
+            Outcome::Refused(wanted) => {
+                let answer = Answer::Refused;
+                queue.push_front(Step::Views(views::Event::Jumped { wanted, answer }));
                 return None;
             }
         };

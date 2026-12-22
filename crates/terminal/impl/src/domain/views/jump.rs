@@ -8,7 +8,7 @@
 //! ([`Views::wanted`]); what changed of that from one state to the next is
 //! told to the queue of counts ([`told`]).
 
-use keepdeck_fsm::{stay, to, Next};
+use keepdeck_fsm::{stay, Next};
 use keepdeck_vt::{ExactRows, ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
 
 use super::relative::{self, Progress, Walked};
@@ -98,7 +98,8 @@ pub(super) enum Landed {
     Seat(Walked<Progress>),
     /// Its height is not counted yet.
     Unanswered,
-    /// Its row cannot be told.
+    /// Its row cannot be told: the view is to be answered so
+    /// ([`Answer::Refused`]).
     Refused,
 }
 
@@ -215,7 +216,8 @@ pub enum Place {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Placed(Place),
-    /// It cannot be told: the view stays as it is shown.
+    /// The height, or the row chosen by it, cannot be told: the view is
+    /// shown where it stands.
     Refused,
 }
 
@@ -265,26 +267,13 @@ impl Views {
             .and_then(|row| row.jump)
             .is_some_and(|intent| intent.found.is_some())
     }
-
-    /// Ends `view`'s jump as its row cannot be told, outside an update: the
-    /// view has another target then, which nothing draws yet.
-    pub(super) fn refuse(&mut self, view: ViewId) {
-        let attempt = self.attempt();
-        if let Some(row) = self.rows.get_mut(&view) {
-            row.jump = None;
-            row.renew(attempt);
-            row.read = FrameRead::Idle;
-            row.corners.forgive();
-            row.tinting.forgive();
-        }
-    }
 }
 
 /// The exact height's `answer` to `wanted`: a place is kept with the intent,
 /// for the same attempt, and the view drawn there — by the screen's change
-/// that ends it while an update is held. A refusal ends the intent alone,
-/// with nothing drawn and what the view owes still owed, but for a hit that
-/// waited to be shown from there: it is shown from where the view stands.
+/// that ends it while an update is held. A refusal ends the intent alone and
+/// draws the view the same way, where it stands and owing what it did: what
+/// was printed while it waited, or the hit that waited with it, is shown.
 pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Views, Effect> {
     if state.wanted(wanted.view) != Some(wanted) {
         // Of another share, width, attempt or screen, or of no wait at all.
@@ -296,11 +285,7 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     };
     let Answer::Placed(place) = answer else {
         row.jump = None;
-        return if row.reveal.is_some() {
-            next.drawn([wanted.view])
-        } else {
-            to(next)
-        };
+        return next.drawn([wanted.view]);
     };
     row.jump = Some(Intent {
         down: wanted.down,

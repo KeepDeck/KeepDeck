@@ -13,20 +13,24 @@ use std::time::{Duration, Instant};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
 use keepdeck_vt::{
-    pack, LineNo, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction,
+    pack, LineNo, Mods, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction,
     WindowBoundary, WindowFacts, WindowOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
 use crate::domain::clipboard::Turns;
 use crate::domain::display::ScrollerStyle;
+use crate::domain::frame::Thumb;
+use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
+use crate::domain::pointer::{Action, Button, Hit, Pointer};
 use crate::domain::spilling::{Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
+use crate::domain::theme::Rgba;
 use crate::domain::views;
 use crate::domain::window::overload;
 use crate::infrastructure::packer::{
@@ -466,6 +470,87 @@ fn scrolled_up(feeder: &mut Feeder) {
         by: 10_000.0,
         at: Duration::ZERO,
     }));
+}
+
+/// [`VIEW`] at the bottom of a history longer than one portion of a count,
+/// its thumb dragged halfway: the first portion is counted, and the next
+/// waits in the inbox.
+fn counting(feeder: &mut Feeder) -> views::jump::Wanted {
+    feeder.handle(printed(lines(0..6_000)));
+    // The thumb is the lower 20 of the grid's 25 points, grabbed 15 below
+    // its top.
+    let thumb = Thumb {
+        top: 0.2,
+        height: 0.8,
+        shown: true,
+        color: Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    };
+    let position = views::Position::Follow;
+    for (action, y) in [(Action::Down, 20.0), (Action::Move, 17.5)] {
+        feeder.handle(Inbound::View(views::Event::Pointer {
+            view: VIEW,
+            pointer: Pointer {
+                at: CssPoint { x: 85.0, y },
+                button: Button::Left,
+                action,
+                clicks: 1,
+                mods: Mods::default(),
+            },
+            hit: Box::new(Hit {
+                text: None,
+                link: None,
+            }),
+            tracking: false,
+            seen: (action == Action::Down).then_some(views::Seen { thumb, position }),
+        }));
+    }
+    assert!(feeder.counted.is_some(), "more is left to count");
+    feeder.views.wanted(VIEW).expect("a height to wait for")
+}
+
+/// The Frames of `said`, each as its text.
+fn frames(said: &[Said]) -> Vec<String> {
+    said.iter()
+        .filter_map(|said| match said {
+            Said::Shown(frame) => Some(text(frame)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_refused_jump_shows_what_was_printed_while_it_waited_with_no_other_event() {
+    let (mut feeder, inbound, heard) = feeder();
+    let wanted = counting(&mut feeder);
+    let _ = said(&heard);
+    feeder.handle(printed(b"last".to_vec()));
+    assert!(frames(&said(&heard)).is_empty(), "the frame from before stays");
+    assert_eq!(feeder.views.wanted(VIEW), Some(wanted), "it waits on");
+
+    let answer = views::jump::Answer::Refused;
+    feeder.handle(Inbound::View(views::Event::Jumped { wanted, answer }));
+    let shown = frames(&said(&heard));
+    assert_eq!(shown, ["line 5996\nline 5997\nline 5998\nline 5999\nlast"]);
+    assert!(feeder.counted.is_none(), "its count is dropped");
+    // The portion that waited counts for no one now.
+    receive_all(&mut feeder, &inbound);
+    assert!(feeder.counted.is_none(), "and not begun again");
+    assert!(frames(&said(&heard)).is_empty(), "shown once");
+}
+
+#[test]
+fn a_screen_fallen_while_a_jump_is_counted_leaves_no_count_and_no_wait() {
+    let (mut feeder, _inbound, _) = feeder();
+    counting(&mut feeder);
+    assert!(feeder.guarded(|_| panic!("the screen falls, as this test asks")) == Flow::On);
+    assert!(feeder.screen.is_none(), "fallen");
+    assert!(feeder.counted.is_none());
+    assert_eq!(feeder.views.wanted(VIEW), None);
 }
 
 #[test]
