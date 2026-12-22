@@ -1,13 +1,11 @@
 import type { UsageRow } from "../history/event";
-import type { WindowReport } from "../reportJournal";
 import { localDayNumber, localDayStart, localWeekStart, shiftDay, type LocalDayNumber } from "../time";
 import { addUsage, emptyUsageTally, type UsageTally } from "./measure";
 import { inSpan, type Span } from "./period";
 
 /**
  * The Weekly report's folds: calendar weeks on the READER'S calendar
- * (Monday first), how the week's money fell across its days and hours, and
- * the highest limit readings seen inside it.
+ * (Monday first), and how the week's money fell across its days and hours.
  */
 
 export interface WeekSpans {
@@ -70,31 +68,4 @@ export function weekRhythm(rows: readonly UsageRow[], span: Span): WeekRhythm {
     if (hour !== undefined) addUsage(hour, row);
   }
   return { byWeekday, byHour };
-}
-
-/** A limit window's highest reading inside a span. */
-export interface WindowPeak {
-  /** The journal's series key. */
-  key: string;
-  report: WindowReport;
-}
-
-/**
- * The highest reading of every window the report journal holds inside the
- * span, the fullest first. Only what the journal still keeps: it holds a
- * window's readings for about one and a half of its lengths, so a past
- * week's 5-hour windows are gone — the caller says so rather than showing
- * nothing as zero.
- */
-export function windowPeaks(byKey: ReadonlyMap<string, readonly WindowReport[]>, span: Span): WindowPeak[] {
-  const peaks: WindowPeak[] = [];
-  for (const [key, reports] of byKey) {
-    let top: WindowReport | null = null;
-    for (const report of reports) {
-      if (!inSpan(report.reportedAt, span)) continue;
-      if (top === null || report.usedPct > top.usedPct) top = report;
-    }
-    if (top !== null) peaks.push({ key, report: top });
-  }
-  return peaks.sort((left, right) => right.report.usedPct - left.report.usedPct);
 }

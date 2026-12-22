@@ -99,6 +99,11 @@ export function localDayStart(day: LocalDayNumber): number {
   return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()).getTime();
 }
 
+/** The day's calendar date as the core reads it: "2026-12-22". */
+export function localDayName(day: LocalDayNumber): string {
+  return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
 /** The Monday that opens the reader's calendar week containing `day`. */
 export function localWeekStart(day: LocalDayNumber): LocalDayNumber {
   const mondayOffset = (new Date(day * DAY_MS).getUTCDay() + 6) % 7;

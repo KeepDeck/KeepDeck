@@ -1,5 +1,7 @@
-import { formatCountdown, type UsageWindow } from "../../domain/usage";
-import type { ProviderCardView, ProvidersView, ToneText } from "./providersView";
+import { formatCountdown } from "../../domain/usage";
+import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import type { ToneText } from "../usage/limitWords";
+import type { ProviderCardView, ProvidersView } from "./providersView";
 
 /**
  * The Overview's glance at the limits: every provider window as one line —
@@ -19,9 +21,9 @@ export interface GlanceWindowView {
   age: ToneText | null;
   label: string;
   percent: ToneText;
-  expired: boolean;
-  /** For the shared window bar, which colours itself. */
-  window: UsageWindow;
+  /** For the shared window bar, which colours itself, and whether it is
+   * over. */
+  window: WindowStanding;
   /** Time left to the reset, "reset" once it passed, empty when unknown. */
   reset: string;
   /** The forecast's warning, when it has one. */
@@ -42,14 +44,16 @@ export interface LimitsGlanceView {
   /** The door to the Limits tab. */
   link: string;
   providers: GlanceProviderView[];
-  /** Said instead when no provider has reported. */
+  /** Said instead when there is none to show. */
   empty: string | null;
 }
 
+/** `now` is the instant the cards were settled for. */
 export function limitsGlanceView(view: ProvidersView, now: number): LimitsGlanceView {
   const head = { title: "Limits now", link: "Limits →" };
+  if (view.kind === "loading") return { ...head, providers: [], empty: view.text };
   // A glance at windows: a card of Extra Usage alone has none to show.
-  const cards = view.kind === "empty" ? [] : view.cards.filter((card) => card.windows.length > 0);
+  const cards = view.kind === "cards" ? view.cards.filter((card) => card.windows.length > 0) : [];
   if (cards.length === 0) return { ...head, providers: [], empty: "No provider reports yet." };
   return { ...head, providers: cards.map((card) => glanceProvider(card, now)), empty: null };
 }
@@ -71,9 +75,8 @@ function glanceProvider(card: ProviderCardView, now: number): GlanceProviderView
         age: index === 1 ? stale : null,
         label: window.label,
         percent: window.percent,
-        expired: window.expired,
         window: window.window,
-        reset: window.expired ? "reset" : (formatCountdown(window.window.resetsAt, now) ?? ""),
+        reset: window.window.over ? "reset" : (formatCountdown(window.window.resetsAt, now) ?? ""),
         alarm: alarm === undefined ? null : { text: alarm.text, className: alarm.className },
       };
     }),

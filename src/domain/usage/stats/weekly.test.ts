@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { usageEvent } from "../history/event.testSupport";
-import type { WindowReport } from "../reportJournal";
 import { inZone } from "../time.testSupport";
-import { oldestWeekBack, weekRhythm, weekSpans, weeksBack, windowPeaks } from "./weekly";
+import { oldestWeekBack, weekRhythm, weekSpans, weeksBack } from "./weekly";
 
 const at = (iso: string) => new Date(iso).getTime();
 const NOW = at("2026-11-11T21:00:00+02:00"); // a Wednesday
@@ -71,24 +70,5 @@ describe("a week's rhythm", () => {
       expect(rhythm.byHour[14]).toMatchObject({ costUsd: 3, pricedEvents: 1, unpricedTokens: 100, tokensLessCacheReads: 200 });
       expect(rhythm.byHour.reduce((sum, bin) => sum + bin.costUsd, 0)).toBe(5);
     });
-  });
-});
-
-describe("limit peaks", () => {
-  const report = (usedPct: number, reportedAt: number): WindowReport => ({
-    agent: "claude", windowMinutes: 10_080, usedPct, reportedAt, resetsAt: null,
-  });
-
-  it("keeps each window's highest reading inside the span, the fullest first", () => {
-    const span = { from: 100, to: 200 };
-    const peaks = windowPeaks(
-      new Map([
-        ["week", [report(40, 120), report(97, 190), report(99, 250)]],
-        ["5h", [report(60, 150)]],
-        ["gone", [report(80, 50)]],
-      ]),
-      span,
-    );
-    expect(peaks.map((peak) => [peak.key, peak.report.usedPct])).toEqual([["week", 97], ["5h", 60]]);
   });
 });

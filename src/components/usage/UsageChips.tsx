@@ -1,58 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AGENT_FEATURE,
-  hasAgentFeature,
-  type AgentInfo,
-} from "../../domain/agents";
+import type { AgentInfo } from "../../domain/agents";
 import { DEFAULT_SETTINGS, type UsageDisplay } from "../../domain/settings";
-import { latestReportedAt, type AccountUsage } from "../../domain/usage";
-import { usageRingView } from "../../presentation/usageRingView";
+import { limitChips, type LimitChip } from "../../presentation/usage/limitChips";
+import { usageRingView } from "../../presentation/usage/usageRingView";
 import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { useUsagePanelAnchor } from "./useUsagePanelAnchor";
+import { useLimits } from "../../app/useLimits";
 import { useSettings } from "../../app/useSettings";
-import { useUsage } from "../../app/useUsage";
-import { useWindowReports } from "../../app/useWindowReports";
 import { UsagePanel } from "./UsagePanel";
 import { WindowValue } from "./WindowValue";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { Chip } from "../../ui/Chip";
 import { ProgressRing } from "../../ui/ProgressRing";
-import { useWallClock } from "../../ui/useWallClock";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
 /**
- * The top-bar usage cluster: one chip per ACCOUNT-LIMIT-capable agent with a
- * pane in the deck (immediately — "···" until data) or with a reported
- * account (persisted snapshots keep the bar full after a restart). Pane-only
- * telemetry belongs to pane headers / Usage statistics and never creates a
+ * The top-bar usage cluster: one chip per agent whose account limits are
+ * known or awaited (presentation/usage/limitChips.ts). Pane-only telemetry
+ * belongs to pane headers / Usage statistics and never creates a
  * limits chip. Calm by default — color only at the 60/80 thresholds. Clicking
  * a chip opens the anchored panel (the bell's manners) scoped to THAT provider: its
  * windows with client-side reset countdowns. A footer links to the separate
  * global statistics surface; mixing session lifetime into this account-limits
  * popover was the original source of the misleading OpenCode row.
  *
- * Which windows a chip shows (and in what order) is domain policy:
- * [`chipWindows`]/[`panelWindows`].
+ * Which windows a chip shows, and in what order, is
+ * presentation/usage/limitWindows.ts.
  */
 
-
 function UsageChip({
-  agent,
-  account,
+  chip: { agent, limits },
   display,
   now,
   onToggle,
   open,
 }: {
-  agent: AgentInfo;
-  /** Absent = a live agent still waiting for its first report ("···"). */
-  account: AccountUsage | undefined;
+  chip: LimitChip;
   display: UsageDisplay;
   now: number;
   onToggle: () => void;
   open: boolean;
 }) {
-  const view = usageRingView(agent.label, account, now, display);
+  const view = usageRingView(agent.label, limits, now, display);
   return (
     <Chip
       className={`usage-chip${view.stale ? " usage-chip--dim" : ""}`}
@@ -68,8 +57,8 @@ function UsageChip({
       <ProgressRing value={view.fill} tone={view.level}>
         <AgentGlyph icon={agent.icon} />
       </ProgressRing>
-      {view.window ? (
-        <WindowValue window={view.window} display={display} now={now} />
+      {view.value ? (
+        <WindowValue value={view.value} />
       ) : (
         <span className="usage-chip__na">···</span>
       )}
@@ -88,14 +77,16 @@ export function UsageChips({
   onOpenStats,
 }: {
   agents: AgentInfo[];
-  /** Agent ids with a pane in the deck — account-limit-capable ones earn a
-   * chip immediately, so that roster is stable and predictable. */
+  /** Agent ids with a pane in the deck. */
   liveAgents: ReadonlySet<string>;
   /** Leave account limits and open the global session-usage surface. */
   onOpenStats(): void;
 }) {
-  const { accounts } = useUsage();
-  const journal = useWindowReports();
+  const standing = useLimits();
+  const chips = useMemo(() => limitChips(agents, liveAgents, standing), [agents, liveAgents, standing]);
+  // The instant every countdown and age here is counted from: the limits are
+  // told anew twice a minute, and at each report.
+  const now = standing?.at ?? 0;
   // The SAME palette the Stats surfaces draw with — memoized here (the
   // owner), so the panel stays prop-driven and an agent wears one hue
   // everywhere. The catalog alone decides every hue the panel can look up
@@ -107,33 +98,13 @@ export function UsageChips({
   const [openProvider, setOpenProvider] = useState<string | null>(null);
   const rootRef = useRef<HTMLSpanElement>(null);
 
-  // Catalog order keeps the cluster stable. A chip exists for every
-  // ACCOUNT-LIMIT-capable agent WITH A PANE (immediately — "···" until data)
-  // and for every REPORTED account (persisted snapshots keep the bar populated
-  // after a restart, honestly aged). The "unavailable" arm has no producer.
-  const providers = agents.filter(
-    (agent) =>
-      (hasAgentFeature(agent.features, AGENT_FEATURE.accountUsage) &&
-        agent.usageAvailable === true &&
-        liveAgents.has(agent.id)) ||
-      accounts.get(agent.id)?.kind === "reported",
-  );
-
   // The open provider can lose its chip (pane closed, no reported account)
   // — close the panel rather than leaving an orphaned empty shell.
-  const providersKey = providers.map((a) => a.id).join("\n");
+  const openChip = chips.find((chip) => chip.agent.id === openProvider);
+  const orphaned = openProvider !== null && openChip === undefined;
   useEffect(() => {
-    if (openProvider !== null && !providersKey.split("\n").includes(openProvider)) {
-      setOpenProvider(null);
-    }
-  }, [openProvider, providersKey]);
-
-  // Countdowns and staleness drift with wall time — the shared slow-tick
-  // clock advances them. The newest report floors the clock: a report
-  // landing on a long-idle chip must never read as stale (or negative-aged)
-  // against a now that last ticked before it arrived.
-  const latestReport = useMemo(() => latestReportedAt(accounts.values()), [accounts]);
-  const now = useWallClock(latestReport);
+    if (orphaned) setOpenProvider(null);
+  }, [orphaned]);
 
   // Light-dismiss: any pointer press outside (or Escape) closes the panel.
   const open = openProvider !== null;
@@ -163,30 +134,26 @@ export function UsageChips({
     };
   }, [open]);
 
-  if (providers.length === 0) return null;
+  if (chips.length === 0) return null;
   return (
     <span className="usage" ref={rootRef}>
-      {providers.map((agent) => (
+      {chips.map((chip) => (
         <UsageChip
-          key={agent.id}
-          agent={agent}
-          account={accounts.get(agent.id)}
+          key={chip.agent.id}
+          chip={chip}
           display={display}
           now={now}
-          open={openProvider === agent.id}
+          open={openProvider === chip.agent.id}
           onToggle={() =>
-            setOpenProvider((current) => (current === agent.id ? null : agent.id))
+            setOpenProvider((current) => (current === chip.agent.id ? null : chip.agent.id))
           }
         />
       ))}
-      {open && openProvider !== null && (
+      {openChip && (
         <UsagePanel
-          providers={providers}
-          openProvider={openProvider}
-          accounts={accounts}
+          chip={openChip}
           display={display}
           now={now}
-          reportsByKey={journal.byKey}
           seriesColors={seriesColors}
           onOpenStats={onOpenStats}
           onClose={() => setOpenProvider(null)}

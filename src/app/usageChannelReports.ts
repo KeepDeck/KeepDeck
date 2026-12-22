@@ -15,7 +15,7 @@ export interface UsageReportRoutes {
  * still counts. The pane's live state lands in the store; the calls it made
  * go to the usage ledger, and the stores it names to the tail. */
 export function createUsageReportsLane(
-  { usage, attribution }: UsageLaneContext,
+  { usage, attribution, limits }: UsageLaneContext,
   routes: UsageReportRoutes,
 ): UsageLane {
   return createVerifiedPaneReports(attribution, {
@@ -23,6 +23,7 @@ export function createUsageReportsLane(
     subscribe: onUsageReport,
     apply: (paneId, payload) => {
       const carried = usage.report(paneId, payload);
+      if (carried?.claim) limits.claim(carried.claim);
       if (carried?.calls?.length) routes.book(paneId, carried.calls, carried.sessionId);
       if (carried?.links?.length) routes.link(paneId, carried.links, carried.sessionId);
     },

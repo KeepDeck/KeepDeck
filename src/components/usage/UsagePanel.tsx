@@ -1,17 +1,9 @@
 import type { CSSProperties } from "react";
-import type { AgentInfo } from "../../domain/agents";
 import type { UsageDisplay } from "../../domain/settings";
-import {
-  panelWindows,
-  windowLabel,
-  type AccountUsage,
-} from "../../domain/usage";
-import { extraUsageView, type ExtraUsageView } from "../../presentation/extraUsageView";
+import type { ExtraUsageView } from "../../presentation/usage/extraUsageView";
+import type { LimitChip } from "../../presentation/usage/limitChips";
+import { usagePanelView } from "../../presentation/usage/usagePanelView";
 import { seriesColorFor } from "../../presentation/usagePalette";
-import { panelWindowCaptions, reportedAgeCaption } from "../../presentation/usageView";
-import { type WindowReport } from "../../domain/usage/reportJournal";
-import { windowBurn } from "../../domain/usage/windowBurn";
-import { accountWindowForecasts } from "../../domain/usage/windowForecast";
 import { useSettingsWrite } from "../../app/useSettings";
 import { UsageBar, UsageWindowBar } from "./UsageWindowBar";
 import { WindowBurn } from "./WindowBurn";
@@ -20,27 +12,24 @@ import { WindowValue } from "./WindowValue";
 /**
  * The chips' anchored panel: one provider's windows with bars, their
  * lines (the run-out that beats the reset, and the reset) and the compact
- * burn sparkline. Extracted from UsageChips so the panel body
+ * burn sparkline, as presentation/usage/usagePanelView.ts settles them.
+ * Extracted from UsageChips so the panel body
  * is testable on its own and the chips file keeps one job.
  */
 export function UsagePanel({
-  providers,
-  openProvider,
-  accounts,
+  chip,
   display,
   now,
-  reportsByKey,
   seriesColors,
   onOpenStats,
   onClose,
   style,
 }: {
-  providers: AgentInfo[];
-  openProvider: string;
-  accounts: ReadonlyMap<string, AccountUsage>;
+  /** The chip that opened it: the agent, and its limits if reported. */
+  chip: LimitChip;
   display: UsageDisplay;
+  /** The instant the limits were judged at. */
   now: number;
-  reportsByKey: ReadonlyMap<string, readonly WindowReport[]>;
   /** The ledger-roster palette, owned by UsageChips. */
   seriesColors: ReadonlyMap<string, string>;
   onOpenStats(): void;
@@ -51,6 +40,7 @@ export function UsagePanel({
   style?: CSSProperties;
 }) {
   const updateSettings = useSettingsWrite();
+  const view = usagePanelView(chip, now, display);
   return (
     <div
       className="usage-panel"
@@ -72,78 +62,32 @@ export function UsagePanel({
           % {display}
         </button>
       </div>
-      {providers
-        .filter((agent) => agent.id === openProvider)
-        .map((agent) => {
-          const account = accounts.get(agent.id);
-          if (!account || account.kind !== "reported") {
-            return (
-              <div key={agent.id} className="usage-panel__section">
-                <div className="usage-panel__provider">
-                  <b>{agent.label}</b>
-                  <span className="usage-panel__ago">
-                    waiting for the first report
-                  </span>
-                </div>
-              </div>
-            );
-          }
-          // THE domain join of windows → series → forecasts; keyed by
-          // window object identity, so the panelWindows re-sort below still
-          // finds each row.
-          const rows = accountWindowForecasts(
-            agent.id,
-            account,
-            reportsByKey,
-            now,
-          );
-          return (
-            <div key={agent.id} className="usage-panel__section">
-              <div className="usage-panel__provider">
-                <b>{agent.label}</b>
-                <span className="usage-panel__ago">
-                  {reportedAgeCaption(account.reportedAt, now)}
-                </span>
-              </div>
-              {panelWindows(account).map((window, i) => {
-                // Same-object lookup into the join above cannot miss today
-                // (panelWindows re-sorts a copy of the ARRAY, not its
-                // elements) — but if that invariant ever breaks, drop the
-                // ROW, not the whole popover.
-                const row = rows.get(window);
-                if (!row) return null;
-                const { reports, forecast } = row;
-                const captions = panelWindowCaptions(account, window, forecast, now);
-                return (
-                  <div key={i} className="usage-window">
-                    <span className="usage-window__label">
-                      {windowLabel(window, "long")}
-                    </span>
-                    <UsageWindowBar window={window} now={now} />
-                    <span className="usage-window__detail">
-                      <WindowValue window={window} display={display} now={now} />
-                    </span>
-                    {captions.length > 0 && (
-                      <span className="usage-window__lines">
-                        {captions.map((caption) => (
-                          <small key={caption.text} className={caption.className}>
-                            {caption.text}
-                          </small>
-                        ))}
-                      </span>
-                    )}
-                    <WindowBurn
-                      geometry={windowBurn(reports, window, forecast, now)}
-                      stroke={seriesColorFor(seriesColors, agent.id)}
-                      now={now}
-                    />
-                  </div>
-                );
-              })}
-              {account.extraUsage && <ExtraUsageRow view={extraUsageView(account, account.extraUsage, now)} />}
-            </div>
-          );
-        })}
+      <div className="usage-panel__section">
+        <div className="usage-panel__provider">
+          <b>{view.label}</b>
+          <span className="usage-panel__ago">{view.status}</span>
+        </div>
+        {view.windows.map((window) => (
+          <div key={window.id} className="usage-window">
+            <span className="usage-window__label">{window.label}</span>
+            <UsageWindowBar window={window.window} />
+            <span className="usage-window__detail">
+              <WindowValue value={window.value} />
+            </span>
+            {window.captions.length > 0 && (
+              <span className="usage-window__lines">
+                {window.captions.map((caption) => (
+                  <small key={caption.text} className={caption.className}>
+                    {caption.text}
+                  </small>
+                ))}
+              </span>
+            )}
+            <WindowBurn geometry={window.burn} stroke={seriesColorFor(seriesColors, chip.agent.id)} now={now} />
+          </div>
+        ))}
+        {view.extraUsage && <ExtraUsageRow view={view.extraUsage} />}
+      </div>
       <button
         type="button"
         className="usage-panel__stats"

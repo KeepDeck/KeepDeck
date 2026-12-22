@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { HOUR, LIMITS_NOW as NOW, MINUTE, windowStanding } from "../usage/limits.testSupport";
 import type { ProviderCardView, ProviderWindowView } from "./providersView";
 import { limitsGlanceView } from "./limitsGlanceView";
 
-const NOW = 1_000_000_000;
-const HOUR = 3_600_000;
 
 const windowView = (over: Partial<ProviderWindowView> = {}): ProviderWindowView => ({
   id: "w",
   label: "5h",
   percent: { text: "12% used" },
-  expired: false,
-  window: { usedPct: 12, resetsAt: NOW + 2 * HOUR + 30 * 60_000, windowMinutes: 300 },
+  window: windowStanding({ usedPct: 12, resetsAt: NOW + 2 * HOUR + 30 * MINUTE }),
   reset: "resets in 2h 30m",
   age: null,
   parts: null,
@@ -66,8 +64,8 @@ describe("the limits glance", () => {
     expect(glance({ ...old, windows: three })).toEqual({ line: null, cells: [null, old.age, null] });
   });
 
-  it("marks a window that has reset, and says so when no provider has reported", () => {
-    const reset = windowView({ expired: true, window: { usedPct: 80, resetsAt: NOW - HOUR, windowMinutes: 300 } });
+  it("marks a window that is over, and says so when no provider has reported", () => {
+    const reset = windowView({ window: windowStanding({ usedPct: 80, resetsAt: NOW - HOUR, over: true }) });
     expect(limitsGlanceView({ kind: "cards", title: "", cards: [card({ windows: [reset] })] }, NOW).providers[0]?.windows[0]?.reset).toBe("reset");
     expect(limitsGlanceView({ kind: "empty", text: "x" }, NOW)).toEqual({
       title: "Limits now",
@@ -75,6 +73,10 @@ describe("the limits glance", () => {
       providers: [],
       empty: "No provider reports yet.",
     });
+  });
+
+  it("does not say that nobody reported while the limits are being read", () => {
+    expect(limitsGlanceView({ kind: "loading", text: "Loading limits…" }, NOW)).toMatchObject({ providers: [], empty: "Loading limits…" });
   });
 
   it("glances at windows only: a card of Extra Usage alone adds no provider", () => {

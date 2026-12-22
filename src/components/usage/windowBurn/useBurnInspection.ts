@@ -6,7 +6,7 @@ import {
   type BurnInspectionGeometry,
   type BurnInspectionSample,
   type BurnInspectionState,
-} from "../../../presentation/burnInspection";
+} from "../../../presentation/usage/burnInspection";
 import type { TooltipAnchorRect } from "../../../ui/tooltip/useAnchoredTooltipPosition";
 import { useScrollExit } from "../../../ui/tooltip/useScrollExit";
 
@@ -15,7 +15,7 @@ import { useScrollExit } from "../../../ui/tooltip/useScrollExit";
  * that move it, and where its hover card anchors: at the pointer while the
  * pointer drives it, else at the inspected point on the plot. It holds
  * state and measures the element; which point the state shows, and where a
- * key takes it, are presentation/burnInspection.ts.
+ * key takes it, are presentation/usage/burnInspection.ts.
  */
 export function useBurnInspection(
   geometry: BurnInspectionGeometry,

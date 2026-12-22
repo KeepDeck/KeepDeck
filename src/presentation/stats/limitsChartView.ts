@@ -1,21 +1,23 @@
-import { formatMoment, formatPct, formatStep, formatTokens, windowLabel } from "../../domain/usage";
-import { windowSteps, type ProviderWindowRow } from "../../domain/usage/providerWindows";
+import { formatMoment, formatPct, formatStep, formatTokens } from "../../domain/usage";
 import { nextStep, stepStart } from "../../domain/usage/stats/fold";
 import type { Span } from "../../domain/usage/stats/period";
-import { currentSegment } from "../../domain/usage/reportJournal";
-import { windowBurn, type BurnGeometry, type BurnPoint } from "../../domain/usage/windowBurn";
-import { burnTooltipView, type BurnInspectionGeometry, type BurnInspectionSample, type BurnTooltipView } from "../burnInspection";
-import { usageLevelClass } from "../usageView";
+import type { BurnValue } from "../../ipc/generated/limits/BurnValue";
+import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import { burnTooltipView, type BurnInspectionGeometry, type BurnInspectionSample, type BurnTooltipView } from "../usage/burnInspection";
+import type { BurnPoint } from "../usage/burnPlot";
+import { urgencyLevel } from "../usage/limitWindows";
+import { toned } from "../usage/limitWords";
+import { windowSteps, type LimitRow } from "./limitRows";
 
 /**
  * The Limits card's chart, settled: one window on its own clock — x runs
  * from the window's start (0) to its reset (1) — with the provider's
  * percent over it and where the pace takes it, named at the end of the
  * dashed line; this machine's usage per calendar day (per hour in a short
- * window) is said by the hover card, not drawn. Every instant it shows is named on the reader's calendar: the
- * start, the reset, now, and each day — a curve without them said nothing
- * about when (user, 2026-11-15). Only the current window: the earlier ones
- * answered nothing the reader asked for.
+ * window) is said by the hover card, not drawn. Every instant it shows is
+ * named on the reader's calendar: the start, the reset, now, and each day —
+ * a curve without them said nothing about when (user, 2026-11-15). Only the
+ * current window: the earlier ones answered nothing the reader asked for.
  */
 
 /** A point on the window's clock: `x` 0–1, `pct` the provider's percent. */
@@ -61,26 +63,21 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const LONE = "1 report so far";
 
 /** Null when the window has no span to lay a clock on. */
-export function limitsChartView(
-  main: ProviderWindowRow,
-  now: number,
-): LimitsChartView | null {
-  const { span } = main;
+export function limitsChartView(row: LimitRow, now: number): LimitsChartView | null {
+  const { span, window } = row;
   if (span === null) return null;
   const length = span.to - span.from;
   const x = (at: number) => clamp01((at - span.from) / length);
   const steps = windowSteps(span);
-  const label = windowLabel(main.window, "long");
-  const burn = windowBurn(main.reports, main.window, main.forecast, now);
-  // At most one report in this window so far — counted, not inferred from a
-  // chart that did not draw: two reports at one instant draw none either.
-  const lone = currentSegment(main.reports, main.window).filter((report) => report.reportedAt <= now).length <= 1;
+  const { observed, paceEnds } = window;
+  const newest = observed[observed.length - 1];
+  const lone = observed.length <= 1;
   // The account's reading is this window's, so it stands no earlier than
   // the window's start: a poll sent before a reset and answered after it
   // carries the new window's figure under the old window's clock.
-  const readAt = Math.max(main.reportedAt, span.from);
-  const reading = (at: number, usedPct: number): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
-  const usage = main.usage ?? [];
+  const readAt = Math.max(window.readAt, span.from);
+  const reading = ({ at, usedPct }: BurnValue): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
+  const usage = row.usage ?? [];
   return {
     start: `started ${formatStep(span.from, "hour", "long")}`,
     end: `resets ${formatStep(span.to, "hour", "long")}`,
@@ -91,13 +88,11 @@ export function limitsChartView(
       geometry: {
         // A lone reading is not a curve: it stands where it was read — the
         // account's report — not at now, when nothing arrived.
-        observed: burn ? burn.observed.map((point) => reading(point.at, point.usedPct)) : [reading(readAt, main.window.usedPct)],
-        projected: burn?.projected
-          ? [reading(burn.projected[0].at, burn.projected[0].usedPct), reading(burn.projected[1].at, burn.projected[1].usedPct)]
-          : null,
+        observed: lone ? [reading({ at: readAt, usedPct: window.usedPct })] : observed.map(reading),
+        projected: !lone && newest !== undefined && paceEnds !== null ? [reading(newest), reading(paceEnds)] : null,
       },
-      end: forecastEnd(main, burn, x, now),
-      lone: lone ? { x: x(readAt), pct: main.window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
+      end: lone ? null : forecastEnd(window, x, now),
+      lone: lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
     },
     usage: usage.every((step) => step.tokensLessCacheReads === 0) ? [] : usage.flatMap((step) => {
       const from = Math.max(step.start, span.from);
@@ -105,26 +100,19 @@ export function limitsChartView(
       if (to <= from) return [];
       return [{ x0: x(from), x1: x(to), note: `This machine that ${steps}: ${formatTokens(step.tokensLessCacheReads)} tokens` }];
     }),
-    summary: `${main.agent} ${label}: ${formatPct(main.window.usedPct, "used")} used, ${formatStep(span.from, "hour", "long")} to ${formatStep(span.to, "hour", "long")}${lone ? `; ${LONE}` : ""}`,
+    summary: `${window.agent} ${row.name}: ${formatPct(window.usedPct, "used")} used, ${formatStep(span.from, "hour", "long")} to ${formatStep(span.to, "hour", "long")}${lone ? `; ${LONE}` : ""}`,
   };
 }
 
 /** Where the dashed line stops, named: the limit and when — in the warning's
  * colour — or the headroom left at the reset, in the verdict's own words. */
-function forecastEnd(
-  main: ProviderWindowRow,
-  burn: BurnGeometry | null,
-  x: (at: number) => number,
-  now: number,
-): LimitsChartView["current"]["end"] {
-  const end = burn?.projected?.[1];
-  const { forecast } = main;
-  if (end === undefined || (forecast.kind !== "out" && forecast.kind !== "lasts")) return null;
-  const point = { x: x(end.at), pct: end.usedPct };
+function forecastEnd({ forecast, paceEnds }: WindowStanding, x: (at: number) => number, now: number): LimitsChartView["current"]["end"] {
+  if (paceEnds === null || (forecast.kind !== "out" && forecast.kind !== "lasts")) return null;
+  const point = { x: x(paceEnds.at), pct: paceEnds.usedPct };
   const place = { side: point.x > 0.6 ? ("before" as const) : ("after" as const), below: point.pct > 80 };
   if (forecast.kind === "lasts") return { ...point, ...place, label: `~${formatPct(forecast.endPct, "left")} at reset` };
-  const className = usageLevelClass(forecast.level);
-  return { ...point, ...place, label: `limit ~${formatMoment(forecast.outAt, now)}`, ...(className ? { className } : {}) };
+  const { text: label, className } = toned(`limit ~${formatMoment(forecast.outAt, now)}`, urgencyLevel(forecast.urgency));
+  return { ...point, ...place, label, ...(className ? { className } : {}) };
 }
 
 /** The hover card at an inspected point of the chart: the instant with its

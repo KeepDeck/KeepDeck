@@ -55,6 +55,7 @@ mod journal;
 mod exec_once;
 mod keyed_locks;
 mod lifecycle;
+mod limits;
 mod session_machine;
 mod service_client;
 
@@ -70,7 +71,6 @@ mod terminal_core;
 #[cfg(any(test, feature = "host-harness"))]
 mod test_app;
 mod usage;
-mod usage_reports;
 mod usage_restore;
 mod window_frame;
 mod worktree;
@@ -378,7 +378,7 @@ fn compose<R: tauri::Runtime>(
             // The role catalog, read at once: the page waits for it before
             // anything that reads roles starts.
             let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
-            let limits = tauri::async_runtime::block_on(async { usage_reports::LimitsState::start() });
+            let limits = tauri::async_runtime::block_on(async { limits::LimitsState::start() });
             let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
             app.manage(lifecycle);
             app.manage(gate);
@@ -513,8 +513,6 @@ fn compose<R: tauri::Runtime>(
             state::settings_save,
             state::settings_quarantine,
             state::settings_snapshot,
-            state::usage_cache_load,
-            state::usage_cache_save,
             state::achievements_load,
             state::achievements_save,
             state::digest_load,
@@ -524,10 +522,15 @@ fn compose<R: tauri::Runtime>(
             usage::usage_book_calls,
             usage::usage_since,
             usage::usage_backups,
-            usage_reports::usage_reports_load,
-            usage_reports::usage_reports_append,
-            usage_reports::usage_reports_compact,
-            usage_reports::limits_peaks,
+            limits::limits_subscribe,
+            limits::limits_source,
+            limits::limits_agent_runs,
+            limits::limits_page_hidden,
+            limits::limits_claim,
+            limits::limits_pane_anew,
+            limits::limits_read_ended,
+            limits::limits_announced,
+            limits::limits_peaks,
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,

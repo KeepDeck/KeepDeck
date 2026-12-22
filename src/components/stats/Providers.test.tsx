@@ -3,32 +3,25 @@ import { act, createElement } from "react";
 import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatMoment, type AccountUsage, type UsageWindow } from "../../domain/usage";
+import { formatMoment } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
-import {
-  TEST_NOW,
-  usageEvent as baseEvent,
-  type UsageRowOverrides,
-} from "../../domain/usage/history/event.testSupport";
-import { accountWindowKeys } from "../../domain/usage/reportJournal";
-import type { WindowReport } from "../../domain/usage/reportJournal";
+import { usageEvent as baseEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
+import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
+import { agentLimits, DAY, HOUR, LIMITS_NOW as NOW, limitsStanding, MINUTE } from "../../presentation/usage/limits.testSupport";
 import { Providers } from "./Providers";
 import { present } from "@keepdeck/plugin-api/testing";
 
-/** The provider section joined to a fixed instant. The dialog's own wiring —
- * the shared wall clock that advances this `now`, and the tab gating that
- * keeps this section alive when the ledger fails — is the shell's job and is
- * tested there; here the instant is a prop, so every case states the clock
- * it means instead of arranging one. */
+/** The provider section over limits stated in full: the instant they were
+ * judged at is the only clock here. */
 
-const NOW = TEST_NOW;
 /** A mark for codex alone: the others have none and fall back to a prompt. */
 const ICONS = new Map([["codex", { viewBox: "0 0 10 10", paths: [{ d: "M0 0h10v10H0z" }] }]]);
-const MIN = 60_000;
-const HOUR = 60 * MIN;
+const REPORTED = { reportedAt: NOW - MINUTE };
+const WEEK = { resetsAt: NOW + 3 * DAY, windowMinutes: 10_080 };
 
 const usageEvent = (over: UsageRowOverrides = {}): UsageRow =>
   baseEvent({
+    occurredAt: NOW - HOUR,
     capturedAt: NOW,
     paneName: "auth-refactor",
     sessionId: "session-123456789",
@@ -54,48 +47,15 @@ describe("Providers", () => {
     vi.useRealTimers();
   });
 
-  function render({
-    accounts,
-    events = [usageEvent()],
-    reportsByKey = new Map<string, readonly WindowReport[]>(),
-    now = NOW,
-  }: {
-    accounts: Map<string, AccountUsage>;
-    events?: UsageRow[];
-    reportsByKey?: Map<string, readonly WindowReport[]>;
-    now?: number;
-  }) {
+  const render = (agents: AgentLimits[], events: UsageRow[] = [usageEvent()]) =>
     act(() =>
       root.render(
-        createElement(Providers, { accounts, ledger: ledgerOf(events), colors: new Map(), agentIcons: ICONS, reportsByKey, now }),
+        createElement(Providers, { limits: limitsStanding(agents), ledger: ledgerOf(events), colors: new Map(), agentIcons: ICONS }),
       ),
     );
-  }
-
-  /** A reported account; only the two things these cases vary are settable,
-   * so the union's discriminant cannot be widened by an override. */
-  const account = (
-    windows: UsageWindow[],
-    reportedAt = NOW - MIN,
-  ): AccountUsage => ({
-    kind: "reported",
-    reportedAt,
-    sourcePaneId: "pane-1",
-    windows,
-  });
 
   it("draws one card per provider, and in it each live window beside its own chart", () => {
-    render({
-      accounts: new Map([
-        [
-          "codex",
-          account([
-            { usedPct: 34, resetsAt: NOW + 2 * HOUR, windowMinutes: 300 },
-            { usedPct: 51, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 },
-          ]),
-        ],
-      ]),
-    });
+    render([agentLimits("codex", [{ usedPct: 34 }, { ...WEEK, usedPct: 51 }], REPORTED)]);
     const cards = host.querySelectorAll(".stats__provider");
     expect(cards).toHaveLength(1);
     const card = present(cards[0], "the codex card");
@@ -120,53 +80,43 @@ describe("Providers", () => {
   });
 
   it("says the race on the lead tile's own line, and marks the run-out on the chart's ceiling", () => {
-    const resetsAt = NOW + 155 * MIN;
-    const windows = [{ usedPct: 62, resetsAt, windowMinutes: 300 }];
-    // 0.29%/min over 40 minutes of reports: 38% left ≈ 131m < 155m to reset.
-    const reports = [50.4, 53.3, 56.2, 59.1, 62].map((usedPct, index) => ({
-      agent: "claude",
-      windowMinutes: 300,
-      usedPct,
-      reportedAt: NOW - (4 - index) * 10 * MIN,
-      resetsAt,
-    }));
-    render({
-      accounts: new Map([["claude", account(windows, NOW)]]),
-      reportsByKey: new Map([[present(accountWindowKeys("claude", windows).get(windows[0]), "the window's key").key, reports]]),
-    });
-    // The phrase and its unit, not the exact minute: the domain suite owns the arithmetic.
-    expect(host.querySelector(".stats__window--lead")?.textContent).toMatch(/Will hit the limit in ~2h \d+m/);
+    const outAt = NOW + 131 * MINUTE;
+    render([
+      agentLimits("claude", [
+        {
+          usedPct: 62,
+          resetsAt: NOW + 155 * MINUTE,
+          observed: [{ at: NOW - 40 * MINUTE, usedPct: 50 }, { at: NOW, usedPct: 62 }],
+          forecast: { kind: "out", outAt, urgency: "warn" },
+          paceEnds: { at: outAt, usedPct: 100 },
+        },
+      ]),
+    ]);
+    expect(host.querySelector(".stats__window--lead")?.textContent).toContain("Will hit the limit in ~2h 11m");
     expect(host.querySelector(".stats__limits-end.usage-level--warn")).not.toBeNull();
     expect(host.querySelector(".stats__limits-end-label")?.textContent).toMatch(/^limit ~/);
     expect(host.querySelector(".stats__limits-projection")).not.toBeNull();
   });
 
   it("says when there is no pace to read yet, and draws no projection", () => {
-    render({ accounts: new Map([["claude", account([{ usedPct: 62, resetsAt: NOW + 155 * MIN, windowMinutes: 300 }], NOW)]]) });
+    render([agentLimits("claude", [{ usedPct: 62 }])]);
     expect(host.textContent).toContain("No forecast yet — too few recent reports");
     expect(host.textContent).not.toContain("the limit");
     expect(host.querySelector(".stats__limits-projection")).toBeNull();
   });
 
   it("dims a reset window on its own small tile, and says a stale report's age once", () => {
-    render({
-      accounts: new Map([
-        [
-          "claude",
-          account(
-            [
-              { usedPct: 10, resetsAt: NOW - HOUR, windowMinutes: 300 }, // reset
-              { usedPct: 81, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 },
-            ],
-            NOW - 2 * HOUR, // stale report
-          ),
-        ],
-      ]),
-      events: [usageEvent({ agent: "claude" })],
-    });
+    render([
+      agentLimits(
+        "claude",
+        [{ usedPct: 10, resetsAt: NOW - HOUR, over: true }, { ...WEEK, usedPct: 81 }],
+        { reportedAt: NOW - 2 * HOUR, old: true },
+      ),
+    ]);
     const card = present(host.querySelector(".stats__provider"), "the claude card");
     expect(card.querySelector(".stats__provider-head small")?.className).toBe("usage-level--warn");
     expect(card.querySelector(".stats__provider-head")?.textContent).toContain("Updated 2h ago");
+    expect(card.textContent?.match(/Updated/g)).toHaveLength(1);
     const reset = present(card.querySelector(".stats__window--expired"), "the reset tile");
     expect(reset.textContent).toContain("reset — waiting for its next report");
     // The live week is charted; the reset 5h window is a small tile.
@@ -174,39 +124,32 @@ describe("Providers", () => {
     expect(card.querySelector(".stats__provider-others .stats__window--expired")).not.toBeNull();
   });
 
-  it("demotes a window on the card already drawn, the moment the now it is handed passes its reset", () => {
-    // The dialog's clock ticks on with no new report, event or journal
-    // entry: the very same inputs, only a later now.
-    const inputs = {
-      accounts: new Map([["codex", account([{ usedPct: 90, resetsAt: NOW + 10_000, windowMinutes: 300 }])]]),
-      events: [usageEvent()],
-      reportsByKey: new Map<string, readonly WindowReport[]>(),
-    };
-    render(inputs);
+  it("says a window's own age on its tile when a fresh report left it as it was", () => {
+    render([agentLimits("claude", [{ usedPct: 34 }, { ...WEEK, usedPct: 51, readAt: NOW - 2 * HOUR, old: true }], REPORTED)]);
+    const aged = [...host.querySelectorAll(".stats__window")].filter((tile) => tile.textContent?.includes("Updated 2h ago"));
+    expect(aged.map((tile) => tile.querySelector(".stats__window-label")?.textContent)).toEqual(["week"]);
+  });
+
+  it("demotes a window on the card already drawn as soon as it is told to be over", () => {
+    render([agentLimits("codex", [{ usedPct: 90 }])]);
     expect(host.querySelector(".stats__window--expired")).toBeNull();
     expect(host.querySelector(".stats__limits-chart")).not.toBeNull();
 
-    render({ ...inputs, now: NOW + 31_000 });
+    render([agentLimits("codex", [{ usedPct: 90, resetsAt: NOW - 1, over: true }])]);
     expect(host.querySelector(".stats__window--expired")).not.toBeNull();
     expect(host.textContent).toContain("reset — waiting for its next report");
     expect(host.querySelector(".stats__limits-chart")).toBeNull();
   });
 
   it("draws no usage bars — the user wants none on Limits — and so no note about them", () => {
-    render({
-      accounts: new Map([["codex", account([{ usedPct: 20, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 }])]]),
-      events: [usageEvent({ occurredAt: NOW - HOUR })],
-    });
+    render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)]);
     expect(host.querySelector(".stats__limits-chart")).not.toBeNull();
     expect(host.querySelector(".stats__limits-bars")).toBeNull();
     expect(host.querySelector(".stats__coverage")).toBeNull();
   });
 
   it("opens a dated card where the pointer is: reported or projected, and this machine's day", () => {
-    render({
-      accounts: new Map([["codex", account([{ usedPct: 20, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 }])]]),
-      events: [usageEvent({ occurredAt: NOW - HOUR })],
-    });
+    render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)]);
     const area = present(host.querySelector<HTMLElement>(".stats__limits-plot"), "the plot");
     area.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 120, width: 1000, height: 120, x: 0, y: 0, toJSON: () => ({}) });
     // The lone reading stands four days into the week: at 4/7 of the plot.
@@ -225,15 +168,12 @@ describe("Providers", () => {
   });
 
   it("says of a lone reading that it is one", () => {
-    render({
-      accounts: new Map([["codex", account([{ usedPct: 20, resetsAt: NOW + 3 * 24 * HOUR, windowMinutes: 10_080 }])]]),
-      events: [usageEvent({ agent: "claude", occurredAt: NOW - HOUR })],
-    });
+    render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], [usageEvent({ agent: "claude" })]);
     expect(host.querySelector(".stats__limits-lone")?.textContent).toBe("1 report so far");
   });
 
   it("says how the tab fills before any CLI reports its limits", () => {
-    render({ accounts: new Map() });
+    render([]);
     expect(host.textContent).toBe("No provider reports yet. Windows appear once a CLI reports its account limits.");
   });
 });

@@ -9,7 +9,7 @@ import {
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
-  createUsageManager,
+  createPaneUsage,
   sharedOf,
   shownFrame,
   type AgentStatusTracker,
@@ -156,7 +156,7 @@ export const stageElement = (
     {
       runtime: {
         statusTracker,
-        usageManager: createUsageManager(),
+        paneUsage: createPaneUsage(),
         tasks: boardsOff(),
         stageGesture,
         paneInputFocus: createPaneInputFocusController(),

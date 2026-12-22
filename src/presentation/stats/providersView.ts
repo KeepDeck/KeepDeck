@@ -1,11 +1,12 @@
-import { formatAge, formatMoment, formatPct, windowLabel, windowLevel, windowResetCaption, type AccountUsage, type UsageWindow } from "../../domain/usage";
+import { formatAge, formatMoment, formatPct } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
-import { providerWindowGroups, type ProviderWindowGroup, type ProviderWindowRow } from "../../domain/usage/providerWindows";
-import type { WindowReport } from "../../domain/usage/reportJournal";
-import { windowVerdict } from "../../domain/usage/windowForecast";
-import { extraUsageView, type ExtraUsageView } from "../extraUsageView";
+import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
+import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import { extraUsageView, type ExtraUsageView } from "../usage/extraUsageView";
+import { urgencyLevel, windowKey, windowLevel, type LimitLevel } from "../usage/limitWindows";
+import { readingAge, reportedAgeCaption, toned, windowPartsCaption, windowResetCaption, windowVerdict, type ToneText } from "../usage/limitWords";
 import { seriesColorFor } from "../usagePalette";
-import { reportedAgeCaption, usageLevelClass, readingAge, windowPartsCaption, type ToneText } from "../usageView";
+import { limitGroups, type LimitGroup, type LimitRow } from "./limitRows";
 import { limitsChartView, type LimitsChartView } from "./limitsChartView";
 
 /**
@@ -17,15 +18,13 @@ import { limitsChartView, type LimitsChartView } from "./limitsChartView";
  * The component renders this and decides nothing.
  */
 
-export type { ToneText } from "../usageView";
-
 export interface ProviderWindowView {
   id: string;
   label: string;
   percent: ToneText;
-  expired: boolean;
-  /** For the shared window bar, which colours itself. */
-  window: UsageWindow;
+  /** The window as told: for the shared bar, which colours itself, and
+   * whether it is over. */
+  window: WindowStanding;
   /** Where its use went, when its provider said ([`windowPartsCaption`]). */
   parts: string | null;
   /** When it resets: "resets in 5d 22h · Sat 17:00". */
@@ -58,31 +57,26 @@ export interface ProviderCardView {
 }
 
 export type ProvidersView =
-  | { kind: "empty"; text: string }
+  /** Nothing to show: not known yet, or no provider has reported. */
+  | { kind: "loading" | "empty"; text: string }
   | {
       kind: "cards";
       title: string;
       cards: ProviderCardView[];
     };
 
-const tone = (text: string, className: string | undefined): ToneText =>
-  className ? { text, className } : { text };
-
-function windowView(row: ProviderWindowRow, group: ProviderWindowGroup, now: number): ProviderWindowView {
-  const { window } = row;
-  const verdict = row.expired ? null : windowVerdict(window, row.forecast, now);
+function windowView({ window, name }: LimitRow, account: { reportedAt: number }, now: number): ProviderWindowView {
   return {
-    id: row.id,
-    label: windowLabel(window, "long"),
-    percent: tone(formatPct(window.usedPct, "used"), usageLevelClass(windowLevel(window, now))),
-    expired: row.expired,
+    id: windowKey(window),
+    label: name,
+    percent: toned(formatPct(window.usedPct, "used"), windowLevel(window)),
     window,
     parts: windowPartsCaption(window),
-    reset: row.expired
+    reset: window.over
       ? "reset — waiting for its next report"
       : [windowResetCaption(window, now, "long"), window.resetsAt === null ? "" : formatMoment(window.resetsAt, now)].filter(Boolean).join(" · "),
-    verdict: verdict === null ? null : tone(verdict.text, usageLevelClass(verdict.level)),
-    age: readingAge(group, window, now),
+    verdict: windowVerdict(window, now),
+    age: readingAge(account, window, now),
   };
 }
 
@@ -98,12 +92,11 @@ interface Urgency {
 
 const CALM: Urgency = { severity: 0, outAt: Infinity, fullest: 0 };
 
-function urgency(row: ProviderWindowRow): Urgency {
-  if (row.expired) return CALM;
-  const { forecast } = row;
-  const fullest = row.window.usedPct;
-  if (forecast.kind !== "out" || forecast.level === null) return { ...CALM, fullest };
-  return { severity: SEVERITY[forecast.level], outAt: forecast.outAt, fullest };
+function urgency({ window: { over, forecast, usedPct: fullest } }: LimitRow): Urgency {
+  if (over) return CALM;
+  const level = forecast.kind === "out" ? urgencyLevel(forecast.urgency) : null;
+  if (forecast.kind !== "out" || level === null) return { ...CALM, fullest };
+  return { severity: SEVERITY[level], outAt: forecast.outAt, fullest };
 }
 
 /** THE order of pressing things — windows inside a card, and cards by their
@@ -113,12 +106,12 @@ function moreUrgentFirst(a: Urgency, b: Urgency): number {
   return b.severity - a.severity || a.outAt - b.outAt || b.fullest - a.fullest;
 }
 
-function mostUrgent(group: ProviderWindowGroup): Urgency {
+function mostUrgent(group: LimitGroup): Urgency {
   return group.rows.map(urgency).sort(moreUrgentFirst)[0] ?? CALM;
 }
 
 export function providersView(
-  groups: readonly ProviderWindowGroup[],
+  groups: readonly LimitGroup[],
   now: number,
   colors: ReadonlyMap<string, string>,
 ): ProvidersView {
@@ -132,8 +125,9 @@ export function providersView(
   const cards = [...groups]
     .sort((left, right) => moreUrgentFirst(mostUrgent(left), mostUrgent(right)))
     .map((group): ProviderCardView => {
-    const stale = usageLevelClass(group.stale ? "warn" : null);
-    const views = new Map(group.rows.map((row) => [row, windowView(row, group, now)]));
+    const { agent, reportedAt, account } = group.agent;
+    const stale: LimitLevel = group.agent.old ? "warn" : null;
+    const views = new Map(group.rows.map((row) => [row, windowView(row, group.agent, now)]));
     const charted = [...group.rows]
       .sort((left, right) => moreUrgentFirst(urgency(left), urgency(right)))
       .flatMap((row) => {
@@ -144,14 +138,14 @@ export function providersView(
     const drawn = new Set(charted.map((entry) => entry.window));
     const windows = [...views.values()];
     return {
-      agent: group.agent,
-      color: seriesColorFor(colors, group.agent),
-      updated: tone(reportedAgeCaption(group.reportedAt, now), stale),
-      age: tone(formatAge(group.reportedAt, now), stale),
+      agent,
+      color: seriesColorFor(colors, agent),
+      updated: toned(reportedAgeCaption(reportedAt, now), stale),
+      age: toned(formatAge(reportedAt, now), stale),
       windows,
       charted,
       others: windows.filter((window) => !drawn.has(window)),
-      extraUsage: group.extraUsage ? extraUsageView(group, group.extraUsage, now) : null,
+      extraUsage: account.extraUsage ? extraUsageView(group.agent, account.extraUsage, now) : null,
     };
   });
   return {
@@ -161,19 +155,18 @@ export function providersView(
   };
 }
 
-/** THE Limits pipeline — the accounts' windows joined with the ledger and
- * the report journal, settled as cards — in one place, so the Limits tab
- * and Overview's glance read the very same cards. */
+/** Said until the limits kept by earlier launches are read. */
+const LOADING_LIMITS = "Loading limits…";
+
+/** THE Limits pipeline — the limits as told, joined with the ledger and
+ * settled as cards — in one place, so the Limits tab and Overview's glance
+ * read the very same cards. Its clock is the instant they were judged at. */
 export function accountLimitsView(input: {
-  accounts: ReadonlyMap<string, AccountUsage>;
+  limits: LimitsStanding | null;
   rows: readonly UsageRow[];
-  reportsByKey: ReadonlyMap<string, readonly WindowReport[]>;
-  now: number;
   colors: ReadonlyMap<string, string>;
 }): ProvidersView {
-  return providersView(
-    providerWindowGroups(input.accounts, input.rows, input.reportsByKey, input.now),
-    input.now,
-    input.colors,
-  );
+  const { limits, rows, colors } = input;
+  if (limits === null) return { kind: "loading", text: LOADING_LIMITS };
+  return providersView(limitGroups(limits, rows), limits.at, colors);
 }

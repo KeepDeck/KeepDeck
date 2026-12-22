@@ -1,10 +1,9 @@
 import { useMemo, type ReactElement } from "react";
-import { useUsage } from "../../app/useUsage";
+import { useLimits } from "../../app/useLimits";
 import { useUsageHistorySnapshot } from "../../app/useUsageHistorySnapshot";
 import { useAgents } from "../../app/useAgents";
 import { usageSeriesColors } from "../../presentation/usagePalette";
 import { useUsageBackups } from "../../app/useUsageBackups";
-import { useWindowReports } from "../../app/useWindowReports";
 import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import { latestOccurredAt } from "../../domain/usage/history/ledger";
@@ -110,8 +109,7 @@ export function UsageStats({
   const seriesColors = useMemo(() => usageSeriesColors(ledger.events, agents), [ledger, agents]);
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
-  const { accounts } = useUsage();
-  const reports = useWindowReports();
+  const limits = useLimits();
   const { period } = view;
   // THE tab body's one clock: stable between 30s ticks, so it sits in every
   // memo's deps — aggregates, captions and bars all agree on the same now,
@@ -152,8 +150,7 @@ export function UsageStats({
             now={now}
             colors={seriesColors}
             agentIcons={agentIcons}
-            accounts={accounts}
-            reportsByKey={reports.byKey}
+            limits={limits}
             onOpenLimits={() => onSelectTab("limits")}
             onOpenBreakdown={(dimension) => {
               view.selectDimension(dimension);
@@ -182,12 +179,10 @@ export function UsageStats({
       case "limits":
         return (
           <Providers
-            accounts={accounts}
+            limits={limits}
             ledger={ledger}
             colors={seriesColors}
             agentIcons={agentIcons}
-            reportsByKey={reports.byKey}
-            now={now}
           />
         );
       case "weekly":
@@ -198,7 +193,6 @@ export function UsageStats({
             week={view.week}
             onSelectWeek={view.selectWeek}
             teams={teams}
-            reportsByKey={reports.byKey}
             measure={view.measure}
             onOpenGallery={() => onSelectTab("achievements")}
           />

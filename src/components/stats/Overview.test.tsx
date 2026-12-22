@@ -2,13 +2,14 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountUsage } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { TEST_NOW, usageEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
 import type { UsageLedger } from "../../domain/usage/history/ledger";
 import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
+import { agentLimits, DAY, HOUR, LIMITS_NOW, limitsStanding } from "../../presentation/usage/limits.testSupport";
 import { Overview } from "./Overview";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -51,10 +52,10 @@ describe("Overview", () => {
 
   const renderLedger = async (
     ledger: UsageLedger,
-    { period = 7, measure = "spend", accounts = new Map(), onOpenLimits = () => {} }: {
+    { period = 7, measure = "spend", limits = limitsStanding([]), onOpenLimits = () => {} }: {
       period?: StatsPeriod;
       measure?: StatsMeasure;
-      accounts?: Map<string, AccountUsage>;
+      limits?: LimitsStanding | null;
       onOpenLimits?: () => void;
     } = {},
   ) => {
@@ -68,8 +69,7 @@ describe("Overview", () => {
           now: NOW,
           colors: COLORS,
           agentIcons: new Map(),
-          accounts,
-          reportsByKey: new Map(),
+          limits,
           onOpenLimits,
           onOpenBreakdown: () => {},
         }),
@@ -95,7 +95,7 @@ describe("Overview", () => {
     await renderLedger(ledger);
     expect(chart.draws).toBe(1);
     // The tab rendered again — another limits reading — with the same usage.
-    await renderLedger(ledger, { accounts: new Map() });
+    await renderLedger(ledger, { limits: limitsStanding([], LIMITS_NOW, 2) });
     expect(chart.draws).toBe(1);
     await renderLedger(ledger, { period: 30 });
     expect(chart.draws).toBe(2);
@@ -143,12 +143,7 @@ describe("Overview", () => {
   });
 
   it("glances at a reported window with its percent and reset", async () => {
-    const accounts = new Map<string, AccountUsage>([
-      ["codex", { kind: "reported", reportedAt: NOW - 60_000, sourcePaneId: "pane-1", windows: [
-        { usedPct: 37, resetsAt: NOW + 3 * 3_600_000, windowMinutes: 300 },
-      ] }],
-    ]);
-    await render([row()], { accounts });
+    await render([row()], { limits: limitsStanding([agentLimits("codex", [{ usedPct: 37, resetsAt: LIMITS_NOW + 3 * HOUR }])]) });
     const glance = present(host.querySelector(".stats__glance-window"), "a window line");
     expect(glance.textContent).toContain("codex");
     expect(glance.textContent).toContain("37%");
@@ -156,17 +151,19 @@ describe("Overview", () => {
   });
 
   it("says an old report's age under the provider's name, never dimmed with a window that reset", async () => {
-    const accounts = new Map<string, AccountUsage>([
-      ["claude", { kind: "reported", reportedAt: NOW - 3 * 3_600_000, sourcePaneId: "pane-1", windows: [
-        { usedPct: 1, resetsAt: NOW + 5 * 86_400_000, windowMinutes: 10_080 },
-      ] }],
-      ["kimi", { kind: "reported", reportedAt: NOW - 4 * 86_400_000, sourcePaneId: "pane-2", windows: [
-        { usedPct: 3, resetsAt: NOW + 3_600_000, windowMinutes: 300 },
-        // The week has reset: its line dims, the age in it must not.
-        { usedPct: 1, resetsAt: NOW - 3_600_000, windowMinutes: 10_080 },
-      ] }],
+    const limits = limitsStanding([
+      agentLimits("claude", [{ usedPct: 1, resetsAt: LIMITS_NOW + 5 * DAY, windowMinutes: 10_080 }], { reportedAt: LIMITS_NOW - 3 * HOUR, old: true }),
+      agentLimits(
+        "kimi",
+        [
+          { usedPct: 3, resetsAt: LIMITS_NOW + HOUR },
+          // The week has reset: its line dims, the age in it must not.
+          { usedPct: 1, resetsAt: LIMITS_NOW - HOUR, windowMinutes: 10_080, over: true },
+        ],
+        { reportedAt: LIMITS_NOW - 4 * DAY, old: true },
+      ),
     ]);
-    await render([row()], { accounts });
+    await render([row()], { limits });
     const providers = [...host.querySelectorAll(".stats__glance-provider")];
     // The fuller kimi comes first: the glance reads the Limits cards, riskiest first.
     const [kimi, claude] = providers;
@@ -183,6 +180,13 @@ describe("Overview", () => {
     expect(kimi?.querySelector(".stats__glance-agent svg")).not.toBeNull();
     expect(kimi?.querySelector(".stats__glance-agent i")).toBeNull();
     expect(host.textContent).not.toContain("Updated");
+  });
+
+  it("says that the limits are being read before any are known", async () => {
+    await render([row()], { limits: null });
+    const glance = [...host.querySelectorAll(".stats__top")][2];
+    expect(glance?.textContent).toContain("Loading limits…");
+    expect(glance?.textContent).not.toContain("No provider reports yet.");
   });
 
   it("says what the money is and what it is missing", async () => {

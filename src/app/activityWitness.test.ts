@@ -10,7 +10,7 @@ import {
 import { currentStreakDays } from "../domain/usage/streak";
 import { createActivityWitness } from "./activityWitness";
 import type { UsageHistorySnapshot } from "./usageHistoryManager";
-import type { UsageSnapshot } from "./usageManager";
+import type { PaneUsageSnapshot } from "./paneUsage";
 
 /** The witness owns the ONE question "on which days was the reader here",
  * over two stores with different lifetimes. Every case below is stated as a
@@ -47,11 +47,7 @@ const pane = (reportedAt: number): PaneUsage => ({
 
 function fakes(initial: UsageRow[] = []) {
   let historySnapshot = ledger(initial);
-  let usageSnapshot: UsageSnapshot = {
-    accounts: new Map(),
-    accountStates: new Map(),
-    panes: new Map(),
-  };
+  let usageSnapshot: PaneUsageSnapshot = { panes: new Map() };
   const historyListeners = new Set<() => void>();
   const usageListeners = new Set<() => void>();
   return {
@@ -78,7 +74,7 @@ function fakes(initial: UsageRow[] = []) {
       for (const listener of [...historyListeners]) listener();
     },
     setPanes(panes: [string, PaneUsage][]) {
-      usageSnapshot = { accounts: new Map(), accountStates: new Map(), panes: new Map(panes) };
+      usageSnapshot = { panes: new Map(panes) };
       for (const listener of [...usageListeners]) listener();
     },
   };

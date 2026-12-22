@@ -1,12 +1,11 @@
 import { lazy, Suspense, useMemo } from "react";
 import type { AgentIcon } from "../../domain/agents/agents";
-import type { AccountUsage } from "../../domain/usage";
 import { CHART_HEIGHT } from "../../domain/usage/chartPalette";
 import type { UsageLedger } from "../../domain/usage/history/ledger";
-import type { WindowReport } from "../../domain/usage/reportJournal";
 import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { limitsGlanceView, type LimitsGlanceView } from "../../presentation/stats/limitsGlanceView";
 import { overviewView, type FigureView, type TopListView } from "../../presentation/stats/overviewView";
 import { accountLimitsView } from "../../presentation/stats/providersView";
@@ -31,8 +30,7 @@ export function Overview({
   now,
   colors,
   agentIcons,
-  accounts,
-  reportsByKey,
+  limits,
   onOpenLimits,
   onOpenBreakdown,
 }: {
@@ -49,8 +47,8 @@ export function Overview({
   colors: ReadonlyMap<string, string>;
   /** Each agent's mark, by agent id — a provider is named by its icon. */
   agentIcons: ReadonlyMap<string, AgentIcon | null>;
-  accounts: ReadonlyMap<string, AccountUsage>;
-  reportsByKey: ReadonlyMap<string, readonly WindowReport[]>;
+  /** How the providers' limits stand; null while that is not known. */
+  limits: LimitsStanding | null;
   onOpenLimits(): void;
   onOpenBreakdown(dimension: StatsDimension): void;
 }) {
@@ -58,9 +56,9 @@ export function Overview({
     () => overviewView(ledger.events, { period, now, colors, workspace, measure }),
     [ledger, period, now, colors, workspace, measure],
   );
-  const limits = useMemo(
-    () => limitsGlanceView(accountLimitsView({ accounts, rows: ledger.events, reportsByKey, now, colors }), now),
-    [accounts, ledger, reportsByKey, now, colors],
+  const limitsView = useMemo(
+    () => limitsGlanceView(accountLimitsView({ limits, rows: ledger.events, colors }), limits?.at ?? 0),
+    [limits, ledger, colors],
   );
   return (
     <>
@@ -112,7 +110,7 @@ export function Overview({
         {view.lists.map((list) => (
           <TopList key={list.title} list={list} onOpen={() => onOpenBreakdown(list.dimension)} />
         ))}
-        <LimitsGlance view={limits} icons={agentIcons} now={now} onOpen={onOpenLimits} />
+        <LimitsGlance view={limitsView} icons={agentIcons} onOpen={onOpenLimits} />
       </div>
       <p className="stats__coverage">{view.coverage}</p>
     </>
@@ -155,12 +153,10 @@ function TopList({ list, onOpen }: { list: TopListView; onOpen(): void }) {
 function LimitsGlance({
   view,
   icons,
-  now,
   onOpen,
 }: {
   view: LimitsGlanceView;
   icons: ReadonlyMap<string, AgentIcon | null>;
-  now: number;
   onOpen(): void;
 }) {
   return (
@@ -176,7 +172,7 @@ function LimitsGlance({
         <div key={provider.agent} className="stats__glance-provider">
           {provider.windows.map((window) => (
             <div key={window.id}>
-              <div className={`stats__glance-window${window.expired ? " stats__glance-window--expired" : ""}`}>
+              <div className={`stats__glance-window${window.window.over ? " stats__glance-window--expired" : ""}`}>
                 <span className={`stats__glance-agent${window.age ? " stats__glance-agent--age" : ""}`}>
                   {window.agent !== null && (
                     <>
@@ -187,7 +183,7 @@ function LimitsGlance({
                   {window.age && <small className={`stats__glance-age ${window.age.className ?? ""}`}>{window.age.text}</small>}
                 </span>
                 <span className="stats__glance-label">{window.label}</span>
-                <UsageWindowBar window={window.window} now={now} />
+                <UsageWindowBar window={window.window} />
                 <span className={`stats__glance-pct ${window.percent.className ?? ""}`}>{window.percent.text}</span>
                 <span className="stats__glance-reset">{window.reset}</span>
               </div>

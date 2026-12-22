@@ -138,14 +138,16 @@ import { listenPaneUnbinds } from "./paneUnbinding";
 import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
+import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
+import { createLimitsFeed } from "./limitsFeed";
+import { createLimitsIntake } from "./limitsIntake";
+import { createNoticeCarrier } from "./noticeCarrier";
+import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
-import { createUsageManager } from "./usageManager";
 import {
   getUsageHistorySnapshot,
   subscribeUsageHistory,
 } from "./usageHistoryManager";
-import { createWindowExhaustionNotifier } from "./windowExhaustionNotifier";
-import { createAppWindowReportJournal } from "./windowReportJournal";
 import { armRefusals } from "./armRefusals";
 import { stagingTrims } from "./stagingTrims";
 import { createCwdArming } from "./cwdArming";
@@ -418,10 +420,14 @@ export function createAppRuntime(
   );
   let sessionBinding: ReturnType<typeof createSessionBinding> | null = null;
   const spawnContext = createSpawnContextSource();
+  // How the providers' limits stand, as the core tells it, and what the
+  // panes' sessions say of them on its way there.
+  const limits = createLimitsFeed(limitsSubscribe);
+  const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
-  const usageManager = createUsageManager();
+  const paneUsage = createPaneUsage(limitsIntake.anew);
   // Built here, not in `start()`: the streak chip reads it through the
   // runtime the moment the stats dialog mounts, and a witness that started
   // late would have missed the days its two stores already hold.
@@ -431,7 +437,7 @@ export function createAppRuntime(
       getSnapshot: getUsageHistorySnapshot,
       subscribe: subscribeUsageHistory,
     },
-    usage: usageManager,
+    usage: paneUsage,
   });
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
@@ -456,7 +462,7 @@ export function createAppRuntime(
   // Mail exists only while its Experimental toggle is on, so the lifecycle
   // owner looks it up instead of holding it — hence the forward reference.
   const lifecycle = createPaneLifecycle(
-    usageManager,
+    paneUsage,
     statusTracker,
     attribution,
     () => mail.current(),
@@ -561,7 +567,6 @@ export function createAppRuntime(
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
-  const windowReportJournal = createAppWindowReportJournal(usageManager);
   const worktrees = createWorktreePlantings(
     createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
   );
@@ -744,9 +749,7 @@ export function createAppRuntime(
   let achievementNotifier: ReturnType<typeof createAchievementNotifier> | null =
     null;
   let digestNotifier: ReturnType<typeof createWeeklyDigestNotifier> | null = null;
-  let exhaustionNotifier: ReturnType<
-    typeof createWindowExhaustionNotifier
-  > | null = null;
+  let noticeCarrier: ReturnType<typeof createNoticeCarrier> | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
   let disposed = false;
 
@@ -774,12 +777,12 @@ export function createAppRuntime(
     mcp: mcp.service,
     mcpLibrary: mcp.library,
     mail,
-    usageManager,
+    paneUsage,
     activityWitness,
     keptAchievements,
     statusTracker,
     sessionIndex,
-    windowReportJournal,
+    limits,
     logger,
     clipboard,
     shell,
@@ -822,12 +825,16 @@ export function createAppRuntime(
         });
       }
       const bindings = sessionBinding;
+      // Before the usage channel, which has the limits heard: a notice with no
+      // one to take it would wait to be asked for again.
+      noticeCarrier ??= createNoticeCarrier({ feed: limits, announced: limitsAnnounced, settingsReady: initSettings, notify });
       usageChannel ??= createUsageChannel(
         deckStore,
         plugins.pluginRegistries.agents,
-        usageManager,
+        paneUsage,
         attribution,
         bindings,
+        { feed: limits, intake: limitsIntake },
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;
@@ -882,21 +889,11 @@ export function createAppRuntime(
           return () => clearInterval(timer);
         },
       });
-      exhaustionNotifier ??= createWindowExhaustionNotifier({
-        settingsReady: initSettings,
-        notify,
-        journal: {
-          getSnapshot: windowReportJournal.getSnapshot,
-          subscribe: windowReportJournal.subscribe,
-        },
-        usage: { getSnapshot: usageManager.getSnapshot },
-      });
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,
         uptimeSeconds: () => performance.now() / 1000,
         info: (message) => log.info("web:ipc", message),
       });
-      windowReportJournal.start();
       application.start();
     },
     dispose() {
@@ -913,9 +910,8 @@ export function createAppRuntime(
       sessionIndex.dispose();
       paneInputFocus.dispose();
       activityWitness.dispose();
-      exhaustionNotifier?.dispose();
+      noticeCarrier?.dispose();
       ipcHealth?.dispose();
-      windowReportJournal.dispose();
       achievementNotifier?.dispose();
       digestNotifier?.dispose();
       usageChannel?.dispose();

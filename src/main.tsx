@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { fetchUsageChartEarly } from "./components/stats/usageChartChunk";
-import { bootRuntime, type Booted } from "./app/appBoot";
+import { bootRuntime } from "./app/appBoot";
 import { initSettings } from "./app/settingsManager";
 import { initUpdates } from "./app/updateManager";
 import { initUpdateNotifications } from "./app/notificationProducers";
@@ -36,15 +36,12 @@ function refuseToStart(e: unknown): void {
   }
 }
 
-function startApp({ runtime, stopSavingLimits }: Booted<AppRuntime>): void {
+function startApp(runtime: AppRuntime): void {
   // On this page: its styles hold the stage's chrome.
   runtime.start(document);
   window.addEventListener(
     "beforeunload",
-    () => {
-      stopSavingLimits();
-      runtime.dispose();
-    },
+    () => runtime.dispose(),
     { once: true },
   );
   // Update checks are background-only chatter — nothing gates on them. In dev

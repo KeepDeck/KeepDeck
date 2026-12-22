@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { CHART_ITEM_INK, CHART_LABEL_INK, CHART_TOOLTIP_BG, CHART_TOOLTIP_BORDER } from "../../../domain/usage/chartPalette";
 import { useAnchoredTooltipPosition, type TooltipAnchorRect } from "../../../ui/tooltip/useAnchoredTooltipPosition";
-import type { BurnTooltipView } from "../../../presentation/burnInspection";
+import type { BurnTooltipView } from "../../../presentation/usage/burnInspection";
 
 /** The hover card of a burn plot — when, observed or projected, how much —
  * shared by every plot that inspects one. Portalled to the body, anchored
@@ -15,7 +15,7 @@ export function BurnTooltip({
 }: {
   id: string;
   getAnchorRect(): TooltipAnchorRect | null;
-  /** What it says (presentation/burnInspection.ts). */
+  /** What it says (presentation/usage/burnInspection.ts). */
   view: BurnTooltipView;
   stroke: string;
   ownerDocument: Document;

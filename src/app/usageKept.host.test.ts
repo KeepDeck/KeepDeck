@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -255,10 +255,13 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       windowMinutes: number;
       meter?: string;
     }
-    /** The pane's agent reports its account's windows, through the bridge. */
+    /** The pane's agent reports its account's windows, through the bridge,
+     * and the page is told of them. */
     async function reports(d: Deck, paneId: string, ...windows: Said[]) {
       now();
       expect(await d.report(paneId, { type: "usage.report", payload: { limits: { windows } } })).toBe(204);
+      const shown = ({ windowMinutes, meter, usedPct }: Said) => d.usage.window(STUB_AGENT, { windowMinutes, meter })?.usedPct === usedPct;
+      await until("the page is told of it", () => windows.every(shown));
     }
     const kept = (d: Deck, which: WhichWindow) => until("the app has kept the newest reading", () => d.usage.windowKept(STUB_AGENT, which));
     const pcts = (run: readonly Reading[] | undefined) => run?.map(({ usedPct }) => usedPct);
@@ -286,6 +289,25 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("its readings are in", () => (next.usage.window(STUB_AGENT, fiveHours)?.run.length ?? 0) > 0);
       // The same readings, at the same times.
       expect(next.usage.window(STUB_AGENT, fiveHours)).toEqual(before);
+    });
+
+    /** The accounts as they stood last say only the last of it, and may be
+     * gone: the readings are kept on their own. */
+    it("has every reading, the newest too, though the accounts' file is gone", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      const resetsAt = inFiveHours();
+      for (const usedPct of [10, 20, 30]) await reports(d, paneId, { usedPct, resetsAt, windowMinutes: FIVE_HOURS });
+      await kept(d, fiveHours);
+      const before = d.usage.window(STUB_AGENT, fiveHours)?.run ?? [];
+      const next = await again(d, "quit", () => rmSync(join(host().home, "usage-cache.json")));
+      // Nothing is said of a window before its account is known again.
+      expect(next.usage.window(STUB_AGENT, fiveHours)).toBeNull();
+      await next.upAndBound(paneId);
+      await reports(next, paneId, { usedPct: 40, resetsAt, windowMinutes: FIVE_HOURS });
+      const run = next.usage.window(STUB_AGENT, fiveHours)?.run;
+      expect(pcts(run)).toEqual([10, 20, 30, 40]);
+      expect(run?.slice(0, 3)).toEqual(before);
     });
 
     it("counts no reading of a window that is over towards the one after it", async () => {
@@ -351,12 +373,13 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
 
       const DAY = 24 * 3_600_000;
       /** Two readings of three days ago: a five-hour window's are kept for
-       * hours, so the page drops them as its first act. */
+       * hours, so the app drops them as its first act. */
       const old = Date.now() - 3 * DAY;
       const oldLines = [95, 40].map((usedPct, i) => JSON.stringify({ agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct, reportedAt: old + i, resetsAt: null }));
       const oldPeak = { agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct: 95, at: old, coveredSince: old };
       const journal = () => readFileSync(join(host().home, "usage-reports.jsonl"), "utf8");
-      const writeOld = () => writeFileSync(join(host().home, "usage-reports.jsonl"), oldLines.map((said) => `${said}\n`).join(""));
+      const written = oldLines.map((said) => `${said}\n`).join("");
+      const writeOld = () => writeFileSync(join(host().home, "usage-reports.jsonl"), written);
 
       it("has the peak of a reading after a restart", async () => {
         const d = await open();
@@ -371,27 +394,30 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
         ]);
       });
 
-      it("has the peak of readings the page drops as it starts, then and after a restart", async () => {
+      it("has the peak of readings the app drops as it starts, then and after a restart", async () => {
         await host().relaunch("quit", writeOld);
         const d = await open();
-        await until("the page dropped them", () => journal() === "");
+        await until("the app dropped them", () => journal() === "");
+        // The journal as it was before is beside it.
+        expect(readFileSync(join(host().home, "usage-reports.jsonl.before-limits.bak"), "utf8")).toBe(written);
         expect(await peaks(old, Date.now())).toEqual([oldPeak]);
         await again(d, "quit");
         expect(await peaks(old, Date.now())).toEqual([oldPeak]);
         expect(await peaks(Date.now(), Date.now())).toEqual([]);
       });
 
-      it("lets the page drop no reading whose peak could not be kept", async () => {
+      it("drops no reading whose peak could not be kept", async () => {
         await host().relaunch("quit", () => {
           writeOld();
           mkdirSync(join(host().home, "usage-peaks.jsonl"));
         });
-        await open();
-        const refusals = () => host().tape.filter((said) => JSON.stringify(said).includes("peaks-owed")).length;
-        await until("the page was refused", () => refusals() > 0);
-        expect(callsOf(host(), "usage_reports_compact").length).toBeGreaterThan(0);
-        expect(journal()).toBe(oldLines.map((said) => `${said}\n`).join(""));
-        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+        const d = await open();
+        const { paneId } = await d.agentUp();
+        // A reading written now says that the journal was read and written to.
+        await reports(d, paneId, { usedPct: 60, resetsAt: inFiveHours(), windowMinutes: FIVE_HOURS });
+        await kept(d, fiveHours);
+        expect(journal().startsWith(written)).toBe(true);
+        expect(await peaks(old, old)).toEqual([oldPeak]);
       });
     });
   });

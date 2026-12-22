@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
 import { usageEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
-import type { WindowReport } from "../../domain/usage/reportJournal";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { NO_TEAM_HISTORY } from "../../domain/usage/stats/teams";
 import { inZone } from "../../domain/usage/time.testSupport";
+import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
+import type { WindowPeak } from "../../ipc/generated/limits/WindowPeak";
 import { CALENDAR_WEEKS, weeklyDigestView, weeklyView } from "./weeklyView";
 
 const at = (iso: string) => new Date(iso).getTime();
@@ -18,12 +19,12 @@ const weekOf = (back: number) =>
 
 function view(
   rows: UsageRowOverrides[],
-  { back = 0, reports = new Map<string, WindowReport[]>(), measure = "spend" as StatsMeasure } = {},
+  { back = 0, peaks = null as LimitsPeaks | null, measure = "spend" as StatsMeasure } = {},
 ) {
   let result: ReturnType<typeof weeklyView> | undefined;
   inZone("Asia/Nicosia", () => {
     const events = rows.map((row) => usageEvent(row));
-    result = weeklyView(events, { now: NOW, week: weekOf(back), teams: NO_TEAM_HISTORY, reports, ladders: usageAchievementLadders(events), measure });
+    result = weeklyView(events, { now: NOW, week: weekOf(back), teams: NO_TEAM_HISTORY, peaks, ladders: usageAchievementLadders(events), measure });
   });
   if (result === undefined) throw new Error("no view");
   return result;
@@ -119,20 +120,85 @@ describe("the Weekly report", () => {
     expect(hours?.labelled).toBe(false);
   });
 
-  it("gives the fullest limit readings, and says when a past week's are gone", () => {
-    const report = (usedPct: number, reportedAt: number): WindowReport => ({ agent: "claude", windowMinutes: 10_080, usedPct, reportedAt, resetsAt: null });
-    const reports = new Map([["k", [report(40, MONDAY), report(97, MONDAY + 1)]]]);
-    expect(view([{ occurredAt: MONDAY, costUsd: 1 }], { reports }).peaks.rows).toEqual([{ key: "k", label: "claude week", pct: "97%" }]);
-    expect(view([{ occurredAt: LAST_MONDAY, costUsd: 1 }], { back: 1 }).peaks.empty).toBe("Readings for this week are no longer kept.");
-    expect(view([{ occurredAt: MONDAY, costUsd: 1 }]).peaks.empty).toBe("No limit readings yet this week.");
-  });
-
   it("puts the badges nearest to falling first, this week only", () => {
     const badges = view([{ occurredAt: MONDAY, costUsd: 1 }]).badges;
     expect(badges?.title).toBe("Closest to the next badge");
     expect(badges?.rows.length).toBeGreaterThan(0);
     const shares = badges?.rows.map((row) => parseInt(row.pct, 10)) ?? [];
     expect(shares).toEqual([...shares].sort((left, right) => right - left));
+  });
+});
+
+describe("the week's highest limit readings", () => {
+  const LAST_WEEK = at("2026-11-02T00:00:00+02:00");
+  const BEFORE = at("2026-10-20T10:00:00+02:00");
+  const peak = (agent: string, usedPct: number, over: Partial<WindowPeak> = {}): WindowPeak => ({
+    agent, windowMinutes: 10_080, usedPct, at: LAST_MONDAY, resetsAt: null, coveredSince: BEFORE, ...over,
+  });
+  const later = (agent: string, windowMinutes: number, since: string) => ({ agent, windowMinutes, coveredSince: at(since) });
+  const told = (peaks: Partial<LimitsPeaks> | null, back = 1) =>
+    view([{ occurredAt: LAST_MONDAY, costUsd: 1 }], {
+      back,
+      peaks: peaks === null ? null : { peaks: [], knownSince: BEFORE, laterKnown: [], ...peaks },
+    }).peaks;
+
+  it("puts the fullest first, each limit by its agent and length", () => {
+    const shown = told({ peaks: [peak("claude", 40), peak("codex", 96.2, { windowMinutes: 300 })] });
+    expect(shown.rows.map((row) => [row.label, row.pct, row.since])).toEqual([["codex 5h", "97%", null], ["claude week", "40%", null]]);
+    expect([shown.empty, shown.later]).toEqual([null, null]);
+  });
+
+  it("says since when, of a limit first read after the week's first day", () => {
+    const since = (instant: string) => told({ peaks: [peak("claude", 40, { coveredSince: at(instant) })] }).rows[0]?.since;
+    expect(since("2026-11-05T10:00:00+02:00")).toBe("since Nov 5");
+    expect(since("2026-11-08T23:00:00+02:00")).toBe("since Nov 8");
+    expect(since("2026-11-02T23:00:00+02:00")).toBeNull();
+  });
+
+  it("names the limits not recorded yet that week, beside those that were", () => {
+    const shown = told({
+      peaks: [peak("claude", 40)],
+      laterKnown: [later("claude", 300, "2026-11-10T09:00:00+02:00"), later("kimi", 10_080, "2026-11-11T09:00:00+02:00")],
+    });
+    expect(shown.rows.map((row) => row.label)).toEqual(["claude week"]);
+    expect(shown.later).toBe("Not recorded yet that week: claude 5h (from Nov 10), kimi week (from Nov 11).");
+  });
+
+  it("tells a week without a reading from one before any were kept, and only the first names limits", () => {
+    const laterKnown = [later("kimi", 10_080, "2026-11-11T09:00:00+02:00")];
+    const none = told({ laterKnown });
+    expect([none.empty, none.later]).toEqual(["No limit readings that week.", "Not recorded yet that week: kimi week (from Nov 11)."]);
+    const unknown = told({ laterKnown, knownSince: laterKnown[0]?.coveredSince ?? null });
+    expect([unknown.empty, unknown.later]).toEqual(["Readings for this week are no longer kept.", null]);
+    expect(told({}, 0).empty).toBe("No limit readings yet this week.");
+  });
+
+  it("says nothing of what is missing until all is read", () => {
+    const missing = (peaks: Partial<LimitsPeaks> | null, back?: number) => {
+      const shown = told(peaks, back);
+      return [shown.empty, shown.later];
+    };
+    expect(missing(null)).toEqual([null, null]);
+    expect(missing({ knownSince: null, laterKnown: null })).toEqual([null, null]);
+    expect(missing({ knownSince: null, laterKnown: null }, 0)).toEqual([null, null]);
+    // What is known by then is shown.
+    expect(told({ peaks: [peak("claude", 40)], laterKnown: null }).rows).toHaveLength(1);
+  });
+
+  it("tells two limits alike apart, by the same name in the rows and in the line", () => {
+    const of = (meter: string, usedPct: number) => peak("codex", usedPct, { meter });
+    const labels = (peaks: WindowPeak[]) => told({ peaks }).rows.map((row) => [row.label, row.pct]);
+    expect(labels([of("primary", 20), of("secondary", 60)])).toEqual([["codex week 2", "60%"], ["codex week 1", "20%"]]);
+    expect(labels([of("primary", 70), of("secondary", 60)])).toEqual([["codex week 1", "70%"], ["codex week 2", "60%"]]);
+    const split = told({ peaks: [of("primary", 20)], laterKnown: [{ ...later("codex", 10_080, "2026-11-10T09:00:00+02:00"), meter: "secondary" }] });
+    expect(split.rows[0]?.label).toBe("codex week 1");
+    expect(split.later).toBe("Not recorded yet that week: codex week 2 (from Nov 10).");
+  });
+
+  it("counts the week by the reader's calendar", () => {
+    // Known since the week's last minute: a week with nothing read, not one before all.
+    expect(told({ knownSince: LAST_WEEK + 7 * 86_400_000 - 60_000 }).empty).toBe("No limit readings that week.");
+    expect(told({ knownSince: LAST_WEEK + 7 * 86_400_000 }).empty).toBe("Readings for this week are no longer kept.");
   });
 });
 

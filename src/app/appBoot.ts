@@ -12,28 +12,11 @@
  */
 import { initRoleCatalog } from "./roleCatalogManager";
 import { initUsageHistory } from "./usageHistoryManager";
-import type { UsageManager } from "./usageManager";
-import { initUsagePersistence } from "./usagePersistence";
 
-/** The app as its boot made it. */
-export interface Booted<R> {
-  runtime: R;
-  /** Stop saving the limits as they change: the page is going. */
-  stopSavingLimits(): void;
-}
-
-/**
- * Make the runtime, and load what earlier launches kept of the usage.
- *
- * The usage history is asked for at once, beside the catalog: nothing of it
- * waits on the runtime. The last known limits go into the runtime's store
- * before anyone starts it, so the bar starts full (honestly aged) instead of
- * blank until each CLI speaks — the freshest wins either way, but there is no
- * reason to let a live report race a store not yet filled.
- */
-export async function bootRuntime<R extends { usageManager: UsageManager }>(make: () => R): Promise<Booted<R>> {
+/** Make the runtime. The usage history is asked for at once, beside the
+ * catalog: nothing of it waits on the runtime. */
+export async function bootRuntime<R>(make: () => R): Promise<R> {
   void initUsageHistory();
   await initRoleCatalog();
-  const runtime = make();
-  return { runtime, stopSavingLimits: initUsagePersistence(runtime.usageManager) };
+  return make();
 }

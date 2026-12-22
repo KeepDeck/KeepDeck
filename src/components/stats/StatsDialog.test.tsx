@@ -6,6 +6,8 @@ import type { UsageRow } from "../../domain/usage/history/event";
 import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
+import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
+import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
 const history = vi.hoisted(() => ({
   snapshot: {
@@ -30,12 +32,8 @@ vi.mock("../../app/useUsageHistorySnapshot", () => ({
   useUsageHistorySnapshot: () => history.snapshot,
 }));
 
-const usage = vi.hoisted(() => ({
-  snapshot: { accounts: new Map(), panes: new Map() },
-}));
-vi.mock("../../app/useUsage", () => ({
-  useUsage: () => usage.snapshot,
-}));
+const limits = vi.hoisted(() => ({ standing: null as LimitsStanding | null }));
+vi.mock("../../app/useLimits", () => ({ useLimits: () => limits.standing }));
 
 /** The catalog the series colours read — this suite is not about colours,
  * so no agent is installed (every series is the overflow gray). */
@@ -50,16 +48,6 @@ vi.mock("../../app/useAgents", () => ({
 const streak = vi.hoisted(() => ({ days: 0 }));
 vi.mock("../../app/useStreakDays", () => ({
   useStreakDays: () => streak.days,
-}));
-
-const windowReports = vi.hoisted(() => ({
-  snapshot: { ready: true, byKey: new Map() } as {
-    ready: boolean;
-    byKey: Map<string, unknown>;
-  },
-}));
-vi.mock("../../app/useWindowReports", () => ({
-  useWindowReports: () => windowReports.snapshot,
 }));
 
 const kept = vi.hoisted(() => ({ backups: [] as UsageBackup[] }));
@@ -101,7 +89,6 @@ vi.mock("./Achievements", () => ({
   },
 }));
 
-import type { AccountUsage } from "../../domain/usage";
 import {
   TEST_NOW,
   usageEvent as baseEvent,
@@ -178,8 +165,7 @@ describe("UsageStats", () => {
   beforeEach(() => {
     vi.setSystemTime(NOW);
     history.snapshot = ledger([usageEvent()]);
-    usage.snapshot = { accounts: new Map(), panes: new Map() };
-    windowReports.snapshot = { ready: true, byKey: new Map() };
+    limits.standing = null;
     kept.backups = [];
     vi.clearAllMocks();
     document.body.innerHTML = "<div id='host'></div>";
@@ -305,21 +291,14 @@ describe("UsageStats", () => {
       complete: false,
       perModelSince: null as number | null,
     };
-    const account: AccountUsage = {
-      kind: "reported",
-      reportedAt: NOW - 60_000,
-      sourcePaneId: "pane-1",
-      windows: [{ usedPct: 34, resetsAt: NOW + 2 * 3_600_000, windowMinutes: 300 }],
-    };
-    usage.snapshot = { accounts: new Map([["codex", account]]), panes: new Map() };
+    limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
     act(() => root.render(createElement(Host)));
 
     // Ledger-backed tabs surface the failure…
     expect(host.textContent).toContain("Usage history is unavailable");
     clickTab("Limits");
-    // …but Providers reads the independent account snapshot and renders.
-    expect(providers().accounts).toBe(usage.snapshot.accounts);
-    expect(providers().reportsByKey).toBe(windowReports.snapshot.byKey);
+    // …but Providers reads the limits, which stand apart from it, and renders.
+    expect(providers().limits).toBe(limits.standing);
     expect(host.textContent).not.toContain("Usage history is unavailable");
   });
 
@@ -412,30 +391,22 @@ describe("UsageStats", () => {
     expect(periodButton().disabled).toBe(false);
   });
 
-  it("ticks one shared clock past a reset while the dialog stays open", () => {
+  it("ticks one shared clock while the dialog stays open, and hands Limits and the glance one standing", () => {
     // beforeEach mocked only the date; this test needs ticking timers too.
     vi.useRealTimers();
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    const account: AccountUsage = {
-      kind: "reported",
-      reportedAt: NOW - 60_000,
-      sourcePaneId: "pane-1",
-      windows: [{ usedPct: 90, resetsAt: NOW + 10_000, windowMinutes: 300 }],
-    };
-    usage.snapshot = { accounts: new Map([["codex", account]]), panes: new Map() };
-    act(() => root.render(createElement(Host, { initialTab: "limits" })));
-    expect(providers().now).toBe(NOW);
-
-    // The reset passes with no new report: the wall clock ticks, and the
-    // card is handed a now past it — the demotion it draws from that is
-    // Providers' own suite's. Every tab reads the same clock.
+    limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 90 }])]);
+    act(() => root.render(createElement(Host)));
+    expect(overview().now).toBe(NOW);
     act(() => {
       vi.advanceTimersByTime(31_000);
     });
-    expect(providers().now).toBeGreaterThan(NOW + 10_000);
-    clickTab("Overview");
-    expect(overview().now).toBe(providers().now);
+    expect(overview().now).toBeGreaterThan(NOW);
+    // The limits' clock is their own: the instant they were judged at.
+    expect(overview().limits).toBe(limits.standing);
+    clickTab("Limits");
+    expect(providers().limits).toBe(limits.standing);
   });
 
   it("reaches arbitrarily old events through the All period", () => {

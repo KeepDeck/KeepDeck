@@ -92,7 +92,7 @@ describe("following a pane's file, on the host", () => {
       await resuming;
       await d.upAndBound(paneId);
       await d.type(paneId, 'record {"type":"usage","usedPct":55}');
-      await until("its record is read", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 55);
+      await until("its record is read", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 55);
     });
   });
 
@@ -114,7 +114,7 @@ describe("following a pane's file, on the host", () => {
       opening.release();
       await until("its new process runs", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live");
       await d.type(paneId, 'record {"type":"usage","usedPct":66}');
-      await until("its record is believed", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 66);
+      await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 66);
     });
   });
 
@@ -174,7 +174,7 @@ describe("following a pane's file, on the host", () => {
       finish();
       await until("the found file is followed", () => tailsOf(host(), paneId, host().launchedAt()).length > 0);
       await d.type(paneId, 'record {"type":"usage","usedPct":44}');
-      await until("its record is believed", () => d.runtime.usageManager.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
+      await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
     });
   });
 

@@ -6,8 +6,8 @@ import type { TeamHistory } from "../../domain/usage/stats/teams";
 import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
 import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import type { WindowReport } from "../../domain/usage/reportJournal";
-import { weeklyView, type BarsView, type WeeklyView } from "../../presentation/stats/weeklyView";
+import { useLimitsPeaks } from "../../app/useLimitsPeaks";
+import { shownWeek, weeklyView, type BarsView, type WeeklyView } from "../../presentation/stats/weeklyView";
 
 /** The Weekly tab body: one calendar week as a report. What it says is
  * settled in presentation/stats/weeklyView.ts; which week is shown is this
@@ -18,7 +18,6 @@ export function Weekly({
   week,
   onSelectWeek,
   teams,
-  reportsByKey,
   measure,
   onOpenGallery,
 }: {
@@ -30,16 +29,16 @@ export function Weekly({
   onSelectWeek(week: number | null): void;
   /** What the session journal says of past sessions' teams. */
   teams: TeamHistory;
-  reportsByKey: ReadonlyMap<string, readonly WindowReport[]>;
   /** What the report counts: money, or tokens less cache reads. */
   measure: StatsMeasure;
   onOpenGallery(): void;
 }) {
   const kept = useKeptAchievements();
   const ladders = useMemo(() => usageAchievementLadders(ledger.events, kept), [ledger, kept]);
+  const peaks = useLimitsPeaks(shownWeek(week, now).current);
   const view = useMemo(
-    () => weeklyView(ledger.events, { now, week, teams, reports: reportsByKey, ladders, measure }),
-    [ledger, now, week, teams, reportsByKey, ladders, measure],
+    () => weeklyView(ledger.events, { now, week, teams, peaks, ladders, measure }),
+    [ledger, now, week, teams, peaks, ladders, measure],
   );
   return (
     <div className="stats__weekly">
@@ -75,10 +74,14 @@ export function Weekly({
           {view.peaks.empty !== null && <p className="stats__top-empty">{view.peaks.empty}</p>}
           {view.peaks.rows.map((row) => (
             <div key={row.key} className="stats__top-row">
-              <span className="stats__top-name">{row.label}</span>
+              <span className="stats__top-name">
+                {row.label}
+                {row.since !== null && <small>{row.since}</small>}
+              </span>
               <b>{row.pct}</b>
             </div>
           ))}
+          {view.peaks.later !== null && <p className="stats__top-empty">{view.peaks.later}</p>}
         </section>
       </div>
       <div className="stats__glance">

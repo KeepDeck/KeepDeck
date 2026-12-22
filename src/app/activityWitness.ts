@@ -1,7 +1,7 @@
 import type { UsageRow } from "../domain/usage/history/event";
 import { localDayNumber, type LocalDayNumber } from "../domain/usage/time";
 import type { UsageHistorySnapshot } from "./usageHistoryManager";
-import type { UsageSnapshot } from "./usageManager";
+import type { PaneUsageSnapshot } from "./paneUsage";
 
 /**
  * THE one home of "on which days was the reader actually here" — the question
@@ -65,7 +65,7 @@ export interface ActivityWitnessDeps {
     subscribe(listener: () => void): () => void;
   };
   usage: {
-    getSnapshot(): UsageSnapshot;
+    getSnapshot(): PaneUsageSnapshot;
     subscribe(listener: () => void): () => void;
   };
 }

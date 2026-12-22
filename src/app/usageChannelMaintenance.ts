@@ -2,6 +2,7 @@ import { errorMessage, type TailWatch, type UsageNormalizer } from "@keepdeck/pl
 import { log } from "../ipc/log";
 import { readStoreCold } from "../ipc/usage";
 import { paneMembership, paneMembershipKey } from "./paneMembership";
+import { claimOf } from "./limitsIntake";
 import { usageSourceTimestamp } from "./usageProvenance";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
@@ -11,6 +12,7 @@ export function createUsageMaintenanceLane({
   deck,
   declarations,
   usage,
+  limits,
   attribution,
 }: UsageLaneContext): UsageLane {
   let disposed = false;
@@ -22,7 +24,7 @@ export function createUsageMaintenanceLane({
    *
    * An agent that also runs outside KeepDeck can have spent quota this deck
    * never saw, so its own files can know fresher account limits than the
-   * persisted snapshot. This used to find that agent BY NAME and ask a
+   * limits kept. This used to find that agent BY NAME and ask a
    * command that knew where it keeps its files; both facts went home, and
    * what is left here is the part that was always the host's — reading
    * candidates in order until a normalizer makes a claim, then stopping.
@@ -60,18 +62,17 @@ export function createUsageMaintenanceLane({
       const receivedAt = Date.now();
       let claimed = false;
       for (const record of read.records) {
-        const sourceAt =
-          usageSourceTimestamp(record.sourceAt, receivedAt) ??
-          usageSourceTimestamp(read.mtimeMs, receivedAt) ??
-          0;
+        const takenAt = usageSourceTimestamp(record.sourceAt, receivedAt);
+        const sourceAt = takenAt ?? usageSourceTimestamp(read.mtimeMs, receivedAt) ?? 0;
         const result = declared.normalize(
           { agent: agentId, event: record.event, catchUp: true },
           sourceAt,
         );
-        if (result?.account) {
-          usage.setAccount(agentId, result.account);
-          claimed = true;
-        }
+        if (!result?.account) continue;
+        // No pane holds this session, and what it says is not from now.
+        const claim = claimOf(result, { agent: agentId, pane: null, replay: true, takenAt });
+        if (claim) limits.claim(claim);
+        claimed = true;
       }
       if (claimed) return;
     }

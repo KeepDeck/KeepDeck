@@ -2,12 +2,13 @@
 // what a session spent, and where a limit's window stands. The scenarios ask
 // here and nowhere else, so a page that gets its figures another way changes
 // this file, never them.
-import type { TokenCounts } from "@keepdeck/plugin-api";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isJsonRecord, type TokenCounts } from "@keepdeck/plugin-api";
 import type { UsageHistorySnapshot } from "../../app/usageHistoryManager";
 import type { AppRuntime } from "../../app/runtime";
-import type { UsageWindow } from "../../domain/usage";
-import { accountWindowKeys, currentSegment, NO_REPORTS } from "../../domain/usage/reportJournal";
-import { callsOf, repliedTo, type Host } from "./host";
+import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import type { Host } from "./host";
 
 /** What a session spent, as the page has it: how many calls, and the tokens
  * of each class it has any of. */
@@ -28,7 +29,7 @@ export interface WindowStands {
 
 /** Which of an agent's windows: by its length, and its meter if it names
  * one. */
-export type WhichWindow = Pick<UsageWindow, "windowMinutes" | "meter">;
+export type WhichWindow = Pick<WindowStanding, "windowMinutes" | "meter">;
 
 /** The page's usage, as a scenario asks for it. */
 export interface PageUsage {
@@ -41,8 +42,8 @@ export interface PageUsage {
   spent(sessionId: string): Spent;
   /** Where the window stands, or null for one the page does not have. */
   window(agent: string, which: WhichWindow): WindowStands | null;
-  /** Whether the app has answered for keeping the window's newest reading:
-   * what the page has of it now, a launch after this one can have too. */
+  /** Whether the app has kept the window's newest reading: what the page has
+   * of it now, a launch after this one can have too. */
   windowKept(agent: string, which: WhichWindow): boolean;
 }
 
@@ -50,17 +51,19 @@ const CLASSES = ["input", "cacheRead", "cacheWrite", "cacheWrite1h", "output", "
 
 export function pageUsage(
   host: Host,
-  runtime: Pick<AppRuntime, "usageManager" | "windowReportJournal">,
+  runtime: Pick<AppRuntime, "limits">,
   history: () => UsageHistorySnapshot,
 ): PageUsage {
   const stands = (agent: string, which: WhichWindow): WindowStands | null => {
-    const account = runtime.usageManager.getSnapshot().accounts.get(agent);
+    const account = runtime.limits.getSnapshot()?.agents.find((known) => known.agent === agent)?.account;
     if (account?.kind !== "reported") return null;
     const window = account.windows.find(({ windowMinutes, meter }) => windowMinutes === which.windowMinutes && meter === which.meter);
-    if (!window) return null;
-    const key = accountWindowKeys(agent, account.windows).get(window)?.key ?? "";
-    const reports = runtime.windowReportJournal.getSnapshot().byKey.get(key) ?? NO_REPORTS;
-    return { usedPct: window.usedPct, run: currentSegment(reports, window).map(({ usedPct, reportedAt }) => ({ usedPct, at: reportedAt })) };
+    return window ? { usedPct: window.usedPct, run: window.observed } : null;
+  };
+  /** A file of the app's home, or nothing where there is none yet. */
+  const fileText = (name: string) => {
+    const path = join(host.home, name);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
   };
   return {
     historyIn: () => {
@@ -84,11 +87,24 @@ export function pageUsage(
     windowKept(agent, which) {
       const newest = stands(agent, which)?.run.slice(-1)[0];
       if (newest === undefined) return false;
-      // Both places it is kept in: the window as last shown, and its
-      // readings. The app has answered the write that names this reading.
-      const answered = (cmd: string) => repliedTo(host, cmd, host.launchedAt()).some((args) => JSON.stringify(args).includes(String(newest.at)));
-      const appends = callsOf(host, "usage_reports_append", host.launchedAt()).length;
-      return answered("usage_cache_save") && answered("usage_reports_append") && repliedTo(host, "usage_reports_append", host.launchedAt()).length === appends;
+      // Both places it is kept in: its readings, a line each, and the
+      // accounts as last shown.
+      const inJournal = fileText("usage-reports.jsonl")
+        .split("\n")
+        .some((line) => isReading(line, { agent, ...which }, newest.at));
+      return inJournal && fileText("usage-cache.json").includes(String(newest.at));
     },
   };
+}
+
+/** Whether a journal's line is the window's reading of `at`. The line being
+ * written may be there in part. */
+function isReading(line: string, window: WhichWindow & { agent: string }, at: number): boolean {
+  let said: unknown;
+  try {
+    said = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  return isJsonRecord(said) && said.agent === window.agent && said.windowMinutes === window.windowMinutes && said.meter === window.meter && said.reportedAt === at;
 }

@@ -1,9 +1,8 @@
-import { formatLocalDay, formatPct, formatShare, formatStep, formatTokens, formatUsd, windowLabel } from "../../domain/usage";
+import { formatLocalDay, formatPct, formatShare, formatStep, formatTokens, formatUsd } from "../../domain/usage";
 import { amountOf, type StatsMeasure, type UsageTally } from "../../domain/usage/stats/measure";
 import type { UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
 import { nextAchievements } from "../../domain/usage/achievements/ladders";
 import type { UsageRow } from "../../domain/usage/history/event";
-import type { WindowReport } from "../../domain/usage/reportJournal";
 import { dimensionKey } from "../../domain/usage/stats/dimensions";
 import {
   breakdown,
@@ -21,10 +20,11 @@ import {
   weekRhythm,
   weekSpans,
   weeksBack,
-  windowPeaks,
   type WeekSpans,
 } from "../../domain/usage/stats/weekly";
-import { localDayFromOrdinal, localDayStart, shiftDay } from "../../domain/usage/time";
+import { localDayFromOrdinal, localDayNumber, localDayStart, shiftDay } from "../../domain/usage/time";
+import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
+import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
 import { changeView, type ChangeView } from "./overviewView";
 import { displayAmount, measureNote, nothingToDraw } from "./statsMeasures";
 import { modelNames, teamName, type GroupName } from "./statsNames";
@@ -81,7 +81,15 @@ export interface WeeklyView {
   lines: string[];
   calendar: { title: string; caption: string; weeks: { key: number; days: { key: number; level: number; title: string; selected: boolean }[] }[] };
   rhythm: BarsView[];
-  peaks: { title: string; caption: string; rows: { key: string; label: string; pct: string }[]; empty: string | null };
+  peaks: {
+    title: string;
+    caption: string;
+    rows: { key: string; label: string; since: string | null; pct: string }[];
+    /** Said in place of the rows. */
+    empty: string | null;
+    /** Which limits are missing because nothing was known of them yet. */
+    later: string | null;
+  };
   /** `empty` is said in place of the rows of a week with no usage. */
   lists: { title: string; rows: WeeklyListRowView[]; empty: string | null }[];
   badges: { title: string; link: string; rows: { id: string; title: string; pct: string }[] } | null;
@@ -158,6 +166,13 @@ export function weekReportView(rows: readonly UsageRow[], now: number, back: num
   };
 }
 
+/** The week to report on: the one opening on `monday`, a day ordinal, or
+ * this week for null. */
+export function shownWeek(monday: number | null, now: number): WeekSpans {
+  const day = monday === null ? null : localDayFromOrdinal(monday);
+  return weekSpans(now, day === null ? 0 : weeksBack(day, now));
+}
+
 export function weeklyView(
   rows: readonly UsageRow[],
   input: {
@@ -165,15 +180,16 @@ export function weeklyView(
     /** The reported week's Monday as a day ordinal, or null for this week. */
     week: number | null;
     teams: TeamHistory;
-    reports: ReadonlyMap<string, readonly WindowReport[]>;
+    /** The limits' highest readings in that week, null until they are
+     * read. */
+    peaks: LimitsPeaks | null;
     /** The badge ladders as of now — only this week shows how close they are. */
     ladders: readonly UsageAchievementLadder[];
     measure: StatsMeasure;
   },
 ): WeeklyView {
   const { now, teams, measure } = input;
-  const monday = input.week === null ? null : localDayFromOrdinal(input.week);
-  const back = monday === null ? 0 : weeksBack(monday, now);
+  const back = weeksBack(shownWeek(input.week, now).monday, now);
   const report = weekReportView(rows, now, back, measure);
   const { week } = report;
   const current = rowsIn(rows, week.current);
@@ -181,7 +197,6 @@ export function weeklyView(
   const models = breakdown(current, [], (row) => dimensionKey("model", row), WEEKLY_LIST_TOP, measure);
   const names = modelNames(models);
   const groupsOfTeams = breakdown(current, [], (row) => dimensionKey("team", row, teams), WEEKLY_LIST_TOP, measure);
-  const peaks = windowPeaks(input.reports, week.current);
   const rhythm = weekRhythm(current, week.current);
   // A week with no usage says so in words, never as empty cards.
   const noUsage = current.length === 0 ? `No usage ${weekPhrase(week)}` : null;
@@ -203,16 +218,7 @@ export function weeklyView(
       { title: "By day", bars: bars(rhythm.byWeekday, (i) => DAYS[i] ?? "", measure), labelled: true, empty: rhythmEmpty },
       { title: "By hour, local time", bars: bars(rhythm.byHour, (i) => `${i}:00`, measure), labelled: false, empty: rhythmEmpty },
     ],
-    peaks: {
-      title: "Limits — highest readings",
-      caption: "as reported in the week",
-      rows: peaks.map((peak) => ({
-        key: peak.key,
-        label: `${peak.report.agent} ${windowLabel(peak.report, "long")}`,
-        pct: formatPct(peak.report.usedPct, "used"),
-      })),
-      empty: peaks.length > 0 ? null : week.complete ? "Readings for this week are no longer kept." : "No limit readings yet this week.",
-    },
+    peaks: peaksView(input.peaks, week),
     lists: [
       list("Teams", groupsOfTeams, (group) => teamName(group, teams, provenance.get(group.key)), noUsage, measure),
       list("Models", models, (group) => names.get(group.key) ?? { name: group.key, source: null }, noUsage, measure),
@@ -223,6 +229,47 @@ export function weeklyView(
       ...(inferred ? ["Teams of usage booked before teams were recorded are inferred, and marked so."] : []),
     ],
   };
+}
+
+/** Each limit's highest reading in the week, the fullest first. One known
+ * only since a day in it says so: it may have been higher before. Limits are
+ * told apart, but not by their provider's own names for them: such a name
+ * here may be an earlier one than on the Limits tab.
+ *
+ * While it is not all read, nothing is said of what is missing: it may come
+ * to light yet. */
+function peaksView(known: LimitsPeaks | null, week: WeekSpans): WeeklyView["peaks"] {
+  const peaks = [...(known?.peaks ?? [])].sort((left, right) => right.usedPct - left.usedPct);
+  const later = known?.laterKnown ?? [];
+  // Rows and line in one call: a name in one may be another's in the other.
+  const nameOf = windowNames([...peaks, ...later]);
+  const label = (window: WindowName) => `${window.agent} ${nameOf(window, "long")}`;
+  const allRead = known !== null && known.laterKnown !== null;
+  return {
+    title: "Limits — highest readings",
+    caption: "as reported in the week",
+    rows: peaks.map((peak) => ({
+      key: windowKey(peak),
+      label: label(peak),
+      since: localDayNumber(peak.coveredSince) > week.monday ? `since ${formatLocalDay(peak.coveredSince)}` : null,
+      pct: formatPct(peak.usedPct, "used"),
+    })),
+    empty: allRead && peaks.length === 0 ? noPeaks(known.knownSince, week) : null,
+    later:
+      allRead && week.complete && later.length > 0 && knownBy(known.knownSince, week)
+        ? `Not recorded yet that week: ${later.map((limit) => `${label(limit)} (from ${formatLocalDay(limit.coveredSince)})`).join(", ")}.`
+        : null,
+  };
+}
+
+/** Whether any limit was known by the end of the week. */
+const knownBy = (knownSince: number | null, week: WeekSpans) => knownSince !== null && knownSince < week.current.to;
+
+/** Why a week shows no reading: it is running and has none yet, it had none,
+ * or it was before any that are known. */
+function noPeaks(knownSince: number | null, week: WeekSpans): string {
+  if (!week.complete) return "No limit readings yet this week.";
+  return knownBy(knownSince, week) ? "No limit readings that week." : "Readings for this week are no longer kept.";
 }
 
 /** What a calendar square stands for, by measure. */

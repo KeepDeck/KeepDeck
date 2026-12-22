@@ -3,10 +3,13 @@ import type {
   AgentUsage,
 } from "@keepdeck/plugin-api";
 import type { DeckStore } from "./deckStore";
+import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
 import { usageBookCalls, usageBound } from "../ipc/usageLedger";
 import { createUsageCallsLane } from "./usageChannelCalls";
-import type { UsageManager } from "./usageManager";
-import { createUsageLimitsLane } from "./usageChannelLimits";
+import type { LimitsFeed } from "./limitsFeed";
+import type { LimitsIntake } from "./limitsIntake";
+import { createLimitsReaderLane } from "./limitsReader";
+import type { PaneUsageStore } from "./paneUsage";
 import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 import type { PaneAttribution } from "./paneAttribution";
 import type { SessionBinding } from "./sessionBinding";
@@ -36,9 +39,10 @@ export interface UsageDeclarationsPort {
 export function createUsageChannel(
   deck: DeckStore,
   agents: UsageDeclarationsPort,
-  usage: UsageManager,
+  usage: PaneUsageStore,
   attribution: PaneAttribution,
   bindings: SessionBinding,
+  limits: { feed: LimitsFeed; intake: LimitsIntake },
 ): UsageChannel {
   const declarationListeners = new Set<() => void>();
   let usageByAgent = readDeclarations();
@@ -87,6 +91,7 @@ export function createUsageChannel(
     deck,
     declarations,
     usage,
+    limits: limits.intake,
     attribution,
     bindings,
     tailOf,
@@ -98,7 +103,13 @@ export function createUsageChannel(
     calls,
     tails,
     createUsageReportsLane(context, { book: calls.book, link: tails.link }),
-    createUsageLimitsLane(context),
+    createLimitsReaderLane(context, {
+      feed: limits.feed,
+      source: limitsSource,
+      runs: limitsAgentRuns,
+      hidden: limitsPageHidden,
+      readEnded: limitsReadEnded,
+    }),
     createUsageMaintenanceLane(context),
   ];
   const unsubscribeAgents = agents.subscribe(contributionsChanged);

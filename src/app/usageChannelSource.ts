@@ -1,8 +1,9 @@
 import type { AgentCompanion, AgentUsage, JsonlRequest, SessionTailDialect } from "@keepdeck/plugin-api";
 import type { DeckStore } from "./deckStore";
+import type { LimitsIntake } from "./limitsIntake";
 import type { PaneAttribution } from "./paneAttribution";
+import type { PaneUsageStore } from "./paneUsage";
 import type { SessionBinding } from "./sessionBinding";
-import type { UsageManager } from "./usageManager";
 
 export interface UsageDeclarations {
   current(): ReadonlyMap<string, AgentUsage>;
@@ -24,8 +25,11 @@ export interface UsageLaneContext {
    * stream: the lanes never end the session lane. */
   bindings: Pick<SessionBinding, "subscribe">;
   declarations: UsageDeclarations;
-  /** The runtime's usage store — every lane writes through this value. */
-  usage: UsageManager;
+  /** The runtime's store of what the panes use — every lane writes through
+   * this value. */
+  usage: PaneUsageStore;
+  /** Where what a session says of its agent's limits goes. */
+  limits: LimitsIntake;
   /** The agent's own dialect for its live store, when its plugin declared
    * one. Two things come from it and nothing else does: WHICH store to
    * follow, which the dialect may have to go and find, and WHAT to carry out
