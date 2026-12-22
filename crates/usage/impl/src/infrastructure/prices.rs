@@ -37,9 +37,10 @@ pub fn start(ledger: &LedgerMachine, list: Arc<dyn PriceList>) {
     });
 }
 
-/// What the ledger holds, once everything handed to it is booked.
+/// What the ledger holds, once it is loaded. Batches still waiting do not
+/// hold it back: one may wait for as long as the store has no room.
 fn held(state: &ledger::State) -> Option<Event> {
-    let contents = state.contents().filter(|_| state.status().waiting == 0)?;
+    let contents = state.contents()?;
     Some(Event::Ledger { looked: contents.catalogue.clone(), unlisted: contents.newest_unlisted() })
 }
 
