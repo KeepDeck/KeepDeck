@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_fsm_runtime::request::Response;
 
@@ -49,6 +50,18 @@ impl Usage {
         self.ledger.send(Event::Arrived(Box::new(Batch { agent, session, place, captured_at: at, calls })));
     }
 
+    /// All it was handed is booked, or cannot be at the moment, or `patience`
+    /// is over.
+    pub async fn settled(&self, patience: Duration) {
+        let mut state = self.ledger.machine().state();
+        let settled = state.wait_for(|at| {
+            let status = at.value.status();
+            status.waiting == 0 || status.trouble.is_some()
+        });
+        // Whatever ended the wait, there is no more to be had.
+        let _ = tokio::time::timeout(patience, settled).await;
+    }
+
     /// From when a file of the session is read again, unix ms, asked by a
     /// page that sees it at `seen`; none when nobody can tell.
     pub async fn since(&self, agent: String, session: String, seen: f64) -> Option<f64> {
@@ -68,7 +81,6 @@ mod tests {
     use crate::domain::model::{LedgerRow, Place, UsageCall};
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    use std::time::Duration;
     use tokio::sync::Notify;
 
     /// A page that does with each message what the message says.
@@ -150,5 +162,30 @@ mod tests {
         let stopped = |told: &LedgerTold| told.status.trouble == Some(TroubleForm::Stopped);
         late.until(|page| page.last.lock().unwrap().as_ref().is_some_and(stopped)).await;
         assert_eq!(late.output(), 150.0, "what is shown stays");
+    }
+
+    /// On the real clock, and one thread: nothing else moves the ledger on.
+    #[tokio::test]
+    async fn an_app_that_goes_waits_for_what_was_handed_over_and_no_longer_than_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let usage = Usage::start_in(dir.path(), None);
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        usage.bound("claude".into(), "s".into(), MADE);
+        page.until(|page| page.rests()).await;
+        usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
+        tokio::task::yield_now().await;
+        usage.settled(Duration::from_secs(60)).await;
+        drop(usage);
+        let again = Arc::new(Reader::default());
+        let usage = Usage::start_in(dir.path(), None);
+        usage.subscribe(again.clone());
+        again.until(|page| page.rests()).await;
+        assert_eq!(again.output(), 100.0);
+        usage.book(report(None, Some("s"), AT + 1.0, vec![call("b", AT + 1.0, 1.0)]));
+        tokio::task::yield_now().await;
+        let began = std::time::Instant::now();
+        usage.settled(Duration::ZERO).await;
+        assert!(began.elapsed() < Duration::from_millis(100));
     }
 }

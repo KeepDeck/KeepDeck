@@ -3,6 +3,7 @@
 //! store in the KeepDeck home, every rule — is `keepdeck-usage`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
@@ -23,6 +24,20 @@ impl UsageState {
     /// prices nothing is asked of the network.
     pub fn start(prices: Option<Arc<dyn PriceList>>) -> UsageState {
         UsageState { usage: crate::paths::keepdeck_home().map(|home| Usage::start_in(&home, prices)) }
+    }
+}
+
+/// How long the app's way out may wait for the ledger: what it has gathered
+/// is due within a quarter second, and booked in a few milliseconds.
+const SETTLE: Duration = Duration::from_millis(500);
+
+impl UsageState {
+    /// The app is going: what the ledger was handed is booked first, unless
+    /// it takes longer than a quit may. With nothing to book, no wait at all.
+    pub fn settle(&self) {
+        if let Some(usage) = &self.usage {
+            tauri::async_runtime::block_on(usage.settled(SETTLE));
+        }
     }
 }
 

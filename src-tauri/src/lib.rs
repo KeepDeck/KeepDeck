@@ -250,6 +250,7 @@ fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunE
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
     ) {
         stop_children(app);
+        app.state::<usage::UsageState>().settle();
     }
 }
 
