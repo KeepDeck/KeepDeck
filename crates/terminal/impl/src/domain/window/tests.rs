@@ -49,8 +49,8 @@ fn bodies(write: WriteState, from: u64, count: u64) -> Facts {
     facts
 }
 
-/// The oldest body of those waiting where a write may be chosen: its
-/// number is neither 0 nor that of its first line, 20, so a write names
+/// The oldest body where a write or a release is chosen by its first line:
+/// its number is neither 0 nor that of the line, 20, so the decision names
 /// the body and the line apart.
 const OLDEST: u64 = 2;
 
@@ -108,16 +108,16 @@ fn the_waiting_bytes_are_those_outside_the_window_but_the_body_in_flight() {
 
 #[test]
 fn a_written_body_is_released_before_anything_else_is_decided() {
-    let mut facts = overdue(bodies(WriteState::Ready, 1, 70), true);
+    let mut facts = overdue(bodies(WriteState::Ready, OLDEST + 1, 70), true);
     facts
         .bodies
-        .insert(body(0, BodyState::Written))
+        .insert(body(OLDEST, BodyState::Written))
         .expect("a new body");
     assert_eq!(
         decide(&facts),
         Decision::Release {
-            body: BodyId(0),
-            first: LineNo(0),
+            body: BodyId(OLDEST),
+            first: LineNo(20),
         }
     );
 }
