@@ -78,6 +78,16 @@ impl Screen {
         })
     }
 
+    /// The place of the row of ring line `line` that holds its cell `cell`,
+    /// its last for a cell past its end, among the rows `live` just taken.
+    pub(super) fn live_place(&self, live: &LiveRows, line: LineNo, cell: u32) -> u64 {
+        let upto = self
+            .ring_ids()
+            .take_while(|&(id, start)| (id.line, start) <= (line, cell))
+            .count() as u64;
+        live.start + upto.saturating_sub(1)
+    }
+
     /// What is held now of the rows `live`, without those printed since.
     pub(crate) fn live_left(&self, live: &LiveRows) -> LiveLeft {
         let Some(store) = &self.store else {

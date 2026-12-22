@@ -3,9 +3,10 @@ use super::release::tests::accepted_store_sections;
 use super::release::ReleaseRefusal;
 use super::scan_protected_tests::install;
 use super::tests::{assert_same_rows_from, line_texts};
+use super::HeightStep;
 use crate::lines::tests::printed;
 use crate::lines::Need;
-use crate::Reserve;
+use crate::{LineNo, Reserve};
 
 const A: Reserve = Reserve {
     session: 241,
@@ -141,4 +142,44 @@ fn exact_reads_surface_a_missing_unit_body_and_do_not_record_a_count() {
         "the failed show changes no window"
     );
     store.check().expect("the store stays valid");
+}
+
+/// The rows at `width` of a store whose one record's body was released, the
+/// index of the row holding `top` among them, and the records read for it.
+fn counted_with(top: Option<(LineNo, u32)>, width: usize) -> (u64, Option<u64>, Vec<Need>) {
+    let (mut store, sections) = accepted_store_sections(
+        8,
+        |number| {
+            if number == 3 {
+                (printed("中abcdefghijk".as_bytes(), 8, 16), Some(2))
+            } else {
+                simple_line(number)
+            }
+        },
+        A,
+    );
+    store.release_body(A, 0).expect("the record releases");
+    let mut walk = store.height_walk(width, LineNo(256), top);
+    let mut needs = Vec::new();
+    loop {
+        let need = match store.count_height(&mut walk) {
+            HeightStep::Done(counted) => return (counted.rows(), counted.top(), needs),
+            HeightStep::Need(need) => need,
+            HeightStep::Paused | HeightStep::Overflow => panic!("one block is one portion"),
+        };
+        assert!(needs.is_empty(), "a second read: {need:?}");
+        needs.push(need);
+        install(&mut store, A, &sections);
+    }
+}
+
+#[test]
+fn a_top_row_within_a_released_line_takes_one_read_and_none_takes_no_more_than_the_count() {
+    // The line's second row at its own width, whose rows need no body.
+    let top = Some((LineNo(3), 8));
+    assert_eq!(counted_with(None, 8), (257, None, vec![]));
+    assert_eq!(counted_with(top, 8), (257, Some(4), vec![Need::full(A)]));
+    // Its third at half of it, where the count itself takes the body.
+    assert_eq!(counted_with(None, 4), (259, None, vec![Need::full(A)]));
+    assert_eq!(counted_with(top, 4), (259, Some(5), vec![Need::full(A)]));
 }

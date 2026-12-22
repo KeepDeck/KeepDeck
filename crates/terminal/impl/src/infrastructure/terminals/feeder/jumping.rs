@@ -135,7 +135,7 @@ impl Feeder {
         };
         let view = screen.view_for_step(usize::from(counted.cols));
         if counted.height.is_none() {
-            match view.exact_height() {
+            match view.exact_height(None) {
                 Ok(height) => counted.height = Some(height),
                 Err(NoHeight::Pending) => return (None, Event::Open(pass)),
                 Err(NoHeight::Alternate | NoHeight::Unknown) => {

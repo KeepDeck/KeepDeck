@@ -5,7 +5,9 @@
 //! stands while the lines below its end only leave from the oldest: a
 //! resize, ED3 and RIS change them otherwise, and take a new walk. Once all
 //! of them are counted, the row at an index among theirs is found from the
-//! nearest mark after it.
+//! nearest mark after it. A top row given to the walk has its own index
+//! found on the way: the rows from it to the walk's end stay as they are,
+//! whatever leaves before it.
 
 use super::{LineStore, Need, Seek, SeekFrom, SeekResult};
 use crate::{LineNo, RowId};
@@ -34,6 +36,17 @@ pub(crate) struct HeightWalk {
     every: usize,
     /// The fragments passed since the last mark.
     unmarked: usize,
+    top: Option<Top>,
+}
+
+/// The row whose index the walk finds: the one that holds a cell of a line.
+#[derive(Clone, Copy, Debug)]
+struct Top {
+    line: u64,
+    cell: u32,
+    /// The rows from it to the walk's end, itself too; none until the walk
+    /// comes to it.
+    rest: Option<u64>,
 }
 
 /// The held lines from `line` to the walk's end take `rows`.
@@ -91,6 +104,21 @@ impl HeightWalk {
         self.unmarked = 0;
     }
 
+    /// The top row's line and cell, if it is not found yet and its line is
+    /// not before `first`.
+    fn top_from(&self, first: u64) -> Option<(u64, u32)> {
+        self.top
+            .filter(|top| top.rest.is_none() && top.line >= first)
+            .map(|top| (top.line, top.cell))
+    }
+
+    /// The top row is found, `rest` rows before the walk's end.
+    fn found_top(&mut self, rest: u64) {
+        if let Some(top) = &mut self.top {
+            top.rest = Some(rest);
+        }
+    }
+
     /// A whole fragment is counted, down to its first held line `from`:
     /// `rows` with those before it.
     fn pass(&mut self, from: u64, rows: u64) {
@@ -105,8 +133,15 @@ impl HeightWalk {
 
 impl LineStore {
     /// Begin counting the rows at `width` of the lines held below `until`.
-    /// Lines stored from `until` on never enter the count.
-    pub(crate) fn height_walk(&self, width: usize, until: LineNo) -> HeightWalk {
+    /// Lines stored from `until` on never enter the count. `top` is a line
+    /// below `until` and a cell of it: the index of the row that holds it is
+    /// found too ([`CountedLines::top`]).
+    pub(crate) fn height_walk(
+        &self,
+        width: usize,
+        until: LineNo,
+        top: Option<(LineNo, u32)>,
+    ) -> HeightWalk {
         let until = until.0;
         HeightWalk {
             width: width.max(1),
@@ -116,12 +151,19 @@ impl LineStore {
             marks: Vec::new(),
             every: self.fragments_below(until).div_ceil(MARKS).max(1),
             unmarked: 0,
+            top: top.map(|(line, cell)| Top {
+                line: line.0,
+                cell,
+                rest: None,
+            }),
         }
     }
 
     /// Count the next portion: at most [`PORTION`] lines, and at most one
     /// fragment whose body is unpacked for it. At least one fragment is
     /// passed unless it needs a record. The store keeps none of the count.
+    /// The top row's fragment has its lines passed even if its rows are
+    /// known, once in the whole count.
     pub(crate) fn count_height<'a>(&'a self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
         walk.trim(self.first().unwrap_or(walk.until));
         let mut passed = 0;
@@ -134,20 +176,36 @@ impl LineStore {
             if passed > 0 && passed + lines > PORTION {
                 return HeightStep::Paused;
             }
-            let known = (end == block.end)
+            let first = block.number(block.front);
+            let mut top = walk.top_from(first);
+            if top.is_some_and(|(line, _)| line >= block.base + end as u64) {
+                // Not held any more: the next held line stands in its place.
+                walk.found_top(walk.rows);
+                top = None;
+            }
+            let known = (end == block.end && top.is_none())
                 .then(|| self.exact_height(at, block, walk.width))
                 .flatten();
-            let rows = match known {
-                Some(rows) => rows,
+            let (rows, above) = match known {
+                Some(rows) => (rows, 0),
                 None => {
-                    if self.lines_held(block, walk.width).is_none() {
+                    // The top row may take the body where its block's rows
+                    // do not.
+                    if top.is_some() || self.lines_held(block, walk.width).is_none() {
                         if unpacked {
                             return HeightStep::Paused;
                         }
                         unpacked = true;
                     }
-                    match self.count_to(block, end, walk.width) {
-                        Ok(rows) => rows,
+                    let counted = match top {
+                        Some((line, cell)) => {
+                            let index = (line - block.base) as usize;
+                            self.count_around(block, end, (index, cell), walk.width)
+                        }
+                        None => self.count_to(block, end, walk.width).map(|rows| (rows, 0)),
+                    };
+                    match counted {
+                        Ok(counted) => counted,
                         Err(need) => return HeightStep::Need(need),
                     }
                 }
@@ -155,7 +213,10 @@ impl LineStore {
             let Some(rows) = walk.rows.checked_add(rows) else {
                 return HeightStep::Overflow;
             };
-            walk.pass(block.number(block.front), rows);
+            if top.is_some() {
+                walk.found_top(rows - above);
+            }
+            walk.pass(first, rows);
             passed += lines;
         }
         HeightStep::Done(CountedLines { store: self, walk })
@@ -182,6 +243,16 @@ impl LineStore {
 impl CountedLines<'_> {
     pub(crate) fn rows(&self) -> u64 {
         self.walk.rows
+    }
+
+    /// The index from the oldest of the walk's top row, 0 once it left;
+    /// none when the walk was given none.
+    pub(crate) fn top(&self) -> Option<u64> {
+        let rows = self.walk.rows;
+        // Fewer rows are held than there were from it on, once it left.
+        self.walk
+            .top
+            .map(|top| top.rest.map_or(0, |rest| rows.saturating_sub(rest)))
     }
 
     /// The width they are counted at.

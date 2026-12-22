@@ -170,9 +170,12 @@ impl<'a> RenderView<'a> {
 
     /// Begin to count the exact height at the view's width of all held now,
     /// a portion at a time (`count_exact`). Rows printed later never enter
-    /// it.
-    pub fn exact_height(&self) -> Result<ExactHeight, NoHeight> {
-        self.screen.exact_height(self.width)
+    /// it. `top`, a held line and a cell of it, asks for the index of the
+    /// row that holds it as well ([`ExactRows::top`](crate::ExactRows::top)),
+    /// with no other pass over the rows: it is the same row to the end,
+    /// whatever is printed or evicted meanwhile.
+    pub fn exact_height(&self, top: Option<(LineNo, u32)>) -> Result<ExactHeight, NoHeight> {
+        self.screen.exact_height(self.width, top)
     }
 
     /// Count the next portion of `height`, at the width it began at. Once

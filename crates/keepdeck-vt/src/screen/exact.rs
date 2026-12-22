@@ -10,6 +10,7 @@ use std::ops::Range;
 use super::live::{LiveLeft, LiveRows, TargetRow};
 use super::Screen;
 use crate::lines::{CountedLines, HeightStep, HeightWalk, IndexedRow, Need, Seek};
+use crate::LineNo;
 
 /// How far the exact height is counted
 /// ([`RenderView::exact_height`](crate::RenderView::exact_height)).
@@ -22,6 +23,9 @@ use crate::lines::{CountedLines, HeightStep, HeightWalk, IndexedRow, Need, Seek}
 pub struct ExactHeight {
     walk: HeightWalk,
     live: LiveRows,
+    /// The place of the top row it was given, if that was live then; one
+    /// stored is the walk's.
+    live_top: Option<u64>,
 }
 
 /// Why the exact height is not counted.
@@ -60,12 +64,20 @@ pub struct ExactRows<'a> {
     /// The places of the live rows still held.
     left: Range<u64>,
     rows: u64,
+    top: Option<u64>,
 }
 
 impl ExactRows<'_> {
     /// How many rows there are, the screen's among them.
     pub fn rows(&self) -> u64 {
         self.rows
+    }
+
+    /// The index from the oldest of the top row the count was given, which
+    /// [`target`](Self::target) takes: 0 once that row left; none when the
+    /// count was given none.
+    pub fn top(&self) -> Option<u64> {
+        self.top
     }
 
     /// Row `index` from the oldest; none past the last.
@@ -103,15 +115,26 @@ enum Target {
 impl Screen {
     /// Begins to count the height at `width` of all held now. Lines set
     /// aside by a wipe put it off: the frame's close numbers the lines anew.
-    pub(crate) fn exact_height(&self, width: usize) -> Result<ExactHeight, NoHeight> {
+    /// The row that holds cell `top` of a line held now has its index found
+    /// on the way.
+    pub(crate) fn exact_height(
+        &self,
+        width: usize,
+        top: Option<(LineNo, u32)>,
+    ) -> Result<ExactHeight, NoHeight> {
         let store = self.store.as_ref().ok_or(NoHeight::Alternate)?;
         if store.has_pending() {
             return Err(NoHeight::Pending);
         }
         let live = self.live_rows().ok_or(NoHeight::Unknown)?;
+        let stored_top = top.filter(|&(line, _)| line < live.until());
+        let live_top = top
+            .filter(|&(line, _)| line >= live.until())
+            .map(|(line, cell)| self.live_place(&live, line, cell));
         Ok(ExactHeight {
-            walk: store.height_walk(width, live.until()),
+            walk: store.height_walk(width, live.until(), stored_top),
             live,
+            live_top,
         })
     }
 
@@ -132,15 +155,25 @@ impl Screen {
             HeightStep::Need(need) => return ExactStep::Need(need),
             HeightStep::Overflow => return ExactStep::Unknown,
         };
-        match stored.rows().checked_add(left.end - left.start) {
-            Some(rows) => ExactStep::Done(ExactRows {
-                stored,
-                live,
-                left,
-                rows,
-            }),
-            None => ExactStep::Unknown,
-        }
+        let Some(rows) = stored.rows().checked_add(left.end - left.start) else {
+            return ExactStep::Unknown;
+        };
+        let top = match height.live_top {
+            // A live row leaves only after every stored one.
+            Some(place) => Some(
+                place
+                    .checked_sub(left.start)
+                    .map_or(0, |at| stored.rows() + at),
+            ),
+            None => stored.top(),
+        };
+        ExactStep::Done(ExactRows {
+            stored,
+            live,
+            left,
+            rows,
+            top,
+        })
     }
 
     /// Where `target` is now. A live row moves into the history and its

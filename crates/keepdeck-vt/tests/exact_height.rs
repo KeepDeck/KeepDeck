@@ -1,0 +1,138 @@
+//! The exact height counted in portions, and the index of a top row found
+//! on the way.
+
+use std::ops::Range;
+
+use keepdeck_vt::{ExactHeight, ExactStep, LineNo, TargetRow, VtEmulator};
+
+use crate::support::{feed, screen};
+
+/// Lines `numbers`, each ended: of none to 28 cells, every fifth of wide
+/// characters.
+fn text(numbers: Range<usize>) -> Vec<u8> {
+    let line = |n: usize| match n % 5 {
+        0 => "中".repeat(n % 13),
+        _ => "x".repeat(n % 29),
+    };
+    numbers
+        .flat_map(|n| format!("{}\r\n", line(n)).into_bytes())
+        .collect()
+}
+
+/// `height` counted to its end: the rows, the top row's index, and where the
+/// row at that index is.
+fn counted(
+    em: &VtEmulator,
+    width: usize,
+    height: &mut ExactHeight,
+) -> (u64, Option<u64>, Option<TargetRow>) {
+    let view = em.view_for_step(width);
+    loop {
+        match view.count_exact(height) {
+            ExactStep::Done(rows) => {
+                let target = rows.top().and_then(|top| rows.target(top));
+                let found = target.map(|mut target| view.target_row(&mut target));
+                return (rows.rows(), rows.top(), found);
+            }
+            ExactStep::Paused => {}
+            _ => panic!("all is in memory, and some of it stays held"),
+        }
+    }
+}
+
+#[test]
+fn a_top_row_is_found_in_the_history_and_on_the_screen_at_any_width() {
+    // The screen on several lines, then within one that began above it.
+    for tail in [String::new(), "y".repeat(70)] {
+        let mut em = screen(8, 5, 5_000, &text(0..700));
+        feed(&mut em, tail.as_bytes());
+        for width in [3, 8, 13] {
+            let view = em.view_for_step(width);
+            let mut height = view.exact_height(None).expect("a history");
+            let (all, none, _) = counted(&em, width, &mut height);
+            assert_eq!(none, None, "no row was given");
+
+            let edges = [255, 256, 511, 512];
+            let lines = (0..=700).filter(|n| n % 37 == 0 || *n > 690 || edges.contains(n));
+            for (line, cell) in lines.flat_map(|n| [0, 4, 9, 20, 1_000].map(|cell| (n, cell))) {
+                let top = (LineNo(line), cell);
+                let row = view.row_holding(top.0, cell).expect("in memory");
+                let row = row.expect("held").id;
+                let mut height = view.exact_height(Some(top)).expect("a history");
+                assert_eq!(
+                    counted(&em, width, &mut height),
+                    (
+                        all,
+                        Some(view.index_of(row) as u64),
+                        Some(TargetRow::Found(row))
+                    ),
+                    "{top:?} at {width}, the last line {} long",
+                    tail.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_top_row_keeps_its_place_while_older_lines_leave_between_portions_and_is_0_once_it_left() {
+    const WIDTH: usize = 5;
+    // The first portion passes line 9 000 and none before line 5 900. Each
+    // limit is told with whether the top row outlives it.
+    for (line, limit, held) in [
+        (9_000, 14_000, true),
+        (5_000, 14_000, true),
+        (9_000, 1_000, false),
+        (2_000, 5_000, false),
+    ] {
+        let mut em = screen(8, 5, 30_000, &text(0..10_000));
+        // Within a line of 10 cells or more.
+        let line = (line..).find(|n| n % 5 != 0 && n % 29 > 10).expect("a long line");
+        let top = (LineNo(line), 7);
+        let mut height = em
+            .view_for_step(WIDTH)
+            .exact_height(Some(top))
+            .expect("a history");
+        let first = em.view_for_step(WIDTH).count_exact(&mut height);
+        assert!(matches!(first, ExactStep::Paused), "more is left");
+
+        feed(&mut em, &text(0..10));
+        em.set_history_limit(limit);
+        let view = em.view_for_step(WIDTH);
+        assert!(view.first() > LineNo(0), "older lines left");
+        let row = view.row_holding(top.0, top.1).expect("in memory");
+        assert_eq!(row.is_some(), held, "{top:?} under {limit}");
+        let index = row.map_or(0, |row| view.index_of(row.id) as u64);
+        let (_, found, at) = counted(&em, WIDTH, &mut height);
+        assert_eq!(found, Some(index), "{top:?} under {limit}");
+        if let Some(row) = row {
+            assert_eq!(row.id.sub, 1, "within its line");
+            assert_eq!(at, Some(TargetRow::Found(row.id)));
+        }
+    }
+}
+
+#[test]
+fn a_top_row_of_the_screen_is_followed_into_the_history_and_out_of_it() {
+    // "one" is in the history; the next line's three rows are on the screen.
+    let mut em = screen(8, 4, 100, b"one\r\nabcdefghijklmnopqrst\r\nend");
+    let top = (LineNo(1), 8);
+    let mut height = em
+        .view_for_step(5)
+        .exact_height(Some(top))
+        .expect("a history");
+    // All the rows it counts leave the screen; their line is laid out anew.
+    feed(&mut em, b"\r\n1\r\n2\r\n3\r\n4");
+    let row = em.view_for_step(5).row_holding(top.0, top.1);
+    let row = row.expect("in memory").expect("held").id;
+    let found = Some(TargetRow::Found(row));
+    assert_eq!(counted(&em, 5, &mut height), (5, Some(2), found));
+
+    em.set_history_limit(4);
+    let (rows, index, at) = counted(&em, 5, &mut height);
+    assert_eq!((rows, index, at), (4, Some(1), found), "\"one\" left");
+
+    em.set_history_limit(1);
+    let (rows, index, _) = counted(&em, 5, &mut height);
+    assert_eq!((rows, index), (1, Some(0)), "its line left, \"end\" is held");
+}

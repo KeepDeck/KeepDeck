@@ -212,6 +212,29 @@ impl LineStore {
         Ok(lines.map(|(_, rows)| u64::from(rows)).sum())
     }
 
+    /// The rows `count_to` gives, and those of them above the row that holds
+    /// cell `cell` of line `index`, one of the lines counted: the lines are
+    /// passed once, and the body read at most once.
+    pub(super) fn count_around(
+        &self,
+        block: &Block,
+        end: usize,
+        (index, cell): (usize, u32),
+        width: usize,
+    ) -> Result<(u64, u64), Need> {
+        let mut lines = self.lines_at(block, width)?;
+        let (sub, _) = self.holding_in(block, index, cell, width, lines.bytes.as_ref())?;
+        lines.end = lines.end.min(end);
+        let (mut rows, mut above) = (0, u64::from(sub));
+        for (at, count) in lines {
+            if at < index {
+                above += u64::from(count);
+            }
+            rows += u64::from(count);
+        }
+        Ok((rows, above))
+    }
+
     /// The rows at `width` of held block `at`: known without a walk, or its
     /// lines counted, the forms or the body read around the cache only when
     /// their layout takes them.
@@ -513,7 +536,7 @@ impl LineStore {
         };
         let block = &self.blocks[at];
         let index = (line.0 - block.base) as usize;
-        let (sub, start) = self.holding_in(block, index, cell, width)?;
+        let (sub, start) = self.holding_in(block, index, cell, width, None)?;
         Ok(Some((RowId { line, sub }, start)))
     }
 
@@ -556,13 +579,15 @@ impl LineStore {
         body::missing(&self.cache, self.blocks.get(next)?)
     }
 
-    /// The same within line `index` of `block`.
+    /// The same within line `index` of `block`, whose body is `read` if the
+    /// caller has it.
     fn holding_in(
         &self,
         block: &Block,
         index: usize,
         cell: u32,
         width: usize,
+        read: Option<&Unpacked<'_>>,
     ) -> Result<(u32, u32), Need> {
         const FIRST: (u32, u32) = (0, 0);
         let on_first = cell == 0
@@ -581,8 +606,15 @@ impl LineStore {
         if !prefix.has_unit() {
             return Ok(row_holding_simple(prefix, cell, width));
         }
-        let read = body::peek_block(&self.cache, block)?;
-        let line = read.bytes.view().line(index);
+        let peeked;
+        let bytes = match read {
+            Some(bytes) => bytes,
+            None => {
+                peeked = body::peek(&self.cache, block)?;
+                &peeked
+            }
+        };
+        let line = bytes.view().line(index);
         Ok(row_holding(line, prefix, cell, width))
     }
 

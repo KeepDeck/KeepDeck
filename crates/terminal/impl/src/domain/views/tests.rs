@@ -1105,7 +1105,7 @@ fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::W
     row.reveal = reveal;
     let wanted = views.wanted(V).expect("a height to wait for");
     let screen = em.view_for_step(4);
-    let mut height = screen.exact_height().expect("a history to count");
+    let mut height = screen.exact_height(None).expect("a history to count");
     let ExactStep::Done(rows) = screen.count_exact(&mut height) else {
         panic!("so few lines are one portion");
     };
