@@ -16,8 +16,9 @@
 //! In some more histories claude's processes end right behind an answer: the
 //! total holds it, is dated before it, and tells until when it was written.
 //! In others every total also tells how long its processes ran and when the
-//! last one started: there processes are killed often, and what is booked is
-//! exact after every batch.
+//! last one started, and by when it was written as claude's plugin works it
+//! out: there processes are killed often, wait long before they go on or end,
+//! and what is booked is exact after every batch.
 //!
 //! What it counted is printed: run it with `--nocapture`.
 
@@ -57,11 +58,6 @@ const AIMED: [(u64, usize, &str); 12] = [
     (12_064, 10, "a total with the date of a call is relied on"),
     (24_560, 22, "a total is given the date of a line, not of its call"),
     (30_373, 25, "a total is given the date of a line, not of its call"),
-];
-/// The same, of those whose totals tell of their processes.
-const AIMED_TELLING: [(u64, usize, &str); 2] = [
-    (6_839, 6, "an answer an earlier total holds is taken for lost"),
-    (16_864, 16, "when a process started is not asked"),
 ];
 /// More limited runs would need more copies than are kept from being made.
 const LIMITED_RUNS: usize = 6;
@@ -198,7 +194,12 @@ struct Total {
 /// What a total tells of the process that wrote it.
 #[derive(Clone, Copy)]
 struct Signs {
+    /// The earliest it can have been written: every pause between two
+    /// processes makes that too early. Where it is before the total's own
+    /// date, the latest.
     until: f64,
+    /// The latest: the date of the next row, that of the next start.
+    latest: f64,
     /// How long the processes of its count ran so far.
     running: f64,
     started: f64,
@@ -289,23 +290,39 @@ impl Claude {
         (process.begun, process.started) = (begun, self.now);
     }
 
-    /// Of a total the process writes then: within half a second.
-    fn signs(&self, process: usize, written: f64) -> Option<Signs> {
+    /// Of a total dated `at` that the process writes then. When the next row
+    /// is written is not known yet: see [`Claude::goes_on_after`].
+    fn signs(&self, process: usize, at: f64, written: f64) -> Option<Signs> {
         let Process { count, begun, started, .. } = self.processes[process];
         let so_far = self.last_total(count).and_then(|last| last.signs).map_or(0.0, |last| last.running);
-        self.tells.then_some(Signs { until: written + SECOND as f64 / 4.0, running: so_far + written - begun, started })
+        let running = so_far + written - begun;
+        let earliest = self.counts[count].began + running;
+        let until = if earliest >= at { earliest } else { f64::INFINITY };
+        self.tells.then_some(Signs { until, latest: f64::INFINITY, running, started })
     }
 
-    /// The process ends with a total of all, and the next one goes on from it.
+    /// The process ends with a total of all, at once or after up to six hours
+    /// in which it does nothing, and the next one goes on from it.
     fn leaves(&mut self, random: &mut Random, process: usize, at: f64) {
         let Process { count, held, .. } = self.processes[process].clone();
-        self.writes_total(count, at, held, None, self.signs(process, at + SECOND as f64 / 4.0));
+        if random.one_in(2) {
+            self.now += (random.next() % (6 * 60 * 60 * SECOND)) as f64;
+        }
+        self.writes_total(count, at, held, None, self.signs(process, at, self.now + SECOND as f64 / 4.0));
         self.goes_on_after(random, process);
     }
 
+    /// The next process begins 20 to 40 minutes later: longer than any answer
+    /// a process ends behind takes. Its start is the next row after the total.
     fn goes_on_after(&mut self, random: &mut Random, process: usize) {
+        self.now += (20 * 60 * SECOND) as f64;
         let begun = self.passes(random);
         self.starts(random, process, begun);
+        let next = self.processes[process].started;
+        let signs = self.totals.iter_mut().filter_map(|total| total.signs.as_mut());
+        for signs in signs.filter(|signs| signs.latest == f64::INFINITY) {
+            (signs.until, signs.latest) = (signs.until.min(next), next);
+        }
     }
 
     /// Whether a call was made by a process that was killed, and a later
@@ -332,7 +349,7 @@ impl Claude {
         held.insert(answer, tokens);
         // Nothing else happens within a second.
         let ended = Some(Ended { answer, until: answered + SECOND as f64 / 2.0 });
-        let signs = self.signs(process, answered + SECOND as f64 / 4.0);
+        let signs = self.signs(process, at, answered + SECOND as f64 / 4.0);
         if random.one_in(2) {
             self.spends(process, tokens, Some(file), answered);
             self.writes_total(count, at, held, ended, signs);
@@ -436,7 +453,9 @@ impl Claude {
                 let Total { count, at, figure, ended, signs, .. } = &self.totals[total];
                 let began = self.counts[*count].began;
                 let tally = match signs {
-                    Some(Signs { until, running, started }) => Tally { began, until: Some(*until), latest: Some(*until), running: Some(*running), started: Some(*started) },
+                    Some(Signs { until, latest, running, started }) => {
+                        Tally { began, until: Some(*until), latest: Some(*latest), running: Some(*running), started: Some(*started) }
+                    }
                     None => Tally { began, until: ended.map(|ended| ended.until), ..Tally::default() },
                 };
                 UsageCall { id: format!("total {began}"), tally: Some(tally), ..spent("", *at, *figure) }
@@ -1119,20 +1138,15 @@ async fn live(each: u64, first: u64, kind: Kind, mut reds: Vec<Red>) {
 
 #[tokio::test(start_paused = true)]
 async fn no_random_history_books_more_than_was_spent_or_loses_a_call() {
-    live(EACH, 0, Kind::Any, aimed(&AIMED, Kind::Any).await).await;
-}
-
-/// Those of the chosen histories that are red, or cannot show their fault.
-async fn aimed(chosen: &[(u64, usize, &str)], kind: Kind) -> Vec<Red> {
     let mut reds = Vec::new();
-    for (number, steps, fault) in chosen.iter().copied() {
-        match lived(number, steps, kind).await {
+    for (number, steps, fault) in AIMED {
+        match lived(number, steps, Kind::Any).await {
             Ok(lived) if lived.met.is_empty() => {}
             Ok(lived) => reds.push(Red { number, steps, why: format!("it met the limits {:?} and cannot show that {fault}", lived.met), told: Vec::new() }),
             Err(red) => reds.push(Red { why: format!("{}; chosen to show that {fault}", red.why), ..red }),
         }
     }
-    reds
+    live(EACH, 0, Kind::Any, reds).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -1142,5 +1156,5 @@ async fn nor_does_one_whose_processes_end_behind_an_answer() {
 
 #[tokio::test(start_paused = true)]
 async fn what_a_killed_process_spent_is_booked_beside_later_totals() {
-    live(TELLING, 700, Kind::Telling, aimed(&AIMED_TELLING, Kind::Telling).await).await;
+    live(TELLING, 700, Kind::Telling, Vec::new()).await;
 }

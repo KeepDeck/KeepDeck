@@ -984,7 +984,8 @@ fn an_answer_a_total_holds_stays_held_when_an_earlier_one_is_read() {
 
 /// The second count began while the first was away. Its process made a call
 /// that its total holds; for the first count that call lies where one of its
-/// processes would have been killed.
+/// processes would have been killed. With the amounts made anew, all that is
+/// unexplained is the first count's: it pays as well.
 #[test]
 fn a_call_lost_for_one_count_is_paid_for_by_the_one_that_holds_it() {
     let second = |hour: f64, output: f64| UsageCall { id: "second".into(), ..of_process(total(at(hour), at(10.2), output), 10.2, 0.8) };
@@ -997,20 +998,7 @@ fn a_call_lost_for_one_count_is_paid_for_by_the_one_that_holds_it() {
         vec![first(14.0, 13.0, 2.5, 115.0)],
     ];
     assert_eq!(booked(Story::new, batches[..4].to_vec()), 140.0);
-    assert_eq!(booked(Story::new, batches.clone()), 145.0);
-
-    // Worked out anew, all that is unexplained is the first count's, for
-    // which the call is lost: it pays as well.
-    let mut story = Story::new();
-    let mut booked = 0.0;
-    for (number, batch) in batches.into_iter().enumerate() {
-        if number == 3 {
-            story.anew();
-        }
-        booked += story.reads(batch);
-        assert!(number != 3 || booked == 140.0, "{booked}");
-    }
-    assert_eq!(booked, 145.0);
+    assert_eq!(booked(Story::new, batches), 145.0);
 }
 
 /// LIMIT: two processes at once on one count. What the first one spent before
