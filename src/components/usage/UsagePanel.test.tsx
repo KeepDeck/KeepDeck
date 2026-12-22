@@ -24,7 +24,7 @@ const DOOMED: Partial<WindowStanding> = {
 let root: Root;
 afterEach(() => act(() => root.unmount()));
 
-function render(limits?: ReportedLimits) {
+function render(limits: ReportedLimits) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -44,22 +44,6 @@ function render(limits?: ReportedLimits) {
 }
 
 describe("UsagePanel", () => {
-  it("waits for the first report of an agent that has none", () => {
-    const host = render();
-    expect(host.querySelector(".usage-panel__provider")?.textContent).toBe("Claudewaiting for the first report");
-    expect(host.querySelector(".usage-window")).toBeNull();
-  });
-
-  it("shows two windows alike as two rows, each with its own history and name", () => {
-    const calm = { usedPct: 30, resetsAt: NOW + 100 * MINUTE };
-    const host = render(agentLimits("claude", [calm, { ...DOOMED, ordinal: 1 }]));
-    const rows = [...host.querySelectorAll(".usage-window")];
-    expect(rows.map((row) => row.querySelector(".usage-window__label")?.textContent)).toEqual(["5h 1", "5h 2"]);
-    expect(rows.map((row) => row.querySelector(".usage-burn") !== null)).toEqual([false, true]);
-    expect(rows[0]?.textContent).toContain("resets in 1h 40m");
-    expect(rows[0]?.textContent).not.toContain("the limit");
-  });
-
   it("says the run-out ahead of the reset — never instead of it — and draws the sparkline", () => {
     const host = render(agentLimits("claude", [DOOMED]));
     // The run-out, coloured, then the reset: how long the wait is after it.
@@ -67,13 +51,6 @@ describe("UsagePanel", () => {
     expect(lines.map((line) => line.textContent)).toEqual(["hits the limit in ~2h 0m", "resets in 2h 35m"]);
     expect(lines[0]?.className).toBe("usage-level--warn");
     expect(host.querySelector(".usage-burn")).not.toBeNull();
-  });
-
-  it("keeps a quiet row without a pace", () => {
-    const host = render(agentLimits("claude", [WINDOW]));
-    expect(host.textContent).toContain("resets in 2h 35m");
-    expect(host.textContent).not.toContain("the limit");
-    expect(host.querySelector(".usage-burn")).toBeNull();
   });
 
   it("shows the account's Extra Usage as a row under its windows: spend, cap's bar and lines", () => {

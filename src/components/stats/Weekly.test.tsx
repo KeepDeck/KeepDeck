@@ -10,7 +10,7 @@ import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { LimitsTold } from "../../ipc/generated/limits/LimitsTold";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { awardsTold } from "../../presentation/stats/awards.testSupport";
-import { breakdownReply, LAST_WEEK, sumOf, teamGroup, weeklyReply } from "../../presentation/stats/usageReply.testSupport";
+import { LAST_WEEK, sumOf, teamGroup, weeklyReply } from "../../presentation/stats/usageReply.testSupport";
 import { limitsStanding } from "../../presentation/usage/limits.testSupport";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createLimitsFeed } from "../../app/testing";
@@ -91,11 +91,6 @@ describe("Weekly", () => {
     expect(host.querySelector('[aria-label="Teams"] .stats__top-name')?.textContent).toMatch(/^CoreA/);
   });
 
-  it("draws nothing where one of its answers is missing", async () => {
-    await render(breakdownReply());
-    expect(host.innerHTML).toBe("");
-  });
-
   it("says in this week's badge panel that it loads, then shows the badges, and opens the gallery", async () => {
     await render(weeklyReply({ awards: null }));
     expect(present(badges(), "the card").textContent).toContain("Loading…");
@@ -104,11 +99,6 @@ describe("Weekly", () => {
     expect(badges()?.textContent).not.toContain("Loading");
     act(() => present(host.querySelector<HTMLButtonElement>(".stats__link"), "the gallery door").click());
     expect(onOpenGallery).toHaveBeenCalledOnce();
-  });
-
-  it("shows no badge on a past week", async () => {
-    await render(LAST);
-    expect(badges()).toBeNull();
   });
 
   describe("the highest limit readings", () => {

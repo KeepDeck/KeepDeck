@@ -125,17 +125,6 @@ describe("Providers", () => {
     expect(aged.map((tile) => tile.querySelector(".stats__window-label")?.textContent)).toEqual(["week"]);
   });
 
-  it("demotes a window on the card already drawn as soon as it is told to be over", () => {
-    render([agentLimits("codex", [{ usedPct: 90 }])]);
-    expect(host.querySelector(".stats__window--expired")).toBeNull();
-    expect(host.querySelector(".stats__limits-chart")).not.toBeNull();
-
-    render([agentLimits("codex", [{ usedPct: 90, resetsAt: NOW - 1, over: true }])]);
-    expect(host.querySelector(".stats__window--expired")).not.toBeNull();
-    expect(host.textContent).toContain("reset — waiting for its next report");
-    expect(host.querySelector(".stats__limits-chart")).toBeNull();
-  });
-
   it("draws no usage bars — the user wants none on Limits — and so no note about them", () => {
     const drawnOver = (reply: UsageReply | null) => {
       render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], reply);

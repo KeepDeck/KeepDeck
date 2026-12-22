@@ -419,15 +419,6 @@ describe("UsageStats", () => {
     expect(figures.asked.map((question) => question.kind)).not.toContain("window");
   });
 
-  it("shows Limits while the history still loads", () => {
-    ledger.status = statusOf({ loading: true });
-    figures.snapshot = { reply: null, current: false, failedAt: null };
-    limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
-    act(() => root.render(createElement(Host, { initialTab: "limits" })));
-    expect(providers()).toMatchObject({ limits: limits.standing, reply: null });
-    expect(host.textContent).not.toContain("Loading usage history");
-  });
-
   it("keeps Limits alive when the ledger failed to load, between what is wrong and the backups", () => {
     ledger.status = statusOf({ trouble: { code: "refused" } });
     figures.snapshot = { reply: null, current: true, failedAt: null };

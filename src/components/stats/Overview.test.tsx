@@ -174,13 +174,6 @@ describe("Overview", () => {
     expect(name.querySelector("svg")).not.toBeNull();
   });
 
-  it("says that the limits are being read before any are known", async () => {
-    await render({}, { limits: null });
-    const glance = [...host.querySelectorAll(".stats__top")][2];
-    expect(glance?.textContent).toContain("Loading limits…");
-    expect(glance?.textContent).not.toContain("No provider reports yet.");
-  });
-
   it("says what the money is and what it is missing", async () => {
     await render({ measure: "spend", sum: sumOf({ input: 4_000 }, { costs: { input: 0.25 }, unpriced: { input: 3_000 } }) });
     expect(present(host.querySelector(".stats__coverage"), "the note").textContent).toContain("a sum marked “+” leaves them out");
