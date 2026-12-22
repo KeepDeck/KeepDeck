@@ -1,5 +1,4 @@
 import type { LinkPlace } from "../../presentation/tasks";
-import { isTypingTarget } from "../../ui/typingTarget";
 
 /** The links of a card's row to the task `id`. Each wears `data-task`, and
  * each row its key in `data-row`. */
@@ -11,11 +10,13 @@ export function placeOf(pressed: HTMLElement, link: string): LinkPlace {
   return { row: row?.dataset.row ?? "", link, nth: Math.max(0, row ? linksTo(row, link).indexOf(pressed) : 0) };
 }
 
-/** Gives the keyboard to the link at `place`, on a card come back to: unless
- * the person is typing by then, or it is not there any more. A text changed
- * since may hold fewer such links: the last one then. */
+/** Gives the keyboard to the link at `place`, on a card come back to: only from
+ * the card itself or from nowhere, for by then the person may be typing or in
+ * a menu; and not when it is not there any more. A text changed since may hold
+ * fewer such links: the last one then. */
 export function focusLink(card: Element | null, { row, link, nth }: LinkPlace): void {
-  if (isTypingTarget(document.activeElement)) return;
+  const held = document.activeElement;
+  if (held && !held.contains(card) && !held.matches(".tasks__detail-body")) return;
   const drawn = Array.from(card?.querySelectorAll<HTMLElement>("[data-row]") ?? []).find((one) => one.dataset.row === row);
   const links = drawn ? linksTo(drawn, link) : [];
   const at: HTMLElement | undefined = links[Math.min(nth, links.length - 1)];

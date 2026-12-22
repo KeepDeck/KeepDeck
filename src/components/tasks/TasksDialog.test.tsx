@@ -3161,18 +3161,34 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.getAttribute("data-task")).toBe("task-2");
   });
 
-  it("does not take the focus of one who is typing by the time the card come back to is read", async () => {
+  it.each<{ who: string; takes(): HTMLElement }>([
+    {
+      who: "is typing",
+      takes: () => {
+        const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+        act(() => field.focus());
+        return field;
+      },
+    },
+    {
+      who: "opened a menu",
+      takes: () => {
+        act(() => present(document.querySelector<HTMLButtonElement>(".tasks__detail-menu button, button.tasks__detail-menu"), "the task's menu").click());
+        return present(document.querySelector<HTMLElement>('[role="menuitem"]'), "the menu's first");
+      },
+    },
+  ])("does not take the focus of one who $who by the time the card come back to is read", async ({ takes }) => {
     await shownSaying("After task-2.", "Which one?");
     act(() => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief").click());
     await flush();
     act(() => arrow("Back").click());
     expect(document.querySelector(".tasks__body")).toBeNull();
-    const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
-    act(() => field.focus());
+    const taken = takes();
+    expect(document.activeElement).toBe(taken);
     await flush();
     await flush();
     expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
-    expect(document.activeElement).toBe(field);
+    expect(document.activeElement).toBe(taken);
   });
 
   it("keeps a comment being written while Tasks is closed", async () => {
