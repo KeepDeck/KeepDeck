@@ -166,7 +166,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       title: "For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
     },
     update: {
-      title: "Change a task: move it along, reassign it, edit its fields. An assignee moves its own task and sets its labels, artifacts and comments; the rest is for whoever runs the team's board",
+      title: "Change a task: move it along, reassign it, edit its fields. Any member adds artifacts and comments; an assignee also moves its own task and sets its labels; the rest is for whoever runs the team's board",
       args: {
         id: "The task id (task-N)",
         status: statusArg(rules),

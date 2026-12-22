@@ -59,7 +59,7 @@ What changed on the team's board since a mark: the tasks touched since then, as 
 For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since
 
 ## task_update
-Change a task: move it along, reassign it, edit its fields. An assignee moves its own task and sets its labels, artifacts and comments; the rest is for whoever runs the team's board
+Change a task: move it along, reassign it, edit its fields. Any member adds artifacts and comments; an assignee also moves its own task and sets its labels; the rest is for whoever runs the team's board
 - id (string, required): The task id (task-N)
 - status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog → todo, todo → backlog, todo → in-progress, in-progress → blocked, blocked → in-progress, in-progress → review, review → in-progress. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is
 - assignee (string): A role address on the team; "pool" to unassign
