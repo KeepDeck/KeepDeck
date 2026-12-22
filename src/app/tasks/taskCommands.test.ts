@@ -242,17 +242,27 @@ describe("the writes", () => {
     expect(answer).toMatchObject({ changed: ["status"], rev: 9 });
   });
 
-  it("read pool, none and a blank as nobody and no epic, in a new task and in a change", async () => {
-    const { run, calls } = setup();
+  it("read pool and none as nobody and no epic, and a blank so in a new task alone", async () => {
+    const { run, refused, calls } = setup();
     for (const none of ["pool", "none", "", " "]) {
       calls.intents.length = 0;
       await run("task.create", { title: "x", assignee: none, parent: none }, LEAD);
-      await run("task.update", { id: "task-1", assignee: none, parent: none }, LEAD);
-      const [made, changed] = calls.intents.map(({ op }) => op);
+      const [made] = calls.intents.map(({ op }) => op);
       expect(made).toMatchObject({ kind: "create", task: { assignee: null } });
       expect(made).not.toMatchObject({ task: { parent: expect.anything() } });
-      expect(changed).toMatchObject({ changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
     }
+    for (const none of ["pool", "none"]) {
+      calls.intents.length = 0;
+      await run("task.update", { id: "task-1", assignee: none, parent: none }, LEAD);
+      expect(calls.intents[0]?.op).toMatchObject({ changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
+    }
+    // Sent with a change that is meant, the whole call is refused.
+    calls.intents.length = 0;
+    for (const blank of ["", " "]) {
+      expect(await refused("task.update", { id: "task-1", title: "T", assignee: blank }, LEAD)).toBe('assignee is empty — name a role, or "pool" to unassign');
+      expect(await refused("task.update", { id: "task-1", title: "T", parent: blank }, LEAD)).toBe('parent is empty — name an epic, or "none" to take the task out of its epic');
+    }
+    expect(calls.intents).toEqual([]);
   });
 
   it("refuse a blank status or priority, which names none", async () => {
@@ -346,7 +356,8 @@ describe("the reads", () => {
       { kind: "history", id: "task-1", past: { kind: "comments", after: null } },
       { kind: "history", id: "task-1", past: { kind: "comments", after: 3 } },
     ]);
-    for (const kind of ["log", "briefs"]) expect(await past.refused("task.history", { id: "task-1", kind, after: 3 }, LEAD)).toBe(BAD_ARGUMENT.afterWhat(kind));
+    for (const kind of ["log", "briefs"]) expect(await past.refused("task.history", { id: "task-1", kind, after: 3 }, LEAD)).toBe(BAD_ARGUMENT.ofAnotherPast("after", "comments", kind));
+    for (const kind of ["comments", "briefs"]) expect(await past.refused("task.history", { id: "task-1", kind, field: "status" }, LEAD)).toBe(BAD_ARGUMENT.ofAnotherPast("field", "log", kind));
     for (const after of [-1, 1.5]) expect(await past.refused("task.history", { id: "task-1", kind: "comments", after }, LEAD)).toBe(BAD_ARGUMENT.notACommentNumber(after));
     expect(past.calls.reads).toHaveLength(3);
     const brief = setup({ read: () => ({ kind: "brief", brief: { board: { todo: 1 }, waitingOnYou: [row], labels: [] } }) });

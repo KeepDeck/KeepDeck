@@ -354,6 +354,15 @@ refused: task-6 is on another team's board — a task's epic is on its own board
 ## lead: task.create {"title":"Too late","parent":"task-8"}
 refused: the epic task-8 is closed — open work enters no closed epic; reopen task-8 first
 
+## lead: task.update {"id":"task-2","parent":""}
+refused: parent is empty — name an epic, or "none" to take the task out of its epic
+
+## lead: task.update {"id":"task-2","assignee":""}
+refused: assignee is empty — name a role, or "pool" to unassign
+
+## lead: task.history {"id":"task-2","kind":"comments","field":"status"}
+refused: field is for kind=log, not for comments
+
 ## lead: task.update {"id":"task-2","parent":"none"}
 {
   "id": "task-2",

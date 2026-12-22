@@ -170,14 +170,14 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       args: {
         id: "The task id (task-N)",
         status: statusArg(rules),
-        assignee: `A role address on the team; "${rules.pool}", "none" or an empty string to unassign`,
+        assignee: `A role address on the team; "${rules.pool}" or "none" to unassign`,
         priority: priorities,
         title: "A new title",
         body: "A new brief",
         blockedBy: "Task ids this one waits on, comma-separated; empty string for none",
         artifacts: "Artifact ids attached, comma-separated; empty string for none",
         labels: "The task's labels, comma-separated, replacing the set; empty string for none",
-        parent: "The epic it is under (task-N), \"none\" or an empty string for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
+        parent: "The epic it is under (task-N), \"none\" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
         comment: `A comment for its thread, added with the rest of the call or not at all (≤${caps.comment} characters)`,
       },
     },
@@ -207,11 +207,18 @@ const SAID_AS_A_CHOICE = 3;
 export const BAD_ARGUMENT = {
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",
   notOneOf: (name: string, values: readonly string[], sent: string) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}, not "${sent}"`,
+  /** A blank in a change: whether it was meant is not known, and what the task
+   * has would be lost by it. */
+  blankChange: {
+    assignee: (pool: string) => `assignee is empty — name a role, or "${pool}" to unassign`,
+    parent: () => 'parent is empty — name an epic, or "none" to take the task out of its epic',
+  },
   notATaskId: (sent: string) => `"${sent}" is not a task id — ids look like task-N`,
   noStatuses: (rules: Pick<ToolRules, "statuses" | "open">) => `name the statuses you want — one or several of ${rules.statuses.join(", ")} (closed work is ${closedOf(rules)})`,
   noQuery: "say what to find",
   notAPast: (kinds: readonly string[], sent: string) => `kind must be ${kinds.join(", ")}, not "${sent}"`,
-  afterWhat: (kind: string) => `after is for kind=comments, not for ${kind}`,
+  /** An argument of one part of a past, sent with another. */
+  ofAnotherPast: (name: string, its: string, kind: string) => `${name} is for kind=${its}, not for ${kind}`,
   notACommentNumber: (sent: number) => `after must be a comment's number, not ${sent}`,
   notAMark: (sent: string) => `"${sent}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`,
   nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment",

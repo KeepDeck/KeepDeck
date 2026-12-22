@@ -158,6 +158,15 @@ function namedOrNone(args: CommandArgs, name: "assignee" | "parent"): string | n
   return named === "" || named === "none" || named === POOL ? null : named;
 }
 
+/** The same of a change, where a blank is refused: some agents send every
+ * optional argument, and one left empty must not take a task from its
+ * holder, or out of its epic, unsaid. */
+function changedTo(args: CommandArgs, name: "assignee" | "parent"): string | null | undefined {
+  const value = args[name];
+  if (typeof value === "string" && value.trim() === "") throw new Error(BAD_ARGUMENT.blankChange[name](POOL));
+  return namedOrNone(args, name);
+}
+
 /** A task's key as an argument spells it: `task-N`. Read as the call's
  * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
@@ -172,7 +181,7 @@ function taskIdArg(args: CommandArgs): string {
 function afterArg(args: CommandArgs, kind: (typeof HISTORY_KINDS)[number]): number | null {
   const after = args.after;
   if (typeof after !== "number") return null;
-  if (kind !== "comments") throw new Error(BAD_ARGUMENT.afterWhat(kind));
+  if (kind !== "comments") throw new Error(BAD_ARGUMENT.ofAnotherPast("after", "comments", kind));
   if (!Number.isSafeInteger(after) || after < 0) throw new Error(BAD_ARGUMENT.notACommentNumber(after));
   return after;
 }
@@ -426,7 +435,9 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
       if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
       const id = taskIdArg(args);
       const after = afterArg(args, kind);
-      const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : kind === "comments" ? { kind, after } : { kind };
+      const field = str(args, "field") ?? null;
+      if (field !== null && kind !== "log") throw new Error(BAD_ARGUMENT.ofAnotherPast("field", "log", kind));
+      const past = kind === "log" ? { kind, field } : kind === "comments" ? { kind, after } : { kind };
       const done = await read(deps, who, { kind: "history", id, past });
       return answered(pastAnswer(answerOf(done, "history").past), done.rev);
     },
@@ -494,7 +505,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       // The board applies a status move after the rest of the batch,
       // whatever order the changes come in.
       const changes: TaskChange[] = [];
-      const assignee = namedOrNone(args, "assignee");
+      const assignee = changedTo(args, "assignee");
       if (assignee !== undefined) changes.push({ kind: "assign", assignee });
       const priority = oneOf(args, "priority", TASK_PRIORITIES);
       if (priority !== undefined) changes.push({ kind: "priority", to: priority });
@@ -506,7 +517,7 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       if (artifacts !== undefined) changes.push({ kind: "artifacts", to: artifacts });
       const labels = ids(args, "labels");
       if (labels !== undefined) changes.push({ kind: "labels", to: labels });
-      const parent = namedOrNone(args, "parent");
+      const parent = changedTo(args, "parent");
       if (parent !== undefined) changes.push({ kind: "parent", to: parent });
       const comment = typeof args.comment === "string" ? args.comment : undefined;
       if (comment !== undefined) changes.push({ kind: "comment", body: comment });
