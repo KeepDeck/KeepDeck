@@ -29,7 +29,7 @@ import {
   screenReducer,
   stepRow,
   walksRows,
-  type ArtifactRef,
+  type ArtifactsRegistry,
   type DragState,
   type ListItem,
   type RowGrip,
@@ -74,11 +74,11 @@ export function useBoardScreen(stageTeam: string | null, onFocus: (taskId: strin
 }
 
 /** The workspace's artifacts, for the open task's attachments: read while a
- * task is open and again when the registry changes; null while the artifacts
- * feature is off, empty — never an error — when they cannot be read. */
-export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactRef[] | null {
+ * task is open and again when the registry changes. A list once read stands
+ * until the next answer. */
+export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactsRegistry {
   const on = artifactsDoorOpen(useSettings());
-  const [artifacts, setArtifacts] = useState<{ ws: string; list: ArtifactRef[] } | null>(null);
+  const [artifacts, setArtifacts] = useState<{ ws: string; registry: ArtifactsRegistry } | null>(null);
   const artifactRevision = useSyncExternalStore(artifactChanges.subscribe, artifactChanges.revision, artifactChanges.revision);
   useEffect(() => {
     if (!on || workspaceId === null || focus === null) return;
@@ -86,17 +86,17 @@ export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, works
     void artifactReads
       .list({ workspaceId })
       .then((rows) => {
-        if (live) setArtifacts({ ws: workspaceId, list: rows.map((row) => ({ id: row.id, title: row.title })) });
+        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "read", artifacts: rows.map((row) => ({ id: row.id, title: row.title })) } });
       })
       .catch(() => {
-        if (live) setArtifacts({ ws: workspaceId, list: [] });
+        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "failed" } });
       });
     return () => {
       live = false;
     };
   }, [on, artifactReads, workspaceId, focus, artifactRevision]);
-  if (!on) return null;
-  return artifacts !== null && artifacts.ws === workspaceId ? artifacts.list : [];
+  if (!on) return { kind: "off" };
+  return artifacts !== null && artifacts.ws === workspaceId ? artifacts.registry : { kind: "reading" };
 }
 
 /**

@@ -148,8 +148,9 @@ export interface TaskDetailView {
   labelsFull: string | null;
   /** Whether any artifact is left to attach — the + is offered then. */
   canAttach: boolean;
-  /** Said where nothing can be attached: artifacts are off, or none is
-   * published and the task has none. Null while the chips say it all. */
+  /** Said where nothing can be attached: artifacts are off or cannot be
+   * read, or none is published and the task has none. Null while the chips
+   * say it all, and before the registry answers. */
   attachEmpty: { text: string; title: string } | null;
   /** The task's menu (⋯): what else may be done with it, in order. */
   menu: { label: string; actions: TaskAction[] };
@@ -293,6 +294,8 @@ export const TASK_DETAIL_WORDS = {
   artifactGone: "No longer published",
   noArtifacts: "Nothing published in this workspace yet",
   artifactsOff: "Artifacts are off",
+  artifactsUnread: "Artifacts cannot be read",
+  artifactsUnreadHint: "The artifacts dialog says why",
   artifactsOffHint: "Turn on Fleet artifacts in Settings → General",
   commentPlaceholder: "Add a comment — it stays with the task",
   comment: "Comment",
@@ -340,6 +343,11 @@ export interface ArtifactRef {
   title: string;
 }
 
+/** The workspace's artifacts registry as the page has it: switched off, its
+ * answer not here yet, refused (another KeepDeck may hold the store), or
+ * read. Only one that was read says what is published. */
+export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
+
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
  * read — and the tasks the board offered a picker. */
@@ -360,9 +368,7 @@ export function taskDetailViewOf(
   board: HeldBoard,
   roster: readonly string[],
   now: number,
-  /** The workspace's artifacts, as the registry lists them; null while the
-   * feature is off. */
-  registry: readonly ArtifactRef[] | null,
+  registry: ArtifactsRegistry,
   /** The activity opened under its heading. */
   activityOpen: boolean,
   /** The workspace's live teams — where a transfer may go (the deck's). */
@@ -395,7 +401,7 @@ export function taskDetailViewOf(
   const noBrief = body !== null && body.trim() === "";
   const comments = read.details?.comments ?? null;
   const log = read.details?.log ?? null;
-  const artifacts = registry ?? [];
+  const artifacts = registry.kind === "read" ? registry.artifacts : [];
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
   return {
     id: task.id,
@@ -453,9 +459,9 @@ export function taskDetailViewOf(
         slug,
         title: known?.title ?? slug,
         known: known !== undefined,
-        // Struck where it is gone; with the feature off nobody knows.
-        className: registry !== null && known === undefined ? "tasks__link tasks__link--gone" : "tasks__link",
-        openTitle: artifactTitle(registry === null ? TASK_DETAIL_WORDS.artifactsOff : known ? TASK_DETAIL_WORDS.openArtifact : TASK_DETAIL_WORDS.artifactGone, slug, known),
+        // Struck where it is gone; a registry not read does not know.
+        className: registry.kind === "read" && known === undefined ? "tasks__link tasks__link--gone" : "tasks__link",
+        openTitle: artifactTitle(registry.kind, slug, known),
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };
     }),
@@ -626,15 +632,33 @@ function epicTaskPalette(epic: Pick<TaskHead, "id">, candidates: readonly Pick<T
 /** An attached artifact's tooltip: what a press does or why there is none,
  * the whole title — the chip cuts it — and the slug, the durable half a
  * teammate is given. */
-function artifactTitle(act: string, slug: string, known: ArtifactRef | undefined): string {
-  return known === undefined || known.title === slug ? `${act} — ${slug}` : `${act} — ${known.title} (${slug})`;
+function artifactTitle(registry: ArtifactsRegistry["kind"], slug: string, known: ArtifactRef | undefined): string {
+  if (known) return `${TASK_DETAIL_WORDS.openArtifact} — ${known.title === slug ? slug : `${known.title} (${slug})`}`;
+  switch (registry) {
+    case "off":
+      return `${TASK_DETAIL_WORDS.artifactsOff} — ${slug}`;
+    case "reading":
+      return slug;
+    case "failed":
+      return `${TASK_DETAIL_WORDS.artifactsUnread} — ${slug}`;
+    case "read":
+      return `${TASK_DETAIL_WORDS.artifactGone} — ${slug}`;
+  }
 }
 
 /** What stands where the + to attach one would. */
-function attachEmptyOf(registry: readonly ArtifactRef[] | null, attached: readonly string[]): TaskDetailView["attachEmpty"] {
-  if (registry === null) return { text: TASK_DETAIL_WORDS.artifactsOff, title: TASK_DETAIL_WORDS.artifactsOffHint };
-  if (registry.length > 0 || attached.length > 0) return null;
-  return { text: TASK_DETAIL_WORDS.none, title: TASK_DETAIL_WORDS.noArtifacts };
+function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly string[]): TaskDetailView["attachEmpty"] {
+  switch (registry.kind) {
+    case "off":
+      return { text: TASK_DETAIL_WORDS.artifactsOff, title: TASK_DETAIL_WORDS.artifactsOffHint };
+    case "reading":
+      return null;
+    case "failed":
+      return { text: TASK_DETAIL_WORDS.artifactsUnread, title: TASK_DETAIL_WORDS.artifactsUnreadHint };
+    case "read":
+      if (registry.artifacts.length > 0 || attached.length > 0) return null;
+      return { text: TASK_DETAIL_WORDS.none, title: TASK_DETAIL_WORDS.noArtifacts };
+  }
 }
 
 /** The palette of artifacts to attach: each by its title, its slug after. */

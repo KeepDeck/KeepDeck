@@ -15,7 +15,7 @@ import {
   renamedTitle,
   taskDetailClassName,
   taskDetailViewOf,
-  type ArtifactRef,
+  type ArtifactsRegistry,
   type OpenRead,
 } from "./taskDetailView";
 import { taskByKey } from "./boardView";
@@ -30,10 +30,13 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 
+/** A registry read, with these published. */
+const published = (...artifacts: { id: string; title: string }[]): ArtifactsRegistry => ({ kind: "read", artifacts });
+
 /** How a test opens a task: what was read of it beyond the board's own
  * details, and the panel's own inputs. */
 interface Opening extends Partial<OpenRead> {
-  artifacts?: readonly ArtifactRef[] | null;
+  registry?: ArtifactsRegistry;
   activityOpen?: boolean;
   teams?: readonly { id: string; name: string }[];
 }
@@ -41,12 +44,12 @@ interface Opening extends Partial<OpenRead> {
 /** The task `key` at `(life, version)` opened: its details as the board
  * read them then, unless the opening reads others. */
 function opened(life: number, version: number, key: string, opening: Opening = {}) {
-  const { artifacts = [], activityOpen = false, teams = TEAMS, ...read } = opening;
+  const { registry = published(), activityOpen = false, teams = TEAMS, ...read } = opening;
   const { board } = heldAt(life, version);
   const view = present(taskByKey(board, key), `${key} at ${life}@${version}`);
   const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
   const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, ...read };
-  return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, artifacts, activityOpen, teams) };
+  return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, registry, activityOpen, teams) };
 }
 
 /** The task `key` opened at the last life's end (`LAST_LIFE`). */
@@ -179,7 +182,7 @@ describe("task panel and form words and classes", () => {
 
   it("the form and the panel share one pool line and one set of field names", () => {
     // The last life: task-5 carries the artifact kd-tasks.
-    const { panel } = lastOpened("task-5", { artifacts: [{ id: "kd-tasks", title: "KeepDeck Tasks" }] });
+    const { panel } = lastOpened("task-5", { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) });
     expect(newTaskFormViewOf(["lead"], heldAt(1, 9).board, "team-1", null).assigneeOptions[0]).toBe(POOL_CHOICE);
     // The same words, with the pool's mark beside them.
     expect(panel.assigneeOptions[0]).toEqual(POOL_CHOICE);
@@ -349,12 +352,9 @@ describe("the panel of an epic and its tasks", () => {
 
 describe("the panel's artifacts and labels", () => {
   it("titles attached artifacts the registry knows, keeps unknown slugs, offers only what is not yet attached", () => {
-    const registry = [
-      { id: "kd-tasks", title: "KeepDeck Tasks" },
-      { id: "kd-tasks-ui", title: "UI prototypes" },
-    ];
+    const registry = published({ id: "kd-tasks", title: "KeepDeck Tasks" }, { id: "kd-tasks-ui", title: "UI prototypes" });
     // The last life: task-5 carries kd-tasks and gone.
-    const { panel } = lastOpened("task-5", { artifacts: registry });
+    const { panel } = lastOpened("task-5", { registry });
     expect(panel.artifacts).toEqual([
       { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, className: "tasks__link", openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
       { slug: "gone", title: "gone", known: false, className: "tasks__link tasks__link--gone", openTitle: "No longer published — gone", detachLabel: "Detach gone" },
@@ -365,12 +365,12 @@ describe("the panel's artifacts and labels", () => {
     ]);
     expect(panel.attachEmpty).toBeNull();
     // Nothing published: said where the task has none, not beside its chips.
-    expect(lastOpened("task-5", { artifacts: [] }).panel.attachEmpty).toBeNull();
-    expect(lastOpened("task-2", { artifacts: [] }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this workspace yet" });
+    expect(lastOpened("task-5", { registry: published() }).panel.attachEmpty).toBeNull();
+    expect(lastOpened("task-2", { registry: published() }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this workspace yet" });
   });
 
   it("with the feature off says so, and does not call an attached artifact unpublished", () => {
-    const { panel } = lastOpened("task-5", { artifacts: null });
+    const { panel } = lastOpened("task-5", { registry: { kind: "off" } });
     expect(panel.artifacts.map(({ known, openTitle }) => [known, openTitle])).toEqual([
       [false, "Artifacts are off — kd-tasks"],
       [false, "Artifacts are off — gone"],
@@ -378,6 +378,19 @@ describe("the panel's artifacts and labels", () => {
     expect(panel.artifacts.map((artifact) => artifact.className)).toEqual(["tasks__link", "tasks__link"]);
     expect(panel.canAttach).toBe(false);
     expect(panel.attachEmpty).toEqual({ text: "Artifacts are off", title: "Turn on Fleet artifacts in Settings → General" });
+  });
+
+  it("calls nothing gone while the registry is not read, and says so once it refused", () => {
+    const shown = (kind: "reading" | "failed") => {
+      const { panel } = lastOpened("task-5", { registry: { kind } });
+      return { chips: panel.artifacts.map(({ className, openTitle }) => [className, openTitle]), said: panel.attachEmpty?.text ?? null, canAttach: panel.canAttach };
+    };
+    expect(shown("reading")).toEqual({ chips: [["tasks__link", "kd-tasks"], ["tasks__link", "gone"]], said: null, canAttach: false });
+    expect(shown("failed")).toEqual({
+      chips: [["tasks__link", "Artifacts cannot be read — kd-tasks"], ["tasks__link", "Artifacts cannot be read — gone"]],
+      said: "Artifacts cannot be read",
+      canAttach: false,
+    });
   });
 
   it("lists the task's labels, offers the team's others, and says when no more fit", () => {

@@ -35,9 +35,13 @@ import { present } from "@keepdeck/plugin-api/testing";
 const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
 vi.mock("../../ipc/clipboard", () => ({ writeText }));
 
-const registry: { rows: { id: string; title: string }[] } = { rows: [] };
+/** What the workspace published; null for a store that refuses. */
+const registry: { rows: { id: string; title: string }[] | null } = { rows: [] };
 const artifactReads: ArtifactsRegistryReadPort = {
-  list: async () => registry.rows.map((row) => ({ ...row, versionCount: 1, updatedAt: 0, generation: "g" })),
+  list: async () => {
+    if (registry.rows === null) throw new Error("the store is another process's");
+    return registry.rows.map((row) => ({ ...row, versionCount: 1, updatedAt: 0, generation: "g" }));
+  },
   versions: async () => [],
 };
 
@@ -1041,6 +1045,23 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Detach kd-tasks"]'), "Detach kd-tasks").click());
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "artifacts", to: [] }] });
+  });
+
+  it("strikes an attached artifact out as gone only once the registry says so", async () => {
+    const withOne = shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-tasks"] } })));
+    const chip = () => present(buttons().find((b) => b.textContent === "kd-tasks"), "the artifact's chip");
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    focus = on("task-1");
+    registry.rows = null;
+    await shown(withOne);
+    await flush();
+    expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual(["tasks__link", true]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    registry.rows = [];
+    await shown(withOne);
+    await flush();
+    expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual(["tasks__link tasks__link--gone", false]);
   });
 
   it("makes the open task wait on another from the Blocked by row, and lets a blocker go", async () => {
