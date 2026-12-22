@@ -241,6 +241,19 @@ fn phrase(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
+/// The GLOB of a lower-cased text, a space at each end, that has `token` as
+/// it is written and as a whole word: a MATCH splits both at the hyphen, and
+/// so takes "Task 1" for `task-1`.
+fn as_written(token: &str) -> String {
+    let edge = "[^a-z0-9_-]";
+    let literal: String = token
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if matches!(c, '*' | '?' | '[') { format!("[{c}]") } else { c.to_string() })
+        .collect();
+    format!("*{edge}{literal}{edge}*")
+}
+
 /// One answer to a targeted (agent, session_id) lookup — the journal row's
 /// join key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -671,10 +684,13 @@ impl SessionIndex {
     /// introduced the dependency on page width, and this is its
     /// bound. The chunk size is the engine's constraint, not a
     /// budget: no number here exists for tests.
+    ///
+    /// `also` is a GLOB the matched text must hold too (`as_written`).
     fn pieces(
         &self,
         fts_query: &str,
         keys: &[(String, String)],
+        also: Option<&str>,
     ) -> Result<Vec<(String, String, String)>, String> {
         let var_limit =
             self.conn
@@ -682,14 +698,18 @@ impl SessionIndex {
                 .ok()
                 .and_then(|limit| usize::try_from(limit).ok())
                 .unwrap_or(0);
-        // Two binds per key plus the MATCH bind; a limit below that
-        // degrades to one key per ask rather than dividing by zero.
-        let chunk = var_limit.saturating_sub(1) / 2;
+        // Two binds per key plus the MATCH's and the GLOB's; a limit below
+        // that degrades to one key per ask rather than dividing by zero.
+        let chunk = var_limit.saturating_sub(2) / 2;
         let chunk = chunk.max(1);
         let mut out = Vec::new();
         for group in keys.chunks(chunk) {
             let mut params = Params::new();
             let match_place = params.add(rusqlite::types::Value::Text(fts_query.to_string()));
+            let also = also.map_or_else(String::new, |glob| {
+                let place = params.add(rusqlite::types::Value::Text(glob.to_string()));
+                format!("AND (' ' || lower(content) || ' ') GLOB {place}")
+            });
             let pairs: Vec<String> = group
                 .iter()
                 .map(|(agent, session_id)| {
@@ -701,7 +721,7 @@ impl SessionIndex {
             let sql = format!(
                 "SELECT agent, session_id, snippet(fts, 0, '{HIT_OPEN}', '{HIT_CLOSE}', '…', 12) FROM fts
                  WHERE fts MATCH {match_place}
-                   AND (agent, session_id) IN (VALUES {})",
+                   AND (agent, session_id) IN (VALUES {}) {also}",
                 pairs.join(", ")
             );
             let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -779,7 +799,7 @@ impl SessionIndex {
                 .map(|(hit, _)| (hit.agent.clone(), hit.session_id.clone()))
                 .collect();
             if !keys.is_empty() {
-                let snippets = self.pieces(&Self::match_terms(core_query).0, &keys)?;
+                let snippets = self.pieces(&Self::match_terms(core_query).0, &keys, None)?;
                 let by_key: std::collections::HashMap<(String, String), String> =
                     snippets.into_iter().map(|(a, s, snip)| ((a, s), snip)).collect();
                 for (hit, _) in rows.iter_mut() {
@@ -794,8 +814,8 @@ impl SessionIndex {
 
     /// Which of the sessions `keys` name `token` in their text, each with
     /// the piece around it. The token is a whole one, as a task's key is:
-    /// its words side by side and none of them the start of a longer one,
-    /// so `task-1230` is found in neither `task-12301` nor `subtask-1230`.
+    /// as it is written, in any case, and no part of a longer one, so
+    /// `task-1` is found in none of `task-12`, `subtask-1` and "Task 1".
     /// In no order: the asker has one of its own.
     pub fn mentions(&self, token: &str, keys: &[(String, String)]) -> Result<Vec<Mention>, String> {
         // An empty phrase is no MATCH query at all, and names nothing.
@@ -803,7 +823,7 @@ impl SessionIndex {
             return Ok(Vec::new());
         }
         let mut found: std::collections::HashMap<(String, String), String> =
-            self.pieces(&phrase(token), keys)?.into_iter().map(|(agent, id, piece)| ((agent, id), piece)).collect();
+            self.pieces(&phrase(token), keys, Some(&as_written(token)))?.into_iter().map(|(agent, id, piece)| ((agent, id), piece)).collect();
         let named: Vec<(String, String)> = found.keys().cloned().collect();
         Ok(self
             .lookup(&named)?
@@ -1645,6 +1665,26 @@ mod tests {
                 piece: "start \u{2}task-1230\u{3} now".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_token_is_found_as_it_is_written_and_not_by_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
+        index
+            .upsert(&[
+                row("claude", "plan", 1, "Task 1: write the plan"),
+                row("claude", "plan-and-another", 2, "Task 1: write the plan, by task-12 and task-1_old"),
+                row("claude", "both", 3, "Task 1 of the plan is task-1"),
+                row("claude", "shouted", 4, "TASK-1"),
+                row("claude", "odd", 5, "a*b"),
+                row("claude", "not-odd", 6, "a-b"),
+            ])
+            .unwrap();
+        let asked = keys(&["plan", "plan-and-another", "both", "shouted", "odd", "not-odd"]);
+        let named = |token| mentioning(&index, token, &asked).into_iter().map(|one| one.session_id).collect::<Vec<_>>();
+        assert_eq!(named("task-1"), ["both", "shouted"]);
+        assert_eq!(named("a*b"), ["odd"], "what a GLOB reads as its own is text here");
     }
 
     #[test]
