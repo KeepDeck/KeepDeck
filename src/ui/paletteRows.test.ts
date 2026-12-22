@@ -59,7 +59,7 @@ describe("a palette row's look", () => {
   const height = (item: Omit<PaletteItem, "value">) => paletteRowHeight({ kind: "item", key: "x", item: { value: "x", ...item }, at: 0 });
 
   it("guesses a heading shorter than a row, and a name by the lines its columns leave it", () => {
-    expect(paletteRowHeight({ kind: "section", key: "s", title: "Tasks" })).toBe(28);
+    expect(paletteRowHeight({ kind: "section", key: "s", title: "Tasks" })).toBe(26);
     expect(height({ name: "Ship" })).toBe(32);
     // One line alone, two beside a number and a slug.
     const name = "Limits contract v2: windows, startsAt, extra usage and what a wallet holds";

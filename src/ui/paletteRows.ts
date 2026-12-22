@@ -57,7 +57,7 @@ const GAP = 8;
 const LETTER = 6.6;
 const LINE = 18;
 const ROW_PADDING = 14;
-const HEADING = 28;
+const HEADING = 26;
 
 /** A heading's and a row's first-paint height — the window's guess,
  * corrected by measurement: a name too long for its column takes as many

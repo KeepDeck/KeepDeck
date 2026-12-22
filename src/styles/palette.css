@@ -36,12 +36,14 @@
 }
 
 /* The windowed list (VirtualList): its own scroll box, as tall as its rows
-   up to what the panel leaves. */
+   up to what the panel leaves. No padding over the rows: the window counts
+   a row's place from the box's top, and a row brought in at the foot would
+   be cut by as much. The first heading holds its own room. */
 .palette__list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 6px 6px;
+  padding: 0 6px 6px;
 }
 
 .palette__section {
