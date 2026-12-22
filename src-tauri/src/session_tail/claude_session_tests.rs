@@ -6,7 +6,7 @@
 //! makes calls of them, so neither side is tested against its own idea of the
 //! other.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
@@ -18,10 +18,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::dialects::{sibling_paths, TailWatch};
-use super::reader::TailCursor;
+use super::reader::{Ended, TailCursor};
 use super::route::{route, Routed};
 use super::test_support::{set_mtime, temp_dir};
-use super::{catch_up, spawn_tailer, usage_read_every_row, Asked, Report, TailPoller, TailState, Voice};
+use super::{catch_up, read_end, spawn_tailer, usage_read_every_row, Asked, EndRead, Report, TailArming, TailPoller, TailState, Voice};
 
 /// What claude's plugin declares for the session's file.
 #[derive(Deserialize)]
@@ -105,20 +105,9 @@ struct Followed {
 
 impl Followed {
     fn start(dir: &Path, declared: &Tail, since: Option<f64>) -> Followed {
-        let path = dir.join(&declared.path);
-        let asked = Arc::new(Mutex::new(Asked { root: path.clone(), watches: declared.watches.clone(), linked: Vec::new() }));
-        let state = Arc::new(Mutex::new(TailState {
-            path,
-            pane_id: "pane-1".into(),
-            agent: "claude".into(),
-            session: "made-up".into(),
-            root: TailCursor::default(),
-            watches: declared.watches.clone(),
-            siblings: Some(dir.join(&declared.siblings)),
-            linked: Vec::new(),
-            subagents: HashMap::new(),
-            since,
-        }));
+        let state = arming(dir, declared, since).state("pane-1".into());
+        let asked = Arc::new(Mutex::new(Asked { root: state.path.clone(), watches: state.watches.clone(), linked: Vec::new() }));
+        let state = Arc::new(Mutex::new(state));
         let voice = Arc::new(Voice::default());
         let (tx, said) = mpsc::channel();
         let first = |state: &mut TailState, say: &dyn Fn(Report)| {
@@ -150,16 +139,30 @@ impl Followed {
 fn read_to_the_end(state: &TailState) -> bool {
     let is_read = |path: &PathBuf, cursor: Option<&TailCursor>| cursor.is_some_and(|cursor| cursor.offset == fs::metadata(path).unwrap().len());
     is_read(&state.path, Some(&state.root))
-        && state.siblings.iter().flat_map(|dir| sibling_paths(dir)).all(|path| is_read(&path, state.subagents.get(&path)))
+        && state.siblings.iter().flat_map(|dir| sibling_paths(dir).0).all(|path| is_read(&path, state.subagents.get(&path)))
 }
 
 /// The report as the page is handed it, its file named from `dir` on.
 fn as_handed_over(report: Report, dir: &Path) -> Value {
     let Routed::Usage(report) = route(report) else { panic!("a call went another way than the numbers") };
-    let mut payload = report.payload;
+    from_there(report.payload, dir)
+}
+
+fn from_there(mut payload: Value, dir: &Path) -> Value {
     let file = &mut payload["sourceRef"]["file"];
     *file = Path::new(file.as_str().unwrap()).strip_prefix(dir).unwrap().to_str().unwrap().into();
     payload
+}
+
+fn arming(dir: &Path, declared: &Tail, since: Option<f64>) -> TailArming {
+    TailArming {
+        path: dir.join(&declared.path).to_string_lossy().into_owned(),
+        agent: "claude".into(),
+        session: "made-up".into(),
+        watches: declared.watches.clone(),
+        siblings: Some(dir.join(&declared.siblings).to_string_lossy().into_owned()),
+        since,
+    }
 }
 
 #[test]
@@ -184,6 +187,12 @@ fn a_claude_session_is_passed_on_as_its_plugin_reads_it() {
         let said: Vec<Value> = said.into_iter().map(|report| as_handed_over(report, &dir)).collect();
         let should: Vec<&Value> = read.passed_on.iter().map(|passed| &passed.report).collect();
         assert_eq!(said.iter().collect::<Vec<_>>(), should, "{}", read.what);
+        // Nobody follows them, and what they hold is read once.
+        if let Some(follow) = &read.follow {
+            let EndRead { ended, reports } = read_end(arming(&dir, &declared, follow.since), |_| {});
+            let reports: Vec<Value> = reports.into_iter().map(|report| from_there(report, &dir)).collect();
+            assert_eq!((ended, reports.iter().collect::<Vec<_>>()), (Ended::Whole, should), "{}", read.what);
+        }
     }
 
     drop(followed);

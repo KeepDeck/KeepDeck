@@ -640,6 +640,7 @@ fn compose<R: tauri::Runtime>(
             session_tail::usage_unwatch_session_file,
             session_tail::usage_read_store_cold,
             session_tail::usage_read_every_row,
+            session_tail::usage_read_end,
             rpc_child::plugin_rpc_request,
             rpc_child::plugin_rpc_stop,
             plugin_permissions::plugin_permissions_resolve,

@@ -2,7 +2,7 @@ use serde_json::json;
 use std::fs;
 
 use super::dialects::{last_of_each, watched_events, Context, TailWatch};
-use super::reader::{drain_file, TailCursor};
+use super::reader::{drain_file, FileRead, TailCursor};
 use super::route::{route, wrap, Origin, Routed};
 use super::test_support::temp_dir;
 
@@ -47,7 +47,7 @@ fn a_cold_file_restores_only_latest_context_and_never_its_old_ending() {
     )
     .unwrap();
     let watches = watches();
-    let (events, rotated) = drain_file(&path, &mut TailCursor::default(), &watches, true);
+    let FileRead { events, rotated, .. } = drain_file(&path, &mut TailCursor::default(), &watches, true, &mut |_| {});
     assert!(!rotated);
     let events = last_of_each(events, &watches);
     assert_eq!(events.len(), 2);

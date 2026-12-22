@@ -4,6 +4,9 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::time::Duration;
+
+use serde::Serialize;
 
 use super::dialects::{watched_events, Context, SourceRef, SourceTimestamp, TailWatch, TailedEvent};
 
@@ -40,10 +43,78 @@ fn file_identity(_metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
 /// the next newline. Generous: real usage lines are a few KB.
 const MAX_PARTIAL_BYTES: usize = 8 * 1024 * 1024;
 
+/// How a read came to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ended {
+    /// All there is was read.
+    Whole,
+    /// There is no such file.
+    Gone,
+    /// It could not be read, or not to its end.
+    Failed,
+}
+
+impl Ended {
+    /// Of a file or a folder that could not be opened.
+    pub(super) fn by(error: &std::io::Error) -> Ended {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => Ended::Gone,
+            _ => Ended::Failed,
+        }
+    }
+}
+
+/// What one read of a file gives.
+pub(super) struct FileRead {
+    pub(super) events: Vec<TailedEvent>,
+    /// The file was truncated or replaced, so all of it was read again.
+    pub(super) rotated: bool,
+    pub(super) ended: Ended,
+}
+
+impl FileRead {
+    fn nothing(rotated: bool, ended: Ended) -> FileRead {
+        FileRead { events: Vec::new(), rotated, ended }
+    }
+}
+
+/// How much is read before a rest, and how much a second the rests let
+/// through.
+const UNRESTED_BYTES: u64 = 1024 * 1024;
+const BYTES_A_SECOND: u64 = 20 * 1024 * 1024;
+
+/// A reading nobody waits for rests on its way, so that a file of hundreds of
+/// megabytes leaves the disk to others. It counts across the files it reads.
+pub(super) struct Pace<S: FnMut(Duration)> {
+    sleep: S,
+    unrested: u64,
+}
+
+impl<S: FnMut(Duration)> Pace<S> {
+    pub(super) fn new(sleep: S) -> Pace<S> {
+        Pace { sleep, unrested: 0 }
+    }
+
+    pub(super) fn has_read(&mut self, bytes: usize) {
+        self.unrested += bytes as u64;
+        if self.unrested >= UNRESTED_BYTES {
+            self.rest();
+        }
+    }
+
+    /// For what was read since the last one: also at the end, or many small
+    /// readings one after the other would have none.
+    pub(super) fn rest(&mut self) {
+        (self.sleep)(Duration::from_secs_f64(self.unrested as f64 / BYTES_A_SECOND as f64));
+        self.unrested = 0;
+    }
+}
+
 /// Read appended bytes in fixed-size chunks, returning events from complete
 /// lines while carrying at most one bounded partial line. No prefix is ever
 /// drained from a Vec, so catch-up remains linear even for large transcripts.
-/// The bool reports a truncated/rotated file.
+/// `has_read` hears of every chunk, and may rest there.
 ///
 /// `watches` is the dialect's own declaration of which records to carry out
 /// of the store. An empty watch list carries nothing: there are no arms of
@@ -56,9 +127,11 @@ pub(super) fn drain_file(
     cursor: &mut TailCursor,
     watches: &[TailWatch],
     root: bool,
-) -> (Vec<TailedEvent>, bool) {
-    let Ok(mut file) = File::open(path) else {
-        return (Vec::new(), false);
+    has_read: &mut dyn FnMut(usize),
+) -> FileRead {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) => return FileRead::nothing(false, Ended::by(&error)),
     };
     // A transient stat failure must not TOUCH the cursor: `len` defaulting
     // to 0 would fake a shrink, reset the offset, and the next successful
@@ -67,7 +140,7 @@ pub(super) fn drain_file(
     // as fresh events, the exact corruption rotation detection exists to
     // stop. Skip the tick; the next one resumes from the same offset.
     let Ok(metadata) = file.metadata() else {
-        return (Vec::new(), false);
+        return FileRead::nothing(false, Ended::Failed);
     };
     let len = metadata.len();
     let file_mtime_ms = metadata
@@ -90,13 +163,16 @@ pub(super) fn drain_file(
     if identity.is_some() {
         cursor.identity = identity;
     }
-    if len == cursor.offset || file.seek(SeekFrom::Start(cursor.offset)).is_err() {
-        return (Vec::new(), rotated);
+    if len == cursor.offset {
+        return FileRead::nothing(rotated, Ended::Whole);
+    }
+    if file.seek(SeekFrom::Start(cursor.offset)).is_err() {
+        return FileRead::nothing(rotated, Ended::Failed);
     }
 
     let mut drained = Drained::default();
     let mut chunk = [0_u8; 64 * 1024];
-    loop {
+    let ended = loop {
         match file.read(&mut chunk) {
             // A signal-interrupted read is not EOF: treating it as one
             // would end this drain mid-file and deliver the remainder next
@@ -104,7 +180,8 @@ pub(super) fn drain_file(
             Err(ref error) if error.kind() == std::io::ErrorKind::Interrupted => {
                 continue;
             }
-            Err(_) | Ok(0) => break,
+            Err(_) => break Ended::Failed,
+            Ok(0) => break Ended::Whole,
             Ok(read) => {
                 let base = cursor.offset;
                 cursor.offset += read as u64;
@@ -120,13 +197,14 @@ pub(super) fn drain_file(
                     },
                     &mut drained,
                 );
+                has_read(read);
             }
         }
-    }
-    (drained.events, rotated)
+    };
+    FileRead { events: drained.events, rotated, ended }
 }
 
-/// What one read of a file gives.
+/// What the lines of a file give, one after the other.
 #[derive(Default)]
 struct Drained {
     events: Vec<TailedEvent>,
@@ -260,7 +338,7 @@ mod tests {
     }
 
     fn drain(path: &std::path::Path, cursor: &mut TailCursor) -> Vec<TailedEvent> {
-        drain_file(path, cursor, &any_typed_record(), true).0
+        drain_file(path, cursor, &any_typed_record(), true, &mut |_| {}).events
     }
 
     // A call's place in its store is the byte its line starts at — also for
@@ -316,11 +394,11 @@ mod tests {
             events.iter().map(|event| (event.payload["record"]["id"].as_str().unwrap().to_string(), of(&event.payload, "context"), of(&event.payload, "next"))).collect()
         };
         let row = |id: &str, context: &str, next: Option<&str>| (id.to_string(), Some(context.to_string()), next.map(str::to_string));
-        let read = told(drain_file(&path, &mut cursor, &watches, true).0);
+        let read = told(drain_file(&path, &mut cursor, &watches, true, &mut |_| {}).events);
         assert_eq!(read, [row("a", "t1", Some("t3")), row("b", "t1", Some("t3")), row("own", "t1", None), row("last", "t4", None)]);
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
         write!(file, "{}{}{}", dated("t5"), call("c"), dated("t6")).unwrap();
-        assert_eq!(told(drain_file(&path, &mut cursor, &watches, true).0), [row("c", "t5", Some("t6"))]);
+        assert_eq!(told(drain_file(&path, &mut cursor, &watches, true, &mut |_| {}).events), [row("c", "t5", Some("t6"))]);
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -347,7 +425,7 @@ mod tests {
             ];
             fs::write(&path, rows.join("\n")).unwrap();
             let mut cursor = TailCursor::default();
-            let events = drain_file(&path, &mut cursor, &watches, true).0;
+            let events = drain_file(&path, &mut cursor, &watches, true, &mut |_| {}).events;
             let sides: Vec<_> = events.iter().map(|event| (event.payload.get("context"), event.payload.get("next"))).collect();
             let row = |at: &str, start: &str, on: &str| serde_json::json!({ "timestamp": at, "start": { "timestamp": on, "started": start } });
             let dated = |at: &str| serde_json::json!({ "timestamp": at });
@@ -356,8 +434,8 @@ mod tests {
             // in the file.
             let mut file = OpenOptions::new().append(true).open(&path).unwrap();
             writeln!(file, "{{\"type\":\"call\",\"id\":\"d\"}}").unwrap();
-            let next = drain_file(&path, &mut cursor, &watches, true).0;
-            let again = drain_file(&path, &mut TailCursor::default(), &watches, true).0;
+            let next = drain_file(&path, &mut cursor, &watches, true, &mut |_| {}).events;
+            let again = drain_file(&path, &mut TailCursor::default(), &watches, true, &mut |_| {}).events;
             assert_eq!((next.len(), &next[0].payload["context"]), (1, &row("t3", "again", "t3")));
             assert_eq!(again.last().unwrap().payload["context"], next[0].payload["context"]);
         }
@@ -457,7 +535,7 @@ mod tests {
         let mut cursor = TailCursor::default();
         fs::write(&path, format!("{TURN_CONTEXT_LINE}\n")).unwrap();
         let watches = any_typed_record();
-        let (events, rotated) = drain_file(&path, &mut cursor, &watches, true);
+        let FileRead { events, rotated, .. } = drain_file(&path, &mut cursor, &watches, true, &mut |_| {});
         assert_eq!(events.len(), 1);
         assert!(!rotated);
 
@@ -468,7 +546,7 @@ mod tests {
         )
         .unwrap();
         fs::rename(&staged, &path).unwrap();
-        let (events, rotated) = drain_file(&path, &mut cursor, &watches, true);
+        let FileRead { events, rotated, .. } = drain_file(&path, &mut cursor, &watches, true, &mut |_| {});
         assert_eq!(events.len(), 3, "the whole new file re-reads from zero");
         assert!(rotated, "a different inode at the same path is a rotation");
         fs::remove_dir_all(&dir).ok();

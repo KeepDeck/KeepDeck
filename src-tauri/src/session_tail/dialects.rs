@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 // A `TailFormat` enum stood here — Claude, Codex, KimiWire — and each
@@ -373,25 +374,35 @@ const SIBLING_DEPTH: usize = 3;
 /// that writes them starts — long after the tail was armed. Which directory
 /// is not asked here: the rule that turns a transcript's path into its
 /// siblings' is the agent's, and it arrives already applied.
-pub(super) fn sibling_paths(directory: &Path) -> Vec<PathBuf> {
-    fn walk(directory: &Path, depth: usize, into: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() && depth > 0 {
-                walk(&path, depth - 1, into);
-            } else if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
-                into.push(path);
+///
+/// Beside them, whether that is all of them: a directory that is not there
+/// holds none, one that cannot be listed may.
+pub(super) fn sibling_paths(directory: &Path) -> (Vec<PathBuf>, bool) {
+    fn walk(directory: &Path, depth: usize, into: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        let mut listed = Ok(());
+        for entry in std::fs::read_dir(directory)? {
+            let of_it = entry.and_then(|entry| {
+                let (path, kind) = (entry.path(), entry.file_type()?);
+                if kind.is_dir() && depth > 0 {
+                    return walk(&path, depth - 1, into);
+                }
+                if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+                    into.push(path);
+                }
+                Ok(())
+            });
+            // The others are looked at all the same.
+            if of_it.as_ref().is_err_and(|error| error.kind() != ErrorKind::NotFound) {
+                listed = of_it;
             }
         }
+        listed
     }
     let mut paths = Vec::new();
-    walk(directory, SIBLING_DEPTH, &mut paths);
+    let listed = walk(directory, SIBLING_DEPTH, &mut paths);
     paths.sort();
-    paths
+    let is_absent = |error: std::io::Error| error.kind() == ErrorKind::NotFound;
+    (paths, listed.map_or_else(is_absent, |()| true))
 }
 
 /// The `calls` records a read keeps: those at or after `since` (unix ms), and
