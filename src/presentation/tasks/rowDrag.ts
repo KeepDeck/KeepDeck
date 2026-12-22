@@ -20,17 +20,18 @@ export interface RowGrip {
   offsetY: number;
 }
 
+/** Where a row on screen stands and may go, as the board has it. */
+export interface RowMoves {
+  /** Its task's own status — not the group its row stands in: a task under
+   * an epic stands in the epic's. */
+  from: TaskStatus;
+  targets: ReadonlySet<TaskStatus>;
+}
+
 export type DragState =
   | { kind: "idle" }
-  | {
-      kind: "dragging";
-      id: string;
-      x: number;
-      y: number;
-      grip: RowGrip;
-      /** Where it may land — judged once, when the drag began. */
-      targets: ReadonlySet<TaskStatus>;
-    };
+  // Its moves are judged once, when the drag began.
+  | ({ kind: "dragging"; id: string; x: number; y: number; grip: RowGrip } & RowMoves);
 
 export const IDLE: DragState = { kind: "idle" };
 
@@ -58,11 +59,11 @@ export function rowGrip(row: { left: number; top: number; width: number }, x: nu
 
 /**
  * Row `id`, pressed, travelled far enough to be a drag: it flies from
- * (`x`, `y`), held by `grip`, to the groups `targets` names — or to none,
- * its task gone (null), and nothing flies.
+ * (`x`, `y`), held by `grip`, to where its `moves` let it — or its task is
+ * gone (null), and nothing flies.
  */
-export function liftRow(id: string, x: number, y: number, grip: RowGrip, targets: ReadonlySet<TaskStatus> | null): DragState {
-  return targets === null ? IDLE : { kind: "dragging", id, x, y, grip, targets };
+export function liftRow(id: string, x: number, y: number, grip: RowGrip, moves: RowMoves | null): DragState {
+  return moves === null ? IDLE : { kind: "dragging", id, x, y, grip, ...moves };
 }
 
 /** The pointer moved: a drag follows it; nothing else moves. */
@@ -81,13 +82,15 @@ export function releaseRow(state: DragState, over: TaskStatus | null): { id: str
 }
 
 /** What a status group is to the drag in flight: a target, the target
- * under the pointer, not a target — or nothing while no task is in flight. */
+ * under the pointer, one that refuses the task — or nothing: the group of
+ * the task's own status, where a drop changes nothing, and every group
+ * while no task is in flight. */
 export function dropStateOf(
   status: TaskStatus,
   state: DragState,
   hover: TaskStatus | null,
 ): "ok" | "over" | "no" | null {
-  if (state.kind !== "dragging") return null;
+  if (state.kind !== "dragging" || status === state.from) return null;
   if (!state.targets.has(status)) return "no";
   return hover === status ? "over" : "ok";
 }

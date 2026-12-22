@@ -12,7 +12,9 @@ import {
   listItemEstimate,
   listItemKey,
   listViewOf,
+  dropEchoOf,
   epicFoldsAfterOn,
+  headingNote,
   rowInFlightOf,
   groupDropClassName,
   listHeadingDropClassName,
@@ -76,7 +78,7 @@ describe("the list over what the board publishes", () => {
 
   it("draws the task in flight as its row, an epic with its fold", () => {
     const { board } = heldAt(3, 4);
-    const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
+    const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
     expect(rowInFlightOf(drag, board, "team-1", NOW, NO_QUERY, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
     expect(rowInFlightOf(drag, board, "team-2", NOW, NO_QUERY, NOTHING)).toBeNull();
     expect(rowInFlightOf({ kind: "idle" }, board, "team-1", NOW, NO_QUERY, NOTHING)).toBeNull();
@@ -213,7 +215,7 @@ describe("stepRow — J and K walk the tasks", () => {
 
 describe("the list in a drag", () => {
   const items = listOf(last());
-  const dragging: DragState = { kind: "dragging", id: "task-5", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set(["in-progress", "done"]) };
+  const dragging: DragState = { kind: "dragging", id: "task-5", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "backlog", targets: new Set(["in-progress", "done"]) };
 
   it("knows each row's group — where a drop on it lands: an epic's task, its epic's", () => {
     expect(rowIn(items, "task-4").status).toBe("blocked");
@@ -232,6 +234,8 @@ describe("the list in a drag", () => {
       expect(groupDropClassName(at("done", edge), dragging, "done")).toBe(`tasks__drop--over tasks__drop-edge--${edge}`);
     }
     expect(groupDropClassName(at("review"), dragging, null)).toBe("tasks__drop--no");
+    // Its own is no refusal.
+    expect(groupDropClassName(at("backlog"), dragging, "backlog")).toBeNull();
     expect(groupDropClassName(at("done"), IDLE, null)).toBeNull();
   });
 
@@ -311,7 +315,7 @@ describe("what a heading says of its group", () => {
     const wide = tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["de", "es", "fr", "i18n", "it"] } } : task));
     const held = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(wide.map((task) => [task.head.uid, task])) } };
     expect(names(rowIn(listOf({ tasks: wide, board: held }, { query }), "task-4").line)).toEqual(others);
-    const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
+    const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
     expect(names(rowInFlightOf(drag, held, "team-1", NOW, query, NOTHING)?.line)).toEqual(others);
   });
 
@@ -331,6 +335,43 @@ describe("what a heading says of its group", () => {
     expect(headOf(listOf(moved({ "task-4": "cancelled" }), { folded: new Set(["cancelled"]) }), "cancelled").note).toBeNull();
     // Beside a task under an epic elsewhere.
     expect(headOf(listOf(moved({ "task-2": "blocked" }), blocked), "blocked").note).toBe("· 1 waits on a blocker · 1 under task-1");
+  });
+
+  describe("after a drop on it", () => {
+    /** What is said once `id` was dropped on `to`, its board drawn by `view`. */
+    const echoOf = (id: string, to: TaskStatus, view: Parameters<typeof listOf>[1] = {}, on = moved({ [id]: to })) =>
+      dropEchoOf({ id, to, rev: on.board.rev }, on.board, "team-1", listOf(on, view));
+
+    it("says a task is here while the group is folded, and nothing when its row is seen there", () => {
+      const folded = { folded: new Set(["review"]) };
+      expect(echoOf("task-5", "review", folded)).toEqual({ status: "review", words: "task-5 is here" });
+      expect(echoOf("task-5", "review")).toBeNull();
+      // Another group's fold is not this drop's.
+      expect(echoOf("task-5", "review", { folded: new Set(["done"]) })).toBeNull();
+    });
+
+    it("names the epic a task stands under in another group, folded or not, and not one in the same group", () => {
+      const under = { status: "review", words: "task-2 is under task-1" };
+      expect(echoOf("task-2", "review")).toEqual(under);
+      expect(echoOf("task-2", "review", { folded: new Set(["review"]) })).toEqual(under);
+      expect(echoOf("task-2", "review", {}, moved({ "task-1": "review", "task-2": "review" }))).toBeNull();
+    });
+
+    it("waits for the board the answer names, and says nothing of a task that moved on or left the team", () => {
+      const folded = { folded: new Set(["review"]) };
+      const on = moved({ "task-5": "review" });
+      const rev = on.board.rev;
+      expect(dropEchoOf({ id: "task-5", to: "review", rev: rev + 1 }, on.board, "team-1", listOf(on, folded))).toBe("later");
+      expect(echoOf("task-5", "review", folded, moved({ "task-5": "done" }))).toBeNull();
+      expect(dropEchoOf({ id: "task-5", to: "review", rev }, on.board, "team-2", listOf(on, folded))).toBeNull();
+    });
+
+    it("stands in the place of that group's note alone", () => {
+      const echo = { status: "review" as const, words: "task-5 is here" };
+      expect(headingNote({ status: "review", note: "· 2 under task-1" }, echo)).toBe("· task-5 is here");
+      expect(headingNote({ status: "done", note: "· 2 under task-1" }, echo)).toBe("· 2 under task-1");
+      expect(headingNote({ status: "review", note: null }, null)).toBeNull();
+    });
   });
 
   it("is not muted while an epic stands in it for a task that matches, and is with nothing at all", () => {

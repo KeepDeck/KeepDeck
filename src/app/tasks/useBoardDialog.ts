@@ -85,6 +85,7 @@ import {
   useActRefusal,
   useBoardPosture,
   useBoardScreen,
+  useDropEcho,
   useOneSend,
   useRowDrag,
   useRowWalk,
@@ -301,7 +302,8 @@ export function useBoardDialog(
   );
   /** A change of the task whose card, or row, the person has in hand. */
   const change = useCallback(
-    (id: string, field: CardField, asked: TaskChange) => intend(onTask(id, field), { kind: "change", id, changes: [asked] }),
+    (id: string, field: CardField, asked: TaskChange, then?: (applied: Applied) => void) =>
+      intend(onTask(id, field), { kind: "change", id, changes: [asked] }, then),
     [intend],
   );
   /** What an act asks of others than the board. What breaks there with no
@@ -321,12 +323,15 @@ export function useBoardDialog(
 
   const rowDrag = useRowDrag(
     {
-      targetsOf: (id) => {
+      movesOf: (id) => {
         const task = viewOnScreen(held, id, teamId);
-        return task ? new Set(task.facts.moves) : null;
+        return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
       inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, query, foldedEpics),
-      move: (id, to) => void change(id, "status", { kind: "status", to }),
+      move: (id, to) => {
+        dropped.forget();
+        void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
+      },
     },
     run,
   );
@@ -381,6 +386,7 @@ export function useBoardDialog(
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
+  const dropped = useDropEcho(held, teamId, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic, knownArtifacts) : null;
   /** What the task in the form could wait on, under the epic picked for it;
@@ -445,6 +451,8 @@ export function useBoardDialog(
     /** The pointer is over a status group, or over none. */
     hoverGroup: rowDrag.hover,
     listItems,
+    /** Where the row dropped last went, while its group's heading says so. */
+    dropEcho: dropped.echo,
     /** A status group folded or unfolded; with no board held there is no
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {

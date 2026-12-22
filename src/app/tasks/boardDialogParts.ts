@@ -18,8 +18,10 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   BOARD_ORDER,
   DRAG_THRESHOLD_PX,
+  DROP_ECHO_MS,
   IDLE,
   dragOutlived,
+  dropEchoOf,
   foldedGroupsOf,
   initialScreen,
   liftRow,
@@ -32,16 +34,20 @@ import {
   walksRows,
   type ArtifactsRegistry,
   type DragState,
+  type DropEcho,
   type ListItem,
+  type Moved,
   type Place,
   type RowGrip,
   type RowInFlight,
+  type RowMoves,
   type ScreenAction,
   type ScreenOutcome,
   type ScreenState,
   type Touched,
   type Written,
 } from "../../presentation/tasks";
+import type { HeldBoard } from "../../presentation/tasks/boardView";
 
 /** What is folded on the workspace's board, as the deck keeps it — the
  * workspace's view — and the writes of new lists. */
@@ -189,9 +195,9 @@ function dropGroupAt(point: DragPoint): TaskStatus | null {
 
 /** What the drag reads of the board on screen. */
 export interface RowDragBoard {
-  /** Where row `id` may be dropped, or null for a row the screen's board
-   * does not show. */
-  targetsOf(id: string): ReadonlySet<TaskStatus> | null;
+  /** Where row `id` stands and may be dropped, or null for a row the
+   * screen's board does not show. */
+  movesOf(id: string): RowMoves | null;
   /** The row `drag` carries, as the board on screen shows it — null once it
    * left that board. */
   inFlightOf(drag: DragState): RowInFlight | null;
@@ -264,7 +270,7 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
         source: taskId,
         startThresholdPx: DRAG_THRESHOLD_PX,
         onStart: ({ current }) => {
-          const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.targetsOf(taskId));
+          const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.movesOf(taskId));
           updateDrag(lifted);
           // Its task is gone: nothing to carry, and the press is over.
           if (lifted.kind === "idle") endRef.current?.();
@@ -294,6 +300,37 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     /** The pointer is over a status group, or over none. */
     hover,
   };
+}
+
+/** What the list says of the row dropped last, for `DROP_ECHO_MS`: asked
+ * once, of the first board that has the move (`dropEchoOf`) — asked for
+ * longer, a group folded by hand later would start one. The next drop ends
+ * it, and so does another team. */
+export function useDropEcho(board: HeldBoard | null, teamId: string | null, items: readonly ListItem[]) {
+  const [moved, landed] = useState<Moved | null>(null);
+  const [echo, setEcho] = useState<DropEcho | null>(null);
+  const forget = useCallback(() => {
+    landed(null);
+    setEcho(null);
+  }, []);
+  const [team, setTeam] = useState(teamId);
+  if (team !== teamId) {
+    setTeam(teamId);
+    forget();
+  }
+  useEffect(() => {
+    if (moved === null || board === null || teamId === null) return;
+    const said = dropEchoOf(moved, board, teamId, items);
+    if (said === "later") return;
+    landed(null);
+    setEcho(said);
+  }, [moved, board, teamId, items]);
+  useEffect(() => {
+    if (echo === null) return;
+    const timer = window.setTimeout(() => setEcho(null), DROP_ECHO_MS);
+    return () => window.clearTimeout(timer);
+  }, [echo]);
+  return { echo, landed, forget };
 }
 
 /** The person's act refused last, held while they stay where they are

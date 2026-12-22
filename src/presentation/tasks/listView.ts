@@ -28,7 +28,7 @@ import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
 import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type TaskQuery } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
-import { BOARD_ORDER, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
+import { BOARD_ORDER, DROP_ECHO_WORDS, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
  * group's drop frame it draws: the heading opens it (`top`), or is all
@@ -175,6 +175,44 @@ function groupNote(own: readonly TaskView[], epicHere: (task: TaskView) => TaskV
     ...(elsewhere.length > 0 ? [GROUP_NOTE_WORDS.elsewhere(elsewhere.length, [...new Set(elsewhere)])] : []),
   ];
   return notes.length === 0 ? null : notes.map((note) => `· ${note}`).join(" ");
+}
+
+/** A drop the board took: row `id` moved to `to`, as of the board's
+ * revision `rev`. */
+export interface Moved {
+  id: string;
+  to: TaskStatus;
+  rev: number;
+}
+
+/** Where a task dropped on group `status` went, said in that group's
+ * heading: its row does not stand there. */
+export interface DropEcho {
+  status: TaskStatus;
+  words: string;
+}
+
+/** How long a heading says so. */
+export const DROP_ECHO_MS = 6_000;
+
+/** What the list says after a drop, asked of the `items` drawn from `board`
+ * once that board has the move (`later` until then): the group is folded,
+ * or the task stands under an epic in another. Null when its row is where
+ * it was dropped, and for a task that has moved on meanwhile. */
+export function dropEchoOf(moved: Moved, board: HeldBoard, teamId: string, items: readonly ListItem[]): DropEcho | "later" | null {
+  if (board.rev < moved.rev) return "later";
+  const task = viewOnScreen(board, moved.id, teamId);
+  if (task?.head.status !== moved.to) return null;
+  const epic = viewOnScreen(board, task.facts.epic, teamId);
+  if (epic && epic.head.status !== moved.to) return { status: moved.to, words: DROP_ECHO_WORDS.under(moved.id, epic.head.id) };
+  const folded = items.some((item) => item.kind === "head" && item.status === moved.to && item.folded);
+  return folded ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
+}
+
+/** What a heading says beside its number: where a task just dropped on it
+ * went, before what it says of its group. */
+export function headingNote(heading: Pick<ListHeading, "status" | "note">, echo: DropEcho | null): string | null {
+  return echo?.status === heading.status ? `· ${echo.words}` : heading.note;
 }
 
 /** An epic's fold — kept by its uid — or null for a task that is no epic. */

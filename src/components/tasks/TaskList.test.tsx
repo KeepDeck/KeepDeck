@@ -46,6 +46,7 @@ function drawn(
         openId: null,
         drag: IDLE,
         hover: null,
+        echo: null,
         folds: null,
         onFoldEpic: vi.fn(),
         onPress: vi.fn(),

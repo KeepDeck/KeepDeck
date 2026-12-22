@@ -12,6 +12,7 @@ import { EpicChip } from "./EpicMarks";
 import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  headingNote,
   isListHeading,
   listHeadingDropClassName,
   listRowClassName,
@@ -23,6 +24,7 @@ import {
   type BlockerSign,
   type RowGrip,
   type DragState,
+  type DropEcho,
   type ListHeading,
   type ListItem,
   type ListRow,
@@ -37,6 +39,8 @@ interface TaskListProps {
   drag: DragState;
   /** The group the pointer is over while a task is in flight. */
   hover: TaskStatus | null;
+  /** Where the task dropped last went, said in the heading of its group. */
+  echo: DropEcho | null;
   /** Row `id` pressed by `event`, held at `grip`. */
   onPress(event: PointerEvent, id: string, grip: RowGrip): void;
   onHover(status: TaskStatus | null): void;
@@ -56,7 +60,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
+export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -91,6 +95,7 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
                 // one relabelled with the old group's hover.
                 key={heading.status}
                 heading={heading}
+                note={headingNote(heading, echo)}
                 className={listHeadingDropClassName(heading, drag, hover)}
                 onFold={onFold}
                 pinned
@@ -104,6 +109,7 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
         item.kind === "head" ? (
           <GroupHeading
             heading={item}
+            note={headingNote(item, echo)}
             className={listHeadingDropClassName(item, drag, hover)}
             onFold={onFold}
             {...dropTarget(item.status)}
@@ -141,12 +147,14 @@ export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, 
 
 function GroupHeading({
   heading,
+  note,
   className,
   onFold,
   pinned = false,
   ...drop
 }: {
   heading: ListHeading;
+  note: string | null;
   className: string;
   onFold(status: TaskStatus): void;
   pinned?: boolean;
@@ -169,7 +177,7 @@ function GroupHeading({
       <StatusRing {...heading.ring} />
       <span className="tasks__group-label">{heading.label}</span>
       <span className="tasks__group-count">{heading.count}</span>
-      {heading.note !== null && <span className="tasks__group-note kd-one-line">{heading.note}</span>}
+      {note !== null && <span className="tasks__group-note kd-one-line">{note}</span>}
     </button>
   );
 }

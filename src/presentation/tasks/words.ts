@@ -215,6 +215,12 @@ export const GROUP_NOTE_WORDS = {
   elsewhere: (tasks: number, epics: readonly string[]) => `${tasks} under ${epics.length === 1 ? epics[0] : `${epics.length} epics`}`,
 } as const;
 
+/** Where a task dropped on a group went, when its row is not seen there. */
+export const DROP_ECHO_WORDS = {
+  here: (task: string) => `${task} is here`,
+  under: (task: string, epic: string) => `${task} is under ${epic}`,
+} as const;
+
 /** An epic's fold, by what a press does. */
 export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
 

@@ -258,6 +258,7 @@ function WorkspaceBoard({
                   openId={board.openId}
                   drag={board.drag}
                   hover={board.hover}
+                  echo={board.dropEcho}
                   folds={board.folds}
                   onSelect={board.select}
                   onFold={board.fold}

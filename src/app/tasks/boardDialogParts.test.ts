@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { viewsOfTeam } from "../../presentation/tasks/boardView";
-import { listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
+import { DROP_ECHO_MS, listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
 import { heldAt } from "../../presentation/tasks/published.test-support";
 import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
@@ -14,7 +14,7 @@ import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
 import { inertBackground } from "../../ui/inertBackground";
 import { pointerEvent } from "../../ui/dragManager.test-support";
-import { useBoardPosture, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
+import { useBoardPosture, useDropEcho, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
 
 // The board dialog's board-free parts, on their own: what the dialogs'
 // suites do not reach of them.
@@ -59,6 +59,58 @@ const { board } = heldAt(1, 9);
 /** The pointer's `type` at (`x`, `y`), on the window. */
 const pointer = (type: string, x = 0, y = 0) => act(() => void window.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y })));
 
+describe("what the list says after a drop", () => {
+  /** Task-1 on the board at 1@9, its group folded or not. */
+  const { status } = present(viewsOfTeam(board, "team-1").find((task) => task.head.id === "task-1"), "task-1").head;
+  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NO_QUERY, new Set(folded ? [status] : []), null, new Set());
+  function dropped(folded: boolean) {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const on = { board, team: "team-1", items: itemsOf(folded) };
+    const echo = mount(() => useDropEcho(on.board, on.team, on.items));
+    return { on, echo, land: (rev = board.rev) => act(() => echo.latest().landed({ id: "task-1", to: status, rev })) };
+  }
+
+  it("says it for a while, once the board has the move, and once a drop", () => {
+    const { on, echo, land } = dropped(true);
+    land(board.rev + 1);
+    expect(echo.latest().echo).toBeNull();
+    on.board = { ...board, rev: board.rev + 1 };
+    echo.render();
+    expect(echo.latest().echo).toEqual({ status, words: "task-1 is here" });
+    act(() => void vi.advanceTimersByTime(DROP_ECHO_MS - 1));
+    expect(echo.latest().echo).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(echo.latest().echo).toBeNull();
+    on.board = { ...on.board };
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+
+  it("starts nothing when the group is folded by hand after a drop seen in its place", () => {
+    const { on, echo, land } = dropped(false);
+    land();
+    on.items = itemsOf(true);
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+
+  it("ends at the next drop, and with the team", () => {
+    const { on, echo, land } = dropped(true);
+    land();
+    act(() => echo.latest().forget());
+    expect(echo.latest().echo).toBeNull();
+    land();
+    expect(echo.latest().echo).not.toBeNull();
+    on.team = "team-2";
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+    on.team = "team-1";
+    echo.render();
+    expect(echo.latest().echo).toBeNull();
+  });
+});
+
 describe("the row drag", () => {
   /** A drag over the board at 1@9 whose task may go to `targets` — none
    * when it is gone — and whose row may leave the board on `gone`. */
@@ -68,7 +120,7 @@ describe("the row drag", () => {
     const drag = mount(() =>
       useRowDrag(
         {
-          targetsOf: () => targets,
+          movesOf: () => (targets === null ? null : { from: "todo", targets }),
           inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, NO_QUERY, new Set())),
           move: moved,
         },
@@ -92,7 +144,7 @@ describe("the row drag", () => {
     pointer("pointermove", DRAG_THRESHOLD_PX - 1, 0);
     expect(drag.latest().drag.kind).toBe("idle");
     pointer("pointermove", DRAG_THRESHOLD_PX, 0);
-    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, targets: new Set(["in-progress"]) });
+    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, from: "todo", targets: new Set(["in-progress"]) });
     pointer("pointermove", 40, 50);
     expect(drag.latest().drag).toMatchObject({ kind: "dragging", x: 40, y: 50 });
     // The list named no group: none is under it.
