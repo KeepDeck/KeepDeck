@@ -16,13 +16,14 @@ use super::create::{copy_lands, CREATE_STATUSES};
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
+use super::moves::Moved;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
 use super::transfer::{transfer_family, transfer_problem};
 
 /// A task as the board shows it until it is opened: [`Task`] without its
-/// brief, earlier briefs, thread and log.
+/// brief, earlier briefs, thread and log, but for the log's last move.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -44,6 +45,8 @@ pub struct TaskHead {
     pub created: i64,
     #[ts(type = "number")]
     pub updated: i64,
+    /// When its status last moved, and by whom.
+    pub moved: Moved,
 }
 
 impl TaskHead {
@@ -63,6 +66,7 @@ impl TaskHead {
             labels: task.labels.clone(),
             created: task.created,
             updated: task.updated,
+            moved: Moved::of(task),
         }
     }
 }
@@ -282,7 +286,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_head_is_every_field_of_a_task_but_its_brief_its_earlier_briefs_its_thread_and_its_log() {
+    fn a_head_is_every_field_of_a_task_but_what_is_read_once_it_is_opened_and_its_last_move() {
         let full = Task {
             body: "the brief".into(),
             body_v: 2,
@@ -297,6 +301,8 @@ mod tests {
         for field in ["body", "briefs", "comments", "log"] {
             assert!(object.remove(field).is_some(), "{field}");
         }
+        // Read off the log the head does not carry: never moved, so its making.
+        object.insert("moved".into(), json!({ "at": 1_000, "by": { "kind": "role", "address": "lead" }, "created": true }));
         assert_eq!(to_value(TaskHead::of(&full)).unwrap(), wire);
     }
 

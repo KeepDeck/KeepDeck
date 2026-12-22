@@ -50,6 +50,49 @@ fn edge(from: TaskStatus, to: TaskStatus) -> Option<Who> {
     acceptor.then_some(Who::Acceptor)
 }
 
+/// What a move between two statuses was, whoever made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveKind {
+    /// Into todo, from the backlog or from work begun or held up.
+    Queue,
+    /// Into the backlog, from any open status.
+    Park,
+    Start,
+    HandIn,
+    /// Out of review by another than its holder: something is missing.
+    SendBack,
+    /// Out of review by its own holder.
+    TakeBack,
+    Accept,
+    Block,
+    Unblock,
+    Reopen,
+    Cancel,
+    /// To another team: the ladder's step is what the handover did to it.
+    Transfer,
+}
+
+/// What the move from `from` to `to`, another status, was; `own` when who
+/// made it held the task before it. Never [`MoveKind::Transfer`]: that a move
+/// was a handover's the log says, not its two statuses
+/// ([`super::moves::kind_at`]).
+pub fn move_kind(from: TaskStatus, to: TaskStatus, own: bool) -> MoveKind {
+    use TaskStatus::{Backlog, Blocked, Cancelled, Done, InProgress, Review, Todo};
+    match (from, to) {
+        (_, Cancelled) => MoveKind::Cancel,
+        (_, Done) => MoveKind::Accept,
+        (Done | Cancelled, _) => MoveKind::Reopen,
+        (_, Blocked) => MoveKind::Block,
+        (_, Review) => MoveKind::HandIn,
+        (_, Backlog) => MoveKind::Park,
+        (Review, Todo | InProgress) if own => MoveKind::TakeBack,
+        (Review, Todo | InProgress) => MoveKind::SendBack,
+        (_, Todo) => MoveKind::Queue,
+        (Blocked, InProgress) => MoveKind::Unblock,
+        (_, InProgress) => MoveKind::Start,
+    }
+}
+
 /// A move that starts or resumes work — from the queue or a block. Out of
 /// review into in-progress is a send-back, or the assignee's withdrawal to
 /// finish what review found: back to work already begun, not a start.
@@ -133,6 +176,9 @@ pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<Task
     }
     TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, to, actor).is_ok()).collect()
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod written {

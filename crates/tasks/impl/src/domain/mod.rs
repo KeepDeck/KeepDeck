@@ -13,6 +13,7 @@ pub mod ladder;
 pub mod log;
 pub mod machine;
 pub mod model;
+pub mod moves;
 pub mod read;
 pub mod refusal;
 pub mod relations;
