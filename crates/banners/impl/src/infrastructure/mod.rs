@@ -53,7 +53,7 @@ pub fn show(banner: &Banner, on_open: OnOpen) -> bool {
 
 /// What macOS allows. The person is asked nothing.
 pub fn permission(on_open: OnOpen) -> Permission {
-    center(on_open).map_or(Permission::Unavailable, SystemCenter::permission)
+    center(on_open).map_or(Permission::Unavailable, |center| center.permission(READ_LIMIT))
 }
 
 /// Have macOS ask the person, who wishes it, and what it allows then. It asks
@@ -61,7 +61,7 @@ pub fn permission(on_open: OnOpen) -> Permission {
 pub fn ask_permission(on_open: OnOpen) -> Permission {
     center(on_open).map_or(Permission::Unavailable, |center| {
         center.question.ask_anew(QUESTION_LIMIT, request_permission);
-        center.permission()
+        center.permission(READ_LIMIT)
     })
 }
 
@@ -89,8 +89,14 @@ impl SystemCenter {
             .setDelegate(Some(ProtocolObject::from_ref(&*listener)));
         SystemCenter { question: Question::default(), _listener: listener }
     }
+}
 
-    fn permission(&self) -> Permission {
+impl Center for SystemCenter {
+    fn ask(&self, banner: &Banner, limit: Duration) -> Answer {
+        self.question.ask(banner, limit, request_permission)
+    }
+
+    fn permission(&self, limit: Duration) -> Permission {
         let (tell, heard) = mpsc::channel();
         let read = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
             never_panicking(|| {
@@ -101,16 +107,10 @@ impl SystemCenter {
             });
         });
         UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&read);
-        heard.recv_timeout(READ_LIMIT).unwrap_or_else(|_| {
+        heard.recv_timeout(limit).unwrap_or_else(|_| {
             log::warn!("banners: macOS has not said what it allows");
             Permission::Unavailable
         })
-    }
-}
-
-impl Center for SystemCenter {
-    fn ask(&self, banner: &Banner, limit: Duration) -> Answer {
-        self.question.ask(banner, limit, request_permission)
     }
 
     fn add(&self, banner: &Banner, limit: Duration) -> Added {

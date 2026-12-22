@@ -14,7 +14,6 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 vi.mock("../../ipc/notify", () => ({
   sendSystemNotification: vi.fn(async () => true),
-  ensureNotificationPermission: vi.fn(() => Promise.resolve(true)),
 }));
 
 const paneSource = {

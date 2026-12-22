@@ -5,6 +5,8 @@ use super::*;
 /// A center that answers as it is told to, and keeps what it was handed.
 struct Fake {
     answer: Answer,
+    /// None where nobody is to read it.
+    permission: Option<Permission>,
     added: Added,
     handed: RefCell<Vec<Banner>>,
 }
@@ -13,6 +15,11 @@ impl Center for Fake {
     fn ask(&self, _banner: &Banner, limit: Duration) -> Answer {
         assert_eq!(limit, QUESTION_LIMIT);
         self.answer.clone()
+    }
+
+    fn permission(&self, limit: Duration) -> Permission {
+        assert_eq!(limit, READ_LIMIT);
+        self.permission.expect("the question had an answer")
     }
 
     fn add(&self, banner: &Banner, limit: Duration) -> Added {
@@ -28,8 +35,13 @@ fn banner(id: &str, tag: Option<&str>, body: &str) -> Banner {
 
 /// Whether the person was told or why not, and how many banners were handed over.
 fn sent(answer: Answer, added: Added) -> (Result<(), NotShown>, usize) {
+    sent_where(answer, None, added)
+}
+
+/// [`sent`] where macOS allows `permission`.
+fn sent_where(answer: Answer, permission: Option<Permission>, added: Added) -> (Result<(), NotShown>, usize) {
     let banner = banner("b-1", Some("task-7"), "task-7 waits");
-    let center = Fake { answer, added, handed: RefCell::default() };
+    let center = Fake { answer, permission, added, handed: RefCell::default() };
     let told = send(&center, &banner);
     let handed = center.handed.into_inner();
     assert!(handed.iter().all(|one| *one == banner), "handed over as it was sent: {handed:?}");
@@ -48,8 +60,21 @@ fn a_banner_allowed_is_handed_over_once_and_told_unless_refused() {
 fn a_banner_not_allowed_is_never_handed_over() {
     let error = Some("not allowed".to_string());
     assert_eq!(sent(Answer::Denied { error: error.clone() }, Added::Taken), (Err(NotShown::Denied { error }), 0));
-    assert_eq!(sent(Answer::Unanswered, Added::Taken), (Err(NotShown::Unanswered), 0));
     assert_eq!(sent(Answer::Copy, Added::Taken), (Err(NotShown::Copy), 0));
+}
+
+/// They left the question alone, and allowed banners in System Settings.
+#[test]
+fn a_banner_unanswered_is_handed_over_where_macos_allows_it() {
+    assert_eq!(sent_where(Answer::Unanswered, Some(Permission::Allowed), Added::Taken), (Ok(()), 1));
+}
+
+#[test]
+fn a_banner_unanswered_is_not_handed_over_where_macos_does_not_allow_it() {
+    for permission in [Permission::NotAsked, Permission::Denied, Permission::Unavailable] {
+        let sent = sent_where(Answer::Unanswered, Some(permission), Added::Taken);
+        assert_eq!(sent, (Err(NotShown::Unanswered), 0), "{permission:?}");
+    }
 }
 
 #[test]

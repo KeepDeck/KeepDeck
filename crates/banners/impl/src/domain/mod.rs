@@ -117,28 +117,35 @@ pub enum NotShown {
     Refused { error: String },
 }
 
-/// Where banners go. Both calls wait for their answer, no longer than `limit`.
+/// Where banners go. Each call waits for its answer, no longer than `limit`.
 pub trait Center {
     /// Whether the app may show `banner`: the person is asked if they never
     /// were.
     fn ask(&self, banner: &Banner, limit: Duration) -> Answer;
+
+    /// What macOS allows. The person is asked nothing.
+    fn permission(&self, limit: Duration) -> Permission;
 
     /// Hand `banner` over to be shown.
     fn add(&self, banner: &Banner, limit: Duration) -> Added;
 }
 
 /// Tell the person by `banner`, or why they were not told. Without a
-/// permission nothing is handed over. One handed over and not refused counts
+/// permission nothing is handed over. The question left alone is not the last
+/// word: the person can allow banners in System Settings instead, and macOS
+/// may never answer the question then. One handed over and not refused counts
 /// as told: told again, it could show twice.
 pub fn send(center: &impl Center, banner: &Banner) -> Result<(), NotShown> {
     match center.ask(banner, QUESTION_LIMIT) {
-        Answer::Allowed => match center.add(banner, ADD_LIMIT) {
-            Added::Taken | Added::Silent => Ok(()),
-            Added::Refused { error } => Err(NotShown::Refused { error }),
-        },
-        Answer::Denied { error } => Err(NotShown::Denied { error }),
-        Answer::Unanswered => Err(NotShown::Unanswered),
-        Answer::Copy => Err(NotShown::Copy),
+        Answer::Allowed => {}
+        Answer::Unanswered if center.permission(READ_LIMIT) == Permission::Allowed => {}
+        Answer::Unanswered => return Err(NotShown::Unanswered),
+        Answer::Denied { error } => return Err(NotShown::Denied { error }),
+        Answer::Copy => return Err(NotShown::Copy),
+    }
+    match center.add(banner, ADD_LIMIT) {
+        Added::Taken | Added::Silent => Ok(()),
+        Added::Refused { error } => Err(NotShown::Refused { error }),
     }
 }
 
