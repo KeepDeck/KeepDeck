@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type {
   RepoCheckout,
   UnheldRemovalRequest,
@@ -71,11 +71,20 @@ export function WorkspacesDialog({
   canClose,
 }: WorkspacesDialogProps) {
   const [query, setQuery] = useState("");
-  useEscape(onClose, canClose);
+  // The page asks its own question before a worktree goes: Esc over it cancels
+  // the question, not the window.
+  const surface = useRef<HTMLDivElement>(null);
+  useEscape(onClose, canClose, surface);
   const view = workspacesWindowView({ workspaces, activeId, query, focus, now: Date.now() });
   return (
     <ModalOverlay>
-      <div className="form settings workspaces" role="dialog" aria-modal="true" aria-label={WORKSPACES_WORDS.title}>
+      <div
+        ref={surface}
+        className="form settings workspaces"
+        role="dialog"
+        aria-modal="true"
+        aria-label={WORKSPACES_WORDS.title}
+      >
         <div className="settings__head">
           <h2 className="form__title settings__title">{WORKSPACES_WORDS.title}</h2>
           <CloseButton label={WORKSPACES_WORDS.close} onClick={onClose} autoFocus />

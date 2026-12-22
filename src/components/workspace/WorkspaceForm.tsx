@@ -77,9 +77,11 @@ export function WorkspaceForm({
   }, [cwd]);
 
   // Esc closes the form when there's a workspace to return to, and goes
-  // Back from the welcome screen's confirm step.
+  // Back from the welcome screen's confirm step — unless a dialog is over
+  // the form, Settings or a notice, whose press it is.
+  const surface = useRef<HTMLFormElement>(null);
   const leave = confirm?.onBack ?? onCancel;
-  useEscape(() => leave?.(), Boolean(leave));
+  useEscape(() => leave?.(), Boolean(leave), surface);
 
   const chooseDirectory = async () => {
     const selected = await pickFolder("Choose working directory");
@@ -106,6 +108,7 @@ export function WorkspaceForm({
 
   return (
     <form
+      ref={surface}
       className={start.className}
       onSubmit={(e) => {
         e.preventDefault();
