@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TOOLS_ENV } from "./tools.test-support.mjs";
 
 /**
  * fast-import's `data` command: the exact byte count, then the bytes.
@@ -12,8 +13,9 @@ const data = (text) => [`data ${Buffer.byteLength(text)}`, text];
 
 /**
  * A throwaway repository holding `history`, checked out at main. ONE
- * `git fast-import` writes it all: built a git process per step, a case paid
- * seconds of process spawns before the script under test ran once.
+ * `git fast-import` writes it all, one shell starts the three commands it
+ * takes: built a git process per step, a case paid seconds of process spawns
+ * before the script under test ran once.
  *
  * Each step lands on main by its first parent: a commit, or with
  * `merge: true` a merge of a one-commit side branch. Either carries the
@@ -66,8 +68,7 @@ export function gitRepo(history) {
   }
 
   const dir = mkdtempSync(join(tmpdir(), "kd-git-"));
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
-  execFileSync("git", ["fast-import", "--quiet"], { cwd: dir, input: `${stream.join("\n")}\n` });
-  execFileSync("git", ["checkout", "-qf", "main"], { cwd: dir });
+  const build = "git init -q -b main --template= && git fast-import --quiet && git checkout -qf main";
+  execFileSync("/bin/sh", ["-c", build], { cwd: dir, env: TOOLS_ENV, input: `${stream.join("\n")}\n` });
   return dir;
 }
