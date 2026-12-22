@@ -116,7 +116,7 @@ impl<Op> Turns<Op> {
 }
 
 /// After so many failures in a row.
-fn pause(failures: u32) -> Duration {
+pub fn pause(failures: u32) -> Duration {
     Duration::from_secs(match failures {
         0 | 1 => 5,
         2 => 15,

@@ -359,6 +359,14 @@ fn day_awards_stay_quiet_while_usage_is_late_after_the_move_of_the_days_and_no_o
     assert_eq!(run.heard(), [DAY]);
 }
 
+#[test]
+fn a_late_row_booked_after_a_restart_wins_its_award_and_tells_of_it_at_most_once() {
+    let mut run = Run::on(held(2, &[], &[]), Read::Missing);
+    run.start().measure_delayed(&[SESSIONS]).start().measure_delayed(&[SESSIONS]).measure(&[SESSIONS, DAY]).start().measure(&[SESSIONS, DAY]);
+    assert!(run.won().contains(DAY));
+    assert_eq!(run.heard(), [DAY]);
+}
+
 /// The state that has the late row has nothing delayed any more.
 #[test]
 fn the_measuring_that_sees_the_late_row_is_the_last_quiet_one() {
@@ -423,6 +431,26 @@ fn a_damaged_file_without_any_copy_is_no_reason_for_a_flood_of_notices() {
     let mut run = Run::on(Read::NotUnderstood, Read::Missing);
     run.start().measure(&[SESSIONS, TOKENS, DAY]);
     assert_eq!((run.heard(), run.saved().notified), (vec![], ids(&[SESSIONS, TOKENS, DAY])));
+}
+
+/// Builds before the days moved counted so, and the file may be of one.
+#[test]
+fn without_a_file_what_only_days_of_utc_earn_is_won_without_a_notice() {
+    let first = Earning { by_utc: ids(&[DAY, LATER_DAY]), ..earning(&[DAY]) };
+    for (file, told) in [(Read::NotUnderstood, vec![]), (Read::Missing, vec![DAY.to_string()])] {
+        let mut run = Run::on(file, Read::Missing);
+        run.start().send(Event::Measured(first.clone()));
+        assert_eq!((run.heard(), run.saved()), (told, filed(4, &[DAY, LATER_DAY], &[DAY, LATER_DAY])));
+    }
+}
+
+#[test]
+fn a_damaged_file_that_cannot_be_kept_stays_and_holds_up_no_notice() {
+    let mut run = Run::on(Read::NotUnderstood, held(4, &[SESSIONS], &[SESSIONS, TOKENS]));
+    run.keeps = false;
+    run.start().measure(&[SESSIONS]).wait();
+    assert_eq!((run.heard(), run.asks), (vec![TOKENS.to_string()], 1), "the copy says all of it");
+    assert_eq!((run.file.clone(), run.state.trouble()), (Read::NotUnderstood, Some(Trouble::NotWritten)));
 }
 
 #[test]

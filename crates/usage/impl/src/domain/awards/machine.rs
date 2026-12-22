@@ -12,7 +12,8 @@
 //! - WHAT ONLY A CHANGE OF OURS WINS COMES QUIETLY. The first measuring after
 //!   an update, and after the file was lost, records what is new without a
 //!   notice, and that is written before anything is told. The version then
-//!   says that it was done.
+//!   says that it was done. What only days of UTC earn is won all the same:
+//!   it was, by the builds that counted so.
 //! - A FILE THAT CANNOT BE READ IS NO MISSING ONE. Until it can be, nothing
 //!   is told and nothing written.
 //! - THE FILE HAS A COPY WITH THE SAME CONTENT, written just before it, and
@@ -148,6 +149,12 @@ enum OnDisk {
     Nothing,
     /// What was not understood, and has no copy yet.
     Damaged,
+}
+
+impl OnDisk {
+    fn is(&self, content: &Filed) -> bool {
+        matches!(self, OnDisk::Holds(held) if held == content)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -313,11 +320,18 @@ impl State {
             First::NewUser => {
                 self.told.extend(earned.iter().filter(|id| is_of_a_day(id) && !by_utc.contains(*id)).cloned());
                 self.won.extend(earned);
+                self.record_quietly(by_utc);
                 self.days_are_quiet = delayed;
             }
-            First::Lost => self.record_quietly(earned),
+            First::Lost => {
+                self.record_quietly(by_utc);
+                self.record_quietly(earned);
+            }
         }
-        self.stage = Stage::Recorded;
+        // One of the two may say all of it as it is.
+        let content = self.content();
+        let is_said = [&self.file, &self.copy].into_iter().any(|kept| kept.lies.is(&content));
+        self.stage = if is_said { Stage::Settled } else { Stage::Recorded };
     }
 
     fn record_quietly(&mut self, earned: BTreeSet<String>) {
@@ -444,7 +458,7 @@ impl State {
             Stage::Read(_) => return,
             Stage::Recorded | Stage::Settled => {
                 let content = self.content();
-                let is_due = |kept: &Kept| kept.turns.is_free() && !matches!(&kept.lies, OnDisk::Holds(held) if *held == content);
+                let is_due = |kept: &Kept| kept.turns.is_free() && !kept.lies.is(&content);
                 let damaged = |kept: &Kept| kept.lies == OnDisk::Damaged;
                 match self.way_back {
                     _ if is_due(&self.copy) => (Which::Copy, if damaged(&self.copy) { Op::KeepDamaged } else { Op::Write(content) }),

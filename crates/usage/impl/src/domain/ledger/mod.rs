@@ -58,6 +58,7 @@ use super::booking::account::{Account, Amounts};
 use super::booking::{decide, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
+use super::files::pause;
 use super::key::Key;
 use super::model::Place;
 use super::places::teams::{filling, Filling, KnownTeams};
@@ -89,16 +90,6 @@ const EVENTS_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
 /// again comes as a burst of them, and a subagent's calls right behind the
 /// total that counts them.
 const GATHERING: Duration = Duration::from_millis(250);
-
-/// How long to wait after the `troubles`-th trouble in a row.
-fn pause(troubles: u32) -> Duration {
-    Duration::from_secs(match troubles {
-        0 | 1 => 5,
-        2 => 15,
-        3 => 30,
-        _ => 60,
-    })
-}
 
 /// A conversation of one agent.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]

@@ -6,6 +6,10 @@ use serde_json::{Map, Value};
 
 /// The version this build writes. A file with it, or a higher one, had the
 /// changes this build brought recorded quietly.
+///
+/// FOR A LATER BUILD: what is new goes into a field beside. `notified` and
+/// `kept` stay lists of ids, for this build drops anything else when it
+/// writes, and keeps no copy of it.
 pub const VERSION: u64 = 4;
 
 /// From this version on the day ladders count in the reader's days.
