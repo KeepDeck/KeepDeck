@@ -83,6 +83,16 @@ export function clampCursor(cursor: number, count: number): number {
   return Math.min(cursor, Math.max(count - 1, 0));
 }
 
+/** The row the highlight starts on. With nothing typed it is the one a
+ * person came for: with several to choose, the first not chosen — Enter
+ * there adds, and takes nothing off — and with one, the one chosen. Under a
+ * text it is the first the text found. */
+export function firstCursor(sections: readonly PaletteSection[], several: boolean, text: string): number {
+  if (text !== "") return 0;
+  const at = sections.flatMap((section) => section.items).findIndex((item) => (item.chosen ?? false) !== several);
+  return Math.max(at, 0);
+}
+
 /** What a press on `item` does: a row whose pick is on its way takes none;
  * with one to choose, the window closes, and the one chosen already asks
  * for nothing. */

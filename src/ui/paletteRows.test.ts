@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampCursor, paletteItemClassName, paletteKeys, paletteRowHeight, paletteRows, pressOf, type PaletteItem } from "./paletteRows";
+import { clampCursor, firstCursor, paletteItemClassName, paletteKeys, paletteRowHeight, paletteRows, pressOf, type PaletteItem } from "./paletteRows";
 
 const SECTIONS = [
   { title: "Tasks", items: [{ value: "a", name: "Draft the skill" }, { value: "b", name: "Ship" }] },
@@ -20,6 +20,18 @@ describe("the palette's cursor", () => {
   it("stays on a row that is there", () => {
     expect(clampCursor(5, 2)).toBe(1);
     expect(clampCursor(0, 0)).toBe(0);
+  });
+
+  it("starts on the first not chosen of several, on the chosen one of one, and on what a text found", () => {
+    const row = (value: string, chosen: boolean) => ({ value, name: value, chosen });
+    const several = [{ title: "Chosen", items: [row("a", true), row("b", true)] }, { title: "Rest", items: [row("c", false), row("d", false)] }];
+    expect(firstCursor(several, true, "")).toBe(2);
+    expect(firstCursor(several.slice(0, 1), true, "")).toBe(0);
+    expect(firstCursor(several, true, "a")).toBe(0);
+    const last = [{ title: "Team", items: [row("a", false), row("b", false)] }, { title: "Nobody", items: [row("", true)] }];
+    expect(firstCursor(last, false, "")).toBe(2);
+    expect(firstCursor(last.slice(0, 1), false, "")).toBe(0);
+    expect(firstCursor([], true, "")).toBe(0);
   });
 });
 

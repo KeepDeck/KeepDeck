@@ -217,6 +217,17 @@ describe("CommandPalette", () => {
       expect(onPick).toHaveBeenCalledTimes(1);
     });
 
+    it("opens, for several, on the first not chosen once the rows are there, and stays on it as it is marked", () => {
+      act(() => root.render(createElement("span")));
+      draw({ sections: [], several: true });
+      draw({ sections: chosen(), several: true });
+      const active = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+      expect(active()).toBe("Draft the skill");
+      const [now, tasks, more] = chosen();
+      draw({ sections: [now, { ...tasks, items: tasks.items.map((item) => ({ ...item, chosen: true })) }, more], several: true });
+      expect(active()).toBe("Draft the skill");
+    });
+
     it("takes no second press on a row whose pick is on its way", () => {
       draw({ sections: chosen({ busy: true }), several: true });
       key("Enter");

@@ -700,7 +700,15 @@ describe("TasksDialog", () => {
     act(() => void present(document.querySelector(".palette__field"), "the palette's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await flush();
     expect([opened(), rig.intents]).toEqual([false, []]);
+    // A name mistyped finds nothing, and Enter then asks nothing either.
     openPick();
+    await flush();
+    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+    typeInto(field(), "shpi");
+    act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await flush();
+    expect([opened(), rig.intents]).toEqual([true, []]);
+    typeInto(field(), "");
     await flush();
     act(() => paletteOption("Ship the docs").click());
     expect(opened()).toBe(false);

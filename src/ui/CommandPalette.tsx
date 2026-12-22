@@ -6,6 +6,7 @@ import { CheckIcon } from "./icons";
 import { ModalOverlay } from "./ModalOverlay";
 import {
   clampCursor,
+  firstCursor,
   paletteItemClassName,
   paletteKeys,
   paletteRowHeight,
@@ -54,7 +55,8 @@ interface CommandPaletteProps {
 export function CommandPalette({ label, placeholder, text, onText, sections, empty, note, several, onPick, onClose }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [highlight, setHighlight] = useState(0);
+  /** Null until there is a row to start on: a new text starts anew. */
+  const [highlight, setHighlight] = useState<number | null>(null);
   /** The field names the highlighted row only while the window has it on
    * the page — a row scrolled out by hand is gone, and the field must not
    * name an element that is not there. Written by the row itself as it
@@ -84,7 +86,10 @@ export function CommandPalette({ label, placeholder, text, onText, sections, emp
   // What is shown, and where the highlight stands, are paletteRows' and
   // the cursor rules' to say.
   const { rows, count } = paletteRows(sections);
-  const cursor = clampCursor(highlight, count);
+  const first = firstCursor(sections, several, text);
+  // Held from the first rows on: a mark that comes later moves no highlight.
+  if (highlight === null && count > 0) setHighlight(first);
+  const cursor = clampCursor(highlight ?? first, count);
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = rows.find((row) => row.kind === "item" && row.at === cursor);
 
@@ -133,7 +138,7 @@ export function CommandPalette({ label, placeholder, text, onText, sections, emp
             value={text}
             onChange={(event) => {
               onText(event.target.value);
-              setHighlight(0);
+              setHighlight(null);
             }}
             onKeyDown={onKeyDown}
           />
