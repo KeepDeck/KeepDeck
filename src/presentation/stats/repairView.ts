@@ -137,12 +137,11 @@ export interface RepairView {
 }
 
 function lineView(row: UsageRepairRow): LineView {
-  const until = row.start + 15 * 60_000;
   const time = (at: number) => formatStep(at, "hour");
   return {
     name: [shortSession(row.session.id), row.place?.workspaceName].filter(Boolean).join(" · "),
     title: row.session.id,
-    about: `${formatLocalDay(row.start, true)}, ${time(row.start)}–${time(until)} · ${row.modelName ?? UNKNOWN_MODEL}`,
+    about: `${formatLocalDay(row.start, true)}, ${time(row.start)}–${time(row.end)} · ${row.modelName ?? UNKNOWN_MODEL}`,
   };
 }
 

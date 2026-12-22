@@ -37,6 +37,11 @@ impl Slot {
     pub fn start(&self) -> f64 {
         self.quarter as f64 * BUCKET_MS
     }
+
+    /// When it is over and the next one begins.
+    pub fn end(&self) -> f64 {
+        self.start() + BUCKET_MS
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

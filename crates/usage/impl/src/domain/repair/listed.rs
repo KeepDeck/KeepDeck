@@ -37,8 +37,9 @@ pub struct Row {
     pub model_name: Option<String>,
     #[ts(type = "number")]
     pub quarter: i64,
-    /// When the quarter hour begins, unix ms.
+    /// When the quarter hour begins and when it is over, unix ms.
     pub start: f64,
+    pub end: f64,
     /// What was counted twice.
     pub tokens: TokenCounts,
     /// What it cost, at the price it was booked with; none where that is not
@@ -99,6 +100,7 @@ fn row(contents: &Contents, session: &Session, line: &Line) -> Row {
         model_name: known.map(|_| models::name(&slot.model, priced.name, &contents.journal).text),
         quarter: line.quarter,
         start: slot.start(),
+        end: slot.end(),
         tokens: line.tokens.clone(),
         cost_usd: priced.cost_usd,
         run: line.run,

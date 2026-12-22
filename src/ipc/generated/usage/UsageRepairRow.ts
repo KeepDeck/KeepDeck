@@ -10,9 +10,9 @@ export type UsageRepairRow = { session: UsageSession, model: string,
  */
 modelName: string | null, quarter: number, 
 /**
- * When the quarter hour begins, unix ms.
+ * When the quarter hour begins and when it is over, unix ms.
  */
-start: number, 
+start: number, end: number, 
 /**
  * What was counted twice.
  */

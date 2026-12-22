@@ -12,6 +12,7 @@ export function repairRow(over: Partial<UsageRepairRow> = {}): UsageRepairRow {
     modelName: "Claude Opus 5.6",
     quarter: HALF_PAST_TWO / 900_000,
     start: HALF_PAST_TWO,
+    end: HALF_PAST_TWO + 900_000,
     tokens: { output: 500, cacheRead: 1_000 },
     costUsd: 0.25,
     run: { firstAt: HALF_PAST_TWO - 1, lastAt: HALF_PAST_TWO, calls: 12 },
