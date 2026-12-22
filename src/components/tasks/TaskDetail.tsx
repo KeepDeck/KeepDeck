@@ -438,9 +438,16 @@ export function TaskDetail({
           <StatusRing {...view.statusRing} />
           {view.kindChip && <EpicChip text={view.kindChip} />}
           <span className="tasks__detail-meta kd-selectable">
-            <span className="kd-one-line">{view.meta}</span>
-            <span className="kd-one-line">&nbsp;· {view.stamp.words}</span>
-            <span className="tasks__detail-age">
+            <span className="kd-one-line" title={view.meta}>
+              {view.meta}
+            </span>
+            <span className="tasks__detail-kept">&nbsp;· {view.stamp.words}</span>
+            {view.stamp.who && (
+              <span className="kd-one-line" title={view.stamp.who}>
+                &nbsp;{view.stamp.who}
+              </span>
+            )}
+            <span className="tasks__detail-kept">
               &nbsp;
               <MomentText moment={view.stamp.at} />
             </span>

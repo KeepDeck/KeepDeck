@@ -267,7 +267,7 @@ describe("the panel's status, its words and its people", () => {
       const closed = { ...two, head: { ...two.head, status, updated: NOW - 60_000, moved: { at: NOW - 3_600_000, by, created } } };
       const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
       const { stamp } = taskDetailViewOf(closed, open, board, ROSTER, NOW, published(), false, TEAMS);
-      return `${stamp.words} ${stamp.at.age}`;
+      return [stamp.words, stamp.who, stamp.at.age].filter((part) => part !== null).join(" ");
     };
     expect(line("done", lead)).toBe("done by lead, 1h ago");
     expect(line("cancelled", lead)).toBe("cancelled by lead, 1h ago");

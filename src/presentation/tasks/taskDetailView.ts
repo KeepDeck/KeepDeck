@@ -103,9 +103,9 @@ export interface TaskDetailView {
   priority: TaskPriority;
   /** `task-4 · by you` — the head's one line, after the status's ring. */
   meta: string;
-  /** What it ends with: `updated`, or who closed it — `done by lead,` —
-   * and when. The moment is never cut. */
-  stamp: { words: string; at: Moment };
+  /** What it ends with: `updated`, or how it was closed and by whom —
+   * `done by`, `lead,` — and when. Only a name may be cut. */
+  stamp: { words: string; who: string | null; at: Moment };
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
   /** Whether the task's details are read: only then has the card a thread
@@ -237,7 +237,7 @@ export const TASK_DETAIL_WORDS = {
   close: "Close",
   updated: "updated",
   /** Null for a task that was made closed: nobody closed it. */
-  closedBy: (as: TaskStatus | null, who: string) => `${as === null ? "created" : statusInSentence(as)} by ${who},`,
+  closedBy: (as: TaskStatus | null) => `${as === null ? "created" : statusInSentence(as)} by`,
   blockers: FIELD_WORDS.blockedBy,
   unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
@@ -335,9 +335,9 @@ export function taskDetailClassName(wide: boolean): string {
 /** How the head's line ends. A closed task says who closed it, from its
  * last move: a comment written since changes `updated`, not that. */
 function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: readonly TaskStatus[], now: number): TaskDetailView["stamp"] {
-  if (open.includes(task.status)) return { words: TASK_DETAIL_WORDS.updated, at: momentOf(task.updated, now) };
+  if (open.includes(task.status)) return { words: TASK_DETAIL_WORDS.updated, who: null, at: momentOf(task.updated, now) };
   const { at, by, created } = task.moved;
-  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status, authorName(by)), at: momentOf(at, now) };
+  return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status), who: `${authorName(by)},`, at: momentOf(at, now) };
 }
 
 /** An artifact as the registry lists it — the two facts a task needs. */

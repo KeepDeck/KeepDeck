@@ -865,9 +865,9 @@
   font-size: var(--kd-font-small);
 }
 
-/* The words before it give way, the age never: it is the part that changes,
-   and it holds the exact date. */
-.tasks__detail-age {
+/* The names give way; what happened and when never does: it is the part that
+   changes, and it holds the exact date. */
+.tasks__detail-kept {
   flex: none;
   white-space: nowrap;
 }
