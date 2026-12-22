@@ -86,7 +86,9 @@ import {
   type EpicFolds,
   type Written,
 } from "./boardDialogParts";
-import { refusalOf, tasksEnableStatus } from "./enableStatus";
+import { useSettings } from "../useSettings";
+import { tasksDoorOpen } from "./door";
+import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
 
 /** The boards' doors the dialog asks through. */
@@ -220,7 +222,8 @@ export function useBoardDialog(
   // The dialog shows the workspace: the feed opens its board while the
   // boards are on, now and at each turn-on.
   useEffect(() => (workspaceId === null ? undefined : feed.watch(workspaceId)), [feed, workspaceId]);
-  const enableRefusal = refusalOf(useSyncExternalStore(tasksEnableStatus.subscribe, tasksEnableStatus.last, tasksEnableStatus.last));
+  const enableRefusal = useTasksEnableRefusal();
+  const wanted = tasksDoorOpen(useSettings());
   /** The way out a database that cannot be used offers, or null. */
   const offer = restoreView(useStoreRecovery(access), now);
 
@@ -289,6 +292,7 @@ export function useBoardDialog(
   const ladder = tasksLadderOf({
     workspaceId,
     hasTeam: teamId !== null,
+    wanted,
     ownerUp: on,
     enableRefusal,
     view,

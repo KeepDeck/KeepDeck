@@ -3,7 +3,7 @@ import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { appliedAs, boardRig, exampleDetails, teamedWorkspaces } from "../../app/testing";
+import { appliedAs, boardRig, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
@@ -2110,7 +2110,16 @@ describe("TasksDialog", () => {
     // The boards off: the feed never told they are on.
     mount(boardRig())();
     await flush();
-    expect(text()).toContain(LADDER_WORDS.loading.title);
+    expect(text()).toContain(LADDER_WORDS.off.title);
+    // Turned on, on the way; then refused, with the reason and no wait.
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
+    mount(boardRig())();
+    await flush();
+    expect(text()).toContain(LADDER_WORDS.turningOn.title);
+    act(() => tasksEnableStatus.record({ ok: false, desired: true, detail: "no home folder" }));
+    expect(text()).toContain("no home folder");
+    expect(text()).not.toContain(LADDER_WORDS.turningOn.title);
+    expect(text()).not.toContain(LADDER_WORDS.loading.title);
     expect(text()).not.toContain("Nothing on the board yet");
     act(() => root.unmount());
     root = createRoot(host);

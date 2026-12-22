@@ -5,6 +5,12 @@ export function showTasksSocketHint(tasks: boolean, socketUp: boolean): boolean 
   return tasks && !socketUp;
 }
 
+/** Why the setting reads On and the boards are not: the reason the last
+ * turn-on was refused with, or null. */
+export function notOnHint(tasks: boolean, refusal: string | null): string | null {
+  return tasks && refusal !== null ? `Tasks did not turn on: ${refusal}` : null;
+}
+
 /** What the row says while the setting reads Off and the boards are still
  * on — letting go of what they hold, each saving what it owes first: that
  * the Off completes on its own. Null when nothing waits. */
