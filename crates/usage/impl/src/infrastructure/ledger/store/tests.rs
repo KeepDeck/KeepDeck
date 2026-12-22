@@ -291,17 +291,10 @@ fn an_old_base_said_again_is_none_until_a_total_rises() {
 }
 
 #[test]
-fn a_total_that_confirms_an_old_base_is_not_taken_to_hold_the_calls_before_it() {
-    let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
-    let batches = vec![confirmed, vec![old_total(MADE + 400.0, 750.0)]];
-    assert_eq!(behind_an_old_base(batches), 300.0, "the call's");
-}
-
-#[test]
-fn an_old_total_read_once_more_changes_nothing_of_that() {
+fn an_old_base_confirmed_or_read_again_is_not_taken_to_hold_the_calls_before_it() {
     let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
     let batches = vec![confirmed, vec![old_total(MADE - 500.0, 400.0)], vec![old_total(MADE + 400.0, 750.0)]];
-    assert_eq!(behind_an_old_base(batches), 300.0);
+    assert_eq!(behind_an_old_base(batches), 300.0, "the call's");
 }
 
 #[test]
