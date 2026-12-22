@@ -68,7 +68,7 @@ export function formatTimestamp(at: number, now: number): string {
     d.getMonth() === n.getMonth() &&
     d.getDate() === n.getDate();
   return sameDay
-    ? `${two(d.getHours())}:${two(d.getMinutes())}`
+    ? clock(d)
     : `${two(d.getDate())}.${two(d.getMonth() + 1)}`;
 }
 
@@ -87,14 +87,19 @@ export function formatMoment(at: number, now: number): string {
   return formatStep(at, "hour", sameDay ? "short" : "long");
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** "14:05" — the reader's clock, midnight "00:00". */
+const clock = (d: Date): string => `${two(d.getHours())}:${two(d.getMinutes())}`;
+
 /** "Nov 8" / "Nov 8, 2026" — a day on the READER'S calendar, the day every
- * Statistics step is cut on (stats/period.ts). */
+ * Statistics step is cut on (stats/period.ts). Put together by hand: a list
+ * words hundreds of them at a time, and `toLocale…String` is slow in WebKit. */
 export function formatLocalDay(at: number, withYear = false): string {
-  return new Date(at).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(withYear ? { year: "numeric" } : {}),
-  });
+  const d = new Date(at);
+  const day = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  return withYear ? `${day}, ${d.getFullYear()}` : day;
 }
 
 /** "22 Dec" / "22 Dec 2025": a date the core tells, day first. */
@@ -138,13 +143,8 @@ export function formatStep(
 ): string {
   if (granularity === "day") {
     if (form === "short") return formatLocalDay(start);
-    const weekday = new Date(start).toLocaleDateString("en-US", { weekday: "short" });
-    return `${weekday}, ${formatLocalDay(start, true)}`;
+    return `${WEEKDAYS[new Date(start).getDay()]}, ${formatLocalDay(start, true)}`;
   }
-  const time = new Date(start).toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const time = clock(new Date(start));
   return form === "short" ? time : `${formatLocalDay(start)}, ${time}`;
 }

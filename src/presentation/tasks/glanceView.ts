@@ -6,7 +6,7 @@
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import { parentsOf, taskByKey, type HeldBoard } from "./boardView";
 import { epicMarkOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL, assigneeWords, shownName, teamNameIn } from "./words";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inZone } from "./stats/calendar.testSupport";
-import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep, formatDays, formatToldStep } from "./format";
+import { formatCountdown, formatAge, formatElapsed, formatLocalDay, formatTimestamp, formatMoment, formatStep, formatDays, formatToldStep } from "./format";
 
 describe("formatCountdown", () => {
   const NOW = 1_000_000_000_000;
@@ -64,6 +64,36 @@ describe("formatTimestamp", () => {
     expect(formatTimestamp(at(2026, 7, 15, 14, 0), at(2026, 8, 15, 20, 0))).toBe(
       "15.07",
     );
+  });
+});
+
+describe("the words of a date", () => {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  it("name every month, the day with no zero before it, the year when asked", () => {
+    const days = months.map((_, month) => new Date(2026, month, month + 1, 12).getTime());
+    expect(days.map((at) => formatLocalDay(at))).toEqual(months.map((name, month) => `${name} ${month + 1}`));
+    expect(days.map((at) => formatLocalDay(at, true))).toEqual(months.map((name, month) => `${name} ${month + 1}, 2026`));
+  });
+
+  it("name every weekday", () => {
+    // Nov 1, 2026 is a Sunday.
+    const week = Array.from({ length: 7 }, (_, day) => formatStep(new Date(2026, 10, 1 + day).getTime(), "day", "long"));
+    expect(week.map((words) => words.split(",")[0])).toEqual(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+  });
+
+  it("are the ones the platform has for them, at any hour of the year, over a change of the clocks too", () => {
+    inZone("Asia/Nicosia", () => {
+      const differ: string[] = [];
+      for (let at = Date.UTC(2026, 0, 1); at < Date.UTC(2027, 0, 1); at += 5 * 3_600_000 + 7 * 60_000) {
+        const said = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone: "Asia/Nicosia" }).format(at);
+        const day = said({ month: "short", day: "numeric" });
+        const time = said({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+        const dated = said({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+        if (formatStep(at, "hour", "long") !== `${day}, ${time}` || formatStep(at, "day", "long") !== dated) differ.push(dated);
+      }
+      expect(differ).toEqual([]);
+    });
   });
 });
 
