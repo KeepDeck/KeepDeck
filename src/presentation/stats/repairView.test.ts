@@ -11,8 +11,18 @@ const viewOf = (repairs: Parameters<typeof repairView>[0], last: RepairAttempt |
 
 describe("the line that leads to what was counted twice", () => {
   it("counts sessions, not lines, and says by how much they are too high", () => {
-    expect(repairNotice(repairsOf({ offered: [repairRow(), repairRow({ model: "anthropic/b" })] }))).toBe("1 session was counted too high by 3k tokens.");
-    expect(repairNotice(repairsOf({ offered: [repairRow(), repairRow({ session: OTHER })] }))).toBe("2 sessions were counted too high by 3k tokens.");
+    expect(repairNotice(repairsOf({ offered: [repairRow(), repairRow({ model: "anthropic/b" })] }))).toBe("1 session was counted too high by 3k tokens with cache reads.");
+    expect(repairNotice(repairsOf({ offered: [repairRow(), repairRow({ session: OTHER })] }))).toBe("2 sessions were counted too high by 3k tokens with cache reads.");
+  });
+
+  it("speaks of cache reads only where the lines hold some, and so does the total", () => {
+    const without = repairsOf({ offered: [repairRow({ tokens: { output: 500 } })] });
+    expect(repairNotice(without)).toBe("1 session was counted too high by 500 tokens.");
+    expect(viewOf(without)).toMatchObject({ total: "Together 500 tokens, ≈$0.25", totalNote: null });
+    const both = repairsOf({ offered: [repairRow({ session: OTHER, tokens: { output: 500 } }), repairRow()] });
+    expect(viewOf(both).totalNote).toBe(REPAIR.cacheReads);
+    // Of the lines with a tick, as the total is.
+    expect(viewOf(both, null, new Set([viewOf(both).offered[1]?.key ?? ""])).totalNote).toBeNull();
   });
 
   it("is not there while nothing is to decide", () => {
@@ -57,9 +67,9 @@ describe("a line to decide on", () => {
   it("adds up what has a tick, and hands over nothing else", () => {
     const repairs = repairsOf({ offered: [repairRow(), repairRow({ session: OTHER, costUsd: null })] });
     const all = viewOf(repairs);
-    expect(all.total).toBe("Together 3k tokens, ≈$0.25+");
+    expect(all.total).toBe("Together 3k tokens with cache reads, ≈$0.25+");
     const without = new Set([all.offered[1]?.key ?? ""]);
-    expect(viewOf(repairs, null, without)).toMatchObject({ total: "Together 1.5k tokens, ≈$0.25", offered: [{ ticked: true }, { ticked: false }] });
+    expect(viewOf(repairs, null, without)).toMatchObject({ total: "Together 1.5k tokens with cache reads, ≈$0.25", offered: [{ ticked: true }, { ticked: false }] });
     const { session, model, quarter, tokens } = repairRow();
     expect(picksOf(tickedOffers(repairs, without))).toEqual([{ kind: "offered", session, model, quarter, tokens }]);
     expect(viewOf(repairs, null, new Set(all.offered.map(({ key }) => key))).total).toBeNull();
@@ -76,9 +86,9 @@ describe("what was decided", () => {
   it("can be put back when it was taken out, and be taken out when it was not", () => {
     const decided = (["applied", "kept", "undone"] as const).map((decision, id) => ({ id, decision, row: repairRow() }));
     expect(viewOf(repairsOf({ decided })).decided.map(({ state, amount, action }) => [state, amount, action.label, action.undoes])).toEqual([
-      ["Taken out", "1.5k tokens, ≈$0.25", "Undo", true],
-      ["Kept as it was", "1.5k tokens, ≈$0.25", "Apply", false],
-      ["Put back", "1.5k tokens, ≈$0.25", "Apply", false],
+      ["Taken out", "1.5k tokens with cache reads, ≈$0.25", "Undo", true],
+      ["Kept as it was", "1.5k tokens with cache reads, ≈$0.25", "Apply", false],
+      ["Put back", "1.5k tokens with cache reads, ≈$0.25", "Apply", false],
     ]);
   });
 });

@@ -47,6 +47,7 @@ export function RepairPanel({
         <Offered key={line.key} line={line} disabled={busy} onToggle={() => toggle(line.key)} />
       ))}
       {view.total !== null && <p className="stats__repair-total">{view.total}</p>}
+      {view.totalNote !== null && <p>{view.totalNote}</p>}
       <div className="stats__repair-actions">
         {view.offered.length > 0 && (
           <>

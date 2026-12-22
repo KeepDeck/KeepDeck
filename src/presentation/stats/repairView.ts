@@ -40,6 +40,7 @@ export const REPAIR = {
   nothing: "Nothing is counted twice, as far as the sessions' files show.",
   decided: "Decided",
   unchecked: "Could not be checked",
+  cacheReads: "Overview shows cache reads beside its Tokens, so that figure falls by less.",
   columns: ["", "Now", "After", "Difference"],
 } as const;
 
@@ -56,15 +57,19 @@ function sessionsOf(rows: readonly UsageRepairRow[]): number {
   return new Set(rows.map(({ session }) => JSON.stringify([session.agent, session.id]))).size;
 }
 
-function tokensOf(rows: readonly UsageRepairRow[]): number {
-  return rows.reduce((sum, row) => sum + tokenTotal(row.tokens), 0);
+const holdCacheReads = (rows: readonly UsageRepairRow[]) => rows.some(({ tokens }) => (tokens.cacheRead ?? 0) > 0);
+
+/** "1.2M tokens with cache reads": Overview's own Tokens leave those out. */
+function tokensOf(rows: readonly UsageRepairRow[]): string {
+  const tokens = rows.reduce((sum, row) => sum + tokenTotal(row.tokens), 0);
+  return `${formatTokens(tokens)} tokens${holdCacheReads(rows) ? " with cache reads" : ""}`;
 }
 
-/** "1.2M tokens, ≈$3.40" */
+/** "1.2M tokens with cache reads, ≈$3.40" */
 function amountOf(rows: readonly UsageRepairRow[]): string {
   const priced = rows.filter((row) => row.costUsd !== null);
   const costUsd = priced.length === 0 ? null : priced.reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
-  const said = `${formatTokens(tokensOf(rows))} tokens`;
+  const said = tokensOf(rows);
   return costUsd === null ? said : `${said}, ${partCost({ costUsd, unpriced: priced.length < rows.length ? 1 : 0 })}`;
 }
 
@@ -72,7 +77,7 @@ function amountOf(rows: readonly UsageRepairRow[]): string {
 export function repairNotice(repairs: UsageRepairs | null): string | null {
   if (repairs === null || repairs.offered.length === 0) return null;
   const sessions = sessionsOf(repairs.offered);
-  return `${several(sessions, "session was", "sessions were")} counted too high by ${formatTokens(tokensOf(repairs.offered))} tokens.`;
+  return `${several(sessions, "session was", "sessions were")} counted too high by ${tokensOf(repairs.offered)}.`;
 }
 
 /** The way back to what was decided, under the statistics; none before
@@ -123,6 +128,8 @@ export interface RepairView {
   offered: OfferedView[];
   /** All that has a tick, together; none without one. */
   total: string | null;
+  /** What to know of the total beside Overview's figures. */
+  totalNote: string | null;
   decided: DecidedView[];
   unchecked: string[];
 }
@@ -200,6 +207,7 @@ export function repairView(repairs: UsageRepairs | null, last: RepairAttempt | n
     outcome: last && outcomeView(last, backups),
     offered: offered.map((row) => offeredView(row, !unticked.has(rowKey(row)))),
     total: ticked.length === 0 ? null : `Together ${amountOf(ticked)}`,
+    totalNote: holdCacheReads(ticked) ? REPAIR.cacheReads : null,
     decided: decided.map(decidedView),
     unchecked: uncheckedView(unchecked),
   };
