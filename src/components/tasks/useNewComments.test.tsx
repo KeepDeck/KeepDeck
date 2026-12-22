@@ -6,16 +6,18 @@ import { momentOf } from "../../presentation/tasks";
 import { useNewComments } from "./useNewComments";
 
 const thread = (count: number) =>
-  Array.from({ length: count }, (_, i) => ({ key: `comment-${i + 1}`, n: i + 1, mine: false, who: "lead", at: momentOf(0, 0), body: "said" }));
+  Array.from({ length: count }, (_, i) => ({ n: i + 1, name: `comment ${i + 1}`, mine: false, who: "lead", at: momentOf(0, 0), body: "said" }));
 
 describe("useNewComments", () => {
   let root: Root;
   let hook: ReturnType<typeof useNewComments>;
+  /** The rows the list was asked to show, in order. */
+  let asked: string[];
   /** What each render had to say, in order. */
   let said: (string | null)[];
 
   function Card({ count }: { count: number | null }) {
-    hook = useNewComments({ comments: thread(count ?? 0), detailsRead: count !== null });
+    hook = useNewComments({ comments: thread(count ?? 0), detailsRead: count !== null }, (row) => asked.push(row));
     said.push(hook.news?.words ?? null);
     return null;
   }
@@ -23,6 +25,7 @@ describe("useNewComments", () => {
 
   beforeEach(() => {
     said = [];
+    asked = [];
     root = createRoot(document.createElement("div"));
   });
   afterEach(() => act(() => root.unmount()));
@@ -42,7 +45,7 @@ describe("useNewComments", () => {
     act(() => hook.onFootChange(false));
     expect(said.every((words) => words === null)).toBe(true);
     show(8);
-    expect(hook.news).toEqual({ words: "1 new comment", row: "comment:comment-8" });
+    expect(hook.news).toEqual({ words: "1 new comment", row: "comment:8" });
   });
 
   it("goes when the reader reaches the foot by themselves", () => {
@@ -56,10 +59,10 @@ describe("useNewComments", () => {
     show(6);
     show(8);
     act(() => hook.open());
-    expect([hook.news, hook.revealKey]).toEqual([null, "comment:comment-7"]);
+    expect([hook.news, asked]).toEqual([null, ["comment:7"]]);
     show(9);
-    expect(hook.news).toEqual({ words: "1 new comment", row: "comment:comment-9" });
+    expect(hook.news).toEqual({ words: "1 new comment", row: "comment:9" });
     // The list is asked for nothing until the reader presses again.
-    expect(hook.revealKey).toBe("comment:comment-7");
+    expect(asked).toEqual(["comment:7"]);
   });
 });

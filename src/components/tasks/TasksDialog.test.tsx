@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { appliedAs, boardRig, exampleDetails, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { Handover } from "../../ipc/generated/tasks/Handover";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -1097,9 +1098,9 @@ describe("TasksDialog", () => {
     expect(doors(".tasks__comment-body")).toHaveLength(1);
 
     const door = () => present(doors(".tasks__body")[0], "the key in the brief");
-    const label = door().getAttribute("aria-label");
     // A picture, left out when the text is copied.
     expect(door().querySelector(".tasks__ref-ring")?.classList.contains("kd-inert")).toBe(true);
+    const label = door().getAttribute("aria-label");
     expect(label).toMatch(/^task-2 · /);
     const parsed = found.mock.calls.length;
     expect(parsed).toBeGreaterThan(0);
@@ -1160,11 +1161,12 @@ describe("TasksDialog", () => {
     };
 
     /** A rig whose details answers wait until let go, each with a thread of
-     * `said` comments, the last of them by `last`; the card is shorter than
+     * `said` comments, the last of them by `last`, and the last hand-in it
+     * is given; the card is shorter than
      * such a thread. */
     function lateThreads() {
       onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
-      const thread = { said: 60, last: "lead" };
+      const thread: { said: number; last: string; handover: Handover | null } = { said: 60, last: "lead", handover: null };
       let waiting: (() => void)[] = [];
       const rig = boardRig({
         task: async (ws, id, read) => {
@@ -1173,7 +1175,7 @@ describe("TasksDialog", () => {
           const answered = await exampleDetails(rig.feed, ws, id);
           if (answered.answer.kind !== "details") return answered;
           const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead", body: `note ${i + 1}` }));
-          return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+          return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments, handover: thread.handover } } };
         },
       });
       const answer = async () => {
@@ -1267,6 +1269,35 @@ describe("TasksDialog", () => {
       expect(news()).not.toBeNull();
       scrollToFoot();
       expect(news()).toBeNull();
+    });
+
+    it("goes to the comment a hand-in names on every press, from the head in review and from the properties after", async () => {
+      const { rig, thread, answer } = lateThreads();
+      thread.handover = { by: { kind: "role", address: "impl-1" }, at: 1_040, round: 2, comment: 40, then: null };
+      focus = on("task-1");
+      const { publish } = await shown(shownAt(1, 9), rig);
+      expect(document.querySelector(".tasks__handover")).toBeNull();
+      await answer();
+      const line = (place: string) => document.querySelector(`${place} > .tasks__handover`);
+      const door = () => present(document.querySelector<HTMLButtonElement>(".tasks__handover-comment"), "the comment it names");
+      expect(line(".tasks__detail-head")?.textContent).toMatch(/^Handed in by impl-1, 2nd time, comment 40 · /);
+      expect(line(".tasks__props")).toBeNull();
+      for (let press = 0; press < 2; press += 1) {
+        scrollCard(0);
+        expect(card().textContent).not.toContain("note 40");
+        act(() => door().click());
+        await flush();
+        expect(card().textContent).toContain("comment 40");
+        expect(card().textContent).toContain("note 40");
+      }
+
+      thread.handover = { ...thread.handover, then: { by: { kind: "role", address: "lead" }, at: 41_040, kind: "sendBack" } };
+      publish(shownAt(1, 10));
+      await flush();
+      await answer();
+      scrollCard(0);
+      expect(line(".tasks__detail-head")).toBeNull();
+      expect(line(".tasks__props")?.textContent).toMatch(/^by impl-1, 2nd time, comment 40 · .* · sent back by lead 40s later$/);
     });
 
     it("says why the board refused to read the task, and not that it is loading", async () => {

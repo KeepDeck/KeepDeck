@@ -17,12 +17,14 @@ import {
   cardRowEstimate,
   menuActionDisabled,
   cardRowKey,
+  commentRowKey,
   NO_EPIC_CHOICE,
   cardRows,
   type CardLayer,
   type CardRow,
   type FeedChange,
   type FeedRun,
+  type HandoverWords,
   type PaletteKind,
   type ShownLayer,
   type TaskAction,
@@ -46,6 +48,7 @@ import { useGrowingField } from "../../ui/useGrowingField";
 import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
+import { useReveal } from "./useReveal";
 
 interface TaskDetailProps {
   view: TaskDetailView;
@@ -139,7 +142,8 @@ export function TaskDetail({
   onNewInEpic,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, measure, onComment);
-  const { news, revealKey, onFootChange, open: openNews } = useNewComments(view);
+  const { reveal, show } = useReveal();
+  const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   // What a press on a row of each picker asks for: the one picked, or a row
@@ -172,14 +176,13 @@ export function TaskDetail({
     duplicate: () => onOpenLayer(view.id, { kind: "duplicate" }),
     transfer: () => pickTeam(view.transfer.initial),
   };
+  const showComment = (n: number) => show(commentRowKey(n));
   const commentField = useRef<HTMLTextAreaElement>(null);
   const newsBox = useRef<HTMLDivElement>(null);
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const detach = view.parent?.detach ?? null;
   const epicDoor = view.parent?.open ?? null;
-  // Built once per view: a keystroke in the comment field re-renders the
-  // card, and must not hand the list a new set of rows each time.
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = (key: string) =>
     setOpenRuns((open) => {
@@ -187,6 +190,8 @@ export function TaskDetail({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  // Built once per view: a keystroke in the comment field re-renders the
+  // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view, openRuns), [view, openRuns]);
   // The rows a person's press moves are eased: the activity's and a run's.
   const folds = useMemo(() => ({ activity: view.activity.open, openRuns }), [view.activity.open, openRuns]);
@@ -253,6 +258,14 @@ export function TaskDetail({
               {/* The other properties: label on the left, the value — with its
                   picker and its adds — on the right. */}
               <dl className="tasks__props">
+                {view.handover?.place === "props" && (
+                  <>
+                    <dt className="tasks__prop-label">{view.handover.words.label}</dt>
+                    <dd className="tasks__handover">
+                      <HandoverLine words={view.handover.words} onShowComment={showComment} />
+                    </dd>
+                  </>
+                )}
                 {view.parent && (
                   <>
                     <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
@@ -422,7 +435,7 @@ export function TaskDetail({
           <div className="tasks__card-cell">
             <div className="tasks__comment">
               <span className="tasks__comment-who">
-                <b>{row.comment.who}</b> · <MomentText moment={row.comment.at} />
+                <b>{row.comment.who}</b> · {row.comment.name} · <MomentText moment={row.comment.at} />
               </span>
               <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} />
             </div>
@@ -515,6 +528,11 @@ export function TaskDetail({
             {view.title}
           </h3>
         )}
+        {view.handover?.place === "head" && (
+          <p className="tasks__handover">
+            {view.handover.words.label} <HandoverLine words={view.handover.words} onShowComment={showComment} />
+          </p>
+        )}
         {view.readRefusal !== null && (
           <p className="tasks__error kd-selectable" role="alert">
             {view.readRefusal}
@@ -583,7 +601,8 @@ export function TaskDetail({
           easeKey={folds}
           followEnd={view.detailsRead}
           onFootChange={onFootChange}
-          revealKey={revealKey}
+          revealKey={reveal.key}
+          revealNth={reveal.nth}
           revealAt="start"
         />
       </TaskRefs>
@@ -637,6 +656,27 @@ function AddButton({ label, onClick }: { label: string; onClick(): void }) {
     <button type="button" className="tasks__add" aria-label={label} title={label} onClick={onClick}>
       <PlusIcon />
     </button>
+  );
+}
+
+/** Who handed the task in, when, and what came of it; the comment that went
+ * with it is a door to it. */
+function HandoverLine({ words, onShowComment }: { words: HandoverWords; onShowComment(n: number): void }) {
+  const { by, comment, at, then } = words;
+  return (
+    <>
+      {by}
+      {comment && (
+        <>
+          ,{" "}
+          <button type="button" className="tasks__link tasks__handover-comment" onClick={() => onShowComment(comment.n)}>
+            {comment.words}
+          </button>
+        </>
+      )}{" "}
+      · <MomentText moment={at} />
+      {then && ` · ${then}`}
+    </>
   );
 }
 

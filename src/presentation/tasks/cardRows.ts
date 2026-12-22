@@ -46,12 +46,17 @@ export function cardRows(
   ];
 }
 
-/** A row's identity: its kind, and the comment's or change's own key —
- * never the index (a new comment must not hand its height to the toggle). */
+/** The row of the comment `n`, as `cardRowKey` names it. */
+export function commentRowKey(n: number): string {
+  return `comment:${n}`;
+}
+
+/** A row's identity: its kind, and the comment's number or the
+ * change's own key — never the index (a new comment must not hand its height to the toggle). */
 export function cardRowKey(row: CardRow): string {
   switch (row.kind) {
     case "comment":
-      return `comment:${row.comment.key}`;
+      return commentRowKey(row.comment.n);
     case "change":
       return `change:${row.change.key}`;
     case "run":

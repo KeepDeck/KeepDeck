@@ -3,13 +3,13 @@
  * card. What was seen is one number, the greatest comment seen; it is held
  * while the card is open (`useNewComments`) and kept nowhere.
  */
-import { cardRowKey } from "./cardRows";
+import { commentRowKey } from "./cardRows";
 import { TASK_DETAIL_WORDS, type CommentItem } from "./taskDetailView";
 
 export interface NewComments {
   /** `2 new comments`. */
   words: string;
-  /** The first of them, as the card's list knows it (`cardRowKey`). */
+  /** The first of them, as the card's list knows it (`commentRowKey`). */
   row: string;
 }
 
@@ -19,7 +19,7 @@ export function unseenBelow(comments: readonly CommentItem[], seen: number | nul
   if (seen === null) return null;
   const unseen = comments.filter((comment) => comment.n > seen && !comment.mine);
   if (unseen.length === 0) return null;
-  return { words: TASK_DETAIL_WORDS.newComments(unseen.length), row: cardRowKey({ kind: "comment", comment: unseen[0] }) };
+  return { words: TASK_DETAIL_WORDS.newComments(unseen.length), row: commentRowKey(unseen[0].n) };
 }
 
 /** What counts as seen now: all of the task's first answer, then every

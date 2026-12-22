@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Change } from "../../ipc/generated/tasks/Change";
+import type { Handover } from "../../ipc/generated/tasks/Handover";
 import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
@@ -279,6 +280,24 @@ describe("the panel's status, its words and its people", () => {
     expect(line("review", lead)).toBe("updated 1m ago");
   });
 
+  it("says the last hand-in in the head while the task is in review and among its properties after, and a closer's name once", () => {
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    const two = present(taskByKey(board, "task-2"), "task-2");
+    const [handedIn, moved] = [NOW - 60_000, NOW - 20_000];
+    const card = (status: TaskStatus, then: Handover["then"]) => {
+      const view = { ...two, head: { ...two.head, status, moved: { at: moved, by: by("lead"), created: false } } };
+      const base: TaskDetails = { uid: "uid-2", id: "task-2", body: "", bodyV: 1, comments: [], briefs: [], log: [], handover: { by: by("impl-1"), at: handedIn, round: 1, comment: null, then } };
+      const open: OpenRead = { details: base, links: null, candidates: {}, refused: null };
+      const { handover } = taskDetailViewOf(view, open, board, ROSTER, NOW, published(), false, TEAMS);
+      return [handover?.place, handover?.words.then];
+    };
+    expect(card("review", null)).toEqual(["head", null]);
+    expect(card("in-progress", { by: by("lead"), at: moved, kind: "sendBack" })).toEqual(["props", "sent back by lead 40s later"]);
+    // "done by lead" stands under its heading.
+    expect(card("done", { by: by("lead"), at: moved, kind: "accept" })).toEqual(["props", "accepted 40s later"]);
+    expect(read({}).handover).toBeNull();
+  });
+
   it("strikes a cancelled task's title, and no other's", () => {
     // The last life: task-3 cancelled, task-7 done.
     expect(lastOpened("task-3").panel.titleClassName).toContain("tasks__detail-title--cancelled");
@@ -304,7 +323,7 @@ describe("the panel's status, its words and its people", () => {
       { kind: "change", who: "lead", text: "assigned it to impl-1", at: momentOf(NOW - 3_600_000, NOW) },
       { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", at: momentOf(NOW - 60_000, NOW) },
     ]);
-    expect(worded.comments.map(({ key: _key, ...rest }) => rest)).toEqual([{ n: 1, mine: true, who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
+    expect(worded.comments).toEqual([{ n: 1, name: "comment 1", mine: true, who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
   });
 
   it("says a task with no brief has the title alone, and names an assignee who left the roster", () => {

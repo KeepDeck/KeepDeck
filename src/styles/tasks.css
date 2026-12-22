@@ -906,6 +906,35 @@
   font-size: var(--kd-font-small);
 }
 
+/* The last hand-in: words in the card's quiet line, under the title while the
+   task waits for the verdict, a property after. It wraps, and loses nothing. */
+.tasks__handover {
+  margin: 0;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  line-height: 16px;
+  overflow-wrap: break-word;
+}
+
+.tasks__detail-head > .tasks__handover {
+  margin-top: 4px;
+}
+
+/* Its first line stands beside its name, as a control's value does. */
+.tasks__props > .tasks__handover {
+  padding: 4px 0;
+}
+
+.tasks__handover-comment {
+  text-decoration: underline;
+  text-decoration-color: var(--kd-seam-strong);
+  text-underline-offset: 2px;
+}
+
+.tasks__handover-comment:hover {
+  color: var(--kd-text);
+}
+
 /* The names give way; what happened and when never does: it is the part that
    changes, and it holds the exact date. */
 .tasks__detail-kept {

@@ -12,6 +12,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { handoverWords, type HandoverWords } from "./handoverWords";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
 import {
@@ -40,6 +41,7 @@ import {
   NO_EPIC_CHOICE,
   authorName,
   blockerLinkWords,
+  commentWords,
   assigneeWords,
   epicWords,
   openWorkWords,
@@ -109,6 +111,10 @@ export interface TaskDetailView {
   /** What it ends with: `updated`, or how it was closed and by whom —
    * `done by`, `lead,` — and when. Only a name may be cut. */
   stamp: { words: string; who: string | null; at: Moment };
+  /** The task's last hand-in, and where it is said: in the head while the
+   * task waits for the verdict, among the properties after. Null for a task
+   * with none, and until its details are read. */
+  handover: { place: "head" | "props"; words: HandoverWords } | null;
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
   /** Whether the task's details are read: only then has the card a thread
@@ -216,9 +222,10 @@ export interface TaskAction {
 }
 
 export interface CommentItem {
-  key: string;
   /** Its number on the task: it grows, and is never used again. */
   n: number;
+  /** "comment 6", as the card names it elsewhere. */
+  name: string;
   /** Written by the person at the screen. */
   mine: boolean;
   who: string;
@@ -328,6 +335,19 @@ function stampOf(task: Pick<TaskHead, "status" | "updated" | "moved">, open: rea
   return { words: TASK_DETAIL_WORDS.closedBy(created ? null : task.status), who: `${authorName(by)},`, at: momentOf(at, now) };
 }
 
+/** The last hand-in as the card says it. */
+function handoverOf(
+  task: Pick<TaskHead, "status" | "moved">,
+  details: Pick<TaskDetails, "handover"> | null,
+  open: readonly TaskStatus[],
+  now: number,
+): TaskDetailView["handover"] {
+  const handover = details?.handover ?? null;
+  if (handover === null) return null;
+  const closedAt = open.includes(task.status) ? null : task.moved.at;
+  return { place: handover.then === null ? "head" : "props", words: handoverWords(handover, closedAt, now) };
+}
+
 /** An artifact as the registry lists it — the two facts a task needs. */
 export interface ArtifactRef {
   id: string;
@@ -407,6 +427,7 @@ export function taskDetailViewOf(
     priority: task.priority,
     meta: `${task.id} · by ${shownName(task.author, person)}`,
     stamp: stampOf(task, board.facts.open, now),
+    handover: handoverOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),
     detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
@@ -663,8 +684,8 @@ function copyRows(source: Named | "gone" | null, copies: readonly Named[]): Copy
 /** What was said, oldest first (the order the board keeps). */
 function commentItems(comments: readonly TaskComment[], now: number, person: string): CommentItem[] {
   return comments.map((comment) => ({
-    key: `comment-${comment.n}`,
     n: comment.n,
+    name: commentWords(comment.n),
     mine: comment.from === person,
     who: shownName(comment.from, person),
     at: momentOf(comment.at, now),

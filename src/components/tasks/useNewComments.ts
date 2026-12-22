@@ -4,13 +4,12 @@ import { seenAfter, unseenBelow, type TaskDetailView } from "../../presentation/
 /**
  * What was said below while the reader was elsewhere on the card: the
  * greatest comment seen, held while the card is open. The rules are
- * `newComments.ts`; the list says when it stands at its foot, and shows
- * the first new comment when the reader asks for it.
+ * `newComments.ts`; the list says when it stands at its foot, and `show`
+ * brings it to the first new comment when the reader asks for it.
  */
-export function useNewComments({ comments, detailsRead }: Pick<TaskDetailView, "comments" | "detailsRead">) {
+export function useNewComments({ comments, detailsRead }: Pick<TaskDetailView, "comments" | "detailsRead">, show: (row: string) => void) {
   const [atFoot, setAtFoot] = useState(false);
   const [held, setHeld] = useState<number | null>(null);
-  const [revealKey, setRevealKey] = useState<string | null>(null);
   // Risen in the render the comment arrives in: at the foot it is never
   // announced, not even for one frame.
   const seen = seenAfter(held, comments, { detailsRead, atFoot });
@@ -18,12 +17,11 @@ export function useNewComments({ comments, detailsRead }: Pick<TaskDetailView, "
   const news = unseenBelow(comments, seen);
   return {
     news,
-    revealKey,
     onFootChange: setAtFoot,
     open: () => {
       if (!news) return;
       setHeld(seenAfter(seen, comments, { detailsRead, atFoot: true }));
-      setRevealKey(news.row);
+      show(news.row);
     },
   };
 }

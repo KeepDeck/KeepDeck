@@ -75,11 +75,18 @@ describe("the Tasks dialog, on the host", () => {
     let uids = 0;
     const make = (title: string, extra: Partial<Extract<Op, { kind: "create" }>["task"]> = {}) =>
       ask({ kind: "create", task: { teamId, title, ...extra }, uid: `uid-host-${++uids}` });
-    return { d, wsId: ws.id, make, ask };
+    /** Asks the board as the team's lead does, from its pane. */
+    const leadAsks = async (op: Op) => {
+      const seat = present(d.pane(paneId).team, "the lead's team");
+      const asked = await tasksIntent({ workspace: ws.id, team: teamId, pane: paneId }, { kind: "agent", seat: { address: seat.role, roleId: seat.roleId }, teamId }, [seat.role], op);
+      if (asked.kind !== "applied") throw new Error(`not applied: ${JSON.stringify(asked)}`);
+    };
+    return { d, wsId: ws.id, make, ask, leadAsks };
   }
 
-  /** The dialog in the deck's page, over the boards the runtime holds. */
-  async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = []) {
+  /** The dialog in the deck's page, over the boards the runtime holds, with
+   * the task `taskId` open. */
+  async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
     installResizeObserver();
     restores.push(pinListViewport("tasks__list", 600, 900, 34), pinListViewport("tasks__detail-body", 4000, 440, 40));
     const { TasksDialog } = await import("./TasksDialog");
@@ -89,7 +96,7 @@ describe("the Tasks dialog, on the host", () => {
         tasks: d.runtime.tasks,
         workspace,
         stageTeam: null,
-        focus: null,
+        focus: taskId === null ? null : { workspaceId: wsId, taskId },
         onFocus: () => {},
         onClose: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
@@ -182,6 +189,23 @@ describe("the Tasks dialog, on the host", () => {
     expect(groupHeading("Done").getAttribute("aria-expanded")).toBe("false");
     expect(folds()).toEqual(before);
     expect(rowTitles()).toEqual(["Pooled work"]);
+  });
+
+  it("tells an open card in review of its hand-in, and of the lead's acceptance without being opened again", async () => {
+    const { d, wsId, make, ask, leadAsks } = await board();
+    const { id } = await make("Write the notes");
+    await ask({ kind: "change", id, changes: [{ kind: "status", to: "in-progress" }] });
+    await ask({ kind: "change", id, changes: [{ kind: "comment", body: "All written." }] });
+    await ask({ kind: "change", id, changes: [{ kind: "status", to: "review" }] });
+    await dialogOver(d, wsId, [], id);
+    const line = (place: string) => document.querySelector(`${place} > .tasks__handover`)?.textContent ?? null;
+    await answered("the hand-in said in the head", () => line(".tasks__detail-head") !== null);
+    expect(line(".tasks__detail-head")).toMatch(/^Handed in by you, comment 1 · /);
+    await leadAsks({ kind: "change", id, changes: [{ kind: "status", to: "done" }] });
+    await shownOnce("the acceptance said", () => line(".tasks__props") !== null);
+    // Its closer is named under the heading.
+    expect(line(".tasks__props")).toMatch(/^by you, comment 1 · .* · accepted \d+s later$/);
+    expect(line(".tasks__detail-head")).toBeNull();
   });
 
   it("makes a task with its labels, blockers and artifacts in one act, and keeps the form whole when an epic picked after a blocker clashes with it", async () => {
