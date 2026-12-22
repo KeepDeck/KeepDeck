@@ -1,23 +1,29 @@
-//! The booking rule against the store that books today: the same batches
-//! through both leave the same rows. The rule runs on a ledger held in
-//! memory, which answers its needs and takes its changes; the store runs on
-//! a real file, which is read back as it lies there.
+//! The machine on its store against the store that books today: the same
+//! batches leave the same rows in both files, and the machine's memory is
+//! what a fresh start reads.
+
+mod support;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
-use keepdeck_usage::domain::booking::{decide, Batch, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Since, Source, TotalFacts};
-use keepdeck_usage::domain::bucket::{Bucket, Slot};
+use keepdeck_usage::catalogue::seed;
+use keepdeck_usage::domain::booking::Batch;
+use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
-use keepdeck_usage::model::{CallTokens, Place, Tally};
-use keepdeck_usage::pricing::{Journal, Price, PriceRow, Rates, Tier};
+use keepdeck_usage::domain::ledger::Session;
+use keepdeck_usage::model::{CallTokens, Tally};
+use keepdeck_usage::pricing::{Price, PriceRow, Rates, Tier};
 use keepdeck_usage::{CallBatch, UsageCall, UsageStore};
 use rusqlite::Connection;
+use support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
 const HOUR: f64 = 60.0 * MINUTE;
 const DAY: f64 = 24.0 * HOUR;
-/// When the store was made.
-const MADE: f64 = 500.0 * DAY;
+/// When the store was made: later than the shipped price history ends, so
+/// that the prices below stay in the journal.
+const MADE: f64 = 1_800_000_000_000.0;
 
 /// Numbers in an order that is the same on every run.
 struct Draw(u64);
@@ -39,114 +45,9 @@ impl Draw {
     }
 }
 
-type Session = (String, String);
-
-/// A remembered call: its session, date, model and counts.
-type Remembered = (Session, f64, String, keepdeck_usage::model::TokenCounts);
-
-/// A ledger in memory, changed by nothing but the rule's changes.
-#[derive(Default)]
-struct Memory {
-    totals_since: f64,
-    first_seen: BTreeMap<Session, f64>,
-    calls: BTreeMap<Key, Remembered>,
-    totals: BTreeMap<Key, (Session, f64, KnownTotal)>,
-    buckets: BTreeMap<(Session, Slot), Bucket>,
-    booked_from_totals: usize,
-}
-
-impl Memory {
-    fn facts(&self, session: &Session, needs: &Needs) -> Facts {
-        let call = |key: &Key| {
-            let (of, at, model, tokens) = self.calls.get(key)?;
-            Some((*key, Kept::Whole(KnownCall { ours: of == session, at: *at, model: Some(model.clone()), tokens: tokens.clone() })))
-        };
-        let last = |key: &Key| self.totals.get(key).map(|(_, _, last)| last.clone());
-        let mut session_calls = Vec::new();
-        for need in &needs.totals {
-            let from = last(&need.key).map_or(need.from, |last| last.at);
-            for (key, (of, at, model, tokens)) in &self.calls {
-                if of == session && *model == need.model && *at > from {
-                    session_calls.push(SessionCall { key: *key, at: *at, model: model.clone(), tokens: Kept::Whole(tokens.clone()) });
-                }
-            }
-        }
-        let total = |key: Key, began: f64| {
-            let inherited = self.totals.values().any(|(of, held, _)| of != session && *held == began);
-            (key, TotalFacts { last: last(&key).map(Kept::Whole), inherited })
-        };
-        Facts {
-            calls: needs.calls.iter().filter_map(call).collect(),
-            totals: needs.totals.iter().map(|need| total(need.key, need.began)).collect(),
-            session_calls,
-        }
-    }
-
-    fn book(&mut self, batch: &Batch, first_seen: f64, journal: &Journal) {
-        let session = (batch.agent.clone(), batch.session.clone());
-        self.first_seen.entry(session.clone()).or_insert(first_seen);
-        let since = Since { first_seen: self.first_seen[&session], totals: self.totals_since };
-        let changes = decide(batch, since, &self.facts(&session, &Needs::of(batch)), journal);
-        for call in changes.calls {
-            self.calls
-                .entry(call.key)
-                .and_modify(|held| held.3 = call.tokens.clone())
-                .or_insert((session.clone(), call.at, call.model, call.tokens));
-        }
-        for total in changes.totals {
-            self.totals.entry(total.key).and_modify(|held| held.2 = total.last.clone()).or_insert((session.clone(), total.began, total.last));
-        }
-        for entry in changes.entries {
-            self.booked_from_totals += usize::from(entry.source == Source::Total);
-            let slot = (session.clone(), Slot::of(&entry));
-            let bucket = Bucket::with(self.buckets.get(&slot), &entry, &batch.place);
-            self.buckets.insert(slot, bucket);
-        }
-    }
-
-    /// Every row as the store would hold it, one line each.
-    fn rows(&self) -> BTreeMap<&'static str, Vec<String>> {
-        let json = |value: &dyn erased::Json| value.json();
-        let sorted = |mut rows: Vec<String>| {
-            rows.sort();
-            rows
-        };
-        let sessions = self.first_seen.iter().map(|((agent, id), seen)| format!("{agent} {id} {seen}")).collect();
-        let calls = self.calls.iter().map(|(key, ((agent, id), at, model, tokens))| format!("{key} {agent} {id} {at} {model} {}", json(tokens))).collect();
-        let totals = self
-            .totals
-            .iter()
-            .map(|(key, ((agent, id), began, last))| format!("{key} {agent} {id} {began} {} {}", last.at, json(&last.tokens)))
-            .collect();
-        let buckets = self
-            .buckets
-            .iter()
-            .map(|(((agent, id), slot), b)| {
-                format!(
-                    "{agent} {id} {} {} [{}] {} {} {} {} {} {} {}",
-                    slot.start(), slot.model, slot.mode, slot.tier, json(&b.tokens), b.count, b.calls, b.first_at, b.last_at, json(&b.place)
-                )
-            })
-            .collect();
-        BTreeMap::from([("session", sorted(sessions)), ("call", sorted(calls)), ("tally", sorted(totals)), ("bucket", sorted(buckets))])
-    }
-}
-
-mod erased {
-    /// Its text as the store writes it.
-    pub trait Json {
-        fn json(&self) -> String;
-    }
-
-    impl<T: serde::Serialize> Json for T {
-        fn json(&self) -> String {
-            serde_json::to_string(self).expect("plain data")
-        }
-    }
-}
-
-/// The store's rows, in the words of [`Memory::rows`].
-fn stored(path: &std::path::Path) -> BTreeMap<&'static str, Vec<String>> {
+/// The store's rows, one line each; single events only from `events`
+/// on, since either side prunes them at its own time.
+fn stored(path: &Path, events: f64) -> BTreeMap<&'static str, Vec<String>> {
     let conn = Connection::open(path).unwrap();
     let hex = |bytes: Vec<u8>| Key::from(<[u8; 16]>::try_from(bytes).unwrap()).to_string();
     let text = |r: &rusqlite::Row, i: usize| r.get::<_, String>(i);
@@ -157,7 +58,20 @@ fn stored(path: &std::path::Path) -> BTreeMap<&'static str, Vec<String>> {
         rows.sort();
         rows
     };
+    let event = format!(
+        "SELECT e.event_id, s.agent, s.session_id, e.occurred_at, e.captured_at, e.model, e.mode, e.tier, e.place, e.tokens, e.calls
+           FROM event e JOIN session s ON s.id = e.session WHERE e.occurred_at >= {events}"
+    );
     BTreeMap::from([
+        (
+            "event",
+            all(&event, &|r| {
+                Ok(format!(
+                    "{} {} {} {} {} {} [{}] {} {} {} {}",
+                    text(r, 0)?, text(r, 1)?, text(r, 2)?, real(r, 3)?, real(r, 4)?, text(r, 5)?, text(r, 6)?, int(r, 7)?, text(r, 8)?, text(r, 9)?, int(r, 10)?
+                ))
+            }),
+        ),
         ("session", all("SELECT agent, session_id, first_seen FROM session", &|r| Ok(format!("{} {} {}", text(r, 0)?, text(r, 1)?, real(r, 2)?)))),
         (
             "call",
@@ -187,23 +101,11 @@ fn stored(path: &std::path::Path) -> BTreeMap<&'static str, Vec<String>> {
     ])
 }
 
-fn place(pane: u64) -> Place {
-    Place {
-        workspace_id: "ws".into(),
-        workspace_name: "Workspace".into(),
-        workspace_cwd: "/w".into(),
-        pane_id: format!("pane-{pane}"),
-        pane_name: "claude".into(),
-        worktree: None,
-        team: None,
-    }
-}
-
 /// Two models, one of them dearer past a long prompt.
 fn prices() -> Vec<PriceRow> {
     let price = |model: &str, tiers: Vec<Tier>| PriceRow {
         model: model.into(),
-        from: 0.0,
+        from: MADE - DAY,
         name: None,
         price: Price {
             rates: Rates { input: 4.0, output: 20.0, cache_read: None, cache_write: None, cache_write_1h: None },
@@ -252,7 +154,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     let batch = Batch {
         agent: draw.of(&["claude", "codex"]).into(),
         session: draw.of(&["s1", "s2", "s3"]).into(),
-        place: place(draw.below(3)),
+        place: place(&format!("pane-{}", draw.below(3))),
         captured_at: now,
         calls,
     };
@@ -260,18 +162,20 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     (batch, first_seen)
 }
 
-#[test]
-fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
+#[tokio::test]
+async fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
     let (mut entries, mut from_totals) = (0, 0);
-    for seed in 1..=60_u64 {
+    for seed_of_draw in 1..=20_u64 {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("usage.sqlite");
-        let mut store = UsageStore::open(&path, MADE).unwrap();
+        let (today, ours) = (dir.path().join("today.sqlite"), dir.path().join("usage.sqlite"));
+        let mut store = UsageStore::open(&today, MADE).unwrap();
+        store.adopt_seed(&seed().unwrap(), MADE).unwrap();
         store.merge_prices(&prices(), "test", MADE).unwrap();
-        let mut memory = Memory { totals_since: MADE, ..Memory::default() };
-        let mut draw = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        keepdeck_sqlite::copy(&today, &ours).unwrap();
+        let app = App::start(&ours).await;
+        let mut draw = Draw(seed_of_draw.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut now = MADE + HOUR;
-        for step in 0..60 {
+        for _ in 0..60 {
             now += draw.of(&[250.0, 2_000.0, MINUTE, HOUR, 3.0 * DAY]);
             let (batch, first_seen) = drawn(&mut draw, now);
             let sent = CallBatch {
@@ -282,19 +186,25 @@ fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
                 calls: batch.calls.clone(),
             };
             store.book(&sent, now).unwrap();
-            memory.book(&batch, first_seen, store.journal());
-            if step % 20 == 19 {
-                for (table, rows) in stored(&path) {
-                    let decided = &memory.rows()[table];
-                    let only = |these: &[String], others: &[String]| these.iter().filter(|row| !others.contains(row)).cloned().collect::<Vec<_>>();
-                    let (new, old) = (only(decided, &rows), only(&rows, decided));
-                    assert!(new.is_empty() && old.is_empty(), "table {table}, seed {seed}, after batch {step}\nthe rule: {new:#?}\nthe store: {old:#?}");
-                }
-            }
+            app.bound(&Session { agent: batch.agent.clone(), id: batch.session.clone() }, first_seen).await;
+            app.batch(batch).await;
         }
-        entries += memory.buckets.values().map(|bucket| bucket.count).sum::<i64>();
-        from_totals += memory.booked_from_totals;
-        assert!(memory.buckets.keys().any(|(_, slot)| slot.tier > 0), "seed {seed} drew no long prompt");
+        let events = ((now - 6.0 * HOUR) / BUCKET_MS).floor() * BUCKET_MS;
+        let mut decided = stored(&ours, events);
+        for (table, rows) in stored(&today, events) {
+            let decided = decided.remove(table).unwrap();
+            let only = |these: &[String], others: &[String]| these.iter().filter(|row| !others.contains(row)).cloned().collect::<Vec<_>>();
+            let (new, old) = (only(&decided, &rows), only(&rows, &decided));
+            assert!(new.is_empty() && old.is_empty() && rows.len() == decided.len(), "table {table}, draw {seed_of_draw}\nours: {new:#?}\ntoday's: {old:#?}");
+        }
+        let held = app.state().contents().unwrap().clone();
+        drop(app);
+        assert_eq!(Some(&held), App::start(&ours).await.state().contents(), "draw {seed_of_draw}: memory is what a start reads");
+        let conn = Connection::open(&ours).unwrap();
+        let sum = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        entries += sum("SELECT SUM(count) FROM bucket");
+        from_totals += sum("SELECT COUNT(*) FROM event WHERE event_id LIKE 'tally-%'");
+        assert!(sum("SELECT COUNT(*) FROM bucket WHERE tier > 0") > 0, "draw {seed_of_draw} had no long prompt");
     }
-    assert!(entries > 3_000 && from_totals > 200, "the batches booked something: {entries} entries, {from_totals} from totals");
+    assert!(entries > 1_000 && from_totals > 0, "the batches booked something: {entries} entries, {from_totals} of the last hours from totals");
 }

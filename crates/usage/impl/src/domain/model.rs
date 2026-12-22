@@ -148,7 +148,7 @@ impl CallTokens {
 }
 
 /// One provider API call, as an agent's plugin reported it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCall {
     /// Unique within the agent: claude's `message.id`, codex's
@@ -177,7 +177,7 @@ pub struct UsageCall {
 /// and what no call record shows (claude's compaction, away summaries,
 /// titles). The same id every time for one count; the ledger books what the
 /// total adds over the calls it booked for the session in between.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tally {
     /// When the count started, unix ms: it ran from zero then.

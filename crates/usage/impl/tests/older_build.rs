@@ -1,0 +1,113 @@
+//! Release 0.38.9's own code and today's on one store: brought forward, back
+//! and forward again, and both at once. Nothing is lost or counted twice.
+
+mod support;
+
+use std::path::Path;
+
+use keepdeck_usage::model::CallTokens;
+use keepdeck_usage_0_38_9 as older;
+use rusqlite::Connection;
+use support::{call, session, App};
+
+const BOUND: f64 = 4_000_000_000_000.0;
+const AT: f64 = BOUND + 60_000.0;
+
+fn tokens(output: f64) -> CallTokens {
+    CallTokens { output, ..CallTokens::default() }
+}
+
+/// 0.38.9 books one call.
+fn older_books(store: &mut older::UsageStore, id: &str, at: f64, output: f64) {
+    let batch = older::CallBatch {
+        agent: "claude".into(),
+        session_id: "s".into(),
+        first_seen: BOUND,
+        place: older::Place {
+            workspace_id: "ws".into(),
+            workspace_name: "Workspace".into(),
+            workspace_cwd: "/w".into(),
+            pane_id: "pane-1".into(),
+            pane_name: "claude".into(),
+            worktree: None,
+            team: None,
+        },
+        calls: vec![older::UsageCall {
+            id: id.into(),
+            at,
+            provider: "anthropic".into(),
+            model: "claude-opus-5-5".into(),
+            mode: None,
+            tokens: older::model::CallTokens { output, ..older::model::CallTokens::default() },
+            tally: None,
+        }],
+    };
+    assert_eq!(store.book(&batch, at).unwrap().len(), 1);
+}
+
+fn older_opens(path: &Path) -> older::UsageStore {
+    older::UsageStore::open(path, BOUND).unwrap()
+}
+
+/// What 0.38.9 shows: output tokens and calls.
+fn older_shows(store: &older::UsageStore) -> (f64, u32) {
+    let rows = store.ledger(AT).unwrap().rows;
+    (rows.iter().filter_map(|row| row.tokens.output).sum(), rows.iter().map(|row| row.calls).sum())
+}
+
+fn shows(app: &App) -> (f64, u32) {
+    let (_, output, calls) = app.in_out("s");
+    (output, calls as u32)
+}
+
+fn count_sums(path: &Path) -> (i64, i64) {
+    let conn = Connection::open(path).unwrap();
+    let kept: String = conn.query_row("SELECT value FROM meta WHERE key = 'ledger.count_sum'", [], |r| r.get(0)).unwrap();
+    (kept.parse().unwrap(), conn.query_row("SELECT SUM(count) FROM bucket", [], |r| r.get(0)).unwrap())
+}
+
+#[tokio::test]
+async fn a_store_goes_forward_back_and_forward_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let mut then = older_opens(&path);
+    older_books(&mut then, "a", AT, 100.0);
+    drop(then);
+
+    let app = App::start(&path).await;
+    assert_eq!(shows(&app), (100.0, 1));
+    app.reported("s", AT + 2.0, vec![call("a", AT, tokens(100.0)), call("b", AT + 1.0, tokens(10.0))]).await;
+    assert_eq!(shows(&app), (110.0, 2));
+    drop(app);
+
+    let mut then = older_opens(&path);
+    assert_eq!(older_shows(&then), (110.0, 2), "it opens what we wrote and shows the same");
+    older_books(&mut then, "c", AT + 2.0, 1.0);
+    assert_eq!(older_shows(&then), (111.0, 3));
+    drop(then);
+
+    let app = App::start(&path).await;
+    assert_eq!(shows(&app), (111.0, 3));
+    app.reported("s", AT + 4.0, vec![call("c", AT + 2.0, tokens(1.0)), call("d", AT + 3.0, tokens(1_000.0))]).await;
+    assert_eq!(shows(&app), (1_111.0, 4));
+    let (kept, booked) = count_sums(&path);
+    assert_eq!((kept, booked), (4, 4), "that another build had booked was noticed and settled");
+    let copy = dir.path().join("usage.sqlite.v4.bak");
+    assert_eq!(older_shows(&older_opens(&copy)), (100.0, 1), "the copy is the store as that build left it");
+}
+
+#[tokio::test]
+async fn both_builds_book_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let app = App::start(&path).await;
+    app.bound(&session("s"), BOUND).await;
+    let mut then = older_opens(&path);
+    for turn in 0..5 {
+        let at = AT + f64::from(turn) * 10.0;
+        app.reported("s", at, vec![call(&format!("ours-{turn}"), at, tokens(10.0))]).await;
+        older_books(&mut then, &format!("theirs-{turn}"), at + 1.0, 1.0);
+    }
+    app.reported("s", AT + 100.0, vec![call("last", AT + 100.0, tokens(1_000.0))]).await;
+    assert_eq!((shows(&app), older_shows(&then)), ((1_055.0, 11), (1_055.0, 11)));
+}

@@ -9,6 +9,7 @@
 //! - [`booking`] — what a batch of calls adds to the ledger;
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
 //! - [`ledger`] — the machine that books, and holds what was booked;
+//! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at.
 
@@ -18,5 +19,6 @@ pub mod catalogue;
 pub mod key;
 pub mod ledger;
 pub mod model;
+pub mod port;
 pub mod prices;
 pub mod pricing;

@@ -3381,12 +3381,16 @@ name = "keepdeck-usage"
 version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
  "keepdeck-purity",
+ "keepdeck-sqlite",
  "keepdeck-usage-0-38-9",
+ "log",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,168 @@
+//! The checked migration on real files.
+
+use super::super::fixtures::*;
+use super::*;
+use keepdeck_sqlite::{compare, Difference};
+use std::cell::Cell;
+use std::path::PathBuf;
+
+/// A store as an older build leaves it, with one session.
+fn older(path: &Path) -> Connection {
+    let mut conn = Connection::open(path).unwrap();
+    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+    let tx = conn.transaction().unwrap();
+    migrations::to_current(&tx, 0, MADE).unwrap();
+    tx.commit().unwrap();
+    add(&conn, "a");
+    conn
+}
+
+fn add(conn: &Connection, session: &str) {
+    conn.execute("INSERT INTO session (agent, session_id, first_seen) VALUES ('claude', ?1, 1)", [session]).unwrap();
+}
+
+fn copies(dir: &tempfile::TempDir) -> Vec<String> {
+    kept_beside(&path_in(dir)).unwrap()
+}
+
+fn sessions(path: &Path) -> i64 {
+    Connection::open(path).unwrap().query_row("SELECT COUNT(*) FROM session", [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_new_store_is_made_whole_and_needs_no_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&path_in(&dir));
+    assert_eq!(missing(&store.conn), Ok(Vec::new()));
+    let mode: String = store.conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!((mode.as_str(), copies(&dir)), ("wal", vec![]));
+}
+
+#[test]
+fn an_older_builds_store_is_copied_whole_before_it_is_changed_and_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    // Still open, as it is while that build runs: part of it is in its log.
+    let _older = older(&path);
+    let as_it_was = dir.path().join("as-it-was");
+    keepdeck_sqlite::copy(&path, &as_it_was).unwrap();
+    let store = open(&path);
+    assert_eq!(missing(&store.conn), Ok(Vec::new()));
+    assert_eq!(copies(&dir), ["usage.sqlite.v4.bak"]);
+    assert_eq!(compare(&as_it_was, &dir.path().join("usage.sqlite.v4.bak")), Ok(None));
+    let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(version, 4, "older builds go on opening it");
+    drop(store);
+    drop(open(&path));
+    assert_eq!(copies(&dir), ["usage.sqlite.v4.bak"]);
+}
+
+/// Each table is looked for by itself, so a later build adds its own to a
+/// store this one brought up.
+#[test]
+fn a_table_that_is_missing_is_added_and_the_others_keep_what_they_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    let mut store = seen(&path);
+    book(&mut store, vec![total(AT, 130.0)]);
+    store.conn.execute("DROP TABLE set_aside", []).unwrap();
+    drop(store);
+    let store = open(&path);
+    assert_eq!(missing(&store.conn), Ok(Vec::new()));
+    let accounts: i64 = store.conn.query_row("SELECT COUNT(*) FROM account", [], |r| r.get(0)).unwrap();
+    assert_eq!((accounts, output(&store.load().unwrap().1)), (1, 130.0));
+}
+
+#[test]
+fn a_store_written_to_after_its_copy_is_copied_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    let other = older(&path);
+    let times = Cell::new(0);
+    let mut conn = connect(&path, false).unwrap();
+    let limited = migrated(&mut conn, &path, MADE, |path, label| {
+        let kept = keep_copy(path, label);
+        times.set(times.get() + 1);
+        if times.get() == 1 {
+            add(&other, "b");
+        }
+        kept
+    });
+    assert_eq!((limited, times.get()), (Ok(None), 2));
+    assert_eq!(copies(&dir), ["usage.sqlite.v4.2.bak", "usage.sqlite.v4.bak"]);
+    assert_eq!(sessions(&dir.path().join("usage.sqlite.v4.2.bak")), 2, "the copy it was changed on holds all of it");
+}
+
+#[test]
+fn a_store_that_is_never_left_alone_stays_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    let other = older(&path);
+    let times = Cell::new(0);
+    let mut conn = connect(&path, false).unwrap();
+    let limited = migrated(&mut conn, &path, MADE, |path, label| {
+        let kept = keep_copy(path, label);
+        times.set(times.get() + 1);
+        add(&other, &format!("later-{}", times.get()));
+        kept
+    });
+    assert!(matches!(limited, Ok(Some(NoBackup::Refused { .. }))), "{limited:?}");
+    assert_eq!((times.get(), missing(&conn).unwrap().len()), (TRIES, TABLES.len()));
+}
+
+#[test]
+fn without_a_good_copy_nothing_is_changed_and_it_is_said_why() {
+    let no_room = NotKept::NoRoom { needed: 20, free: 10 };
+    let differs = NotKept::Differs(Difference::Rows { table: "call".into(), left: 2, right: 1 });
+    for (why, told) in [(no_room, NoBackup::Space { needed: 20, free: 10 }), (differs, NoBackup::Unsound)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path_in(&dir);
+        drop(older(&path));
+        let mut conn = connect(&path, false).unwrap();
+        assert_eq!(migrated(&mut conn, &path, MADE, |_, _| Err(why.clone())), Ok(Some(told)));
+        assert_eq!(missing(&conn).unwrap().len(), TABLES.len());
+        // The next start tries again.
+        assert_eq!(migrated(&mut conn, &path, MADE, |_, _| Ok(PathBuf::new())), Ok(None));
+    }
+}
+
+/// It has no place for a booking: with nothing changed, the batches wait.
+#[test]
+fn a_store_of_an_older_schema_waits_for_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    drop(older(&path));
+    let mut conn = connect(&path, false).unwrap();
+    conn.pragma_update(None, "user_version", 3).unwrap();
+    let waits = migrated(&mut conn, &path, MADE, |_, label| {
+        assert_eq!(label, "v3");
+        Err(NotKept::NoRoom { needed: 20, free: 10 })
+    });
+    assert_eq!(waits.unwrap_err().code, TroubleCode::Full);
+    assert_eq!(missing(&conn).unwrap().len(), TABLES.len());
+}
+
+#[test]
+fn a_newer_builds_store_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    older(&path).pragma_update(None, "user_version", 5).unwrap();
+    let Err(trouble) = prepare(&path, &no_prices(), 1, MADE) else { panic!("it was opened") };
+    assert_eq!((trouble.code, copies(&dir)), (TroubleCode::Newer, vec![]));
+}
+
+#[test]
+fn no_empty_store_is_made_where_copies_of_one_lie() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    fs::write(dir.path().join("usage.sqlite.v4.bak"), "a copy").unwrap();
+    let Err(trouble) = prepare(&path, &no_prices(), 1, MADE) else { panic!("it was made") };
+    assert_eq!((trouble.code, trouble.why.as_str(), path.exists()), (TroubleCode::Gone, "usage.sqlite.v4.bak", false));
+}
+
+#[test]
+fn the_log_of_before_the_store_does_not_stand_in_its_way() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("usage-history.2.jsonl.bak"), "{}").unwrap();
+    assert!(prepare(&path_in(&dir), &no_prices(), 1, MADE).is_ok());
+}

@@ -46,6 +46,8 @@ mod tests;
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use crate::domain::model::{Place, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
 use crate::domain::pricing::Journal;
 
@@ -63,7 +65,7 @@ pub const HORIZON_MS: f64 = 90.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 pub const FRESH_TOTAL_MS: f64 = 60.0 * 1000.0;
 
 /// Calls one pane reported for one session, to book together.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Batch {
     pub agent: String,
     pub session: String,

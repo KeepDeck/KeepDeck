@@ -10,13 +10,12 @@
 //! Money is never stored: a row is priced from the journal as it is served
 //! ([`UsageStore::ledger`]).
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::domain::catalogue::{self, CatalogueEntry, SeedHistory};
-use crate::infrastructure::legacy_migration;
+use crate::infrastructure::migrations::{self, merge_into_bucket, BucketPart, PER_MODEL_SINCE, TOTALS_SINCE};
 use crate::domain::model::{CallBatch, LedgerRow, Place, Tally, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
 use crate::domain::pricing::{Journal, Price, PriceRow, Rates, Tier, Usage};
 
@@ -107,22 +106,9 @@ impl UsageStore {
         // Each schema is reached from the one before it, a new store
         // included: there is one way to every column, and it is the
         // migration a store of an older build takes.
-        if version < 1 {
-            migrate_to_1(&conn)?;
-        }
-        if version < 2 {
-            migrate_to_2(&conn, now)?;
-        }
-        if version < 3 {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
-            migrate_to_3(&tx, now)?;
-            tx.commit().map_err(|e| e.to_string())?;
-        }
-        if version < 4 {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
-            migrate_to_4(&tx, now)?;
-            tx.commit().map_err(|e| e.to_string())?;
-        }
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        migrations::to_current(&tx, version, now).map_err(|e| format!("{e:?}"))?;
+        tx.commit().map_err(|e| e.to_string())?;
         let journal = load_journal(&conn)?;
         Ok(Self { conn, journal })
     }
@@ -393,13 +379,6 @@ impl UsageStore {
 /// The source the shipped seed's rows are journaled under.
 const SEED_SOURCE: &str = "seed";
 
-/// The meta key holding when this ledger began to keep running totals
-/// (schema 4): calls booked before it were not filed by model, so no total
-/// can be set against them.
-const TALLIES_SINCE: &str = "tallies_since";
-
-/// The meta key [`Ledger::per_model_since`] is kept under.
-const PER_MODEL_SINCE: &str = "per_model_since";
 const CATALOGUE_ETAG: &str = "catalogue.etag";
 const CATALOGUE_CHECKED_AT: &str = "catalogue.checked_at";
 
@@ -598,7 +577,7 @@ struct Total<'a> {
 /// between, class by class and never below nothing: two processes counting
 /// one session cannot book what neither spent. A total from before the deck
 /// saw the session, or before this ledger kept totals at all
-/// ([`TALLIES_SINCE`] — calls booked earlier were not filed by model), only
+/// ([`TOTALS_SINCE`] — calls booked earlier were not filed by model), only
 /// moves the base, and so does the first total after a base set before then.
 /// A count another session already reported is inherited however young it
 /// is: a fork or a background worker made in a fresh session's first minute
@@ -635,7 +614,7 @@ fn book_tally(
     let Total { call, tally, covers } = *total;
     let key = call_key(&batch.agent, &format!("tally\u{0}{}\u{0}{}", batch.session_id, call.id));
     let kept_since: f64 = tx
-        .query_row("SELECT value FROM meta WHERE key = ?1", [TALLIES_SINCE], |r| r.get::<_, String>(0))
+        .query_row("SELECT value FROM meta WHERE key = ?1", [TOTALS_SINCE], |r| r.get::<_, String>(0))
         .optional()
         .map_err(|e| e.to_string())?
         .and_then(|value| value.parse().ok())
@@ -799,22 +778,6 @@ fn insert_event(tx: &Transaction<'_>, session: i64, booked: &Booked, place: &str
     Ok(())
 }
 
-/// Figures added to one bucket: one booking's, or a whole bucket's carried
-/// under another key.
-struct BucketPart<'a> {
-    session: i64,
-    start: f64,
-    model: &'a str,
-    mode: &'a str,
-    tier: u64,
-    tokens: &'a TokenCounts,
-    count: i64,
-    calls: i64,
-    first_at: f64,
-    last_at: f64,
-    place: &'a str,
-}
-
 /// Add one booking's figures to its bucket.
 fn add_to_bucket(tx: &Transaction<'_>, session: i64, booked: &Booked, place: &str) -> Result<(), String> {
     merge_into_bucket(
@@ -833,53 +796,7 @@ fn add_to_bucket(tx: &Transaction<'_>, session: i64, booked: &Booked, place: &st
             place,
         },
     )
-}
-
-/// Add `part` to the bucket it names: its figures summed into what the
-/// bucket holds, its span widened.
-fn merge_into_bucket(tx: &Transaction<'_>, part: &BucketPart<'_>) -> Result<(), String> {
-    let key = params![part.session, part.start, part.model, part.mode, part.tier as i64];
-    let existing: Option<(String, i64, i64, f64, f64, String)> = tx
-        .query_row(
-            "SELECT tokens, count, calls, first_at, last_at, place FROM bucket
-              WHERE session = ?1 AND start = ?2 AND model = ?3 AND mode = ?4 AND tier = ?5",
-            key,
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let (mut tokens, count, calls, first_at, last_at, place) = match existing {
-        Some((tokens, count, calls, first_at, last_at, place)) => {
-            (from_json::<TokenCounts>(&tokens)?, count, calls, first_at, last_at, place)
-        }
-        None => (TokenCounts::default(), 0, 0, part.first_at, part.last_at, part.place.to_string()),
-    };
-    tokens.add(part.tokens);
-    // The place stays the latest event's: a bucket is one session, and a
-    // session that moved panes is shown where it was last.
-    let place = if part.last_at >= last_at { part.place.to_string() } else { place };
-    tx.execute(
-        "INSERT INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT(session, start, model, mode, tier) DO UPDATE SET
-             tokens = excluded.tokens, count = excluded.count, calls = excluded.calls,
-             first_at = excluded.first_at, last_at = excluded.last_at, place = excluded.place",
-        params![
-            part.session,
-            part.start,
-            part.model,
-            part.mode,
-            part.tier as i64,
-            to_json(&tokens)?,
-            count + part.count,
-            calls + part.calls,
-            first_at.min(part.first_at),
-            last_at.max(part.last_at),
-            place
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    .map_err(|e| format!("{e:?}"))
 }
 
 /// One booked figure — an event, or a bucket of a session's events — as the
@@ -997,407 +914,6 @@ fn price_rows(conn: &Connection, source: Option<&str>) -> Result<Vec<PriceRow>, 
                     modes: json_column(r, 8)?,
                     tiers: json_column::<Vec<Tier>>(r, 9)?,
                 },
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string());
-    rows
-}
-
-fn migrate_to_1(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(
-        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         CREATE TABLE session (
-             id INTEGER PRIMARY KEY,
-             agent TEXT NOT NULL,
-             session_id TEXT NOT NULL,
-             observation TEXT NOT NULL,
-             UNIQUE (agent, session_id)
-         );
-         CREATE TABLE event (
-             event_id TEXT PRIMARY KEY,
-             session INTEGER NOT NULL REFERENCES session(id),
-             occurred_at REAL NOT NULL,
-             captured_at REAL NOT NULL,
-             model TEXT,
-             place TEXT NOT NULL,
-             tokens TEXT NOT NULL,
-             cost_usd REAL
-         );
-         CREATE INDEX event_by_time ON event (occurred_at);
-         CREATE INDEX event_by_session ON event (session, occurred_at);
-         CREATE TABLE bucket (
-             session INTEGER NOT NULL REFERENCES session(id),
-             start REAL NOT NULL,
-             model TEXT NOT NULL,
-             tokens TEXT NOT NULL,
-             cost_pico INTEGER NOT NULL,
-             cost_events INTEGER NOT NULL,
-             count INTEGER NOT NULL,
-             calls INTEGER NOT NULL,
-             first_at REAL NOT NULL,
-             last_at REAL NOT NULL,
-             place TEXT NOT NULL,
-             PRIMARY KEY (session, start, model)
-         );
-         PRAGMA user_version = 1;",
-    )
-    .map_err(|e| e.to_string())
-}
-
-fn migrate_to_2(conn: &Connection, now: f64) -> Result<(), String> {
-    // An event's provider calls. Every event an older build booked was one
-    // call: it paired a call's two reported halves into one event, and
-    // booked each report as a call.
-    conn.execute_batch("ALTER TABLE event ADD COLUMN calls INTEGER NOT NULL DEFAULT 1;")
-        .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-        params![PER_MODEL_SINCE, now.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute_batch("PRAGMA user_version = 2;")
-        .map_err(|e| e.to_string())
-}
-
-/// Schema 3: usage booked per call and priced from a journal.
-///
-/// - `session` loses the cumulative observation it diffed reports against and
-///   gains `first_seen` — for every old session, the moment of this
-///   migration. Its usage until now is already in its old buckets, which no
-///   call id can be matched against; a first sighting of NOW is what keeps a
-///   pane re-reading its transcript after the upgrade from booking that
-///   usage a second time as calls.
-/// - `call` remembers booked calls, `price` is the journal.
-/// - `bucket` and `event` are keyed by model, mode and long-context tier and
-///   lose their money. Their old rows are carried over in canonical classes
-///   under `<provider>/<model>` keys (see [`legacy_migration`]) — from then on they are
-///   priced from the journal like every new row (user decision 2026-11-08,
-///   option B). An old row that carried only a price, no tokens, has nothing
-///   left to say and is dropped. Old rows know no mode and no tier.
-fn migrate_to_3(tx: &Transaction<'_>, now: f64) -> Result<(), String> {
-    tx.execute_batch(
-        "ALTER TABLE session ADD COLUMN first_seen REAL;
-         ALTER TABLE session DROP COLUMN observation;
-         CREATE TABLE call (
-             key BLOB PRIMARY KEY,
-             session INTEGER NOT NULL REFERENCES session(id),
-             at REAL NOT NULL,
-             tokens TEXT NOT NULL
-         ) WITHOUT ROWID;
-         CREATE INDEX call_by_time ON call (at);
-         CREATE INDEX call_by_session ON call (session, at);
-         CREATE TABLE price (
-             model TEXT NOT NULL,
-             effective_from REAL NOT NULL,
-             captured_at REAL NOT NULL,
-             source TEXT NOT NULL,
-             name TEXT,
-             input REAL NOT NULL,
-             output REAL NOT NULL,
-             cache_read REAL,
-             cache_write REAL,
-             cache_write_1h REAL,
-             modes TEXT NOT NULL,
-             tiers TEXT NOT NULL,
-             PRIMARY KEY (model, effective_from)
-         ) WITHOUT ROWID;
-         ALTER TABLE bucket RENAME TO bucket_v2;
-         CREATE TABLE bucket (
-             session INTEGER NOT NULL REFERENCES session(id),
-             start REAL NOT NULL,
-             model TEXT NOT NULL,
-             mode TEXT NOT NULL,
-             tier INTEGER NOT NULL,
-             tokens TEXT NOT NULL,
-             count INTEGER NOT NULL,
-             calls INTEGER NOT NULL,
-             first_at REAL NOT NULL,
-             last_at REAL NOT NULL,
-             place TEXT NOT NULL,
-             PRIMARY KEY (session, start, model, mode, tier)
-         );
-         ALTER TABLE event RENAME TO event_v2;
-         DROP INDEX event_by_time;
-         DROP INDEX event_by_session;
-         CREATE TABLE event (
-             event_id TEXT PRIMARY KEY,
-             session INTEGER NOT NULL REFERENCES session(id),
-             occurred_at REAL NOT NULL,
-             captured_at REAL NOT NULL,
-             model TEXT NOT NULL,
-             mode TEXT NOT NULL,
-             tier INTEGER NOT NULL,
-             place TEXT NOT NULL,
-             tokens TEXT NOT NULL,
-             calls INTEGER NOT NULL
-         );
-         CREATE INDEX event_by_time ON event (occurred_at);
-         CREATE INDEX event_by_session ON event (session, occurred_at);",
-    )
-    .map_err(|e| e.to_string())?;
-    tx.execute("UPDATE session SET first_seen = ?1", [now])
-        .map_err(|e| e.to_string())?;
-
-    // Old buckets and the old raw window are carried through the same writes
-    // a booking makes, so a carried row is shaped exactly like a booked one;
-    // two old spellings of one model in one quarter hour merge there.
-    for old in old_rows(tx, "bucket_v2")? {
-        if let Some(booked) = old.carried() {
-            add_to_bucket(tx, old.session, &booked?, &old.place)?;
-        }
-    }
-    for old in old_rows(tx, "event_v2")? {
-        if let Some(booked) = old.carried() {
-            insert_event(tx, old.session, &booked?, &old.place)?;
-        }
-    }
-
-    tx.execute_batch(
-        "DROP TABLE bucket_v2;
-         DROP TABLE event_v2;
-         PRAGMA user_version = 3;",
-    )
-    .map_err(|e| e.to_string())
-}
-
-/// Schema 4: old rows schema 3 carried under a wrong key are re-keyed.
-///
-/// - kimi's had its agent's name put before the provider it already named
-///   (see [`legacy_migration::rekeyed`]), so one model stood under two keys,
-///   the old rows' and the calls' booked since.
-/// - a row booked before its agent named the model (see
-///   [`legacy_migration::unnamed`]) was carried under no model, and so went
-///   unpriced; it takes the model its session's next named row ran on — the
-///   previous one when none follows. A session that never named a model
-///   keeps it unnamed.
-///
-/// A re-keyed bucket merges into one already under its new key.
-///
-/// Schema 4 also begins the running totals ([`Tally`]): a remembered call
-/// keeps the model it was booked under, so a total can be set against the
-/// session's calls of its model, and `tally` remembers each total's last
-/// sighting. Calls remembered before now carry no model, so totals count
-/// from now on ([`TALLIES_SINCE`]).
-fn migrate_to_4(tx: &Transaction<'_>, now: f64) -> Result<(), String> {
-    tx.execute_batch(
-        "ALTER TABLE call ADD COLUMN model TEXT;
-         CREATE INDEX call_by_session_model ON call (session, model, at);
-         CREATE TABLE tally (
-             key BLOB PRIMARY KEY,
-             session INTEGER NOT NULL REFERENCES session(id),
-             began REAL NOT NULL,
-             at REAL NOT NULL,
-             tokens TEXT NOT NULL
-         ) WITHOUT ROWID;
-         CREATE INDEX tally_by_count ON tally (began, session);",
-    )
-    .map_err(|e| e.to_string())?;
-    set_meta(tx, TALLIES_SINCE, &now.to_string())?;
-    struct Bucket {
-        session: i64,
-        agent: String,
-        start: f64,
-        model: String,
-        mode: String,
-        tier: i64,
-        tokens: String,
-        count: i64,
-        calls: i64,
-        first_at: f64,
-        last_at: f64,
-        place: String,
-    }
-    let buckets: Vec<Bucket> = tx
-        .prepare(
-            "SELECT b.session, s.agent, b.start, b.model, b.mode, b.tier, b.tokens, b.count, b.calls,
-                    b.first_at, b.last_at, b.place
-               FROM bucket b JOIN session s ON s.id = b.session",
-        )
-        .map_err(|e| e.to_string())?
-        .query_map([], |r| {
-            Ok(Bucket {
-                session: r.get(0)?,
-                agent: r.get(1)?,
-                start: r.get(2)?,
-                model: r.get(3)?,
-                mode: r.get(4)?,
-                tier: r.get(5)?,
-                tokens: r.get(6)?,
-                count: r.get(7)?,
-                calls: r.get(8)?,
-                first_at: r.get(9)?,
-                last_at: r.get(10)?,
-                place: r.get(11)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    // Each session's named buckets, as re-keyed, by when they began.
-    let mut named: HashMap<i64, Vec<(f64, String)>> = HashMap::new();
-    for bucket in &buckets {
-        if !legacy_migration::unnamed(&bucket.agent, &bucket.model) {
-            let key = legacy_migration::rekeyed(&bucket.agent, &bucket.model).unwrap_or_else(|| bucket.model.clone());
-            named.entry(bucket.session).or_default().push((bucket.first_at, key));
-        }
-    }
-    for rows in named.values_mut() {
-        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-    }
-    let rekeyed = |agent: &str, session: i64, model: &str, at: f64, tokens: &TokenCounts, events: i64| -> Option<String> {
-        if !legacy_migration::unnamed(agent, model) {
-            return legacy_migration::rekeyed(agent, model);
-        }
-        if !legacy_migration::nameable(agent, model, tokens, events) {
-            return None;
-        }
-        let rows = named.get(&session)?;
-        rows.iter()
-            .find(|(first_at, _)| *first_at >= at)
-            .or_else(|| rows.last())
-            .map(|(_, key)| key.clone())
-    };
-    for bucket in &buckets {
-        let tokens: TokenCounts = from_json(&bucket.tokens)?;
-        let Some(to) = rekeyed(&bucket.agent, bucket.session, &bucket.model, bucket.first_at, &tokens, bucket.count) else {
-            continue;
-        };
-        tx.execute(
-            "DELETE FROM bucket WHERE session = ?1 AND start = ?2 AND model = ?3 AND mode = ?4 AND tier = ?5",
-            params![bucket.session, bucket.start, bucket.model, bucket.mode, bucket.tier],
-        )
-        .map_err(|e| e.to_string())?;
-        merge_into_bucket(
-            tx,
-            &BucketPart {
-                session: bucket.session,
-                start: bucket.start,
-                model: &to,
-                mode: &bucket.mode,
-                tier: bucket.tier.max(0) as u64,
-                tokens: &tokens,
-                count: bucket.count,
-                calls: bucket.calls,
-                first_at: bucket.first_at,
-                last_at: bucket.last_at,
-                place: &bucket.place,
-            },
-        )?;
-    }
-
-    struct Event {
-        event_id: String,
-        agent: String,
-        session: i64,
-        model: String,
-        at: f64,
-        tokens: String,
-    }
-    let events: Vec<Event> = tx
-        .prepare(
-            "SELECT e.event_id, s.agent, e.session, e.model, e.occurred_at, e.tokens
-               FROM event e JOIN session s ON s.id = e.session",
-        )
-        .map_err(|e| e.to_string())?
-        .query_map([], |r| {
-            Ok(Event {
-                event_id: r.get(0)?,
-                agent: r.get(1)?,
-                session: r.get(2)?,
-                model: r.get(3)?,
-                at: r.get(4)?,
-                tokens: r.get(5)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    for Event { event_id, agent, session, model, at, tokens } in &events {
-        if let Some(to) = rekeyed(agent, *session, model, *at, &from_json(tokens)?, 1) {
-            tx.execute("UPDATE event SET model = ?1 WHERE event_id = ?2", params![to, event_id])
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    tx.execute_batch("PRAGMA user_version = 4;").map_err(|e| e.to_string())
-}
-
-/// A schema-2 bucket or raw event, as the schema-3 migration reads it.
-struct OldRow {
-    event_id: String,
-    session: i64,
-    agent: String,
-    session_id: String,
-    occurred_at: f64,
-    captured_at: f64,
-    model: Option<String>,
-    place: String,
-    tokens: String,
-    count: i64,
-    calls: i64,
-}
-
-impl OldRow {
-    /// This row as a schema-3 booking — None when it carried no tokens (a
-    /// row that only carried a price has nothing left to say).
-    fn carried(&self) -> Option<Result<Booked, String>> {
-        let tokens = match from_json(&self.tokens) {
-            Ok(tokens) => legacy_migration::canonical_tokens(&self.agent, &tokens),
-            Err(e) => return Some(Err(e)),
-        };
-        if tokens.billed() <= 0.0 {
-            return None;
-        }
-        Some(from_json::<Place>(&self.place).map(|place| Booked {
-            agent: self.agent.clone(),
-            session_id: self.session_id.clone(),
-            event_id: self.event_id.clone(),
-            occurred_at: self.occurred_at,
-            priced_at: self.occurred_at,
-            captured_at: self.captured_at,
-            model: legacy_migration::booked_model(&self.agent, self.model.as_deref().unwrap_or("")),
-            mode: String::new(),
-            tier: 0,
-            place,
-            tokens,
-            count: self.count,
-            calls: self.calls,
-        }))
-    }
-}
-
-/// Every row of a schema-2 table (`bucket_v2` or `event_v2`). A bucket is
-/// read at its latest instant, which lies inside its quarter hour.
-fn old_rows(tx: &Transaction<'_>, table: &str) -> Result<Vec<OldRow>, String> {
-    let sql = match table {
-        "bucket_v2" => {
-            "SELECT 'bucket', b.session, s.agent, s.session_id, b.last_at, b.last_at, b.model,
-                    b.place, b.tokens, b.count, b.calls
-               FROM bucket_v2 b JOIN session s ON s.id = b.session ORDER BY b.last_at"
-        }
-        "event_v2" => {
-            "SELECT e.event_id, e.session, s.agent, s.session_id, e.occurred_at, e.captured_at, e.model,
-                    e.place, e.tokens, 1, e.calls
-               FROM event_v2 e JOIN session s ON s.id = e.session ORDER BY e.occurred_at"
-        }
-        other => return Err(format!("no schema-2 table {other}")),
-    };
-    let mut stmt = tx.prepare(sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(OldRow {
-                event_id: r.get(0)?,
-                session: r.get(1)?,
-                agent: r.get(2)?,
-                session_id: r.get(3)?,
-                occurred_at: r.get(4)?,
-                captured_at: r.get(5)?,
-                model: r.get(6)?,
-                place: r.get(7)?,
-                tokens: r.get(8)?,
-                count: r.get(9)?,
-                calls: r.get(10)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1923,180 +1439,5 @@ mod tests {
         let state = s.catalogue_state().unwrap();
         assert_eq!(state.etag.as_deref(), Some("W/\"2\""));
         assert_eq!(state.checked_at, Some(NOW + 2.0 * DAY));
-    }
-
-    #[test]
-    fn a_schema_2_store_is_carried_into_schema_3_in_canonical_classes() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate_to_1(&conn).unwrap();
-        migrate_to_2(&conn, 1.0).unwrap();
-        let place_json = to_json(&place("pane-1")).unwrap();
-        conn.execute_batch(
-            "INSERT INTO session (id, agent, session_id, observation) VALUES
-                 (1, 'claude', 'c1', '{}'), (2, 'codex', 'x1', '{}'), (3, 'claude', 'c2', '{}');",
-        )
-        .unwrap();
-        let bucket = |session: i64, start: f64, model: &str, tokens: &str, pico: i64| {
-            conn.execute(
-                "INSERT INTO bucket (session, start, model, tokens, cost_pico, cost_events, count, calls, first_at, last_at, place)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 1, 1, ?2, ?2, ?6)",
-                params![session, start, model, tokens, pico, place_json],
-            )
-            .unwrap();
-        };
-        bucket(1, DAY, "Opus 5.5 (1M context)", r#"{"input":10,"output":20,"cacheRead":300,"cacheWrite":40}"#, 5_000_000_000_000);
-        bucket(1, DAY, "claude-opus-5-5", r#"{"input":1,"output":2}"#, 0);
-        bucket(1, 2.0 * DAY, "", r#"{}"#, 7_000_000_000_000);
-        bucket(2, DAY, "gpt-6.1-sol xhigh", r#"{"input":1000,"output":10,"cacheRead":900,"reasoning":4}"#, 0);
-        conn.execute(
-            "INSERT INTO event (event_id, session, occurred_at, captured_at, model, place, tokens, cost_usd, calls)
-             VALUES ('usage-1', 3, ?1, ?1, 'Sonnet 5.5', ?2, '{\"input\":5,\"output\":6}', 0.5, 1)",
-            params![NOW - 1000.0, place_json],
-        )
-        .unwrap();
-        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
-
-        let tx = conn.transaction().unwrap();
-        migrate_to_3(&tx, NOW).unwrap();
-        tx.commit().unwrap();
-        let s = UsageStore::init(conn, NOW).unwrap();
-
-        let first_seen: f64 = s.conn.query_row("SELECT first_seen FROM session WHERE id = 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(first_seen, NOW, "an old session is first seen by the call ledger at the migration");
-        let rows = s.ledger(NOW).unwrap().rows;
-        let opus: Vec<_> = rows.iter().filter(|r| r.model.as_deref() == Some("anthropic/claude-opus-5-5")).collect();
-        assert_eq!(opus.len(), 1, "two spellings of one model in one bucket merge");
-        assert_eq!(opus[0].tokens.input, Some(11.0));
-        assert_eq!(opus[0].tokens.total, Some(373.0));
-        assert_eq!(opus[0].count, 2);
-        assert!(rows.iter().all(|r| r.model.as_deref() != Some("anthropic/")), "a price-only row is dropped");
-        let codex = rows.iter().find(|r| r.agent == "codex").unwrap();
-        assert_eq!(codex.model.as_deref(), Some("openai/gpt-6.1-sol"));
-        assert_eq!(codex.tokens.input, Some(100.0), "codex input loses its cached prefix");
-        let sonnet = rows.iter().find(|r| r.event_id == "usage-1").unwrap();
-        assert_eq!(sonnet.model.as_deref(), Some("anthropic/claude-sonnet-5-5"));
-        assert!(rows.iter().all(|r| r.cost_basis == CostBasis::Unpriced), "no money survives the migration; the journal prices");
-
-        let mut s = s;
-        let mut reread = UsageCall {
-            id: "msg_already_in_old_buckets".into(),
-            at: NOW - 1000.0,
-            provider: "anthropic".into(),
-            model: "claude-opus-5-5".into(),
-            mode: None,
-            tokens: CallTokens { input: 10.0, ..CallTokens::default() },
-            tally: None,
-        };
-        let b = CallBatch { agent: "claude".into(), session_id: "c1".into(), first_seen: 0.0, place: place("pane-1"), calls: vec![reread.clone()] };
-        assert!(s.book(&b, NOW + 1000.0).unwrap().is_empty(), "a transcript re-read after the upgrade does not book the old buckets' usage again");
-        reread.id = "msg_after_upgrade".into();
-        reread.at = NOW + 500.0;
-        let b = CallBatch { calls: vec![reread], ..b };
-        assert_eq!(s.book(&b, NOW + 1000.0).unwrap().len(), 1);
-    }
-
-    /// A store as a schema-3 build left it.
-    fn schema_3() -> Connection {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate_to_1(&conn).unwrap();
-        migrate_to_2(&conn, 1.0).unwrap();
-        let tx = conn.transaction().unwrap();
-        migrate_to_3(&tx, 1.0).unwrap();
-        tx.commit().unwrap();
-        conn
-    }
-
-    #[test]
-    fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() {
-        struct Old {
-            conn: Connection,
-        }
-        let s = Old { conn: schema_3() };
-        s.conn
-            .execute_batch(
-                "INSERT INTO session (id, agent, session_id, first_seen) VALUES
-                     (1, 'kimi', 'k1', 0), (2, 'opencode', 'o1', 0), (3, 'claude', 'c1', 0), (4, 'claude', 'c2', 0);",
-            )
-            .unwrap();
-        let bucket_at = |session: i64, start: f64, model: &str, tokens: &str, first: f64, last: f64, pane: &str| {
-            s.conn
-                .execute(
-                    "INSERT INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
-                     VALUES (?1, ?2, ?3, '', 0, ?4, 1, 1, ?5, ?6, ?7)",
-                    params![session, start, model, tokens, first, last, to_json(&place(pane)).unwrap()],
-                )
-                .unwrap();
-        };
-        let bucket = |session: i64, model: &str, tokens: &str, first: f64, last: f64, pane: &str| {
-            bucket_at(session, DAY, model, tokens, first, last, pane);
-        };
-        bucket(1, "kimi/kimi-code/k3", r#"{"input":10,"output":1}"#, DAY + 10.0, DAY + 20.0, "pane-old");
-        bucket(1, "kimi-code/k3", r#"{"input":5,"cacheRead":7}"#, DAY + 5.0, DAY + 30.0, "pane-new");
-        bucket(1, "kimi/kimi-code/kimi-for-coding", r#"{"input":4}"#, DAY + 1.0, DAY + 2.0, "pane-old");
-        bucket(2, "opencode/glm-5.3", r#"{"input":3}"#, DAY, DAY, "pane-1");
-        // claude's first reports, before it named its model, then the model.
-        bucket(3, "anthropic/", r#"{"cacheRead":100}"#, DAY + 1.0, DAY + 2.0, "pane-1");
-        bucket(3, "anthropic/claude-fable-5-1", r#"{"cacheRead":50}"#, DAY + 3.0, DAY + 4.0, "pane-1");
-        bucket_at(3, 2.0 * DAY, "anthropic/claude-opus-5-5", r#"{"cacheRead":20}"#, 2.0 * DAY, 2.0 * DAY, "pane-1");
-        bucket_at(3, 3.0 * DAY, "anthropic/", r#"{"cacheRead":9}"#, 3.0 * DAY, 3.0 * DAY, "pane-1");
-        // A counter's first sighting, booked as one figure: no call.
-        bucket_at(3, 0.5 * DAY, "anthropic/", r#"{"cacheRead":5000000}"#, 0.5 * DAY, 0.5 * DAY, "pane-1");
-        bucket(4, "anthropic/", r#"{"cacheRead":1}"#, DAY, DAY, "pane-2");
-        s.conn
-            .execute(
-                "INSERT INTO event (event_id, session, occurred_at, captured_at, model, mode, tier, place, tokens, calls)
-                 VALUES ('e1', 1, ?1, ?1, 'kimi/kimi-code/kimi-for-coding', '', 0, ?2, '{\"input\":2}', 1)",
-                params![NOW - 1000.0, to_json(&place("pane-old")).unwrap()],
-            )
-            .unwrap();
-        let s = UsageStore::init(s.conn, NOW).unwrap();
-        let version: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
-        let models: Vec<(i64, f64, String, String)> = s
-            .conn
-            .prepare("SELECT session, start, model, tokens FROM bucket ORDER BY session, start, model")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        let models: Vec<(i64, f64, &str, Option<f64>)> = models
-            .iter()
-            .map(|(session, start, model, tokens)| {
-                (*session, *start / DAY, model.as_str(), from_json::<TokenCounts>(tokens).unwrap().cache_read)
-            })
-            .collect();
-        assert_eq!(
-            &models[..3],
-            &[(1, 1.0, "kimi-code/k3", Some(7.0)), (1, 1.0, "kimi-code/kimi-for-coding", None), (2, 1.0, "opencode/glm-5.3", None)],
-            "one key per kimi model; another agent's key stands"
-        );
-        assert_eq!(
-            &models[3..],
-            &[
-                (3, 0.5, "anthropic/", Some(5_000_000.0)),
-                (3, 1.0, "anthropic/claude-fable-5-1", Some(150.0)),
-                (3, 2.0, "anthropic/claude-opus-5-5", Some(20.0)),
-                (3, 3.0, "anthropic/claude-opus-5-5", Some(9.0)),
-                (4, 1.0, "anthropic/", Some(1.0)),
-            ],
-            "an unnamed row takes its session's next named model, the last one after it, none in a session that named \
-             none, and a lump bigger than any call stays unnamed"
-        );
-        let (tokens, counts, span, place): (String, (i64, i64), (f64, f64), String) = s
-            .conn
-            .query_row(
-                "SELECT tokens, count, calls, first_at, last_at, place FROM bucket WHERE model = 'kimi-code/k3'",
-                [],
-                |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?), (r.get(3)?, r.get(4)?), r.get(5)?)),
-            )
-            .unwrap();
-        let tokens: TokenCounts = from_json(&tokens).unwrap();
-        assert_eq!((tokens.input, tokens.output, tokens.cache_read), (Some(15.0), Some(1.0), Some(7.0)));
-        assert_eq!(counts, (2, 2), "the merged bucket counts both rows' events and calls");
-        assert_eq!(span, (DAY + 5.0, DAY + 30.0), "its span covers both");
-        assert_eq!(from_json::<Place>(&place).unwrap().pane_id, "pane-new", "it stays where the session was last");
-        let event: String = s.conn.query_row("SELECT model FROM event WHERE event_id = 'e1'", [], |r| r.get(0)).unwrap();
-        assert_eq!(event, "kimi-code/kimi-for-coding");
     }
 }

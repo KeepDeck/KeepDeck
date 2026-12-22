@@ -187,7 +187,7 @@ pub enum NoBackup {
 }
 
 /// A caller waiting for an answer, by a number of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ask(pub u64);
 
 /// One change of the store, whole or not at all.
