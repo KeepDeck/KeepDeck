@@ -29,7 +29,7 @@ use crate::domain::jumps::{self, Refusal};
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::{Listed, Measure, ViewId};
 use crate::domain::packing::{
-    Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
+    Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS, MAX_RESERVED_BYTES,
 };
 use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
 use crate::domain::reads;
@@ -1594,6 +1594,58 @@ fn a_write_wake_for_no_waiting_request_decides_nothing() {
         "the window's continuation"
     );
     assert!(inbound.try_recv().is_err(), "and nothing else");
+}
+
+/// The budget wakes a request once: a screen that falls while A answers its
+/// wake answers nothing, and A's request would stand before the other
+/// terminal's, too large to pass beside it, for as long as A is open. The fall
+/// gives it up, and the other is woken with nothing more told to A.
+#[test]
+fn a_screen_fallen_as_its_write_was_woken_lets_the_other_terminal_s_request_go() {
+    let mut waiting = write_waiting();
+    // The other terminal lets all go: A's write, alone in the queue, is woken,
+    // and its wake is taken as the run loop takes it.
+    waiting.packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    waiting.held.clear();
+    let WriteWaiting {
+        feeder,
+        packer,
+        woken,
+        ..
+    } = &mut waiting;
+    let mut replies = Vec::new();
+    feeder.ahead.take(&mut replies, false);
+    assert!(
+        matches!(replies[..], [Inbound::Wake(Kind::Write)]),
+        "A's one wake"
+    );
+    // Nothing is reserved, so a job of any size passes, but not beside A's.
+    let large = || {
+        packer.reserve(
+            PACKER_OF_ALL,
+            Kind::Packing,
+            MAX_RESERVED_BYTES + 1,
+            WaitPriority::Background,
+        )
+    };
+    assert!(large().is_none(), "A's share is kept for it");
+    assert!(packer.is_waiting(PACKER_OF_ALL, Kind::Packing));
+    assert!(woken.try_recv().is_err(), "the other is not woken yet");
+
+    let mut answering = false;
+    let flow = feeder.guarded(|feeder| {
+        answering = feeder.window_write_wake();
+        panic!("the screen falls, as this test asks")
+    });
+    assert!(flow == Flow::On, "A lives on");
+    assert!(answering, "A's request was being answered");
+    assert!(feeder.screen.is_none(), "fallen");
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "A's request is given up in the fall"
+    );
+    assert_eq!(woken.try_recv(), Ok(Kind::Packing), "the other is woken");
+    assert!(large().is_some(), "and granted what it asked for");
 }
 
 #[test]
