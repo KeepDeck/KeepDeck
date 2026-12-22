@@ -15,6 +15,7 @@ import { useDragManager, type DragPoint } from "../../ui/dragManager";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   BOARD_ORDER,
@@ -33,6 +34,7 @@ import {
   stepRow,
   tasksKey,
   walksRows,
+  withdrawnRefusal,
   type TasksKey,
   type ArtifactsRegistry,
   type DragState,
@@ -370,8 +372,13 @@ export function useActRefusal({ task, team, composing }: Place) {
     tell(result.ok ? { type: "done" } : { type: "refused", refusal: { ...touched, why: result.why } });
     return result;
   }, []);
+  /** Changes the board withdrew after they were taken. */
+  const withdrawn = useCallback((notices: readonly Notice[]) => {
+    const refusal = withdrawnRefusal(notices);
+    if (refusal !== null) tell({ type: "refused", refusal });
+  }, []);
   const dismiss = useCallback(() => tell({ type: "dismissed" }), []);
-  return { refusal: held.refusal, act, dismiss };
+  return { refusal: held.refusal, act, withdrawn, dismiss };
 }
 
 /** One send at a time (`createOneSend`), for as long as the dialog is up;

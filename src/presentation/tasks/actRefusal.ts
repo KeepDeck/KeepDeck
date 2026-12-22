@@ -4,6 +4,9 @@
  * One is held: a person does one thing at a time.
  */
 import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
+import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { PaletteKind } from "./picks";
 import { PERSON, notAppliedWords } from "./refusalWords";
@@ -18,7 +21,9 @@ export type NotDone =
   | { kind: "artifact-not-opened" }
   | { kind: "id-not-copied" }
   /** A task's number, into the input line of `to`'s agent. */
-  | { kind: "not-typed"; to: string };
+  | { kind: "not-typed"; to: string }
+  /** Taken, and withdrawn once the board had read itself again. */
+  | { kind: "withdrawn"; asked: AskedAct; refusal: Refusal };
 
 /** What an act answered: done, or why not. */
 export type Written = { ok: true } | { ok: false; why: NotDone };
@@ -63,6 +68,16 @@ export type RefusalEvent =
   | { type: "dismissed" }
   /** Where the person is now. */
   | { type: "at"; place: Place };
+
+/** What the dialog says of `notices`: the person's own change, the last of
+ * them. An agent's is not theirs to mend. A task it made is gone, and named
+ * like any other: the form may be up for the next one. */
+export function withdrawnRefusal(notices: readonly Notice[]): ActRefusal | null {
+  const own = notices.filter(({ by }) => by.kind === "person");
+  if (own.length === 0) return null;
+  const { tasks, asked, refusal } = own[own.length - 1];
+  return { act: "task", taskId: tasks[0] ?? null, field: asked.kind === "move" ? "status" : null, why: { kind: "withdrawn", asked, refusal } };
+}
 
 /** What is held after `event`: a refusal goes with the place it was read at,
  * with its ×, and with the next act done. One that comes after the person

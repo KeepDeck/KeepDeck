@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
@@ -116,6 +117,19 @@ describe("a refusal, said to its reader", () => {
   it("begins an act's other ends as its reader meets them", () => {
     expect(notAppliedWords({ kind: "not-sent" }, PERSON)).toBe("The board did not get this — nothing was done; try again");
     expect(notAppliedWords({ kind: "not-sent" }, AGENT)).toBe("the board did not get this — nothing was done; try again");
+  });
+
+  it("say what was withdrawn after it was taken, and why", () => {
+    const said: Record<AskedAct["kind"], [AskedAct, string]> = {
+      move: [{ kind: "move", to: "done" }, "The move to Done"],
+      edit: [{ kind: "edit" }, "The change"],
+      create: [{ kind: "create" }, "The new task"],
+      duplicate: [{ kind: "duplicate" }, "The copy"],
+      transfer: [{ kind: "transfer" }, "The move to another team"],
+    };
+    for (const [asked, what] of Object.values(said)) {
+      expect(notAppliedWords({ kind: "withdrawn", asked, refusal: { kind: "unknown-task", id: "task-9" } }, PERSON)).toBe(`${what} was withdrawn — no such task: task-9`);
+    }
   });
 });
 

@@ -6,6 +6,7 @@
  * them through it. A phrase has one core. Its reader changes the first
  * letter, the names of the statuses, and where it sends them to look.
  */
+import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
@@ -17,7 +18,7 @@ import { sentence } from "../sentence";
 import type { NotDone } from "./actRefusal";
 import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { taskKeysIn } from "./taskKeys";
-import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence } from "./words";
+import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
 
 /** Whom the words are for. */
 export type Reader = { kind: "person" } | { kind: "agent" };
@@ -45,7 +46,11 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
 
 /** Either refusal a board hands over: its own, or its rules'. */
 export function refusalWords(refusal: Refusal, reader: Reader): string {
-  return begun(isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader), reader);
+  return begun(eitherWords(refusal, reader), reader);
+}
+
+function eitherWords(refusal: Refusal, reader: Reader): string {
+  return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader);
 }
 
 /** The first letter as its reader meets it: a line of its own for a person,
@@ -110,6 +115,24 @@ export function notAppliedWords(why: NotDone, reader: Reader): string {
       return begun("the id was not copied — try again; the log says why", reader);
     case "not-typed":
       return begun(`nothing was typed for ${why.to} — its agent takes no input now`, reader);
+    case "withdrawn":
+      return begun(`${askedNoun(why.asked)} was withdrawn — ${eitherWords(why.refusal, reader)}`, reader);
+  }
+}
+
+/** What was asked for, as a thing that can be taken back. */
+function askedNoun(asked: AskedAct): string {
+  switch (asked.kind) {
+    case "move":
+      return `the move ${toStatusWords(asked.to)}`;
+    case "edit":
+      return "the change";
+    case "create":
+      return "the new task";
+    case "duplicate":
+      return "the copy";
+    case "transfer":
+      return "the move to another team";
   }
 }
 

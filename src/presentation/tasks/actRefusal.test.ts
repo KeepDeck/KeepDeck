@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { refusalAfter, refusalView, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
+import { refusalAfter, refusalView, withdrawnRefusal, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
 
 const ON_TASK: Place = { task: "task-1", team: "team-1", composing: false };
 const WHY = { kind: "refused", refusal: { kind: "self-blocker" } } as const;
@@ -27,6 +28,23 @@ describe("a refusal the dialog holds", () => {
     const late = refusalAfter(moved, { type: "refused", refusal: onTask() });
     expect(refusalAfter(late, { type: "at", place: { ...ON_TASK, task: "task-2" } }).refusal).toEqual(onTask());
     expect(refusalAfter(late, { type: "at", place: ON_TASK }).refusal).toBeNull();
+  });
+});
+
+describe("a change withdrawn", () => {
+  const notice = (over: Partial<Notice>): Notice => ({ id: 1, rev: 2, tasks: ["task-1"], by: { kind: "person" }, asked: { kind: "move", to: "done" }, refusal: { kind: "self-blocker" }, ...over });
+
+  it("is said as a refusal when it was the person's own, the last of several, at the status of a move", () => {
+    const byAgent = notice({ id: 3, tasks: ["task-9"], by: { kind: "role", address: "impl-1" } });
+    expect(withdrawnRefusal([notice({ tasks: ["task-8"] }), notice({ id: 2 }), byAgent])).toEqual({
+      act: "task",
+      taskId: "task-1",
+      field: "status",
+      why: { kind: "withdrawn", asked: { kind: "move", to: "done" }, refusal: { kind: "self-blocker" } },
+    });
+    expect(withdrawnRefusal([byAgent])).toBeNull();
+    // A task that never was is told by its number, not in the form.
+    expect(withdrawnRefusal([notice({ asked: { kind: "create" } })])).toMatchObject({ act: "task", taskId: "task-1", field: null });
   });
 });
 

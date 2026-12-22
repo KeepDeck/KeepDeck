@@ -329,7 +329,14 @@ export function useBoardDialog(
   const posture = useBoardPosture(boardFolds, teamId);
   // The task they opened, by the router: a card gone while its board is read
   // again is not one put away.
-  const { refusal, act, dismiss } = useActRefusal({ task: focus, team: teamId, composing });
+  const { refusal, act, withdrawn, dismiss } = useActRefusal({ task: focus, team: teamId, composing });
+  useEffect(
+    () =>
+      feed.listen((landed) => {
+        if (landed.kind === "withdrawn" && landed.ws === workspaceId) withdrawn(landed.notices);
+      }),
+    [feed, workspaceId, withdrawn],
+  );
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
     onScreen.current = teamId;

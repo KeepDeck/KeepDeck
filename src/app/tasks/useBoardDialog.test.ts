@@ -635,6 +635,25 @@ describe("the board dialog over the feed", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
   });
 
+  it("says the person's own change withdrawn after it was taken where a refused one is said, and no agent's", () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    const asked = { kind: "move", to: "done" } as const;
+    const refusal = { kind: "unknown-task", id: "task-1" } as const;
+    const taken = { id: 1, rev: 2, tasks: ["task-1"], asked, refusal };
+    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "role", address: "impl-1" } }] });
+    expect(dialog().refusal).toBeNull();
+    send({ kind: "withdrawn", ws: "ws-2", life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    expect(dialog().refusal).toBeNull();
+    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "status", why: { kind: "withdrawn", asked, refusal } });
+    // It goes with the place it was read at, as any refusal does.
+    act(() => dialog().select("task-2"));
+    expect(dialog().refusal).toBeNull();
+  });
+
   it("tells whoever runs the board: the number typed, then their pane — and not taken there, the card stays and says so", async () => {
     const { feed, send, panes, warn } = mounted();
     act(() => feed.switched(true));
