@@ -274,7 +274,7 @@ export function TaskRowLine({
       )}
       {line.epic && (
         <span className="tasks__epic-progress" {...pictureProps(line.epic.label)}>
-          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className="tasks__epic-bar" />
+          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className={line.barClassName} />
           {line.epic.count}
         </span>
       )}
@@ -291,7 +291,7 @@ function BlockerSignFace({ sign }: { sign: BlockerSign }) {
   return (
     <>
       {sign.ring && <StatusRing {...sign.ring} />}
-      {sign.text}
+      <span className={sign.wordsClassName ?? undefined}>{sign.text}</span>
     </>
   );
 }

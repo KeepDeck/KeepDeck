@@ -7,7 +7,8 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { IDLE, NO_QUERY, listViewOf } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
-import { TaskList } from "./TaskList";
+import { taskRowViewOf } from "../../presentation/tasks/taskRowView";
+import { TaskList, TaskRowLine } from "./TaskList";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
 
@@ -114,6 +115,29 @@ describe("TaskList", () => {
     act(() => sign.click());
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("task-1");
     expect(host.querySelector(".tasks__row-label")?.getAttribute("title")).toBe("docs");
+  });
+
+  it("the row in flight says what the row does: its labels, cut with an ellipsis, and its signs' words", () => {
+    const { tasks, board } = waiting();
+    const held = present(tasks.find((task) => task.head.id === "task-2"), "task-2");
+    const line = taskRowViewOf({ ...held, head: { ...held.head, labels: ["docs"] } }, board, 100_000);
+    act(() => root.render(createElement(TaskRowLine, { line })));
+    expect(host.querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
+    expect(host.querySelector(".tasks__row-label .kd-one-line")?.textContent).toBe("docs");
+    expect(host.querySelector("button")).toBeNull();
+    // On the list's own row alike, where they are controls.
+    drawn(waiting());
+    expect(host.querySelector("button.tasks__row-label .kd-one-line")?.textContent).toBe("docs");
+  });
+
+  it("marks what a narrow row leaves out as the view says", () => {
+    const { tasks, board } = waiting();
+    const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000);
+    const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done" };
+    const line = { ...view, epic, barClassName: "the-bar", blockerSigns: view.blockerSigns.map((sign) => ({ ...sign, wordsClassName: "the-words" })) };
+    act(() => root.render(createElement(TaskRowLine, { line })));
+    expect(host.querySelector(".tasks__epic-progress .the-bar")).not.toBeNull();
+    expect(host.querySelector(".tasks__tag--blocking .the-words")?.textContent).toBe("waits on task-1");
   });
 
   it("names its group to a drop from the pinned heading as the group does, and keeps it the pointer's alone", () => {

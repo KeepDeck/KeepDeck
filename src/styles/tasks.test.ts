@@ -132,6 +132,13 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(css, ".tasks__epic-task .tasks__row-who")["max-width"]).toBe("33%");
   });
 
+  it("a row too narrow for all an epic can carry leaves the spare parts out, asked of the row itself", () => {
+    // 450px of title and what an epic with both signs sets beside it (522px).
+    const css = readStyles("tasks.css");
+    expect(ruleBody(css, ".tasks__row").container).toBe("tasks-row / inline-size");
+    expect(css).toMatch(/@container tasks-row \(max-width: 972px\) \{\s*\.tasks__row-spare \{\s*display: none;\s*\}\s*\}/);
+  });
+
   it("a tag of the open task is never wider than its row, and its words wrap to the two lines they are given", () => {
     const row = mount("tasks__chips");
     const tag = document.createElement("span");

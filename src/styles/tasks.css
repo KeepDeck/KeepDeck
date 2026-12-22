@@ -342,6 +342,8 @@
    measures each row). Everything beside the title stands on its FIRST
    line: one line height (18px) for every part, tops aligned. */
 .tasks__row {
+  /* Named, so the rule below answers to the row, the one in flight too. */
+  container: tasks-row / inline-size;
   position: relative;
   display: flex;
   align-items: flex-start;
@@ -547,7 +549,20 @@
 
 .tasks__row .kd-tag .status-ring-box {
   height: calc(var(--tasks-row-line) - 2px);
-  margin-right: 3px;
+}
+
+.tasks__row .kd-tag .status-ring-box + span {
+  margin-left: 3px;
+}
+
+/* An epic with both blockers' signs carries more than the 420px kept
+   beside its title (--tasks-row-open): some 522px with the bar and the
+   resolved sign's words. Where the row has no room for them and the
+   title's 450px, it leaves both out: the count and the ring stay. */
+@container tasks-row (max-width: 972px) {
+  .tasks__row-spare {
+    display: none;
+  }
 }
 
 /* A line of a blockers' tip: one blocker. */

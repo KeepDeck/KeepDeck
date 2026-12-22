@@ -28,6 +28,8 @@ export interface TaskRowView {
   blockerSigns: BlockerSign[];
   /** An epic's mark and how far it has come; null for work. */
   epic: EpicMarkView | null;
+  /** The classes of the epic's bar in the row. */
+  barClassName: string;
 }
 
 /** What says a row is an epic: its chip, and its progress as a count and
@@ -106,6 +108,8 @@ export interface BlockerSign {
    * done ring reads as a blocker closed, not as a task cancelled. */
   ring: StatusRingProps | null;
   className: string;
+  /** Its words' own class, or null. */
+  wordsClassName: string | null;
   tip: { head: string; lines: string[] };
   /** The tip whole, for a reader. */
   label: string;
@@ -128,6 +132,7 @@ function blockerSignsOf(blockers: readonly TaskHead[], open: readonly TaskStatus
         text: kind === "open" ? `waits on ${named}` : named,
         ring: kind === "open" ? null : statusMark(first.status),
         className: first.className,
+        wordsClassName: null,
         tip,
         label: `${tip.head}: ${tip.lines.join(", ")}`,
       },
@@ -165,6 +170,12 @@ export function statusMark(status: TaskStatus): StatusRingProps {
   return { ...statusRing(status), decorative: true };
 }
 
+/** What a row carrying all it can — an epic with both signs — leaves out
+ * where the list is narrow, so its title is still read (tasks.css): only
+ * what it says another way. The bar beside its count, and the words of the
+ * resolved sign beside its ring, told whole by its tip. */
+const ROW_SPARE = "tasks__row-spare";
+
 /** One task as a list row says it, over what the board publishes: its
  * blockers named by its facts, each found on `board` (one that is not is
  * neither named nor counted), and an epic's mark
@@ -172,6 +183,8 @@ export function statusMark(status: TaskStatus): StatusRingProps {
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): TaskRowView {
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
+  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open);
+  const full = epic !== null && signs.length === 2;
   return {
     id: task.id,
     title: task.title,
@@ -182,7 +195,8 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): Ta
     assignee: task.assignee ?? POOL_LABEL,
     age: formatAge(task.updated, now),
     ring: statusRing(task.status),
-    blockerSigns: blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open),
+    blockerSigns: full ? signs.map((sign) => (sign.kind === "resolved" ? { ...sign, wordsClassName: ROW_SPARE } : sign)) : signs,
     epic,
+    barClassName: full ? `tasks__epic-bar ${ROW_SPARE}` : "tasks__epic-bar",
   };
 }

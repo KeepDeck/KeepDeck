@@ -19,6 +19,24 @@ describe("a row over what the board publishes", () => {
     expect(row.blockerSigns.map((sign) => sign.text)).toEqual(["waits on task-1"]);
   });
 
+  it("leaves out of a narrow row only what it says another way, and only of an epic with both blockers' signs", () => {
+    // The last life's board: `held` waits on one task still open and one that is not.
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    const tasks = Object.values(board.tasks);
+    const idOf = (open: boolean) => present(tasks.find((task) => board.facts.open.includes(task.head.status) === open), `a task ${open ? "open" : "closed"}`).head.id;
+    const rowOf = (kind: "epic" | "task", blockedBy: string[]) => {
+      const { epicTasks } = present(taskByKey(heldAt(3, 4).board, "task-6"), "the epic").facts;
+      const task = present(tasks[0], "a task");
+      const row = taskRowViewOf({ head: { ...task.head, kind }, facts: { ...task.facts, blockedBy, epicTasks: kind === "epic" ? epicTasks : null } }, board, NOW);
+      return [row.barClassName, ...row.blockerSigns.map((sign) => sign.wordsClassName)];
+    };
+    const [open, closed] = [idOf(true), idOf(false)];
+    expect(rowOf("epic", [open, closed])).toEqual(["tasks__epic-bar tasks__row-spare", null, "tasks__row-spare"]);
+    expect(rowOf("epic", [open])).toEqual(["tasks__epic-bar", null]);
+    expect(rowOf("epic", [closed])).toEqual(["tasks__epic-bar", null]);
+    expect(rowOf("task", [open, closed])).toEqual(["tasks__epic-bar", null, null]);
+  });
+
   it("marks an epic by how its tasks stand, as the board counts them", () => {
     // Life 3: the epic task-6 holds task-1, to do at 4 and done at 10.
     const at = (version: number) => {
@@ -78,6 +96,7 @@ describe("a row's blockers, folded into two signs at most", () => {
         text: "waits on task-2",
         ring: null,
         className: "kd-tag kd-tag--outline tasks__tag--blocking",
+        wordsClassName: null,
         tip: { head: "Waits on", lines: ["task-2 · to do"] },
         label: "Waits on: task-2 · to do",
       },
@@ -103,6 +122,7 @@ describe("a row's blockers, folded into two signs at most", () => {
         text: "task-8 +1",
         ring: statusMark("done"),
         className: "kd-tag kd-tag--outline tasks__tag--resolved",
+        wordsClassName: null,
         tip: { head: "Resolved — holds nothing", lines: ["task-8 · done", "task-3 · cancelled"] },
         label: "Resolved — holds nothing: task-8 · done, task-3 · cancelled",
       },
