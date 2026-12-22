@@ -2752,6 +2752,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             };
             for row in next.rows.values_mut() {
                 row.taking = None;
+                row.opening = None;
                 row.unreadable = false;
                 // No height is counted any more.
                 row.jump = None;

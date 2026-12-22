@@ -4394,3 +4394,47 @@ fn a_freed_terminal_releases_only_the_views_not_let_go() {
         [Effect::Release(W), Effect::Release(X)]
     );
 }
+
+/// A click waits for a record as the screen falls: the fall itself answers it,
+/// with no link, and withdraws the request for its text. What the record's
+/// read comes to after answers nothing more.
+#[test]
+fn a_click_waiting_for_its_text_is_answered_with_no_link_as_the_screen_falls() {
+    let mut views = showing(&[V, W]);
+    let click = opening::ClickId(7);
+    on(&mut views, Event::Clicked { view: V, click });
+    let came = opening::Came::Missing(NEED.reserve);
+    let waits = Event::LinkCame {
+        view: V,
+        click,
+        came,
+    };
+    let effects = on(&mut views, waits);
+    let request = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::ReadText { request, .. } => Some(*request),
+            _ => None,
+        })
+        .expect("the click's text asked for");
+    assert!(views.opens(V, click), "not answered yet");
+
+    let effects = on(&mut views, Event::Fell);
+    let answers: Vec<&Effect> = effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Opened { .. }))
+        .collect();
+    assert_eq!(answers, [&Effect::Opened { click, link: None }]);
+    let dropped = Effect::DropText {
+        view: V,
+        request: Some(request),
+    };
+    assert!(effects.contains(&dropped), "{effects:?}");
+
+    for late in [
+        Event::TextLoaded { view: V, request },
+        Event::TextFailed { view: V, request },
+    ] {
+        assert!(on(&mut views, late).is_empty(), "answered already");
+    }
+}

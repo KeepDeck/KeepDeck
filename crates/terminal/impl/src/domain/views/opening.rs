@@ -8,8 +8,9 @@
 //! - **It is answered once** ([`Effect::Opened`]): with the link, or with none
 //!   when there is none, what was drawn is not there any more or cannot be
 //!   read, or the click is over. A press ends it, as do another click, a switch
-//!   of the screens, a view hidden, gone or turned to show another place; that
-//!   answer comes before anything else is read for the view.
+//!   of the screens, the screen's fall, a view hidden, gone or turned to show
+//!   another place; that answer comes before anything else is read for the
+//!   view.
 //! - **A link that goes on past the frame** was not seen whole as it is: it is
 //!   opened only when it is the very one the view showed under the pointer as
 //!   the click came, by its address, its kind and its cells. That one alone
