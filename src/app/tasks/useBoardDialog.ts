@@ -267,7 +267,6 @@ export function useBoardDialog(
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
   const { sending: copying, send: sendCopy } = useOneSend();
-  const { sending: creating, send: sendNew } = useOneSend();
   const { sending: transferring, send: sendTransfer } = useOneSend();
   const openArtifactAt = useArtifactOpener();
 
@@ -431,6 +430,7 @@ export function useBoardDialog(
         return (await doors.newBlockers(workspaceId, teamId, epic)).answer;
       } catch (error: unknown) {
         if (!isNotRead(error)) access.warn(`tasks: what a new task of ${teamId} could wait on was not read — ${errorMessage(error)}`);
+  const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
         return null;
       }
     },
@@ -612,13 +612,13 @@ export function useBoardDialog(
     },
     /** The draft as the form shows it, put on the team on screen. Made, what
      * was sent goes from the draft, and what was typed since stays. One task
-     * per press (`useOneSend`). */
+     * per press, by the draft's own send. */
     create: () => {
       if (!held || teamId === null || !form || draft === null || empty === null) return;
       const { underEpic } = held.facts;
       const { draft: shown } = form.read(draft);
       const task = { ...newTaskOf(shown, underEpic), teamId };
-      void sendNew(() =>
+      void newTask.send(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;

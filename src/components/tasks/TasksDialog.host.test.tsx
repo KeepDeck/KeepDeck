@@ -294,7 +294,7 @@ describe("the Tasks dialog, on the host", () => {
     await pick("Artifacts", "The plan");
     // What waits on the epic cannot hold a task of the epic.
     await pick("Epic", "The release");
-    const whole = [`${epic.id} · The release`, "unassigned", "copy-edit", `${after.id} · Announce it`, "The plan"];
+    const whole = ["unassigned", `${epic.id} · The release`, "copy-edit", `${after.id} · Announce it`, "The plan"];
     expect(said()).toEqual(whole);
     act(() => button("Create task").click());
     await answered("the refusal said", () => document.querySelector('[role="alert"]')?.textContent?.includes(after.id) ?? false);

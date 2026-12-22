@@ -153,7 +153,7 @@ export function newTaskFormViewOf(
         hasArtifact: (slug) => artifacts === null || artifacts.some((one) => one.id === slug),
       });
       const words = {
-        epic: gone.epic === null ? [] : [NEW_TASK_WORDS.noNewWork(gone.epic)],
+        epic: gone.epic === null ? [] : [ofTeam(gone.epic) === null ? NEW_TASK_WORDS.elsewhere(gone.epic) : NEW_TASK_WORDS.noNewWork(gone.epic)],
         assignee: gone.assignee === null ? [] : [NEW_TASK_WORDS.notOnTeam(gone.assignee)],
         "blocked-by": gone.blockedBy.map((key) => (ofTeam(key) === null ? NEW_TASK_WORDS.elsewhere(key) : NEW_TASK_WORDS.closed(key))),
         artifact: gone.artifacts.map(NEW_TASK_WORDS.noArtifact),

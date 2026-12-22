@@ -9,6 +9,7 @@ import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/com
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
 import type { TaskDraft } from "../../presentation/tasks/formDraft";
 import type { BoardFeed } from "./boardFeed";
+import { createOneSend, type OneSend } from "./oneSend";
 
 /** The comment being written on one task. */
 export interface CommentDraft {
@@ -19,8 +20,10 @@ export interface CommentDraft {
   subscribe(listener: () => void): () => void;
 }
 
-/** The new task being written in a workspace: one, whatever its team. */
-export interface NewTaskDraft {
+/** The new task being written in a workspace: one, whatever its team. It is
+ * sent one at a time, as it is kept: a dialog closed and opened again under
+ * a slow answer finds it still on its way. */
+export interface NewTaskDraft extends OneSend {
   /** The same object until it changes; null for none. */
   read(): TaskDraft | null;
   /** `next` of the draft as it stands now. */
@@ -46,6 +49,7 @@ export interface BoardMemory {
 export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory {
   const comments = new Map<string, Map<string, ComposerState>>();
   const newTasks = new Map<string, TaskDraft>();
+  const newTaskSends = new Map<string, OneSend>();
   const listeners = new Set<() => void>();
   const tell = () => {
     for (const listener of [...listeners]) listener();
@@ -95,7 +99,10 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     },
     newTask(ws) {
       const read = () => newTasks.get(ws) ?? null;
+      const one = newTaskSends.get(ws) ?? createOneSend(tell);
+      newTaskSends.set(ws, one);
       return {
+        ...one,
         read,
         change(next) {
           const draft = next(read());

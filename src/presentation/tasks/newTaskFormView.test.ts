@@ -100,7 +100,14 @@ describe("the new-task form over what the board publishes", () => {
       leftOut: { "blocked-by": "task-1 is closed" },
     });
     // The team it was not written on takes none of the first one's work.
-    expect(newTaskFormViewOf([], board, { id: "team-9", name: "Web" }, registry).read(whole).draft).toEqual({ ...whole, parent: "", assignee: "", blockedBy: [] });
+    expect(newTaskFormViewOf([], board, { id: "team-9", name: "Web" }, registry).read(whole)).toEqual({
+      draft: { ...whole, parent: "", assignee: "", blockedBy: [] },
+      leftOut: {
+        epic: "task-6 is not on this team's board",
+        assignee: "impl-1 is not on this team",
+        "blocked-by": "task-1 is not on this team's board",
+      },
+    });
   });
 
   it("leaves the artifacts of a draft alone until the workspace's are read", () => {

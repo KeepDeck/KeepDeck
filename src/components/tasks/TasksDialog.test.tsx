@@ -1322,6 +1322,26 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(["", ""]);
     });
 
+    it("is sent once, though Tasks was closed and opened again before the answer", async () => {
+      const held = heldIntent({ kind: "refused", refusal: { kind: "not-on-team" } });
+      const rig = boardRig({ intent: held.intent });
+      await shown(shownAt(1, 9), rig);
+      await press("+ Task");
+      await write();
+      await press("Create task");
+      act(() => root.render(null));
+      mount(rig)();
+      await flush();
+      await press("+ Task");
+      expect([typed(), button("Create task").disabled]).toEqual([WRITTEN, true]);
+      cmdEnter(field("Title"));
+      expect(rig.intents).toHaveLength(1);
+      held.release();
+      await flush();
+      await flush();
+      expect(button("Create task").disabled).toBe(false);
+    });
+
     it("is made by ⌘Enter from any field, once for two presses, and not by an input method's Enter nor under a window", async () => {
       const held = heldIntent({ kind: "refused", refusal: { kind: "not-on-team" } });
       const rig = boardRig({ intent: held.intent });

@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
+import { createOneSend } from "./oneSend";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings } from "../useSettings";
@@ -357,23 +358,10 @@ export function useActRefusal({ task, team, composing }: Place) {
   return { refusal: held.refusal, act, dismiss };
 }
 
-/** One send at a time, for what makes a task: a second press while one is on
- * its way does nothing, since a person cannot delete the task it would
- * make. `sending` shows the control busy; an answer, a refusal too, frees
- * it, as does work that fails — its error is the caller's. */
+/** One send at a time (`createOneSend`), for as long as the dialog is up;
+ * `sending` shows the control busy. */
 export function useOneSend() {
-  const out = useRef(false);
   const [sending, setSending] = useState(false);
-  const send = async (work: () => Promise<unknown>): Promise<void> => {
-    if (out.current) return;
-    out.current = true;
-    setSending(true);
-    try {
-      await work();
-    } finally {
-      out.current = false;
-      setSending(false);
-    }
-  };
-  return { sending, send };
+  const [one] = useState(() => createOneSend(setSending));
+  return { sending, send: one.send };
 }
