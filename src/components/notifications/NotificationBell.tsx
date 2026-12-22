@@ -220,7 +220,7 @@ export function NotificationBell({
                         </span>
                         <span className="bell__text">
                           <span className="bell__first">
-                            <span className="bell__item-title kd-two-lines">{first.text}</span>
+                            {first.text !== "" && <span className="bell__item-title kd-two-lines">{first.text}</span>}
                             {first.who !== null && <span className="bell__who">{first.who}</span>}
                           </span>
                           {second && (
