@@ -1937,6 +1937,69 @@ fn shown_tints_the_visible_lines_and_marks_the_current_hit() {
     );
 }
 
+/// Line 0's `file` is its cells 4 to 8, and the one in `files` 14 to 18: over
+/// the ends of the rows of a view 5 wide.
+const FILES: [&str; 2] = ["one file, two files", "file"];
+
+fn needle(query: &str, options: SearchOptions) -> Needle {
+    Needle::new(query, options)
+        .expect("a query")
+        .expect("a needle")
+}
+
+fn at(line: u64, col: u32) -> TextPoint {
+    TextPoint {
+        line: LineNo(line),
+        col,
+    }
+}
+
+/// `tints` searched on to `end`, every record in memory.
+fn search_to(tints: &mut Tints, em: &mut VtEmulator, end: TextPoint) {
+    assert_eq!(tints.search(em, end, |_| false), Ok(()));
+}
+
+#[test]
+fn tints_have_a_hit_over_the_edge_of_what_shows_whole_and_once() {
+    let mut em = screen(5, 4, &lines(&FILES));
+    let file = needle("file", PLAIN);
+    // What shows starts inside the first hit, and nothing is known of it.
+    let mut tints = Tints::new(file.clone(), at(0, 5));
+    search_to(&mut tints, &mut em, at(0, 10));
+    assert_eq!(tints.hits(), [hit(0, 4, 8)]);
+    // More of the same line shows, to inside its second hit, then the rest.
+    search_to(&mut tints, &mut em, at(0, 15));
+    assert_eq!(tints.hits(), [hit(0, 4, 8), hit(0, 14, 18)]);
+    search_to(&mut tints, &mut em, at(2, 0));
+    let all = [hit(0, 4, 8), hit(0, 14, 18), hit(1, 0, 4)];
+    assert_eq!(tints.hits(), all);
+
+    // The next frame starts inside a hit, right where the known text ends.
+    let mut tints = Tints::new(file.clone(), at(0, 0));
+    search_to(&mut tints, &mut em, at(0, 5));
+    assert_eq!(tints.hits(), [hit(0, 4, 8)]);
+    assert!(tints.leads(&file, at(0, 5)), "it goes on from there");
+    search_to(&mut tints, &mut em, at(0, 10));
+    tints.cut(&(at(0, 5)..at(0, 10)));
+    assert_eq!(tints.hits(), [hit(0, 4, 8)]);
+}
+
+#[test]
+fn tints_of_other_options_are_not_gone_on_with() {
+    let mut em = screen(5, 4, &lines(&FILES));
+    let text = at(0, 5)..at(1, 0);
+    let (plain, word) = (needle("file", PLAIN), needle("file", WORD));
+    let mut known = Tints::new(plain.clone(), text.start);
+    search_to(&mut known, &mut em, text.end);
+    assert_eq!(known.hits(), [hit(0, 4, 8), hit(0, 14, 18)]);
+    assert!(known.covers(&plain, &text));
+    assert!(!known.leads(&word, text.start), "another search's");
+    // `files` is no whole word `file`.
+    let mut tints = Tints::new(word, text.start);
+    search_to(&mut tints, &mut em, text.end);
+    assert_eq!(tints.hits(), [hit(0, 4, 8)]);
+}
+
 #[test]
 fn a_revealed_row_stands_five_rows_inside_the_view_or_the_view_stays() {
     assert_eq!(reveal(105, 100, 20), 100);
