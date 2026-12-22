@@ -21,23 +21,28 @@ function linkAt(card: Element | null, { row, nth, link }: ReturnPlace): HTMLElem
   return links[Math.min(nth, links.length - 1)] ?? null;
 }
 
-/** In view, with the focus on it — unless the person is typing by then. How
- * far from the edge it stands is its `scroll-margin` (tasks.css). */
+/** How far from the edge it stands is its `scroll-margin` (tasks.css). */
+const intoView = (link: HTMLElement) => link.scrollIntoView({ block: "nearest" });
+
+/** In view, with the focus on it — unless the person is typing by then. */
 function land(link: HTMLElement) {
-  link.scrollIntoView({ block: "nearest" });
+  intoView(link);
   if (isTypingTarget(document.activeElement)) return;
   const button = link instanceof HTMLButtonElement ? link : link.querySelector("button");
   button?.focus({ preventScroll: true });
 }
 
-/** Frames a row asked for may take to be drawn and to stop moving. */
+/** Frames a link may take to be drawn and to stop moving, and the ones it
+ * must not have moved in. */
 const LANDING_FRAMES = 30;
+const STILL_FRAMES = 2;
 
 /**
  * A card come back to shows the link it was left by, once: when its details
  * are read, for most rows are not there before. A row out of the window is
- * asked of the list by `show`, and its link is taken once it stands still —
- * the list corrects its scroll as rows are measured.
+ * asked of the list by `show`. Drawn at once or not, the link is landed on
+ * only when it stands still: the rows are measured after they are drawn, and
+ * a brief just read pushes down all that is under it.
  */
 export function useReturn(card: RefObject<HTMLElement | null>, place: ReturnPlace | null, detailsRead: boolean, show: (row: string) => void) {
   const owed = useRef(place);
@@ -46,17 +51,16 @@ export function useReturn(card: RefObject<HTMLElement | null>, place: ReturnPlac
     if (back === null || !detailsRead) return;
     owed.current = null;
     const link = linkAt(card.current, back);
-    if (link) {
-      land(link);
-      return;
-    }
-    show(back.row);
+    if (link) intoView(link);
+    else show(back.row);
     let frames = LANDING_FRAMES;
+    let still = 0;
     let stood: number | null = null;
     let frame = requestAnimationFrame(function look() {
       const drawn = linkAt(card.current, back);
       const top = drawn?.getBoundingClientRect().top ?? null;
-      if (drawn && top === stood) return land(drawn);
+      still = drawn && top === stood ? still + 1 : 0;
+      if (drawn && still === STILL_FRAMES) return land(drawn);
       stood = top;
       if (--frames > 0) frame = requestAnimationFrame(look);
     });

@@ -207,6 +207,12 @@ async function shown(message: Published, rig = boardRig(), workspace: Workspace 
   return { rig, render, publish: (next: Published) => act(() => rig.publish(next)) };
 }
 
+/** Waits out the frames a card come back to takes to land on its link. */
+const landed = () =>
+  act(async () => {
+    for (let frame = 0; frame < 6; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+
 /** The last of what was asked. */
 const lastOf = <T,>(asked: readonly T[]): T | undefined => asked[asked.length - 1];
 
@@ -1905,6 +1911,7 @@ describe("TasksDialog", () => {
     expect(button("Forward").disabled).toBe(true);
 
     await step("Back to task-1");
+    await landed();
     expect(focus).toEqual(on("task-1"));
     expect(document.activeElement).toBe(key());
     expect([line(), button("Back").disabled]).toEqual(["", true]);
@@ -1933,9 +1940,23 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-2"));
     act(() => button("Back to task-1").click());
     await flush();
-    await flush();
+    await landed();
     expect(button("made 3 changes").getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(present(link(), "the key in the run"));
+  });
+
+  it("follows a link to another team's task, whose board it shows, and comes back to the first team's", async () => {
+    focus = on("task-1");
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, teamId: "team-2" } } : task))));
+    expect(teamPicked()).toBe("api");
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__detail [data-task="task-2"]'), "a link to task-2").click());
+    await flush();
+    expect([focus, teamPicked()]).toEqual([on("task-2"), "web"]);
+    act(() => button("Back to task-1").click());
+    await flush();
+    await landed();
+    expect([focus, teamPicked()]).toEqual([on("task-1"), "api"]);
+    expect(document.activeElement?.getAttribute("data-task")).toBe("task-2");
   });
 
   it("does not take the focus of one who is typing by the time the card come back to is read", async () => {
@@ -1947,7 +1968,7 @@ describe("TasksDialog", () => {
     const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
     act(() => field.focus());
     await flush();
-    await flush();
+    await landed();
     expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
     expect(document.activeElement).toBe(field);
   });
