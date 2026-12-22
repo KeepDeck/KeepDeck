@@ -110,7 +110,7 @@ async fn a_reading_reaches_the_page_the_journal_and_the_peaks_and_outlives_the_r
     let (limits, page) = (start(&home), Arc::new(Listens::default()));
     limits.subscribe(page.clone());
     until("the next run shows it", || page.used("codex") == Some(41.5)).await;
-    assert_eq!(since(&limits, "codex"), Some(at));
+    until("its peaks are known", || since(&limits, "codex") == Some(at)).await;
     assert_eq!(text(&home, JOURNAL_FILE).lines().count(), 1, "an echo is not written again");
 }
 

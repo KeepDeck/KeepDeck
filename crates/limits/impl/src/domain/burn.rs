@@ -79,7 +79,8 @@ mod tests {
         let observed = |reads: &[Read]| -> Vec<f64> {
             burn(reads, &PERIOD, &Forecast::Unknown, NOW).observed.iter().map(|point| point.used_pct).collect()
         };
-        assert_eq!(observed(&[read(60, 90.0), read(30, 5.0), read(10, 8.0)]), [5.0, 8.0], "it was refilled");
+        let of_the_run_before = Read { resets_at: Some(NOW - 40 * MINUTE), ..read(60, 90.0) };
+        assert_eq!(observed(&[of_the_run_before, read(30, 5.0), read(10, 8.0)]), [5.0, 8.0], "it was refilled");
         assert_eq!(observed(&[read(10, 8.0)]), [8.0]);
         assert_eq!(observed(&[read(10, 8.0), read(-1, 9.0)]), [8.0], "none from after now");
         assert_eq!(observed(&[]), [0.0; 0]);
