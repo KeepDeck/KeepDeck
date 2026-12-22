@@ -4,21 +4,14 @@
 #![allow(dead_code)] // Not every test file uses all of it.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_usage::domain::booking::Batch;
-use keepdeck_usage::domain::bucket::Slot;
 use keepdeck_usage::domain::ledger::{Event, Session, State};
-use keepdeck_usage::domain::port::Announce;
 use keepdeck_usage::infrastructure::ledger::{start, LedgerMachine};
 use keepdeck_usage::model::{CallTokens, Place, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
-
-struct Nobody;
-
-impl Announce for Nobody {
-    fn booked(&self, _: Session, _: Vec<Slot>) {}
-}
+use tokio::time::timeout;
 
 pub fn session(id: &str) -> Session {
     Session { agent: "claude".into(), id: id.into() }
@@ -49,13 +42,17 @@ pub struct App(LedgerMachine);
 
 impl App {
     pub async fn start(path: &Path) -> App {
-        let app = App(start(path.to_path_buf(), Arc::new(Nobody)));
+        let app = App(start(path.to_path_buf()));
         app.until(|state| !state.status().loading).await;
         app
     }
 
+    /// By the paused clock, which runs only while nobody works: longer than
+    /// all the machine waits for, and no time at all when nothing comes.
     pub async fn until(&self, holds: impl Fn(&State) -> bool) {
-        self.0.machine().state().wait_for(|at| holds(&at.value)).await.expect("the machine runs");
+        let mut states = self.0.machine().state();
+        let held = timeout(Duration::from_secs(24 * 60 * 60), states.wait_for(|at| holds(&at.value))).await;
+        held.expect("it never comes").expect("the machine runs");
     }
 
     pub fn state(&self) -> State {
@@ -74,7 +71,7 @@ impl App {
 
     pub async fn batch(&self, batch: Batch) {
         let (session, at) = (Session { agent: batch.agent.clone(), id: batch.session.clone() }, batch.captured_at);
-        self.0.send(Event::Arrived(Arc::new(batch)));
+        self.0.send(Event::Arrived(Box::new(batch)));
         // Answered behind it: from then on the batch is in the state read.
         self.0.request(|ask| Event::ReadAgain { ask, session, seen: at, now: at }).await;
         self.until(|state| state.status().waiting == 0).await;

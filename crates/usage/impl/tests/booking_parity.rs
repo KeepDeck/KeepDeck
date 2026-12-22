@@ -210,7 +210,7 @@ fn same_rows(today: &Path, ours: &Path, events: f64) {
 /// On a copy of a store that was really used, named by `KEEPDECK_USAGE_COPY`:
 /// brought over, it holds and shows the same, and the same batches leave the
 /// same rows. It says how much there was and what differs, never whose it is.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[ignore = "needs a copy of a real store"]
 async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     let copy = std::env::var("KEEPDECK_USAGE_COPY").expect("the path of a copy, which is not written to");
@@ -245,7 +245,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     same_figures(store.ledger(now).unwrap().rows, rows(app.state().contents().unwrap()));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
     let (mut entries, mut from_totals) = (0, 0);
     for seed_of_draw in 1..=20_u64 {

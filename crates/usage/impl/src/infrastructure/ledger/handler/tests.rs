@@ -3,16 +3,10 @@
 
 use super::super::fixtures::*;
 use super::*;
-use crate::domain::bucket::Slot;
-use crate::domain::ledger::{update, work, Session, State, Write};
+use crate::domain::ledger::{update, work, State, Write};
 use keepdeck_fsm_runtime::Runtime;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-struct Nobody;
-
-impl Announce for Nobody {
-    fn booked(&self, _: Session, _: Vec<Slot>) {}
-}
+use std::time::Duration;
 
 /// What becomes of a booking's write.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,13 +60,17 @@ struct Deck {
 impl Deck {
     fn on(dir: &tempfile::TempDir, fate: Fate, times: u32) -> Deck {
         let left = Arc::new(AtomicU32::new(times));
-        let handler = Handler::new(path_in(dir), PendingReplies::default(), Arc::new(Nobody));
+        let handler = Handler::new(path_in(dir), PendingReplies::default());
         let ill = Ill { handler, fate, left: Arc::clone(&left) };
         Deck { machine: Runtime::start(State::default(), update, work, ill), left }
     }
 
+    /// By the paused clock, which runs only while nobody works: longer than
+    /// all the machine waits for, and no time at all when nothing comes.
     async fn until(&self, holds: impl Fn(&State) -> bool) {
-        self.machine.state().wait_for(|at| holds(&at.value)).await.unwrap();
+        let mut states = self.machine.state();
+        let held = tokio::time::timeout(Duration::from_secs(24 * 60 * 60), states.wait_for(|at| holds(&at.value))).await;
+        held.expect("it never comes").expect("the machine runs");
     }
 }
 
@@ -84,7 +82,7 @@ async fn a_write_that_landed_unheard_is_booked_once() {
         let dir = tempfile::tempdir().unwrap();
         let deck = Deck::on(&dir, fate, 1);
         deck.machine.send(Event::Bound { session: session(), at: MADE });
-        deck.machine.send(Event::Arrived(batch(vec![call("a", AT, 100.0), total(AT, 130.0)])));
+        deck.machine.send(Event::Arrived(Box::new(batch(vec![call("a", AT, 100.0), total(AT, 130.0)]))));
         deck.until(|state| state.contents().is_some_and(|contents| output(contents) > 0.0) && state.status().waiting == 0).await;
         assert_eq!(deck.left.load(Ordering::SeqCst), 0, "{fate:?}");
         let state = deck.machine.state().borrow().value.clone();
@@ -98,7 +96,7 @@ async fn a_disk_without_room_is_said_and_the_batch_is_booked_once_there_is_some(
     let dir = tempfile::tempdir().unwrap();
     let deck = Deck::on(&dir, Fate::Full, 20);
     deck.machine.send(Event::Bound { session: session(), at: MADE });
-    deck.machine.send(Event::Arrived(batch(vec![call("a", AT, 100.0)])));
+    deck.machine.send(Event::Arrived(Box::new(batch(vec![call("a", AT, 100.0)]))));
     deck.until(|state| state.status().trouble.is_some_and(|trouble| trouble.code == TroubleCode::Full)).await;
     deck.until(|state| state.contents().is_some_and(|contents| output(contents) > 0.0)).await;
     let status = deck.machine.state().borrow().value.status();

@@ -64,6 +64,11 @@ const CATCH_UP_MS: f64 = 10.0 * 60.0 * 1000.0;
 /// How far back single events are kept beside the buckets that hold them.
 const EVENTS_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
 
+/// How long the calls of a report wait for more of their pane: a file read
+/// again comes as a burst of them, and a subagent's calls right behind the
+/// total that counts them.
+const GATHERING: Duration = Duration::from_millis(250);
+
 /// How long to wait after the `troubles`-th trouble in a row.
 fn pause(troubles: u32) -> Duration {
     Duration::from_secs(match troubles {
@@ -132,6 +137,14 @@ impl Contents {
     fn counted(&self) -> i64 {
         let booked: i64 = self.sessions.values().flat_map(|spent| spent.buckets.values()).map(|bucket| bucket.count).sum();
         booked + self.unreadable.values().sum::<i64>()
+    }
+
+    /// Whether every row reads the same in both, told without reading them:
+    /// a false may be wrong, as after a load.
+    pub fn same_rows(&self, other: &Contents) -> bool {
+        Arc::ptr_eq(&self.journal, &other.journal)
+            && self.sessions.len() == other.sessions.len()
+            && self.sessions.iter().zip(&other.sessions).all(|((a, ours), (b, theirs))| Arc::ptr_eq(ours, theirs) && a == b)
     }
 
     /// Of the booked models no maker lists, when the newest one was first
@@ -236,13 +249,15 @@ enum Store {
     Preparing { ticket: u64 },
     Loading { ticket: u64 },
     /// It is tried again when the ticket is due.
-    Unusable { ticket: u64, trouble: Trouble },
+    Unusable { ticket: u64 },
     Ready { mark: Mark },
 }
 
 /// What comes next for something that may fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Turn {
+    /// More calls of its pane may join it until the ticket is due.
+    Gathering(u64),
     /// It is tried, having failed so often in a row.
     Try(u32),
     /// It used up its tries. When the ticket is due it has one more.
@@ -261,7 +276,7 @@ impl Turn {
             Turn::Try(failures) if failures + 1 < TRIES => Turn::Try(failures + 1),
             Turn::OnceMore if may_go_aside && wrote => Turn::LastLook,
             Turn::OnceMore | Turn::LastLook if may_go_aside => Turn::Aside,
-            Turn::Try(_) | Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => Turn::Rest(ticket),
+            Turn::Gathering(_) | Turn::Try(_) | Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => Turn::Rest(ticket),
         }
     }
 }
@@ -273,6 +288,12 @@ struct Waiting {
     turn: Turn,
     /// It adds to a bucket that can be neither read nor set aside.
     stuck: bool,
+}
+
+impl Waiting {
+    fn failed(&self) -> bool {
+        self.stuck || matches!(self.turn, Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -321,6 +342,8 @@ pub struct State {
     pruned: f64,
     /// Of the chores that failed.
     turns: BTreeMap<Chore, Turn>,
+    /// Kept through the next tries, until one shows that it is over.
+    trouble: Option<Trouble>,
     troubles: u32,
     /// How often in a row a write was refused.
     refusals: u32,
@@ -344,6 +367,7 @@ impl Default for State {
             prune: None,
             pruned: f64::NEG_INFINITY,
             turns: BTreeMap::new(),
+            trouble: None,
             troubles: 0,
             refusals: 0,
             next: 1,
@@ -358,8 +382,11 @@ pub struct Status {
     pub loading: bool,
     pub trouble: Option<Trouble>,
     pub limited: Option<NoBackup>,
-    /// Batches not booked yet.
+    /// Batches not booked yet, the one gathering among them.
     pub waiting: usize,
+    /// Those of them that wait for longer than a booking takes: the store is
+    /// in trouble, or one of their session used up its tries.
+    pub delayed: usize,
     pub held_back: u64,
 }
 
@@ -374,7 +401,10 @@ pub enum Event {
     RetryDue(u64),
     /// The deck accepted the session for a pane at this instant.
     Bound { session: Session, at: f64 },
-    Arrived(Arc<Batch>),
+    /// Calls a pane reported for a session.
+    Arrived(Box<Batch>),
+    /// Nothing joins the batch that waited for more any longer.
+    Gathered(u64),
     Facts { ticket: u64, facts: Facts },
     Landed { ticket: u64, mark: Mark },
     /// The store was no longer at the write's mark: nothing was written.
@@ -408,8 +438,6 @@ pub enum Effect {
     /// Write it if the store is still at `mark`, with `count_sum` as the sum
     /// of all buckets' counts; without one, the sum stays as it is.
     Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: Option<i64> },
-    /// These buckets changed.
-    Booked { session: Session, slots: Vec<Slot> },
     /// The answer to [`Event::ReadAgain`], unix ms.
     ReadFrom { ask: Ask, at: f64 },
 }
@@ -423,14 +451,20 @@ impl State {
     pub fn status(&self) -> Status {
         Status {
             loading: self.contents.is_none(),
-            trouble: match &self.store {
-                Store::Unusable { trouble, .. } => Some(trouble.clone()),
-                _ => None,
-            },
+            trouble: self.trouble.clone(),
             limited: self.limited.clone(),
             waiting: self.queue.len(),
+            delayed: self.delayed(),
             held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
         }
+    }
+
+    fn delayed(&self) -> usize {
+        if self.trouble.is_some() {
+            return self.queue.len();
+        }
+        let failed: BTreeSet<Session> = self.queue.iter().filter(|waiting| waiting.failed()).map(|waiting| Session::of(&waiting.batch)).collect();
+        self.queue.iter().filter(|waiting| failed.contains(&Session::of(&waiting.batch))).count()
     }
 
     fn ticket(&mut self) -> u64 {
@@ -453,7 +487,8 @@ impl State {
     fn unusable(&mut self, trouble: Trouble) {
         self.flight = None;
         self.troubles += 1;
-        self.store = Store::Unusable { ticket: self.ticket(), trouble };
+        self.trouble = Some(trouble);
+        self.store = Store::Unusable { ticket: self.ticket() };
     }
 
     fn first_seen(&self, session: &Session) -> Option<f64> {
@@ -523,7 +558,7 @@ impl State {
                     let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
                     return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: self.sum(contents.counted()) });
                 }
-                Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
+                Turn::Gathering(_) | Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
                     behind.insert(session);
                 }
             }
@@ -533,10 +568,13 @@ impl State {
 
     /// Start the step that is due, and answer whoever waited for a store that
     /// is loaded, or cannot be.
-    fn go_on(mut self, mut effects: Vec<Effect>) -> Next<State, Effect> {
+    fn go_on(mut self) -> Next<State, Effect> {
+        let mut effects = Vec::new();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
                 self.flight = Some(Flight { ticket: self.ticket(), step });
+            } else {
+                self.trouble = None;
             }
         }
         if matches!(self.store, Store::Ready { .. } | Store::Unusable { .. }) {
@@ -602,14 +640,14 @@ impl State {
     }
 
     /// The write landed: memory follows the store.
-    fn landed(&mut self, of: Origin, write: &Write, count_sum: Option<i64>) -> Vec<Effect> {
+    fn landed(&mut self, of: Origin, write: &Write, count_sum: Option<i64>) {
         match of {
             Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
             Origin::Chore(chore) => {
                 self.turns.remove(&chore);
             }
         }
-        let Some(contents) = &mut self.contents else { return Vec::new() };
+        let Some(contents) = &mut self.contents else { return };
         contents.count_sum = count_sum.or(contents.count_sum);
         match write {
             Write::Seen(seen) => {
@@ -628,7 +666,6 @@ impl State {
                 if before > self.pruned {
                     self.prune = Some(before);
                 }
-                return vec![Effect::Booked { session: booking.session.clone(), slots: booking.buckets.keys().cloned().collect() }];
             }
             Write::SetBatchAside(_) => contents.held_back += 1,
             Write::SetBucketsAside(slots) => {
@@ -649,7 +686,20 @@ impl State {
                 self.prune = None;
             }
         }
-        Vec::new()
+    }
+
+    /// Calls of a pane join its batch that is still gathering, or begin one.
+    fn gather(&mut self, batch: Batch) {
+        let session = Session::of(&batch);
+        self.see(&session, batch.captured_at);
+        let of_the_pane = |held: &Batch| Session::of(held) == session && held.place.pane_id == batch.place.pane_id;
+        let gathering = self.queue.iter_mut().find(|waiting| matches!(waiting.turn, Turn::Gathering(_)) && of_the_pane(&waiting.batch));
+        if let Some(waiting) = gathering {
+            Arc::make_mut(&mut waiting.batch).calls.extend(batch.calls);
+            return;
+        }
+        let (number, ticket) = (self.ticket(), self.ticket());
+        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false });
     }
 
     /// The step was tried and did not succeed, as far as is known: it counts
@@ -675,7 +725,6 @@ impl State {
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     let mut next = state.clone();
-    let mut effects = Vec::new();
     match event {
         Event::Prepared { ticket, limited } if state.store == (Store::Preparing { ticket }) => {
             next.prepared = true;
@@ -699,15 +748,16 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::NotLoaded { ticket, trouble } if matches!(state.store, Store::Preparing { ticket: at } | Store::Loading { ticket: at } if at == ticket) => {
             next.unusable(trouble);
         }
-        Event::RetryDue(ticket) if matches!(state.store, Store::Unusable { ticket: at, .. } if at == ticket) => match next.prepared {
+        Event::RetryDue(ticket) if matches!(state.store, Store::Unusable { ticket: at } if at == ticket) => match next.prepared {
             true => next.load(),
             false => next.store = Store::Preparing { ticket: next.ticket() },
         },
         Event::Bound { session, at } => next.see(&session, at),
-        Event::Arrived(batch) => {
-            next.see(&Session::of(&batch), batch.captured_at);
-            let number = next.ticket();
-            next.queue.push_back(Waiting { number, batch, turn: Turn::Try(0), stuck: false });
+        Event::Arrived(batch) => next.gather(*batch),
+        Event::Gathered(ticket) => {
+            for waiting in next.queue.iter_mut().filter(|waiting| waiting.turn == Turn::Gathering(ticket)) {
+                waiting.turn = Turn::Try(0);
+            }
         }
         Event::Facts { ticket, facts } => {
             if let Some(Step::Facts { number, .. }) = next.ended(ticket) {
@@ -717,9 +767,10 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Landed { ticket, mark } => {
             if let Some(Step::Write { of, write, count_sum }) = next.ended(ticket) {
                 next.store = Store::Ready { mark };
+                next.trouble = None;
                 next.troubles = 0;
                 next.refusals = 0;
-                effects = next.landed(of, &write, count_sum);
+                next.landed(of, &write, count_sum);
             }
         }
         Event::Refused { ticket } => {
@@ -766,13 +817,14 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         // Answers and timers of a ticket that is over.
         Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
     }
-    next.go_on(effects)
+    next.go_on()
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
     let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values());
-    // Whatever else goes on, or a reload would begin the rest anew.
+    // Whatever else goes on, or a reload would begin the wait anew.
     turns.fold(at_the_store(state), |owed, turn| match turn {
+        Turn::Gathering(ticket) => owed.after(GATHERING, Event::Gathered(*ticket)),
         Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
         Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,
     })
@@ -782,7 +834,7 @@ fn at_the_store(state: &State) -> Owed<Effect, Event> {
     match &state.store {
         Store::Preparing { ticket } => Owed::nothing().run(Effect::Prepare { ticket: *ticket }),
         Store::Loading { ticket } => Owed::nothing().run(Effect::Load { ticket: *ticket }),
-        Store::Unusable { ticket, .. } => Owed::nothing().after(pause(state.troubles), Event::RetryDue(*ticket)),
+        Store::Unusable { ticket } => Owed::nothing().after(pause(state.troubles), Event::RetryDue(*ticket)),
         Store::Ready { mark } => {
             let Some(Flight { ticket, step }) = &state.flight else { return Owed::nothing() };
             let effect = match step {

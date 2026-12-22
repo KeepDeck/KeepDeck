@@ -29,7 +29,7 @@ async fn with_session(path: &std::path::Path) -> App {
     app
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_file_read_whole_again_counts_only_for_what_it_did_not_hold_before() {
     let dir = tempfile::tempdir().unwrap();
     let app = with_session(&store(&dir)).await;
@@ -39,7 +39,7 @@ async fn a_file_read_whole_again_counts_only_for_what_it_did_not_hold_before() {
     assert_eq!(app.in_out("s"), (105.0, 23.0, 2));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_call_restated_larger_adds_only_what_it_grew_by() {
     let dir = tempfile::tempdir().unwrap();
     let app = with_session(&store(&dir)).await;
@@ -50,7 +50,7 @@ async fn a_call_restated_larger_adds_only_what_it_grew_by() {
 
 /// Nobody hands a closed agent's calls in again: only what was kept can
 /// answer here.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn what_a_closed_agent_spent_is_there_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = store(&dir);
@@ -67,7 +67,7 @@ async fn what_a_closed_agent_spent_is_there_after_a_restart() {
     assert_eq!(next.spent("s"), before);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn what_a_running_total_holds_beside_its_calls_counts_once_also_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = store(&dir);
@@ -85,7 +85,7 @@ async fn what_a_running_total_holds_beside_its_calls_counts_once_also_after_a_re
     assert_eq!(next.in_out("s"), (146.0, 25.0, 2));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn hour_long_writes_count_once_whether_or_not_a_total_tells_them_apart() {
     let dir = tempfile::tempdir().unwrap();
     let app = with_session(&store(&dir)).await;
@@ -99,7 +99,7 @@ async fn hour_long_writes_count_once_whether_or_not_a_total_tells_them_apart() {
     assert_eq!((spent.cache_write, spent.cache_write_1h, spent.output, calls), (Some(10.0), Some(85.0), Some(2.0), 2));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn calls_older_than_the_conversation_are_not_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let app = with_session(&store(&dir)).await;
@@ -110,7 +110,7 @@ async fn calls_older_than_the_conversation_are_not_its_own() {
 
 /// Both calls are made after the binding, and the app ends before either is
 /// booked: what the binding wrote at once is all the next start has.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn calls_made_before_a_sessions_first_booking_are_not_lost_with_the_app() {
     let dir = tempfile::tempdir().unwrap();
     let path = store(&dir);

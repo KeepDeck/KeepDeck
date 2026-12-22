@@ -298,3 +298,11 @@ fn a_base_is_dated_by_the_total_that_set_or_moved_it() {
     let same = decided_since(since, vec![total(NOW, SEEN, tokens(100.0, 20.0))], &old);
     assert_eq!(dates(same), (before, Some(since.totals)), "one that did not grow keeps its own date");
 }
+
+#[test]
+fn calls_are_the_named_sessions_and_else_the_one_the_pane_holds() {
+    let id = |id: &str| Some(id.to_string());
+    assert_eq!(owner(id("left"), id("held")), id("left"));
+    assert_eq!(owner(None, id("held")), id("held"));
+    assert_eq!(owner(None, None), None);
+}

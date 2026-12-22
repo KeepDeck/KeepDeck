@@ -3391,6 +3391,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "ts-rs",
  "ureq 2.12.1",
 ]
 

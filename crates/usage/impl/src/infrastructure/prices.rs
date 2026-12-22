@@ -8,7 +8,7 @@ use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 
 use super::ledger::LedgerMachine;
 use super::{now, LOG};
-use crate::domain::ledger;
+use crate::domain::ledger::{self, Contents};
 use crate::domain::port::PriceList;
 use crate::domain::prices::{update, work, Answer, Effect, Event, State};
 
@@ -23,12 +23,14 @@ pub fn start(ledger: &LedgerMachine, list: Arc<dyn PriceList>) {
     let prices = Runtime::start(State::default(), update, work, handler);
     let mut states = ledger.machine().state();
     tokio::spawn(async move {
-        let mut told = None;
+        let mut read: Option<Contents> = None;
         loop {
-            let holds = held(&states.borrow_and_update().value);
-            if holds.is_some() && holds != told {
-                told.clone_from(&holds);
-                holds.map(|event| prices.send(event));
+            // Batches still waiting do not hold it back: one may wait for as
+            // long as the store has no room.
+            let contents = states.borrow_and_update().value.contents().cloned();
+            if let Some(contents) = contents.filter(|now| !read.as_ref().is_some_and(|read| tells_the_same(read, now))) {
+                prices.send(Event::Ledger { looked: contents.catalogue.clone(), unlisted: contents.newest_unlisted() });
+                read = Some(contents);
             }
             if states.changed().await.is_err() {
                 return;
@@ -37,11 +39,10 @@ pub fn start(ledger: &LedgerMachine, list: Arc<dyn PriceList>) {
     });
 }
 
-/// What the ledger holds, once it is loaded. Batches still waiting do not
-/// hold it back: one may wait for as long as the store has no room.
-fn held(state: &ledger::State) -> Option<Event> {
-    let contents = state.contents()?;
-    Some(Event::Ledger { looked: contents.catalogue.clone(), unlisted: contents.newest_unlisted() })
+/// Whether the list's machine would hear the same of both. Every model's
+/// use is read for it, so it is asked only once something changed.
+fn tells_the_same(read: &Contents, now: &Contents) -> bool {
+    read.same_rows(now) && read.catalogue == now.catalogue
 }
 
 impl Effects<Effect, Event> for Handler {
@@ -73,19 +74,14 @@ impl Effects<Effect, Event> for Handler {
 mod tests {
     use super::*;
     use crate::domain::booking::Batch;
-    use crate::domain::bucket::Slot;
     use crate::domain::catalogue::CatalogueEntry;
     use crate::domain::ledger::Session;
     use crate::domain::model::{CallTokens, Place, UsageCall};
-    use crate::domain::port::Announce;
     use crate::domain::pricing::{Price, Rates};
+    use crate::infrastructure::ledger::fixtures;
     use std::collections::BTreeMap;
-
-    struct Nobody;
-
-    impl Announce for Nobody {
-        fn booked(&self, _: Session, _: Vec<Slot>) {}
-    }
+    use std::time::Duration;
+    use tokio::time::timeout;
 
     /// It lists the one model.
     struct Lists;
@@ -102,7 +98,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_booked_model_without_a_price_gets_the_one_the_list_has() {
         let dir = tempfile::tempdir().unwrap();
-        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"), Arc::new(Nobody));
+        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"));
         start(&machine, Arc::new(Lists));
         let at = now() + 1.0;
         let session = Session { agent: "claude".into(), id: "s".into() };
@@ -119,12 +115,41 @@ mod tests {
         let tokens = CallTokens { output: 5.0, ..CallTokens::default() };
         let call = UsageCall { id: "a".into(), at, provider: "anthropic".into(), model: "new".into(), mode: None, tokens, tally: None };
         let batch = Batch { agent: "claude".into(), session: "s".into(), place, captured_at: at, calls: vec![call] };
-        machine.send(ledger::Event::Arrived(Arc::new(batch)));
+        machine.send(ledger::Event::Arrived(Box::new(batch)));
         let mut states = machine.machine().state();
         let booked = |state: &ledger::State| state.contents().is_some_and(|contents| contents.newest_unlisted().is_some());
         states.wait_for(|at| booked(&at.value)).await.unwrap();
         let state = states.wait_for(|at| at.value.contents().is_some_and(|contents| contents.catalogue.at.is_some())).await.unwrap();
         let contents = state.value.contents().unwrap();
         assert_eq!((contents.newest_unlisted(), contents.catalogue.etag.as_deref()), (None, Some("a")));
+    }
+
+    /// It lists nothing, and says when it is asked.
+    struct Asked(tokio::sync::mpsc::UnboundedSender<()>);
+
+    impl PriceList for Asked {
+        fn look(&self, _: Option<&str>) -> Result<Answer, String> {
+            self.0.send(()).map_err(|error| error.to_string())?;
+            Ok(Answer { entries: Some(Vec::new()), etag: None })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_list_is_asked_for_while_a_batch_waits_for_the_store() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let dir = tempfile::tempdir().unwrap();
+        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"));
+        let mut states = machine.machine().state();
+        timeout(day, states.wait_for(|at| at.value.contents().is_some())).await.unwrap().unwrap();
+        // No room to write, as far as the ledger can tell.
+        let other = rusqlite::Connection::open(dir.path().join("usage.sqlite")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        machine.send(ledger::Event::Arrived(Box::new(fixtures::batch(vec![fixtures::call("a", fixtures::AT, 5.0)]))));
+        timeout(day, states.wait_for(|at| at.value.status().delayed == 1)).await.unwrap().unwrap();
+        let (sender, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        start(&machine, Arc::new(Asked(sender)));
+        timeout(day, asked.recv()).await.expect("it is never asked").unwrap();
+        assert_eq!(states.borrow().value.status().waiting, 1);
+        other.execute_batch("ROLLBACK").unwrap();
     }
 }

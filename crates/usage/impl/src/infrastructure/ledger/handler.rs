@@ -20,7 +20,6 @@ use super::store::Store;
 use super::{schema, trouble, LOG};
 use crate::domain::catalogue;
 use crate::domain::ledger::{Ask, Effect, Event, NoBackup, Trouble, TroubleCode};
-use crate::domain::port::Announce;
 use crate::infrastructure::now;
 
 /// How long preparing or loading may go unmentioned. A large store may take
@@ -30,7 +29,6 @@ const NOTICED: Duration = Duration::from_secs(60);
 pub struct Handler {
     held: Arc<Mutex<Held>>,
     replies: PendingReplies<Ask, f64>,
-    announce: Arc<dyn Announce>,
 }
 
 /// The store's one connection.
@@ -86,8 +84,8 @@ impl Held {
 }
 
 impl Handler {
-    pub fn new(path: PathBuf, replies: PendingReplies<Ask, f64>, announce: Arc<dyn Announce>) -> Handler {
-        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), replies, announce }
+    pub fn new(path: PathBuf, replies: PendingReplies<Ask, f64>) -> Handler {
+        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), replies }
     }
 
     /// `work` on the store, off the machine's task; what it tells the machine
@@ -153,7 +151,6 @@ impl Effects<Effect, Event> for Handler {
                     }
                 });
             }
-            Effect::Booked { session, slots } => self.announce.booked(session, slots),
             Effect::ReadFrom { ask, at } => {
                 self.replies.complete(ask, at);
             }

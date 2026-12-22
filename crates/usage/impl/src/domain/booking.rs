@@ -221,6 +221,14 @@ pub struct Changes {
     pub entries: Vec<Entry>,
 }
 
+/// Whose the calls of a report are: the session it names, for a late report
+/// of the one its pane just left is that session's; else the one the pane
+/// held as it came. With neither they wait in the agent's file, which is
+/// read again once the pane has a session.
+pub fn owner(named: Option<String>, held: Option<String>) -> Option<String> {
+    named.or(held)
+}
+
 impl Needs {
     pub fn of(batch: &Batch) -> Needs {
         let mut needs = Needs::default();

@@ -1,0 +1,152 @@
+//! The usage of this run, for whoever builds it into the app: its machines
+//! started and linked, and the doors to them. They tell the ledger what
+//! happened and decide nothing.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use keepdeck_fsm_runtime::request::Response;
+
+use super::ledger::{self, LedgerMachine};
+use super::publisher::{publish, Page, Told};
+use super::wire::CallReport;
+use super::{now, prices};
+use crate::domain::booking::{owner, Batch};
+use crate::domain::ledger::{Event, Session};
+use crate::domain::port::PriceList;
+
+const STORE_FILE: &str = "usage.sqlite";
+
+pub struct Usage {
+    ledger: LedgerMachine,
+    told: Arc<Told>,
+}
+
+impl Usage {
+    /// Start on the store in `home`, whose prices `list` keeps up to date;
+    /// with none, they stay as they are. Call it where a tokio runtime is
+    /// entered.
+    pub fn start_in(home: &Path, list: Option<Arc<dyn PriceList>>) -> Usage {
+        let ledger = ledger::start(home.join(STORE_FILE));
+        if let Some(list) = list {
+            prices::start(&ledger, list);
+        }
+        let told = Arc::new(Told::default());
+        tokio::spawn(publish(ledger.machine().state(), Arc::clone(&told)));
+        Usage { ledger, told }
+    }
+
+    pub fn subscribe(&self, page: Arc<dyn Page>) {
+        self.told.subscribe(page);
+    }
+
+    /// The deck accepted the session for a pane, at `at` by its clock.
+    pub fn bound(&self, agent: String, session: String, at: f64) {
+        self.ledger.send(Event::Bound { session: Session { agent, id: session }, at });
+    }
+
+    pub fn book(&self, report: CallReport) {
+        let CallReport { agent, named, held, place, at, calls } = report;
+        let Some(session) = owner(named, held) else { return };
+        self.ledger.send(Event::Arrived(Box::new(Batch { agent, session, place, captured_at: at, calls })));
+    }
+
+    /// From when a file of the session is read again, unix ms, asked by a
+    /// page that sees it at `seen`; none when nobody can tell.
+    pub async fn since(&self, agent: String, session: String, seen: f64) -> Option<f64> {
+        let session = Session { agent, id: session };
+        match self.ledger.request(|ask| Event::ReadAgain { ask, session, seen, now: now() }).await {
+            Response::Replied(at) => Some(at),
+            Response::NotSent | Response::Unanswered => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ledger::fixtures::{call, total, AT, MADE};
+    use super::super::wire::{Change, LedgerTold, StatusForm};
+    use super::*;
+    use crate::domain::model::{LedgerRow, Place, UsageCall};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    /// A page that does with each message what the message says.
+    #[derive(Default)]
+    struct Reader {
+        rows: Mutex<BTreeMap<String, LedgerRow>>,
+        all: Mutex<u32>,
+        last: Mutex<Option<LedgerTold>>,
+        heard: Notify,
+    }
+
+    impl Page for Reader {
+        fn send(&self, told: LedgerTold) {
+            let by_id = |rows: &[LedgerRow]| rows.iter().map(|row| (row.event_id.clone(), row.clone())).collect::<Vec<_>>();
+            let mut rows = self.rows.lock().unwrap();
+            match &told.change {
+                None => {}
+                Some(Change::All { rows: all, .. }) => {
+                    *self.all.lock().unwrap() += 1;
+                    *rows = by_id(all).into_iter().collect();
+                }
+                Some(Change::Rows { rows: changed }) => rows.extend(by_id(changed)),
+            }
+            *self.last.lock().unwrap() = Some(told);
+            self.heard.notify_one();
+        }
+    }
+
+    impl Reader {
+        fn output(&self) -> f64 {
+            self.rows.lock().unwrap().values().filter_map(|row| row.tokens.output).sum()
+        }
+
+        fn rests(&self) -> bool {
+            self.last.lock().unwrap().as_ref().is_some_and(|told| told.status == StatusForm::default())
+        }
+
+        async fn until(&self, holds: impl Fn(&Reader) -> bool) {
+            let told = async {
+                while !holds(self) {
+                    self.heard.notified().await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(24 * 60 * 60), told).await.expect("it is never told");
+        }
+    }
+
+    fn report(named: Option<&str>, held: Option<&str>, at: f64, calls: Vec<UsageCall>) -> CallReport {
+        let place = Place {
+            workspace_id: "ws".into(),
+            workspace_name: "Workspace".into(),
+            workspace_cwd: "/w".into(),
+            pane_id: "pane-1".into(),
+            pane_name: "claude".into(),
+            worktree: None,
+            team: None,
+        };
+        CallReport { agent: "claude".into(), named: named.map(Into::into), held: held.map(Into::into), place, at, calls }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_has_every_figure_whenever_it_comes() {
+        let dir = tempfile::tempdir().unwrap();
+        let usage = Usage::start_in(dir.path(), None);
+        let early = Arc::new(Reader::default());
+        usage.subscribe(early.clone());
+        usage.bound("claude".into(), "s".into(), MADE);
+        usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
+        early.until(|page| page.output() == 100.0 && page.rests()).await;
+        assert_eq!(usage.since("claude".into(), "s".into(), AT).await, Some(MADE), "a little before the newest call, and not before the first sight");
+        usage.book(report(Some("s"), Some("next"), AT + 1.0, vec![call("a", AT, 130.0), total(AT + 1.0, 150.0)]));
+        usage.book(report(None, None, AT, vec![call("nobody's", AT, 1_000.0)]));
+        early.until(|page| page.output() == 150.0 && page.rests()).await;
+        assert_eq!(*early.all.lock().unwrap(), 1, "then only what changed");
+        let late = Arc::new(Reader::default());
+        usage.subscribe(late.clone());
+        assert_eq!(*late.rows.lock().unwrap(), *early.rows.lock().unwrap());
+    }
+}

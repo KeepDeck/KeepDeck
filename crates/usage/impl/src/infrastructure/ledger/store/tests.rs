@@ -5,6 +5,10 @@ use super::super::schema;
 use super::*;
 use crate::domain::ledger::{Trouble, TroubleCode};
 use crate::domain::model::UsageCall;
+use rusqlite::hooks::Wal;
+use std::cell::RefCell;
+use std::ffi::c_int;
+use std::path::PathBuf;
 
 fn count(conn: &Connection, table: &str) -> i64 {
     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
@@ -51,6 +55,37 @@ fn a_write_decided_before_another_connection_wrote_is_refused_whole() {
     let (after, contents) = store.load().unwrap();
     assert_eq!((output(&contents), count(&other, "call"), contents.sessions.len()), (0.0, 0, 2));
     assert!(store.write(after, &write, Some(sum)).unwrap().is_some());
+}
+
+thread_local! {
+    /// The store another build books into as soon as our commit is done.
+    static BOOKED_AT_COMMIT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The commit is done, and our call has not returned: `mark` is only told
+/// after this.
+fn another_build_books(_: &Wal, _: c_int) -> rusqlite::Result<()> {
+    if let Some(path) = BOOKED_AT_COMMIT.take() {
+        Connection::open(path)?.execute("INSERT INTO session (agent, session_id, first_seen) VALUES ('codex', 'x', 1)", [])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn what_another_build_books_right_behind_our_commit_is_noticed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    let mut store = seen(&path);
+    let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
+    BOOKED_AT_COMMIT.set(Some(path));
+    store.conn.wal_hook(Some(another_build_books));
+    let landed = store.write(mark, &write, Some(sum)).unwrap().unwrap();
+    store.conn.wal_hook(None);
+    assert_eq!(BOOKED_AT_COMMIT.take(), None, "it did book");
+    assert_eq!(store.write(landed, &Write::Recount, None), Ok(None));
+    let (after, contents) = store.load().unwrap();
+    assert_eq!((output(&contents), contents.sessions.len()), (100.0, 2));
+    assert!(store.write(after, &Write::Recount, None).unwrap().is_some());
 }
 
 #[test]
@@ -131,7 +166,7 @@ fn a_batch_set_aside_keeps_all_it_said() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::SetBatchAside(batch(vec![call("a", AT, 100.0), total(AT, 130.0)])), Some(0)).unwrap().unwrap();
+    store.write(mark, &Write::SetBatchAside(Arc::new(batch(vec![call("a", AT, 100.0), total(AT, 130.0)]))), Some(0)).unwrap().unwrap();
     let raw: String = store.conn.query_row("SELECT raw FROM set_aside WHERE reason = 'batch'", [], |r| r.get(0)).unwrap();
     let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!((raw["session"].as_str(), raw["calls"][1]["tally"]["began"].as_f64()), (Some("s"), Some(MADE)));

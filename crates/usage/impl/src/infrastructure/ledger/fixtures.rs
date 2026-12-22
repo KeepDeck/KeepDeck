@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use super::schema;
 use super::store::Store;
@@ -30,7 +29,7 @@ pub fn total(at: f64, output: f64) -> UsageCall {
     UsageCall { tally: Some(Tally { began: MADE }), ..call("total", at, output) }
 }
 
-pub fn batch(calls: Vec<UsageCall>) -> Arc<Batch> {
+pub fn batch(calls: Vec<UsageCall>) -> Batch {
     let place = Place {
         workspace_id: "ws".into(),
         workspace_name: "Workspace".into(),
@@ -40,7 +39,7 @@ pub fn batch(calls: Vec<UsageCall>) -> Arc<Batch> {
         worktree: None,
         team: None,
     };
-    Arc::new(Batch { agent: "claude".into(), session: "s".into(), place, captured_at: AT + 1.0, calls })
+    Batch { agent: "claude".into(), session: "s".into(), place, captured_at: AT + 1.0, calls }
 }
 
 pub fn no_prices() -> SeedHistory {

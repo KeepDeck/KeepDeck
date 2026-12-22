@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::domain::model::TokenCounts;
 
@@ -81,8 +82,9 @@ pub struct PriceRow {
 }
 
 /// How much a priced figure can be trusted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub enum CostBasis {
     /// The maker's list price in effect at the time, every class stated.
     Estimated,

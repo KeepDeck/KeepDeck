@@ -1,6 +1,7 @@
 //! The ledger's vocabulary, shaped as the webview speaks it (camelCase).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::domain::pricing::CostBasis;
 
@@ -12,24 +13,32 @@ use crate::domain::pricing::CostBasis;
 /// written to a cache), `output` is everything billed as output — reasoning
 /// included, `reasoning` being a share of it shown on its own — and `total`
 /// is the sum of the billed classes.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct TokenCounts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub input: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub output: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cache_read: Option<f64>,
     /// Cache writes held for five minutes — the default write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cache_write: Option<f64>,
     /// Cache writes held for an hour (Anthropic), billed at their own rate.
     #[serde(default, rename = "cacheWrite1h", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cache_write_1h: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub reasoning: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub total: Option<f64>,
 }
 
@@ -116,15 +125,18 @@ impl TokenCounts {
 /// One provider API call's tokens, in the canonical classes (see
 /// [`TokenCounts`]). Every class is a count; an agent that does not report
 /// one sends 0.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export, export_to = "usage/")]
 pub struct CallTokens {
     pub input: f64,
     pub cache_read: f64,
     pub cache_write: f64,
     #[serde(rename = "cacheWrite1h")]
+    #[ts(as = "Option<f64>", optional)]
     pub cache_write_1h: f64,
     pub output: f64,
+    #[ts(as = "Option<f64>", optional)]
     pub reasoning: f64,
 }
 
@@ -148,8 +160,9 @@ impl CallTokens {
 }
 
 /// One provider API call, as an agent's plugin reported it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct UsageCall {
     /// Unique within the agent: claude's `message.id`, codex's
     /// `response_id`, opencode's step id, or a file position for an agent
@@ -164,11 +177,13 @@ pub struct UsageCall {
     /// The catalogue's name for the service-tier mode it ran in ("fast");
     /// absent for the standard tier.
     #[serde(default)]
+    #[ts(optional)]
     pub mode: Option<String>,
     pub tokens: CallTokens,
     /// Set when this is no single call but the agent's own running total of
     /// what the session spent on the model — see [`Tally`].
     #[serde(default)]
+    #[ts(optional)]
     pub tally: Option<Tally>,
 }
 
@@ -177,8 +192,9 @@ pub struct UsageCall {
 /// and what no call record shows (claude's compaction, away summaries,
 /// titles). The same id every time for one count; the ledger books what the
 /// total adds over the calls it booked for the session in between.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct Tally {
     /// When the count started, unix ms: it ran from zero then.
     pub began: f64,
@@ -192,11 +208,13 @@ impl UsageCall {
 }
 
 /// A git worktree a pane worked in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct Worktree {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub branch: Option<String>,
     pub repo: String,
 }
@@ -207,8 +225,9 @@ pub struct Worktree {
 /// field at all, and only that is left for history to infer. A member names
 /// the team's id, its name at the time — a renamed or disbanded team still
 /// reads as what it was called when the money was spent — and the role.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub enum TeamPlace {
     None,
     Member { id: String, name: String, role: String },
@@ -216,8 +235,9 @@ pub enum TeamPlace {
 
 /// Where usage happened: the deck's facts about the pane, read back whole and
 /// never queried.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct Place {
     pub workspace_id: String,
     pub workspace_name: String,
@@ -225,10 +245,12 @@ pub struct Place {
     pub pane_id: String,
     pub pane_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub worktree: Option<Worktree>,
     /// Absent only in a place stored before teams were recorded — which reads
     /// back unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub team: Option<TeamPlace>,
 }
 
@@ -250,8 +272,9 @@ pub struct CallBatch {
 /// One row of the ledger as the webview reads it: either one booked event
 /// (`count` 1) or a compacted bucket of a session's events. Its fields are an
 /// event's, so every derivation reads both alike.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
 pub struct LedgerRow {
     pub event_id: String,
     pub occurred_at: f64,
@@ -259,9 +282,11 @@ pub struct LedgerRow {
     pub agent: String,
     /// The booked `<provider>/<model>` key.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub model: Option<String>,
     /// The catalogue's name for the model, when it knows the model.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub model_name: Option<String>,
     pub workspace_id: String,
     pub workspace_name: String,
@@ -271,16 +296,20 @@ pub struct LedgerRow {
     pub session_id: String,
     pub root_session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub worktree: Option<Worktree>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub team: Option<TeamPlace>,
     pub tokens: TokenCounts,
     /// Priced from the journal as the row is served; absent when unpriced.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cost_usd: Option<f64>,
     /// What the row's cache reads saved against fresh input, at the same
     /// price — an estimate; absent when unpriced.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub saved_usd: Option<f64>,
     pub cost_basis: CostBasis,
     pub count: u32,

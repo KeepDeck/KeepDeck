@@ -16,15 +16,19 @@ keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-sqlite = { path = "../../keepdeck-sqlite" }
 log = "0.4"
 rusqlite = { version = "0.40", features = ["bundled"] }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 # The makers' price list: one file, once a day.
 ureq = "2"
+# What the page is told, as the page types it.
+ts-rs = "12"
 
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
 # The build users have, for stores it made and stores it goes on booking into.
 keepdeck-usage-0-38-9 = { path = "tests/release-0.38.9/crates/keepdeck-usage" }
+# Another build that books at the very end of our commit.
+rusqlite = { version = "0.40", features = ["hooks"] }
 tempfile = "3"
 # The machine run on the runtime under paused time, against a real file.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

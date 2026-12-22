@@ -1,0 +1,154 @@
+//! What the page and the ledger say to each other.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::domain::ledger::{NoBackup, Status, Trouble, TroubleCode};
+use crate::domain::model::{LedgerRow, Place, UsageCall};
+
+/// Calls a pane's agent reported, as the page heard them.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
+pub struct CallReport {
+    pub agent: String,
+    /// The session the report names.
+    pub named: Option<String>,
+    /// The session the pane holds as it came.
+    pub held: Option<String>,
+    pub place: Place,
+    /// When it came, unix ms.
+    pub at: f64,
+    pub calls: Vec<UsageCall>,
+}
+
+/// How the ledger stands, and what of it changed since the last message.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "usage/")]
+pub struct LedgerTold {
+    pub status: StatusForm,
+    pub change: Option<Change>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "LedgerChange")]
+pub enum Change {
+    /// All there is, in the place of whatever the page has.
+    All {
+        rows: Vec<LedgerRow>,
+        /// False when the store left out history it could not read.
+        complete: bool,
+        /// Since when usage is booked per model, unix ms; rows before it
+        /// count each session as one sum.
+        per_model_since: Option<f64>,
+    },
+    /// These rows, each in the place of the one with its id.
+    Rows { rows: Vec<LedgerRow> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "LedgerStatus")]
+pub struct StatusForm {
+    /// Nothing was loaded yet: there are no figures, not none.
+    pub loading: bool,
+    /// Why the store cannot be used at the moment.
+    pub trouble: Option<TroubleForm>,
+    /// Why there is no good copy of the store as it was, so that it was left
+    /// unchanged.
+    pub limited: Option<LimitedForm>,
+    /// Batches that are not booked yet and wait for longer than usual.
+    pub delayed: usize,
+    /// Rows and batches set aside, which no figure holds.
+    #[ts(type = "number")]
+    pub held_back: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "code", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "LedgerTrouble")]
+pub enum TroubleForm {
+    /// A newer build made it.
+    Newer,
+    /// It is gone, and these copies of it are there.
+    Gone { copies: String },
+    /// There is no room to write.
+    Full,
+    /// It kept changing under our writes.
+    Busy,
+    /// It could not be opened, read or written.
+    Refused,
+    /// The ledger works no more until the app starts again.
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "code", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "LedgerLimited")]
+pub enum LimitedForm {
+    /// Bytes.
+    Space {
+        #[ts(type = "number")]
+        needed: u64,
+        #[ts(type = "number")]
+        free: u64,
+    },
+    /// The copy was made and is not the same.
+    Unsound,
+    Refused,
+}
+
+impl From<Status> for StatusForm {
+    fn from(status: Status) -> StatusForm {
+        let Status { loading, trouble, limited, waiting: _, delayed, held_back } = status;
+        let trouble = trouble.map(|Trouble { code, why }| match code {
+            TroubleCode::Newer => TroubleForm::Newer,
+            TroubleCode::Gone => TroubleForm::Gone { copies: why },
+            TroubleCode::Full => TroubleForm::Full,
+            TroubleCode::Busy => TroubleForm::Busy,
+            TroubleCode::Refused => TroubleForm::Refused,
+        });
+        let limited = limited.map(|why| match why {
+            NoBackup::Space { needed, free } => LimitedForm::Space { needed, free },
+            NoBackup::Unsound => LimitedForm::Unsound,
+            NoBackup::Refused { .. } => LimitedForm::Refused,
+        });
+        StatusForm { loading, trouble, limited, delayed, held_back }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::model::TeamPlace;
+
+    #[test]
+    fn a_report_reads_as_the_page_writes_it() {
+        let report: CallReport = serde_json::from_str(
+            r#"{"agent":"claude","named":null,"held":"s","at":11,
+                "place":{"workspaceId":"ws-1","workspaceName":"Deck","workspaceCwd":"/r",
+                         "paneId":"p","paneName":"n","worktree":{"path":"/w","branch":"b","repo":"/r"},
+                         "team":{"kind":"member","id":"team-1","name":"statistics","role":"lead"}},
+                "calls":[{"id":"msg_1","at":9,"provider":"anthropic","model":"claude-opus-5-5","mode":"fast",
+                          "tokens":{"input":5,"cacheRead":2,"cacheWrite":1,"cacheWrite1h":3,"output":7}}]}"#,
+        )
+        .expect("the wire the page sends");
+        let call = &report.calls[0];
+        assert_eq!((report.named, report.held.as_deref()), (None, Some("s")));
+        assert_eq!((call.mode.as_deref(), call.tokens.cache_write_1h), (Some("fast"), 3.0));
+        assert_eq!(call.tokens.reasoning, 0.0, "a class the agent does not report is zero");
+        assert_eq!(report.place.worktree.as_ref().map(|worktree| worktree.repo.as_str()), Some("/r"));
+        assert!(matches!(report.place.team, Some(TeamPlace::Member { name, role, .. }) if name == "statistics" && role == "lead"));
+    }
+
+    #[test]
+    fn a_missing_store_is_told_with_the_copies_that_are_there() {
+        let trouble = Some(Trouble { code: TroubleCode::Gone, why: "usage.sqlite.1.bak".into() });
+        let status = StatusForm::from(Status { loading: true, trouble, limited: None, waiting: 3, delayed: 2, held_back: 0 });
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({ "loading": true, "trouble": { "code": "gone", "copies": "usage.sqlite.1.bak" }, "limited": null, "delayed": 2, "heldBack": 0 })
+        );
+    }
+}

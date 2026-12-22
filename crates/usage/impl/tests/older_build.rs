@@ -66,7 +66,7 @@ fn count_sums(path: &Path) -> (i64, i64) {
     (kept.parse().unwrap(), conn.query_row("SELECT SUM(count) FROM bucket", [], |r| r.get(0)).unwrap())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_store_goes_forward_back_and_forward_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");
@@ -96,7 +96,7 @@ async fn a_store_goes_forward_back_and_forward_again() {
     assert_eq!(older_shows(&older_opens(&copy)), (100.0, 1), "the copy is the store as that build left it");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn both_builds_book_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");

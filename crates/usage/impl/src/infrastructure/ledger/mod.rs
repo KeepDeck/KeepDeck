@@ -1,21 +1,19 @@
 //! The ledger at work: its machine run with its handler, and the store.
 
 #[cfg(test)]
-mod fixtures;
+pub(super) mod fixtures;
 mod handler;
 mod prices;
 mod schema;
 mod store;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester};
 use keepdeck_fsm_runtime::Runtime;
 use keepdeck_sqlite::Error;
 
 use crate::domain::ledger::{update, work, Ask, Event, State, Trouble, TroubleCode};
-use crate::domain::port::Announce;
 use crate::infrastructure::LOG;
 use handler::Handler;
 
@@ -25,9 +23,9 @@ pub type LedgerMachine = Requester<State, Event, Ask, f64>;
 
 /// Start the ledger on the store at `path`. Call it where a tokio runtime is
 /// entered.
-pub fn start(path: PathBuf, announce: Arc<dyn Announce>) -> LedgerMachine {
+pub fn start(path: PathBuf) -> LedgerMachine {
     let replies = PendingReplies::default();
-    let handler = Handler::new(path, replies.clone(), announce);
+    let handler = Handler::new(path, replies.clone());
     Requester::new(Runtime::start(State::default(), update, work, handler), replies, Ask)
 }
 
