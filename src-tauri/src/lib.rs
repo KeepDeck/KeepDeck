@@ -156,8 +156,8 @@ pub fn run() {
     compose(builder, move |app| {
         logging::install_panic_hook();
         logging::banner();
-        // The notification stack gets exactly one chance to resolve who we
-        // are and takes it lazily, on the first banner (see
+        // LaunchServices is to know this bundle before the page sends the
+        // first banner, which asks macOS for the notification center (see
         // `notify_identity`). The window and its webview are not built yet:
         // the window's machine asks the main thread to build them
         // (`window_frame`), and the main thread is in `setup` until it
@@ -165,8 +165,7 @@ pub fn run() {
         // that first banner — the main thread has not yielded to the run
         // loop yet, so no frontend code has executed. Anything added above
         // this line that pumps the run loop (a modal, a main-thread drain)
-        // would let the window be built and its webview reach
-        // `sendNotification` first and burn the attempt.
+        // would let the window be built and its page send one first.
         #[cfg(target_os = "macos")]
         notify_identity::prepare(&app.config().identifier);
         // The updater's config (pubkey + endpoints) lives only in the

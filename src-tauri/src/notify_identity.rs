@@ -1,8 +1,10 @@
 //! Make sure the OS can tell who posts our notification banners. macOS only —
 //! `lib.rs` compiles this module solely for that target.
 //!
-//! Banners go out by our own sender (`banners`), as this process; the plugin
-//! is the fallback, for a banner ours could not send. All below is about it.
+//! Banners go out by our own sender (`banners`), and none by the plugin any
+//! more: what is said below of a banner is how the plugin would send it. Of
+//! use still is the bundle registered at startup, so that LaunchServices
+//! knows the application that asks macOS for its notification center.
 //!
 //! The stack under `tauri-plugin-notification` cannot post as itself:
 //! `mac-notification-sys` swizzles `NSBundle.bundleIdentifier` and answers with

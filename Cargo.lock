@@ -3052,6 +3052,7 @@ dependencies = [
  "image",
  "infer",
  "keepdeck-arrangement",
+ "keepdeck-banners",
  "keepdeck-env",
  "keepdeck-fs",
  "keepdeck-fsm-runtime",

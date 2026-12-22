@@ -18,75 +18,60 @@ const app = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tauri-apps/api/core")>()), invoke: app.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: app.listen }));
 
+const logged = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("./log", () => ({ log: logged }));
+
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
-describe("notification permission", () => {
+describe("the grant the settings page asks for", () => {
   beforeEach(() => {
     resetNotifyIpc();
     os.isPermissionGranted.mockReset();
     os.requestPermission.mockReset();
-    os.sendNotification.mockClear();
-    // Not the app's to send, as in a dev build: the plugin does.
-    app.invoke.mockReset().mockResolvedValue(false);
   });
 
   it("a System-Settings grant is honored mid-run — the denial is not cached", async () => {
-    // First send: not granted, the prompt is refused.
     os.isPermissionGranted.mockResolvedValue(false);
     os.requestPermission.mockResolvedValue("denied");
-    sendSystemNotification("b-first", "first");
-    await flush();
-    expect(os.sendNotification).not.toHaveBeenCalled();
-
-    // The user flips it in System Settings; the next send must go through.
+    await expect(ensureNotificationPermission()).resolves.toBe(false);
     os.isPermissionGranted.mockResolvedValue(true);
-    sendSystemNotification("b-second", "second");
-    await flush();
-    expect(os.sendNotification).toHaveBeenCalledWith({ title: "second" });
+    await expect(ensureNotificationPermission()).resolves.toBe(true);
   });
 
-  it("prompts at most once per run, however many denied sends pile up", async () => {
+  it("prompts at most once per run, however often it is asked", async () => {
     os.isPermissionGranted.mockResolvedValue(false);
     os.requestPermission.mockResolvedValue("denied");
-    sendSystemNotification("b-a", "a");
-    sendSystemNotification("b-b", "b");
-    await flush();
+    await Promise.all([ensureNotificationPermission(), ensureNotificationPermission()]);
     await ensureNotificationPermission();
     expect(os.requestPermission).toHaveBeenCalledTimes(1);
-    expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
-  it("an accepted prompt delivers the very send that triggered it", async () => {
+  it("an accepted prompt answers the very ask that triggered it", async () => {
     os.isPermissionGranted.mockResolvedValueOnce(false); // pre-prompt read
     os.requestPermission.mockResolvedValue("granted");
     os.isPermissionGranted.mockResolvedValue(true); // post-prompt re-read
-    sendSystemNotification("b-hello", "hello", "world");
-    await flush();
-    expect(os.sendNotification).toHaveBeenCalledWith({
-      title: "hello",
-      body: "world",
-    });
+    await expect(ensureNotificationPermission()).resolves.toBe(true);
   });
 
-  it("a failing permission API degrades to no banner, never a throw", async () => {
+  it("a failing permission API is no grant, never a throw", async () => {
     os.isPermissionGranted.mockRejectedValue(new Error("no bridge"));
     os.requestPermission.mockRejectedValue(new Error("no bridge"));
-    sendSystemNotification("b-x", "x");
-    await flush();
-    expect(os.sendNotification).not.toHaveBeenCalled();
     await expect(ensureNotificationPermission()).resolves.toBe(false);
   });
 });
 
-describe("a banner of the app's own", () => {
+describe("a banner", () => {
   beforeEach(() => {
     resetNotifyIpc();
-    os.isPermissionGranted.mockReset().mockResolvedValue(true);
+    // What the plugin answers of the grant has no say in a banner.
+    os.isPermissionGranted.mockReset().mockResolvedValue(false);
+    os.requestPermission.mockReset().mockResolvedValue("denied");
     os.sendNotification.mockClear();
     app.invoke.mockReset();
+    logged.warn.mockClear();
   });
 
-  it("goes out under its id, and the plugin sends nothing", async () => {
+  it("goes out by the app, under its id", async () => {
     app.invoke.mockResolvedValue(true);
     sendSystemNotification("b-1", "Review", "task-7 waits");
     sendSystemNotification("b-2", "Done");
@@ -95,17 +80,19 @@ describe("a banner of the app's own", () => {
       ["banner_show", { id: "b-1", title: "Review", body: "task-7 waits" }],
       ["banner_show", { id: "b-2", title: "Done", body: null }],
     ]);
-    expect(os.sendNotification).not.toHaveBeenCalled();
+    expect(os.requestPermission).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["it is not the app's to send", () => app.invoke.mockResolvedValue(false)],
-    ["the app failed to", () => app.invoke.mockRejectedValue(new Error("no such command"))],
-  ])("goes by the plugin, as it was, when %s", async (_, answer) => {
+    ["was not shown", () => app.invoke.mockResolvedValue(false), 0],
+    ["failed", () => app.invoke.mockRejectedValue(new Error("no such command")), 1],
+  ])("that %s goes no other way: a denial is not gone round", async (_, answer, warned) => {
     answer();
     sendSystemNotification("b-1", "Review", "task-7 waits");
     await flush();
-    expect(os.sendNotification.mock.calls).toEqual([[{ title: "Review", body: "task-7 waits" }]]);
+    expect(app.invoke).toHaveBeenCalledTimes(1);
+    expect(os.sendNotification).not.toHaveBeenCalled();
+    expect(logged.warn).toHaveBeenCalledTimes(warned);
   });
 
   it("is heard by its id when opened", async () => {

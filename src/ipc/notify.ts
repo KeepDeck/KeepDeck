@@ -1,22 +1,20 @@
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
+import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { log } from "./log";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
- * System (OS) notifications — the app's own sender (`banners.rs`), whose
- * banner says when it is opened, over `tauri-plugin-notification`, which
- * holds the permission and sends what the app cannot. The OS's grant state is re-read on every use
- * (it is the OS's fact, not ours — the user can flip it in System Settings
- * mid-run, and a cached boolean would keep banners dead after a grant while
- * the settings page truthfully shows "allowed"). What IS cached is the
- * one-time PROMPT: macOS asks once per install, a denial is final until
- * System Settings, so repeating `requestPermission` is pure noise.
+ * System (OS) notifications. The app sends each banner itself (`banners.rs`),
+ * asks for the permission as it does, and says when one is opened. There is
+ * no other way to send one: a person who denied the permission is shown none.
+ *
+ * The settings page still reads and asks the grant through
+ * `tauri-plugin-notification`, which knows nothing of a denial. The grant is
+ * re-read on every use (it is the OS's fact, not ours — the user can flip it
+ * in System Settings mid-run). What IS cached is the one-time PROMPT: macOS
+ * asks once per install, a denial is final until System Settings, so
+ * repeating `requestPermission` is pure noise.
  */
 
 let prompted: Promise<void> | null = null;
@@ -49,32 +47,24 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 export const BANNER_OPENED_EVENT = "deck://banner-opened";
 
 /** Hear each banner the person opens, by the id it was sent under; resolves
- * to an unlisten fn. A banner the plugin sent is never told of. */
+ * to an unlisten fn. */
 export function onBannerOpened(handler: (id: string) => void): Promise<() => void> {
   return listen<string>(BANNER_OPENED_EVENT, ({ payload }) => handler(payload));
 }
 
-/** Whether the app sent the banner itself; false leaves it to the plugin. */
+/** Show a banner, and whether the person was told by it: false where macOS
+ * shows none — a denied permission, a dev build. Answers once macOS has, and
+ * the first time once the person has. */
 export function showBanner(id: string, title: string, body?: string): Promise<boolean> {
   return invoke<boolean>("banner_show", { id, title, body: body ?? null });
 }
 
 /** Post a system banner under `id`, which it is told by when opened.
- * Fire-and-forget: a failure (or denied permission) is logged, never thrown
- * — the in-app center is the fallback record. */
+ * Fire-and-forget: a failure is logged, never thrown, and a refusal is logged
+ * by the app — the in-app center is the fallback record. */
 export function sendSystemNotification(id: string, title: string, body?: string): void {
-  void ensureNotificationPermission().then(async (granted) => {
-    if (!granted) return;
-    const shown = await showBanner(id, title, body).catch((e) => {
-      log.warn("web:notify", `own banner failed, the plugin sends it: ${errorMessage(e)}`);
-      return false;
-    });
-    if (shown) return;
-    try {
-      sendNotification(body === undefined ? { title } : { title, body });
-    } catch (e) {
-      log.warn("web:notify", `send failed: ${errorMessage(e)}`);
-    }
+  showBanner(id, title, body).catch((e) => {
+    log.warn("web:notify", `banner failed: ${errorMessage(e)}`);
   });
 }
 
