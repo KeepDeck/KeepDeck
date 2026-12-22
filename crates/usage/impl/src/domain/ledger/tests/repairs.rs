@@ -270,6 +270,9 @@ fn where_another_build_writes_at_every_try_there_is_an_end() {
         disk.older_build_books("t", &call(&format!("theirs {tries}"), NOW, 1.0));
         let refused = run.carry_out(&mut disk).unwrap();
         run.send(refused);
+        // How it ended is told once the store is loaded again.
+        let loaded = run.carry_out(&mut disk).unwrap();
+        run.send(loaded);
     }
     let Some(Answer::NotNow(NotNow::Trouble(trouble))) = answer(&run) else { panic!("{:?}", run.told) };
     assert_eq!((trouble.code, tries, run.copies), (TroubleCode::Busy, 3, 1));

@@ -377,9 +377,10 @@ mod tests {
     fn a_missing_store_is_told_with_the_copies_that_are_there() {
         let trouble = Some(Trouble { code: TroubleCode::Gone, why: "usage.sqlite.1.bak".into() });
         let status = StatusForm::from(Status { loading: true, trouble, limited: None, waiting: 3, delayed: 2, held_back: 0 });
-        assert_eq!(
-            serde_json::to_value(status).unwrap(),
-            serde_json::json!({ "loading": true, "trouble": { "code": "gone", "copies": "usage.sqlite.1.bak" }, "limited": null, "delayed": 2, "heldBack": 0 })
-        );
+        let told = serde_json::json!({
+            "loading": true, "trouble": { "code": "gone", "copies": "usage.sqlite.1.bak" }, "limited": null, "delayed": 2, "heldBack": 0,
+            "files": { "awards": null, "digest": null, "activity": null },
+        });
+        assert_eq!(serde_json::to_value(status).unwrap(), told);
     }
 }

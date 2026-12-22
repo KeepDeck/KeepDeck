@@ -104,7 +104,7 @@ fn calls_are_read_from_after_an_instant_and_the_old_ones_can_be_forgotten() {
         calls.sort_by(|a, b| a.0.total_cmp(&b.0));
         calls
     };
-    let of = |at: f64, output: f64| (at, Some("anthropic/opus".to_string()), Kept::Whole(TokenCounts { total: Some(output), ..output_of(output) }));
+    let of = |at: f64, output: f64| (at, Some("anthropic/opus".to_string()), Kept::Whole(call("any", at, output).tokens.counts()));
     assert_eq!(read(&store, f64::NEG_INFINITY), [of(AT, 1.0), of(AT + 1.0, 2.0)]);
     assert_eq!(read(&store, AT), [of(AT + 1.0, 2.0)]);
     write(&mut store, Write::Forget { before: AT + 1.0 }).unwrap();

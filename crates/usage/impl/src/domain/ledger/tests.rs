@@ -1028,7 +1028,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         let mut hidden: BTreeMap<&str, f64> = BTreeMap::new();
         // How many more operations fail, whatever they are.
         let mut spell = 0;
-        for _ in 0..80 {
+        for _ in 0..120 {
             now += 1.0 + draw.below(90_000) as f64;
             let id = ids[draw.below(2) as usize];
             match draw.below(15) {
@@ -1047,9 +1047,12 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                 5 => {
                     let file = files.get_mut(id).unwrap();
                     *hidden.entry(id).or_default() += draw.below(50) as f64;
-                    let written = total(now, began(id), spent(file) + hidden[id]);
-                    file.push(written.clone());
-                    arrives(&mut run, batch(id, now, vec![written]));
+                    let told = total(now, began(id), spent(file) + hidden[id]);
+                    // A newer call that is read ahead of it gives it its date.
+                    let newer = draw.one_in(3).then(|| call(&format!("{id}-newer-{now}"), now + 0.5, 1.0 + draw.below(100) as f64));
+                    let written: Vec<_> = newer.into_iter().chain([told]).collect();
+                    file.extend(written.iter().cloned());
+                    arrives(&mut run, batch(id, now, written));
                 }
                 6 if matches!(run.todo.front(), Some(Effect::ReadFacts { .. } | Effect::Write { .. })) => {
                     // Carried out, and nobody hears of it.

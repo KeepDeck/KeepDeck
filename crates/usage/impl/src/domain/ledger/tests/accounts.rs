@@ -73,11 +73,12 @@ fn without_a_good_copy_every_batch_takes_the_sum_away_and_nothing_else_does() {
 fn without_a_good_copy_no_recount_is_owed_and_no_total_waits_for_one() {
     let mut disk = an_older_build_took_a_total();
     let mut run = limited(&mut disk);
-    let before = disk.revision;
+    let (before, pruned) = (disk.revision, disk.pruned.len());
     run.send(batch("s", AT + 3.0 * MINUTE, vec![total(AT + 3.0 * MINUTE, MADE, 120.0)]));
     let recount = |write: &Write| matches!(write, Write::Recount);
     assert_eq!(run.settle_but(&mut disk, None, writes(recount)), 0);
-    assert_eq!((disk.revision, disk.output("s"), run.state.status().waiting), (before + 1, 200.0, 0));
+    assert_eq!((disk.output("s"), run.state.status().waiting), (200.0, 0));
+    assert_eq!((disk.revision, disk.pruned.len()), (before + 2, pruned + 1), "the total, and the first pruning of a run");
 }
 
 /// After a recount the first batch of a session works its amounts out: that
