@@ -165,6 +165,31 @@ fn first_record(sender: PackingSender) -> Reserve {
     }
 }
 
+/// An emulator whose oldest block is written as `record`, to be read back.
+fn emulator_with_written(record: Reserve) -> VtEmulator {
+    let mut em = emulator_with_packed_block(0);
+    let spill = em
+        .take_spill_job(record, 0)
+        .expect("a packed block to spill");
+    let prepared = prepare_spill(&spill).expect("the job prepares");
+    assert_eq!(em.finish_spill(prepared.confirm()), Finished::Accepted);
+    em
+}
+
+/// The attempt of every [`background_read`].
+const ATTEMPT: AttemptId = AttemptId(1);
+
+/// The read of `job` that nothing shown waits for.
+fn background_read(job: VtReadJob, reservation: Reserved) -> ReadRequest {
+    ReadRequest {
+        attempt: ATTEMPT,
+        kind: ReadKind::Full,
+        priority: ReadPriority::Background,
+        job,
+        reservation,
+    }
+}
+
 /// `packer`'s one worker kept busy until what this returns is dropped.
 fn keep_busy(packer: &Packer) -> mpsc::Sender<()> {
     let mut em = emulator();
@@ -280,28 +305,16 @@ fn a_raised_read_taken_back_holds_its_reservation_until_its_owner_drops_it() {
     packer.register(other, move |kind| wake.send(kind).is_ok());
 
     let record = first_record(reader);
-    let mut em = emulator_with_packed_block(0);
-    let spill = em
-        .take_spill_job(record, 0)
-        .expect("a packed block to spill");
-    let prepared = prepare_spill(&spill).expect("the job prepares");
-    assert_eq!(em.finish_spill(prepared.confirm()), Finished::Accepted);
+    let mut em = emulator_with_written(record);
     let job = em.take_read_job(record).expect("the record's read job");
 
     let ask =
         |sender, kind| packer.reserve(sender, kind, MAX_RESERVED_BYTES, WaitPriority::Background);
-    let attempt = AttemptId(1);
-    let request = ReadRequest {
-        attempt,
-        kind: ReadKind::Full,
-        priority: ReadPriority::Background,
-        job,
-        reservation: ask(reader, Kind::Read).expect("an empty budget"),
-    };
+    let reservation = ask(reader, Kind::Read).expect("an empty budget");
     let (tell, told) = mpsc::channel();
     let started = tell.clone();
     let queued = packer.read_spill(
-        request,
+        background_read(job, reservation),
         move || {
             let _ = started.send("started");
         },
@@ -313,11 +326,11 @@ fn a_raised_read_taken_back_holds_its_reservation_until_its_owner_drops_it() {
     let refused = ask(other, Kind::Write).is_none();
     assert!(refused, "the read holds all the room");
 
-    packer.promote_read(reader, attempt);
-    let request = packer.cancel_read(reader, attempt).expect("it waits still");
-    assert_eq!(request.attempt, attempt);
+    packer.promote_read(reader, ATTEMPT);
+    let request = packer.cancel_read(reader, ATTEMPT).expect("it waits still");
+    assert_eq!(request.attempt, ATTEMPT);
     assert!(em.cancel_read(request.job), "the job taken of the record");
-    let again = packer.cancel_read(reader, attempt);
+    let again = packer.cancel_read(reader, ATTEMPT);
     assert!(again.is_none(), "taken back already");
     let never = Err(mpsc::TryRecvError::Disconnected);
     assert_eq!(told.try_recv(), never, "nothing is left to tell of it");
@@ -326,4 +339,34 @@ fn a_raised_read_taken_back_holds_its_reservation_until_its_owner_drops_it() {
     drop(request);
     assert_eq!(woken.try_iter().collect::<Vec<_>>(), [Kind::Write]);
     assert!(ask(other, Kind::Write).is_some(), "all the room is free");
+}
+
+/// The reads of two openings wait in the background, and the later one is
+/// raised: the worker begins it first, then the one that was ahead of it.
+#[test]
+fn a_raised_read_is_begun_before_the_background_read_queued_ahead_of_it() {
+    let packer = Packer::start().expect("the packer's thread");
+    let busy = keep_busy(&packer);
+    let [ahead, raised] = [1, 2].map(opening);
+    let (tell, told) = mpsc::channel();
+    for reader in [ahead, raised] {
+        let record = first_record(reader);
+        let job = emulator_with_written(record)
+            .take_read_job(record)
+            .expect("the record's read job");
+        let reservation = packer
+            .reserve(reader, Kind::Read, 1, WaitPriority::Background)
+            .expect("room in the budget");
+        let tell = tell.clone();
+        let started = move || {
+            let _ = tell.send(reader);
+        };
+        let queued = packer.read_spill(background_read(job, reservation), started, |_| ());
+        assert!(queued.is_ok(), "the worker takes work");
+    }
+    packer.promote_read(raised, ATTEMPT);
+    drop(busy);
+    // The worker does all it was given before it stops.
+    packer.shutdown();
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [raised, ahead]);
 }
