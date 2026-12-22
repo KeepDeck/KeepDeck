@@ -14,7 +14,7 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 const view = (over: Partial<Parameters<typeof spotlightView>[0]> = {}) =>
-  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: [], query: NO_QUERY, people: [], labels: 0, writing: null, answer: null, ...over });
+  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: () => [], query: NO_QUERY, people: [], labels: 0, writing: null, answer: null, ...over });
 const titled = (id: string): Match => ({ id, number: false, title: [{ text: "the", hit: true }], snippet: null });
 const said = (id: string): Match => ({ id, number: false, title: [], snippet: { from: { kind: "comment", n: 2 }, pieces: [{ text: "the", hit: true }] } });
 const answer = (text: string, hits: Match[], more = false) => ({ text, answer: { text, matches: { hits, more } } });
@@ -67,7 +67,7 @@ describe("the spotlight over an open task", () => {
 
   it("puts a value named whole over the tasks, before and after the search answers", () => {
     for (const asked of [{ text: "done" }, answer("done", [titled("task-4")])]) {
-      const shown = view({ ...over, ...asked, values: [DONE] });
+      const shown = view({ ...over, ...asked, values: () => [DONE] });
       expect(told(shown)[0]).toEqual(["Set on task-2", "Status: Done"]);
       expect(row(shown, "Status: Done")).toMatchObject({ aside: "now To do", sure: true, pick: { kind: "write", id: "task-2", field: "status", value: "done" } });
     }
@@ -77,7 +77,7 @@ describe("the spotlight over an open task", () => {
     const impl2 = { role: "impl-2", name: "impl-2", aside: "3 open tasks" };
     const people = [impl2, { role: null, name: "Unassigned", aside: "1 open task" }];
     const give: DirectValue = { field: "assignee", value: "impl-2", label: "Assignee: impl-2", now: "now impl-1", refusal: null, whole: true };
-    const shown = view({ ...over, text: "Impl-2", values: [give], people });
+    const shown = view({ ...over, text: "Impl-2", values: () => [give], people });
     expect(told(shown).slice(0, 2)).toEqual([
       ["Set on task-2", "Assignee: impl-2"],
       ["Agent", "Show only impl-2's tasks"],
@@ -90,12 +90,37 @@ describe("the spotlight over an open task", () => {
   });
 
   it("puts what only begins so under the tasks, and never as what Enter means", () => {
-    const shown = view({ ...over, ...answer("st", [titled("task-4"), said("task-9")]), values: [{ ...DONE, whole: false }] });
+    const shown = view({ ...over, ...answer("st", [titled("task-4"), said("task-9")]), values: () => [{ ...DONE, whole: false }] });
     expect(told(shown).map(([title]) => title)).toEqual(["Tasks of api", "Said in the text", "Change task-2", "This list", "Create"]);
     expect(told(shown)[2]).toEqual(["Change task-2", "Status: Done", "Status…"]);
     expect(row(shown, "Status: Done").sure).toBe(false);
     // The way back is to the text.
     expect(row(shown, "Status…").pick).toMatchObject({ open: { back: "st" } });
+  });
+});
+
+describe("the spotlight over a text typed in the wrong layout", () => {
+  const STATUS: TaskAct = { id: "status", label: "Status…", now: "To do", refusal: null, opens: { kind: "palette", palette: "status" } };
+  const DONE: DirectValue = { field: "status", value: "done", label: "Status: Done", now: "now To do", refusal: null, whole: true };
+  const people = [{ role: "impl-1", name: "impl-1", aside: "1 open task" }];
+  const over = { openId: "task-2", acts: [STATUS], people, values: (text: string) => (text.toLowerCase() === "done" ? [DONE] : []) };
+
+  it("reads the app's own names by the keys pressed, and says so", () => {
+    expect(told(view({ ...over, text: "вщту" }))[0]).toEqual(["Set on task-2 · Read as “done”", "Status: Done"]);
+    expect(row(view({ ...over, text: "вщту" }), "Status: Done").sure).toBe(true);
+    expect(told(view({ ...over, text: "ыефегы" }))[0]).toEqual(["Change task-2 · Read as “status”", "Status…"]);
+    expect(told(view({ ...over, text: "шьзд-1" }))[0]).toEqual(["Agent · Read as “impl-1”", "Show only impl-1's tasks"]);
+    expect(told(view({ ...over, text: "ыцшеср" }))[0]).toEqual(["This list · Read as “switch”", "Switch team…"]);
+    // What is made of it is as it was typed.
+    expect(row(view({ ...over, text: "вщту" }), "New task “вщту”…").pick).toMatchObject({ title: "вщту" });
+  });
+
+  it("but not a text that names one as typed, nor tasks", () => {
+    expect(told(view({ ...over, text: "done" }))[0]).toEqual(["Set on task-2", "Status: Done"]);
+    // "ше" would be "it": no name of the app's, and no task is looked for by it.
+    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New epic “ше”…"]]);
+    // A number is a task's, and stays one.
+    expect(told(view({ ...over, text: "ефыл-2" })).map(([title]) => title)).toEqual(["Create"]);
   });
 });
 

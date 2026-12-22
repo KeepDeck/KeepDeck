@@ -9,8 +9,10 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { otherLayout } from "../typedLayout";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { FOUND_WORDS, type TextAnswer } from "./foundView";
+import { readAs } from "./palette";
 import type { AssigneeChoice } from "./picks";
 import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
 import type { OpenLayer } from "./screenState";
@@ -128,9 +130,9 @@ export function spotlightView(asked: {
   recent: readonly string[];
   /** The task on screen: there is no way to it but where they are. */
   openId: string | null;
-  /** What can be changed of it, and the values the text names. */
+  /** What can be changed of it, and the values a text names. */
   acts: readonly TaskAct[];
-  values: readonly DirectValue[];
+  values(text: string): readonly DirectValue[];
   /** What the list is narrowed to, whose tasks it may be, and how many
    * labels the team has. */
   query: TaskQuery;
@@ -184,42 +186,56 @@ export function spotlightView(asked: {
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
   });
-  // Every one with nothing typed; else those that begin as the text does.
-  const named = (name: string) => text === "" || beginsSo(name, text);
-  const acts =
-    openId === null ? [] : asked.acts.filter(({ label }) => named(label)).map((act) => step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal));
+  const acts = openId === null ? [] : asked.acts.map((act) => step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal));
   const valueRow = (id: string, { field, value, label, now, refusal, whole }: DirectValue): SpotlightRow => ({
     ...row(`${field}:${value}`, { kind: "write", id, field, value }, label, now),
     refusal: refusal ?? undefined,
     sure: whole,
   });
-  const values = (whole: boolean) => (openId === null ? [] : asked.values.filter((value) => value.whole === whole).map((value) => valueRow(openId, value)));
   const lists = [
     ...(teams.length > 1 ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, teamNameIn(teams, teamId))] : []),
     step("assignee", SPOTLIGHT_WORDS.onlyAssignee, { task: null, layer: { kind: "filter", only: "assignee" } }, asked.query.assignee && (asked.query.assignee.role ?? POOL_LABEL)),
     ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter", only: "label" } }, asked.query.label)] : []),
-  ].filter(({ name }) => named(name));
+  ];
   const agents = asked.people
-    .filter(({ role, name }) => name.toLowerCase() === text.toLowerCase() && asked.query.assignee?.role !== role)
-    .map((who): SpotlightRow => ({ ...row(`only:${who.name}`, { kind: "only", by: { assignee: { role: who.role } } }, SPOTLIGHT_WORDS.only(who), who.aside), sure: true }));
+    .filter(({ role }) => asked.query.assignee?.role !== role)
+    .map((who): SpotlightRow => ({ ...row(`only:${who.name.toLowerCase()}`, { kind: "only", by: { assignee: { role: who.role } } }, SPOTLIGHT_WORDS.only(who), who.aside), sure: true }));
+  /** The app's own names that `of` names: every act and list with nothing
+   * typed, else those that begin so; the values; an agent by a whole name. */
+  const namedBy = (of: string) => {
+    const begins = ({ name }: SpotlightRow) => of === "" || beginsSo(name, of);
+    const values = openId === null ? [] : asked.values(of).map((value) => valueRow(openId, value));
+    return {
+      acts: acts.filter(begins),
+      lists: lists.filter(begins),
+      whole: values.filter(({ sure }) => sure),
+      begun: values.filter(({ sure }) => !sure),
+      agents: agents.filter(({ value }) => value === `only:${of.toLowerCase()}`),
+    };
+  };
+  const named = namedBy(text);
+  // As typed first; by the other keyboard layout only when that names none.
+  const other = Object.values(named).every(({ length }) => length === 0) ? otherLayout(text) : null;
+  const names = other === null ? named : namedBy(other);
+  const read = (title: string, rows: readonly SpotlightRow[]) => (other === null || rows.length === 0 ? title : readAs(title, other));
   const epic = epicForNew(board, teamId, openId);
   const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== openId);
 
   const sections = [
-    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? acts : [] },
+    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? names.acts : [] },
     { title: SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
     { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, matches.hits.find((hit) => hit.id === exact.head.id), true)] : [] },
     // Named whole, it is what Enter writes.
-    { title: SPOTLIGHT_WORDS.set(openId ?? ""), items: values(true) },
-    { title: SPOTLIGHT_WORDS.agent, items: agents },
+    { title: read(SPOTLIGHT_WORDS.set(openId ?? ""), names.whole), items: names.whole },
+    { title: read(SPOTLIGHT_WORDS.agent, names.agents), items: names.agents },
     { title: SPOTLIGHT_WORDS.ofTeam(teamNameIn(teams, teamId)), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(titled.filter(({ task }) => !ofTeam(task))) },
     { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
-    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? [] : [...values(false), ...acts] },
+    { title: read(SPOTLIGHT_WORDS.change(openId ?? ""), [...names.begun, ...names.acts]), items: text === "" ? [] : [...names.begun, ...names.acts] },
     // The count is this text's own answer's: an older one's is another's.
     {
-      title: SPOTLIGHT_WORDS.list,
-      items: [...lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query))])],
+      title: read(SPOTLIGHT_WORDS.list, names.lists),
+      items: [...names.lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query))])],
     },
     {
       title: SPOTLIGHT_WORDS.create,

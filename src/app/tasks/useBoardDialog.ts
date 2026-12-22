@@ -519,7 +519,7 @@ export function useBoardDialog(
                 recent: recentTasks.uids,
                 openId,
                 acts: detail ? taskActs(detail) : [],
-                values: detail ? directValues(detail, text) : [],
+                values: (of: string) => (detail ? directValues(detail, of) : []),
                 query,
                 people,
                 labels: teamLabels.length,

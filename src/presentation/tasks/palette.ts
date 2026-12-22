@@ -4,6 +4,7 @@
  * Rules over rows, with no word of what is picked.
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
+import { otherLayout } from "../typedLayout";
 
 /** One row a palette offers. */
 export interface PaletteRowView {
@@ -26,6 +27,8 @@ export interface PaletteRowView {
   makes?: true;
   /** Why it cannot be picked now. */
   refusal?: string;
+  /** It is surely what was typed: the highlight starts on it. */
+  sure?: true;
 }
 
 export interface PaletteSectionView {
@@ -64,6 +67,9 @@ export interface PaletteView {
   of?: string;
   /** What the rows are searched by, when not the text as typed. */
   search?: string;
+  /** Its rows are names the app itself knows: a text that finds none of them
+   * is read by the other keyboard layout too. */
+  names?: true;
   /** What the text would make; null while it makes nothing. */
   made?: MadeView | null;
   /** What the foot says while no press was refused. */
@@ -82,19 +88,41 @@ export function matching(sections: readonly PaletteSectionView[], text: string):
   return sections.map((section) => ({ ...section, items: section.items.filter(found) }));
 }
 
+/** A heading over rows found by `text`, read by the other layout. */
+export function readAs(title: string, text: string): string {
+  return `${title} · Read as “${text}”`;
+}
+
+/** The rows `text` leaves by the other keyboard layout, under headings that
+ * say so, and whether it names one whole: that one it surely is. Null when it
+ * leaves none. */
+function readAgain(rows: readonly PaletteSectionView[], text: string): { sections: readonly PaletteSectionView[]; whole: boolean } | null {
+  const other = otherLayout(text.trim());
+  const found = other === null ? [] : matching(rows, other);
+  if (other === null || rowCount(found) === 0) return null;
+  const isWhole = (row: PaletteRowView) => [row.name, row.also].some((name) => name?.toLowerCase() === other);
+  return {
+    sections: found.map(({ title, items }) => ({ title: readAs(title, other), items: items.map((row) => (isWhole(row) ? { ...row, sure: true } : row)) })),
+    whole: found.some((section) => section.items.some(isWhole)),
+  };
+}
+
 /**
- * What the window shows of its `rows` under `text`: those it leaves, and
- * the row that makes what was typed, unless it is there already. That row
+ * What the window shows of its `rows` under `text`: those it leaves — of
+ * names, when there is none, those it leaves by the other layout — and the row that makes what was typed, unless it is there already. That row
  * is the last. With none left it is the FIRST, over the rows that come near
- * it: the cursor starts on the first, and Enter must not press a row that
- * is only near what was typed.
+ * it, or that the other layout finds and does not name whole: the cursor
+ * starts on the first, and Enter must not press a row that is only near what
+ * was typed.
  */
-export function shownRows(rows: readonly PaletteSectionView[], { search, made }: Pick<PaletteView, "search" | "made">, text: string): readonly PaletteSectionView[] {
+export function shownRows(rows: readonly PaletteSectionView[], { search, made, names, of }: Pick<PaletteView, "search" | "made" | "names" | "of">, text: string): readonly PaletteSectionView[] {
   const found = matching(rows, search ?? text);
   const all = rows.flatMap((section) => section.items);
-  if (!made || all.some((row) => row.value === made.as)) return found;
+  const again = names && rowCount(found) === 0 ? readAgain(rows, of ?? text) : null;
+  if (!made || all.some((row) => row.value === made.as)) return again?.sections ?? found;
   const make: PaletteSectionView = { title: made.title, items: [made.row] };
   if (rowCount(found) > 0) return [...found, make];
+  if (again) return again.whole ? [...again.sections, make] : [make, ...again.sections];
   return [make, { title: made.near.title, items: all.filter((row) => made.near.values.includes(row.value)) }];
 }
 

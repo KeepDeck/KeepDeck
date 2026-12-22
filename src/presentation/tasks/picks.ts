@@ -260,6 +260,7 @@ export function assigneePick(
     placeholder: WORDS.assigneePrompt(who),
     empty: WORDS.noOne,
     read: true,
+    names: true,
     sections: filled([
       {
         title: WORDS.teamOf(team.name),
@@ -313,6 +314,7 @@ export function statusPick(id: string, current: TaskStatus, options: readonly { 
     placeholder: WORDS.statusPrompt(id),
     empty: WORDS.noStatus,
     read: true,
+    names: true,
     sections: nowAnd(WORDS.moveTo, rows),
     several: false,
   };
@@ -325,6 +327,7 @@ export function priorityPick(id: string, current: string, options: readonly { va
     placeholder: WORDS.priorityPrompt(id),
     empty: WORDS.noPriority,
     read: true,
+    names: true,
     sections: nowAnd(WORDS.changeTo, options.map(({ value, label }) => ({ value, name: label, chosen: value === current }))),
     several: false,
   };
@@ -377,6 +380,7 @@ export function labelPick(who: string, on: readonly string[], team: readonly Lab
     placeholder: WORDS.labelPrompt(who),
     empty: () => WORDS.noLabel(typed.of.trim()),
     read: true,
+    names: true,
     sections: [
       { id: "on", title: WORDS.labelsOn(on.length, max), items: on.map(row(true)) },
       { title: WORDS.teamLabels, items: others.map(row(false)) },
@@ -433,6 +437,7 @@ export function filterPick(query: Pick<TaskQuery, "label" | "assignee">, people:
     placeholder: only === null ? WORDS.filterPrompt : only === "label" ? WORDS.onlyLabel : WORDS.onlyAssignee,
     empty: only === null ? WORDS.nothingMatches : only === "label" ? WORDS.noLabel : WORDS.noOne,
     read: true,
+    names: true,
     sections: filled([
       {
         title: FIELD_WORDS.assignee,

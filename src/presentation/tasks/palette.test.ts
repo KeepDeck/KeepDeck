@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { footNote, heldRows, matching, rowCount, type PaletteRowView, type PaletteSectionView } from "./palette";
+import { footNote, heldRows, matching, rowCount, shownRows, type PaletteRowView, type PaletteSectionView } from "./palette";
 
 const values = (sections: readonly PaletteSectionView[]) => sections.map((section) => section.items.map((row) => row.value));
 
@@ -26,6 +26,29 @@ describe("what a typed text leaves", () => {
     expect(left("epic")).toEqual([]);
     expect(left("done")).toEqual([]);
     expect(left("unassigned")).toEqual([]);
+  });
+});
+
+describe("what a text in the wrong keyboard layout leaves of the app's own names", () => {
+  const rows: PaletteSectionView[] = [{ title: "Labels", items: [{ value: "docs", name: "docs" }, { value: "docs-lane", name: "docs-lane" }] }];
+  const names = { names: true } as const;
+  const shown = (...asked: Parameters<typeof shownRows>) => shownRows(...asked).map(({ title, items }) => [title, ...items.map((row) => (row.sure ? `${row.value}!` : row.value))]);
+
+  it("is read by the other layout, with the one named whole surely it, and says so", () => {
+    expect(shown(rows, names, "вщсы")).toEqual([["Labels · Read as “docs”", "docs!", "docs-lane"]]);
+    expect(shown(rows, names, "вщс")).toEqual([["Labels · Read as “doc”", "docs", "docs-lane"]]);
+  });
+
+  it("is what it was typed as while that finds one, and for a pick of what people write", () => {
+    expect(shown([{ title: "Labels", items: [{ value: "вщсы", name: "вщсы" }, ...(rows[0]?.items ?? [])] }], names, "вщсы")).toEqual([["Labels", "вщсы"]]);
+    expect(shown(rows, {}, "вщсы")).toEqual([["Labels"]]);
+    expect(shown(rows, names, "вщ-нет")).toEqual([["Labels"]]);
+  });
+
+  it("makes a label of the text as typed: first, unless a label is named whole by the other layout", () => {
+    const made = (text: string) => ({ ...names, search: text, of: text, made: { title: "New", row: { value: text, name: `Create “${text}”`, makes: true as const }, as: text, near: { title: "Close", values: [] } } });
+    expect(shown(rows, made("вщсы"), "вщсы")).toEqual([["Labels · Read as “docs”", "docs!", "docs-lane"], ["New", "вщсы"]]);
+    expect(shown(rows, made("вщс"), "вщс")).toEqual([["New", "вщс"], ["Labels · Read as “doc”", "docs", "docs-lane"]]);
   });
 });
 
