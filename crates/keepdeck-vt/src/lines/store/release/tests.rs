@@ -48,7 +48,7 @@ impl Sections {
     }
 }
 
-pub(super) fn accept_record(store: &mut LineStore, reserve: Reserve) -> Sections {
+pub(in crate::lines::store) fn accept_record(store: &mut LineStore, reserve: Reserve) -> Sections {
     let job = store
         .take_spill_job(reserve, 0)
         .expect("a packed block to spill");

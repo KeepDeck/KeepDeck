@@ -1,12 +1,13 @@
 use super::release::protected_geometry_tests::{pair_store, shaped_pair_store};
-use super::release::tests::accepted_store_sections;
+use super::release::tests::{accept_record, accepted_store_sections};
 use super::release::ReleaseRefusal;
 use super::scan_protected_tests::install;
 use super::tests::{assert_same_rows_from, line_texts};
-use super::{HeightStep, ProtectedTail, WindowOutcome};
-use crate::lines::tests::printed;
+use super::{HeightStep, LineStore, ProtectedTail, WindowOutcome};
+use crate::lines::tests::{pack_all, printed};
 use crate::lines::Need;
-use crate::{LineNo, Reserve};
+use crate::record::load;
+use crate::{Finished, LineNo, Reserve};
 
 const A: Reserve = Reserve {
     session: 241,
@@ -187,4 +188,80 @@ fn a_top_row_within_a_released_line_takes_one_read_and_none_takes_no_more_than_t
     // Its third at half of it, where the count itself takes the body.
     assert_eq!(counted_with(None, 4), (259, None, vec![Need::full(A)]));
     assert_eq!(counted_with(top, 4), (259, Some(5), vec![Need::full(A)]));
+}
+
+/// The width changes again while the first of five released records is read
+/// for the change before. Its lines hold units, so each record's rows take its
+/// body, and memory keeps four bodies: a record read is laid out at the width
+/// that stands by then and is not asked for again once its body has left.
+#[test]
+fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_read() {
+    const RECORDS: u64 = 5;
+    let stored = || {
+        let mut store = LineStore::new(usize::MAX, 8);
+        for number in 0..RECORDS * 256 {
+            let (rows, arrival) = if number % 256 == 3 {
+                (printed("中abcdefghijk".as_bytes(), 8, 16), Some(2))
+            } else {
+                simple_line(number)
+            };
+            store.push(&rows, number, arrival);
+        }
+        store
+    };
+    let mut reference = stored();
+    let mut store = stored();
+    pack_all(&mut store);
+    let records: Vec<_> = (0..RECORDS)
+        .map(|at| {
+            let reserve = Reserve { id: A.id + at, ..A };
+            (reserve, accept_record(&mut store, reserve))
+        })
+        .collect();
+    for &(reserve, _) in &records {
+        assert_eq!(
+            store.release_recorded(reserve, ProtectedTail::Between { first: None }),
+            WindowOutcome::Applied
+        );
+    }
+    let sections = |need: Need| {
+        let (_, sections) = records
+            .iter()
+            .find(|&&(reserve, _)| need == Need::full(reserve))
+            .expect("the body of one of the records");
+        sections
+    };
+
+    let first = store.set_width(4).expect_err("no body is in memory");
+    let job = store.take_read_job(first.reserve).expect("the first read");
+    assert_eq!(store.set_width(6), Err(first), "nothing is read yet");
+    let read = sections(first);
+    let done = load(job, &read.prefix, &read.geometry, &read.body).expect("the record verifies");
+    assert_eq!(store.finish_read(done), Finished::Installed);
+    let mut needs = vec![first];
+    let rows = loop {
+        match store.rows_at(6) {
+            Ok(rows) => break rows,
+            Err(need) => {
+                assert!(!needs.contains(&need), "read again: {need:?}");
+                needs.push(need);
+                install(&mut store, need.reserve, sections(need));
+            }
+        }
+    };
+
+    let all: Vec<Need> = records
+        .iter()
+        .map(|&(reserve, _)| Need::full(reserve))
+        .collect();
+    assert_eq!(needs, all, "each record once");
+    let oldest = store.blocks[0].made;
+    assert!(store.cache.get(oldest).is_none(), "the first body left");
+    let mut rows_of = |width| {
+        reference.set_width(width).expect("its bodies stand");
+        reference.rows_at(width).expect("the reference rows")
+    };
+    assert_ne!(rows_of(4), rows, "the widths tell the rows apart");
+    assert_eq!(rows, rows_of(6));
+    store.check().expect("the store stays valid");
 }
