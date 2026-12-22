@@ -25,12 +25,13 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
 use keepdeck_tasks::domain::machine::Op;
+use keepdeck_tasks::domain::matches::Matches;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
 use keepdeck_tasks::domain::text::{measure, measure_label, prepare_label_pattern, LabelMeasure, Measure};
 use keepdeck_tasks::infrastructure::base::{now_ms, Enabling};
-use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
+use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch, SEARCHED_DOCUMENTS};
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
 use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
@@ -137,6 +138,12 @@ impl TasksState {
     pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, team, search).await
+    }
+
+    /// The person's search of every team's tasks on the board of `ws`.
+    pub async fn person_search(&self, ws: &str, query: &str) -> Result<Answered<Matches>, NotRead> {
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
+        tasks.registry.person_search(ws, query, SEARCHED_DOCUMENTS).await
     }
 
     /// What the page reads of the task `id` a person has open on the board
@@ -279,6 +286,12 @@ pub async fn tasks_find(
 ) -> Result<Answered<Vec<Hit>>, NotRead> {
     let actor = asker.actor(&roles).await;
     state.search_tasks(&gate, &source, &actor, team.as_deref(), &search).await
+}
+
+/// A person's search of the workspace's tasks, every team's.
+#[tauri::command]
+pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query: String) -> Result<Answered<Matches>, NotRead> {
+    state.person_search(&workspace, &query).await
 }
 
 /// What the page reads of the task a person has open.

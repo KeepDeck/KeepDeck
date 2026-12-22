@@ -13,13 +13,18 @@ use super::registry::{Off, Reading, Registry, Unread};
 use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
+use crate::domain::matches::{matches, FoundText, Marked, Matches};
 use crate::domain::model::{Actor, Task, TaskField};
 use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
-use crate::infrastructure::store::StoreError;
+use crate::infrastructure::store::{MarkedText, Store, StoreError};
 
 /// How many times more hits a search asks the store for than it keeps —
 /// again, as many times more, while too few of them were the caller's.
 pub const OVERFETCH: usize = 4;
+
+/// How many documents a person's search reads of the store, the best of
+/// them: each costs time under its lock, where writes wait.
+pub const SEARCHED_DOCUMENTS: usize = 1_000;
 
 /// A task an intent touched, as it then stood, what it changed of it, and
 /// who held it before.
@@ -246,14 +251,43 @@ impl Registry {
 
     /// The store's hits of `query` on its board `board`, at most `limit`.
     async fn store_search(&self, query: &str, board: String, limit: usize) -> Result<Vec<Found>, StoreError> {
-        let (base, query) = (self.base().clone(), query.to_string());
+        let query = query.to_string();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let searched = tokio::task::spawn_blocking(move || base.with_store(|store| store.search(&query, &[board], limit)));
-        let hits = match searched.await {
-            Ok(hits) => hits?,
-            Err(failed) => std::panic::resume_unwind(failed.into_panic()),
-        };
+        let hits = self.in_store(move |store| store.search(&query, &[board], limit)).await?;
         Ok(hits.into_iter().map(|hit| Found { uid: hit.uid, comment: hit.comment, snippet: hit.snippet }).collect())
+    }
+
+    /// The person's search of the whole board of `ws`: every team's tasks,
+    /// the closed ones too, out of the best `documents` the store has for
+    /// `query`.
+    pub async fn person_search(&self, ws: &str, query: &str, documents: usize) -> Result<Answered<Matches>, NotRead> {
+        let board = self.read(ws, false, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+        let mut found = match board {
+            Some(board) => self.store_search_marked(query, board, documents.saturating_add(1)).await?,
+            None => Vec::new(),
+        };
+        let more = found.len() > documents;
+        found.truncate(documents);
+        self.read(ws, false, |reading| Answered::of(&reading, Matches { hits: matches(&reading.held.data, query, &found), more })).await.map_err(NotRead::Board)
+    }
+
+    /// The store's hits of `query` on its board `board` with their texts, at
+    /// most `limit`.
+    async fn store_search_marked(&self, query: &str, board: String, limit: usize) -> Result<Vec<FoundText>, StoreError> {
+        let query = query.to_string();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let hits = self.in_store(move |store| store.search_marked(&query, &board, limit)).await?;
+        let marked = |MarkedText { text, marks }| Marked { text, marks };
+        Ok(hits.into_iter().map(|hit| FoundText { uid: hit.uid, comment: hit.comment, title: hit.title.map(marked), text: marked(hit.text) }).collect())
+    }
+
+    /// What `ask` reads of the store, off the runtime's threads.
+    async fn in_store<T: Send + 'static>(&self, ask: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static) -> Result<T, StoreError> {
+        let base = self.base().clone();
+        match tokio::task::spawn_blocking(move || base.with_store(ask)).await {
+            Ok(read) => read,
+            Err(failed) => std::panic::resume_unwind(failed.into_panic()),
+        }
     }
 
     /// What the page reads of the task `id` a person has open on the board

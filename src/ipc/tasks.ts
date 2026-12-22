@@ -11,6 +11,7 @@ import type { CappedField } from "./generated/tasks/CappedField";
 import type { Enabling } from "./generated/tasks/Enabling";
 import type { Hit } from "./generated/tasks/Hit";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
+import type { Matches } from "./generated/tasks/Matches";
 import type { Measure } from "./generated/tasks/Measure";
 import type { NotRead } from "./generated/tasks/NotRead";
 import type { Op } from "./generated/tasks/Op";
@@ -95,6 +96,13 @@ export function tasksRead(source: WriteSource, asker: Asker, team: string | null
  * with a `NotRead`. */
 export function tasksFind(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>> {
   return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, team, search });
+}
+
+/** A person's search of `workspace`'s tasks, every team's and the closed
+ * ones too, best first. It sees what is saved, and a task's number at once.
+ * Refused with a `NotRead`. */
+export function tasksSearch(workspace: string, query: string): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_search", { workspace, query });
 }
 
 /** What the page reads of the task a person has open. Refused with a

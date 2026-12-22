@@ -224,6 +224,12 @@ impl Store {
         self.read(|conn| search::search(conn, query, boards, limit))
     }
 
+    /// The hits of `query` on `board` with their whole texts and the found
+    /// words in them.
+    pub fn search_marked(&mut self, query: &str, board: &str, limit: i64) -> Result<Vec<MarkedHit>> {
+        self.read(|conn| search::search_marked(conn, query, board, limit))
+    }
+
     pub fn drop_workspace(&mut self, workspace: &str) -> Result<bool> {
         self.write(|conn| board::drop_workspace(conn, workspace))
     }

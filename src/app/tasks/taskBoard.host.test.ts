@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import type { Shape } from "../../ipc/generated/roles/Shape";
 import { rolesChange } from "../../ipc/roles";
+import { tasksSearch } from "../../ipc/tasks";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
 import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
@@ -346,6 +347,37 @@ describe("the task board, on the host", () => {
     await move(lead, id, "done");
     expect(await get(lead, id)).not.toHaveProperty("comments");
     expect(recordsOf(answered(await lead("task.history", { id, kind: "comments" })).comments, "its comments").map((comment) => comment.n)).toEqual([1, 2]);
+  });
+
+  it("a person's search finds every team's tasks, the closed ones too, and a number is its task", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const cwd = join(host().work, "two");
+    mkdirSync(cwd, { recursive: true });
+    const two = await d.teamUp("two", { kind: "existing", cwd });
+    const theirs = asAgent(d, await d.memberUp(two, "lead"));
+    const closed = await create(lead, { title: "Write the parser", body: "Tokens first.", assignee: "impl-1" });
+    await finish(lead, impl, closed);
+    const other = await create(theirs, { title: "Ship it", body: "Once the parser is in." });
+    answered(await theirs("task.comment", { id: other, body: "The parser is late." }));
+
+    const search = async (query: string) => (await tasksSearch(d.workspace().id, query)).answer;
+    const found = await search("pars");
+    expect(found.more).toBe(false);
+    expect(found.hits.map((hit) => hit.id).sort()).toEqual([closed, other].sort());
+    expect(found.hits.find((hit) => hit.id === closed)).toEqual({
+      id: closed,
+      number: false,
+      title: [
+        { text: "Write the ", hit: false },
+        { text: "parser", hit: true },
+      ],
+      snippet: null,
+    });
+    expect(found.hits.find((hit) => hit.id === other)).toMatchObject({ title: [], snippet: { pieces: expect.arrayContaining([{ text: "parser", hit: true }]) } });
+    for (const query of [closed, closed.slice("task-".length)]) {
+      expect((await search(query)).hits[0]).toMatchObject({ id: closed, number: true });
+    }
   });
 
   it("what a command answered as saved is on disk: the board is all there after the app crashes and comes back", async () => {

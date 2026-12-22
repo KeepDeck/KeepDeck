@@ -6,6 +6,7 @@
 use super::*;
 use crate::domain::create::CopyPlan;
 use crate::domain::machine::{BoardRefusal, Op, Refusal};
+use crate::domain::matches::Matches;
 use crate::domain::model::TaskStatus;
 use crate::domain::read::{Filters, Mark, Pick, Plan, PlannedAct};
 use crate::domain::refusal::TaskRefusal;
@@ -142,6 +143,35 @@ async fn a_search_ends_once_the_store_has_no_more_and_keeps_at_most_its_limit() 
     assert!(found.unwrap().answer.is_empty());
     let gamma = TaskSearch { query: "gamma".into(), filters: Filters::default(), limit: 2 };
     assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), Some("team-1"), &gamma).await.unwrap().answer.len(), 2, "at most its limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_s_search_finds_every_team_s_tasks_and_says_when_the_store_had_more() {
+    use crate::domain::change::TaskChange;
+    let world = world();
+    let search = |query: &'static str, documents| {
+        let registry = world.registry.clone();
+        async move { registry.person_search("ws-1", query, documents).await }
+    };
+    assert_eq!(search("alpha", 10).await.unwrap_err(), NotRead::Board(Unread::Off));
+    on(&world).await;
+    assert_eq!(search("alpha", 10).await.unwrap().answer, Matches { hits: vec![], more: false }, "a board with nothing saved");
+    for (team, title) in [("team-1", "alpha 2"), ("team-2", "alpha two"), ("team-2", "beta")] {
+        assert!(matches!(intend(&world.registry, false, make(team, title, &format!("uid-{title}"))).await, Asked::Applied { unsaved: None, .. }));
+    }
+    let cancel = Op::Change { id: "task-2".into(), changes: vec![TaskChange::Status { to: TaskStatus::Cancelled }] };
+    assert!(matches!(intend(&world.registry, false, cancel).await, Asked::Applied { unsaved: None, .. }));
+    let ids = |found: &Matches| found.hits.iter().map(|hit| hit.id.clone()).collect::<BTreeSet<_>>();
+    let both = search("alpha", 2).await.unwrap();
+    assert_eq!((ids(&both.answer), both.answer.more), (BTreeSet::from(["task-1".to_string(), "task-2".to_string()]), false), "another team's and the closed one");
+    assert_eq!((both.life, both.rev), (1, Some(4)));
+    let best = search("alpha", 1).await.unwrap().answer;
+    assert_eq!((best.hits.len(), best.more), (1, true));
+    // A number is a task to a person, and a word to an agent.
+    let numbered = search("2", 10).await.unwrap().answer.hits;
+    assert_eq!(numbered.iter().map(|hit| (hit.id.as_str(), hit.number)).collect::<Vec<_>>(), [("task-2", true), ("task-1", false)]);
+    let word = TaskSearch { query: "3".into(), filters: Filters::default(), limit: 5 };
+    assert!(world.registry.search_tasks("ws-1", false, &impl1(), Some("team-1"), &word).await.unwrap().answer.is_empty());
 }
 
 #[test]

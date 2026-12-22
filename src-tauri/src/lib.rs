@@ -466,6 +466,7 @@ fn compose<R: tauri::Runtime>(
             tasks::tasks_intent,
             tasks::tasks_read,
             tasks::tasks_find,
+            tasks::tasks_search,
             tasks::tasks_task,
             tasks::tasks_new_blockers,
             tasks::tasks_measure,

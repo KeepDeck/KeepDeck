@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, Channel: tauri.Ch
 
 import type { Op } from "./generated/tasks/Op";
 import type { Published } from "./generated/tasks/Published";
-import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksNewBlockers, tasksOpen, tasksRead, tasksSubscribe, tasksTask } from "./tasks";
+import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, tasksMeasure, tasksMeasureLabel, tasksNewBlockers, tasksOpen, tasksRead, tasksSearch, tasksSubscribe, tasksTask } from "./tasks";
 
 describe("the boards' refusal to go on", () => {
   it("is told by its kind, and nothing else is taken for it", () => {
@@ -71,6 +71,8 @@ describe("the boards' doors", () => {
     const search = { query: "word", filters: {}, limit: 5 };
     await tasksFind(source, asker, "team-1", search);
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, team: "team-1", search });
+    await tasksSearch("ws-1", "word");
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { workspace: "ws-1", query: "word" });
     await tasksTask("ws-1", "task-1", { kind: "details" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_task", { workspace: "ws-1", id: "task-1", read: { kind: "details" } });
     await tasksNewBlockers("ws-1", "team-1", "task-6");

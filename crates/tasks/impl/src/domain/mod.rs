@@ -13,6 +13,7 @@ pub mod hand_in;
 pub mod ladder;
 pub mod log;
 pub mod machine;
+pub mod matches;
 pub mod model;
 pub mod moves;
 pub mod read;
