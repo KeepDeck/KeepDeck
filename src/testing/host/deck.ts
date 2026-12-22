@@ -102,6 +102,8 @@ function unwrapped(text: string): string {
  * left strip's width and the bar's height. */
 const STRIP = px(ruleBody(readStyles("strip.css"), ".strip").width);
 const BAR = px(ruleBody(readStyles("deck.css"), ".deck__bar").height);
+/** The docked dock's column, as the page's styles size it. */
+const DOCK = probeChrome(styledDocument())?.dock ?? 0;
 
 /** The stage of a shell standing in `view`: the view less the strip beside
  * it and the bar over it — none of it where the view is smaller, as the
@@ -666,8 +668,6 @@ export async function startDeck(
   // window the shell stands in the view of, as the phase's own fact says it
   // then — unless the scenario measures it itself.
   const page = styledDocument();
-  /** The docked dock's column, as the page's styles size it. */
-  const dockWidth = probeChrome(page)?.dock ?? 0;
   /** Whether the app draws the docked dock's column in the workspace on
    * screen: open there, with tabs to show, docked as the settings pick. */
   const dockStands = (): boolean => {
@@ -681,7 +681,7 @@ export async function startDeck(
     const view = windowPhase?.view ?? null;
     if (view === null || !measured) return;
     const dock = dockStands();
-    const area = besideDock(stage ?? stageIn(view), dock ? dockWidth : null);
+    const area = besideDock(stage ?? stageIn(view), dock ? DOCK : null);
     runtime.stageMeasure.set({ area, n: runtime.windowPhase.inView(), dock });
   };
   await windowSubscribe((phase) => {
