@@ -369,18 +369,14 @@ pub(super) fn sibling_paths(directory: &Path) -> Vec<PathBuf> {
 pub(super) fn calls_since(events: Vec<TailedEvent>, since: Option<f64>) -> Vec<TailedEvent> {
     events
         .into_iter()
-        .filter(|event| event.is_call())
-        .filter(|event| {
-            event.links
-                || since.is_none_or(|since| {
-                    event
-                        .source_at
-                        .as_ref()
-                        .and_then(SourceTimestamp::unix_ms)
-                        .is_none_or(|at| at >= since)
-                })
-        })
+        .filter(|event| event.is_call() && reaches(event, since))
         .collect()
+}
+
+/// Whether [`calls_since`] keeps this call.
+pub(super) fn reaches(call: &TailedEvent, since: Option<f64>) -> bool {
+    let at = call.source_at.as_ref().and_then(SourceTimestamp::unix_ms);
+    call.links || since.zip(at).is_none_or(|(since, at)| at >= since)
 }
 
 /// The status half of a catch-up: of the ROOT file's status-lane records,

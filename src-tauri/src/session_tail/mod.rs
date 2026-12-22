@@ -47,7 +47,7 @@ use crate::bridge::{Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
 use crate::fswatch;
 
 use dialects::{
-    calls_since, drop_superseded, last_of_each, last_status_of_each, sibling_paths, TailLane,
+    calls_since, drop_superseded, last_of_each, last_status_of_each, reaches, sibling_paths, TailLane,
     TailWatch, TailedEvent,
 };
 use reader::{drain_file, TailCursor};
@@ -235,6 +235,9 @@ impl Drop for TailPoller {
 struct DrainReplay {
     root: bool,
     any: bool,
+    /// A linked file was read for the first time: what is in it was written
+    /// before, most of it, and none of it is a replay.
+    linked: bool,
 }
 
 fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
@@ -256,7 +259,9 @@ fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
         }
     }
     let mut any = root_rotated;
+    let mut linked = false;
     for path in contributors {
+        let first = !state.subagents.get(&path).is_some_and(|cursor| cursor.offset > 0);
         let cursor = state.subagents.entry(path.clone()).or_default();
         if root_rotated {
             *cursor = TailCursor::default();
@@ -264,6 +269,7 @@ fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
         // `root: false` — a subagent's abort is its own, never the pane's.
         let (appended, sub_rotated) = drain_file(&path, cursor, &state.watches, false);
         any = any || sub_rotated;
+        linked = linked || (first && !appended.is_empty() && state.linked.contains(&path));
         events.extend(appended);
     }
     (
@@ -271,6 +277,7 @@ fn drain_all(state: &mut TailState) -> (Vec<TailedEvent>, DrainReplay) {
         DrainReplay {
             root: root_rotated,
             any,
+            linked,
         },
     )
 }
@@ -343,10 +350,16 @@ fn spawn_tailer(
                 s.heed(&asked);
                 let (events, replay) = drain_all(&mut s);
                 // Calls first, each one carried — never collapsed with the
-                // gauges below. A rotated file re-read whole carries only
-                // what is newer than where the ledger stopped.
+                // gauges below. What was in a file already carries only what
+                // is newer than where the ledger stopped; a line just written
+                // goes to the ledger whatever its date, for the clock may
+                // have been set back since.
                 let (calls, events) = split_calls(events);
-                for call in calls_since(calls, s.since) {
+                for call in calls {
+                    let was_there = if call.root { replay.root } else { replay.any || replay.linked };
+                    if was_there && !reaches(&call, s.since) {
+                        continue;
+                    }
                     let catch_up = if call.root { replay.root } else { replay.any };
                     deliver(wrap(&s.origin(), call, catch_up));
                 }
@@ -1627,6 +1640,62 @@ mod tests {
         release.join().unwrap();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(*late.lock().unwrap(), Vec::<serde_json::Value>::new(), "said after its let-go returned");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The calls a poll carries of a tail armed with a start at 200, by the
+    /// time each states, until `n` have come.
+    fn polled(tail: TailState, n: usize, then: impl FnOnce()) -> Vec<u64> {
+        let state = Arc::new(Mutex::new(TailState { watches: kimi_calls(), since: Some(200.0), ..tail }));
+        drain_all(&mut state.lock().unwrap());
+        let (tx, rx) = mpsc::channel();
+        let asked = asked_of(&state.lock().unwrap());
+        then();
+        let tail = follow_with(state, asked, Duration::from_millis(10), move |report| {
+            let _ = tx.send(report.payload["event"]["record"]["usage"]["output"].as_u64().unwrap());
+        })
+        .unwrap();
+        let mut said: Vec<u64> = (0..n).map(|_| rx.recv_timeout(Duration::from_secs(5)).expect("a call")).collect();
+        thread::sleep(Duration::from_millis(100));
+        drop(tail);
+        said.extend(rx.try_iter());
+        said
+    }
+
+    /// A call that states the time `at`, which is its output too.
+    fn call_at(at: u64) -> String {
+        format!("{{\"type\":\"usage.record\",\"usage\":{{\"inputOther\":1,\"output\":{at}}},\"time\":{at}}}\n")
+    }
+
+    fn append(path: &std::path::Path, line: &str) {
+        OpenOptions::new().append(true).open(path).unwrap().write_all(line.as_bytes()).unwrap();
+    }
+
+    // The clock can be set back while a pane is followed: its agent then
+    // dates what it does now before the instant the tail was armed with.
+    #[test]
+    fn a_line_just_written_is_carried_whatever_its_date() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        fs::write(&path, call_at(300)).unwrap();
+        let said = polled(tail(path.clone()), 2, || append(&path, &(call_at(100) + &call_at(400))));
+        assert_eq!(said, [100, 400]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn of_a_file_that_was_there_only_what_is_newer_than_the_start_is_carried() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        // Written anew, and shorter.
+        fs::write(&path, call_at(100) + &call_at(300) + &call_at(301)).unwrap();
+        let said = polled(tail(path.clone()), 1, || fs::write(&path, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [300]);
+        // Named by a record, and read for the first time.
+        let linked = dir.join("child.jsonl");
+        let named = TailState { linked: vec![linked.clone()], ..tail(path.clone()) };
+        let said = polled(named, 1, || fs::write(&linked, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [300]);
         fs::remove_dir_all(&dir).ok();
     }
 }
