@@ -3272,9 +3272,13 @@ describe("TasksDialog", () => {
     await flush();
     await flush();
     expect([focus, parents()]).toEqual([on("task-51"), ["task-50"]]);
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => seen.mockRestore());
     await walk("Back");
     expect([focus, parents()]).toEqual([on("task-1"), ["task-50", "task-51", "task-52"]]);
     expect(document.activeElement?.getAttribute("data-task")).toBe("task-51");
+    // A long path scrolls by itself, and shows it.
+    expect(seen.mock.contexts).toEqual([document.activeElement]);
 
     // Folded for another task, and the two steps are one stop.
     await step("Next");
@@ -3300,9 +3304,13 @@ describe("TasksDialog", () => {
     act(() => present(link(), "the key in the run").click());
     await flush();
     expect(focus).toEqual(on("task-2"));
+    const moved = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => moved.mockRestore());
     await walk("Back");
     expect(button("made 3 changes").getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(present(link(), "the key in the run"));
+    // The card stands where it was left, wherever on it the link is.
+    expect(moved).not.toHaveBeenCalled();
   });
 
   it("follows a link to another team's task, whose board it shows, and comes back to the first team's", async () => {

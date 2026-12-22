@@ -1,4 +1,4 @@
-import type { LinkPlace } from "../../presentation/tasks";
+import { PATH_ROW_KEY, type LinkPlace } from "../../presentation/tasks";
 
 /** The links of a card's row to the task `id`. Each wears `data-task`, and
  * each row its key in `data-row`. */
@@ -21,4 +21,6 @@ export function focusLink(card: Element | null, { row, link, nth }: LinkPlace): 
   const links = drawn ? linksTo(drawn, link) : [];
   const at: HTMLElement | undefined = links[Math.min(nth, links.length - 1)];
   at?.focus({ preventScroll: true });
+  // The path of parents scrolls by itself, in the card's head: what is under it stands as it was.
+  if (row === PATH_ROW_KEY) at?.scrollIntoView({ block: "nearest" });
 }
