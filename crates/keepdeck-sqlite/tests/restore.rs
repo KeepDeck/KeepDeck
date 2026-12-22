@@ -56,7 +56,9 @@ fn a_candidate_that_fails_its_check_or_is_not_built_is_removed() {
         files_at(to, "half a copy");
         Ok::<(), Error>(())
     });
-    assert!(matches!(half, Err(Error::NotADatabase { .. })));
+    // Its journal has to be undone before anything is read, and a check only
+    // reads: SQLite never comes to say that it is no database.
+    assert!(matches!(half, Err(Error::Io { .. })), "{half:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "with everything it had beside it");
     let gone = dir.path().join("gone.bak");
     assert_eq!(step_of(stage(&staged, Depth::Quick, |to| copy_durably(&gone, to))), (Step::CopyFile, gone));
