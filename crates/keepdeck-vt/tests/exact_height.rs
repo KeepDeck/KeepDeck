@@ -113,6 +113,25 @@ fn a_top_row_keeps_its_place_while_older_lines_leave_between_portions_and_is_0_o
 }
 
 #[test]
+fn a_top_row_below_a_line_a_taller_screen_took_is_followed_through_output() {
+    // Line 1 arrived in one row and is laid out in two; the taller screen
+    // takes it off the history, and output sends it back with "e0" after it.
+    let mut em = screen(8, 4, 100, b"one\r\nabcdefgh\r\ne0\r\ne1\r\ne2\r\ne3");
+    em.resize(4, 4);
+    em.resize(4, 6);
+    let view = em.view_for_step(4);
+    assert_eq!(view.visible_start(), 1, "line 1 is on the screen");
+    let top = (LineNo(2), 0);
+    let mut height = view.exact_height(Some(top)).expect("a history");
+    feed(&mut em, b"\r\n1\r\n2\r\n3");
+    let row = em.view_for_step(4).row_holding(top.0, top.1);
+    let row = row.expect("in memory").expect("held").id;
+    assert_eq!(row.line, LineNo(2));
+    let found = Some(TargetRow::Found(row));
+    assert_eq!(counted(&em, 4, &mut height), (7, Some(3), found));
+}
+
+#[test]
 fn a_top_row_of_the_screen_is_followed_into_the_history_and_out_of_it() {
     // "one" is in the history; the next line's three rows are on the screen.
     let mut em = screen(8, 4, 100, b"one\r\nabcdefghijklmnopqrst\r\nend");

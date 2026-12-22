@@ -22,6 +22,7 @@ mod partial;
 mod partial_open;
 mod record;
 mod transfer;
+mod weight;
 
 /// A store at 4 columns holding `count` lines of one row: closed blocks of
 /// 256 lines, then the open one.

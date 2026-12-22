@@ -59,6 +59,30 @@ fn a_line_that_leaves_the_screen_whole_goes_to_the_store() {
 }
 
 #[test]
+fn a_wipe_and_a_new_width_forget_what_the_lines_taken_counted() {
+    let taken = || {
+        let mut screen = Screen::main(4, 2, 10);
+        printed(&mut screen, "abcdefgh");
+        let blank = Pen::default().erased();
+        screen.scroll(&blank, false);
+        screen.scroll(&blank, false);
+        screen.resize(4, 4);
+        assert_eq!((screen.held_at(4), screen.screen_line()), (4, LineNo(0)));
+        screen
+    };
+    let weight = taken().taken.leave(0).expect("line 0 is on the screen");
+    assert_eq!(weight.rows, 2);
+
+    let mut wiped = taken();
+    wiped.clear_history();
+    assert_eq!(wiped.taken.leave(0), None);
+
+    let mut wider = taken();
+    wider.resize(5, 4);
+    assert_eq!(wider.taken.leave(0), None);
+}
+
+#[test]
 fn take_changes_names_logical_lines() {
     let mut screen = Screen::main(4, 2, 10);
     let mut lines = Vec::new();

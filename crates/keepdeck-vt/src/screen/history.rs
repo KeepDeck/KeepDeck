@@ -30,6 +30,18 @@ pub(super) struct Arrival {
     rows: u32,
 }
 
+/// What sends the lines above the screen to the history.
+#[derive(Clone, Copy)]
+pub(super) enum Leaving<'a> {
+    /// Output: each counts the rows it took in the ring, by which the places
+    /// of the rows that left it are told (`LiveRows`).
+    Output,
+    /// A resize, which gives those places a new start: a line in the arrivals
+    /// counts the rows given there, and one a taller screen took and nothing
+    /// changed since what it counted before.
+    Resize(&'a [Arrival]),
+}
+
 impl Screen {
     /// Whether ED3 or RIS set lines aside that the frame's close has not
     /// matched yet.
@@ -59,9 +71,9 @@ impl Screen {
     /// Lines above the screen go to the store, the oldest first: each line
     /// whose rows have all left the screen, and a piece of `PIECE` rows of a
     /// longer one still on it. Then the limit. The alternate buffer keeps no
-    /// row above its screen. A line in `arrivals` counts the rows given there
-    /// against the limit.
-    pub(super) fn settle(&mut self, arrivals: &[Arrival]) {
+    /// row above its screen. `by` tells what a line counts against the
+    /// limit.
+    pub(super) fn settle(&mut self, by: Leaving<'_>) {
         let Some(store) = &mut self.store else {
             let history = self.ring.history();
             self.ring.lines.drain(..history);
@@ -91,14 +103,25 @@ impl Screen {
                     record.push(LineNo(self.base));
                 }
             }
-            let arrival = arrivals
-                .binary_search_by_key(&self.base, |arrival| arrival.line)
-                .ok()
-                .map(|at| arrivals[at].rows);
-            if arrival.unwrap_or(n as u32) as usize > store.limit() {
-                store.pass(self.base);
-            } else {
-                store.push(rows, self.base, arrival);
+            // Whatever takes the line, what it counted goes with it.
+            let weight = self.taken.leave(self.base);
+            let (arrival, weight) = match by {
+                Leaving::Output => (None, None),
+                Leaving::Resize(arrivals) => (
+                    arrivals
+                        .binary_search_by_key(&self.base, |arrival| arrival.line)
+                        .ok()
+                        .map(|at| arrivals[at].rows),
+                    weight,
+                ),
+            };
+            // Its hash alone tells which of the two such a line counts: it
+            // goes by only when both are over the limit.
+            let least = weight.map_or(n as u32, |weight| weight.rows.min(n as u32));
+            match (arrival, weight) {
+                _ if arrival.unwrap_or(least) as usize > store.limit() => store.pass(self.base),
+                (None, Some(weight)) => store.push_again(rows, self.base, weight),
+                _ => store.push(rows, self.base, arrival),
             }
             self.base += 1;
             self.departed.add(n);
@@ -170,7 +193,7 @@ impl Screen {
                 self.ring.lines.insert(history, row.clone());
             }
             rows -= take;
-            self.settle(&[]);
+            self.settle(Leaving::Output);
         }
     }
 
@@ -185,6 +208,7 @@ impl Screen {
         }
         self.wipes += 1;
         self.lost = false;
+        self.taken.clear();
         if self.has_pending() {
             self.close_frame();
         }
@@ -258,7 +282,7 @@ impl Screen {
                 pulled.extend(store.pull());
             }
         }
-        self.adopt_pulled(pulled, saved).0
+        self.adopt_pulled(pulled, saved, false).0
     }
 
     /// Takes lines from the store's tail until they give at least `need`
@@ -294,16 +318,18 @@ impl Screen {
             rows += line.rows.len();
             pulled.push(line);
         }
-        self.adopt_pulled(pulled, saved)
+        self.adopt_pulled(pulled, saved, partial)
     }
 
     /// Fronts the ring with lines `pulled` newest first, and counts their
     /// rows in `saved`. The pulled lines and the ring keep their numbers
-    /// only if each follows the one before and stays a line of its own.
+    /// only if each follows the one before and stays a line of its own. With
+    /// `weigh`, what they count is kept for a later resize.
     fn adopt_pulled(
         &mut self,
         mut pulled: Vec<Pulled>,
         saved: &mut usize,
+        weigh: bool,
     ) -> (Vec<Arrival>, usize) {
         if pulled.is_empty() {
             return (Vec::new(), 0);
@@ -330,6 +356,7 @@ impl Screen {
         } else {
             Vec::new()
         };
+        let first = self.base;
         self.base = if keeps {
             pulled[0].number
         } else {
@@ -341,6 +368,9 @@ impl Screen {
         if split {
             self.renumbered = true;
         }
+        if weigh {
+            self.weigh(&pulled, first);
+        }
         let mut count = 0;
         for line in pulled.into_iter().rev() {
             count += line.rows.len();
@@ -350,6 +380,29 @@ impl Screen {
         }
         *saved += count;
         (arrivals, count)
+    }
+
+    /// Keeps what `pulled`, oldest first and about to front the ring from
+    /// `base` on, count against the limit: each that stays a line of its own
+    /// there. The ring's first line had number `first`.
+    fn weigh(&mut self, pulled: &[Pulled], first: u64) {
+        let wraps = |line: &Pulled| line.rows[0].wrapped();
+        let joined = self.ring.lines[0].wrapped();
+        let mut number = self.base;
+        let mut lines = Vec::new();
+        for (at, line) in pulled.iter().enumerate() {
+            // The first may continue a line the store still holds.
+            let starts = at == 0 || !wraps(line);
+            if at > 0 && starts {
+                number += 1;
+            }
+            if starts && !pulled.get(at + 1).map_or(joined, wraps) {
+                lines.extend(line.weight().map(|weight| (number, weight)));
+            }
+        }
+        // A first ring line that joined the last of them is no line now.
+        self.taken.renumber(first + u64::from(joined), number + 1);
+        self.taken.put_above(lines);
     }
 
     /// After a resize: the store lays its lines out at the new width, the
@@ -363,7 +416,8 @@ impl Screen {
         let _ = store.set_width(self.cols);
         let before = self.ring.history();
         self.return_tail();
-        self.settle(arrivals);
+        self.settle(Leaving::Resize(arrivals));
+        self.taken.cut(self.base + self.ring.line_count() as u64);
         let gone = before - self.ring.history();
         *saved = saved.saturating_sub(gone);
     }
@@ -386,6 +440,7 @@ impl Screen {
         self.ring.lines.drain(..n);
         self.departed.add(n);
         if let Returned::Whole { number } = returned {
+            self.taken.renumber(self.base + 1, number + 1);
             self.base = number + 1;
         }
         self.renumbered = true;

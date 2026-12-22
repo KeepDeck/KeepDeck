@@ -30,8 +30,19 @@ const BLOCK_TEXT: usize = 64 * 1024;
 pub(crate) const HEAD: usize = 6 * 4;
 pub(crate) const ENDS_LINE_LEN: usize = 3 * 4;
 
+/// What a whole line counts against the history limit, whatever rows it is
+/// laid out in, while its hash is still `hash`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Weight {
+    pub(crate) rows: u32,
+    pub(crate) hash: u64,
+}
+
 pub(super) enum Input<'a> {
     Rows(&'a [Row], Option<u32>),
+    /// The rows of a line that had this weight: it counts it again if it is
+    /// the same line still, and its rows if not.
+    Again(&'a [Row], Weight),
     Stored {
         line: Encoded<'a>,
         prefix: LinePrefix,
@@ -561,7 +572,7 @@ impl Block {
     pub(super) fn push_line(&mut self, input: Input<'_>) -> (u64, u32) {
         let (end, width) = (self.end, self.laid);
         let rows = match &input {
-            Input::Rows(rows, _) => Some(rows.len() as u32),
+            Input::Rows(rows, _) | Input::Again(rows, _) => Some(rows.len() as u32),
             Input::Stored { .. } | Input::Encoded(_) => None,
         };
         let (header, full) = {

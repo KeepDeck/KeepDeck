@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 
+use super::history::Leaving;
 use super::Screen;
 use crate::{Cell, Row};
 
@@ -37,6 +38,16 @@ impl Ring {
         (1..=rows).find(|&row| !self.lines[row].wrapped())
     }
 
+    /// How many lines its rows join into.
+    pub(super) fn line_count(&self) -> usize {
+        1 + self
+            .lines
+            .iter()
+            .skip(1)
+            .filter(|row| !row.wrapped())
+            .count()
+    }
+
     /// A new row of `cols` cells in `fill`: the spare one when there is one.
     fn blank(&mut self, cols: usize, fill: &Cell, wrapped: bool) -> Row {
         match self.spare.take() {
@@ -62,7 +73,7 @@ impl Screen {
         if self.top == 0 && self.store.is_some() {
             let row = self.ring.blank(self.cols, fill, wrapped);
             self.put_in(history + self.bottom + 1, row);
-            self.settle(&[]);
+            self.settle(Leaving::Output);
         } else {
             self.rotate_up(history + self.top, history + self.bottom, fill, wrapped);
         }

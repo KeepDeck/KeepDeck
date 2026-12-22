@@ -21,6 +21,11 @@ impl Screen {
         let (old_cols, old_rows) = (self.cols, self.rows());
         // A reprint settles before the lines move.
         self.close_frame();
+        if cols != old_cols {
+            // The reflow may drop cells of a line: what it counted is given
+            // back within the resize alone, by its number.
+            self.taken.clear();
+        }
         // The saved row as an index into the ring, so it moves with its line.
         let mut saved = self.history() + self.saved.row;
         let chain = cols != old_cols && rows <= old_rows;

@@ -1217,6 +1217,136 @@ fn output_that_moves_the_tail_above_the_screen_drops_no_old_line_for_it() {
     assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
 }
 
+/// 160×24 over a full history that ends in `long` lines, each in one row
+/// there and in two at 80, where the screen is laid out now; the saved cursor
+/// is on `v05`, and `v00` is line 10 000.
+fn full_history_of(long: &[&str]) -> VtEmulator {
+    let bytes = v_lines_after(9999 - long.len(), 100, long);
+    let mut em = emulator(160, 24, 10_000, &bytes);
+    feed(&mut em, b"\x1b[6;3H\x1b7\x1b[24;4H");
+    assert_eq!(em.view().visible_start(), 10_000, "one row each");
+    em.resize(80, 24);
+    assert_eq!(em.check(0), Ok(0));
+    assert_eq!(em.view().visible_start(), 10_001 + long.len(), "two each");
+    assert_eq!(v00(&em), 10_000);
+    em
+}
+
+/// The newest `count` lines of the history.
+fn newest(em: &mut VtEmulator, count: u64) -> Vec<(u64, String)> {
+    let first = v00(em) - count;
+    let mut held = lines(em);
+    held.retain(|&(line, _)| (first..first + count).contains(&line));
+    held
+}
+
+#[test]
+fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() {
+    let (y, wide) = ("y".repeat(100), "中".repeat(45));
+    let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
+    let cases: [&[&str]; 3] = [&[], &[&y, &y], &[&wide, &red]];
+    for long in cases {
+        let mut em = full_history_of(long);
+        let count = 1 + long.len();
+        let before = newest(&mut em, count as u64);
+        let (low, high) = (24, 24 + 2 * count);
+        // At once, then down row by row, then at once again.
+        for heights in [
+            vec![high, low],
+            (low..high).rev().collect(),
+            vec![high, low],
+        ] {
+            if em.view().visible_rows() == low && heights[0] != high {
+                em.resize(80, high);
+            }
+            for height in heights {
+                let what = format!("{count} lines, {height} rows");
+                em.resize(80, height);
+                assert_eq!(em.check(0), Ok(0), "{what}: no line left");
+                let view = em.view();
+                assert_eq!(
+                    view.visible_start(),
+                    10_000 + count + low - height,
+                    "{what}"
+                );
+                assert_eq!((view.cursor().row, view.cursor().col), (height - 1, 3));
+            }
+            assert_eq!(v00(&em), 10_000, "{count} lines");
+            assert_eq!(newest(&mut em, count as u64), before, "{count} lines");
+        }
+        feed(&mut em, b"\x1b8");
+        let cursor = em.view().cursor();
+        assert_eq!((cursor.row, cursor.col), (5, 2), "saved on v05");
+        feed(&mut em, b"\x1b[24;4H");
+        em.resize(160, 24);
+        assert_eq!(em.check(0), Ok(0), "no line left at the first width");
+        assert_eq!(em.view().visible_start(), 10_000);
+    }
+}
+
+#[test]
+fn a_whole_line_taken_with_the_tail_of_the_one_above_counts_the_same_too() {
+    let y = "y".repeat(100);
+    let mut em = full_history_of(&[&y]);
+    for _ in 0..2 {
+        em.resize(80, 27);
+        assert_eq!(em.check(0), Ok(0), "no line left");
+        // The tail is a line of its own, numbered past those held before.
+        assert_eq!(v00(&em), 10_002);
+        em.resize(80, 24);
+        assert_eq!(em.check(0), Ok(0), "no line left");
+        assert_eq!(v00(&em), 10_000);
+        assert_eq!(
+            newest(&mut em, 2),
+            [(9998, "x".repeat(100)), (9999, y.clone())]
+        );
+    }
+}
+
+#[test]
+fn a_whole_line_changed_on_the_screen_keeps_its_change_and_counts_its_rows() {
+    let bold = |cell: &Cell| cell.flags().contains(CellFlags::BOLD);
+    for (written, letter, lost) in [("Y", 'Y', 1), ("\x1b[1mx\x1b[m", 'x', 1), ("x", 'x', 0)] {
+        let mut em = full_history_of(&[]);
+        em.resize(80, 26);
+        feed(&mut em, format!("\x1b[2;5H{written}\x1b[26;4H").as_bytes());
+        em.resize(80, 24);
+        assert_eq!(em.check(0), Ok(lost), "{written:?}: old lines that left");
+        assert_eq!(v00(&em), 10_000, "{written:?}");
+        let mut text = "x".repeat(100);
+        text.replace_range(84..85, &letter.to_string());
+        assert_eq!(newest(&mut em, 1), [(9999, text)], "{written:?}");
+        let view = em.view();
+        let at = view.visible_start() - 1;
+        let changed = view.rows(at..at + 1).next().expect("its last row").row;
+        let cell = &changed.cells()[4];
+        assert_eq!(
+            (cell.base(), bold(cell)),
+            (letter, written.len() > 1),
+            "{written:?}"
+        );
+    }
+}
+
+#[test]
+fn a_whole_line_that_output_sends_back_counts_the_rows_it_took_on_the_screen() {
+    let mut em = full_history_of(&[]);
+    em.resize(80, 26);
+    feed(&mut em, b"\r\n");
+    assert_eq!(
+        em.check(0),
+        Ok(0),
+        "its first row alone is above the screen"
+    );
+    feed(&mut em, b"\r\n");
+    assert_eq!(
+        em.check(0),
+        Ok(1),
+        "it counts two rows, by which one line left"
+    );
+    assert_eq!(scan_counts(&mut em), (false, 100));
+}
+
 /// The sequence of VT calls `draw` makes on the Follow/Bottom path, with
 /// no feeder or UI: a view at width 7 reads the last 3 or 2 rows of one
 /// packed closed block once cold and once warm.

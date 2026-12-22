@@ -63,6 +63,7 @@ impl LineStore {
             number: cut.number + 1,
             rows: cut.rows,
             arrival: None,
+            hash: None,
         })
     }
 

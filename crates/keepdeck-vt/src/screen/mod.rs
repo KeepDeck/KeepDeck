@@ -13,6 +13,7 @@ mod print;
 mod reflow;
 mod resize;
 mod ring;
+mod taken;
 
 #[cfg(test)]
 mod check;
@@ -29,6 +30,7 @@ use live::Departed;
 pub use live::TargetRow;
 pub(crate) use print::Print;
 use ring::Ring;
+use taken::Taken;
 
 /// The default distance between tab stops (xterm's `tabStopWidth`).
 const TAB_WIDTH: usize = 8;
@@ -70,6 +72,9 @@ pub(crate) struct Screen {
     lost: bool,
     /// The main buffer's rows that left the ring's start.
     departed: Departed,
+    /// What the ring's lines that a taller screen took off the history
+    /// counted there.
+    taken: Taken,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
@@ -119,6 +124,7 @@ impl Screen {
             wipes: 0,
             lost: false,
             departed: Departed::new(),
+            taken: Taken::default(),
             scratch: String::new(),
         };
         screen.reset_tabs();

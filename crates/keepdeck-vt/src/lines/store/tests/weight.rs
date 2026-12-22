@@ -1,0 +1,52 @@
+use super::{line_texts, pair_store};
+use crate::lines::tests::printed;
+use crate::lines::{LineStore, Weight};
+use crate::Row;
+
+/// Line 1, `abcdefghij` in 3 rows counted as 2, off the store in `state`.
+fn taken(state: usize) -> (LineStore, Vec<Row>, Weight) {
+    let mut store = pair_store(2, state);
+    let line = store.pull().expect("the newest line");
+    let weight = line.weight().expect("a whole line has its weight");
+    assert_eq!((line.rows.len(), weight.rows), (3, 2), "state {state}");
+    (store, line.rows, weight)
+}
+
+#[test]
+fn a_line_given_back_unchanged_counts_what_it_did_in_each_state() {
+    for state in 0..4 {
+        let untouched = pair_store(2, state);
+        let (mut store, rows, weight) = taken(state);
+        store.push_again(&rows, 1, weight);
+        assert_eq!(store.arrival(), untouched.arrival(), "state {state}");
+        assert_eq!(store.rows_at(4), untouched.rows_at(4), "state {state}");
+        assert_eq!(line_texts(&store, 4), line_texts(&untouched, 4));
+        store.check().expect("the store is valid");
+    }
+}
+
+#[test]
+fn a_line_given_back_changed_counts_its_rows_and_keeps_its_change() {
+    let text = |rows: &[Row]| {
+        let mut store = LineStore::new(usize::MAX, 4);
+        store.push(rows, 1, None);
+        line_texts(&store, 4)
+    };
+    let mut broken = printed(b"abcdefghij", 4, 20);
+    broken[0] = Row::of(broken[0].cells().to_vec(), true);
+    for (what, rows) in [
+        ("a letter", printed(b"abcdefghiJ", 4, 20)),
+        ("an attribute", printed(b"abcdefghi\x1b[1mj", 4, 20)),
+        (
+            "a colour of an empty cell",
+            printed(b"abcdefghij\x1b[44m\x1b[K", 4, 20),
+        ),
+        ("a start that continues", broken),
+    ] {
+        let (mut store, _, weight) = taken(0);
+        store.push_again(&rows, 1, weight);
+        assert_eq!(store.arrival(), 1 + 3, "{what}");
+        assert_eq!(line_texts(&store, 4)[1..], text(&rows), "{what}");
+        store.check().expect("the store is valid");
+    }
+}

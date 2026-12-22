@@ -65,18 +65,28 @@ impl Builder {
             ids.insert(style.to_vec(), id);
             id
         };
+        let mut encode_rows = |rows: &[Row]| {
+            encode(
+                rows,
+                Sink {
+                    text: &mut *text,
+                    runs: &mut *runs,
+                    layout: &mut *layout_bytes,
+                },
+                Some(&mut intern),
+            )
+        };
         let header = match input {
             Input::Rows(rows, arrival) => {
-                let mut header = encode(
-                    rows,
-                    Sink {
-                        text: &mut *text,
-                        runs: &mut *runs,
-                        layout: &mut *layout_bytes,
-                    },
-                    Some(&mut intern),
-                );
+                let mut header = encode_rows(rows);
                 header.arrival = arrival.unwrap_or(header.arrival);
+                header
+            }
+            Input::Again(rows, weight) => {
+                let mut header = encode_rows(rows);
+                if header.hash == weight.hash {
+                    header.arrival = weight.rows;
+                }
                 header
             }
             Input::Stored {

@@ -29,7 +29,7 @@ pub(crate) use tests::{
 #[cfg(test)]
 mod tests;
 
-pub(crate) use block::{check_sections, SectionError, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
+pub(crate) use block::{check_sections, SectionError, Weight, BLOCK_LINES, ENDS_LINE_LEN, HEAD};
 pub use descriptor::Descriptor;
 pub use line::WIDE_BIT;
 pub(crate) use line::{given_len, wrapped_len, Scratch};

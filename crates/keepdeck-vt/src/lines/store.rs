@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::ops::{ControlFlow, Range};
 
 use super::block::count_line;
-use super::block::{Block, Input, Prefix};
+use super::block::{Block, Input, Prefix, Weight};
 use super::line::{layout, LinePrefix, LineText, Shape};
 use super::pack::{Cache, PackJob, PackOutcome, Packed};
 use super::reconcile::{reconcile_streaming, Fate, PendingHashes};
@@ -110,6 +110,7 @@ pub enum SeekResult {
 
 enum Line<'a> {
     Rows(&'a [Row], Option<u32>),
+    Again(&'a [Row], Weight),
     Stored {
         source: &'a Block,
         index: usize,
@@ -250,6 +251,18 @@ pub(crate) struct Pulled {
     pub(crate) rows: Vec<Row>,
     /// Its arrival rows when it is a whole line; a split tail has none.
     pub(crate) arrival: Option<u32>,
+    /// Its hash, for a whole line too.
+    pub(crate) hash: Option<u64>,
+}
+
+impl Pulled {
+    /// What it counted against the limit, for a whole line.
+    pub(crate) fn weight(&self) -> Option<Weight> {
+        Some(Weight {
+            rows: self.arrival?,
+            hash: self.hash?,
+        })
+    }
 }
 
 /// How much of the newest held line's tail came back to it.
@@ -369,6 +382,15 @@ impl LineStore {
         self.push_line(Line::Rows(rows, arrival), number);
     }
 
+    /// The same for a line taken back off the store with `weight`: it counts
+    /// that again if it is the same line still, and its rows if not.
+    pub(crate) fn push_again(&mut self, rows: &[Row], number: u64, weight: Weight) {
+        if !self.resolve_clip() {
+            return;
+        }
+        self.push_line(Line::Again(rows, weight), number);
+    }
+
     fn push_line(&mut self, line: Line<'_>, number: u64) -> bool {
         self.pack_next = None;
         let Self {
@@ -403,6 +425,7 @@ impl LineStore {
         let block = blocks.back_mut().expect("a block takes the line");
         let (line_rows, line_arrival) = match line {
             Line::Rows(rows, arrival) => block.push_line(Input::Rows(rows, arrival)),
+            Line::Again(rows, weight) => block.push_line(Input::Again(rows, weight)),
             Line::Stored { source, index, end } => {
                 let read = read.as_ref().expect("a stored line read its body");
                 let view = read.bytes.view();
@@ -642,6 +665,7 @@ impl LineStore {
         };
         let row_count = u32::try_from(rows.len()).ok()?;
         let number = block.number(index);
+        let hash = block.hash(index);
         self.pack_next = None;
         let block = self.blocks.back_mut()?;
         let (removed_rows, arrival) = block.drop_back_with_rows(row_count);
@@ -666,6 +690,7 @@ impl LineStore {
             number,
             rows,
             arrival: Some(arrival),
+            hash: Some(hash),
         })
     }
 
