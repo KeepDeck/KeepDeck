@@ -33,12 +33,17 @@ fn three() -> VtEmulator {
     )
 }
 
+/// An app that names nothing in a text.
+fn no_references(_: &str) -> Vec<std::ops::Range<usize>> {
+    Vec::new()
+}
+
 fn at(x: f64, y: f64) -> CssPoint {
     CssPoint { x, y }
 }
 
 fn text(em: &mut VtEmulator, viewport: Viewport, x: f64, y: f64) -> TextHit {
-    hit(em, 20, 3, viewport, METRICS, at(x, y))
+    hit(em, 20, 3, viewport, METRICS, at(x, y), no_references)
         .text
         .expect("a row under it")
 }
@@ -83,7 +88,7 @@ fn the_row_under_the_pointer_and_past_the_view_its_edge_row() {
         },
         offset_px: 0.0,
     };
-    let pinned = hit(&mut em, 20, 1, pinned, METRICS, at(1.0, 1.0)).text;
+    let pinned = hit(&mut em, 20, 1, pinned, METRICS, at(1.0, 1.0), no_references).text;
     assert_eq!(pinned.map(|hit| hit.cell), Some(point(1, 0)));
 }
 
@@ -105,7 +110,7 @@ fn the_word_and_the_line_under_the_pointer() {
 }
 
 fn text_at(em: &mut VtEmulator, x: f64, y: f64) -> TextHit {
-    hit(em, 4, 3, Viewport::Bottom, METRICS, at(x, y))
+    hit(em, 4, 3, Viewport::Bottom, METRICS, at(x, y), no_references)
         .text
         .expect("a row under it")
 }
@@ -113,7 +118,7 @@ fn text_at(em: &mut VtEmulator, x: f64, y: f64) -> TextHit {
 #[test]
 fn the_link_on_the_cell_under_the_pointer() {
     let mut em = three();
-    let link = |em: &mut VtEmulator, x| hit(em, 20, 3, Viewport::Bottom, METRICS, at(x, 11.0)).link;
+    let link = |em: &mut VtEmulator, x| hit(em, 20, 3, Viewport::Bottom, METRICS, at(x, 11.0), no_references).link;
     // `see ` then the URL from cell 4.
     assert_eq!(
         link(&mut em, 18.0).map(|found| found.link),
@@ -125,7 +130,7 @@ fn the_link_on_the_cell_under_the_pointer() {
     assert_eq!(link(&mut em, 15.0), None, "the space before it");
     // A hyperlink the program wrote.
     let mut em = screen(20, 3, b"\x1b]8;;https://x.dev\x1b\\docs\x1b]8;;\x1b\\");
-    let found = hit(&mut em, 20, 3, Viewport::Bottom, METRICS, at(1.0, 1.0)).link;
+    let found = hit(&mut em, 20, 3, Viewport::Bottom, METRICS, at(1.0, 1.0), no_references).link;
     assert_eq!(
         found.map(|found| found.link.target),
         Some("https://x.dev".into())
@@ -138,12 +143,12 @@ fn the_link_under_the_pointer_runs_across_a_program_s_own_wrap() {
     let mut em = screen(10, 3, b"/aa/bb/ccc\r\n  dd.ts");
     let path = "/aa/bb/cccdd.ts".to_string();
     // Over its tail: cell 3 of the second row.
-    let under = hit(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0)).link;
+    let under = hit(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0), no_references).link;
     assert_eq!(
         under.map(|found| (found.start, found.end, found.link.target)),
         Some((point(0, 0), point(1, 7), path.clone()))
     );
-    let opened = link(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0));
+    let opened = link(&mut em, 10, 3, Viewport::Bottom, METRICS, at(13.0, 6.0), no_references);
     assert_eq!(opened.map(|link| link.target), Some(path));
 }
 
@@ -151,7 +156,7 @@ fn the_link_under_the_pointer_runs_across_a_program_s_own_wrap() {
 fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
     let mut em = three();
     let opens = |em: &mut VtEmulator, x| {
-        link(em, 20, 3, Viewport::Bottom, METRICS, at(x, 11.0)).map(|link| link.target)
+        link(em, 20, 3, Viewport::Bottom, METRICS, at(x, 11.0), no_references).map(|link| link.target)
     };
     // The URL from cell 4: cell 3 is a cell from it, cell 2 two.
     assert_eq!(opens(&mut em, 18.0), Some("https://a.b/c".into()));
@@ -159,7 +164,7 @@ fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
     assert_eq!(opens(&mut em, 9.0), None);
     // The program's hyperlink, a cell past its end.
     let mut em = screen(20, 3, b"\x1b]8;;https://x.dev\x1b\\docs\x1b]8;;\x1b\\");
-    let past = link(&mut em, 20, 3, Viewport::Bottom, METRICS, at(17.0, 1.0));
+    let past = link(&mut em, 20, 3, Viewport::Bottom, METRICS, at(17.0, 1.0), no_references);
     assert_eq!(past.map(|link| link.target), Some("https://x.dev".into()));
 }
 
@@ -174,7 +179,7 @@ fn a_view_with_no_row_or_no_measure_has_nothing_under_it() {
         ..METRICS
     };
     assert_eq!(
-        hit(&mut em, 20, 3, Viewport::Bottom, unmeasured, at(1.0, 1.0)).text,
+        hit(&mut em, 20, 3, Viewport::Bottom, unmeasured, at(1.0, 1.0), no_references).text,
         None
     );
 }

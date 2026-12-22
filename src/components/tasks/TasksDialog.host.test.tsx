@@ -506,4 +506,32 @@ describe("the Tasks dialog, on the host", () => {
     await d.type(lead, "please");
     await host().until("the new number is in the lead's line", () => d.output(lead).includes(`${id} please`));
   });
+
+  it("opens a task by its number pressed in a terminal, says when this board has none, and when Tasks is off", async () => {
+    const { d, wsId, make } = await board();
+    const task = await make("Settle the format");
+    const opened: unknown[] = [];
+    const nothing = () => {};
+    d.runtime.application.bindUi({
+      agents: () => [],
+      requestCloseAgent: nothing,
+      requestDisbandTeam: nothing,
+      openSettings: () => false,
+      openUsage: () => false,
+      tasksOffered: () => true,
+      openTasks: (focus) => opened.push(focus) > 0,
+      setCreating: nothing,
+      pushAlert: nothing,
+    });
+    // The board as a surface that shows it holds it.
+    restores.push(d.runtime.tasks.feed.watch(wsId));
+    await host().until("the board held", () => d.runtime.tasks.feed.view(wsId)?.stage.kind === "ready");
+    expect(d.runtime.openReference("task-99")).toBe("task-99 is not on this workspace's board");
+    expect(opened).toEqual([]);
+    expect(d.runtime.openReference(task.id)).toBeNull();
+    expect(opened).toEqual([{ workspaceId: wsId, taskId: task.id }]);
+    d.updateSettings({ tasks: false });
+    expect(d.runtime.openReference(task.id)).toBe("Tasks is off");
+    expect(opened).toHaveLength(1);
+  });
 });

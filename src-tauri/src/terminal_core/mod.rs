@@ -34,6 +34,7 @@ pub use window::{WindowDisplay, WindowFacts};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_tasks::domain::model::task_keys_in;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
 use keepdeck_terminal::domain::display::ScrollerStyle;
 use keepdeck_terminal::domain::gesture::CssPoint;
@@ -229,6 +230,7 @@ impl TerminalCore {
                     WAITS,
                     BLINK,
                     Arc::clone(&self.clipboard),
+                    task_keys_in,
                     outlet(Arc::clone(&facts)),
                 )
                 .map_err(|_| Unclaimed::NoThread)?;

@@ -71,7 +71,7 @@ use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
-use crate::domain::links::Link;
+use crate::domain::links::{FindReferences, Link};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
@@ -158,7 +158,7 @@ pub struct Terminals {
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, how
-/// long its terminal waits and its cursor's blink stays, the histories' packer, the outlet, the clipboard, where the views are shown,
+/// long its terminal waits and its cursor's blink stays, the histories' packer, the outlet, the clipboard, what names a reference in a text, where the views are shown,
 /// and the flag the app's closing sets.
 #[derive(Clone)]
 struct Common {
@@ -168,6 +168,7 @@ struct Common {
     packer: Arc<Packer>,
     out: Outs,
     clipboard: Arc<dyn Clipboard>,
+    references: FindReferences,
     shown: Arc<Shown>,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
@@ -260,7 +261,8 @@ impl Terminals {
     /// attached. Each screen opened in `theme`'s colours with `history`
     /// rows of history, each terminal waiting as `waits` says and its
     /// cursor shown and hidden for `blink` each, its program's texts for the
-    /// clipboard written to `clipboard`. `out` is called on a feeder's thread, for that terminal
+    /// clipboard written to `clipboard`, the references in its text found by
+    /// `references`. `out` is called on a feeder's thread, for that terminal
     /// — a released one's too, until its feeder has read what came before
     /// the release: it must not block. Starts the history's packer; an
     /// error if its thread does not start.
@@ -270,6 +272,7 @@ impl Terminals {
         waits: Waits,
         blink: Duration,
         clipboard: Arc<dyn Clipboard>,
+        references: FindReferences,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
         let table = Arc::new(Mutex::new(Table {
@@ -301,6 +304,7 @@ impl Terminals {
                 packer: Arc::new(Packer::start()?),
                 out: Arc::new(out),
                 clipboard,
+                references,
                 shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },

@@ -104,7 +104,7 @@ mod measure {
     fn terminals() -> (Terminals, Receiver<()>) {
         let (tell, frames) = mpsc::channel();
         let terminals =
-            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_, _| ())
+            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_| Vec::new(), |_, _| ())
                 .expect("the packer's thread");
         terminals.attach(Arc::new(Count(Mutex::new(tell))));
         // A 16 × 32 px cell at 2×, which a view's 960 × 640 hole holds

@@ -27,7 +27,7 @@ use ts_rs::TS;
 
 use super::frame::{self, TextPoint, Viewport};
 use super::gesture::CssPoint;
-use super::links::{self, Found, Link};
+use super::links::{self, FindReferences, Found, Link};
 use super::selection::{self, Unit, Word, LINE_END};
 use super::views::Metrics;
 
@@ -190,7 +190,8 @@ pub fn cursor(bar: bool, link: bool, crosshair: bool, tracking: bool) -> CursorK
 }
 
 /// What lies under `at` in a view `width` cells wide and `rows` tall that
-/// shows `screen` through `viewport`, on cells of `metrics`.
+/// shows `screen` through `viewport`, on cells of `metrics`; `find` names the
+/// references in its text.
 pub fn hit(
     screen: &mut VtEmulator,
     width: usize,
@@ -198,6 +199,7 @@ pub fn hit(
     viewport: Viewport,
     metrics: Metrics,
     at: CssPoint,
+    find: FindReferences,
 ) -> Hit {
     let Some(under) = under(screen, width, rows, viewport, metrics, at) else {
         return Hit {
@@ -218,7 +220,7 @@ pub fn hit(
         ControlFlow::Break(())
     });
     let cols = screen.view().cols();
-    links.extend(links::around(screen, line, cols));
+    links.extend(links::around(screen, line, cols, find));
     let height = metrics.row_pt().map_or(0.0, |row_pt| rows as f64 * row_pt);
     Hit {
         text: Some(TextHit {
@@ -245,12 +247,13 @@ pub fn link(
     viewport: Viewport,
     metrics: Metrics,
     at: CssPoint,
+    find: FindReferences,
 ) -> Option<Link> {
     let Under {
         cell, mut links, ..
     } = under(screen, width, rows, viewport, metrics, at)?;
     let cols = screen.view().cols();
-    links.extend(links::around(screen, cell.line, cols));
+    links.extend(links::around(screen, cell.line, cols, find));
     links::link_at(&links, cell, links::PAD).map(|found| found.link.clone())
 }
 

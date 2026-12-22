@@ -53,7 +53,7 @@ describe("TerminalView", () => {
       root.render(
         createElement(
           AppRuntimeProvider,
-          { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
+          { runtime: { fileOpen, openReference: () => null, shell: { openUrl, listApplications: async () => [] } } },
           createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalView, { session: 7, input, cwd })),
         ),
       ),

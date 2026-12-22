@@ -65,7 +65,7 @@ use crate::domain::frame::{self, Overlay, Viewport};
 use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
-use crate::domain::links::Link;
+use crate::domain::links::{FindReferences, Link};
 use crate::domain::pointer::{self, Hit, Pointer};
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, Search};
@@ -168,6 +168,7 @@ pub(super) struct Feeder {
     inbox: Sender<Inbound>,
     out: Outs,
     clipboard: Arc<dyn Clipboard>,
+    references: FindReferences,
     /// Where its views are shown.
     shown: Arc<Shown>,
     /// The copies asked and not read yet, in order: each hears once the
@@ -202,6 +203,7 @@ impl Feeder {
             packer,
             out,
             clipboard,
+            references,
             shown,
             closing,
         } = common;
@@ -220,6 +222,7 @@ impl Feeder {
             inbox,
             out,
             clipboard,
+            references,
             shown,
             copies: VecDeque::new(),
             handed: None,
@@ -414,6 +417,7 @@ impl Feeder {
     /// and whether the program hears the mouse. None for a view with no
     /// row, or a fallen screen.
     fn under(&mut self, view: ViewId, pointer: Pointer, at: Duration) -> Option<(Box<Hit>, bool)> {
+        let references = self.references;
         let (screen, draw, viewport) = self.stood(view, at)?;
         let hit = match draw.metrics {
             Some(metrics) => pointer::hit(
@@ -423,6 +427,7 @@ impl Feeder {
                 viewport,
                 metrics,
                 pointer.at,
+                references,
             ),
             None => Hit {
                 text: None,
@@ -436,6 +441,7 @@ impl Feeder {
     /// The link a click at `point` of `view` opens, where the view stands
     /// now; none for a view with no row, or a fallen screen.
     fn link(&mut self, view: ViewId, point: CssPoint) -> Option<Link> {
+        let references = self.references;
         let (screen, draw, viewport) = self.stood(view, crate::infrastructure::now())?;
         pointer::link(
             screen,
@@ -444,6 +450,7 @@ impl Feeder {
             viewport,
             draw.metrics?,
             point,
+            references,
         )
     }
 

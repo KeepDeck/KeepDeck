@@ -169,7 +169,7 @@ mod measure {
             tell: Mutex::new(tell),
         });
         let terminals =
-            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_, _| ())
+            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_| Vec::new(), |_, _| ())
                 .expect("the packer's thread");
         terminals.attach(keep.clone());
         terminals.metrics(cell, SCALE);

@@ -41,7 +41,7 @@ describe("pluginTerminalView", () => {
         root.render(
           createElement(
             AppRuntimeProvider,
-            { runtime: { fileOpen, shell: { openUrl: async () => {}, listApplications: async () => [] } } },
+            { runtime: { fileOpen, openReference: () => null, shell: { openUrl: async () => {}, listApplications: async () => [] } } },
             createElement(TerminalSurfaceProvider, { surface }, createElement(View, { terminal, input: false, cwd: "/wt" })),
           ),
         ),

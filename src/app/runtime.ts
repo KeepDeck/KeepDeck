@@ -88,6 +88,8 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
+import { tasksDoorOpen } from "./tasks/door";
+import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
 import { announceLanded } from "./tasks/producers";
@@ -730,6 +732,7 @@ export function createAppRuntime(
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });
+  const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application, offered: () => tasksDoorOpen(getSettings()) });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
   const logger: HostLoggerPort = log;
   const clipboard: ClipboardPort = { writeText, readText, readImageTempPath };
@@ -765,6 +768,7 @@ export function createAppRuntime(
     worktrees,
     skills,
     application,
+    openReference,
     terminals,
     paneInputFocus,
     stageActions,

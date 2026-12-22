@@ -86,4 +86,10 @@ describe("the pointer over a terminal's view, through the core's doors", () => {
     // view's (the host's display holds none; the glue's tests bind one).
     await claimTerminalWheel(1, { x: 60, y: 8 });
   });
+
+  it("finds a task's number as the app's own, and leaves one in a file's path to the file", async () => {
+    const p = await shown(String.raw`printf 'see task-12 docs/task-3.md'; title ready; sleep 30`);
+    expect(await terminalLink(p.session, 1, { x: 60, y: 8 })).toEqual({ kind: "reference", target: "task-12" });
+    expect(await terminalLink(p.session, 1, { x: 150, y: 8 })).toEqual({ kind: "path", target: "docs/task-3.md" });
+  });
 });
