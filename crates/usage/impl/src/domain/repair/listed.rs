@@ -9,6 +9,7 @@ use super::decided::{Correction, Decision};
 use super::{Checked, Line, Run, Why};
 use crate::domain::ledger::{Contents, Session};
 use crate::domain::model::{Place, TokenCounts};
+use crate::domain::models;
 use crate::domain::pricing::Usage;
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -32,6 +33,7 @@ pub struct Listed {
 pub struct Row {
     pub session: Session,
     pub model: String,
+    /// What the figures call it; none when nobody said on which it was.
     pub model_name: Option<String>,
     #[ts(type = "number")]
     pub quarter: i64,
@@ -90,10 +92,11 @@ fn row(contents: &Contents, session: &Session, line: &Line) -> Row {
     let slot = line.slot();
     let bucket = contents.sessions.get(session).and_then(|spent| spent.buckets.get(&slot));
     let priced = contents.journal.price(Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &line.tokens });
+    let known = models::key(&slot.model, slot.start(), &contents.journal);
     Row {
         session: session.clone(),
         model: line.model.clone(),
-        model_name: priced.name,
+        model_name: known.map(|_| models::name(&slot.model, priced.name, &contents.journal).text),
         quarter: line.quarter,
         start: slot.start(),
         tokens: line.tokens.clone(),

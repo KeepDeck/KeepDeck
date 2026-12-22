@@ -33,18 +33,6 @@ export function formatPct(usedPct: number, display: "used" | "left"): string {
 /** For usage nobody told the model of. */
 export const UNKNOWN_MODEL = "Unknown model";
 
-/** THE display name of a model field — one fallback for every surface
- * (the weeks rows, the recap, the Models table): the price catalogue's name
- * for it when it has one, else the booked model key. Missing and EMPTY are
- * the same unknown: two spellings (`??` vs `||`) had already diverged,
- * rendering one ledger event two different ways inside one dialog. */
-export function modelLabel(
-  model: string | null | undefined,
-  name?: string | null,
-): string {
-  return name || model || UNKNOWN_MODEL;
-}
-
 /** Dollars, the ONE way: four decimals while sub-cent amounts would vanish,
  * cents while they matter, whole grouped dollars once they don't. `approx`
  * prefixes "≈" — costs are estimates, not invoices. The display

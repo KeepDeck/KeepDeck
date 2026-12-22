@@ -62,7 +62,7 @@ describe("a line to decide on", () => {
   it("does without what is not known", () => {
     const [line] = viewOf(repairsOf({ offered: [repairRow({ costUsd: null, place: null, modelName: null, run: { firstAt: 1, lastAt: 1, calls: 1 } })] })).offered;
     expect(line).toMatchObject({ name: "0a1b2c3d", cost: null, why: "This call was counted twice." });
-    expect(line?.about).toContain("· anthropic/claude-opus-5-6");
+    expect(line?.about).toContain("· Unknown model");
   });
 
   it("adds both kinds of cache writes up", () => {

@@ -117,6 +117,7 @@ fn a_line_is_taken_out_put_back_and_never_offered_again() {
     let [row] = &listed.offered[..] else { panic!("{listed:?}") };
     let booked = row.booked.as_ref().and_then(|tokens| tokens.output);
     assert_eq!((row.tokens.output, booked, row.start, row.run.calls), (Some(30.0), Some(70.0), at(60.0), 1));
+    assert_eq!((&row.model[..], row.model_name.as_deref()), ("anthropic/opus", Some("opus")), "no list has it: called as in the figures");
 
     let job = apply_all(&run);
     assert_eq!(asked(&mut run, &mut disk, job), done(&[1], Some("a copy")));

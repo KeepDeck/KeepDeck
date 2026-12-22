@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextLevel, formatShare, formatPct, modelLabel, formatUsd, formatTokens } from "./format";
+import { contextLevel, formatShare, formatPct, formatUsd, formatTokens } from "./format";
 
 describe("contextLevel", () => {
   it("goes amber at 75 and red at 90", () => {
@@ -46,15 +46,6 @@ describe("formatUsd", () => {
     expect(formatUsd(0.00004)).toBe("<$0.0001"); // toFixed(4) would say $0.0000
     expect(formatUsd(0.0004)).toBe("$0.0004");
     expect(formatUsd(0.25, { approx: true })).toBe("≈$0.25");
-  });
-});
-
-describe("modelLabel", () => {
-  it("names a model by the catalogue, else by its key, else as unknown", () => {
-    expect(modelLabel("anthropic/claude-opus-5-5", "Claude Opus 5.5")).toBe("Claude Opus 5.5");
-    expect(modelLabel("kimi/k3")).toBe("kimi/k3");
-    expect(modelLabel("", "")).toBe("Unknown model");
-    expect(modelLabel(undefined)).toBe("Unknown model");
   });
 });
 

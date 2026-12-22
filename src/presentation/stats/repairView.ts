@@ -7,7 +7,7 @@ import type { UsageRepairPick } from "../../ipc/generated/usage/UsageRepairPick"
 import type { UsageRepairRow } from "../../ipc/generated/usage/UsageRepairRow";
 import type { UsageRepairs } from "../../ipc/generated/usage/UsageRepairs";
 import { formatLocalDay, formatStep } from "../format";
-import { formatTokens, modelLabel } from "../usage/format";
+import { formatTokens, UNKNOWN_MODEL } from "../usage/format";
 import { notDoneWords, notNowWords, repairWhyWords } from "./repairWords";
 import { partCost } from "./statsCost";
 import { shortSession } from "./statsNames";
@@ -142,7 +142,7 @@ function lineView(row: UsageRepairRow): LineView {
   return {
     name: [shortSession(row.session.id), row.place?.workspaceName].filter(Boolean).join(" · "),
     title: row.session.id,
-    about: `${formatLocalDay(row.start, true)}, ${time(row.start)}–${time(until)} · ${modelLabel(row.model, row.modelName)}`,
+    about: `${formatLocalDay(row.start, true)}, ${time(row.start)}–${time(until)} · ${row.modelName ?? UNKNOWN_MODEL}`,
   };
 }
 

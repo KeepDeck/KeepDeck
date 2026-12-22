@@ -4,7 +4,11 @@ import type { TokenCounts } from "./TokenCounts";
 import type { UsageRepairRun } from "./UsageRepairRun";
 import type { UsageSession } from "./UsageSession";
 
-export type UsageRepairRow = { session: UsageSession, model: string, modelName: string | null, quarter: number, 
+export type UsageRepairRow = { session: UsageSession, model: string, 
+/**
+ * What the figures call it; none when nobody said on which it was.
+ */
+modelName: string | null, quarter: number, 
 /**
  * When the quarter hour begins, unix ms.
  */
