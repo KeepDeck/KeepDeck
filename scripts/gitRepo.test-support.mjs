@@ -18,15 +18,19 @@ const data = (text) => [`data ${Buffer.byteLength(text)}`, text];
  * before the script under test ran once.
  *
  * Each step lands on main by its first parent: a commit, or with
- * `merge: true` a merge of a one-commit side branch. Either carries the
- * `files` it sets ({ path: text }). The caller removes the directory.
+ * `merge: true` a merge of a one-commit side branch. Either carries its
+ * change: the `files` it sets ({ path: text }), the symlinks it sets
+ * ({ path: target }) and the paths it removes. `at` dates it, in unix
+ * seconds; undated steps follow each other by a minute. The caller removes
+ * the directory.
  *
- * By design a merge's tree is its first parent's plus those `files`, without
- * the side commit's own file, and the `side` branch stays behind. The
- * scripts read subjects, parents and the version files, never a merge's
- * whole tree or the branch list.
+ * A merge brings the change its side commit made, a second earlier when
+ * dated. By design its tree lacks the one file only the side commit has, and
+ * the `side` branch stays behind: the scripts read neither a merge's whole
+ * tree nor the branch list.
  *
- * @typedef {{ subject: string, files?: Record<string, string>, merge?: boolean }} GitStep
+ * @typedef {{ files?: Record<string, string>, links?: Record<string, string>, remove?: string[] }} GitChange
+ * @typedef {GitChange & { subject: string, merge?: boolean, at?: number }} GitStep
  * @param {GitStep[]} history
  * @returns {string} the repository's directory
  */
@@ -37,17 +41,18 @@ export function gitRepo(history) {
   /**
    * @param {string} ref
    * @param {string} subject
-   * @param {Record<string, string>} files
+   * @param {GitChange} change
+   * @param {number | undefined} at
    * @param {number | null} [from] the mark of the first parent, if any
    * @param {number | null} [merge] the mark of the merged side commit, if any
    * @returns {number} this commit's mark
    */
-  const commit = (ref, subject, files, from, merge) => {
+  const commit = (ref, subject, { files = {}, links = {}, remove = [] }, at, from, merge) => {
     mark += 1;
     stream.push(
       `commit ${ref}`,
       `mark :${mark}`,
-      `committer test <test@example.com> ${1_700_000_000 + mark * 60} +0000`,
+      `committer test <test@example.com> ${at ?? 1_700_000_000 + mark * 60} +0000`,
       ...data(subject),
     );
     if (from) stream.push(`from :${from}`);
@@ -55,16 +60,21 @@ export function gitRepo(history) {
     for (const [path, text] of Object.entries(files)) {
       stream.push(`M 100644 inline ${path}`, ...data(text));
     }
+    for (const [path, target] of Object.entries(links)) {
+      stream.push(`M 120000 inline ${path}`, ...data(target));
+    }
+    for (const path of remove) stream.push(`D ${path}`);
     return mark;
   };
 
   /** @type {number | null} */
   let main = null;
-  for (const { subject, files = {}, merge = false } of history) {
+  for (const { subject, merge = false, at, ...change } of history) {
+    const work = { ...change, files: { ...change.files, [`side-${mark}.txt`]: subject } };
     const side = merge
-      ? commit("refs/heads/side", `work for: ${subject}`, { [`side-${mark}.txt`]: subject }, main)
+      ? commit("refs/heads/side", `work for: ${subject}`, work, at === undefined ? undefined : at - 1, main)
       : null;
-    main = commit("refs/heads/main", subject, files, main, side);
+    main = commit("refs/heads/main", subject, change, at, main, side);
   }
 
   const dir = mkdtempSync(join(tmpdir(), "kd-git-"));
