@@ -4,7 +4,8 @@ import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { NOTHING_CHOSEN, type LinksChoice } from "./linksView";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -283,6 +284,18 @@ describe("screenState", () => {
     /** The screen after `actions`, from a wide card. */
     const after = (...actions: ScreenAction[]) => actions.reduce((state, action) => screenReducer(state, action, oneTeam("team-1")).state, { ...INITIAL_SCREEN, wide: true });
     const stopsOf = (state: ScreenState) => [state.trail?.stops.map((stop) => stop.uid), state.trail?.at];
+
+    it("keeps what was chosen of a card's links on the way back to it, and for no other card", () => {
+      const choice: LinksChoice = { ...NOTHING_CHOSEN, tab: "unblocks" };
+      const chosen: ScreenAction = { type: "links", task: "uid-1", choice };
+      const at2 = after(chosen, follow(1, 2));
+      expect([linksOn(after(chosen), "uid-1"), linksOn(at2, "uid-2")]).toEqual([choice, NOTHING_CHOSEN]);
+      // The card opened from it is on screen: the choice is that stop's alone.
+      const moved = screenReducer(at2, { type: "shown", task: task(2), teams: ["team-1"] }, null).state;
+      expect(linksOn(moved, "uid-1")).toBe(NOTHING_CHOSEN);
+      const back = screenReducer(moved, { type: "walk", at: 0, id: "task-1" }, null).state;
+      expect(linksOn(back, "uid-1")).toBe(choice);
+    });
 
     it("grows by a followed link, walks both ways, and drops what was ahead for something new; the card stays wide", () => {
       const at2 = after(follow(1, 2), follow(2, 3), { type: "walk", at: 1, id: "task-2" });

@@ -18,6 +18,7 @@ import { NO_QUERY, isQuery, queryShowing, withLabel, type Filtered, type FilterC
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { NOTHING_CHOSEN, type LinksChoice } from "./linksView";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
 
@@ -91,6 +92,9 @@ export interface ScreenState {
   /** The open task's activity (its changes) opened under its heading —
    * a reading posture for the dialog's life, kept from task to task. */
   activityOpen: boolean;
+  /** What the person chose of a card's links, and that task's uid — read
+   * through [`linksOn`]: another card opens as it does by itself. */
+  links: { task: string; choice: LinksChoice } | null;
   /** What the views narrow to, and the list it was set on, a team's or that
    * of all (`choiceKey`) —
    * read through [`queryOn`]: another team's board shows unnarrowed, its
@@ -128,6 +132,7 @@ export const INITIAL_SCREEN: ScreenState = {
   queryFolds: NOTHING_SHUT,
   queryFoldTurns: 0,
   activityOpen: false,
+  links: null,
   trail: null,
   restoring: false,
 };
@@ -176,6 +181,9 @@ export type ScreenAction =
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
   | { type: "toggleActivity" }
+  /** A line of the links on the card of `task` was pressed: what is chosen
+   * now. */
+  | { type: "links"; task: string; choice: LinksChoice }
   /** A row's label to narrow to; the one already narrowing widens. */
   | { type: "label"; label: string }
   /** A filter set or taken off by its own control, or from the spotlight:
@@ -245,10 +253,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "follow":
       // The open task's own number leads nowhere.
       if (action.to.uid === action.from) return { state };
-      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, action.to.uid) }, focus: action.to.id, focusOn: { at: "card", id: action.to.id } };
+      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, linksOn(state, action.from), action.to.uid) }, focus: action.to.id, focusOn: { at: "card", id: action.to.id } };
     case "walk":
       if (state.trail === null) return { state };
-      return { state: { ...state, layer: null, trail: walked(state.trail, action.at) }, focus: action.id, focusOn: { at: "card", id: action.id } };
+      return { state: { ...state, layer: null, trail: walked(state.trail, action.at), links: linksAt(state.trail, action.at) }, focus: action.id, focusOn: { at: "card", id: action.id } };
     case "close":
       return {
         state: { ...state, layer: null, trail: null, wide: false },
@@ -290,8 +298,9 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
       const overGoes = state.composeOver !== null && action.task !== null;
       const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made.id;
-      if (!layerGoes && !trailGoes && !overGoes && !madeGoes) return { state };
-      return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
+      const linksGo = state.links !== null && action.task !== null && action.task.uid !== state.links.task;
+      if (!layerGoes && !trailGoes && !overGoes && !madeGoes && !linksGo) return { state };
+      return { state: { ...state, links: linksGo ? null : state.links, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "named":
       // The form, or a window of the board, would hide the task they asked
@@ -351,6 +360,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     }
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
+    case "links":
+      return { state: { ...state, links: { task: action.task, choice: action.choice } } };
     case "label":
       return { state: asking(state, withLabel(queryOn(state, choiceKey(state.chosenTeam)), action.label)) };
     case "filter":
@@ -426,6 +437,17 @@ export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, key: st
 export function formTeamOf(state: Pick<ScreenState, "composeTeam">, shown: readonly ShownTeam[]): ShownTeam | null {
   if (shown.length === 1) return shown[0];
   return shown.find((team) => team.id === state.composeTeam) ?? null;
+}
+
+/** What is chosen of the links on the card of the task `uid`. */
+export function linksOn(state: Pick<ScreenState, "links">, uid: string | null): LinksChoice {
+  return state.links !== null && state.links.task === uid ? state.links.choice : NOTHING_CHOSEN;
+}
+
+/** The links of the trail's stop `at`, as they were when it was left. */
+function linksAt(trail: Trail, at: number): ScreenState["links"] {
+  const { uid, links } = trail.stops[at];
+  return links && { task: uid, choice: links };
 }
 
 /** What is open over the task on screen, as its card draws it: what was

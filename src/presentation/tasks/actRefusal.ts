@@ -8,6 +8,7 @@ import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
+import type { LinksView } from "./linksView";
 import type { PaletteKind } from "./picks";
 import { PERSON, notAppliedWords } from "./refusalWords";
 import type { TaskDetailView } from "./taskDetailView";
@@ -103,7 +104,7 @@ const samePlace = (one: Place, other: Place) => one.task === other.task && one.t
 export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "confirm" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */
-export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
+export type OpenCard = Pick<TaskDetailView, "id" | "parent"> & { links: Pick<LinksView, "line"> };
 
 /** The panel drawn over the dialog: the form, or a task's card — with the
  * confirm of its transfer up or not. */
@@ -136,9 +137,9 @@ function showsField({ card, transferConfirm }: Extract<OpenPanel, { kind: "card"
     case "epic":
       return card.parent !== null;
     case "epic-task":
-      return card.epic !== null;
+    case "blocked-by":
     case "blocks":
-      return card.unblocksShown;
+      return card.links.line !== null;
     case "transfer":
       return transferConfirm;
     default:

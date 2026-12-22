@@ -74,6 +74,7 @@ import {
   taskActs,
   spotlightView,
   layerOpen,
+  linksOn,
   type SpotlightPick,
   type TasksKey,
   type TextAnswer,
@@ -97,6 +98,7 @@ import {
   type CardLayer,
   type CardField,
   type FormPick,
+  type LinksChoice,
   type NotDone,
   type PaletteKind,
   type TaskFocus,
@@ -474,6 +476,7 @@ export function useBoardDialog(
       screen.activityOpen,
       teams,
       shown.length > 1,
+      linksOn(screen, task.head.uid),
     );
   const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
@@ -802,6 +805,8 @@ export function useBoardDialog(
     /** Back to the spotlight, from a window opened there; else null. */
     back: isStep(screen) ? () => void run({ type: "back" }) : null,
     toggleActivity: () => run({ type: "toggleActivity" }),
+    /** A line of the open card's links was pressed: what is chosen now. */
+    chooseLinks: (choice: LinksChoice) => openUid !== null && void run({ type: "links", task: openUid, choice }),
     narrow: () => run({ type: "narrow" }),
     form,
     /** The task being written, as it is kept. */

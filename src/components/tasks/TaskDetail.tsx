@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import { DisclosureChevron, MenuButton, PlusIcon, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -11,8 +11,6 @@ import {
   DIALOG_WORDS,
   FIELD_WORDS,
   TASK_DETAIL_WORDS,
-  pickedPriority,
-  pickedStatus,
   taskDetailClassName,
   briefChangesOnce,
   renamedTitle,
@@ -30,6 +28,7 @@ import {
   type FeedChange,
   type FeedRun,
   type HandInWords,
+  type LinksChoice,
   type PaletteKind,
   type Piece,
   type RefusalView,
@@ -51,12 +50,12 @@ import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
+import { CardKeys } from "./CardKeys";
+import { CardLinkRow, CardLinksLine } from "./CardLinks";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
-import { HolderLine } from "./HolderDot";
 import { HandOverWords, TellButton } from "./TellButton";
-import { Holder, PriorityMark } from "./RowMarks";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
 import { PickField } from "../../ui/PickField";
@@ -121,6 +120,8 @@ interface TaskDetailProps {
   onRename(taskId: string, title: string): Promise<Written>;
   /** The activity's heading: shut ⇄ open. */
   onToggleActivity(): void;
+  /** A line of the links was pressed: what is chosen of them now. */
+  onChooseLinks(choice: LinksChoice): void;
   /** The act refused last and where it is said, or null. */
   refusal: RefusalView | null;
   onDismissRefusal(): void;
@@ -182,6 +183,7 @@ export function TaskDetail({
   onCopyId,
   onRename,
   onToggleActivity,
+  onChooseLinks,
   refusal,
   onDismissRefusal,
   lead,
@@ -260,74 +262,45 @@ export function TaskDetail({
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view, openLines, sessionsOf(openLines.has(SESSIONS_ROW_KEY))), [view, openLines, sessionsOf]);
-  // The rows a person's press moves are eased: the activity's, a run's and a brief's.
-  const folds = useMemo(() => ({ activity: view.activity.open, openLines }), [view.activity.open, openLines]);
+  // The rows a person's press moves are eased: the links', the activity's, a run's and a brief's.
+  const folds = useMemo(() => ({ links: view.links.choice, activity: view.activity.open, openLines }), [view.links.choice, view.activity.open, openLines]);
   useReturn(card, returnTo, view.detailsRead, show);
   const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openLines }), [onFollow, openLines]);
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);
   const epicSign = useRef<HTMLSpanElement>(null);
   const rowContent = (row: CardRow) => {
     switch (row.kind) {
+      case "keys":
+        return (
+          <CardKeys
+            view={view}
+            agentAt={agentAt}
+            canGo={canGo}
+            onGoToPane={onGoToPane}
+            onMove={onMove}
+            onPriority={onPriority}
+            onPickAssignee={() => openPalette("assignee")}
+            refusal={refusedIn("status", "assignee", "priority")}
+          />
+        );
+      case "links":
+        return (
+          <CardLinksLine
+            line={row.line}
+            onChoose={onChooseLinks}
+            onAdd={(add) => (add.opens === null ? onNewInEpic(view.id) : openPalette(add.opens))}
+            refusal={refusedIn("epic-task", "blocked-by", "blocks")}
+          />
+        );
+      case "link":
+        return <CardLinkRow link={row.link} onFollow={follow} onChoose={onChooseLinks} onRemove={takeOff} />;
       case "story":
         return (
           <div className="tasks__card-story">
             {/* Two boxes, for the wide card's two columns. On the narrow one
-                they are no boxes at all, and the brief is drawn between the
-                key line and the other properties (tasks.css). */}
+                they are no boxes at all, and the brief is drawn over the
+                properties (tasks.css). */}
             <div className="tasks__card-props">
-              {/* What a person changes most, on one line: what may be picked is
-                  the transition table's answer, carried in the view. */}
-              <dl className="tasks__keys">
-                <div className="tasks__key">
-                  <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
-                  <dd>
-                    <Dropdown
-                      ariaLabel={FIELD_WORDS.status}
-                      options={view.statusOptions.map((option) => ({
-                        value: option.value,
-                        disabled: option.refusal !== null,
-                        label: (
-                          <span className="tasks__status-choice">
-                            <StatusRing {...option.ring} />
-                            {option.label}
-                          </span>
-                        ),
-                      }))}
-                      note={view.statusNote}
-                      maxHeight={Infinity}
-                      value={view.status}
-                      onChange={(value) => {
-                        const to = pickedStatus(view.status, value, view.statusOptions);
-                        if (to !== null) onMove(view.id, to);
-                      }}
-                      variant="inline"
-                    />
-                  </dd>
-                </div>
-                <div className="tasks__key">
-                  <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
-                  <dd className="tasks__holding">
-                    <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
-                    {view.agent !== null && <HolderLine holder={agentAt(view.agent)} canGo={canGo} onGo={onGoToPane} />}
-                  </dd>
-                </div>
-                <div className="tasks__key">
-                  <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
-                  <dd>
-                    <Dropdown
-                      ariaLabel={FIELD_WORDS.priority}
-                      options={view.priorityOptions}
-                      value={view.priority}
-                      onChange={(value) => {
-                        const to = pickedPriority(view.priority, value, view.priorityOptions);
-                        if (to !== null) onPriority(view.id, to);
-                      }}
-                      variant="inline"
-                    />
-                  </dd>
-                </div>
-              </dl>
-              {refusedIn("status", "assignee", "priority")}
               {/* The other properties: label on the left, the value — with its
                   picker and its adds — on the right. */}
               <dl className="tasks__props">
@@ -375,40 +348,6 @@ export function TaskDetail({
                   <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
                   {refusedIn("label")}
                 </dd>
-
-                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.blockers}</dt>
-                <dd className="tasks__chips">
-                  {view.blockersEmpty ? (
-                    <span className="tasks__muted">{view.blockersEmpty}</span>
-                  ) : (
-                    view.blockers.map((blocker) => (
-                      <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
-                        {/* The chip opens the blocker; the cross lets it go. */}
-                        <button type="button" className="tasks__link" data-task={blocker.id} title={blocker.title} onClick={(e) => follow(blocker.id, e.currentTarget)}>
-                          <StatusRing {...blocker.ring} />
-                          <LinkedTaskWords task={blocker} />
-                        </button>
-                        <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => takeOff("blocked-by", blocker.id)} />
-                      </span>
-                    ))
-                  )}
-                  {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => openPalette("blocked-by")} />}
-                  {refusedIn("blocked-by")}
-                </dd>
-
-                {view.unblocksShown && (
-                  <>
-                    <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.unblocks}</dt>
-                    <dd className="tasks__chips">
-                      {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
-                      {view.unblocks.map((other) => (
-                        <LinkedTaskTag key={other.id} task={other} onFollow={follow} />
-                      ))}
-                      {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
-                      {refusedIn("blocks")}
-                    </dd>
-                  </>
-                )}
 
                 {view.copies.map((row) => (
                   <Fragment key={row.label}>
@@ -477,43 +416,6 @@ export function TaskDetail({
                 {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
                 {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
               </div>
-              {view.epic && (
-                <section className="tasks__epic" aria-label={view.epic.heading}>
-                  <h4 className="tasks__section tasks__epic-head">
-                    {view.epic.heading}
-                    <span className="tasks__epic-summary">{view.epic.progress.summary}</span>
-                  </h4>
-                  <StatusBar parts={view.epic.progress.parts} label={view.epic.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
-                  {view.epic.progress.composition !== null && <p className="tasks__epic-composition">{view.epic.progress.composition}</p>}
-                  <div className="tasks__epic-tasks">
-                    {view.epic.empty && <p className="tasks__muted">{view.epic.empty}</p>}
-                    {view.epic.tasks.map((task) => (
-                      <button key={task.id} type="button" className={task.className} data-task={task.id} onClick={(e) => follow(task.id, e.currentTarget)}>
-                        <StatusRing {...task.ring} />
-                        <code className="tasks__row-id">{task.id}</code>
-                        <span className="tasks__row-title" dir="auto">
-                          {task.title}
-                        </span>
-                        {task.priority && <PriorityMark mark={task.priority} />}
-                        <Holder holder={task.holder} />
-                      </button>
-                    ))}
-                    <div className="tasks__epic-add">
-                      {view.epic.addNew && (
-                        <Button size="sm" onClick={() => onNewInEpic(view.id)}>
-                          <PlusIcon /> {view.epic.addNew}
-                        </Button>
-                      )}
-                      {view.epic.addExisting && (
-                        <Button size="sm" onClick={() => openPalette("epic-task")}>
-                          <PlusIcon /> {view.epic.addExisting}
-                        </Button>
-                      )}
-                      {refusedIn("epic-task")}
-                    </div>
-                  </div>
-                </section>
-              )}
             </div>
           </div>
         );

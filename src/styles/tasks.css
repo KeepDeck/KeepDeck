@@ -1058,6 +1058,14 @@
   padding: 0 16px;
 }
 
+/* What is changed most, first in the card. */
+.tasks__card-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+}
+
 /* The story and the properties: one row, a column of its own. */
 .tasks__card-story {
   display: flex;
@@ -1175,8 +1183,7 @@
 }
 
 /* Narrow, the story's two boxes are not there for the layout, and its parts
-   stand in one column: the key line, the brief, the other properties, an
-   epic's tasks. */
+   stand in one column: the brief, then the properties. */
 .tasks__card-props,
 .tasks__card-text {
   display: contents;
@@ -1190,12 +1197,7 @@
   order: 2;
 }
 
-.tasks__card-text > .tasks__epic {
-  order: 3;
-}
-
-/* Room enough, each box is a column: the properties beside the text, and an
-   epic's tasks right under its brief, however long the other column is.
+/* Room enough, each box is a column: the properties beside the text.
    Asked of the card's own width, not of the Expand class: the class flips at
    once while the width eases, and the column stood in a still-440px card for
    the whole turn. Now the layout turns when the card is wide enough,
@@ -1205,6 +1207,16 @@
 }
 
 @container (min-width: 720px) {
+  /* A third of the whole width would put the three out of one another's
+     sight. */
+  .tasks__card-keys > .tasks__keys {
+    column-gap: 40px;
+  }
+
+  .tasks__card-keys .tasks__key {
+    min-width: 120px;
+  }
+
   .tasks__card-story {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 300px;
@@ -1226,11 +1238,6 @@
 
   .tasks__card-props {
     grid-area: 1 / 2;
-    gap: 12px;
-  }
-
-  .tasks__card-props > .tasks__keys {
-    flex-direction: column;
     gap: 12px;
   }
 
@@ -1341,28 +1348,81 @@
 }
 
 
-/* An epic's tasks on its card, after its properties:
-   how far it has come, a line per task (each opens it), the two adds. */
-.tasks__epic {
+/* The tasks the open one is linked to, over its brief: a line of the kinds
+   there are, and the open one's list under it. */
+.tasks__links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.tasks__links-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tasks__links-closable {
+  margin: 0;
+  color: var(--status-done);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__link-tab {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.tasks__link-tab > b {
+  margin-left: 2px;
+  color: var(--kd-text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks__link-tab:hover {
+  color: var(--kd-text);
+}
+
+.tasks__link-tab[aria-expanded="true"] {
+  border-color: var(--kd-seam-strong);
+  background-color: var(--kd-tile);
+  color: var(--kd-text);
+}
+
+/* What holds the task is counted in the failed hue. */
+.tasks__link-tab--holds > b {
+  color: var(--status-failed);
+}
+
+.tasks__links-add > .kd-btn {
+  border-style: dashed;
+}
+
+.tasks__links-progress {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 4px;
+  padding-top: 10px;
 }
 
-.tasks__epic-head {
+.tasks__links-progress-words {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 0;
-}
-
-.tasks__epic-summary {
-  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
   color: var(--kd-text-2);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
+  font-size: var(--kd-font-small);
 }
 
 .tasks__epic-bar.tasks__epic-bar--wide {
@@ -1370,29 +1430,46 @@
   height: 6px;
 }
 
-.tasks__epic-composition {
-  margin: 0;
-  color: var(--kd-text-2);
-  font-size: var(--kd-font-small);
+/* One box, though each of its lines is a row of the card. The room over it is
+   its first line's own: a row is measured with its padding. */
+.tasks__card-row:has(> [data-row] > .tasks__link-row--first) {
+  padding-top: 8px;
 }
 
-.tasks__epic-tasks {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--kd-seam);
-  border-radius: var(--kd-radius-pop);
-  overflow: hidden;
-}
-
-.tasks__epic-task {
+.tasks__link-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  min-height: 30px;
-  box-sizing: border-box;
+  border: 1px solid var(--kd-seam);
+  border-width: 0 1px 1px;
+  border-bottom-color: var(--kd-hover);
+}
+
+.tasks__link-row--first {
+  border-top-width: 1px;
+  border-top-left-radius: var(--kd-radius-pop);
+  border-top-right-radius: var(--kd-radius-pop);
+}
+
+.tasks__link-row--last {
+  border-bottom-color: var(--kd-seam);
+  border-bottom-left-radius: var(--kd-radius-pop);
+  border-bottom-right-radius: var(--kd-radius-pop);
+}
+
+.tasks__link-row:has(> .tasks__link-open:hover) {
+  background-color: var(--kd-hover);
+}
+
+/* All of the line but its × opens the task. */
+.tasks__link-open {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
   padding: 6px 10px;
   border: 0;
-  border-bottom: 1px solid var(--kd-hover);
+  border-radius: inherit;
   background: transparent;
   color: var(--kd-text);
   font: inherit;
@@ -1402,55 +1479,104 @@
   cursor: pointer;
 }
 
-.tasks__epic-task:hover {
-  background-color: var(--kd-hover);
-}
-
-.tasks__epic-task:focus-visible {
+.tasks__link-open:focus-visible,
+.tasks__link-fold:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
 
-.tasks__epic-task .status-ring-box {
+.tasks__link-open > .status-ring-box {
   align-items: center;
   height: 18px;
 }
 
-/* Centred on the title's first line, as the ring is. */
-.tasks__epic-task .tasks__priority {
-  margin-top: 3px;
+.tasks__link-open > .tasks__row-id {
+  min-width: 0;
 }
 
-/* In the card's narrow list a long address leaves the title its words. */
-.tasks__epic-task .tasks__row-who {
+.tasks__link-open > .tasks__row-title {
+  overflow-wrap: anywhere;
+}
+
+/* A long address leaves the title its words, on the lines it needs. */
+.tasks__link-open > .tasks__row-who {
   max-width: 33%;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: right;
 }
 
-.tasks__epic-task--done .tasks__row-title {
+.tasks__link-count {
+  flex: none;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* In the middle of the first line. */
+.tasks__link-row > .ui-remove {
+  flex: none;
+  margin: 5px 4px 0 -4px;
+}
+
+.tasks__link-row--done .tasks__row-title {
   color: var(--kd-text-2);
+}
+
+/* A blocker resolved holds nothing: its key is struck, the title is there to
+   be read. */
+.tasks__link-row--resolved .tasks__row-id {
+  text-decoration: line-through;
+}
+
+.tasks__link-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__link-fold:hover {
+  color: var(--kd-text);
+}
+
+.tasks__link-chain {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+}
+
+.tasks__link-chain > .tasks__link {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Cancelled work is struck wherever its title stands. */
 .tasks__row--cancelled .tasks__row-title,
-.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__link-row--cancelled .tasks__row-title,
 .tasks__detail-title--cancelled {
   text-decoration: line-through;
 }
 
-.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__link-row--cancelled .tasks__row-title,
 .tasks__detail-title--cancelled {
   color: var(--kd-text-3);
-}
-
-.tasks__epic-tasks > .tasks__muted {
-  padding: 8px 10px;
-}
-
-.tasks__epic-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 8px;
 }
 
 /* The brief: the card's own text, in the full ink and on no tile — a tile
@@ -1563,7 +1689,7 @@
   font-size: var(--kd-font-small);
 }
 
-/* A row of small things: labels, blockers, attachments. */
+/* A row of small things: labels, copies, attachments. */
 .tasks__chips {
   display: flex;
   flex-wrap: wrap;
@@ -1627,10 +1753,8 @@
   color: var(--kd-text);
 }
 
-/* An attachment, or a blocker in the open task: its words open it, its ×
-   takes it off. */
-.tasks__tag--artifact,
-.tasks__blocker--edit {
+/* An attachment in the open task: its words open it, its × takes it off. */
+.tasks__tag--artifact {
   padding-right: 0;
 }
 
@@ -1667,33 +1791,6 @@
 
 .tasks__named-artifact > .kd-btn {
   flex: none;
-}
-
-/* A blocker in the open task: its ring on the first line, its key in the
-   chip's hue. One resolved strikes its key alone — the title is there to be
-   read. */
-.tasks__blocker--edit.tasks__tag--resolved {
-  text-decoration: none;
-}
-
-.tasks__blocker--edit.tasks__tag--resolved .tasks__link-key {
-  text-decoration: line-through;
-}
-
-.tasks__blocker--edit .tasks__link {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-/* In the middle of an 18px line. */
-.tasks__blocker--edit .tasks__link .status-ring-box {
-  flex: none;
-  margin-top: 3px;
-}
-
-.tasks__tag--blocking .tasks__link-key {
-  color: var(--status-failed);
 }
 
 /* What is picked, in the card and in the form, is read whole, on the lines

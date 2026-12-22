@@ -37,9 +37,9 @@ const WORDS = {
   now: (value: string) => `now ${value}`,
 };
 
-const count = (of: readonly unknown[]) => (of.length === 0 ? NONE : `${of.length}`);
+const count = (of: number) => (of === 0 ? NONE : `${of}`);
 
-type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "parent" | "labels" | "blockers" | "unblocks" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
+type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "parent" | "labels" | "links" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
 
 const labelOf = <T extends string>(options: readonly { value: T; label: string }[], value: T) => options.find((option) => option.value === value)?.label ?? value;
 
@@ -65,10 +65,10 @@ export function taskActs(detail: ActsOf): TaskAct[] {
     field("assignee", FIELD_WORDS.assignee, detail.assignee),
     field("priority", FIELD_WORDS.priority, labelOf(detail.priorityOptions, detail.priority)),
     ...(parent === null ? [] : [field("epic", FIELD_WORDS.epic, parent.open?.id ?? NONE, noEpic ? unlessUnread(WORDS.noEpic) : null)]),
-    field("label", FIELD_WORDS.labels, count(detail.labels)),
-    ...linked(inMenu("blocked-by", count(detail.blockers))),
-    ...linked(inMenu("blocks", count(detail.unblocks))),
-    field("artifact", FIELD_WORDS.artifacts, count(detail.artifacts), nothingToAttach(detail.attachEmpty)),
+    field("label", FIELD_WORDS.labels, count(detail.labels.length)),
+    ...linked(inMenu("blocked-by", count(detail.links.counts.waits))),
+    ...linked(inMenu("blocks", count(detail.links.counts.unblocks))),
+    field("artifact", FIELD_WORDS.artifacts, count(detail.artifacts.length), nothingToAttach(detail.attachEmpty)),
     ...inMenu("transfer", null),
   ];
 }

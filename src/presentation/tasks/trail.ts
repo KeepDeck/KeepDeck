@@ -4,6 +4,7 @@
  * card; the trail's rules are here, and when it ends is `screenState`'s.
  */
 import type { HeldBoard } from "./boardView";
+import type { LinksChoice } from "./linksView";
 
 /** Where on a card a link to another task was pressed. */
 export interface TrailPlace {
@@ -19,6 +20,8 @@ interface TrailStop {
   uid: string;
   /** The link pressed there last; null while none was. */
   place: TrailPlace | null;
+  /** What was chosen of its links then: the one pressed may be among them. */
+  links: LinksChoice | null;
 }
 
 export interface Trail {
@@ -37,11 +40,11 @@ export function trailOn(trail: Trail | null, openUid: string | null): Trail | nu
   return trail !== null && trail.stops[trail.at].uid === openUid ? trail : null;
 }
 
-/** The trail once a link at `place` of `from`'s card opened `to`. What was
- * ahead is dropped. */
-export function followed(trail: Trail | null, from: string, place: TrailPlace, to: string): Trail {
+/** The trail once a link at `place` of `from`'s card opened `to`, `links`
+ * being what was chosen of that card's. What was ahead is dropped. */
+export function followed(trail: Trail | null, from: string, place: TrailPlace, links: LinksChoice, to: string): Trail {
   const behind = trailOn(trail, from)?.stops.slice(0, trail?.at) ?? [];
-  return { stops: [...behind, { uid: from, place }, { uid: to, place: null }], at: behind.length + 1, returned: false };
+  return { stops: [...behind, { uid: from, place, links }, { uid: to, place: null, links: null }], at: behind.length + 1, returned: false };
 }
 
 /** The trail once it stands on the stop `at`. */

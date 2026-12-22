@@ -1,0 +1,113 @@
+import type { ReactNode } from "react";
+import { DisclosureChevron, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import type { LinkAdd, LinkRowView, LinksChoice, LinksLineView, PaletteKind } from "../../presentation/tasks";
+import { RemoveButton } from "../../ui/RemoveButton";
+import { Holder } from "./RowMarks";
+
+/** The kinds of tasks the open one is linked to, each opening its list under
+ * the line, and the + that links more. */
+export function CardLinksLine({
+  line,
+  onChoose,
+  onAdd,
+  refusal,
+}: {
+  line: LinksLineView;
+  onChoose(choice: LinksChoice): void;
+  onAdd(add: LinkAdd): void;
+  /** Why the last link was refused, drawn. */
+  refusal: ReactNode;
+}) {
+  return (
+    <div className="tasks__links">
+      {line.closable !== null && <p className="tasks__links-closable">{line.closable}</p>}
+      <div className="tasks__links-line">
+        {line.tabs.map((tab) => (
+          <button key={tab.kind} type="button" className={tab.className} aria-expanded={tab.open} onClick={() => onChoose(tab.press)}>
+            {tab.label} <b>{tab.count}</b>
+          </button>
+        ))}
+        {line.add.items.length > 0 && (
+          <MenuButton
+            size="sm"
+            className="tasks__links-add"
+            ariaLabel={line.add.label}
+            title={line.add.label}
+            actions={line.add.items.map((add) => ({ id: add.id, label: add.label, onSelect: () => onAdd(add) }))}
+          >
+            <PlusIcon />
+          </MenuButton>
+        )}
+        {line.ready !== null && <span className="tasks__muted">{line.ready}</span>}
+      </div>
+      {refusal}
+    </div>
+  );
+}
+
+/** A line of the open list. */
+export function CardLinkRow({
+  link,
+  onFollow,
+  onChoose,
+  onRemove,
+}: {
+  link: LinkRowView;
+  onFollow(taskId: string, pressed: HTMLElement): void;
+  onChoose(choice: LinksChoice): void;
+  onRemove(from: PaletteKind, taskId: string): void;
+}) {
+  switch (link.kind) {
+    case "progress":
+      return (
+        <div className={link.className}>
+          <p className="tasks__links-progress-words">
+            <span>{link.progress.summary}</span>
+            {link.progress.composition !== null && <span className="tasks__muted">{link.progress.composition}</span>}
+          </p>
+          <StatusBar parts={link.progress.parts} label={link.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
+        </div>
+      );
+    case "task": {
+      const { remove } = link;
+      return (
+        <div className={link.className}>
+          <button type="button" className="tasks__link-open" data-task={link.id} onClick={(e) => onFollow(link.id, e.currentTarget)}>
+            <StatusRing {...link.ring} />
+            <code className="tasks__row-id">{link.id}</code>
+            <span className="tasks__row-title" dir="auto">
+              {link.title}
+            </span>
+            {link.count && (
+              <span className="tasks__link-count" title={link.count.label}>
+                {link.count.text}
+              </span>
+            )}
+            <Holder holder={link.holder} />
+          </button>
+          {remove && <RemoveButton label={remove.label} onClick={() => onRemove(remove.from, link.id)} />}
+        </div>
+      );
+    }
+    case "fold":
+      return (
+        <div className={link.className}>
+          <button type="button" className="tasks__link-fold" aria-expanded={link.open} onClick={() => onChoose(link.press)}>
+            <DisclosureChevron open={link.open} />
+            {link.words}
+          </button>
+        </div>
+      );
+    case "chain":
+      return (
+        <p className={`${link.className} tasks__link-chain`}>
+          <span>{link.words}</span>
+          {link.tasks.map((task) => (
+            <button key={task.id} type="button" className="tasks__link" data-task={task.id} onClick={(e) => onFollow(task.id, e.currentTarget)}>
+              <span className="tasks__link-key">{task.id}</span> · {task.title}
+            </button>
+          ))}
+        </p>
+      );
+  }
+}

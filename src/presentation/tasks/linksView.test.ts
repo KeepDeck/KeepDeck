@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { Links } from "../../ipc/generated/tasks/Links";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import type { HeldBoard } from "./boardView";
+import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView } from "./linksView";
+import { LAST_LIFE, heldAt } from "./published.test-support";
+
+const published = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+/** A task and an epic as the board publishes them, to be told apart by key. */
+const work = present(published.snapshot.tasks.find((task) => task.head.id === "task-2"), "a task");
+const epic = present(published.snapshot.tasks.find((task) => task.head.id === "task-1"), "an epic");
+
+const as = (from: TaskView, n: number, status: TaskStatus, facts: Partial<TaskFacts> = {}, head: Partial<TaskHead> = {}): TaskView => ({
+  head: { ...from.head, uid: `uid-${n}`, id: `task-${n}`, title: `Title ${n}`, status, priority: "normal", assignee: null, ...head },
+  facts: { ...from.facts, epic: null, blockedBy: [], openBlockers: [], unblocks: [], issuable: false, ...facts },
+});
+const task = (n: number, status: TaskStatus = "todo", facts: Partial<TaskFacts> = {}, head: Partial<TaskHead> = {}) => as(work, n, status, facts, head);
+/** A board of `tasks`, handed out in their order. */
+const boardOf = (...tasks: TaskView[]): HeldBoard => ({
+  ...published.board,
+  tasks: Object.fromEntries(tasks.map((one) => [one.head.uid, one])),
+  queue: tasks.map((one) => one.head.id),
+});
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const key = (n: number) => `task-${n}`;
+const LINKS: Links = { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [] };
+
+/** Task-1 waiting on `blockers`, as its facts say it. */
+const waiting = (blockers: TaskView[], facts: Partial<TaskFacts> = {}, status: TaskStatus = "todo") => {
+  const open = blockers.filter((one) => published.board.facts.open.includes(one.head.status));
+  return task(1, status, { blockedBy: blockers.map((one) => one.head.id), openBlockers: open.map((one) => one.head.id), ...facts });
+};
+const viewOn = (one: TaskView, others: TaskView[], choice: LinksChoice = NOTHING_CHOSEN, links: Links | null = LINKS) => linksViewOf(one, links, boardOf(one, ...others), choice);
+
+const tabs = (view: LinksView) => (view.line?.tabs ?? []).map((tab) => `${tab.label} ${tab.count}${tab.open ? "*" : ""}`);
+/** The rows in short: a task by its key, a line by its words. */
+const said = (view: LinksView) =>
+  view.rows.map((row) => {
+    switch (row.kind) {
+      case "progress":
+        return row.progress.summary;
+      case "task":
+        return row.id;
+      case "fold":
+        return row.words;
+      case "chain":
+        return `${row.words} ${row.tasks.map(({ id }) => id).join(", ")}`;
+    }
+  });
+/** What a press on the tab `label` leaves chosen. */
+const pressed = (view: LinksView, label: string) => present(view.line?.tabs.find((tab) => tab.label === label), label).press;
+/** What a press on the line that says `words` leaves chosen. */
+const unfolded = (view: LinksView, words: string) => {
+  const row = view.rows.find((one) => one.kind === "fold" && one.words === words);
+  return row?.kind === "fold" ? row.press : NOTHING_CHOSEN;
+};
+
+describe("the kinds of links", () => {
+  const under = [task(2, "todo", { epic: "task-1" }), task(3, "done", { epic: "task-1" })];
+  const parent = (blockers: TaskView[]) => ({ ...as(epic, 1, "todo"), facts: { ...as(epic, 1, "todo").facts, blockedBy: blockers.map((one) => one.head.id), openBlockers: blockers.filter((one) => one.head.status !== "done").map((one) => one.head.id), unblocks: ["task-9"] } });
+
+  it("names each that has a task, and opens what holds the task by itself, else its subtasks", () => {
+    const holds = viewOn(parent([task(8)]), [...under, task(8), task(9)]);
+    expect(tabs(holds).map((tab) => tab.replace(/\d+\/\d+/, "n"))).toEqual(["Subtasks n", "Waits on 1*", "Unblocks 1"]);
+    expect(holds.line?.tabs.map((tab) => tab.className.includes("--holds"))).toEqual([false, true, false]);
+    const resolved = viewOn(parent([task(8, "done")]), [...under, task(8, "done"), task(9)]);
+    expect(resolved.line?.tabs.map(({ kind, open }) => [kind, open])).toEqual([["subtasks", true], ["waits", false], ["unblocks", false]]);
+    expect(resolved.line?.tabs[1]).toMatchObject({ count: "0 of 1", className: "tasks__link-tab" });
+    // What only waits on it is not opened unasked.
+    expect(tabs(viewOn(task(1, "todo", { unblocks: ["task-9"] }), [task(9)]))).toEqual(["Unblocks 1"]);
+  });
+
+  it("opens the one pressed, folds it on a second press, and falls back when its last link goes", () => {
+    const one = parent([task(8)]);
+    const others = [...under, task(8), task(9)];
+    const first = viewOn(one, others, pressed(viewOn(one, others), "Unblocks"));
+    expect(said(first)).toEqual(["task-9"]);
+    const shut = viewOn(one, others, pressed(first, "Unblocks"));
+    expect([shut.rows, shut.line?.tabs.some((tab) => tab.open)]).toEqual([[], false]);
+    // The one open by itself is folded too, and stays so.
+    expect(viewOn(one, others, pressed(viewOn(one, others), "Waits on")).rows).toEqual([]);
+    const lone = task(1, "todo", { blockedBy: ["task-8"], openBlockers: ["task-8"] });
+    expect(tabs(viewOn(lone, [task(8)], { ...NOTHING_CHOSEN, tab: "unblocks" }))).toEqual(["Waits on 1*"]);
+  });
+
+  it("a closed task is held by nothing", () => {
+    const view = viewOn(waiting([task(2)], {}, "done"), [task(2)]);
+    expect([tabs(view), view.rows]).toEqual([["Waits on 0 of 1"], []]);
+  });
+
+  it("is no line with nothing linked, nothing to add and nothing to say", () => {
+    const bare = task(1, "in-progress");
+    expect(viewOn(bare, []).line).toBeNull();
+    expect(viewOn(bare, [], NOTHING_CHOSEN, null).line).toBeNull();
+    // It can start, by the board's word; it could be linked.
+    expect(viewOn(task(1, "todo", { issuable: true }), []).line).toMatchObject({ ready: "Can start now", tabs: [] });
+    const adds = viewOn(bare, [], NOTHING_CHOSEN, { ...LINKS, canAddBlocker: true, canAddDependant: true }).line?.add.items;
+    expect(adds?.map(({ opens }) => opens)).toEqual(["blocked-by", "blocks"]);
+  });
+
+  it("offers a new and an existing subtask as the board lets the epic take them", () => {
+    const adds = (admitsWork: boolean, admitsTask: boolean) => {
+      const one = as(epic, 1, "todo");
+      const facts = { ...one.facts, epicTasks: { ...present(one.facts.epicTasks, "how its tasks stand"), admitsWork } };
+      return viewOn({ ...one, facts }, [], NOTHING_CHOSEN, { ...LINKS, admitsTask }).line?.add.items.map(({ id, opens }) => [id, opens]) ?? [];
+    };
+    expect(adds(true, true)).toEqual([["new", null], ["existing", "epic-task"]]);
+    expect(adds(false, false)).toEqual([]);
+  });
+});
+
+describe("the open list", () => {
+  it("shows eight open ones whole; of nine, the first six and how many more, until asked for all", () => {
+    const blockers = (n: number) => range(2, n + 1).map((at) => task(at));
+    const list = (n: number, choice?: LinksChoice) => viewOn(waiting(blockers(n)), blockers(n), choice);
+    expect(said(list(8))).toEqual(range(2, 9).map(key));
+    expect(said(list(9))).toEqual([...range(2, 7).map(key), "3 more open"]);
+    expect(said(list(9, unfolded(list(9), "3 more open")))).toEqual(range(2, 10).map(key));
+  });
+
+  it("puts the open ones first and folds the closed into one line, which opens and folds them", () => {
+    // The only open one is the last of three.
+    const blockers = [task(2, "done"), task(3, "cancelled"), task(4)];
+    const list = (choice?: LinksChoice) => viewOn(waiting(blockers), blockers, choice);
+    expect(said(list())).toEqual(["task-4", "2 closed"]);
+    const open = list(unfolded(list(), "2 closed"));
+    expect(said(open)).toEqual(["task-4", "2 closed", "task-2", "task-3"]);
+    expect(said(list(unfolded(open, "2 closed")))).toEqual(["task-4", "2 closed"]);
+    // Unfolded in one list, another's closed stay folded.
+    const both = task(1, "todo", { blockedBy: ["task-2", "task-4"], openBlockers: ["task-4"], unblocks: ["task-3"] });
+    const chosen = unfolded(viewOn(both, blockers), "1 closed");
+    expect(said(viewOn(both, blockers, { ...chosen, tab: "unblocks" }))).toEqual(["1 closed"]);
+  });
+
+  it("strikes a resolved blocker, and nothing else that is closed", () => {
+    const done = task(2, "done");
+    const struck = (kind: "waits" | "unblocks", one: TaskView) =>
+      viewOn(one, [done], { tab: kind, whole: new Set(), closed: new Set([kind]) }).rows.find((row) => row.kind === "task")?.className.includes("--resolved");
+    expect(struck("waits", waiting([done]))).toBe(true);
+    expect(struck("unblocks", task(1, "todo", { unblocks: ["task-2"] }))).toBe(false);
+  });
+
+  it("says who has a task, how far its own subtasks have come, and what its × takes off", () => {
+    const blocker = as(epic, 2, "in-progress", {}, { assignee: "impl-1" });
+    const row = viewOn(waiting([blocker]), [blocker]).rows[0];
+    expect(row).toMatchObject({ kind: "task", id: "task-2", title: "Title 2", holder: { mark: null, name: "impl-1" }, remove: { label: "Stop waiting on task-2", from: "blocked-by" } });
+    expect(row.kind === "task" && row.count?.text).toMatch(/^\d+\/\d+$/);
+    const sub = viewOn(as(epic, 1, "todo"), [task(2, "todo", { epic: "task-1" })]).rows[1];
+    expect(sub).toMatchObject({ kind: "task", count: null, remove: { label: "Take task-2 out of the epic", from: "epic-task" } });
+    expect(viewOn(task(1, "todo", { unblocks: ["task-2"] }), [task(2)], { ...NOTHING_CHOSEN, tab: "unblocks" }).rows[0]).toMatchObject({ remove: null });
+  });
+
+  it("says how far an epic has come over its tasks, and that it can be closed once they all are", () => {
+    const one = as(epic, 1, "todo");
+    const [open, done, dropped] = [task(2, "todo", { epic: "task-1" }), task(3, "done", { epic: "task-1" }), task(4, "cancelled", { epic: "task-1" })];
+    expect(viewOn(one, [open, done]).rows[0].kind).toBe("progress");
+    expect(viewOn(one, [open, done]).line?.closable).toBeNull();
+    expect(viewOn(one, [done, dropped]).line?.closable).toBe("All 2 subtasks are closed. This one can be closed.");
+    expect(viewOn(one, [done]).line?.closable).toBe("Its one subtask is closed. This one can be closed.");
+    expect(viewOn(as(epic, 1, "done"), [done]).line?.closable).toBeNull();
+    expect(viewOn(one, []).line?.closable).toBeNull();
+  });
+
+  it("orders an epic's tasks as the list draws them under it", () => {
+    // By the list's groups, then by the queue.
+    const board = boardOf(task(2, "done", { epic: "task-1" }), task(3, "todo", { epic: "task-1" }), task(4, "blocked", { epic: "task-1" }), task(5, "todo", { epic: "task-1" }), task(6));
+    const { open, closed } = subtasksOf(board, "task-1");
+    expect([open, closed].map((part) => part.map((one) => one.head.id))).toEqual([["task-4", "task-3", "task-5"], ["task-2"]]);
+  });
+
+  it("is one box: its first and its last line say so, whatever they are", () => {
+    const edges = (view: LinksView) => view.rows.map((row) => [row.className.includes("--first"), row.className.includes("--last")]);
+    expect(edges(viewOn(waiting([task(2)]), [task(2)]))).toEqual([[true, true]]);
+    const blockers = [task(2), task(3, "done")];
+    expect(edges(viewOn(waiting(blockers), blockers))).toEqual([[true, false], [false, true]]);
+  });
+});
+
+describe("where the wait starts", () => {
+  const blockers = [task(2), task(3)];
+  const others = [...blockers, task(8), task(9)];
+  const chain = (starts: number[], one = waiting(blockers), choice = NOTHING_CHOSEN) => said(viewOn(one, others, choice, { ...LINKS, chainStarts: starts.map(key) })).filter((line) => line.startsWith("The chain"));
+
+  it("is said when it is not what the list says, every start of it", () => {
+    expect(chain([8])).toEqual(["The chain starts with task-8"]);
+    expect(chain([8, 9])).toEqual(["The chain starts with task-8, task-9"]);
+    // One of the blockers waits on the other.
+    expect(chain([3])).toEqual(["The chain starts with task-3"]);
+    expect([chain([2, 3]), chain([])]).toEqual([[], []]);
+  });
+
+  it("is not said of a closed task, which nothing holds, nor under another list", () => {
+    expect(chain([8], waiting(blockers, {}, "done"), { ...NOTHING_CHOSEN, tab: "waits" })).toEqual([]);
+    expect(chain([8], { ...waiting(blockers), facts: { ...waiting(blockers).facts, unblocks: ["task-9"] } }, { ...NOTHING_CHOSEN, tab: "unblocks" })).toEqual([]);
+  });
+});

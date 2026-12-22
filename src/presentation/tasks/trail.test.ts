@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
+import { NOTHING_CHOSEN } from "./linksView";
 import { heldAt } from "./published.test-support";
 import { followed, returnPlace, trailOn, trailTarget, trailViewOf, walked, type Trail, type TrailPlace } from "./trail";
 
@@ -14,7 +15,7 @@ const through = (first: number, ...rest: number[]): Trail => {
   let trail: Trail | null = null;
   let from = first;
   for (const to of rest) {
-    trail = followed(trail, `uid-${from}`, placeAt(`comment:${from}`), `uid-${to}`);
+    trail = followed(trail, `uid-${from}`, placeAt(`comment:${from}`), NOTHING_CHOSEN, `uid-${to}`);
     from = to;
   }
   return present(trail, "a trail");
@@ -26,7 +27,7 @@ describe("the trail", () => {
     expect(trailOn(trail, "uid-2")).toBe(trail);
     expect([trailOn(trail, "uid-1"), trailOn(trail, null)]).toEqual([null, null]);
     // One that stands elsewhere is not gone on with.
-    expect(followed(trail, "uid-5", placeAt("story"), "uid-6").stops.map((stop) => stop.uid)).toEqual(["uid-5", "uid-6"]);
+    expect(followed(trail, "uid-5", placeAt("story"), NOTHING_CHOSEN, "uid-6").stops.map((stop) => stop.uid)).toEqual(["uid-5", "uid-6"]);
   });
 
   it("steps over tasks that are gone, one or several, and over the one on screen", () => {

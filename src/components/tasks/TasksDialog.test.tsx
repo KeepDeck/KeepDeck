@@ -175,6 +175,15 @@ const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
 const menuOf = (id: string) => present(document.querySelector<HTMLButtonElement>(`aside[aria-label="Task ${id}"] button[aria-label="More for ${id}"]`), `${id}'s menu`);
 const menuItem = (label: string) =>
   present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent?.includes(label)), `menu item "${label}"`);
+/** The open card's + of links pressed, and what it offers by `label`. */
+const addsLink = (label: string) => {
+  act(() => button("Add a link").click());
+  return menuItem(label);
+};
+const addLink = (label: string) => {
+  const item = addsLink(label);
+  act(() => item.click());
+};
 /** Type into a field as a person does: through the prototype's setter, as
  * React's value tracker records a direct `.value` write as already known. */
 function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -918,7 +927,7 @@ describe("TasksDialog", () => {
     };
     await pickPriority();
     expect(panelAlert()).toBe("A task cannot block itself");
-    expect(document.querySelector(".tasks__card-props .tasks__field-refusal")).not.toBeNull();
+    expect(document.querySelector(".tasks__card-keys .tasks__field-refusal")).not.toBeNull();
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), "its ×").click());
     expect(panelAlert()).toBeUndefined();
   });
@@ -1093,10 +1102,8 @@ describe("TasksDialog", () => {
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
     expect(card().querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
-    const section = () => present(card().querySelector<HTMLElement>('section[aria-label="Tasks of the epic"]'), "the epic's tasks");
-    expect([...section().querySelectorAll(".tasks__epic-task .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
-    expect(section().querySelector(".tasks__epic-summary")?.textContent).toBe("0 of 1 done");
-    expect(section().querySelector(".tasks__epic-composition")?.textContent).toBe("1 to do");
+    expect([...card().querySelectorAll(".tasks__link-row .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
+    expect(card().querySelector(".tasks__links-progress-words")?.textContent).toBe("0 of 1 done1 to do");
     // The status menu: Done shown, refused, and why.
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
@@ -1106,7 +1113,7 @@ describe("TasksDialog", () => {
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     // A new task made in the epic goes under it.
-    act(() => present(Array.from(section().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("New task in the epic")), "New task in the epic").click());
+    addLink("New task in the epic");
     await flush();
     expect(pickerNamed("Epic", present(document.querySelector('aside[aria-label="New task"]'), "the form"))?.querySelector(".dropdown__label")?.textContent).toBe("task-6 · Ship the docs");
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
@@ -1653,7 +1660,10 @@ describe("TasksDialog", () => {
     const epic = () => pickerNamed("Epic", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
     const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
     const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
-    const inEpic = () => press("New task in the epic");
+    const inEpic = async () => {
+      addLink("New task in the epic");
+      await flush();
+    };
     const write = async () => {
       typeInto(field("Title"), "Fix the index");
       typeInto(field("Brief"), "All of it");
@@ -1999,19 +2009,22 @@ describe("TasksDialog", () => {
     expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
   });
 
-  it("keeps what is changed most apart from the other properties, and an epic's tasks with its brief", async () => {
+  it("keeps what is changed most apart from the other properties, and an epic's tasks between them", async () => {
     // The last life: the epic task-1, with tasks under it.
     focus = on("task-1");
     await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
     const names = (list: string) => [...document.querySelectorAll(`${list} dt`)].map((name) => name.textContent);
     expect(names(".tasks__keys")).toEqual(["Status", "Assignee", "Priority"]);
-    expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Blocked by", "Artifacts"]));
+    expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Artifacts"]));
     expect(names(".tasks__props")).not.toEqual(expect.arrayContaining(["Status"]));
     // Where each part is drawn, narrow and wide, is the stylesheet's.
     const parts = (box: string) => [...present(document.querySelector(box), box).children].map((part) => part.className);
     expect(parts(".tasks__card-story")).toEqual(["tasks__card-props", "tasks__card-text"]);
-    expect(parts(".tasks__card-props")).toEqual(["tasks__keys", "tasks__props"]);
-    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main", "tasks__epic"]);
+    expect(parts(".tasks__card-props")).toEqual(["tasks__props"]);
+    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main"]);
+    // The links stand between them, each line a row of the card.
+    const rows = [...document.querySelectorAll<HTMLElement>(".tasks__detail-body [data-row]")].map((row) => row.dataset.row);
+    expect(rows.slice(0, 6)).toEqual(["keys", "links", "links:progress", "links:subtasks:task-9", "links:subtasks:task-2", "story"]);
   });
 
   it("makes a door of a task named in a brief or a comment, and draws it anew with the board, parsing nothing again", async () => {
@@ -2160,8 +2173,8 @@ describe("TasksDialog", () => {
       expect(atFoot()).toBeGreaterThan(0);
       expect(card().scrollTop).toBe(0);
 
-      // Another task opened from a chip: its start too.
-      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__blocker--edit .tasks__link"), "the blocker's chip").click());
+      // Another task opened from its row: its start too.
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .tasks__link-open"), "the blocker's row").click());
       await flush();
       expect(focus).toEqual(on("task-1"));
       expect(card().textContent).toContain("Loading…");
@@ -2554,7 +2567,7 @@ describe("TasksDialog", () => {
     }
   });
 
-  it("makes the open task wait on another from the Blocked by row, and lets a blocker go", async () => {
+  it("makes the open task wait on another from the + of its links, opens a blocker by its row, and lets it go by its ×", async () => {
     const restorePalette = pinListViewport("palette__list", 400, 640, 34);
     onTestFinished(restorePalette);
     const rig = boardRig({
@@ -2568,7 +2581,7 @@ describe("TasksDialog", () => {
     focus = on("task-5");
     await shown(shownAt(3, 3), rig);
     await flush();
-    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Add a blocker"]'), "the blocker picker").click());
+    addLink("Add a blocker");
     await flush();
     // A palette over the panel, naming what is picked.
     expect(document.querySelector<HTMLInputElement>(".palette__field")?.placeholder).toBe("Find a task task-5 waits on…");
@@ -2584,6 +2597,9 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Stop waiting on task-1"]'), "task-1's cross").click());
     await flush();
     expect(waiting.rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [removeBlocker("task-1")] }]);
+    expect(focus).toEqual(on("task-2"));
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__link-row button[data-task="task-1"]'), "task-1's row").click());
+    expect(focus).toEqual(on("task-1"));
   });
 
   it.each<{ picks: string; at: [number, number]; open: string; from: () => HTMLElement; chosen: string; asked: unknown }>([
@@ -2591,7 +2607,7 @@ describe("TasksDialog", () => {
       picks: "a blocker",
       at: [1, 9],
       open: "task-2",
-      from: () => present(document.querySelector<HTMLElement>('button[aria-label="Add a blocker"]'), "the blocker picker"),
+      from: () => addsLink("Add a blocker"),
       chosen: "task-1",
       asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
     },
@@ -2611,7 +2627,7 @@ describe("TasksDialog", () => {
       picks: "a task of the epic",
       at: [3, 4],
       open: "task-6",
-      from: () => present(buttons().find((one) => one.textContent?.includes("Add an existing task")), "Add an existing task"),
+      from: () => addsLink("Add an existing task"),
       chosen: "task-1",
       asked: { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
     },
@@ -3031,6 +3047,8 @@ describe("TasksDialog", () => {
     focus = on("task-1");
     await shown(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, teamId: "team-2" } } : task))));
     expect(teamPicked()).toBe("api");
+    // Not open by itself: it is on the way back, for the link is in it.
+    await press("Unblocks 1");
     act(() => present(document.querySelector<HTMLButtonElement>('.tasks__detail [data-task="task-2"]'), "a link to task-2").click());
     await flush();
     expect([focus, teamPicked()]).toEqual([on("task-2"), "web"]);
@@ -3091,7 +3109,7 @@ describe("TasksDialog", () => {
     expect(button("Comment").disabled).toBe(false);
   });
 
-  it("a row's title and the panel's title stand whole; a blocker is a chip saying where it stands", async () => {
+  it("a row's title and the panel's title stand whole, and so does a blocker's", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));
     // A row grows a line for each line its title wraps to: never clamped.
@@ -3100,8 +3118,8 @@ describe("TasksDialog", () => {
     expect(titles.some((t) => t.classList.contains("kd-one-line") || t.classList.contains("kd-two-lines"))).toBe(false);
     // The panel is where the whole title is read: never clamped.
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__detail-title')?.classList.contains("kd-two-lines")).toBe(false);
-    // Its words open the blocker; the cross beside them lets it go.
-    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · Write the whole brief");
+    const title = present(document.querySelector('aside[aria-label="Task task-2"] .tasks__link-row .tasks__row-title'), "the blocker's title");
+    expect([title.textContent, title.classList.contains("kd-one-line")]).toEqual(["Write the whole brief", false]);
   });
 
   it.each([
@@ -3126,13 +3144,13 @@ describe("TasksDialog", () => {
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     focus = on("task-2");
-    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, unblocks: ["task-1"] } }))));
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, copies: ["task-1"] } }))));
     await flush();
     const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips > .kd-tag')).map((tag) => {
       const words = tag.querySelector<HTMLElement>(".tasks__link") ?? tag;
       return [words.textContent, tag.querySelector(".kd-one-line, .kd-two-lines") !== null];
     });
-    expect(words).toEqual([["docs×", true], ["task-1 · Write the whole brief", false], ["task-1 · Write the whole brief", false], ["KeepDeck Tasks", false]]);
+    expect(words).toEqual([["docs×", true], ["task-1 · Write the whole brief", false], ["KeepDeck Tasks", false]]);
     // A label cut short says itself whole under the pointer.
     expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
   });

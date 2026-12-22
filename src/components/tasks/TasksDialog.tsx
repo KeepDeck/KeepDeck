@@ -186,6 +186,7 @@ function WorkspaceBoard({
       onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
+      onChooseLinks={board.chooseLinks}
       refusal={view.refusal}
       onDismissRefusal={board.dismissRefusal}
       lead={lead}

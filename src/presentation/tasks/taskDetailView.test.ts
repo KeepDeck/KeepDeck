@@ -25,7 +25,7 @@ import {
   type ArtifactsRegistry,
   type OpenRead,
 } from "./taskDetailView";
-import { taskByKey, type HeldBoard } from "./boardView";
+import { taskByKey } from "./boardView";
 import type { PaletteView } from "./palette";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { FIELD_WORDS } from "./words";
@@ -93,7 +93,7 @@ describe("the open task over what the board publishes", () => {
     expect(lines(panel)).toEqual(["created the task", "renamed it, was “Write the brief”", "edited the brief (v1 → v2)"]);
     expect(panel.changes[0].who).toBe("you");
     // What waits on it, and the board's word on a handover.
-    expect(panel.unblocks).toEqual([{ id: "task-2", title: "Review the brief" }]);
+    expect(panel.links.counts).toEqual({ subtasks: 0, waits: 0, unblocks: 1 });
     expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A task linked by blockers stays on its team — task-2 waits on it; unlink first (blockers do not cross teams)");
   });
 
@@ -101,15 +101,14 @@ describe("the open task over what the board publishes", () => {
     // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10 — and task-7 from 12.
     for (const version of [4, 10, 13]) {
       const { board, panel } = opened(3, version, "task-6");
-      const card = panel.epic?.progress;
+      const card = panel.links.line?.tabs.find((tab) => tab.kind === "subtasks")?.count;
       const epic = present(taskByKey(board, "task-6"), "the epic");
-      expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }).epic, `at ${version}`).toEqual(card);
+      expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }).epic?.count, `at ${version}`).toEqual(card);
       // The list shows the epic over none of its tasks, and folded: it still counts all of them.
       const shown = listViewOf([epic], board, [{ id: "team-1", name: "api" }], NOW, NOT_NARROWED, new Set(), null, new Set(["uid-epic"]));
       const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
-      expect(row?.kind === "row" && row.line.epic, `at ${version}`).toEqual(card);
+      expect(row?.kind === "row" && row.line.epic?.count, `at ${version}`).toEqual(card);
     }
-    expect(opened(3, 13, "task-6").panel.epic?.progress).toMatchObject({ count: "1/2", label: "1 of 2 tasks done — 1 to do" });
   });
 
   it("says nothing of a brief, thread or log not read yet", () => {
@@ -130,50 +129,25 @@ describe("the open task over what the board publishes", () => {
     expect(said({ refused })).toEqual([null, true, true]);
   });
 
-  it("names its blockers from its facts, and offers the moves and pickers the board answered", () => {
+  it("counts its blockers from its facts, and offers the moves and pickers the board answered", () => {
     const links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
     const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": ["task-1"] } });
-    expect(panel.blockers.map((blocker) => [blocker.id, blocker.ring.label, blocker.resolved, blocker.removeLabel])).toEqual([["task-1", "To do", false, "Stop waiting on task-1"]]);
-    expect(panel.blockersEmpty).toBeNull();
+    expect(panel.links.counts.waits).toBe(1);
     expect(panel.statusOptions.map((option) => option.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
-    expect([panel.canAddBlocker, panel.canAddDependant, panel.unblocksShown]).toEqual([true, false, false]);
     expect(panel.palette("blocked-by").sections[0]?.items.map((item) => item.value)).toEqual(["task-1"]);
     expect(panel.palette("blocks").sections).toEqual([]);
   });
 
-  it("shows an epic's tasks and progress, greys the closes its open work refuses, and offers its own pickers", () => {
+  it("says a task is an epic, greys the closes its open work refuses, and offers its own pickers", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
     const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true } });
     expect(panel.kindChip).toBe("EPIC");
-    expect(panel.epic).toMatchObject({ progress: { count: "0/1" }, tasks: [{ id: "task-1" }], addNew: "New task in the epic", addExisting: "Add an existing task" });
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
     expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
     expect(panel.parent).toBeNull();
     // Its task, under it, with the epics the board says it could go under.
     const under = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
     expect(under.parent).toMatchObject({ words: "task-6 · Ship the docs", picks: false, open: { label: "Open the epic task-6", id: "task-6" }, detach: { to: "" } });
-  });
-
-  it("lists an epic's tasks in the order the list draws them under it", () => {
-    // The last life, task-9 done: first in the queue still, and in the
-    // list's last group.
-    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-    const nine = present(taskByKey(board, "task-9"), "task-9");
-    const moved: HeldBoard = { ...board, tasks: { ...board.tasks, [nine.head.uid]: { ...nine, head: { ...nine.head, status: "done" } } } };
-    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
-    const panel = taskDetailViewOf(present(taskByKey(moved, "task-1"), "task-1"), open, moved, ROSTER, NOW, published(), false, TEAMS);
-    expect(panel.epic?.tasks.map((task) => task.id)).toEqual(["task-2", "task-9"]);
-  });
-
-  it("says a task can start now when the board says it is issuable", () => {
-    // Life 3 at 4: task-4 waits on nothing, to do.
-    expect(opened(3, 4, "task-4").panel.blockersEmpty).toBe("none — can start now");
-    // The board's word alone: to do, waiting on nothing shown, and not issuable.
-    const { board } = heldAt(3, 4);
-    const view = present(taskByKey(board, "task-4"), "task-4");
-    const held = { ...view, facts: { ...view.facts, issuable: false } };
-    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
-    expect(taskDetailViewOf(held, open, board, ROSTER, NOW, published(), false, TEAMS).blockersEmpty).toBe("none");
   });
 
   it("says a copy's source is no longer on the board", () => {
@@ -305,14 +279,13 @@ describe("the panel's status, its words and its people", () => {
     expect(lastOpened("task-7").panel.titleClassName).not.toContain("cancelled");
   });
 
-  it("words its meta, its ring, its blockers, the thread and the log", () => {
+  it("words its meta, its ring, the thread and the log", () => {
     // Life 1 at 9: task-2, the person's, last moved at 1040; it waits on task-1.
     const { panel } = opened(1, 9, "task-2");
     expect([panel.meta, panel.stamp.words, panel.stamp.at.age]).toEqual(["by you", "updated", "1m ago"]);
     // No word stands beside it in the head: it says the status itself.
     expect(panel.statusRing).toEqual(statusRing("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
-    expect(panel.blockers).toEqual([{ id: "task-1", title: "Write the whole brief", ring: statusRing("todo"), resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
     const worded = read({
       briefs: [{ v: 1, body: "One page." }],
       comments: [{ n: 1, at: NOW - 60_000, from: "user", body: "go" }],
@@ -340,29 +313,15 @@ describe("the panel's status, its words and its people", () => {
 });
 
 describe("the panel of an epic and its tasks", () => {
-  it("an epic's card: its chip, its tasks and progress, the adds — and no epic of its own", () => {
+  it("an epic's card: its chip, the pick of its tasks — and no epic of its own", () => {
     // Life 3 at 4: the epic task-6 holds task-1; task-4 could go under it.
     const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true }, candidates: { "epic-task": ["task-4"] } });
     expect(panel.parent).toBeNull();
-    expect(panel.epic).toMatchObject({ heading: "Tasks of the epic", empty: null, addNew: "New task in the epic", addExisting: "Add an existing task" });
-    expect(panel.epic?.tasks.map((t) => [t.id, t.holder.mark, t.holder.name, t.priority, t.className])).toEqual([["task-1", "–", "unassigned", null, "tasks__epic-task tasks__epic-task--todo"]]);
-    // No word stands beside the ring there: it says the status itself.
-    expect(panel.epic?.tasks[0]?.ring).toEqual(statusRing("todo"));
     expect(panel.palette("epic-task").sections.map((section) => section.items.map((item) => item.value))).toEqual([["task-1"], ["task-4"]]);
-    // With no task the board would let in, no Add an existing task.
-    expect(opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic?.addExisting).toBeNull();
-    // The last life: under the epic task-1, the urgent task-9 first, then
-    // task-2, held by impl-1.
-    expect(lastOpened("task-1").panel.epic?.tasks.map((t) => [t.id, t.holder.name, t.priority?.label])).toEqual([
-      ["task-9", "unassigned", "High priority"],
-      ["task-2", "impl-1", undefined],
-    ]);
   });
 
-  it("a closed epic takes no new task, and its tasks are not reopened under it", () => {
+  it("the tasks of a closed epic are not reopened under it", () => {
     // The last life: the epic task-7, done with task-8 under it.
-    expect(lastOpened("task-7").panel.epic?.addNew).toBeNull();
-    expect(lastOpened("task-1").panel.epic?.addNew).toBe("New task in the epic");
     const under = lastOpened("task-8").panel;
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
@@ -371,16 +330,6 @@ describe("the panel of an epic and its tasks", () => {
     // Its field says so too, apart from the title that may be cut; an open one says nothing.
     expect(under.parent?.closed).toBe("Done");
     expect(lastOpened("task-2").panel.parent?.closed).toBeNull();
-  });
-
-  it("an epic with no tasks says so", () => {
-    // Life 3 at 3: the epic task-6, nothing under it yet.
-    const epic = present(opened(3, 3, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic, "the epic view");
-    expect(epic.empty).toBe("No tasks under it yet");
-    expect(epic.tasks).toEqual([]);
-    expect(epic.addExisting).toBeNull();
-    expect(epic.addNew).toBe("New task in the epic");
-    expect(opened(3, 4, "task-6").panel.epic?.empty).toBeNull();
   });
 
   it("refuses nothing and says nothing once the epic's work is closed", () => {
@@ -396,7 +345,6 @@ describe("the panel of an epic and its tasks", () => {
     expect(loose.parent).toEqual({ words: "No epic", picks: true, closed: null, open: null, detach: null });
     expect(loose.palette("epic").sections.flatMap((section) => section.items.map((row) => row.value))).toEqual(["", "task-6"]);
     expect(loose.kindChip).toBeNull();
-    expect(loose.epic).toBeNull();
     // Life 3 at 4: under task-6, it can be taken out.
     expect(opened(3, 4, "task-1", { links: NO_LINKS }).panel.parent?.detach?.label).toBe("Take out of the epic task-6");
   });
@@ -599,14 +547,7 @@ describe("linking tasks from the open one", () => {
       panel.menu.actions.filter((a) => a.id === "blocked-by" || a.id === "blocks").map((a) => a.refusal);
     const lone = opened(3, 4, "task-4", { links: NO_LINKS }).panel;
     expect(actions(lone)).toEqual([TASK_DETAIL_WORDS.nothingToWaitOn, TASK_DETAIL_WORDS.nothingWaitsOn]);
-    expect([lone.canAddBlocker, lone.canAddDependant]).toEqual([false, false]);
-    // Nothing waits on it and nothing could: no Unblocks row. Something
-    // could: the row is drawn, its + the way to add the first.
-    expect([lone.unblocksShown, lone.unblocksEmpty]).toEqual([false, "none"]);
     const linkable = opened(3, 4, "task-4", { links: { ...NO_LINKS, canAddBlocker: true, canAddDependant: true } }).panel;
     expect(actions(linkable)).toEqual([null, null]);
-    expect([linkable.unblocks, linkable.unblocksShown, linkable.unblocksEmpty]).toEqual([[], true, "none"]);
-    // Something waits on it: nothing empty to say.
-    expect(opened(1, 9, "task-1").panel.unblocksEmpty).toBeNull();
   });
 });

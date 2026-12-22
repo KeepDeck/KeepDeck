@@ -49,9 +49,10 @@ describe("a change withdrawn", () => {
 });
 
 describe("where a refusal is said", () => {
+  const LINE: OpenCard["links"]["line"] = { closable: null, tabs: [], ready: null, add: { label: "Add", items: [] } };
   const card = (over: Partial<OpenCard> = {}): OpenPanel => ({
     kind: "card",
-    card: { id: "task-1", parent: null, epic: null, unblocksShown: true, ...over },
+    card: { id: "task-1", parent: null, links: { line: LINE }, ...over },
     transferConfirm: false,
   });
 
@@ -68,9 +69,8 @@ describe("where a refusal is said", () => {
 
   it("is the card's own line for an act of no field, and for a field it no longer shows", () => {
     expect(refusalView(onTask({ field: null }), card())).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "blocks" }), card({ unblocksShown: false }))).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "blocks" }), card({ links: { line: null } }))).toEqual({ at: "card", words: WORDS });
     expect(refusalView(onTask({ field: "epic" }), card())).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "epic-task" }), card())).toEqual({ at: "card", words: WORDS });
   });
 
   it("is said by the task's id once its card is not the one open: first in the panel over the head, or in the head", () => {

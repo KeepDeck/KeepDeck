@@ -330,6 +330,22 @@ describe("the Tasks dialog, on the host", () => {
     expect(step(`Forward to ${last.id}`).disabled).toBe(false);
   });
 
+  it("says where an open task's wait starts, past the blocker it names, and follows it as a blocker is done", async () => {
+    const { d, wsId, make, ask } = await board();
+    const first = await make("Check the details");
+    const contract = await make("The contract", { blockedBy: [first.id] });
+    const keys = await make("The keys", { blockedBy: [contract.id] });
+    await dialogOver(d, wsId, [], keys.id);
+    const chain = () => document.querySelector(".tasks__link-chain")?.textContent ?? null;
+    await shownOnce("where the wait starts", () => chain() !== null);
+    expect(chain()).toBe(`The chain starts with${first.id} · Check the details`);
+    expect([...document.querySelectorAll(".tasks__link-row .tasks__row-title")].map((title) => title.textContent)).toEqual(["The contract"]);
+    await ask({ kind: "change", id: first.id, changes: [{ kind: "status", to: "done" }] });
+    await answered("the wait starting at the blocker itself", () => chain() === null);
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .ui-remove"), "the blocker's ×").click());
+    await answered("nothing holding it", () => document.querySelector(".tasks__links-line")?.textContent?.includes("Can start now") ?? false);
+  });
+
   it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
     const { d, wsId, make } = await board();
     await make("Read the limits");

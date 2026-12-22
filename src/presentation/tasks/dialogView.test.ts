@@ -37,7 +37,7 @@ const base = {
   saving: null as SavingBanner | null,
 };
 /** The card of task-1, as much as its frame asks of it. */
-const CARD: OpenCard = { id: "task-1", parent: null, epic: null, unblocksShown: true };
+const CARD: OpenCard = { id: "task-1", parent: null, links: { line: null } };
 const view = (over: Partial<typeof base> = {}) => tasksDialogView({ ...base, ...over });
 
 /** How our own words stand in the list's place. */
