@@ -54,6 +54,11 @@ export function answerOf(question: UsageQuestion, found: UsageFound, over: Parti
   return { question, week: null, first: "2026-12-16", last: "2026-12-22", used: true, found, ...over };
 }
 
+/** This week, on its Tuesday, as an answer about it tells it. */
+export const THIS_WEEK = { first: "2026-12-21", last: "2026-12-22", week: { monday: "2026-12-21", over: false, before: "2026-12-14" } };
+/** The week before. */
+export const LAST_WEEK = { first: "2026-12-14", last: "2026-12-20", week: { monday: "2026-12-14", over: true, before: "2026-12-07" } };
+
 export function replyOf(answers: UsageAnswer[], over: Partial<UsageReply> = {}): UsageReply {
   return { rev: 1, now: Date.UTC(2026, 11, 22, 12), holdsUntil: Date.UTC(2026, 11, 23), ledgerSince: "2026-02-02", heldBack: 0, answers, ...over };
 }

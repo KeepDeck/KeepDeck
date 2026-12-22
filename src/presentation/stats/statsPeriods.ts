@@ -25,7 +25,7 @@ export function periodPhrase(span: UsagePeriod): string {
     case "all":
       return "at all";
     case "week":
-      return span.of === null ? "this week" : "in that week";
+      return span.of === null ? "this week" : "that week";
     case "weeks":
       return `in ${span.count} weeks`;
   }

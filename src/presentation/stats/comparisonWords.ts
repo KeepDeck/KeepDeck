@@ -13,7 +13,7 @@ export interface ComparedView {
 export function comparisonView(comparison: UsageComparison, span: UsagePeriod, measure: UsageMeasure): ComparedView {
   switch (comparison.kind) {
     case "changed":
-      return { change: changeView(comparison.by, measure), caption: span.kind === "today" ? "vs yesterday at this time" : `vs the ${lengthOf(span)} before` };
+      return { change: changeView(comparison.by, measure), caption: againstWords(span) };
     case "noUsage":
       return { change: null, caption: noUsageWords(span) };
     case "noPriorPeriod":
@@ -22,8 +22,15 @@ export function comparisonView(comparison: UsageComparison, span: UsagePeriod, m
       return { change: null, caption: `no full ${lengthOf(span)} before to compare with` };
     case "nothingBefore":
     case "tooMuchUnpriced":
-      return { change: null, caption: "no comparable period before" };
+      return { change: null, caption: `no comparable ${span.kind === "week" ? "week" : "period"} before` };
   }
+}
+
+/** A period that still runs is set against the same part of the one before. */
+function againstWords(span: UsagePeriod): string {
+  if (span.kind === "today") return "vs yesterday at this time";
+  if (span.kind === "week" && span.of === null) return "vs last week at this point";
+  return `vs the ${lengthOf(span)} before`;
 }
 
 export function noUsageWords(span: UsagePeriod): string {
