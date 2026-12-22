@@ -9,6 +9,8 @@ const RECORD: Reserve = Reserve {
     id: 7,
 };
 
+const OTHER: Reserve = Reserve { id: 8, ..RECORD };
+
 /// `source`'s need for `kind` of [`RECORD`].
 fn need(source: Source, kind: ReadKind, priority: Priority) -> Event {
     Event::Need {
@@ -31,11 +33,16 @@ fn tell(reads: &mut Reads, event: Event) -> Vec<Effect> {
 
 /// The one read of [`RECORD`] issued now, for `kind` at `priority`.
 fn issued(reads: &mut Reads, kind: ReadKind, priority: Priority) -> AttemptId {
+    issued_of(reads, RECORD, kind, priority)
+}
+
+/// [`issued`], the read of `reserve`.
+fn issued_of(reads: &mut Reads, reserve: Reserve, kind: ReadKind, priority: Priority) -> AttemptId {
     let effects = tell(reads, Event::Issue);
     let attempt = reads.attempt().expect("a read issued").id;
     let enqueued = Effect::Enqueue {
         attempt,
-        reserve: RECORD,
+        reserve,
         kind,
         priority,
     };
@@ -242,4 +249,49 @@ fn a_read_taken_as_its_last_need_leaves_runs_to_its_end_and_tells_no_one() {
         let next = issued(&mut reads, ReadKind::Full, Priority::Visible);
         assert_ne!(next, attempt, "a read of its own");
     }
+}
+
+/// A view scrolls on while a record is read for its frame, and the frame
+/// needs another one now: the old request is withdrawn after the new one
+/// came, as the wheel does it. What is left of the old one takes nothing
+/// from the new, which has its own read next and is told of that alone.
+#[test]
+fn a_frame_turned_to_another_record_loses_nothing_to_its_old_request() {
+    let frame = Source::Frame(ViewId(1));
+    let mut reads = Reads::new();
+    let old = need(frame, ReadKind::Full, Priority::Visible);
+    assert_eq!(tell(&mut reads, old), []);
+    let first = issued(&mut reads, ReadKind::Full, Priority::Visible);
+    assert_eq!(tell(&mut reads, Event::Started { attempt: first }), []);
+
+    let turned = Event::Need {
+        source: frame,
+        request: RequestId(2),
+        reserve: OTHER,
+        kind: ReadKind::Full,
+        priority: Priority::Visible,
+    };
+    assert_eq!(tell(&mut reads, turned), []);
+    let withdrawn = Event::Cancel {
+        source: frame,
+        request: RequestId(1),
+    };
+    assert_eq!(tell(&mut reads, withdrawn), []);
+    let current = reads.need(frame).map(|need| (need.request, need.reserve));
+    assert_eq!(current, Some((RequestId(2), OTHER)));
+    assert_eq!(tell(&mut reads, finished(first)), [], "not what it needs");
+
+    let second = issued_of(&mut reads, OTHER, ReadKind::Full, Priority::Visible);
+    assert_eq!(tell(&mut reads, finished(first)), [], "over already");
+    let running = reads.attempt().map(|running| running.id);
+    assert_eq!(running, Some(second), "not ended by the old one");
+    assert_eq!(tell(&mut reads, Event::Started { attempt: second }), []);
+    let loaded = Effect::Loaded {
+        source: frame,
+        request: RequestId(2),
+    };
+    assert_eq!(tell(&mut reads, finished(second)), [loaded]);
+    assert_eq!(reads.needs().next(), None);
+    assert_eq!(tell(&mut reads, finished(second)), [], "told once");
+    assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
 }
