@@ -77,6 +77,14 @@ describe("addNotification", () => {
     expect(items).toHaveLength(NOTIFICATIONS_CAP);
     expect(items.some((n) => n.id === first.id)).toBe(false);
   });
+
+  it("trims the oldest read one before any unread, though it came later", () => {
+    const [old, readFirst, readLater] = [make(), make({ readAt: 1 }), make({ readAt: 2 })];
+    const rest = Array.from({ length: NOTIFICATIONS_CAP - 3 }, () => make());
+    const next = make({ readAt: 3 });
+    const items = addNotification([...rest, readLater, readFirst, old], next);
+    expect(items).toEqual([next, ...rest, readLater, old]);
+  });
 });
 
 describe("bannerCooldownKey", () => {

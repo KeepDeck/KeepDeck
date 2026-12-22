@@ -104,7 +104,7 @@ export interface Notification {
 }
 
 /** Center history cap — enough to scroll back a busy day, small enough to
- * never matter for memory. Oldest entries fall off first. */
+ * never matter for memory. The oldest read entries fall off first. */
 export const NOTIFICATIONS_CAP = 200;
 
 /** Minimum quiet time between system banners for the same flapping unit:
@@ -159,8 +159,8 @@ export function bannerPause(notification: Pick<Notification, "tag" | "source">, 
 /**
  * Add `next` to the list (newest first). A same-tag predecessor is removed —
  * replaced, not stacked — and the newcomer is read or not by itself, even
- * if the old entry had been read (it is NEWS again). The cap trims the
- * oldest.
+ * if the old entry had been read (it is NEWS again). Past the cap the
+ * oldest read entry goes, and an unread one only when none was read.
  */
 export function addNotification(
   items: readonly Notification[],
@@ -170,7 +170,9 @@ export function addNotification(
     next.tag === undefined
       ? items
       : items.filter((n) => n.tag !== next.tag);
-  return [next, ...kept].slice(0, NOTIFICATIONS_CAP);
+  if (kept.length < NOTIFICATIONS_CAP) return [next, ...kept];
+  const goes = kept.reduce((found, n, at) => (n.readAt === undefined ? found : at), -1);
+  return [next, ...kept.filter((_, at) => at !== (goes === -1 ? kept.length - 1 : goes))];
 }
 
 /** Mark one notification read. Returns the same array when nothing changed
