@@ -280,7 +280,7 @@ describe("the Tasks dialog, on the host", () => {
     const { d, wsId, make } = await board();
     const mine = await make("Read the limits");
     const web = await d.teamUp("web", { kind: "root" });
-    await d.memberUp(web, "impl-1");
+    await d.memberUp(web, "peer-1");
     const theirs = await make("Limits of the site", { teamId: web });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId, [], mine.id);
@@ -295,15 +295,15 @@ describe("the Tasks dialog, on the host", () => {
     const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.textContent === name);
     await answered("what may be done with it", () => row("Assignee…") !== undefined);
     act(() => present(row("Assignee…"), "its assignee").click());
-    await answered("its team's roles", () => row("impl-1") !== undefined);
-    act(() => present(row("impl-1"), "impl-1").click());
+    await answered("its team's roles", () => row("peer-1") !== undefined);
+    act(() => present(row("peer-1"), "peer-1").click());
     // The team on screen has a lead alone: by its roster the board refuses.
     const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
     const holder = () => {
       const held = heldBoard(d.runtime.tasks.feed.view(wsId));
       return held && taskByKey(held, theirs.id)?.head.assignee;
     };
-    await answered("it theirs", () => holder() === "impl-1");
+    await answered("it theirs", () => holder() === "peer-1");
     expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${mine.id}`);
     expect(document.querySelector(".palette__field")).toBeNull();
   });

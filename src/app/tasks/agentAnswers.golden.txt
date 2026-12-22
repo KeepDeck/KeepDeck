@@ -909,3 +909,83 @@ refused: that is another team's board — you read and write only your own team'
 
 ## lead: task.list {"status":"todo","team":"two"}
 refused: that is another team's board — you read and write only your own team's
+
+## lead: task.comment {"id":"task-5","body":"Read the brief before the brief is read."}
+{
+  "id": "task-5",
+  "n": 1,
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 14
+}
+
+## lead: task.comment {"id":"task-5","body":"The brief again."}
+{
+  "id": "task-5",
+  "n": 2,
+  "saved": true,
+  "more": {
+    "comments": 2,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 15
+}
+
+## lead: task.search {"query":"brief"}
+{
+  "count": 2,
+  "hits": [
+    {
+      "id": "task-5",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 2,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "matched": "comment 2",
+      "snippet": "The [brief] again."
+    },
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "done",
+      "priority": "high",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 5,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Write the [brief]\nTwo pages."
+    }
+  ],
+  "rev": 15
+}

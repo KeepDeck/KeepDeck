@@ -77,6 +77,7 @@ describe("tasksDialogView", () => {
       kind: "placeholder",
       title: unreadable,
       hint: null,
+      clear: null,
       titleClassName: "tasks__placeholder-title kd-selectable",
       titleRole: "alert",
     });

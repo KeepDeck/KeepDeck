@@ -1557,7 +1557,7 @@ describe("TasksDialog", () => {
     const epic = () => pickerNamed("Epic", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
     const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
     const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
-    const inEpic = () => press("+New task in the epic");
+    const inEpic = () => press("New task in the epic");
     const write = async () => {
       typeInto(field("Title"), "Fix the index");
       typeInto(field("Brief"), "All of it");
@@ -1727,7 +1727,11 @@ describe("TasksDialog", () => {
 
     it("is made by ⌘Enter from any field, once for two presses, and not by an input method's Enter nor under a window", async () => {
       const held = heldIntent({ kind: "refused", refusal: { kind: "not-on-team" } });
-      const rig = boardRig({ intent: held.intent });
+      const rig = boardRig({
+        intent: held.intent,
+        // As the board measures: no task without a title.
+        measure: (field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: field === "title" && text === "" ? { kind: "blank", field } : null }),
+      });
       await shown(shownAt(1, 9), rig);
       await press("+ Task");
       cmdEnter(field("Title"));

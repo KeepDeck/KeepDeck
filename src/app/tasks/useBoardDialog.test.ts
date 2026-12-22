@@ -358,6 +358,7 @@ describe("the board dialog over the feed", () => {
       task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
     });
     expect(focus).toEqual(on("task-10"));
+    act(() => dialog().select("task-1"));
     act(() => dialog().transfer("task-1", "team-2"));
     await settle();
     expect(intents[2]?.op).toEqual({

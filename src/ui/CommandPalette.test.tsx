@@ -67,6 +67,8 @@ describe("CommandPalette", () => {
     const many: PaletteSection[] = [
       { title: "Tasks", items: Array.from({ length: 500 }, (_, i) => ({ value: `task-${i}`, key: `task-${i}`, name: "Work" })) },
     ];
+    // Opened on them: rows drawn before would keep the highlight.
+    act(() => root.render(createElement("span")));
     draw({ sections: many });
     expect(document.querySelectorAll(".palette__item").length).toBeLessThan(40);
     key("ArrowUp");
@@ -198,6 +200,9 @@ describe("CommandPalette", () => {
       ...SECTIONS,
     ];
 
+    // Opened on these: the rows drawn before would keep the highlight.
+    beforeEach(() => act(() => root.render(createElement("span"))));
+
     it("opens on the first, marked, and a press on it asks nothing when one is chosen", () => {
       draw({ sections: chosen() });
       const active = present(document.querySelector(".palette__item--active"), "the active row");
@@ -221,7 +226,6 @@ describe("CommandPalette", () => {
     });
 
     it("opens, for several, on the first not chosen once the rows are there, and stays on it as it is marked", () => {
-      act(() => root.render(createElement("span")));
       draw({ sections: [], several: true });
       draw({ sections: chosen(), several: true });
       const active = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
@@ -232,7 +236,6 @@ describe("CommandPalette", () => {
     });
 
     it("starts on the rows once they are all read, not on those it had before", () => {
-      act(() => root.render(createElement("span")));
       const [now] = chosen();
       draw({ sections: [now], several: true, read: false });
       draw({ sections: chosen(), several: true });
@@ -251,7 +254,7 @@ describe("CommandPalette", () => {
     });
 
     it("takes no second press on a row whose pick is on its way", () => {
-      draw({ sections: chosen({ busy: true }), several: true });
+      draw({ sections: chosen({ busy: true, chosen: false }), several: true });
       key("Enter");
       expect(onPick).not.toHaveBeenCalled();
       expect(document.querySelector(".palette__item--active")?.getAttribute("aria-disabled")).toBe("true");

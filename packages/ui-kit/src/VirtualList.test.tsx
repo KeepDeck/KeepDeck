@@ -312,8 +312,10 @@ describe("VirtualList", () => {
       const few = thread.slice(0, 5);
       renderThread(few);
       expect(list().scrollTop).toBe(0);
-      // A render with the same rows (a keystroke elsewhere) must not jump to the foot.
+      // Neither the same rows drawn again nor one more may jump to the foot.
       renderThread([...few]);
+      expect(list().scrollTop).toBe(0);
+      renderThread(thread.slice(0, 6));
       expect(list().scrollTop).toBe(0);
     });
 

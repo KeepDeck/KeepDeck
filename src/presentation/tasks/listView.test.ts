@@ -334,8 +334,8 @@ describe("what a heading says of its group", () => {
     });
 
     it("takes the label and the text together", () => {
-      const labelled = { ...at, tasks: at.tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["docs"] } } : task)) };
-      expect(ids(listOf(labelled, { query: { ...foundOf({ id: "task-4" }, { id: "task-5" }), label: "docs" } }))).toEqual(["task-4"]);
+      const labelled = { ...at, tasks: at.tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["ui"] } } : task)) };
+      expect(ids(listOf(labelled, { query: { ...foundOf({ id: "task-4" }, { id: "task-5" }), label: "ui" } }))).toEqual(["task-4"]);
     });
 
     it("counts what was found of all, and shuts what is shut in it", () => {
