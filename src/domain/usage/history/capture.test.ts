@@ -16,7 +16,7 @@ const ws: Workspace = {
   ],
   panes: [
     { id: "p1", agentType: "claude", name: "Named", autoTitle: "ignored", team: { roleId: null, teamId: "team-1", role: "lead" } },
-    { id: "p2", agentType: "codex", autoTitle: "vitest --watch", team: { roleId: null, teamId: "team-2", role: "lead" } },
+    { id: "p2", agentType: "codex", autoTitle: "⠋ vitest --watch", team: { roleId: null, teamId: "team-2", role: "lead" } },
     { id: "p3", agentType: "kimi", team: { roleId: null, teamId: "team-r", role: "lead" } },
   ],
 };
@@ -27,15 +27,19 @@ const pane = (id: string) => {
   return found;
 };
 
+const AGENTS = [{ id: "codex", label: "Codex", titleGlyphs: ["⠋"] }];
+const placeOf = (id: string) => usagePlace(ws, pane(id), AGENTS);
+
 describe("usagePlace", () => {
-  it("names the pane by the user's name, else its own title, else its place in the workspace", () => {
-    expect(usagePlace(ws, pane("p1")).paneName).toBe("Named");
-    expect(usagePlace(ws, pane("p2")).paneName).toBe("vitest --watch");
-    expect(usagePlace(ws, pane("p3")).paneName).toBe("Agent 3");
+  it("names the pane by the user's name, else by its own title without its agent's decoration, else not at all", () => {
+    expect(placeOf("p1").paneName).toBe("Named");
+    expect(placeOf("p2").paneName).toBe("vitest --watch");
+    // Its place in the workspace says nothing once it is gone.
+    expect(placeOf("p3").paneName).toBe("");
   });
 
   it("carries the workspace, and the worktree the pane works in with its branch when it has one", () => {
-    expect(usagePlace(ws, pane("p1"))).toEqual({
+    expect(placeOf("p1")).toEqual({
       workspaceId: "ws-1",
       workspaceName: "Deck",
       workspaceCwd: "/repo",
@@ -44,13 +48,13 @@ describe("usagePlace", () => {
       worktree: { path: "/repo/wt", repo: "/repo", branch: "kd/x" },
       team: { kind: "member", id: "team-1", name: "x", role: "lead" },
     });
-    expect(usagePlace(ws, pane("p2")).worktree).toEqual({ path: "/repo/wt2", repo: "/repo" });
+    expect(placeOf("p2").worktree).toEqual({ path: "/repo/wt2", repo: "/repo" });
     // A pane in the workspace's own directory works in no worktree.
-    expect(usagePlace(ws, pane("p3"))).not.toHaveProperty("worktree");
+    expect(placeOf("p3")).not.toHaveProperty("worktree");
   });
 
   it("remembers the team by its name at the time and the pane's role — the root team like any other", () => {
-    expect(usagePlace(ws, pane("p2")).team).toEqual({ kind: "member", id: "team-2", name: "y", role: "lead" });
-    expect(usagePlace(ws, pane("p3")).team).toEqual({ kind: "member", id: "team-r", name: "deck", role: "lead" });
+    expect(placeOf("p2").team).toEqual({ kind: "member", id: "team-2", name: "y", role: "lead" });
+    expect(placeOf("p3").team).toEqual({ kind: "member", id: "team-r", name: "deck", role: "lead" });
   });
 });

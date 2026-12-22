@@ -26,7 +26,7 @@ describe("what the usage ledger is told of the panes", () => {
   let ledger: { [door in keyof UsageLedgerDoors]: ReturnType<typeof vi.fn<UsageLedgerDoors[door]>> };
 
   const setup = () => {
-    const store = createDeckStore();
+    const store = createDeckStore(undefined, () => [{ id: "codex", label: "Codex", titleGlyphs: ["⠋"] }]);
     deck = draftActions(store);
     deck.createWorkspace(
       seatOnRoot({
@@ -37,7 +37,7 @@ describe("what the usage ledger is told of the panes", () => {
         worktreeBaseDir: null,
         panes: [
           { id: "pane-1", agentType: "claude", name: "lead", session: { id: "s-1", boundAt: BOUND_AT } },
-          { id: "pane-2", agentType: "codex" },
+          { id: "pane-2", agentType: "codex", autoTitle: "⠋ Fix the feed" },
         ],
       }),
     );
@@ -90,6 +90,13 @@ describe("what the usage ledger is told of the panes", () => {
         },
       ]],
     ]);
+  });
+
+  it("names the pane by its title without what its agent decorates it with", async () => {
+    const lane = setup();
+    lane.book("pane-2", [call("a")]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ledger.book.mock.calls[0][0].map(({ place }) => place.paneName)).toEqual(["Fix the feed"]);
   });
 
   it("is one message every quarter second, however many calls and panes report", async () => {

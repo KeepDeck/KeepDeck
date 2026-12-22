@@ -88,7 +88,7 @@ export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, 
         last.calls.push(...calls);
         return;
       }
-      const report = { agent: seat.pane.agentType, ...of, place: usagePlace(seat.workspace, seat.pane), at: Date.now(), calls: [...calls] };
+      const report = { agent: seat.pane.agentType, ...of, place: usagePlace(seat.workspace, seat.pane, deck.titleAgents()), at: Date.now(), calls: [...calls] };
       waiting.push(report);
       newest.set(paneId, report);
       later();
