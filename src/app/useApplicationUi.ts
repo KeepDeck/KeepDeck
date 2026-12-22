@@ -15,6 +15,7 @@ import { askBackgroundCarriers } from "./liveSessions";
 import type { AppRuntime } from "./runtime";
 import { useCloseFlow } from "./useCloseFlow";
 import type { Deck } from "./useDeck";
+import type { Arrival } from "./useModalRouter";
 
 /** The close flow, carried out as the app carries it: the machine's
  * preview, the orchestrator's doors, the live registry's carriers. */
@@ -45,7 +46,8 @@ export interface ApplicationUiParts {
   openSettings(sectionId?: string): boolean;
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
-  openTasks(focus?: TaskFocus | null): boolean;
+  tasksOffered: boolean;
+  openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
   pushAlert(title: string, message: string): void;
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   requestDisbandTeam(wsId: string, teamId: string): void;
@@ -69,7 +71,8 @@ export function useApplicationUiBinding(application: ApplicationController, part
         if (week !== undefined) current().selectWeek(week);
         return current().openStats(tab);
       },
-      openTasks: (focus) => current().openTasks(focus),
+      tasksOffered: () => current().tasksOffered,
+      openTasks: (focus, arrival) => current().openTasks(focus, arrival),
       setCreating: (next) => current().setCreating(next),
       pushAlert: (title, message) => current().pushAlert(title, message),
     });

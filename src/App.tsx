@@ -129,6 +129,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     closeTasks,
     tasksOpen,
     tasksFocus,
+    tasksBack,
+    goBackFromTasks,
     stageTeamId,
     epicFolds,
     focusTask,
@@ -456,6 +458,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               focus={tasksFocus}
               onFocus={focusTask}
               onClose={closeTasks}
+              backTo={tasksBack?.name ?? null}
+              onBack={goBackFromTasks}
               canClose={canCloseDialog}
             />
           )}

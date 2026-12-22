@@ -30,6 +30,10 @@ interface TasksDialogProps {
   focus: TaskFocus | null;
   onFocus(workspaceId: string, taskId: string | null): void;
   onClose(): void;
+  /** The workspace a notification took the person from, by name, while there
+   * is a way back to it; and that way: the dialog closed, it on screen. */
+  backTo: string | null;
+  onBack(): void;
   /** False while a transaction is stacked over this dialog. */
   canClose?: boolean;
   /** The artifacts registry's reads, bound once at the composition root. */
@@ -65,6 +69,8 @@ function WorkspaceBoard({
   focus,
   onFocus,
   onClose,
+  backTo,
+  onBack,
   canClose = true,
   artifactReads,
   onOpenUrl,
@@ -82,6 +88,8 @@ function WorkspaceBoard({
     ladder: board.ladder,
     drag: board.drag,
     inFlight: board.inFlight,
+    workspace: workspace?.name ?? null,
+    backTo,
     teams: board.teams,
     teamId: board.teamId,
     composing: board.composing,
@@ -163,43 +171,52 @@ function WorkspaceBoard({
             </div>
           </div>
         )}
-        <div className="tasks__head" inert={view.headInert}>
-          <h2 className="form__title tasks__title">{DIALOG_WORDS.title}</h2>
-          {view.toolbar && (
-            <div className="tasks__toolbar">
-              {view.team.kind === "pick" && (
-                <Dropdown
-                  ariaLabel={DIALOG_WORDS.team}
-                  size="sm"
-                  options={view.team.options}
-                  value={view.team.value}
-                  onChange={board.selectTeam}
-                />
-              )}
-              {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
-              {board.filters.label && (
-                <Button size="sm" pressed label={board.filters.label.clear} onClick={() => board.pickLabel(null)}>
-                  {board.filters.label.text}
-                </Button>
-              )}
-              {board.filters.add && (
-                <Button size="sm" onClick={board.openFilter}>
-                  {board.filters.add}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="primary"
-                className="tasks__new"
-                pressed={board.composing}
-                onClick={board.toggleCompose}
-                disabled={view.newTaskDisabled}
-              >
+        <div className="tasks__head">
+          <div className="tasks__head-lead" inert={view.headCover === "all"}>
+            <h2 className="form__title tasks__title">{DIALOG_WORDS.title}</h2>
+            {view.place && (
+              <span className="tasks__place kd-one-line" title={view.place.tip}>
+                {view.place.words}
+              </span>
+            )}
+            {view.back !== null && (
+              <Button size="sm" className="tasks__back" title={view.back} onClick={onBack}>
+                <span className="kd-one-line">{view.back}</span>
+              </Button>
+            )}
+            {view.toolbar && (
+              <div className="tasks__toolbar">
+                {view.team.kind === "pick" && (
+                  <Dropdown
+                    ariaLabel={DIALOG_WORDS.team}
+                    size="sm"
+                    options={view.team.options}
+                    value={view.team.value}
+                    onChange={board.selectTeam}
+                  />
+                )}
+                {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
+                {board.filters.label && (
+                  <Button size="sm" pressed className="tasks__filter" label={board.filters.label.clear} onClick={() => board.pickLabel(null)}>
+                    <span className="kd-one-line">{board.filters.label.text}</span>
+                  </Button>
+                )}
+                {board.filters.add && (
+                  <Button size="sm" className="tasks__add-filter" onClick={board.openFilter}>
+                    {board.filters.add}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="tasks__head-trail" inert={view.headCover !== "none"}>
+            {view.toolbar && (
+              <Button size="sm" variant="primary" pressed={board.composing} onClick={board.toggleCompose} disabled={view.newTaskDisabled}>
                 {DIALOG_WORDS.newTask}
               </Button>
-            </div>
-          )}
-          <CloseButton label={DIALOG_WORDS.close} onClick={onClose} autoFocus />
+            )}
+            <CloseButton label={DIALOG_WORDS.close} onClick={onClose} autoFocus />
+          </div>
         </div>
 
         {board.error !== null && (

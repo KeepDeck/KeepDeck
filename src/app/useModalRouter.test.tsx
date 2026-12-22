@@ -133,6 +133,17 @@ describe("the Tasks dialog's focus", () => {
     expect(router().tasksFocus).toBeNull();
   });
 
+  it("keeps the workspace a notification took the person from, the first one, until the dialog closes", () => {
+    const { router } = mount();
+    act(() => void router().openTasks(null, { from: "ws-1", to: "ws-2" }));
+    expect(router().tasksCameFrom).toBe("ws-1");
+    act(() => void router().openTasks(null, { from: "ws-2", to: "ws-3" }));
+    expect(router().tasksCameFrom).toBe("ws-1");
+    act(() => router().closeTasks());
+    act(() => void router().openTasks());
+    expect(router().tasksCameFrom).toBeNull();
+  });
+
   it("a board putting its task away leaves another workspace's open", () => {
     const { router } = mount();
     act(() => void router().openTasks({ workspaceId: "ws-1", taskId: "task-7" }));

@@ -25,6 +25,7 @@ import { createPaneActivation } from "../presentation/paneViewActions";
 import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
+import type { Arrival } from "./useModalRouter";
 import { askForTeamBack } from "./resumeOutcome";
 import type { StageActions } from "./stageActions";
 
@@ -58,8 +59,11 @@ export interface ApplicationUi {
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
-  /** Open the Tasks dialog, on a task when one is named. */
-  openTasks(focus: TaskFocus | null): boolean;
+  /** Whether the app offers a way into the task boards (`tasksDoorOpen`). */
+  tasksOffered(): boolean;
+  /** Open the Tasks dialog, on a task when one is named, saying which
+   * workspace it takes the person from. */
+  openTasks(focus: TaskFocus | null, arrival: Arrival): boolean;
   setCreating(creating: boolean): void;
   pushAlert(title: string, message: string): void;
 }
@@ -329,8 +333,15 @@ export function createApplicationController({
             workspace,
           );
           if (!target) return;
+          // Asked first: with no board to show the person stays where they
+          // are, and is shown the switch.
+          if (ui?.tasksOffered() !== true) {
+            ui?.openSettings("general");
+            return;
+          }
+          const arrival = { from: deck.getSnapshot().activeId, to: target.id };
           selectWorkspace(target.id);
-          ui?.openTasks(taskId === null ? null : { workspaceId: target.id, taskId });
+          ui.openTasks(taskId === null ? null : { workspaceId: target.id, taskId }, arrival);
           return;
         }
         default: {

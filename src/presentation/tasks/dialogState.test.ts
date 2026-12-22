@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDLE, dragOutlived, liftRow } from "./rowDrag";
-import { DIALOG_WORDS, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
+import { DIALOG_WORDS, backTo, cameFromAfter, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
   it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the dialog", () => {
@@ -10,6 +10,23 @@ describe("dialogState", () => {
     expect(escapeTarget({ composing: false, layerOpen: false, wide: true, detailOpen: true })).toBe("wide");
     expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: true })).toBe("detail");
     expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false })).toBe("dialog");
+  });
+
+  it("remembers the workspace a notification took the person from: the first one, and none when nothing was switched", () => {
+    expect(cameFromAfter(null, "ws-1", "ws-2")).toBe("ws-1");
+    expect(cameFromAfter("ws-1", "ws-2", "ws-3")).toBe("ws-1");
+    expect(cameFromAfter(null, "ws-2", "ws-2")).toBeNull();
+    expect(cameFromAfter(null, null, "ws-2")).toBeNull();
+  });
+
+  it("leads back only to a workspace that is there to go to and is not on screen", () => {
+    const site = { id: "ws-1", name: "Site" };
+    const deck = [site, { id: "ws-2", name: "KeepDeck" }];
+    expect(backTo("ws-1", deck, "ws-2")).toBe(site);
+    expect(backTo(null, deck, "ws-2")).toBeNull();
+    expect(backTo("ws-1", deck, "ws-1")).toBeNull();
+    expect(backTo("ws-9", deck, "ws-2")).toBeNull();
+    expect(backTo("ws-1", [{ ...site, archived: { at: "2026-01-01", phase: "archiving" } }], "ws-2")).toBeNull();
   });
 
   it("a drag that outlived its task ends", () => {

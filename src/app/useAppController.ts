@@ -37,6 +37,7 @@ import { buildDockTabs } from "../components/dock/useDockTabs";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
 import { tasksDoorOpen } from "./tasks/door";
+import { backTo } from "../presentation/tasks/dialogState";
 import {
   closeHotkeyTarget,
   findWorkspace,
@@ -197,6 +198,7 @@ export function useAppController(runtime: AppRuntime) {
     openSettings: modal.openSettings,
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
+    tasksOffered: tasksDoorOpen(settings),
     openTasks: modal.openTasks,
     pushAlert,
     requestCloseAgent: closeFlow.requestCloseAgent,
@@ -214,6 +216,7 @@ export function useAppController(runtime: AppRuntime) {
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
+  const tasksBack = backTo(modal.tasksCameFrom, deck.workspaces, deck.activeId);
   const activeView = deck.viewOf(deck.activeId);
   // The active workspace's dock, read as whoever asks of a workspace's
   // dock reads it (`dockFactsOf`): its tabs are the ones plugins
@@ -615,6 +618,13 @@ export function useAppController(runtime: AppRuntime) {
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,
     tasksFocus: modal.tasksFocus,
+    /** Where the Tasks dialog leads back to, and the way there. */
+    tasksBack,
+    goBackFromTasks: () => {
+      if (tasksBack === null || !modal.canCloseDialog) return;
+      modal.closeTasks();
+      runtime.application.selectWorkspace(tasksBack.id);
+    },
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,

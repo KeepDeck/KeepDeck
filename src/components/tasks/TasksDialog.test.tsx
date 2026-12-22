@@ -16,7 +16,7 @@ import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
-import { FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
 import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
@@ -79,6 +79,9 @@ let focus: TaskFocus | null;
 const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** The team the stage has open, as App hands it to the dialog. */
 let stageTeam: string | null;
+/** The workspace a notification took the person from, as App names it. */
+let backTo: string | null = null;
+const onBack = vi.fn();
 
 /** The list and the open task's card are windowed lists: happy-dom lays
  * nothing out, so the browser's geometry is imitated — the list 600px tall
@@ -88,6 +91,8 @@ let restoreCard: () => void;
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
+  backTo = null;
+  onBack.mockClear();
   deckView.foldedEpics = [];
   registry.rows = [];
   onOpenUrl.mockClear();
@@ -188,6 +193,8 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
         render();
       },
       onClose,
+      backTo,
+      onBack,
       epicFolds: epicFolds(() => void render()),
     });
     const page = createElement(DragManagerProvider, { manager: drags }, dialog);
@@ -1378,14 +1385,27 @@ describe("TasksDialog", () => {
     const card = present(document.querySelector(".tasks__detail"), "the card");
     expect(card.parentElement?.getAttribute("role")).toBe("dialog");
     expect(card.closest(".tasks__stage")).toBeNull();
-    // The head under it is out of reach while it is up.
-    expect(present(document.querySelector(".tasks__head"), "the head").hasAttribute("inert")).toBe(true);
+    // Beside it the team stays in reach; + Task and the close lie under it.
+    const team = () => present(document.querySelector(".tasks__toolbar .dropdown__button, .tasks__team-name"), "the team");
+    const newTask = () => present(Array.from(document.querySelectorAll("button")).find((one) => one.textContent === DIALOG_WORDS.newTask), "+ Task");
+    expect(team().closest("[inert]")).toBeNull();
+    expect(newTask().closest("[inert]")).not.toBeNull();
     // Expand is named for what it is; its state is said, not its next press.
     const expand = present(card.querySelector<HTMLButtonElement>('button[aria-label="Expand"]'), "Expand");
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     act(() => expand.click());
     await flush();
     expect(present(card.querySelector('button[aria-label="Expand"]'), "Expand").getAttribute("aria-expanded")).toBe("true");
+    // The wide card lies over all of it.
+    expect(team().closest("[inert]")).not.toBeNull();
+  });
+
+  it("names the workspace whole in its tip, and leads back to the one a notification took the person from", async () => {
+    backTo = "Site";
+    await shown(shownAt(1, 5));
+    expect(document.querySelector(".tasks__place")?.getAttribute("title")).toBe(teamedWorkspaces()[0]?.name);
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__back"), "Back").click());
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("an epic stands with its tasks under it: its chevron folds them, and one dragged to a group changes status, staying under it", async () => {
@@ -2121,6 +2141,7 @@ describe("TasksDialog", () => {
     expect(text()).not.toContain(LADDER_WORDS.turningOn.title);
     expect(text()).not.toContain(LADDER_WORDS.loading.title);
     expect(text()).not.toContain("Nothing on the board yet");
+    act(() => tasksEnableStatus.record({ ok: true, desired: false, detail: null }));
     act(() => root.unmount());
     root = createRoot(host);
     await shown(shownAt(1, 1));

@@ -100,6 +100,8 @@ describe("the Tasks dialog, on the host", () => {
         focus: open === null ? null : { workspaceId: wsId, taskId: open },
         onFocus: (_: string, id: string | null) => setOpen(id),
         onClose: () => {},
+        backTo: null,
+        onBack: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
         epicFolds: { folded: [], onChange: () => {} },

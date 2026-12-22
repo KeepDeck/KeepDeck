@@ -66,6 +66,7 @@ function ui() {
     requestDisbandTeam: vi.fn(),
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
+    tasksOffered: vi.fn(() => true),
     openTasks: vi.fn(() => true),
     setCreating: vi.fn(),
     pushAlert: vi.fn(),
@@ -508,7 +509,7 @@ describe("application controller", () => {
       },
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" });
+    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" }, { from: "ws-2", to: "ws-1" });
 
     // The same id, another lifetime: the workspace this spoke of is gone.
     controller.openNotification({
@@ -522,6 +523,24 @@ describe("application controller", () => {
         taskId: "task-7",
       },
     });
+    expect(view.openTasks).toHaveBeenCalledTimes(1);
+
+    // Tasks off: the person stays where they are and is shown the switch.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    view.tasksOffered.mockReturnValue(false);
+    controller.openNotification({
+      id: "n-3",
+      title: "A task",
+      severity: "info",
+      at: 0,
+      source: {
+        type: "tasks",
+        workspace: { id: target.id, instance: target.instance },
+        taskId: "task-7",
+      },
+    });
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.openSettings).toHaveBeenCalledWith("general");
     expect(view.openTasks).toHaveBeenCalledTimes(1);
   });
 

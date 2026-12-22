@@ -118,6 +118,7 @@ describe("the agents' lifecycle commands, on the host", () => {
         openSettings: () => false,
         openStats: () => false,
         selectWeek: () => {},
+        tasksOffered: false,
         openTasks: () => false,
         pushAlert,
         requestCloseAgent: flow.requestCloseAgent,

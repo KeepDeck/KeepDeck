@@ -20,6 +20,8 @@ const base = {
   ladder: { kind: "board" } as TasksLadder,
   drag: IDLE,
   inFlight: null as RowInFlight | null,
+  workspace: "KeepDeck" as string | null,
+  backTo: null as string | null,
   teams: TEAMS,
   teamId: "team-1" as string | null,
   composing: false,
@@ -41,7 +43,9 @@ describe("tasksDialogView", () => {
       newTaskDisabled: false,
       body: { kind: "stage", main: { kind: "list" } },
       panel: null,
-      headInert: false,
+      headCover: "none",
+      place: { words: "· KeepDeck", tip: "KeepDeck" },
+      back: null,
       ghost: null,
     });
   });
@@ -68,13 +72,25 @@ describe("tasksDialogView", () => {
   });
 
   it("the form outranks an open task for the panel; + Task needs a team", () => {
-    // Under a panel the head is out of reach — no Tab stop nobody can see.
-    expect(view({ detailOpen: true }).headInert).toBe(true);
-    expect(view({ composing: true }).headInert).toBe(true);
-    expect(view().headInert).toBe(false);
     expect(view({ composing: true, detailOpen: true }).panel).toBe("form");
     expect(view({ detailOpen: true }).panel).toBe("detail");
     expect(view({ teamId: null }).newTaskDisabled).toBe(true);
+  });
+
+  it("only what lies under a panel is out of reach: + Task and the close under the card, the whole head under a wide one and under the form", () => {
+    expect(view().headCover).toBe("none");
+    expect(view({ detailOpen: true })).toMatchObject({ headCover: "trail", className: "form tasks tasks--beside-card" });
+    expect(view({ detailOpen: true, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
+    expect(view({ composing: true })).toMatchObject({ headCover: "all", className: "form tasks" });
+    expect(view({ composing: true, detailOpen: true }).headCover).toBe("all");
+    // No board to show, no panel over it: a task still named covers nothing.
+    expect(view({ ladder: { kind: "loading" }, detailOpen: true }).headCover).toBe("none");
+  });
+
+  it("names the workspace, and the way back while there is one — over any rung", () => {
+    expect(view({ backTo: "Site" }).back).toBe("Back to Site");
+    expect(view({ backTo: "Site", ladder: { kind: "loading" } }).back).toBe("Back to Site");
+    expect(view({ workspace: null }).place).toBeNull();
   });
 
   it("says no task matches when the filter lets none through", () => {

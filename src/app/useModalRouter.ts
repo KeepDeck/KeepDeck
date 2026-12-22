@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
-import { focusAfter, type TaskFocus } from "../presentation/tasks/dialogState";
+import { cameFromAfter, focusAfter, type TaskFocus } from "../presentation/tasks/dialogState";
+
+/** A door that brings a workspace on screen with its dialog: the workspace on
+ * screen `from` which it does, and the one it brings. */
+export interface Arrival {
+  from: string | null;
+  to: string;
+}
 
 /**
  * THE owner of the app-surface dialog layer: which of the seven exclusive
@@ -33,6 +40,9 @@ export function useModalRouter({
   /** The task the dialog should land on, when a door named one — with its
    * workspace, as the one on screen can change under the dialog. */
   const [tasksFocus, setTasksFocus] = useState<TaskFocus | null>(null);
+  /** The workspace on screen before a notification brought another one with
+   * the dialog: where its Back leads. */
+  const [tasksCameFrom, setTasksCameFrom] = useState<string | null>(null);
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
   /** The workspace the window shows, when a door named one. */
   const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
@@ -88,12 +98,13 @@ export function useModalRouter({
   /** Tasks, the Stats shape: a deep link naming a task while the dialog is
    * already open refocuses it instead of being swallowed; closing forgets
    * the focus. */
-  const openTasks = (focus?: TaskFocus | null): boolean => {
+  const openTasks = (focus?: TaskFocus | null, arrival?: Arrival): boolean => {
+    if (!tasksOpen && !canOpenDialog) return false;
+    if (arrival) setTasksCameFrom((kept) => cameFromAfter(kept, arrival.from, arrival.to));
     if (tasksOpen) {
       if (focus) setTasksFocus(focus);
       return true;
     }
-    if (!canOpenDialog) return false;
     setTasksFocus(focus ?? null);
     setTasksOpen(true);
     return true;
@@ -102,6 +113,7 @@ export function useModalRouter({
     if (transactionOpen) return;
     setTasksOpen(false);
     setTasksFocus(null);
+    setTasksCameFrom(null);
   };
   /** The dialog's own selection moves through the same seam the deep link
    * uses, so one owner holds which task is open. It names the workspace of
@@ -171,6 +183,7 @@ export function useModalRouter({
     closeArtifacts,
     tasksOpen,
     tasksFocus,
+    tasksCameFrom,
     openTasks,
     closeTasks,
     focusTask,

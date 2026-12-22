@@ -3,6 +3,7 @@
  * what a click on a row does to the selection, what the team control
  * is, and the dialog's words.
  */
+import { visibleWorkspaces, type Workspace } from "../../domain/deck";
 import { NEW_TASK_LABEL } from "./words";
 
 /**
@@ -53,6 +54,20 @@ export function focusAfter(focus: TaskFocus | null, workspaceId: string, taskId:
   return focusOn(focus, workspaceId) === null ? focus : null;
 }
 
+/** The workspace a door took the person from, once one took them to `target`
+ * from `activeId`. The first is kept while the dialog is open (`kept`): it is
+ * where the person was, whatever they were shown since. */
+export function cameFromAfter(kept: string | null, activeId: string | null, target: string): string | null {
+  return kept ?? (activeId === target ? null : activeId);
+}
+
+/** Where the dialog leads back to: the workspace the person came from, while
+ * it is there to go to and is not the one on screen. */
+export function backTo<T extends Pick<Workspace, "id" | "name" | "archived">>(cameFrom: string | null, workspaces: readonly T[], activeId: string | null): T | null {
+  if (cameFrom === null || cameFrom === activeId) return null;
+  return visibleWorkspaces(workspaces).find((one) => one.id === cameFrom) ?? null;
+}
+
 /** What the bar shows for the team: a pick among several, the one
  * team's name as a word, or nothing on a workspace with none. */
 export function teamControlView(
@@ -75,6 +90,8 @@ const WALK_HINT = "J / K: next and previous task";
 export const DIALOG_WORDS = {
   title: "Tasks",
   team: "Team",
+  place: (workspace: string) => `· ${workspace}`,
+  back: (workspace: string) => `Back to ${workspace}`,
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
   /** The open task's two window buttons, as their tips say them: what the

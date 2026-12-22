@@ -5,7 +5,7 @@
  * decides nothing; every choice below was once a branch in its JSX.
  */
 import { ghostBox, type DragState } from "./rowDrag";
-import { teamControlView } from "./dialogState";
+import { DIALOG_WORDS, teamControlView } from "./dialogState";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
@@ -36,10 +36,17 @@ export interface TasksDialogView {
   body: DialogBody;
   /** The panel over the dialog: the new-task form outranks an open task. */
   panel: "form" | "detail" | null;
-  /** The dialog's head lies under the panel: out of reach while it does —
-   * no Tab stop on a control nobody can see. Escape still peels the panel,
-   * then closes the dialog. */
-  headInert: boolean;
+  /** The workspace whose boards these are, beside the title; its name whole
+   * is the tip. */
+  place: { words: string; tip: string } | null;
+  /** The way back to the workspace a notification took the person from. */
+  back: string | null;
+  /** How much of the dialog's head lies under the panel, and so is out of
+   * reach — no Tab stop on a control nobody can see: its `trail` (+ Task and
+   * the close) under the open task, `all` of it under a wide one, and under
+   * the form, whose draft is of the team it was opened for. Escape still
+   * peels the panel, then closes the dialog. */
+  headCover: "none" | "trail" | "all";
   /** The task in flight, drawn as its row, where it is held — null while
    * nothing is. */
   ghost: {
@@ -53,6 +60,8 @@ export function tasksDialogView(input: {
   drag: DragState;
   /** The task in flight's row (`rowInFlightOf`). */
   inFlight: RowInFlight | null;
+  workspace: string | null;
+  backTo: string | null;
   teams: readonly { id: string; name: string }[];
   teamId: string | null;
   composing: boolean;
@@ -66,14 +75,17 @@ export function tasksDialogView(input: {
   const box = ghostBox(drag);
   const row = input.inFlight;
   const panel = input.composing ? "form" : input.detailOpen ? "detail" : null;
+  const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
-    className: drag.kind === "dragging" ? "form tasks tasks--dragging" : "form tasks",
+    className: ["form tasks", drag.kind === "dragging" && "tasks--dragging", headCover === "trail" && "tasks--beside-card"].filter(Boolean).join(" "),
+    place: input.workspace === null ? null : { words: DIALOG_WORDS.place(input.workspace), tip: input.workspace },
+    back: input.backTo === null ? null : DIALOG_WORDS.back(input.backTo),
     toolbar: staged,
     team: teamControlView(input.teams, input.teamId),
     newTaskDisabled: input.teamId === null,
     body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : { kind: "placeholder", ...rungWords(ladder) },
     panel,
-    headInert: staged && panel !== null,
+    headCover,
     ghost: box && row ? { box, row } : null,
   };
 }

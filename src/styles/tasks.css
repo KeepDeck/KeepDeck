@@ -14,6 +14,8 @@
      window at its least) it leaves the 420px that two blockers' signs, the
      assignee and the age take: the row is never wider than the list. */
   --tasks-row-open: min(450px, 100% - 420px);
+  /* The open task's card: what the dialog's head ends before. */
+  --tasks-card: 440px;
   /* The open task floats over the dialog (.tasks__detail). */
   position: relative;
   width: min(1180px, 94vw);
@@ -30,17 +32,56 @@
   margin-bottom: 10px;
 }
 
-/* It takes the line's free width where no toolbar does — while the board
-   loads, or there is none — so the close keeps its corner. */
-.tasks__title {
-  margin: 0 auto 0 0;
-}
-
+/* Where the board is and what narrows it, apart from what the open task's
+   card lies over: + Task and the close. */
+.tasks__head-lead,
+.tasks__head-trail,
 .tasks__toolbar {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.tasks__head-lead {
+  flex: 1;
+}
+
+/* Beside the card it ends 12px before it: the card stands 12px from the
+   dialog's edge, this line's content 28px (.form). */
+.tasks--beside-card .tasks__head-lead {
+  flex: 0 1 auto;
+  max-width: calc(100% - var(--tasks-card) + 4px);
+}
+
+.tasks__head-trail {
+  flex: none;
+  margin-left: auto;
+}
+
+.tasks__title,
+.tasks__add-filter {
+  flex: none;
+}
+
+.tasks__title {
+  margin: 0;
+}
+
+/* The names of workspaces give way first, then the team's and a label's. */
+.tasks__place,
+.tasks__back {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+
+.tasks__place {
+  margin-left: -4px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-title);
+}
+
+.tasks__filter {
   min-width: 0;
 }
 
@@ -49,10 +90,6 @@
 .tasks__team-name {
   color: var(--kd-text-3);
   font-size: var(--kd-font-normal);
-}
-
-.tasks__new {
-  margin-left: auto;
 }
 
 .tasks__error {
@@ -663,7 +700,7 @@
   z-index: 1;
   /* The width names the whole box, edges included. */
   box-sizing: border-box;
-  width: min(440px, calc(100% - 24px));
+  width: min(var(--tasks-card), calc(100% - 24px));
   display: flex;
   flex-direction: column;
   min-height: 0;
