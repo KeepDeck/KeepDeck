@@ -57,8 +57,11 @@ struct Written {
     /// The next line is there up to its middle.
     #[serde(default)]
     half: bool,
-    /// Another file takes this one's place.
-    anew: Option<String>,
+    /// Which of the shared files it is, if not the one of its own name.
+    from: Option<String>,
+    /// It takes the place of the file that was there.
+    #[serde(default)]
+    anew: bool,
     mtime: u64,
 }
 
@@ -74,13 +77,13 @@ fn shared(name: &str) -> String {
 
 /// Writes the file `name` of the session in `dir` as far as `written` says.
 fn write(dir: &Path, name: &str, written: &Written) {
-    let text = shared(&format!("session/{}", written.anew.as_deref().unwrap_or(name)));
+    let text = shared(&format!("session/{}", written.from.as_deref().unwrap_or(name)));
     let ends: Vec<usize> = text.match_indices('\n').map(|(at, _)| at + 1).collect();
     let whole = ends[written.lines - 1];
     let to = if written.half { whole.midpoint(ends[written.lines]) } else { whole };
     let path = dir.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    if written.anew.is_some() {
+    if written.anew {
         let beside = path.with_extension("new");
         fs::write(&beside, &text[..to]).unwrap();
         fs::rename(&beside, &path).unwrap();

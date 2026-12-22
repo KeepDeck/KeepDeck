@@ -9,7 +9,8 @@
     "never edit it, run that test with `-u`.",
     "",
     "Each read says how far the files are written by then (`lines`, and `half`",
-    "of the next one; `anew` when another file takes the place of the first),",
+    "of the next one; `from` which of the files here, if not the one of its",
+    "own name; `anew` when that file takes the place of the one before),",
     "what the reader passes on, whole and in order, and the calls the plugin",
     "makes of each. `follow` starts to follow the files, for calls `since` then;",
     "the reads after it go on from there. A `file` is named from the folder the",
@@ -74,13 +75,13 @@
       ]
     },
     {
-      "what": "a total alone: dated by the row before it in its own file, which an earlier read held",
+      "what": "a total: dated by the last row with a date before it in its own file, which an earlier read held",
       "files": {
-        "made-up.jsonl": {"lines": 7, "mtime": 1772618570}
+        "made-up.jsonl": {"lines": 8, "mtime": 1772618570}
       },
       "passedOn": [
         {
-          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 15, "outputTokens": 60, "thinkingTokens": 8, "cacheReadInputTokens": 200, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.3}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 96, "outputTokens": 10, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:02:21.400Z"}}, "catchUp": false, "sourceAt": 1772618570000, "sourceMtimeMs": 1772618570000, "sourceRef": {"file": "made-up.jsonl", "offset": 2047}},
+          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 15, "outputTokens": 60, "thinkingTokens": 8, "cacheReadInputTokens": 200, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.3}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 96, "outputTokens": 10, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:02:21.400Z"}}, "catchUp": false, "sourceAt": 1772618570000, "sourceMtimeMs": 1772618570000, "sourceRef": {"file": "made-up.jsonl", "offset": 2098}},
           "calls": [
             {"id": "1772618400250:claude-opus-5-5", "at": 1772618541400, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 115, "cacheRead": 200, "cacheWrite": 30, "cacheWrite1h": 200, "output": 72, "reasoning": 8}, "tally": {"began": 1772618400250}},
             {"id": "1772618400250:claude-sonnet-5-5", "at": 1772618541400, "provider": "anthropic", "model": "claude-sonnet-5-5", "tokens": {"input": 7, "cacheRead": 0, "cacheWrite": 50, "cacheWrite1h": 0, "output": 9, "reasoning": 0}, "tally": {"began": 1772618400250}},
@@ -93,12 +94,12 @@
       "what": "followed again from the middle: no call from before, but every total, whatever date it gets",
       "follow": {"since": 1772619000000},
       "files": {
-        "made-up.jsonl": {"lines": 12, "mtime": 1772620220},
+        "made-up.jsonl": {"lines": 13, "mtime": 1772620220},
         "made-up/subagents/workflows/run-1/agent-later.jsonl": {"lines": 4, "mtime": 1772620207}
       },
       "passedOn": [
         {
-          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 15, "outputTokens": 60, "thinkingTokens": 8, "cacheReadInputTokens": 200, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.3}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 96, "outputTokens": 10, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:02:21.400Z"}}, "catchUp": true, "sourceAt": 1772620220000, "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 2047}},
+          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 15, "outputTokens": 60, "thinkingTokens": 8, "cacheReadInputTokens": 200, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.3}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 96, "outputTokens": 10, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:02:21.400Z"}}, "catchUp": true, "sourceAt": 1772620220000, "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 2098}},
           "calls": [
             {"id": "1772618400250:claude-opus-5-5", "at": 1772618541400, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 115, "cacheRead": 200, "cacheWrite": 30, "cacheWrite1h": 200, "output": 72, "reasoning": 8}, "tally": {"began": 1772618400250}},
             {"id": "1772618400250:claude-sonnet-5-5", "at": 1772618541400, "provider": "anthropic", "model": "claude-sonnet-5-5", "tokens": {"input": 7, "cacheRead": 0, "cacheWrite": 50, "cacheWrite1h": 0, "output": 9, "reasoning": 0}, "tally": {"began": 1772618400250}},
@@ -106,17 +107,17 @@
           ]
         },
         {
-          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"message.id": "made-up-error", "message.model": "<synthetic>", "message.usage": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0, "output_tokens_details": {"thinking_tokens": 0}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "speed": "standard"}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:00.000Z"}}, "catchUp": true, "sourceAt": "2026-03-04T10:30:03.000Z", "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 3296}},
+          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"message.id": "made-up-error", "message.model": "<synthetic>", "message.usage": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0, "output_tokens_details": {"thinking_tokens": 0}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "speed": "standard"}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:00.000Z"}}, "catchUp": true, "sourceAt": "2026-03-04T10:30:03.000Z", "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 3347}},
           "calls": []
         },
         {
-          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"message.id": "msg_3", "message.model": "claude-opus-5-5", "message.usage": {"input_tokens": 4, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 430, "output_tokens": 15, "output_tokens_details": {"thinking_tokens": 2}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "speed": "standard"}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:00.000Z"}}, "catchUp": true, "sourceAt": "2026-03-04T10:30:08.000Z", "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 3817}},
+          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"message.id": "msg_3", "message.model": "claude-opus-5-5", "message.usage": {"input_tokens": 4, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 430, "output_tokens": 15, "output_tokens_details": {"thinking_tokens": 2}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "speed": "standard"}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:00.000Z"}}, "catchUp": true, "sourceAt": "2026-03-04T10:30:08.000Z", "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 3868}},
           "calls": [
             {"id": "msg_3", "at": 1772620208000, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 4, "cacheRead": 430, "cacheWrite": 0, "cacheWrite1h": 0, "output": 15, "reasoning": 2}}
           ]
         },
         {
-          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 19, "outputTokens": 75, "thinkingTokens": 10, "cacheReadInputTokens": 630, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.5}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 104, "outputTokens": 15, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:10.000Z"}}, "catchUp": true, "sourceAt": 1772620220000, "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 4469}},
+          "report": {"agent": "claude", "session": "made-up", "event": {"type": "store.record", "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 19, "outputTokens": 75, "thinkingTokens": 10, "cacheReadInputTokens": 630, "cacheCreationInputTokens": 230, "cacheCreationEphemeral5mInputTokens": 30, "cacheCreationEphemeral1hInputTokens": 200, "webSearchRequests": 0, "costUSD": 0.5}, "claude-sonnet-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 50, "cacheCreationEphemeral5mInputTokens": 50, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 104, "outputTokens": 15, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.1}, "claude-opus-5-5": {"inputTokens": 100, "outputTokens": 12, "thinkingTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.05}}}, "replayContext": false, "lane": "calls", "context": {"timestamp": "2026-03-04T10:30:10.000Z"}}, "catchUp": true, "sourceAt": 1772620220000, "sourceMtimeMs": 1772620220000, "sourceRef": {"file": "made-up.jsonl", "offset": 4520}},
           "calls": [
             {"id": "1772618400250:claude-opus-5-5", "at": 1772620210000, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 119, "cacheRead": 630, "cacheWrite": 30, "cacheWrite1h": 200, "output": 87, "reasoning": 10}, "tally": {"began": 1772618400250}},
             {"id": "1772618400250:claude-sonnet-5-5", "at": 1772620210000, "provider": "anthropic", "model": "claude-sonnet-5-5", "tokens": {"input": 7, "cacheRead": 0, "cacheWrite": 50, "cacheWrite1h": 0, "output": 9, "reasoning": 0}, "tally": {"began": 1772618400250}},
@@ -134,7 +135,7 @@
     {
       "what": "the file written anew: read from its start, and no date held from the old one",
       "files": {
-        "made-up.jsonl": {"anew": "made-up.anew.jsonl", "lines": 5, "mtime": 1772620860}
+        "made-up.jsonl": {"from": "made-up.anew.jsonl", "anew": true, "lines": 5, "mtime": 1772620860}
       },
       "passedOn": [
         {
@@ -162,6 +163,13 @@
           ]
         }
       ]
+    },
+    {
+      "what": "half a row more in the new file: nothing comes again",
+      "files": {
+        "made-up.jsonl": {"from": "made-up.anew.jsonl", "lines": 5, "half": true, "mtime": 1772620921}
+      },
+      "passedOn": []
     }
   ]
 }
