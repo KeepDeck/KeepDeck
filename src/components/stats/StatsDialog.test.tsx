@@ -196,10 +196,12 @@ describe("UsageStats", () => {
     act(() => period.click());
   };
 
-  it("shows the backups on every tab while there are any, and copies the command that restores one", () => {
+  it("shows the backups while something is wrong, and copies the command that restores one", () => {
     act(() => root.render(createElement(Host)));
     expect(host.querySelector("details")).toBeNull();
     kept.backups = [{ name: "usage.sqlite.v4.bak", bytes: 1_000_000, at: new Date(2026, 6, 20, 9, 30).getTime(), kind: "beforeUpdate", command: ["/KeepDeck", "--restore-usage", "usage.sqlite.v4.bak"] }];
+    act(() => root.render(createElement(Host)));
+    expect(host.querySelector("details")).toBeNull();
     ledger.status = statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } });
     act(() => root.render(createElement(Host)));
     const backups = present(host.querySelector("details"), "the backups");

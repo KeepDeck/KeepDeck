@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import { sumOf } from "./usageReply.testSupport";
 import { changeView, DEFAULT_STATS_MEASURE, formatAmount, measureNote, sumAmount, usedAmount } from "./statsMeasures";
@@ -21,22 +20,19 @@ describe("an amount in a measure", () => {
     expect([formatAmount(2, "spend"), formatAmount(1_500_000, "tokens")]).toEqual(["≈$2.00", "1.5M"]);
   });
 
-  it("notes the money's source, or what a token figure leaves out", () => {
+  it("notes the money's source, and says nothing of tokens", () => {
     const sum = sumOf({ input: 2_400 }, { costs: { input: 1.5 } });
     expect(measureNote(sum, "spend")).toMatch(/^Costs are estimated.*subscription charges\.$/);
-    expect(measureNote(sum, "tokens")).toBe("Tokens count input, output and cache writes.");
-    expect(measureNote(sum, "tokens", { cacheReads: true })).toBe("Tokens count input, output and cache writes. Cache reads are shown beside them.");
+    expect(measureNote(sum, "tokens")).toBeNull();
   });
 
-  it("names what was written to the cache where it is told, by the words of every other cost", () => {
-    const note = (measure: UsageMeasure, cacheWrites: UsagePart) => measureNote(sumOf({ input: 1 }, { costs: { input: 1 } }), measure, { cacheWrites });
+  it("names what the writes to the cache cost where it is told, by the words of every other cost", () => {
+    const note = (cacheWrites: UsagePart) => measureNote(sumOf({ input: 1 }, { costs: { input: 1 } }), "spend", cacheWrites);
     const part = (tokens: number, costUsd: number | null, unpriced = 0) => ({ tokens, costUsd, unpriced });
-    expect(note("tokens", part(64_900_000, null))).toBe("Tokens count input, output and cache writes (64.9M).");
-    expect(note("spend", part(64_900_000, 260))).toMatch(/ Cache writes are ≈\$260\.00 of the total\.$/);
-    expect(note("spend", part(64_900_000, 260, 9))).toMatch(/ Cache writes are ≈\$260\.00\+ of the total\.$/);
-    expect(note("spend", part(9, null, 9)), "no known price").not.toContain("Cache writes");
-    expect(note("spend", part(0, 0)), "none").not.toContain("Cache writes");
-    expect(note("tokens", part(0, 0))).toBe("Tokens count input, output and cache writes.");
+    expect(note(part(64_900_000, 260))).toMatch(/ Cache writes are ≈\$260\.00 of the total\.$/);
+    expect(note(part(64_900_000, 260, 9))).toMatch(/ Cache writes are ≈\$260\.00\+ of the total\.$/);
+    expect(note(part(9, null, 9)), "no known price").not.toContain("Cache writes");
+    expect(note(part(0, 0)), "none").not.toContain("Cache writes");
   });
 });
 

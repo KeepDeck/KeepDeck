@@ -1,8 +1,8 @@
 import { useRuntimePart } from "../../app/runtimeContext";
 import type { BackupsView } from "../../presentation/stats/backupsView";
 
-/** The copies the usage history can go back to, folded away: they are looked
- * for when something went wrong, and not read every day. */
+/** The copies the usage history can go back to, folded away under what is
+ * wrong with it. */
 export function UsageBackups({ view }: { view: BackupsView }) {
   const { writeText } = useRuntimePart("clipboard");
   return (

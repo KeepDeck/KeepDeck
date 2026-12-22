@@ -108,7 +108,7 @@ export function UsageStats({
   const status = useLedgerStatus();
   const { agents } = useAgents();
   const { snapshot: repair, feed: repairFeed } = useUsageRepair();
-  const backups = backupsView(useUsageBackups(status, repair.copy));
+  const backups = backupsView(useUsageBackups(status, repair.copy), status);
   /** The tab the double counts stand in the place of. A link from outside
    * leaves them as well, by the tab it changes. */
   const [repairingOn, setRepairingOn] = useState<StatsTab | null>(null);

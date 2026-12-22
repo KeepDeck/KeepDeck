@@ -67,24 +67,13 @@ export function changeView(change: number, measure: UsageMeasure): ChangeView {
   return { text, tone: pct > 0 ? "bad" : "good" };
 }
 
-/** What stands beside the figures that a tab's note speaks of. */
-export interface NoteBeside {
-  /** The tab shows cache reads, which Tokens leave out. */
-  cacheReads?: boolean;
-  /** How much of the figures was written to the cache. */
-  cacheWrites?: UsagePart;
-}
-
-/** What the figures count, said once under a tab: the money's source and
- * coverage, or which tokens. The one note of every tab. */
-export function measureNote(sum: CoveredSum, measure: UsageMeasure, { cacheReads = false, cacheWrites }: NoteBeside = {}): string {
-  const written = cacheWrites !== undefined && cacheWrites.tokens > 0 ? cacheWrites : null;
-  if (measure === "spend") {
-    const known = written !== null && written.costUsd !== null;
-    return `${sumCoverage(sum)}${known ? ` Cache writes are ${partCost(written)} of the total.` : ""}`;
-  }
-  const amount = written === null ? "" : ` (${formatTokens(written.tokens)})`;
-  return `Tokens count input, output and cache writes${amount}.${cacheReads ? " Cache reads are shown beside them." : ""}`;
+/** Where the money of a tab comes from and what it leaves out, said once
+ * under its figures, with how much of it `cacheWrites` are where the tab says
+ * that nowhere else. Null for tokens: they need no note. */
+export function measureNote(sum: CoveredSum, measure: UsageMeasure, cacheWrites: UsagePart | null = null): string | null {
+  if (measure === "tokens") return null;
+  const known = cacheWrites !== null && cacheWrites.tokens > 0 && cacheWrites.costUsd !== null;
+  return `${sumCoverage(sum)}${known ? ` Cache writes are ${partCost(cacheWrites)} of the total.` : ""}`;
 }
 
 /** Why a chart in the measure has nothing to draw, or null when it has:

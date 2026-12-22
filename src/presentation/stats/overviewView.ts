@@ -62,7 +62,8 @@ export interface OverviewView {
   /** Each agent's amount over the period, for the chart's legend. */
   legend: { agent: string; color: string; amount: string }[];
   lists: TopListView[];
-  coverage: string;
+  /** Null when there is nothing to say of the figures. */
+  coverage: string | null;
   /** What shows where the chart could not be loaded. */
   chartError: string;
 }

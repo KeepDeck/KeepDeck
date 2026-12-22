@@ -148,7 +148,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     ],
     lists: [list("Teams", teams, deck, calendar.last, noUsage), list("Models", models, deck, calendar.last, noUsage)],
     badges: over || awards === null ? null : badgesView(awards.found.awards),
-    notes: [measureNote(sum, measure, { cacheReads: true }), ...(teams.found.someInferred ? [TEAM_NOTE] : [])],
+    notes: [measureNote(sum, measure), teams.found.someInferred ? TEAM_NOTE : null].filter((note) => note !== null),
   };
 }
 

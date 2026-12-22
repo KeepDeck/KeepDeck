@@ -128,8 +128,8 @@ describe("Overview's lists and legend", () => {
 });
 
 describe("Overview's foot", () => {
-  it("says what the tokens count, or where the money comes from and what it leaves out", () => {
-    expect(view({ sum: MIXED }).coverage).toBe("Tokens count input, output and cache writes.");
+  it("says where the money comes from and what it leaves out, and nothing of tokens", () => {
+    expect(view({ sum: MIXED }).coverage).toBeNull();
     expect(view({ sum: MIXED, measure: "spend" }).coverage).toMatch(/^Costs are estimated .*“\+” leaves them out\.$/);
   });
 });

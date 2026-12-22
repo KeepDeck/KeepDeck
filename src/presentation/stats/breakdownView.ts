@@ -227,10 +227,10 @@ export function breakdownView(
     rows: listView(inOrder(table.found.groups, order), null)
       .flatMap((row) => (row.open && opened !== null ? [row, ...listView(opened.found.groups, row.key)] : [row])),
     notes: [
-      measureNote(totals.found.sum, measure, { cacheReads: true, cacheWrites: totals.found.sum.classes.cacheWrites }),
-      ...(perModelSince === null ? [] : [perModelNote(formatDays(perModelSince, perModelSince, "–", today), measure)]),
-      ...(someInferred ? [TEAM_NOTE] : []),
-    ],
+      measureNote(totals.found.sum, measure, totals.found.sum.classes.cacheWrites),
+      perModelSince === null ? null : perModelNote(formatDays(perModelSince, perModelSince, "–", today), measure),
+      someInferred ? TEAM_NOTE : null,
+    ].filter((note) => note !== null),
   };
 }
 

@@ -1,5 +1,6 @@
 import { shellLine } from "../../domain/mcp/shellLine";
 import { formatLocalDay, formatStep } from "../format";
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 import type { UsageBackupKind } from "../../ipc/generated/usage/UsageBackupKind";
 
@@ -24,9 +25,10 @@ function kindWords(kind: UsageBackupKind): string {
   }
 }
 
-/** The copies the usage history can go back to, or null for none. */
-export function backupsView(backups: readonly UsageBackup[]): BackupsView | null {
-  if (backups.length === 0) return null;
+/** The copies the usage history can go back to: only while something is wrong
+ * with it, for nobody looks for them otherwise. Null for none to show. */
+export function backupsView(backups: readonly UsageBackup[], status: LedgerStatus | null): BackupsView | null {
+  if (backups.length === 0 || status === null || status.trouble === null) return null;
   return {
     title: `Backups of your usage history (${backups.length})`,
     hint: "To go back to one, quit KeepDeck, run its command in Terminal and open KeepDeck again. The history you have now is kept beside it.",
