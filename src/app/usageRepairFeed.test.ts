@@ -57,7 +57,7 @@ function harness() {
         return Promise.resolve(core.suspects?.map(session) ?? null);
       },
       check({ id }, files) {
-        expect(files).toEqual([file(id)]);
+        expect(files).toEqual(id === core.broken ? [] : [file(id)]);
         steps.push(`check ${id}`);
         return Promise.resolve();
       },
@@ -140,12 +140,21 @@ describe("looking for what was counted twice", () => {
     expect(h.steps()).toEqual(["suspects", "check a"]);
   });
 
-  it("goes on behind a session whose files cannot be read, and does not try it without end", async () => {
+  it("tells of a session whose files cannot be read that there are none, and goes on", async () => {
     const h = harness();
     h.core.broken = "a";
+    await h.started();
+    expect(h.steps()).toEqual(["suspects", "check a", "check b"]);
+    await h.feed.apply([pick("a")]);
+    expect(h.steps()).toEqual(["apply with a", "check a"]);
+    expect(h.feed.getSnapshot().last?.outcome).toBe(DONE);
+  });
+
+  it("does not look without end where the core goes on asking for it", async () => {
+    const h = harness();
     h.core.repairs = repairsOf({ checking: true });
     await h.started();
-    expect(h.steps()).toEqual(["suspects", "check b"]);
+    h.steps();
     await h.news();
     expect(h.steps()).toEqual([]);
   });
@@ -190,7 +199,7 @@ describe("deciding", () => {
     h.steps();
     await h.feed.apply([{ kind: "decided", id: 4 }]);
     await h.feed.undo([4]);
-    expect(h.steps()).toEqual(["apply with k", "check k", "undo 4", "check k"]);
+    expect(h.steps()).toEqual(["apply with ", "check k", "undo 4", "check k"]);
   });
 
   it("keeps without reading any file first", async () => {

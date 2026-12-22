@@ -84,13 +84,20 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     return queue;
   }
 
+  /** Files that cannot be read prove nothing, and stop nothing else. */
+  async function read(session: UsageSession): Promise<UsageSessionFile[]> {
+    try {
+      return await files(session);
+    } catch (error) {
+      log.warn("web:usage", `no files of a session to look through for double counts: ${errorMessage(error)}`);
+      return [];
+    }
+  }
+
   async function lookThrough(sessions: readonly UsageSession[]): Promise<void> {
     for (const session of sessions) {
       if (disposed) return;
-      // One whose files cannot be read keeps no other from being checked.
-      await files(session)
-        .then((read) => doors.check(session, read))
-        .catch((error: unknown) => log.warn("web:usage", `a session was not looked through for double counts: ${errorMessage(error)}`));
+      await doors.check(session, await read(session));
     }
     publish({ repairs: await doors.list() });
   }
@@ -112,7 +119,7 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
 
   /** The figures of the lines move with the ledger. A session can come to
    * need another look without a decision made here: another KeepDeck may have
-   * made one. One that could not be looked through is not tried without end. */
+   * made one. Where that look does not come about, it is not tried without end. */
   function heard(): void {
     lookIfDue();
     if (snapshot.repairs === null || listing) return;
@@ -161,10 +168,11 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
       });
     },
     apply(picks) {
-      const sessions = distinct(picks.flatMap((pick) => (pick.kind === "offered" ? [pick.session] : decidedIn([pick.id]))));
-      return decide("apply", sessions, async () => {
+      const offered = distinct(picks.flatMap((pick) => (pick.kind === "offered" ? [pick.session] : [])));
+      const decided = decidedIn(picks.flatMap((pick) => (pick.kind === "decided" ? [pick.id] : [])));
+      return decide("apply", distinct([...offered, ...decided]), async () => {
         const anew: UsageSessionFiles[] = [];
-        for (const session of sessions) anew.push({ session, files: await files(session) });
+        for (const session of offered) anew.push({ session, files: await read(session) });
         return doors.apply(picks, anew);
       });
     },
