@@ -64,7 +64,7 @@ const lastOpened = (key: string, opening: Opening = {}) => opened(LAST_LIFE.life
 /** Task-1 at 1@9 opened, with `fields` of its details in place of what the
  * board read: a log or a thread no published life holds. */
 function read(fields: Partial<TaskDetails>, opening: Opening = {}) {
-  const base: TaskDetails = { uid: "uid-1", id: "task-1", body: "Two pages.", bodyV: 2, comments: [], briefs: [], log: [] };
+  const base: TaskDetails = { uid: "uid-1", id: "task-1", body: "Two pages.", bodyV: 2, comments: [], briefs: [], log: [], handover: null };
   return opened(1, 9, "task-1", { ...opening, details: { ...base, ...fields } }).panel;
 }
 

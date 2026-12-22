@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::domain::change::TaskChange;
 use crate::domain::machine::{Condition, NotSaved};
 use crate::domain::model::{RelationKind, RelationTag, TaskLogEntry, TaskStatus};
-use crate::domain::support::{blocks, board, epic, in_status, link, relation, task};
+use crate::domain::support::{apply, blocks, board, epic, held, impl1, in_status, lead, link, moves, relation, task};
 
 /// What the page holds of a held board, applied to as the page applies.
 #[derive(Debug, PartialEq)]
@@ -20,6 +21,7 @@ struct Page {
     comments: BTreeMap<String, Vec<TaskComment>>,
     briefs: BTreeMap<String, Vec<TaskBrief>>,
     bodies: BTreeMap<String, String>,
+    handovers: BTreeMap<String, Option<Handover>>,
 }
 
 impl Page {
@@ -35,12 +37,14 @@ impl Page {
             comments: BTreeMap::new(),
             briefs: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            handovers: BTreeMap::new(),
         };
         for task in shown.board.tasks() {
             page.logs.insert(task.uid.clone(), task.log.iter().map(LogChange::of).collect());
             page.comments.insert(task.uid.clone(), task.comments.clone());
             page.briefs.insert(task.uid.clone(), task.briefs.clone());
             page.bodies.insert(task.uid.clone(), task.body.clone());
+            page.handovers.insert(task.uid.clone(), handover_of(task));
         }
         page
     }
@@ -53,6 +57,7 @@ impl Page {
             self.comments.remove(uid);
             self.briefs.remove(uid);
             self.bodies.remove(uid);
+            self.handovers.remove(uid);
         }
         for view in &changes.changed {
             self.tasks.insert(view.head.uid.clone(), view.clone());
@@ -65,7 +70,8 @@ impl Page {
             self.logs.insert(uid.clone(), Vec::new());
             self.comments.insert(uid.clone(), Vec::new());
             self.briefs.insert(uid.clone(), Vec::new());
-            self.bodies.insert(uid, String::new());
+            self.bodies.insert(uid.clone(), String::new());
+            self.handovers.insert(uid, None);
         }
         for team in &changes.teams_gone {
             self.teams.remove(team);
@@ -78,6 +84,7 @@ impl Page {
             splice(self.logs.entry(log.task.clone()).or_default(), log);
         }
         for details in &changes.details {
+            self.handovers.insert(details.task.clone(), details.handover.clone());
             if let Some(body) = &details.body {
                 self.bodies.insert(details.task.clone(), body.clone());
             }
@@ -187,6 +194,24 @@ fn history_is_sent_from_where_it_starts_to_differ_from_what_was_shown() {
     let dropped = was.changes(&shown(with(vec![comment(1, "a")]), 2, Some(&was)));
     let tail = dropped.details[0].comments.clone().expect("the thread changed");
     assert_eq!((tail.from, tail.entries), (1, vec![]), "a comment the page was shown, gone");
+}
+
+#[test]
+fn a_move_that_changes_only_the_last_hand_in_sends_it_and_a_new_title_does_not() {
+    let mut review = held(TaskStatus::InProgress, Some("impl-1"));
+    moves(&mut review, 20, &impl1(), TaskStatus::Review);
+    let mut accepted = review.clone();
+    moves(&mut accepted, 30, &lead(), TaskStatus::Done);
+    let mut renamed = review.clone();
+    apply(&mut renamed, 30, &lead(), TaskChange::Title { to: "Renamed".into() });
+
+    let was = shown(review.clone(), 1, None);
+    let details = was.changes(&shown(accepted.clone(), 2, Some(&was))).details;
+    let handover = handover_of(accepted.find("task-1").unwrap());
+    assert!(handover.as_ref().is_some_and(|it| it.then.is_some()), "accepted");
+    assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, handover }]);
+    assert!(was.changes(&shown(renamed, 2, Some(&was))).details.is_empty());
+    carried(&[held(TaskStatus::InProgress, Some("impl-1")), review, accepted], &[1, 2]);
 }
 
 #[test]

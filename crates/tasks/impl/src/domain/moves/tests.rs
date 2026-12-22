@@ -1,41 +1,13 @@
 //! Every move here is written by the board's own transition or handover;
 //! only an older build's entry is made by hand.
 
-use std::sync::Arc;
-
 use super::super::board::Board;
-use super::super::change::{transition, Context, TaskChange};
+use super::super::change::TaskChange;
 use super::super::model::{Actor, TaskStatus};
-use super::super::support::{agent, board, impl1, lead, roster, task};
-use super::super::transfer::{transfer_task, TeamName, TransferTeams};
+use super::super::support::{agent, apply, assigns, hands_over, held, impl1, lead, moves, task};
 use super::*;
 
 use TaskStatus::{Backlog, Blocked, InProgress, Review, Todo};
-
-/// A board of task-1 alone, in `status`, held by `assignee`.
-fn held(status: TaskStatus, assignee: Option<&str>) -> Board {
-    board(vec![Task { status, assignee: assignee.map(str::to_owned), ..task("task-1") }], vec![])
-}
-
-fn apply(board: &mut Board, at: i64, actor: &Actor, change: TaskChange) {
-    let roster = roster();
-    let task = Arc::clone(board.find("task-1").unwrap());
-    transition(board, &task, &change, actor, Context { roster: &roster, at }).expect("changed");
-}
-
-fn moves(board: &mut Board, at: i64, actor: &Actor, to: TaskStatus) {
-    apply(board, at, actor, TaskChange::Status { to });
-}
-
-fn assigns(board: &mut Board, at: i64, assignee: &str) {
-    apply(board, at, &lead(), TaskChange::Assign { assignee: Some(assignee.into()) });
-}
-
-fn hands_over(board: &mut Board, at: i64) {
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let task = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(board, &task, &teams, &lead(), at).expect("handed over");
-}
 
 /// The kind of each move in task-1's log, oldest first.
 fn kinds(board: &Board) -> Vec<MoveKind> {

@@ -15,6 +15,7 @@ use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blocke
 use super::board::{keys, Board, EpicProgress, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
+use super::handover::{handover_of, Handover};
 use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
@@ -524,7 +525,7 @@ pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: 
 }
 
 /// What a task a person has open shows beyond its view: its brief, thread,
-/// earlier briefs and log, with its uid — the page follows the task it has
+/// earlier briefs, log and last hand-in, with its uid — the page follows the task it has
 /// open by uid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +538,7 @@ pub struct TaskDetails {
     pub comments: Vec<TaskComment>,
     pub briefs: Vec<TaskBrief>,
     pub log: Vec<LogChange>,
+    pub handover: Option<Handover>,
 }
 
 impl TaskDetails {
@@ -549,6 +551,7 @@ impl TaskDetails {
             comments: task.comments.clone(),
             briefs: task.briefs.clone(),
             log: task.log.iter().map(LogChange::of).collect(),
+            handover: handover_of(task),
         }
     }
 }

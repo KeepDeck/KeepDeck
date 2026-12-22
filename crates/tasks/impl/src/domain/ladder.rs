@@ -4,6 +4,9 @@
 //! notwithstanding — the board is theirs to correct — but for the family's
 //! rule, which binds everyone ([`super::family::epic_move_problem`]).
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::board::{keys, Board};
 use super::change::{entry, logged, manages_board, on_team};
 use super::family::epic_move_problem;
@@ -51,7 +54,9 @@ fn edge(from: TaskStatus, to: TaskStatus) -> Option<Who> {
 }
 
 /// What a move between two statuses was, whoever made it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
 pub enum MoveKind {
     /// Into todo, from the backlog or from work begun or held up.
     Queue,

@@ -232,6 +232,8 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
       comments: spliced(task.comments, mine?.comments),
       briefs: spliced(task.briefs, mine?.briefs),
       log: spliced(task.log, delta.log.find((tail) => tail.task === uid)),
+      // Told whole with any change of the details, and only then.
+      handover: mine ? mine.handover : task.handover,
     };
   }
 

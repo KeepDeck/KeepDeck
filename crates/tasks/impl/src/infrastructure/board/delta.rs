@@ -14,6 +14,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::board::Board;
+use crate::domain::handover::{handover_of, Handover};
 use crate::domain::log::LogChange;
 use crate::domain::machine::Saving;
 use crate::domain::model::{Task, TaskBrief, TaskComment};
@@ -54,8 +55,8 @@ pub struct Changes {
     /// Each task's log, from the place it starts to differ — what the
     /// notifications are raised from.
     pub log: Vec<Tail<LogChange>>,
-    /// Each task's brief, comments and earlier briefs that changed — what an
-    /// open task shows.
+    /// Each task's brief, comments, earlier briefs and last hand-in, when one
+    /// of them changed — what an open task shows.
     pub details: Vec<Details>,
     /// How the board stands with its store, when that changed.
     pub saving: Option<Saving>,
@@ -80,8 +81,9 @@ pub struct Tail<T> {
     pub entries: Vec<T>,
 }
 
-/// What changed of a task's details: its brief, when it did, and its thread
-/// and earlier briefs from where they start to differ.
+/// What changed of a task's details: its brief, when it did, its thread and
+/// earlier briefs from where they start to differ, and its last hand-in as it
+/// stands — changed or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -91,6 +93,7 @@ pub struct Details {
     pub body: Option<String>,
     pub comments: Option<Tail<TaskComment>>,
     pub briefs: Option<Tail<TaskBrief>>,
+    pub handover: Option<Handover>,
 }
 
 /// A held board as the page was shown it: what the next changes are counted
@@ -172,8 +175,10 @@ fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
     let body = (was.map_or("", |was| was.body.as_str()) != now.body).then(|| now.body.clone());
     let comments = tail(&now.uid, was.map_or(&[][..], |was| &was.comments), &now.comments);
     let briefs = tail(&now.uid, was.map_or(&[][..], |was| &was.briefs), &now.briefs);
-    if body.is_some() || comments.is_some() || briefs.is_some() {
-        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs });
+    let handover = handover_of(now);
+    let handed = handover != was.and_then(handover_of);
+    if body.is_some() || comments.is_some() || briefs.is_some() || handed {
+        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs, handover });
     }
 }
 

@@ -46,8 +46,8 @@ teamsGone: Array<string>,
  */
 log: Array<Tail<LogChange>>,
 /**
- * Each task's brief, comments and earlier briefs that changed — what an
- * open task shows.
+ * Each task's brief, comments, earlier briefs and last hand-in, when one
+ * of them changed — what an open task shows.
  */
 details: Array<Details>,
 /**
