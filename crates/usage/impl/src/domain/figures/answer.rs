@@ -131,7 +131,13 @@ impl<'a> Asked<'a> {
                     Some(since) => Some(shared.known.date(since)?),
                     None => None,
                 };
-                Found::Groups { groups, rest, comparable: is_comparable(&self.spans, self.began()), per_model_since }
+                Found::Groups {
+                    groups,
+                    rest,
+                    comparable: is_comparable(&self.spans, self.began()),
+                    per_model_since,
+                    some_inferred: *by == By::Team && grouping.has_inferred(),
+                }
             }
             Question::Timeline { step, measure, .. } => {
                 Found::Timeline { steps: timeline(*step, current, *measure, self.rows(current), self.zone)? }
@@ -334,6 +340,67 @@ mod tests {
         let Found::Rhythm(rhythm) = answer.found else { panic!() };
         assert_eq!(rhythm.weekdays.iter().map(|sum| sum.tokens).collect::<Vec<_>>(), [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!((rhythm.hours[9].tokens, rhythm.busiest.map(|busiest| busiest.day)), (3.0, Some(date(22))));
+    }
+
+    /// The first three groups of this week, and what the rest is.
+    fn first_three(by: By) -> Question {
+        Question::Groups { by, within: None, span: this_week(), scope: None, measure: Measure::Tokens, list: List::Top { n: 3 }, compare: false }
+    }
+
+    #[test]
+    fn all_that_is_asked_of_a_week_adds_up_to_the_same() {
+        let row = |day, on: &str, team, count| {
+            let row = used(at(day, 9, 0), count);
+            in_pane("", team, Entry { model: Some(model("p", on, None)), ..row })
+        };
+        let figures = figures(vec![
+            row(20, "a", Team::None, 100.0),
+            row(21, "a", recorded("a", "A"), 16.0),
+            row(21, "b", recorded("b", "B"), 8.0),
+            row(22, "c", recorded("c", "C"), 4.0),
+            row(22, "d", Team::None, 2.0),
+            row(22, "e", Team::Unknown, 1.0),
+        ]);
+        let questions = [
+            totals(this_week(), None),
+            first_three(By::Model),
+            first_three(By::Team),
+            Question::Rhythm { span: this_week(), measure: Measure::Tokens },
+            days(Period::Weeks { count: 18 }, None),
+        ];
+        let reply = answer(&figures, &questions, now(), &utc()).unwrap();
+        let tokens = |answer: &Answer| match &answer.found {
+            Found::Totals { sum, .. } => sum.tokens,
+            Found::Groups { groups, rest, .. } => {
+                let rest = rest.as_ref().expect("two are not shown");
+                assert_eq!((groups.len(), rest.groups, rest.sum.tokens), (3, 2, 3.0));
+                groups.iter().map(|group| group.sum.tokens).sum::<f64>() + rest.sum.tokens
+            }
+            Found::Rhythm(rhythm) => {
+                let hours: f64 = rhythm.hours.iter().map(|sum| sum.tokens).sum();
+                assert_eq!(hours, 31.0);
+                rhythm.weekdays.iter().map(|sum| sum.tokens).sum()
+            }
+            Found::Timeline { steps } => steps.iter().filter(|step| step.day >= date(21)).map(|step| step.sum.tokens).sum(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(reply.answers.iter().map(tokens).collect::<Vec<_>>(), [31.0; 5]);
+    }
+
+    #[test]
+    fn a_grouping_by_team_says_that_one_is_inferred_also_when_it_is_not_shown() {
+        let row = |team, count| in_pane("", team, used(at(21, 9, 0), count));
+        let inferred = |last: Team, question| {
+            let rows = vec![row(recorded("a", "A"), 9.0), row(recorded("b", "B"), 8.0), row(recorded("c", "C"), 7.0), row(Team::None, 2.0), row(last, 1.0)];
+            match asked(&figures(rows), question).found {
+                Found::Groups { groups, some_inferred, .. } => (groups.len(), some_inferred),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(inferred(filled("D"), first_three(By::Team)), (3, true));
+        assert_eq!(inferred(filled("A"), first_three(By::Team)), (4, true), "it joined the recorded one");
+        assert_eq!(inferred(Team::Unknown, first_three(By::Team)), (3, false));
+        assert_eq!(inferred(filled("D"), first_three(By::Agent)), (1, false), "nothing is said of teams there");
     }
 
     #[test]

@@ -214,11 +214,10 @@ describe("the notes under the table", () => {
     expect(notes("tokens", null)).toEqual([]);
   });
 
-  it("say under teams that some are inferred, only if one is", () => {
-    const notes = (...provenances: ("recorded" | "inferred" | "mixed")[]) =>
-      view({ dimension: "team", groups: { team: provenances.map((provenance, at) => teamGroup(`t${at}`, tokens(1), { provenance })) } }).notes.slice(1);
-    expect(notes("recorded", "recorded")).toEqual([]);
-    for (const how of ["inferred", "mixed"] as const) expect(notes("recorded", how)).toEqual([expect.stringContaining("are inferred from the session journal")]);
+  it("say under teams that some are inferred, if the answer does", () => {
+    const notes = (someInferred: boolean) => view({ dimension: "team", found: { someInferred } }).notes.slice(1);
+    expect(notes(false)).toEqual([]);
+    expect(notes(true)).toEqual([expect.stringContaining("are inferred from the session journal")]);
   });
 });
 

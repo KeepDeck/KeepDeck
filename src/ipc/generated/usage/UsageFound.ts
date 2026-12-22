@@ -18,4 +18,9 @@ comparable: boolean,
  * By model, the day since when usage is booked per model, if some of
  * this is older: a session then stood under one model as a whole.
  */
-perModelSince: CalendarDate | null, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };
+perModelSince: CalendarDate | null, 
+/**
+ * By team, whether that of some of this usage was inferred, the
+ * rest's too.
+ */
+someInferred: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };

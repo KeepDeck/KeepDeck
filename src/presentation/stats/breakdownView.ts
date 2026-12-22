@@ -158,7 +158,7 @@ export function breakdownView(
 ): BreakdownView {
   const { workspace, deck, agents, colors, now } = input;
   const { measure, span, by } = table.question;
-  const { comparable, perModelSince } = table.found;
+  const { comparable, perModelSince, someInferred } = table.found;
   const today = totals.last;
   const naming = { workspaces: workspaceNames(menu.found.workspaces.map((line) => line.workspace), deck, today), agents, today };
   const order = comparable ? input.order : "amount";
@@ -229,7 +229,7 @@ export function breakdownView(
     notes: [
       measureNote(totals.found.sum, measure, { cacheReads: true, cacheWrites: totals.found.sum.classes.cacheWrites }),
       ...(perModelSince === null ? [] : [perModelNote(formatDays(perModelSince, perModelSince, "–", today), measure)]),
-      ...(table.found.groups.some(({ of }) => of.kind === "team" && of.provenance !== "recorded") ? [TEAM_NOTE] : []),
+      ...(someInferred ? [TEAM_NOTE] : []),
     ],
   };
 }
