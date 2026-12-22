@@ -38,7 +38,7 @@ import {
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
-import { usageTeamsKnown } from "../ipc/usageLedger";
+import { usageAsk, usageTeamsKnown } from "../ipc/usageLedger";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -146,8 +146,10 @@ import { createLimitsIntake } from "./limitsIntake";
 import { createNoticeCarrier } from "./noticeCarrier";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
+import { createUsageFeed } from "./usageFeed";
 import {
   getUsageHistorySnapshot,
+  getUsageRev,
   subscribeUsageHistory,
 } from "./usageHistoryManager";
 import { armRefusals } from "./armRefusals";
@@ -433,6 +435,10 @@ export function createAppRuntime(
   // panes' sessions say of them on its way there.
   const limits = createLimitsFeed(limitsSubscribe);
   const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
+  const usageFeed = createUsageFeed({
+    ask: usageAsk,
+    ledger: { rev: getUsageRev, subscribe: subscribeUsageHistory },
+  });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
@@ -792,6 +798,7 @@ export function createAppRuntime(
     statusTracker,
     sessionIndex,
     limits,
+    usageFeed,
     logger,
     clipboard,
     shell,

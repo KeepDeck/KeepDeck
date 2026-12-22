@@ -10,10 +10,10 @@ import { createUsageHistoryManager } from "./usageHistoryManager";
 const NOW = 1_800_000_000_000;
 
 function harness() {
-  // The rows go by what is told, never by the state's number.
-  let tell: (told: Omit<UsageLedgerTold, "rev">) => void = () => {};
+  // Each case that is about the state's number says it.
+  let tell: (told: Omit<UsageLedgerTold, "rev"> & { rev?: number }) => void = () => {};
   const subscribe = vi.fn((onTold: (told: UsageLedgerTold) => void) => {
-    tell = (told) => onTold({ ...told, rev: 0 });
+    tell = (told) => onTold({ rev: 1, ...told });
     return Promise.resolve();
   });
   const manager = createUsageHistoryManager(subscribe);
@@ -21,7 +21,7 @@ function harness() {
   const all = (rows: UsageRow[], over: { complete?: boolean; perModelSince?: number | null } = {}) =>
     tell({ status: statusOf(), change: { kind: "all", rows, complete: true, perModelSince: null, ...over } });
   const changed = (...rows: UsageRow[]) => tell({ status: statusOf(), change: { kind: "rows", rows } });
-  return { manager, subscribe, all, changed, tell: (told: Omit<UsageLedgerTold, "rev">) => tell(told) };
+  return { manager, subscribe, all, changed, tell: (told: Parameters<typeof tell>[0]) => tell(told) };
 }
 
 describe("usageHistoryManager", () => {
@@ -50,6 +50,27 @@ describe("usageHistoryManager", () => {
     expect(manager.getSnapshot()).toMatchObject({ ready: true, complete: true, status: { trouble: null } });
     all([], { complete: false });
     expect(manager.getSnapshot().complete).toBe(false);
+  });
+
+  it("tells which state its figures are answered from, also when no row changed", () => {
+    const { manager, tell } = harness();
+    const heard = vi.fn();
+    manager.subscribe(heard);
+    expect(manager.getRev()).toBe(0);
+    tell({ status: statusOf(), change: null, rev: 4 });
+    expect(manager.getRev()).toBe(4);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the same status for as long as the ledger stands the same way", () => {
+    const { manager, tell, changed } = harness();
+    tell({ status: statusOf({ delayed: 2 }), change: null });
+    const { status } = manager.getSnapshot();
+    changed(usageEvent());
+    tell({ status: statusOf({ delayed: 2 }), change: null });
+    expect(manager.getSnapshot().status).toBe(status);
+    tell({ status: statusOf(), change: null });
+    expect(manager.getSnapshot().status).toEqual(statusOf());
   });
 
   it("says that the ledger is not heard when its channel cannot be opened", async () => {

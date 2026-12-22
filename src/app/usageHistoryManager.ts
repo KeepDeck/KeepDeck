@@ -12,7 +12,8 @@ export interface UsageHistorySnapshot {
    * {@link UsageLedger}): a new view per change of the rows, never an array
    * copy. */
   ledger: UsageLedger;
-  /** How the ledger stands; null until it said. */
+  /** How the ledger stands; null until it said. The same object for as long
+   * as it stands the same way. */
   status: LedgerStatus | null;
   /**
    * Whether `ledger.events` covers everything the ledger ever recorded.
@@ -55,6 +56,7 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
     complete: false,
     perModelSince: null,
   };
+  let rev = 0;
   let subscribed: Promise<void> | null = null;
   const listeners = new Set<() => void>();
 
@@ -69,8 +71,10 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
     events[at] = row;
   }
 
-  function hear({ status, change }: UsageLedgerTold): void {
-    const ready = snapshot.ready || change !== null || status.trouble !== null;
+  function hear({ status: told, rev: now, change }: UsageLedgerTold): void {
+    rev = now;
+    const ready = snapshot.ready || change !== null || told.trouble !== null;
+    const status = JSON.stringify(told) === JSON.stringify(snapshot.status) ? snapshot.status : told;
     if (change === null) return publish({ ready, status });
     if (change.kind === "all") {
       events = [];
@@ -91,6 +95,9 @@ export function createUsageHistoryManager(subscribeLedger: SubscribeUsage) {
       return subscribed;
     },
     getSnapshot: () => snapshot,
+    /** The state of the ledger its figures are answered from now, a later one
+     * with a higher number; 0 before there is any. */
+    getRev: () => rev,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -105,4 +112,5 @@ const manager = createUsageHistoryManager(usageSubscribe);
 
 export const initUsageHistory = manager.init;
 export const getUsageHistorySnapshot = manager.getSnapshot;
+export const getUsageRev = manager.getRev;
 export const subscribeUsageHistory = manager.subscribe;

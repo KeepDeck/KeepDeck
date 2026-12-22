@@ -21,6 +21,7 @@ import type { SettingsWrite } from "./useSettings";
 // Runtime parts, built for real.
 export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatusTracker";
 export { createLimitsFeed } from "./limitsFeed";
+export { createUsageFeed } from "./usageFeed";
 export { createPaneUsage, type PaneUsageStore } from "./paneUsage";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
 export { createNotificationCenter, type NotificationCenter, type NotifyInput } from "./notificationCenter";

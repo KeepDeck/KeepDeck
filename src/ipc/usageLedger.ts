@@ -5,6 +5,8 @@ import type { KnownTeams } from "./generated/usage/KnownTeams";
 import type { LedgerChange } from "./generated/usage/LedgerChange";
 import type { LedgerTold } from "./generated/usage/LedgerTold";
 import type { UsageBackup } from "./generated/usage/UsageBackup";
+import type { UsageQuestion } from "./generated/usage/UsageQuestion";
+import type { UsageReply } from "./generated/usage/UsageReply";
 
 /** What the ledger tells: how it stands, and what of its rows changed. */
 export type UsageLedgerTold = Omit<LedgerTold, "change"> & { change: RowsRead<LedgerChange> | null };
@@ -42,6 +44,12 @@ export async function usageBookCalls(reports: readonly CallReport[]): Promise<vo
  * cannot tell. */
 export function usageSince(agent: string, sessionId: string, seen: number): Promise<number | null> {
   return invoke<number | null>("usage_since", { agent, sessionId, seen });
+}
+
+/** The figures asked for, all from one state of the ledger; null while it is
+ * not loaded. */
+export function usageAsk(questions: readonly UsageQuestion[]): Promise<UsageReply | null> {
+  return invoke<UsageReply | null>("usage_ask", { questions });
 }
 
 /** The copies the history can go back to, each with the command that does it. */
