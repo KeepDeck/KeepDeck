@@ -34,7 +34,7 @@ describe("the week on show", () => {
     const past = shown({ measure: "tokens", answer: LAST_WEEK, comparison });
     expect(past.nav).toMatchObject({ label: "Dec 14 – Dec 20", newer: { week: null }, older: { week: ordinal("2026-12-07") } });
     expect(past.headline).toEqual({ label: "Tokens that week", value: "1k", change: { text: "↓ 50%", tone: "flat" }, caption: "vs the week before" });
-    const oldest = shown({ answer: { first: "2026-12-07", last: "2026-12-13", week: { monday: "2026-12-07", over: true, before: null } } });
+    const oldest = shown({ answer: { first: "2026-12-07", last: "2026-12-13", week: { monday: "2026-12-07", over: true, before: null, after: "2026-12-14" } } });
     expect(oldest.nav).toMatchObject({ newer: { week: ordinal("2026-12-14") }, older: null });
   });
 
@@ -185,7 +185,7 @@ describe("the teams and models of a week", () => {
 
   it("say the year of days that are not of this one, also in a week that is not", () => {
     const days = { first: "2025-12-01", last: "2025-12-21" };
-    const answer = { first: "2025-12-15", last: days.last, week: { monday: "2025-12-15", over: true, before: null } };
+    const answer = { first: "2025-12-15", last: days.last, week: { monday: "2025-12-15", over: true, before: null, after: "2025-12-22" } };
     const team = ["T1", "T2"].map((id) => teamGroup(id, sum, { name: "Core", ...days }));
     const sources = shown({ answer, groups: { team } }).lists[0]?.rows.map((row) => row.source);
     expect(sources?.map((source) => source?.includes("1 to 21 Dec 2025"))).toEqual([true, true]);

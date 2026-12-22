@@ -84,7 +84,7 @@ pub fn spans(period: Period, now: i64, began: Option<i64>, zone: &Zone) -> Optio
             Some(Spans { current: Span { from, to: now }, prior: None })
         }
         Period::Week { of } => {
-            let Week { monday, over } = week(of, now, zone)?;
+            let Week { monday, over, .. } = week(of, now, zone)?;
             if !over {
                 return up_to_now(now, today, monday, WEEK_DAYS, zone);
             }
@@ -112,6 +112,9 @@ pub struct Week {
     pub monday: Day,
     /// It is not the one of `now`.
     pub over: bool,
+    /// The Monday of the week after; none when that is the one of `now`, and
+    /// none for that one.
+    pub after: Option<Day>,
 }
 
 impl Week {
@@ -128,7 +131,8 @@ pub fn week(of: Option<Date>, now: i64, zone: &Zone) -> Option<Week> {
         Some(Date(day)) => day.monday()?.min(this),
         None => this,
     };
-    Some(Week { monday, over: monday < this })
+    let after = monday.plus(WEEK_DAYS).filter(|next| *next < this);
+    Some(Week { monday, over: monday < this, after })
 }
 
 /// The last instant, so many `days` from `today`, that the clock has come to
@@ -353,10 +357,12 @@ mod tests {
         let utc = zone("UTC");
         let now = moment(&utc, day(2026, 12, 22), (9, 0));
         let of = |named| week(Some(Date(named)), now, &utc).unwrap();
-        let (this, last) = (Week { monday: day(2026, 12, 21), over: false }, Week { monday: day(2026, 12, 14), over: true });
+        let this = Week { monday: day(2026, 12, 21), over: false, after: None };
+        let last = Week { monday: day(2026, 12, 14), over: true, after: None };
         assert_eq!(week(None, now, &utc), Some(this));
         assert_eq!([day(2026, 12, 14), day(2026, 12, 17), day(2026, 12, 20)].map(of), [last; 3]);
         assert_eq!([day(2026, 12, 21), day(2026, 12, 27), day(2026, 12, 28), day(2028, 1, 1)].map(of), [this; 4]);
+        assert_eq!([day(2026, 12, 13), day(2025, 12, 31)].map(|named| of(named).after), [Some(day(2026, 12, 14)), Some(day(2026, 1, 5))]);
     }
 
     #[test]

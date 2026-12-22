@@ -71,12 +71,6 @@ export function localDayNamed(date: string): LocalDayNumber {
   return day;
 }
 
-/** The Monday that opens the reader's calendar week containing `day`. */
-export function localWeekStart(day: LocalDayNumber): LocalDayNumber {
-  const mondayOffset = (new Date(day * DAY_MS).getUTCDay() + 6) % 7;
-  return shiftDay(day, -mondayOffset);
-}
-
 /** The start of the reader's clock hour containing `at`. Local, so a
  * half-hour zone's hours start on its own half hour. */
 export function localHourStart(at: number): number {

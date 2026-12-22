@@ -7,7 +7,6 @@ import {
   localDayNumber,
   localDayStart,
   localHourStart,
-  localWeekStart,
   nextStep,
   shiftDay,
   stepStart,
@@ -45,16 +44,6 @@ describe("the reader's calendar", () => {
       const start = localDayStart(day);
       expect(localDayNumber(start)).toBe(day);
       expect(localDayNumber(start - 1)).toBe(shiftDay(day, -1));
-    });
-  });
-
-  it("puts every day of a week on its Monday, Sunday included", () => {
-    inZone("Asia/Nicosia", () => {
-      const monday = localDayNumber(at("2026-11-09T09:00:00+02:00"));
-      const sunday = localDayNumber(at("2026-11-15T23:59:00+02:00"));
-      expect(localWeekStart(monday)).toBe(monday);
-      expect(localWeekStart(sunday)).toBe(monday);
-      expect(localWeekStart(shiftDay(sunday, 1) as LocalDayNumber)).toBe(shiftDay(monday, 7));
     });
   });
 

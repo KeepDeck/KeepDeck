@@ -170,7 +170,7 @@ describe("the notice of a week that is over", () => {
     askUsage(weekOver(1));
     askUsage(weekOver(2));
     expect(notify).toHaveBeenCalledTimes(1);
-    askUsage(weekOver(3, digest({ first: "2026-12-21", last: "2026-12-27", week: { monday: "2026-12-21", over: true, before: "2026-12-14" } })));
+    askUsage(weekOver(3, digest({ first: "2026-12-21", last: "2026-12-27", week: { monday: "2026-12-21", over: true, before: "2026-12-14", after: null } })));
     expect(notify).toHaveBeenCalledTimes(2);
     expect(digestShown.mock.calls).toEqual([[1, true], [2, true], [3, true]]);
   });

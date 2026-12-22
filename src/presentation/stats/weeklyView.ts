@@ -10,7 +10,7 @@ import { formatPct, formatShare, formatTokens, formatUsd } from "../usage/format
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
 import { achievementShare } from "./achievementCaptions";
 import { awardName } from "./awardNames";
-import { localDayNamed, localDayNumber, localWeekStart, shiftDay, type LocalDayNumber } from "./calendar";
+import { localDayNamed, localDayNumber } from "./calendar";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
@@ -133,7 +133,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     nav: {
       label: over ? weekDays(first, last) : `This week · ${formatToldStep(first, null)} – today`,
       older: week.before === null ? null : { week: localDayNamed(week.before) },
-      newer: over ? { week: weekAfter(week.monday, calendar.last) } : null,
+      newer: over ? { week: week.after === null ? null : localDayNamed(week.after) } : null,
       olderLabel: "Earlier week",
       newerLabel: "Later week",
     },
@@ -150,13 +150,6 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     badges: over || awards === null ? null : badgesView(awards.found.awards),
     notes: [measureNote(sum, measure, { cacheReads: true }), ...(teams.found.someInferred ? [TEAM_NOTE] : [])],
   };
-}
-
-/** The week that follows the one of `monday`: none by its day when that is
- * the one of `today`, which follows the calendar. */
-function weekAfter(monday: string, today: string): LocalDayNumber | null {
-  const next = shiftDay(localDayNamed(monday), 7);
-  return next === localWeekStart(localDayNamed(today)) ? null : next;
 }
 
 /** What was read back from the cache and what was written to it: the first

@@ -149,6 +149,9 @@ pub struct WeekAsked {
     /// The Monday of the week before; none when nothing in the ledger is
     /// older than this one.
     pub before: Option<Date>,
+    /// The Monday of the week after; none when that is the one that goes on,
+    /// and none for that one.
+    pub after: Option<Date>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]

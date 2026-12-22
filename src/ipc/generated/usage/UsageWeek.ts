@@ -10,4 +10,9 @@ over: boolean,
  * The Monday of the week before; none when nothing in the ledger is
  * older than this one.
  */
-before: CalendarDate | null, };
+before: CalendarDate | null, 
+/**
+ * The Monday of the week after; none when that is the one that goes on,
+ * and none for that one.
+ */
+after: CalendarDate | null, };

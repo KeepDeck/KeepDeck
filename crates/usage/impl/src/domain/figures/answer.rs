@@ -210,7 +210,7 @@ impl<'a> Asked<'a> {
         let week = week(of, self.now, self.zone)?;
         let older = self.figures.rows.first().is_some_and(|row| row.at < self.spans.current.from);
         let before = if older { Some(Date(week.before()?)) } else { None };
-        Some(WeekAsked { monday: Date(week.monday), over: week.over, before })
+        Some(WeekAsked { monday: Date(week.monday), over: week.over, before, after: week.after.map(Date) })
     }
 }
 
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn a_week_says_which_it_is_and_whether_there_is_one_before_it() {
+    fn a_week_says_which_it_is_and_which_are_beside_it() {
         let told = |rows: &[Entry], of: Option<i8>| {
             let answer = asked(&figures(rows.to_vec()), totals(Period::Week { of: of.map(date) }, None));
             let week = answer.week.expect("a week was asked for");
@@ -379,6 +379,8 @@ mod tests {
         assert_eq!(told(&rows, None), (date(21), false, Some(date(14)), date(21), date(22)));
         assert_eq!(told(&rows, Some(14)), (date(14), true, Some(date(7)), date(14), date(20)), "an empty week is one too");
         assert_eq!(told(&rows, Some(7)), (date(7), true, None, date(7), date(13)), "to the week of the first row and no further");
+        let after = |of| asked(&figures(Vec::new()), totals(Period::Week { of }, None)).week.unwrap().after;
+        assert_eq!([None, Some(date(14)), Some(date(7))].map(after), [None, None, Some(date(14))], "the one that goes on is asked for by no day");
         assert_eq!(told(&[], None).2, None);
         assert_eq!(told(&[used(at(23, 9, 0), 1.0)], None).2, None, "a row dated ahead");
         assert_eq!(told(&[used(at(21, 0, 0), 1.0)], None).2, None);
