@@ -190,8 +190,8 @@ impl Board {
     }
 
     /// Whether a task may be handed out or taken: waiting in `todo` with every
-    /// blocker resolved. The rule every answer's `issuable` and the start of a
-    /// task both ask — a todo task with an open blocker stays in its column
+    /// blocker resolved. The rule the page's `issuable` and the start of a
+    /// task both ask, whoever starts it — a todo task with an open blocker stays in its column
     /// with a mark, which is not the `blocked` status (that one is the
     /// assignee saying "I am waiting").
     pub fn issuable(&self, task: &Task) -> bool {

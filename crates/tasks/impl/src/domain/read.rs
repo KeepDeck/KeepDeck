@@ -18,6 +18,7 @@ use super::change::{manages_board, on_team};
 use super::create::{copy_plan, CopyPlan};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
 use super::hand_in::{hand_in_of, HandIn};
+use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
@@ -104,6 +105,7 @@ pub struct Row {
     pub author: String,
     pub blocked_by: Vec<String>,
     pub labels: Vec<String>,
+    /// Whether its reader may start it now ([`may_start`]).
     pub issuable: bool,
     /// How many artifacts it carries.
     #[ts(type = "number")]
@@ -162,6 +164,7 @@ pub struct Full {
     pub comments: Option<Vec<TaskComment>>,
     pub more: More,
     pub blocked_by: Vec<String>,
+    /// As a [`Row`]'s.
     pub issuable: bool,
     pub blockers: Vec<Blocker>,
     pub unblocks: Vec<String>,
@@ -221,8 +224,8 @@ fn progress(board: &Board, task: &Task) -> Option<EpicProgress> {
     (task.kind == TaskKind::Epic).then(|| EpicProgress::of(board.epic_counts(task)))
 }
 
-/// `task` as a list shows it.
-pub fn row(board: &Board, task: &Task) -> Row {
+/// `task` as a list shows it to `actor`.
+pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
     let progress = progress(board, task);
     Row {
         id: task.id.clone(),
@@ -236,15 +239,15 @@ pub fn row(board: &Board, task: &Task) -> Row {
         author: task.author.clone(),
         blocked_by: keys(board.blockers_of(task)),
         labels: task.labels.clone(),
-        issuable: board.issuable(task),
+        issuable: may_start(board, task, actor),
         artifacts: task.artifacts.len(),
         updated: task.updated,
         more: More::of(task),
     }
 }
 
-/// `task` whole.
-pub fn full(board: &Board, task: &Task) -> Full {
+/// `task` whole, as `actor` reads it.
+pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     let blockers = board.blockers_of(task);
     Full {
         id: task.id.clone(),
@@ -266,7 +269,7 @@ pub fn full(board: &Board, task: &Task) -> Full {
         comments: task.status.is_open().then(|| task.comments.clone()),
         more: More::of(task),
         blocked_by: blockers.iter().map(|blocker| blocker.id.clone()).collect(),
-        issuable: board.issuable(task),
+        issuable: may_start(board, task, actor),
         blockers: blockers.iter().map(|blocker| Blocker { id: blocker.id.clone(), status: blocker.status }).collect(),
         unblocks: keys(board.unblocks(task)),
         copied_from: board.copied_from(task).map(|source| match source {
@@ -311,7 +314,7 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filte
 
 /// The tasks of `team` that `filters` hold, as a list shows them.
 pub fn list(board: &Board, actor: &Actor, team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
-    Ok(matching(board, actor, team, filters)?.into_iter().map(|task| row(board, task)).collect())
+    Ok(matching(board, actor, team, filters)?.into_iter().map(|task| row(board, actor, task)).collect())
 }
 
 /// How many tasks stand in each open status, in ladder order.
@@ -343,7 +346,7 @@ pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefu
         return Err(ReadRefusal::ManagesNoBoard);
     }
     let counts = StatusCounts::of(board.tasks_of_team(team).map(|task| task.status));
-    let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, task)).collect();
+    let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, actor, task)).collect();
     Ok(Brief { board: OpenCounts(counts), waiting_on_you: waiting })
 }
 
@@ -482,7 +485,7 @@ pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landin
     }
     Ok(board
         .tasks_of_team(team)
-        .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, task), changed }))
+        .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, actor, task), changed }))
         .collect())
 }
 
@@ -533,7 +536,7 @@ pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: 
                 return None;
             }
             let matched = found.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
-            Some(Hit { row: row(board, task), matched, snippet: found.snippet.clone() })
+            Some(Hit { row: row(board, actor, task), matched, snippet: found.snippet.clone() })
         })
         .take(limit)
         .collect())

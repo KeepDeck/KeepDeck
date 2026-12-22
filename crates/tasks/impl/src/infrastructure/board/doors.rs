@@ -209,7 +209,7 @@ impl Registry {
                 let board = &reading.held.data;
                 let answer = match ask {
                     AgentRead::List { filters } => read::list(board, actor, team, filters).map(|tasks| AgentAnswer::List { tasks }),
-                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, task)) }),
+                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
                     AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
                     AgentRead::Since { mark } => {
                         let confirmed = &reading.held.confirmed;

@@ -109,7 +109,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         blockedBy: "Task ids this one waits on, comma-separated — same board only",
         artifacts: "Artifact ids to attach, comma-separated",
         labels: `Labels, comma-separated — at most ${caps.labels} words (lowercase, dashes between, ≤${caps.label} characters); "Copy Edit" is kept as copy-edit`,
-        status: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever runs the team's board moves it to todo",
+        status: "todo (default) | backlog — backlog parks it: on the board, not to be started until whoever runs the team's board moves it to todo",
         kind: "task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed",
         parent: "The epic to make it under (task-N), \"none\" or absent for none: an open epic of the team; a task, not an epic, goes under one",
       },
@@ -128,7 +128,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     list: {
-      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (can be started now: in todo with every blocker done or cancelled), artifacts (count), updated; an epic adds kind and progress (its tasks done, open, cancelled — counted, never stored), a task under an epic adds parent; kind=epic lists the epics alone, parent=<epic> an epic's tasks. ${MORE_NOTE}. Closed work (${closedOf(rules)}) only when you name it; task.search finds a task by its words`,
+      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (you can start it now: in todo with every blocker done or cancelled, and yours or the pool's — anyone's if you run the board), artifacts (count), updated; an epic adds kind and progress (its tasks done, open, cancelled — counted, never stored), a task under an epic adds parent; kind=epic lists the epics alone, parent=<epic> an epic's tasks. ${MORE_NOTE}. Closed work (${closedOf(rules)}) only when you name it; task.search finds a task by its words`,
       args: {
         status: `One or several statuses, comma-separated: ${rules.statuses.join(", ")}`,
       },
@@ -142,7 +142,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     get: {
-      title: `Read one task as it stands: its brief whole, its thread while it is open, blockers with their statuses, what it unblocks, issuable (can be started now), parent (its epic, or null), copiedFrom (the key it was copied from, "gone" if that task left the board, null if it is no copy) and copies. An epic adds progress (its tasks done, open, cancelled); its tasks themselves come from task.list parent=<epic> status=…, by the statuses you want. Progress is counted from its tasks each time: a change under an epic is the task's in task.since, not the epic's. ${MORE_NOTE} — a closed task's comments are there too`,
+      title: `Read one task as it stands: its brief whole, its thread while it is open, blockers with their statuses, what it unblocks, issuable (you can start it now), parent (its epic, or null), copiedFrom (the key it was copied from, "gone" if that task left the board, null if it is no copy) and copies. An epic adds progress (its tasks done, open, cancelled); its tasks themselves come from task.list parent=<epic> status=…, by the statuses you want. Progress is counted from its tasks each time: a change under an epic is the task's in task.since, not the epic's. ${MORE_NOTE} — a closed task's comments are there too`,
       args: {
         id: "The task id (task-N)",
       },

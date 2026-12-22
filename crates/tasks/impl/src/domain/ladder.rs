@@ -172,6 +172,14 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
     Ok(Some(next))
 }
 
+/// Whether `actor` may start `task` now: it waits in todo with every blocker
+/// resolved, and the ladder lets them — its own or the pool's, or any for
+/// whoever runs the board. The one asked for an agent; that a task is ready
+/// for somebody is [`Board::issuable`].
+pub fn may_start(board: &Board, task: &Task, actor: &Actor) -> bool {
+    board.issuable(task) && decide(board, task, TaskStatus::InProgress, actor).is_ok()
+}
+
 /// The statuses `actor` may move `task` to from where it stands, in ladder
 /// order — the picker's options and the board's drop targets, asked of the
 /// same rules as the move, so the two never disagree.
