@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PaneSink, PaneSpawnSpec, PtyManager } from "./ptyManager";
 import { bytesFromBase64 } from "../domain/terminal/base64";
-import { answersTo, callsOf, pageLogged, roundTrip, useHost } from "../testing/host/host";
+import { answersTo, callsOf, channelOf, exitOn, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { claimTerminals, hex, paneShell } from "../testing/host/terminals";
 
@@ -25,7 +25,6 @@ describe("the page's session registry, on the host", () => {
     deck = null;
   });
 
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   /** A deck with a workspace to lease launches in, and a registry of its own. */
   async function rig() {
@@ -390,8 +389,9 @@ describe("the page's session registry, on the host", () => {
       await start(d, registry, "t-1");
       registry.attach("t-1", attached.sink);
       await until("it is live", () => stateOf(registry, "t-1") === "live");
+      const channel = channelOf(opens()[0]);
       await registry.close("t-1");
-      await aWhile();
+      await until("the page is told it ended", () => exitOn(host(), channel) >= 0);
       expect(attached.heard.filter((event) => event.startsWith("exit"))).toEqual([]);
     });
   });

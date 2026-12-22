@@ -217,6 +217,13 @@ export function pageLogged(host: Pick<Host, "tape">, text: string, mark = 0): st
   return host.tape.slice(mark).flatMap(({ way, line }) => (way === "page log" && line.includes(text) ? [line] : []));
 }
 
+/** The channel a `pty_open` of the page's, its `args` as `callsOf` reads
+ * them, hears its process on. */
+export function channelOf(args: unknown): string {
+  const channel = typeof args === "object" && args !== null ? field(args, "onEvent") : undefined;
+  return String(channel).replace("__CHANNEL__:", "");
+}
+
 /** Where on the tape `channel` told the page, in the app's current launch,
  * that its process exited; -1 before. */
 export function exitOn(host: Pick<Host, "tape" | "launchedAt">, channel: string): number {

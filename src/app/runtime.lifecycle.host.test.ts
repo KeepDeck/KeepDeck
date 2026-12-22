@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { commandId, exitOn, useHost } from "../testing/host/host";
+import { channelOf, commandId, exitOn, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 
 /**
@@ -210,7 +210,7 @@ function opens(host: Tape, paneId: string): { at: number; session: unknown; chan
     if (opened === null) return [];
     const spec: unknown = Reflect.get(args, "spec");
     const mode = typeof spec === "object" && spec !== null ? Reflect.get(spec, "mode") : undefined;
-    return [{ at, session: opened.ok, channel: String(Reflect.get(args, "onEvent")).replace("__CHANNEL__:", ""), mode }];
+    return [{ at, session: opened.ok, channel: channelOf(args), mode }];
   });
 }
 

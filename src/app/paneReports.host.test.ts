@@ -69,7 +69,8 @@ describe("a pane's reports through the bridge, on the host", () => {
       const { paneId, session } = await d.agentUp();
       const first = d.pane(paneId).session?.boundAt;
       await d.report(paneId, usage(40));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // A binding stamped anew would be stamped later than the first.
+      await host().until("the clock is past the first stamp", () => Date.now() > Date.parse(present(first, "the first binding's stamp")));
       await host().until("the first binding is in the journal", () => unwritten(d).length === 0);
       // A resume, a /clear, a compaction say the session again: nothing
       // about the binding changed — so nothing is written of it again.
@@ -343,7 +344,6 @@ describe("a pane's reports through the bridge, on the host", () => {
       }
       return [...held.values()];
     };
-    const aWhile = () => new Promise((resolve) => setTimeout(resolve, 300));
 
     it("lets go of every event it listened to", async () => {
       const mark = host().tape.length;
@@ -351,8 +351,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       await d.agentUp();
       d.dispose();
       deck = null;
-      await aWhile();
-      expect(stillHeard(mark)).toEqual([]);
+      await host().until("every event it listened to is let go of", () => stillHeard(mark).length === 0);
     });
 
     it("lets go of them even when it goes before its listens were answered", async () => {
