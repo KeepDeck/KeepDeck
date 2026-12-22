@@ -10,6 +10,7 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { publishedFacts } from "../../presentation/tasks/published.test-support";
 import { createBoardFeed, type BoardFeed } from "./boardFeed";
+import { createBoardMemory } from "./boardMemory";
 import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
 export const pane = (id: string, team: { teamId: string; role: string; roleId?: string }): Pane => ({
@@ -132,6 +133,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
         return intent(source, actor, roster, op);
       },
     },
+    memory: createBoardMemory(feed),
     warn: (message) => warned.push(message),
   };
   return {
@@ -150,8 +152,10 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
  * nothing, and doors no surface may go through. */
 export function boardsOff(): BoardAccess {
   const unasked = () => Promise.reject(new Error("the boards are off"));
+  const feed = createBoardFeed({ subscribe: () => Promise.resolve(), open: unasked, warn: () => {} });
   return {
-    feed: createBoardFeed({ subscribe: () => Promise.resolve(), open: unasked, warn: () => {} }),
+    feed,
+    memory: createBoardMemory(feed),
     doors: { intent: unasked, task: unasked, newBlockers: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     warn: () => {},
   };

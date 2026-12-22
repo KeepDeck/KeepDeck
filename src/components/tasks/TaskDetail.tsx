@@ -1,5 +1,6 @@
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
@@ -52,6 +53,8 @@ import { useReveal } from "./useReveal";
 
 interface TaskDetailProps {
   view: TaskDetailView;
+  /** The comment being written on this task, kept above the card. */
+  commentDraft: CommentDraft;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -110,6 +113,7 @@ const NO_RUNS: ReadonlySet<string> = new Set();
  * control emits an intent. */
 export function TaskDetail({
   view,
+  commentDraft,
   measure,
   measureLabel,
   wide,
@@ -141,7 +145,7 @@ export function TaskDetail({
   onParent,
   onNewInEpic,
 }: TaskDetailProps) {
-  const composer = useComposer(view.id, measure, onComment);
+  const composer = useComposer(view.id, commentDraft, measure, onComment);
   const { reveal, show } = useReveal();
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });

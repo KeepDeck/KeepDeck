@@ -105,12 +105,13 @@ function WorkspaceBoard({
       onOpenPick={board.openFormPick}
       onClosePick={board.closeLayer}
     />
-  ) : view.panel === "detail" && board.detail ? (
+  ) : view.panel === "detail" && board.detail && board.commentDraft ? (
     <TaskDetail
-      // Keyed by the task: the panel's own state — a draft comment — must
-      // not survive a switch to another task and be sent under its id.
+      // Keyed by the task: the panel's own state — what is opened in it, a
+      // title being renamed — is not another task's.
       key={board.detail.id}
       view={board.detail}
+      commentDraft={board.commentDraft}
       measure={board.measure}
       measureLabel={board.measureLabel}
       wide={board.wide}

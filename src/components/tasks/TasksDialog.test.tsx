@@ -1875,6 +1875,31 @@ describe("TasksDialog", () => {
     expect(composer().value).toBe("");
   });
 
+  it("keeps a comment being written while a task its brief names is looked at", async () => {
+    await shownSaying("After task-2.", "Which one?");
+    const field = () => present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+    typeInto(field(), "The second, as ");
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief").click());
+    await flush();
+    expect(focus).toEqual(on("task-2"));
+    expect(field().value).toBe("");
+    act(() => rowOpen("Write the whole brief").click());
+    await flush();
+    expect(field().value).toBe("The second, as ");
+  });
+
+  it("keeps a comment being written while Tasks is closed", async () => {
+    focus = on("task-1");
+    const { rig } = await shown(shownAt(1, 9));
+    const field = () => present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+    typeInto(field(), "The second, as ");
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount(rig)();
+    await flush();
+    expect(field().value).toBe("The second, as ");
+  });
+
   it("text typed while a comment is being sent is not lost when the send lands", async () => {
     const sent = heldIntent(appliedAs(null));
     const rig = boardRig({ intent: sent.intent });

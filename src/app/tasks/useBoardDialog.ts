@@ -68,6 +68,7 @@ import { notAppliedWords } from "../../presentation/tasks/refusalWords";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
+import type { BoardMemory } from "./boardMemory";
 import {
   useBoardError,
   useBoardPosture,
@@ -112,6 +113,8 @@ export interface BoardDoors {
 export interface BoardAccess {
   feed: BoardFeed;
   doors: BoardDoors;
+  /** What is kept for the person while the dialog is closed. */
+  memory: BoardMemory;
   warn(message: string): void;
 }
 
@@ -310,6 +313,9 @@ export function useBoardDialog(
   // Stable by identity between renders that change nothing it shows: the
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
+  const openUid = open?.head.uid ?? null;
+  const { memory } = access;
+  const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
   const formPick = formPickOn(screen);
   const narrowing = filterOpen(screen);
@@ -348,6 +354,8 @@ export function useBoardDialog(
     teamId,
     selectTeam: (id: string) => run({ type: "team", id }),
     detail,
+    /** The comment being written on the open task; null with none open. */
+    commentDraft,
     openId,
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),

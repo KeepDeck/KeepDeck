@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from "vitest";
+import { heard } from "../../ipc/generated/tasks/feedExamples";
+import type { Published } from "../../ipc/generated/tasks/Published";
+import { EMPTY_COMPOSER, beginSendAs, finishSend, typeDraft } from "../../presentation/tasks/composer";
+import { shownAt } from "../../presentation/tasks/published.test-support";
+import { present } from "@keepdeck/plugin-api/testing";
+import { createBoardMemory } from "./boardMemory";
+import { boardRig } from "./testSupport";
+
+const WS = "ws-1";
+
+/** The keeper over a feed that heard `message`. */
+function kept(message: Published) {
+  const rig = boardRig();
+  const memory = createBoardMemory(rig.feed);
+  rig.publish(message);
+  return { ...rig, memory };
+}
+
+/** The Delta of `life` that starts at `from`. */
+const deltaFrom = (life: number, from: number) =>
+  present(heard.find((message) => message.kind === "delta" && message.life === life && message.from === from), `a Delta of ${life} from ${from}`);
+
+describe("the comments being written", () => {
+  it("are each task's and each workspace's own, for whoever asks again", () => {
+    const { memory } = kept(shownAt(1, 9));
+    memory.comment(WS, "uid-1").change((now) => typeDraft(now, "for one"));
+    expect(memory.comment(WS, "uid-1").read().draft).toBe("for one");
+    expect(memory.comment(WS, "uid-2").read()).toBe(EMPTY_COMPOSER);
+    expect(memory.comment("ws-3", "uid-1").read()).toBe(EMPTY_COMPOSER);
+  });
+
+  it("tell whoever listens, until they let go", () => {
+    const { memory } = kept(shownAt(1, 9));
+    const heardOf = vi.fn();
+    const draft = memory.comment(WS, "uid-1");
+    const stop = draft.subscribe(heardOf);
+    draft.change((now) => typeDraft(now, "a"));
+    expect(heardOf).toHaveBeenCalledTimes(1);
+    stop();
+    draft.change((now) => typeDraft(now, "ab"));
+    expect(heardOf).toHaveBeenCalledTimes(1);
+  });
+
+  it("are not kept once empty, and a field emptied under a send still waits for its answer", () => {
+    const { memory } = kept(shownAt(1, 9));
+    const draft = memory.comment(WS, "uid-1");
+    draft.change((now) => typeDraft(now, "a note"));
+    draft.change((now) => present(beginSendAs(now, true), "the begun send").state);
+    draft.change((now) => typeDraft(now, ""));
+    expect(draft.read()).toEqual({ draft: "", sending: "a note" });
+    draft.change((now) => finishSend(now, true));
+    expect(draft.read()).toBe(EMPTY_COMPOSER);
+  });
+
+  it("go with a task that left the board, told by a Delta or by a Board without it, and stay with the rest", () => {
+    // Life 2: the task uid-4 is taken away by another's write, at 4 to 12.
+    for (const without of [deltaFrom(2, 4), shownAt(2, 12)]) {
+      const { memory, publish } = kept(shownAt(2, 4));
+      const [gone, stays] = ["uid-4", "uid-1"].map((uid) => memory.comment(WS, uid));
+      for (const draft of [gone, stays]) draft.change((now) => typeDraft(now, "a note"));
+      publish(without);
+      expect(gone.read()).toBe(EMPTY_COMPOSER);
+      expect(stays.read().draft).toBe("a note");
+    }
+  });
+
+  it("stay while the board is away: its life over, and the next one loading", () => {
+    const { memory, publish } = kept(shownAt(1, 9));
+    const draft = memory.comment(WS, "uid-1");
+    draft.change((now) => typeDraft(now, "a note"));
+    publish({ kind: "gone", ws: WS, life: 1 });
+    publish(shownAt(2, 0));
+    expect(draft.read().draft).toBe("a note");
+  });
+});

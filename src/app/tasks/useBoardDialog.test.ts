@@ -21,6 +21,7 @@ import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
+import { createBoardMemory } from "./boardMemory";
 import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
 
 // The dialog's hook over the feed, fed the board's real lives
@@ -120,6 +121,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       startEmpty: () => Promise.resolve(),
       ...doors,
     },
+    memory: createBoardMemory(feed),
     warn,
   };
   let workspace = teamedWorkspaces()[0];
