@@ -518,3 +518,30 @@ fn a_week_without_a_reading_is_told_from_one_nothing_is_known_of() {
     run.loaded(file(vec![covered(300), Line::Covered { window: window("codex"), since: 200 }]));
     assert_eq!((run.state.between(day(21), day(27)), run.state.known_since()), (vec![], Some(200)));
 }
+
+#[test]
+fn a_limit_first_read_after_the_week_is_told_apart_from_one_that_had_no_reading() {
+    let of = |name: &str, on: u8, at: i64| Reading { window: window(name), day: day(on), peak: peak(40.0, at) };
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![of("read", 22, 200), of("border", 27, 700), of("before", 20, 100), of("after", 28, 800)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![], now: NOW });
+    let later = |run: &Run| run.state.later_known(day(27));
+    assert_eq!(later(&run), [LaterKnown { window: window("after"), since: 800 }], "not one read on the week's last day");
+    assert_eq!(run.state.later_known(day(28)), []);
+    assert_eq!(run.state.later_known(day(19)).len(), 4);
+}
+
+#[test]
+fn a_limit_known_early_under_its_old_meter_is_not_later_known() {
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 14, 40.0, 100), at_meter("primary", 28, 60.0, 200)];
+    run.send(Event::Handed { portion: 1, readings: readings.clone(), moves: vec![moved_at(200)], now: NOW });
+    assert_eq!(run.state.later_known(day(27)), []);
+    assert_eq!(run.state.later_known(day(13)), [LaterKnown { window: meter("secondary"), since: 100 }], "one limit, by its first name");
+    let mut apart = Run::new();
+    apart.loaded(file(vec![]));
+    apart.send(Event::Handed { portion: 1, readings, moves: vec![], now: NOW });
+    assert_eq!(apart.state.later_known(day(27)), [LaterKnown { window: meter("primary"), since: 200 }], "it was the move that joined them");
+}

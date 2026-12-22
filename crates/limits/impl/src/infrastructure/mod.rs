@@ -23,7 +23,7 @@ use keepdeck_fsm_runtime::{supervised, Runtime};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::domain::peaks::{update, work, Ask, Event, State, WindowPeak};
+use crate::domain::peaks::{update, work, Ask, Event, LaterKnown, State, WindowPeak};
 use crate::domain::port::{Calendar, PeakStore};
 use calendar::ReadersCalendar;
 use file::{PeaksFile, PEAKS_FILE};
@@ -74,6 +74,27 @@ pub struct PeaksForm {
     /// it without a peak had no reading, days before it are not known.
     #[ts(type = "number | null")]
     pub known_since: Option<i64>,
+    /// Limits first read after those days: that they are not among the peaks
+    /// does not say that they had no reading.
+    pub later_known: Vec<LaterKnownForm>,
+}
+
+/// A limit nothing was known of yet in the days asked for.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "limits/", rename = "LaterKnown")]
+pub struct LaterKnownForm {
+    #[serde(flatten)]
+    pub window: WindowForm,
+    /// Since when its readings are known.
+    #[ts(type = "number")]
+    pub since: i64,
+}
+
+impl From<LaterKnown> for LaterKnownForm {
+    fn from(later: LaterKnown) -> LaterKnownForm {
+        LaterKnownForm { window: later.window.into(), since: later.since }
+    }
 }
 
 impl From<WindowPeak> for PeakForm {
@@ -135,10 +156,11 @@ impl LimitPeaks {
     pub fn between(&self, from: &str, to: &str) -> Option<PeaksForm> {
         let (from, to) = (day_named(from)?, day_named(to)?);
         let state = self.machine.machine().state();
-        let (tops, known_since) = {
-            let peaks = &state.borrow().value;
-            (peaks.between(from, to), peaks.known_since())
-        };
-        Some(PeaksForm { peaks: tops.into_iter().map(PeakForm::from).collect(), known_since })
+        let peaks = &state.borrow().value;
+        Some(PeaksForm {
+            peaks: peaks.between(from, to).into_iter().map(PeakForm::from).collect(),
+            known_since: peaks.known_since(),
+            later_known: peaks.later_known(to).into_iter().map(LaterKnownForm::from).collect(),
+        })
     }
 }

@@ -518,3 +518,24 @@ fn a_claim_of_no_pane_counts_unless_it_needs_a_witness() {
     run.claimed(Claim { pane: None, ..proven(ago(3), 2.0, 200.0) });
     assert!(run.state.accounts.values().all(|known| known.account.at() == ago(5)));
 }
+
+#[test]
+fn extra_usage_a_partial_report_left_alone_is_as_old_as_its_own_reading() {
+    let mut run = Run::begun(vec![]);
+    let mut whole = account(ago(50), &[(Some("a"), 10.0)]);
+    let Account::Reported { extra, .. } = &mut whole.account else { panic!("reported") };
+    *extra = Some(super::super::account::Extra {
+        currency: "USD".into(),
+        used_this_month: 5.0,
+        monthly_cap: None,
+        balance: None,
+        read_at: ago(50),
+    });
+    run.claimed(Claim { known: Some(whole), ..claim(ago(50), 0.0) });
+    let without = Known { stated_at: None, ..account(ago(5), &[(Some("a"), 11.0)]) };
+    run.claimed(Claim { known: Some(without), ..claim(ago(5), 0.0) });
+    let [agent] = &run.state.standing().unwrap().agents[..] else { panic!("one agent") };
+    assert_eq!((agent.reported_at, agent.old), (ago(5), false));
+    let AccountStanding::Reported { extra: Some(extra), .. } = &agent.account else { panic!("with extra usage") };
+    assert_eq!((extra.extra.read_at, extra.old), (ago(50), true));
+}

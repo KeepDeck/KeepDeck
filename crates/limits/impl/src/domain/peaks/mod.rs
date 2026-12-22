@@ -140,6 +140,21 @@ pub struct WindowPeak {
     pub since: i64,
 }
 
+/// A limit nothing was known of yet in the days asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaterKnown {
+    /// As of a [`WindowPeak`].
+    pub window: LimitWindow,
+    pub since: i64,
+}
+
+/// What is known of a limit under every name it had.
+#[derive(Default)]
+struct Limit<'a> {
+    since: Option<i64>,
+    days: Vec<&'a BTreeMap<Day, Peak>>,
+}
+
 impl State {
     /// Some peak is not in the file yet, or may not be: the readings kept
     /// were not handed in since the start, so what they hold is not known.
@@ -162,17 +177,36 @@ impl State {
             return Vec::new();
         }
         let higher = |top: Peak, peak: Peak| if peak.used_pct > top.used_pct { peak } else { top };
-        let mut limits: BTreeMap<&LimitWindow, (Option<Peak>, i64)> = BTreeMap::new();
+        self.limits()
+            .into_iter()
+            .filter_map(|(window, Limit { since, days })| {
+                let peak = days.iter().flat_map(|days| days.range(from..=to)).map(|(_, peak)| *peak).reduce(higher)?;
+                Some(WindowPeak { window: window.clone(), peak, since: since? })
+            })
+            .collect()
+    }
+
+    /// Every limit first read on a day after `to`: that it is missing among
+    /// the peaks up to `to` does not say that it had no reading.
+    pub fn later_known(&self, to: Day) -> Vec<LaterKnown> {
+        self.limits()
+            .into_iter()
+            .filter_map(|(window, Limit { since, days })| {
+                let first = days.iter().filter_map(|days| days.keys().next()).min()?;
+                (*first > to).then_some(LaterKnown { window: window.clone(), since: since? })
+            })
+            .collect()
+    }
+
+    /// Every limit by its first name.
+    fn limits(&self) -> BTreeMap<&LimitWindow, Limit<'_>> {
+        let mut limits: BTreeMap<&LimitWindow, Limit> = BTreeMap::new();
         for (window, known) in &self.known {
-            let highest = known.days.range(from..=to).map(|(_, peak)| *peak).reduce(higher);
-            let limit = limits.entry(self.first_name(window)).or_insert((None, known.since));
-            limit.0 = limit.0.into_iter().chain(highest).reduce(higher);
-            limit.1 = limit.1.min(known.since);
+            let limit = limits.entry(self.first_name(window)).or_default();
+            limit.since = limit.since.into_iter().chain([known.since]).min();
+            limit.days.push(&known.days);
         }
         limits
-            .into_iter()
-            .filter_map(|(window, (peak, since))| Some(WindowPeak { window: window.clone(), peak: peak?, since }))
-            .collect()
     }
 
     /// Since when any window's readings are known. Days after it without a

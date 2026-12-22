@@ -406,3 +406,32 @@ impl From<ClaimForm> for Claim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::burn::Burn;
+    use crate::domain::reading::{Filed, LimitWindow};
+
+    /// The page draws a window from where it began and works nothing out.
+    #[test]
+    fn a_window_that_states_no_start_is_told_from_its_length() {
+        let began = |starts_at: Option<i64>, length_ms: Option<i64>| {
+            let standing = WindowStanding {
+                limit: LimitWindow { agent: "claude".into(), length_ms, scope: None, filed: Filed::Position(0) },
+                period: Period { length_ms, starts_at, resets_at: Some(20_000_000) },
+                used_pct: 10.0,
+                read_at: 19_000_000,
+                old: false,
+                parts: vec![],
+                over: false,
+                forecast: Forecast::Unknown,
+                burn: Burn { observed: vec![], end: None },
+            };
+            serde_json::to_value(WindowStandingForm::from(&standing)).unwrap()["beginsAt"].as_i64()
+        };
+        assert_eq!(began(None, Some(18_000_000)), Some(2_000_000));
+        assert_eq!(began(Some(5_000_000), Some(18_000_000)), Some(5_000_000));
+        assert_eq!(began(None, None), None);
+    }
+}
