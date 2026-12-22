@@ -1,0 +1,237 @@
+use super::*;
+use crate::model::{CallTokens, Tally};
+use crate::pricing::{Price, PriceRow, Rates, Tier};
+use std::collections::HashMap;
+
+const NOW: f64 = 1_000.0 * 86_400_000.0;
+/// When the deck first saw the session, and began to keep totals.
+const SEEN: f64 = NOW - 3_600_000.0;
+const MINUTE: f64 = 60_000.0;
+
+fn place() -> Place {
+    Place {
+        workspace_id: "ws".into(),
+        workspace_name: "Workspace".into(),
+        workspace_cwd: "/w".into(),
+        pane_id: "pane-1".into(),
+        pane_name: "claude".into(),
+        worktree: None,
+        team: None,
+    }
+}
+
+fn tokens(input: f64, output: f64) -> CallTokens {
+    CallTokens { input, output, ..CallTokens::default() }
+}
+
+fn call(id: &str, at: f64, tokens: CallTokens) -> UsageCall {
+    UsageCall { id: id.into(), at, provider: "anthropic".into(), model: "opus".into(), mode: None, tokens, tally: None }
+}
+
+fn total(at: f64, began: f64, tokens: CallTokens) -> UsageCall {
+    UsageCall { tally: Some(Tally { began }), ..call("count", at, tokens) }
+}
+
+fn batch(calls: Vec<UsageCall>) -> Batch {
+    Batch { agent: "claude".into(), session: "s".into(), place: place(), captured_at: NOW, calls }
+}
+
+fn nothing_known() -> Facts {
+    Facts { first_seen: SEEN, totals_since: SEEN - MINUTE, calls: BTreeMap::new(), totals: BTreeMap::new(), session_calls: Vec::new() }
+}
+
+fn call_key(id: &str) -> Key {
+    Key::of_call("claude", id)
+}
+
+fn count_key() -> Key {
+    Key::of_total("claude", "s", "count")
+}
+
+/// The session's call `id`, remembered.
+fn knows_call(mut facts: Facts, id: &str, at: f64, counts: Kept<TokenCounts>) -> Facts {
+    let known = match counts.clone() {
+        Kept::Whole(tokens) => Kept::Whole(KnownCall { ours: true, at, model: Some("anthropic/opus".into()), tokens }),
+        Kept::Unreadable => Kept::Unreadable,
+    };
+    facts.calls.insert(call_key(id), known);
+    facts.session_calls.push(SessionCall { key: call_key(id), at, model: "anthropic/opus".into(), tokens: counts });
+    facts
+}
+
+/// The last total remembered of the count.
+fn knows_total(mut facts: Facts, last: Kept<KnownTotal>) -> Facts {
+    facts.totals.insert(count_key(), TotalFacts { last: Some(last), inherited: false });
+    facts
+}
+
+fn at_total(at: f64, input: f64, output: f64) -> Kept<KnownTotal> {
+    Kept::Whole(KnownTotal { at, tokens: writes_as_one(&tokens(input, output).counts()) })
+}
+
+fn decided(calls: Vec<UsageCall>, facts: &Facts) -> Changes {
+    decide(&batch(calls), facts, &Journal::new(Vec::new(), Vec::new(), HashMap::new()))
+}
+
+/// Input, output and calls of each entry.
+fn figures(changes: &Changes) -> Vec<(f64, f64, u32)> {
+    changes.entries.iter().map(|entry| (entry.tokens.input.unwrap_or(0.0), entry.tokens.output.unwrap_or(0.0), entry.calls)).collect()
+}
+
+#[test]
+fn a_new_call_is_booked_whole_and_remembered() {
+    let changes = decided(vec![call("a", NOW, tokens(100.0, 20.0))], &nothing_known());
+    assert_eq!(figures(&changes), [(100.0, 20.0, 1)]);
+    assert_eq!(changes.entries[0].tokens.total, Some(120.0));
+    assert_eq!(changes.calls.len(), 1);
+    assert_eq!((changes.calls[0].key, changes.calls[0].tokens.output), (call_key("a"), Some(20.0)));
+}
+
+#[test]
+fn a_call_up_to_the_first_sight_of_its_session_is_refused() {
+    let calls = |at| vec![call("a", at, tokens(100.0, 20.0))];
+    assert_eq!(decided(calls(SEEN), &nothing_known()), Changes::default());
+    assert_eq!(figures(&decided(calls(SEEN + 1.0), &nothing_known())), [(100.0, 20.0, 1)]);
+}
+
+#[test]
+fn a_call_past_the_horizon_is_refused() {
+    let facts = Facts { first_seen: 0.0, ..nothing_known() };
+    let calls = |at| vec![call("a", at, tokens(100.0, 20.0))];
+    assert_eq!(decided(calls(NOW - HORIZON_MS - 1.0), &facts), Changes::default());
+    assert_eq!(figures(&decided(calls(NOW - HORIZON_MS), &facts)), [(100.0, 20.0, 1)]);
+}
+
+#[test]
+fn a_known_call_books_only_what_it_grew_by_in_each_class() {
+    let facts = knows_call(nothing_known(), "a", NOW - MINUTE, Kept::Whole(tokens(100.0, 20.0).counts()));
+    assert_eq!(decided(vec![call("a", NOW, tokens(100.0, 20.0))], &facts), Changes::default(), "a repeat");
+    let changes = decided(vec![call("a", NOW, tokens(90.0, 65.0))], &facts);
+    assert_eq!(figures(&changes), [(0.0, 45.0, 0)], "no class shrinks, and it is no second call");
+    assert_eq!((changes.calls[0].tokens.input, changes.calls[0].tokens.output), (Some(100.0), Some(65.0)));
+}
+
+#[test]
+fn a_call_named_twice_in_one_batch_is_booked_once() {
+    let changes = decided(vec![call("a", NOW, tokens(100.0, 20.0)), call("a", NOW, tokens(100.0, 50.0))], &nothing_known());
+    assert_eq!(figures(&changes), [(100.0, 20.0, 1), (0.0, 30.0, 0)]);
+}
+
+#[test]
+fn a_call_that_cannot_be_read_back_counts_as_booked() {
+    let facts = knows_call(nothing_known(), "a", NOW - MINUTE, Kept::Unreadable);
+    assert_eq!(decided(vec![call("a", NOW, tokens(100.0, 90.0))], &facts), Changes::default());
+}
+
+#[test]
+fn a_fresh_count_books_what_no_call_shows_whatever_the_order_in_the_batch() {
+    let began = SEEN - MINUTE;
+    let calls = vec![total(NOW, began, tokens(130.0, 24.0)), call("a", NOW, tokens(100.0, 20.0))];
+    assert_eq!(figures(&decided(calls, &nothing_known())), [(100.0, 20.0, 1), (30.0, 4.0, 0)]);
+}
+
+#[test]
+fn a_total_closes_the_calls_reported_before_it_that_are_dated_later() {
+    let calls = vec![call("a", NOW, tokens(100.0, 20.0)), total(NOW - MINUTE, SEEN, tokens(130.0, 24.0))];
+    let changes = decided(calls, &nothing_known());
+    assert_eq!(figures(&changes), [(100.0, 20.0, 1), (30.0, 4.0, 0)]);
+    assert_eq!(changes.totals[0].at, NOW, "and the next one is set against the calls after them");
+}
+
+#[test]
+fn a_count_not_seen_from_its_start_only_sets_its_base() {
+    let base_only = |facts: &Facts, began: f64| {
+        let changes = decided(vec![total(NOW, began, tokens(130.0, 24.0))], facts);
+        assert_eq!(changes.entries, []);
+        assert_eq!((changes.totals[0].at, changes.totals[0].tokens.input), (NOW, Some(130.0)));
+    };
+    let long_kept = Facts { totals_since: 0.0, ..nothing_known() };
+    base_only(&long_kept, SEEN - MINUTE - 1.0);
+    assert_eq!(decided(vec![total(NOW, SEEN - MINUTE, tokens(130.0, 24.0))], &long_kept).entries.len(), 1, "a minute before is its start");
+    base_only(&Facts { totals_since: SEEN + 1.0, ..nothing_known() }, SEEN);
+    let mut inherited = nothing_known();
+    inherited.totals.insert(count_key(), TotalFacts { last: None, inherited: true });
+    base_only(&inherited, SEEN);
+}
+
+#[test]
+fn a_larger_total_books_its_growth_less_the_calls_since_the_last_one() {
+    let facts = knows_call(nothing_known(), "before", NOW - 3.0 * MINUTE, Kept::Whole(tokens(70.0, 7.0).counts()));
+    let facts = knows_call(facts, "after", NOW - MINUTE, Kept::Whole(tokens(40.0, 5.0).counts()));
+    let facts = knows_total(facts, at_total(NOW - 2.0 * MINUTE, 100.0, 20.0));
+    let changes = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
+    assert_eq!(figures(&changes), [(10.0, 0.0, 0)], "50 more, 40 of them the call's");
+}
+
+#[test]
+fn a_total_is_set_against_the_calls_of_its_own_session_and_model_only() {
+    let mut facts = nothing_known();
+    let elsewhere = KnownCall { ours: false, at: NOW - MINUTE, model: Some("anthropic/opus".into()), tokens: tokens(10.0, 1.0).counts() };
+    facts.calls.insert(call_key("theirs"), Kept::Whole(elsewhere));
+    let haiku = UsageCall { model: "haiku".into(), ..call("haiku", NOW, tokens(60.0, 6.0)) };
+    let calls = vec![call("theirs", NOW, tokens(50.0, 5.0)), haiku, total(NOW, SEEN, tokens(130.0, 24.0))];
+    let changes = decided(calls, &facts);
+    assert_eq!(figures(&changes), [(40.0, 4.0, 0), (60.0, 6.0, 1), (130.0, 24.0, 0)]);
+}
+
+#[test]
+fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
+    let rates = Rates { input: 4.0, output: 20.0, cache_read: None, cache_write: None, cache_write_1h: None };
+    let price = Price { rates: rates.clone(), tiers: vec![Tier { over: 500, rates }], modes: BTreeMap::new() };
+    let row = PriceRow { model: "anthropic/opus".into(), from: 0.0, name: None, price };
+    let journal = Journal::new(vec![row], vec!["anthropic".into()], HashMap::new());
+    let facts = knows_call(nothing_known(), "a", NOW, Kept::Whole(tokens(501.0, 20.0).counts()));
+    let changes = decide(&batch(vec![call("a", NOW, tokens(501.0, 30.0)), total(NOW, SEEN, tokens(901.0, 30.0))]), &facts, &journal);
+    let tiers: Vec<_> = changes.entries.iter().map(|entry| (entry.source, entry.tier)).collect();
+    assert_eq!(tiers, [(Source::Call, 500), (Source::Total, 0)], "a total is no one prompt");
+}
+
+#[test]
+fn a_total_that_did_not_grow_keeps_its_date() {
+    let facts = knows_total(nothing_known(), at_total(NOW - 2.0 * MINUTE, 100.0, 20.0));
+    assert_eq!(decided(vec![total(NOW, SEEN, tokens(100.0, 20.0))], &facts), Changes::default());
+}
+
+#[test]
+fn a_base_from_before_totals_were_kept_moves_to_when_they_began_to_be() {
+    let since = SEEN + MINUTE;
+    let facts = knows_total(Facts { totals_since: since, ..nothing_known() }, at_total(SEEN, 100.0, 20.0));
+    let same = decided(vec![total(NOW, SEEN, tokens(100.0, 20.0))], &facts);
+    assert_eq!((same.entries.len(), same.totals[0].at), (0, since));
+    let larger = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
+    assert_eq!((larger.entries.len(), larger.totals[0].at), (0, NOW), "a growth from there books nothing");
+}
+
+#[test]
+fn a_total_that_cannot_be_read_back_is_a_base_again() {
+    let facts = knows_total(nothing_known(), Kept::Unreadable);
+    let changes = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
+    assert_eq!((changes.entries.len(), changes.totals[0].at), (0, NOW));
+}
+
+#[test]
+fn a_total_set_against_a_call_that_cannot_be_read_books_nothing_and_goes_on() {
+    let facts = knows_call(nothing_known(), "a", NOW - MINUTE, Kept::Unreadable);
+    let facts = knows_total(facts, at_total(NOW - 2.0 * MINUTE, 100.0, 20.0));
+    let changes = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
+    assert_eq!((changes.entries.len(), changes.totals[0].tokens.input), (0, Some(150.0)));
+}
+
+#[test]
+fn a_totals_writes_are_one_class_and_keep_the_hour_long_share_it_knows() {
+    let writes = |five: f64, hour: f64| CallTokens { cache_write: five, cache_write_1h: hour, ..CallTokens::default() };
+    let left = |of_total: CallTokens, of_call: CallTokens| {
+        let changes = decided(vec![call("a", NOW, of_call), total(NOW, SEEN, of_total)], &nothing_known());
+        changes.entries.get(1).map(|entry| (entry.tokens.cache_write, entry.tokens.cache_write_1h))
+    };
+    assert_eq!(left(writes(100.0, 0.0), writes(0.0, 100.0)), None, "the same writes, filed another way");
+    assert_eq!(left(writes(10.0, 130.0), writes(0.0, 100.0)), Some((Some(10.0), Some(30.0))));
+}
+
+#[test]
+fn a_batch_needs_each_call_once_and_each_counts_calls_from_its_start() {
+    let calls = vec![call("a", NOW, tokens(1.0, 1.0)), call("a", NOW, tokens(1.0, 2.0)), total(NOW, SEEN, tokens(1.0, 1.0)), total(SEEN - 5.0, SEEN, tokens(1.0, 1.0))];
+    let needs = Needs::of(&batch(calls));
+    assert_eq!(needs.calls, [call_key("a")]);
+    assert_eq!(needs.totals, [TotalNeed { key: count_key(), began: SEEN, model: "anthropic/opus".into(), from: SEEN - 5.0 }]);
+}

@@ -8,6 +8,7 @@
 //! buckets, the last hours raw.
 
 pub mod catalogue;
+pub mod domain;
 mod legacy_migration;
 pub mod model;
 pub mod pricing;
