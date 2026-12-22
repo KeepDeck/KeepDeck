@@ -531,12 +531,9 @@ impl SpillDir {
         if !self.accepts(prepared.reserve()) {
             return Err(WriteError::Refused(Error::WrongReserve));
         }
-        let record_len = match write::measure(prepared) {
-            Ok((_, _, record_len)) => record_len,
-            Err(error) => return Err(WriteError::Refused(error)),
-        };
+        let record = write::measure(prepared).map_err(WriteError::Refused)?;
         let reservation: Option<Reservation> = match quota {
-            Some(quota) => match quota.reserve(record_len, &self.path) {
+            Some(quota) => match quota.reserve(record.record_len(), &self.path) {
                 Ok(reservation) => Some(reservation),
                 Err(ReserveError::Quota { missing }) => {
                     return Err(WriteError::Quota { missing })
@@ -548,7 +545,7 @@ impl SpillDir {
             },
             None => None,
         };
-        let attempt = write::attempt(self, prepared);
+        let attempt = write::attempt(self, &record);
         self.settle(key, reservation, attempt)
     }
 

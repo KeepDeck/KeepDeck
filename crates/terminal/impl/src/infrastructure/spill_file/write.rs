@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use keepdeck_vt::record::{self, Descriptor, PreparedSpill};
+use keepdeck_vt::record::{self, PreparedSpill};
 
 #[cfg(feature = "bench-window")]
 use super::cost;
@@ -81,39 +81,50 @@ impl<W: Write> Write for CountedWriter<'_, W> {
     }
 }
 
-/// Verifies the prepared sections before any file or quota change and returns
-/// the descriptor, geometry length, and exact record length to reserve.
-pub(super) fn measure(prepared: &PreparedSpill<'_>) -> Result<(Descriptor, usize, u64), Error> {
+/// A prepared record whose sections are as long as its descriptor says, which
+/// [`measure`] alone tells: nothing else is written.
+pub(super) struct Measured<'a> {
+    prepared: &'a PreparedSpill<'a>,
+    record_len: u64,
+}
+
+impl Measured<'_> {
+    /// The exact length of the record, to be reserved for it.
+    pub(super) fn record_len(&self) -> u64 {
+        self.record_len
+    }
+}
+
+/// Verifies the prepared sections, once for a write, before any file or quota
+/// change.
+pub(super) fn measure<'a>(prepared: &'a PreparedSpill<'_>) -> Result<Measured<'a>, Error> {
     let parts = prepared.parts();
-    let descriptor = *parts.descriptor();
+    let descriptor = parts.descriptor();
     if usize::try_from(descriptor.packed_len).ok() != Some(parts.body().len()) {
         return Err(Error::Record(record::Error::Size));
     }
-    let geometry_len = parts.geometry().len();
-    let record_len = checked_record_len(&descriptor, geometry_len)?;
-    Ok((descriptor, geometry_len, record_len))
+    let record_len = checked_record_len(descriptor, parts.geometry().len())?;
+    Ok(Measured {
+        prepared,
+        record_len,
+    })
 }
 
-pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
-    attempt_through(dir, prepared, |file| file)
+/// Writes `record` to a new file of its own in `dir`, which has accepted its
+/// Reserve.
+pub(super) fn attempt(dir: &SpillDir, record: &Measured<'_>) -> Attempt {
+    attempt_through(dir, record, |file| file)
 }
 
 /// The attempt with its new file written through what `through` makes of it,
 /// which owns the file: dropping it closes the file.
 pub(super) fn attempt_through<W: Write>(
     dir: &SpillDir,
-    prepared: &PreparedSpill<'_>,
+    record: &Measured<'_>,
     through: impl FnOnce(File) -> W,
 ) -> Attempt {
-    let reserve = prepared.reserve();
-    if !dir.accepts(reserve) {
-        return Attempt::Refused(Error::WrongReserve);
-    }
-    let parts = prepared.parts();
-    let (descriptor, geometry_len, _) = match measure(prepared) {
-        Ok(measured) => measured,
-        Err(error) => return Attempt::Refused(error),
-    };
+    let parts = record.prepared.parts();
+    let descriptor = *parts.descriptor();
     let path = dir.path.join(super::block_file_name(descriptor.id));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -161,8 +172,8 @@ pub(super) fn attempt_through<W: Write>(
     }
     Attempt::Written(SpillFile {
         path,
-        reserve,
+        reserve: record.prepared.reserve(),
         descriptor,
-        geometry_len,
+        geometry_len: parts.geometry().len(),
     })
 }

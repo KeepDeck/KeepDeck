@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill};
 use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
-use super::write::{attempt_through, Attempt};
+use super::write::{attempt_through, measure, Attempt};
 use super::{
     block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
     SpillFile, Usage, WriteError,
@@ -678,11 +678,12 @@ fn a_write_cut_short_anywhere_leaves_no_file_or_counts_what_reached_it() {
             cuts.extend([whole.len(), whole.len() + section.len() / 2]);
             whole.extend_from_slice(section);
         }
-        let record_len = parts.descriptor().record_len;
+        let record = measure(prepared).expect("the record's length");
         for cut in cuts {
             for removable in [true, false] {
-                let reservation = quota.reserve(record_len, &dir.path).expect("room for it");
-                let attempt = attempt_through(&dir, prepared, |file| Short {
+                let reservation = quota.reserve(record.record_len(), &dir.path);
+                let reservation = reservation.expect("room for the record");
+                let attempt = attempt_through(&dir, &record, |file| Short {
                     file,
                     room: cut,
                     // The file is open by now: only its removal is refused.
@@ -850,7 +851,7 @@ fn a_close_keeps_a_file_not_its_own_and_ends_once_that_is_gone() {
 }
 
 #[test]
-fn a_record_with_a_byte_past_its_end_is_not_read() {
+fn a_record_a_byte_longer_or_shorter_than_written_is_not_read() {
     let root = TemporaryDir::new();
     let reserve = reserve(99);
     let mut dir = root.spill(reserve);
@@ -859,22 +860,26 @@ fn a_record_with_a_byte_past_its_end_is_not_read() {
     let good = fs::read(path).expect("the written file");
     let mut long = good.clone();
     long.push(0);
-    fs::write(path, &long).expect("a byte more in the file");
+    // The geometry alone is refused too, though every byte of it is there.
+    let short = &good[..good.len() - 1];
 
-    let whole = dir.read(written.job).read.map(drop);
-    let held = dir.take_read(written.job).expect("the record held");
-    let geometry = held.read_geometry().read.map(drop);
-    for told in [whole, geometry] {
-        match told {
-            Err(Error::Record(record::Error::Size)) => {}
-            other => panic!("a file too long is not read: {other:?}"),
+    for wrong in [&long[..], short] {
+        fs::write(path, wrong).expect("a file of another length");
+        let whole = dir.read(written.job).read.map(drop);
+        let held = dir.take_read(written.job).expect("the record held");
+        let geometry = held.read_geometry().read.map(drop);
+        for told in [whole, geometry] {
+            match told {
+                Err(Error::Record(record::Error::Size)) => {}
+                other => panic!("{} of {} bytes read: {other:?}", wrong.len(), good.len()),
+            }
         }
-    }
-    assert!(!dir.has_holds(), "a refused read lets the record go");
+        assert!(!dir.has_holds(), "a refused read lets the record go");
 
-    fs::write(path, &good).expect("restore the record file");
-    let done = dir.read(written.job).read.expect("the restored record reads");
-    assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+        fs::write(path, &good).expect("restore the record file");
+        let done = dir.read(written.job).read.expect("the restored record reads");
+        assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+    }
 }
 
 /// A whole record's file, then a leftover, gone before its removal is asked
