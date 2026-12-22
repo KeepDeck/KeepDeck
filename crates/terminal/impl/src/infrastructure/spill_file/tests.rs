@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,8 +11,8 @@ use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Towa
 
 use super::write::Attempt;
 use super::{
-    block_file_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir, SpillFile, Usage,
-    WriteError,
+    block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
+    SpillFile, Usage, WriteError,
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -553,33 +553,37 @@ pub(crate) fn left_over(
 
 /// `dir` counts `files` leftovers of `bytes` in all, every one of them to go,
 /// and the quota those bytes beside the others' and nothing reserved. The
-/// room they take on the disk is the file system's to tell, and not checked.
+/// room they take on the disk is the file system's to tell, and not checked;
+/// with none left it is known again, and none.
 fn assert_left(dir: &SpillDir, quota: &Quota, files: usize, bytes: u64) {
     let usage = dir.usage();
-    let left = Usage {
-        files,
-        bytes,
-        pending: bytes,
-        held: 0,
-        stuck: bytes,
-        allocated: usage.allocated,
-    };
-    assert_eq!(usage, left);
+    assert_eq!((usage.files, usage.bytes), (files, bytes));
+    assert_eq!((usage.pending, usage.held, usage.stuck), (bytes, 0, bytes));
+    if files == 0 {
+        assert_eq!(usage, Usage::default());
+    }
     assert_eq!(dir.leftovers().len(), files);
     assert_eq!(quota.used_bytes(), OTHERS + bytes);
     assert_eq!(quota.reserved_bytes(), 0);
 }
 
-/// `work` done while no file in the directory at `path` can be reached, so
-/// none can be removed, whoever runs the test: a plain file stands where the
-/// directory was, which comes back after with its files as they were.
-pub(crate) fn out_of_reach<T>(path: &Path, work: impl FnOnce() -> T) -> T {
-    let aside = path.with_extension("aside");
-    fs::rename(path, &aside).expect("move the directory aside");
-    fs::write(path, b"").expect("a file in its place");
+/// `work` done while no file of `reserve`'s session under `root` can be
+/// reached, so none can be removed, whoever runs the test: a plain file stands
+/// where the session's directory was, which comes back after with its files as
+/// they were. Both stay under `root`, which takes them with it if `work`
+/// panics.
+pub(crate) fn out_of_reach<T>(
+    root: &TemporaryDir,
+    reserve: Reserve,
+    work: impl FnOnce() -> T,
+) -> T {
+    let path = root.0.join(session_dir_name(reserve.session, reserve.generation));
+    let aside = root.0.join("aside");
+    fs::rename(&path, &aside).expect("move the directory aside");
+    fs::write(&path, b"").expect("a file in its place");
     let done = work();
-    fs::remove_file(path).expect("take the file away");
-    fs::rename(&aside, path).expect("put the directory back");
+    fs::remove_file(&path).expect("take the file away");
+    fs::rename(&aside, &path).expect("put the directory back");
     done
 }
 
@@ -604,7 +608,7 @@ fn a_leftover_is_counted_until_its_removal_succeeds_and_let_go_of_once() {
         }
         assert_left(&dir, &quota, 1, bytes);
 
-        out_of_reach(&root.0, || {
+        out_of_reach(&root, reserve, || {
             for _ in 0..2 {
                 match dir.remove(reserve) {
                     Err(Error::Io(_)) => {}
@@ -656,7 +660,7 @@ fn a_close_removes_the_leftovers_and_one_refused_keeps_them_counted() {
     left_over(&dir, &quota, none, 0);
     assert_left(&dir, &quota, 2, 5);
 
-    out_of_reach(&root.0, || {
+    out_of_reach(&root, some, || {
         match dir.close() {
             Err(Error::Io(_)) => {}
             other => panic!("the close cannot succeed: {other:?}"),

@@ -78,7 +78,7 @@ fn removals_nobody_repeats_leave_nothing_remembered() {
         assert_eq!(remembered(&dirs), (0, 0), "a leftover removed at once, round {round}");
 
         let told = left_over(dir(&dirs), &quota, reserve(retried), 5);
-        out_of_reach(&root.0, || {
+        out_of_reach(&root, reserve(retried), || {
             let _ = dirs.after_write(SENDER, reserve(retried), Err(told));
             dirs.retry();
         });
