@@ -20,6 +20,7 @@ import {
   cardRowKey,
   commentRowKey,
   cardRows,
+  type AgentAt,
   type CardField,
   type CardLayer,
   type CardRow,
@@ -47,6 +48,7 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
+import { HolderLine } from "./HolderDot";
 import { Holder, PriorityMark } from "./RowMarks";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
@@ -69,6 +71,11 @@ interface TaskDetailProps {
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
   measureLabel(text: string): Promise<LabelMeasure>;
+  /** Where a role of the team works, and the way there: Tasks closed, that
+   * pane in front of the person. Not while a write holds Tasks open. */
+  agentAt(role: string): AgentAt;
+  onGoToPane(paneId: string): void;
+  canGo: boolean;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -131,6 +138,9 @@ export function TaskDetail({
   commentDraft,
   measure,
   measureLabel,
+  agentAt,
+  onGoToPane,
+  canGo,
   wide,
   onToggleWide,
   layer,
@@ -267,8 +277,9 @@ export function TaskDetail({
                 </div>
                 <div className="tasks__key">
                   <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
-                  <dd>
+                  <dd className="tasks__holding">
                     <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
+                    {view.agent !== null && <HolderLine holder={agentAt(view.agent)} canGo={canGo} onGo={onGoToPane} />}
                   </dd>
                 </div>
                 <div className="tasks__key">
@@ -632,6 +643,7 @@ export function TaskDetail({
           onCloseLayer={onCloseLayer}
           onBack={onBack}
           measureLabel={measureLabel}
+          agentAt={agentAt}
           onPick={onPick}
           onDuplicate={onDuplicate}
           onTransfer={onTransfer}

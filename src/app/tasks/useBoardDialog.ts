@@ -16,7 +16,7 @@ import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
-import { teamsOf, type Workspace } from "../../domain/deck";
+import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -35,6 +35,9 @@ import {
   narrows,
   nothingFoundOf,
   searchNotes,
+  agentAmong,
+  initialScreen,
+  placeToOpen,
   focusOn,
   groupFoldsAfterOn,
   listViewOf,
@@ -240,6 +243,8 @@ export function useBoardDialog(
   onFocus: (workspaceId: string, taskId: string | null) => void,
   /** The dialog's own close — what an Escape with nothing left to peel does. */
   onClose: () => void,
+  /** The way to an agent's pane, with Tasks closed. */
+  onGoToPane: (workspaceId: string, paneId: string) => void,
   now: number,
   /** The artifacts registry as this surface may read it — for the open
    * task's attachments. */
@@ -270,16 +275,27 @@ export function useBoardDialog(
   const offer = restoreView(useStoreRecovery(access), now);
 
   const teams = workspace ? teamsOf(workspace) : [];
-  const { screen, run: step, onScreen } = useBoardScreen(
-    () =>
-      startingTeam(
-        { ...openedOn, last: workspaceId === null ? null : access.memory.lastTeam(workspaceId).read() },
-        workspaceId,
-        teams.map((team) => team.id),
-      ),
-    focusHere,
-    onClose,
-  );
+  // Asked once, as the board opens: the team it starts on, and the place
+  // left there that the person comes back to.
+  const [start] = useState(() => {
+    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read() };
+    const team = startingTeam(
+      { ...openedOn, last: kept?.last ?? null },
+      workspaceId,
+      teams.map((team) => team.id),
+    );
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team) };
+  });
+  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place), focusHere, onClose);
+  // Its task is the router's to hold, given before the board is first seen;
+  // and the place is gone back to once.
+  const arrives = useRef(true);
+  useLayoutEffect(() => {
+    if (!arrives.current || workspaceId === null) return;
+    arrives.current = false;
+    access.memory.leftPlace(workspaceId).forget();
+    if (start.place !== null && start.place.taskId !== null) focusHere(start.place.taskId);
+  }, [access, workspaceId, start, focusHere]);
   const keyboard = useBoardFocus(surface, focus);
   const { note, owe } = keyboard;
   const run = useCallback(
@@ -318,6 +334,11 @@ export function useBoardDialog(
     if (workspaceId !== null && teamId !== null) access.memory.lastTeam(workspaceId).keep(teamId);
   }, [access, workspaceId, teamId]);
   const roster = useMemo(() => (workspace && teamId !== null ? teamRoster(workspace, teamId) : []), [workspace, teamId]);
+  /** Where a role of the team `of` works, as the deck has it now. */
+  const agentsOf = (of: string | null) => {
+    const members = workspace && of !== null ? membersOf(workspace, of) : [];
+    return (role: string) => agentAmong(members, role);
+  };
   const query = queryOn(screen, teamId);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
@@ -578,6 +599,7 @@ export function useBoardDialog(
     found: foundCard && {
       card: foundCard,
       layer: foundShown,
+      agentAt: agentsOf(foundCard && found ? found.head.teamId : null),
       acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
       open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
       pick: (value: string): Promise<Written> => {
@@ -587,6 +609,14 @@ export function useBoardDialog(
         else if (picked?.kind === "open") run({ type: "row", id: foundCard.id, open: null, from: "card" });
         return Promise.resolve({ ok: true });
       },
+    },
+    /** Where a role of the team on screen works. */
+    agentAt: agentsOf(teamId),
+    /** To an agent's pane: the board is left at this place, to come back to. */
+    goToPane: (paneId: string) => {
+      if (workspaceId === null || teamId === null) return;
+      memory.leftPlace(workspaceId).keep({ teamId, taskId: openId, wide: wideView(screen, detail !== null), query });
+      onGoToPane(workspaceId, paneId);
     },
     detail,
     /** The comment being written on the open task; null with none open. */

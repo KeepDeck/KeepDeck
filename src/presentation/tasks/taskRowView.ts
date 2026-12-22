@@ -5,6 +5,7 @@ import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, type HeldBoard } from "./boardView";
+import { agentOn } from "./holderView";
 import { placeWords } from "./foundView";
 import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
@@ -40,6 +41,8 @@ export interface TaskRowView {
    * null with one label or none. */
   moreLabels: MoreLabels | null;
   holder: HolderView;
+  /** The role whose agent's dot stands before that name, or null. */
+  agent: string | null;
   age: TaskAge;
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
@@ -249,6 +252,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     labels: labels.map((name, at) => ({ name, className: at === 0 ? "kd-tag tasks__row-label" : "kd-tag tasks__row-label tasks__row-label--more" })),
     moreLabels: more.length === 0 ? null : { text: `+${more.length}`, label: QUERY_WORDS.moreLabels(more), names: more },
     holder: holderOf(task.assignee, board.facts.person),
+    agent: agentOn(task, board.facts),
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
     blockerSigns: full ? signs.map((sign) => (sign.kind === "resolved" ? { ...sign, wordsClassName: ROW_SPARE } : sign)) : signs,

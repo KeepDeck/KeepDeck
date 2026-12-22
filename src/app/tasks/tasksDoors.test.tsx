@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { useModalRouter } from "../useModalRouter";
@@ -12,6 +12,7 @@ const ON: Settings = { ...DEFAULT_SETTINGS, tasks: true };
 
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
+  const showPane = vi.fn();
   afterEach(() => {
     act(() => root?.unmount());
     root = null;
@@ -25,7 +26,7 @@ describe("the doors of Tasks", () => {
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
       const router = useModalRouter({ transactionOpen });
-      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, select) };
+      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane }) };
     }
     function Probe() {
       seen.now = useDoors();
@@ -64,6 +65,19 @@ describe("the doors of Tasks", () => {
     expect(now().router.tasksOpen).toBe(false);
     expect(now().activeId).toBe("ws-1");
     expect(now().doors.back).toBeNull();
+  });
+
+  it("goes to an agent's pane with Tasks closed, and nowhere while Tasks cannot close", () => {
+    const now = mount(ON);
+    showPane.mockClear();
+    act(() => now().router.openTasks());
+    now.confirming(true);
+    act(() => now().doors.goToPane("ws-1", "pane-2"));
+    expect([now().router.tasksOpen, showPane.mock.calls]).toEqual([true, []]);
+    now.confirming(false);
+    act(() => now().doors.goToPane("ws-1", "pane-2"));
+    expect(now().router.tasksOpen).toBe(false);
+    expect(showPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
   });
 
   it("offers none before the settings are in or while Tasks is off", () => {

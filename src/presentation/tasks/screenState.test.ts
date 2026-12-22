@@ -453,6 +453,12 @@ describe("screenState", () => {
     expect(initialScreen(null)).toEqual(INITIAL_SCREEN);
   });
 
+  it("or from the place gone back to: wide as it was, the list narrowed as it was for that team", () => {
+    const query = { ...NO_QUERY, label: "docs" };
+    const place = { teamId: "team-2", taskId: "task-6", wide: true, query };
+    expect(initialScreen("team-2", place)).toEqual({ ...INITIAL_SCREEN, chosenTeam: "team-2", wide: true, query, queryTeam: "team-2" });
+  });
+
   it("an explicit pick outranks the pin, and a board with no team pins nothing", () => {
     const chosen: ScreenState = { ...INITIAL_SCREEN, chosenTeam: "team-1" };
     expect(screenReducer(chosen, { type: "team", id: "team-3" }, "team-2").state.chosenTeam).toBe("team-3");

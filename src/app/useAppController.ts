@@ -190,7 +190,7 @@ export function useAppController(runtime: AppRuntime) {
   /** The dialog layer (settings / statistics / skills) has one owner: its
    * flags, gate and open/close/retarget verbs all live in the router. */
   const modal = useModalRouter({ transactionOpen: dialogOpen });
-  const tasksDoors = tasksDoorsOf(settings, modal, deck, runtime.application.selectWorkspace);
+  const tasksDoors = tasksDoorsOf(settings, modal, deck, runtime.application);
   const statsView = useStatsView();
   const canOpenDialog = modal.canOpenDialog;
   useApplicationUiBinding(runtime.application, {
@@ -627,6 +627,7 @@ export function useAppController(runtime: AppRuntime) {
     /** Where the Tasks dialog leads back to, and the way there. */
     tasksBack: tasksDoors.back,
     goBackFromTasks: tasksDoors.goBack,
+    goToPaneFromTasks: tasksDoors.goToPane,
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,

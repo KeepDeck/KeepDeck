@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { IDLE, NOT_NARROWED, listViewOf } from "../../presentation/tasks";
+import { IDLE, NOT_NARROWED, agentAmong, listViewOf } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
 import { taskRowViewOf } from "../../presentation/tasks/taskRowView";
@@ -32,6 +32,9 @@ afterEach(() => {
  * task-2 "Review the brief", waiting on it, both to do. */
 const waiting = () => teamAt(1, 11);
 
+/** A team with nobody on it. */
+const agentAt = (role: string) => agentAmong([], role);
+
 /** The list of team-1's `tasks`, drawn. */
 function drawn(
   { tasks, board }: { tasks: readonly TaskView[]; board: HeldBoard },
@@ -57,6 +60,7 @@ function drawn(
         covered: false,
         focusRow: null,
         onRowFocused: vi.fn(),
+        agentAt,
         ...handlers,
       }),
     ),
@@ -130,7 +134,7 @@ describe("TaskList", () => {
     const { tasks, board } = waiting();
     const held = present(tasks.find((task) => task.head.id === "task-2"), "task-2");
     const line = taskRowViewOf({ ...held, head: { ...held.head, labels: ["docs"] } }, board, 100_000, PLAIN);
-    act(() => root.render(createElement(TaskRowLine, { line })));
+    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
     expect(host.querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
     expect(host.querySelector(".tasks__row-label .kd-one-line")?.textContent).toBe("docs");
     expect(host.querySelector("button")).toBeNull();
@@ -145,7 +149,7 @@ describe("TaskList", () => {
     const line = { ...taskRowViewOf(tasks[0], board, 0, PLAIN), age: { text: "2h", lines: ["To do for 2h", "moved by lead, Dec 4, 16:12"], said: "To do for 2h; moved by lead, Dec 4, 16:12" } };
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    act(() => root.render(createElement(TaskRowLine, { line })));
+    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
     const age = present(host.querySelector(".tasks__row-age"), "the row's age");
     expect([age.textContent, age.firstElementChild?.getAttribute("aria-label"), age.querySelector("[title]")]).toEqual(["2h", "To do for 2h; moved by lead, Dec 4, 16:12", null]);
     act(() => void age.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
@@ -166,7 +170,7 @@ describe("TaskList", () => {
     act(() => items[1].click());
     expect(onLabel).toHaveBeenCalledExactlyOnceWith("bug");
     const line = taskRowViewOf(present(many.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
-    act(() => root.render(createElement(TaskRowLine, { line })));
+    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
     expect(host.querySelector(".tasks__row-more")?.textContent).toBe("+2");
     expect(host.querySelector("button")).toBeNull();
   });
@@ -176,7 +180,7 @@ describe("TaskList", () => {
     const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
     const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done", composition: null };
     const line = { ...view, epic, barClassName: "the-bar", blockerSigns: view.blockerSigns.map((sign) => ({ ...sign, wordsClassName: "the-words" })) };
-    act(() => root.render(createElement(TaskRowLine, { line })));
+    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
     expect(host.querySelector(".tasks__epic-progress .the-bar")).not.toBeNull();
     expect(host.querySelector(".tasks__tag--blocking .the-words")?.textContent).toBe("waits on task-1");
   });

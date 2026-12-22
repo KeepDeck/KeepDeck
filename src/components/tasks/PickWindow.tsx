@@ -2,7 +2,8 @@ import { useState } from "react";
 import { PlusIcon } from "@keepdeck/ui-kit";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { CommandPalette } from "../../ui/CommandPalette";
-import { footNote, heldRows, rowCount, shownRows, type NotDone, type PaletteView, type Written } from "../../presentation/tasks";
+import { footNote, heldRows, rowCount, shownRows, type AgentAt, type NotDone, type PaletteRowView, type PaletteView, type Written } from "../../presentation/tasks";
+import { HolderDot } from "./HolderDot";
 import { PERSON, notAppliedWords } from "../../presentation/tasks/refusalWords";
 
 export interface PickWindowProps {
@@ -13,6 +14,8 @@ export interface PickWindowProps {
    * the change. */
   onPick(value: string, chosen: boolean): Promise<Written>;
   onClose(): void;
+  /** Where a role works, for a pick of who does the task. */
+  agentAt?(role: string): AgentAt;
   /** For a pick opened from the spotlight: the task it is of, or null, and
    * the way back. */
   step?: { of: string | null; onBack(): void } | null;
@@ -23,7 +26,7 @@ export interface PickWindowProps {
  * (`heldRows`), and the presses still on their way. The marks are the
  * view's — what the board holds, never what was pressed.
  */
-export function PickWindow({ view, onText, onPick, onClose, step = null }: PickWindowProps) {
+export function PickWindow({ view, onText, onPick, onClose, agentAt, step = null }: PickWindowProps) {
   const [text, setText] = useState("");
   const [held, setHeld] = useState<PaletteView["sections"] | null>(null);
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
@@ -62,10 +65,10 @@ export function PickWindow({ view, onText, onPick, onClose, step = null }: PickW
       read={view.read}
       sections={shownRows(rows, view, text).map((section) => ({
         title: section.title,
-        items: section.items.map(({ ring, makes, ...row }) => ({
+        items: section.items.map(({ ring, agent, makes, ...row }) => ({
           ...row,
           busy: sent.has(row.value),
-          leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
+          leading: leadingOf({ ring, agent, makes }, agentAt),
         })),
       }))}
       empty={view.empty(text.trim())}
@@ -76,4 +79,12 @@ export function PickWindow({ view, onText, onPick, onClose, step = null }: PickW
       step={step && { crumbs: step.of === null ? [view.label] : [step.of, view.label], onBack: step.onBack }}
     />
   );
+}
+
+/** What stands before a row: its status, its agent's dot, or the plus of one
+ * that makes something. */
+function leadingOf({ ring, agent, makes }: Pick<PaletteRowView, "ring" | "agent" | "makes">, agentAt: PickWindowProps["agentAt"]) {
+  if (ring) return <StatusRing {...ring} />;
+  if (agent !== undefined && agentAt) return agent === null ? <span /> : <HolderDot holder={agentAt(agent)} />;
+  return makes && <PlusIcon />;
 }

@@ -3,6 +3,7 @@ import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import { EMPTY_COMPOSER, beginSendAs, finishSend, typeDraft } from "../../presentation/tasks/composer";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
+import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { shownAt } from "../../presentation/tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import { createBoardMemory } from "./boardMemory";
@@ -102,5 +103,17 @@ describe("the team shown last", () => {
     memory.lastTeam(WS).keep("team-1");
     memory.lastTeam(WS).keep("team-2");
     expect([memory.lastTeam(WS).read(), memory.lastTeam("ws-3").read()]).toEqual(["team-2", null]);
+  });
+});
+
+describe("the place left for an agent's pane", () => {
+  it("is each workspace's own, until it is forgotten", () => {
+    const { memory } = kept(shownAt(1, 9));
+    const place = { teamId: "team-1", taskId: "task-1", wide: true, query: NO_QUERY };
+    expect(memory.leftPlace(WS).read()).toBeNull();
+    memory.leftPlace(WS).keep(place);
+    expect([memory.leftPlace(WS).read(), memory.leftPlace("ws-3").read()]).toEqual([place, null]);
+    memory.leftPlace(WS).forget();
+    expect(memory.leftPlace(WS).read()).toBeNull();
   });
 });

@@ -267,11 +267,12 @@ export function assigneePick(
         items: roles.map((role) => ({
           value: role,
           name: role,
+          agent: role,
           aside: roster.includes(role) ? WORDS.holds(held.get(role) ?? 0) : WORDS.left,
           chosen: role === current,
         })),
       },
-      { title: WORDS.nobody, items: [{ value: POOL_PICK, name: WORDS.unassigned, aside: WORDS.wholeTeam, chosen: current === null }] },
+      { title: WORDS.nobody, items: [{ value: POOL_PICK, name: WORDS.unassigned, agent: null, aside: WORDS.wholeTeam, chosen: current === null }] },
     ]),
     several: false,
   };

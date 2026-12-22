@@ -14,6 +14,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
+import { agentOn } from "./holderView";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
 import {
@@ -137,6 +138,8 @@ export interface TaskDetailView {
   bodyEmpty: string | null;
   /** Who has it, as its field says it. */
   assignee: string;
+  /** The role whose agent is told of beside it, or null. */
+  agent: string | null;
   priorityOptions: (ChoiceView & { value: TaskPriority })[];
   /** What the status picker offers: where the task stands, then where the
    * PERSON may move it — the transition table's answer, in ladder order,
@@ -454,6 +457,7 @@ export function taskDetailViewOf(
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
     assignee: assigneeWords(task.assignee),
+    agent: agentOn(task, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,

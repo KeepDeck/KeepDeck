@@ -3,11 +3,13 @@
  * one keeper for the page's life, by workspace, on no disk — a quit loses
  * it. It holds the comments being written, each by its task's uid: a key
  * may become another task's, and a draft must not go with it; the task being
- * written in the form; and the team whose board was shown last.
+ * written in the form; the team whose board was shown last; and the place
+ * left for an agent's pane.
  */
 import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/composer";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
 import type { TaskDraft } from "../../presentation/tasks/formDraft";
+import type { BoardPlace } from "../../presentation/tasks/dialogState";
 import type { BoardFeed } from "./boardFeed";
 import { createOneSend, type OneSend } from "./oneSend";
 
@@ -38,10 +40,19 @@ export interface LastTeam {
   keep(teamId: string): void;
 }
 
+/** The place a workspace's board was left at for an agent's pane, until the
+ * board is opened again, whichever way. */
+export interface LeftPlace {
+  read(): BoardPlace | null;
+  keep(place: BoardPlace): void;
+  forget(): void;
+}
+
 export interface BoardMemory {
   comment(ws: string, uid: string): CommentDraft;
   newTask(ws: string): NewTaskDraft;
   lastTeam(ws: string): LastTeam;
+  leftPlace(ws: string): LeftPlace;
 }
 
 /** The keeper over the boards `feed` hears of: a task that left its board
@@ -61,6 +72,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     };
   };
   const lastTeams = new Map<string, string>();
+  const leftPlaces = new Map<string, BoardPlace>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
   function put(ws: string, uid: string, state: ComposerState): void {
@@ -88,6 +100,11 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     lastTeam: (ws) => ({
       read: () => lastTeams.get(ws) ?? null,
       keep: (teamId) => void lastTeams.set(ws, teamId),
+    }),
+    leftPlace: (ws) => ({
+      read: () => leftPlaces.get(ws) ?? null,
+      keep: (place) => void leftPlaces.set(ws, place),
+      forget: () => void leftPlaces.delete(ws),
     }),
     comment(ws, uid) {
       const read = () => comments.get(ws)?.get(uid) ?? EMPTY_COMPOSER;

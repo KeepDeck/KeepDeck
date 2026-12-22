@@ -23,6 +23,9 @@ export interface PaletteRowView {
   chosen?: boolean;
   /** The status ring before it. */
   ring?: StatusRingProps;
+  /** The role whose agent's dot stands before it; null leaves the dot's
+   * place empty, among rows that have one. */
+  agent?: string | null;
   /** It makes what it names: a plus before it. */
   makes?: true;
   /** Why it cannot be picked now. */

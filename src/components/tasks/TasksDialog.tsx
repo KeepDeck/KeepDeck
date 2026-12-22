@@ -38,6 +38,9 @@ interface TasksDialogProps {
   focus: TaskFocus | null;
   onFocus(workspaceId: string, taskId: string | null): void;
   onClose(): void;
+  /** To the pane of an agent of `workspaceId`: Tasks closed, then that pane
+   * in front of the person. */
+  onGoToPane(workspaceId: string, paneId: string): void;
   /** The workspace a notification took the person from, by name, while there
    * is a way back to it; and that way: the dialog closed, it on screen. */
   backTo: string | null;
@@ -80,6 +83,7 @@ function WorkspaceBoard({
   focus,
   onFocus,
   onClose,
+  onGoToPane,
   backTo,
   onBack,
   canClose = true,
@@ -90,7 +94,7 @@ function WorkspaceBoard({
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, boardFolds, recentTasks, surface);
+  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, onGoToPane, now, artifactReads, boardFolds, recentTasks, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -129,6 +133,7 @@ function WorkspaceBoard({
       onChange={board.changeDraft}
       measure={board.measure}
       measureLabel={board.measureLabel}
+      agentAt={board.agentAt}
       newBlockers={board.newBlockers}
       onCreate={board.create}
       creating={board.creating}
@@ -150,6 +155,9 @@ function WorkspaceBoard({
       commentDraft={board.commentDraft}
       measure={board.measure}
       measureLabel={board.measureLabel}
+      agentAt={board.agentAt}
+      onGoToPane={board.goToPane}
+      canGo={canClose}
       wide={board.wide}
       onToggleWide={board.toggleWide}
       layer={board.layer}
@@ -192,7 +200,7 @@ function WorkspaceBoard({
           <div className="tasks__ghost" style={view.ghost.box}>
             <div className={view.ghost.row.className}>
               <RowLead lead={view.ghost.row} />
-              <TaskRowLine line={view.ghost.row.line} />
+              <TaskRowLine line={view.ghost.row.line} agentAt={board.agentAt} />
             </div>
           </div>
         )}
@@ -301,6 +309,7 @@ function WorkspaceBoard({
                   onFold={board.fold}
                   onFoldEpic={board.foldEpic}
                   onLabel={board.pickLabel}
+                  agentAt={board.agentAt}
                   onPress={board.pressRow}
                   onHover={board.hoverGroup}
                   covered={view.rowsCovered}
@@ -338,6 +347,7 @@ function WorkspaceBoard({
             onCloseLayer={board.closeLayer}
             onBack={board.back}
             measureLabel={board.measureLabel}
+            agentAt={board.found.agentAt}
             onPick={board.pick}
             onDuplicate={board.duplicate}
             onTransfer={board.transfer}

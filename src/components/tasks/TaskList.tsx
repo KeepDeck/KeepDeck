@@ -24,6 +24,7 @@ import {
   listItemEstimate,
   listItemKey,
   QUERY_WORDS,
+  type AgentAt,
   type BlockerSign,
   type RowGrip,
   type DragState,
@@ -55,6 +56,8 @@ interface TaskListProps {
   onFoldEpic(uid: string): void;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
+  /** Where a role of the team works. */
+  agentAt(role: string): AgentAt;
   /** The person's folds, of groups and of epics, as one token: a change of
    * it, and only that, eases the list and holds the folded row in place
    * (VirtualList easeKey). Only the person's folds write it. */
@@ -69,7 +72,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -153,6 +156,7 @@ export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, on
               }}
               onLabel={onLabel}
               onSelect={onSelect}
+              agentAt={agentAt}
               covered={covered}
             />
           </div>
@@ -242,6 +246,7 @@ export function TaskRowLine({
   open,
   onLabel,
   onSelect,
+  agentAt,
   covered = false,
 }: {
   line: TaskRowView;
@@ -253,6 +258,7 @@ export function TaskRowLine({
   };
   onLabel?(label: string): void;
   onSelect?(id: string): void;
+  agentAt(role: string): AgentAt;
   /** Its labels and signs lie under a panel. */
   covered?: boolean;
 }) {
@@ -340,7 +346,7 @@ export function TaskRowLine({
           {line.epic.count}
         </span>
       )}
-      <Holder holder={line.holder} />
+      <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent)} />
       <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
         <span role="img" aria-label={line.age.said}>
           {line.age.text}

@@ -3,7 +3,8 @@ import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { SEARCH_DELAY_MS, appliedAs, boardRig, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
+import { AppRuntimeProvider } from "../../app/runtimeContext";
+import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
@@ -95,6 +96,9 @@ let target: BoardTarget | null = null;
 /** The workspace a notification took the person from, as App names it. */
 let backTo: string | null = null;
 const onBack = vi.fn();
+const onGoToPane = vi.fn();
+/** What the agents say of themselves: nothing, until a case has one speak. */
+let statusTracker = createAgentStatusTracker();
 
 /** The list and the open task's card are windowed lists: happy-dom lays
  * nothing out, so the browser's geometry is imitated — the list 600px tall
@@ -107,6 +111,8 @@ beforeEach(() => {
   target = null;
   backTo = null;
   onBack.mockClear();
+  onGoToPane.mockClear();
+  statusTracker = createAgentStatusTracker();
   deckView.foldedEpics = [];
   deckView.foldedGroups = {};
   registry.rows = [];
@@ -211,10 +217,11 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       onClose,
       backTo,
       onBack,
+      onGoToPane,
       boardFolds: boardFolds(() => void render()),
       recentTasks: recentTasks(() => void render()),
     });
-    const page = createElement(DragManagerProvider, { manager: drags }, dialog);
+    const page = createElement(AppRuntimeProvider, { runtime: { statusTracker } }, createElement(DragManagerProvider, { manager: drags }, dialog));
     return act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
   };
   return render;
@@ -3000,6 +3007,19 @@ describe("TasksDialog", () => {
     const [ws] = teamedWorkspaces();
     await shown(shownAt(1, 5), boardRig(), { ...ws, teams: [present(ws.teams, "the workspace's teams")[0]] });
     expect(document.querySelector(".tasks__team-name")?.classList.contains("kd-one-line")).toBe(true);
+  });
+
+  it("tells beside a task under way what its agent does, as it does it, and leads to its pane", async () => {
+    statusTracker.registerNormalizer("claude", () => ({ kind: "turn-start", at: 1 }));
+    focus = on("task-4");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
+    const card = () => present(document.querySelector(".tasks__holding"), "who has it");
+    expect(card().querySelector(".tasks__holder-state")?.textContent?.trim()).toBe("quiet");
+    act(() => statusTracker.report("pane-2", { agent: "claude" }));
+    expect(card().querySelector(".tasks__holder-state")?.textContent?.trim()).toBe("working");
+    expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(1);
+    act(() => button("Go to impl-1's pane").click());
+    expect(onGoToPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
   });
 
   it("walks the ladder: no workspace, the boards off, an empty board", async () => {

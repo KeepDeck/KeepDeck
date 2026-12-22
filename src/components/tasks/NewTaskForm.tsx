@@ -7,6 +7,7 @@ import {
   FIELD_WORDS,
   NEW_TASK_WORDS,
   formNow,
+  type AgentAt,
   type FormPick,
   type NewTaskFormView,
   type TaskDraft,
@@ -33,6 +34,8 @@ interface NewTaskFormProps {
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
   measureLabel(text: string): Promise<LabelMeasure>;
+  /** Where a role of the team works. */
+  agentAt(role: string): AgentAt;
   /** What the new task could wait on, under the epic picked; null when the
    * board would not say. */
   newBlockers(epic: string | null): Promise<readonly string[] | null>;
@@ -65,6 +68,7 @@ export function NewTaskForm({
   onChange,
   measure,
   measureLabel,
+  agentAt,
   newBlockers,
   onCreate,
   creating,
@@ -231,7 +235,7 @@ export function NewTaskForm({
       {pick === "blocked-by" && (
         <BlockersPickWindow {...asWindow} epic={view.epicOf(draft)} viewOf={(blockers) => view.palette(pick, draft, { blockers })} read={newBlockers} />
       )}
-      {(pick === "epic" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} />}
+      {(pick === "epic" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} agentAt={agentAt} />}
       <div className="tasks__compose-actions">
         {refusal !== null && <BoardLine tone="alarm" words={refusal} onDismiss={onDismissRefusal} />}
         <div className="tasks__composer-actions">

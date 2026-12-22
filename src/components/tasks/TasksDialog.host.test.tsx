@@ -112,6 +112,7 @@ describe("the Tasks dialog, on the host", () => {
         onClose: () => {},
         backTo: null,
         onBack: () => {},
+        onGoToPane: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
         boardFolds,

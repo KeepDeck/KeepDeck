@@ -9,7 +9,7 @@ import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
-import { focusAfter, type TaskFocus } from "../../presentation/tasks/dialogState";
+import { focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks/dialogState";
 import type { Written } from "../../presentation/tasks/actRefusal";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
@@ -80,7 +80,7 @@ afterEach(() => {
 
 /** The feed, its channel, the doors' asks, and the dialog's hook mounted on
  * ws-1 over them. */
-function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doors: Partial<BoardDoors> = {}) {
+function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doors: Partial<BoardDoors> = {}, target: BoardTarget | null = null) {
   const channel: { send: ((message: Published) => void) | null } = { send: null };
   const opens: string[] = [];
   const feed = createBoardFeed({
@@ -126,19 +126,22 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     warn,
   };
   let workspace = teamedWorkspaces()[0];
+  let door = { target, stageTeam: null as string | null };
   const onClose = vi.fn();
   const onGroups = vi.fn();
+  const onGoToPane = vi.fn();
   function Probe() {
     shown = useBoardDialog(
       access,
       workspace,
-      { target: null, stageTeam: null },
+      door,
       focus,
       (workspaceId, taskId) => {
         focus = focusAfter(focus, workspaceId, taskId);
         render();
       },
       onClose,
+      onGoToPane,
       1_000,
       artifactReads,
       { epics: [], onEpics: vi.fn(), groups: {}, onGroups },
@@ -158,7 +161,15 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     workspace = { ...workspace, teams: workspace.teams?.filter((team) => team.id !== teamId) };
     render();
   };
-  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, disband };
+  /** Tasks closed, and opened again by a door that names `by`. */
+  const reopened = (by: { target?: BoardTarget; stageTeam?: string; focus?: TaskFocus } = {}) => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    focus = by.focus ?? null;
+    door = { target: by.target ?? null, stageTeam: by.stageTeam ?? null };
+    render();
+  };
+  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, onGoToPane, disband, reopened };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -609,5 +620,49 @@ describe("the board dialog over the feed", () => {
     });
     expect(dialog().refusal?.why).toEqual({ kind: "unanswered" });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
+  });
+
+  describe("the place left for an agent's pane", () => {
+    /** The board at 1@9, left from task-1 wide with a search typed. */
+    function left() {
+      const rig = mounted();
+      act(() => rig.feed.switched(true));
+      rig.send(shownAt(1, 9));
+      act(() => void dialog().search("brief"));
+      act(() => dialog().select("task-1"));
+      act(() => dialog().toggleWide());
+      act(() => dialog().goToPane("pane-2"));
+      expect(rig.onGoToPane).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
+      return rig;
+    }
+    const place = () => [dialog().teamId, dialog().openId, dialog().wide, dialog().searchText];
+    const CLEAN = ["team-1", null, false, ""];
+
+    it("comes back at the plain door: the task, wide as it was, over the search as it was typed — once", async () => {
+      const { reopened } = left();
+      reopened();
+      expect(place()).toEqual(["team-1", "task-1", true, "brief"]);
+      reopened();
+      expect(place()).toEqual(CLEAN);
+      await settle();
+    });
+
+    it("is not gone back to at a door that names a task or a team, nor on another team — and is not kept for later", async () => {
+      for (const [door, expected] of [
+        [{ focus: on("task-2") }, ["team-1", "task-2", false, ""]],
+        [{ target: { workspaceId: WS, teamId: "team-1" } }, CLEAN],
+        [{ stageTeam: "team-2" }, ["team-2", null, false, ""]],
+      ] as const) {
+        const { reopened } = left();
+        reopened(door);
+        expect(place()).toEqual(expected);
+        reopened({ stageTeam: "team-1" });
+        expect(place()).toEqual(CLEAN);
+        act(() => root.unmount());
+        root = createRoot(host);
+        focus = null;
+      }
+      await settle();
+    });
   });
 });

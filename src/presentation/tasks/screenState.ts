@@ -8,7 +8,7 @@
  */
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { escapeTarget, selectionAfterClick } from "./dialogState";
+import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, withLabel, type FilterChange, type TaskQuery } from "./queryView";
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
@@ -109,9 +109,12 @@ export const INITIAL_SCREEN: ScreenState = {
 };
 
 /** The screen a dialog opens on: its choice is the team the board starts on
- * (`startingTeam`); null, and the board falls back to the first team. */
-export function initialScreen(startsOn: string | null): ScreenState {
-  return { ...INITIAL_SCREEN, chosenTeam: startsOn };
+ * (`startingTeam`); null, and the board falls back to the first team. `place`
+ * is the one gone back to there (`placeToOpen`): its open task is not the
+ * screen's to hold. */
+export function initialScreen(startsOn: string | null, place: BoardPlace | null = null): ScreenState {
+  const screen = { ...INITIAL_SCREEN, chosenTeam: startsOn };
+  return place === null ? screen : { ...screen, wide: place.wide, query: place.query, queryTeam: place.teamId };
 }
 
 export type ScreenAction =

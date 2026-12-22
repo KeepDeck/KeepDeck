@@ -18,7 +18,7 @@ export function tasksDoorsOf(
   settings: Settings | null,
   router: TasksRouter,
   deck: { workspaces: readonly Workspace[]; activeId: string | null },
-  selectWorkspace: (id: string) => void,
+  { selectWorkspace, showPane }: { selectWorkspace(id: string): void; showPane(workspaceId: string, paneId: string): void },
 ) {
   const offered = tasksDoorOpen(settings);
   const back = backTo(router.tasksCameFrom, deck.workspaces, deck.activeId);
@@ -35,6 +35,12 @@ export function tasksDoorsOf(
       if (back === null || !router.canCloseDialog) return;
       router.closeTasks();
       selectWorkspace(back.id);
+    },
+    /** Tasks closed, then that pane in front of the person. */
+    goToPane(workspaceId: string, paneId: string) {
+      if (!router.canCloseDialog) return;
+      router.closeTasks();
+      showPane(workspaceId, paneId);
     },
   };
 }

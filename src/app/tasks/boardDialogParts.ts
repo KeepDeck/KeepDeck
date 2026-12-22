@@ -24,7 +24,6 @@ import {
   dragOutlived,
   dropEchoOf,
   foldedGroupsOf,
-  initialScreen,
   liftRow,
   moveRow,
   refusalAfter,
@@ -70,10 +69,10 @@ export interface BoardFolds {
  * inside a React updater. `onScreen` is the team the board resolved on the
  * last render — what the person was looking at when they acted, and what
  * the machine pins as their choice; the caller takes it once each render
- * is kept. `startsOn` is asked once, as the board opens.
+ * is kept. `opensOn` is asked once, as the board opens.
  */
-export function useBoardScreen(startsOn: () => string | null, onFocus: (taskId: string | null) => void, onClose: () => void) {
-  const [screen, setScreen] = useState(() => initialScreen(startsOn()));
+export function useBoardScreen(opensOn: () => ScreenState, onFocus: (taskId: string | null) => void, onClose: () => void) {
+  const [screen, setScreen] = useState(opensOn);
   const screenRef = useRef<ScreenState>(screen);
   const onScreen = useRef<string | null>(null);
   const run = useCallback(

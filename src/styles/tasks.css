@@ -689,6 +689,20 @@
   font-size: var(--kd-font-small);
 }
 
+/* Their agent's dot, in the line of the name. A list of them rests: twenty
+   at once would beat together, and the colour says the same. */
+.tasks__row-who > .team-dot,
+.tasks__holder-state > .team-dot {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: baseline;
+}
+
+.tasks__row-who > .team-dot,
+.palette__leading > .team-dot {
+  animation: none;
+}
+
 /* Nobody: a dash, with its word in the tip. */
 .tasks__row-who--none {
   flex: none;
@@ -1389,6 +1403,22 @@
   max-width: 100%;
 }
 
+/* With an agent's doings beside its name the three stay on the line: the
+   other two are as wide as they are, and the doings give way. */
+.tasks__keys:has(.tasks__holder-state) {
+  flex-wrap: nowrap;
+  column-gap: 10px;
+}
+
+.tasks__keys:has(.tasks__holder-state) .tasks__key {
+  flex: none;
+  min-width: 0;
+}
+
+.tasks__keys .tasks__key:has(.tasks__holder-state) {
+  flex: 0 1 auto;
+}
+
 /* The other properties, under the brief: label on the left, value on the
    right, one row each — the issue tracker's property list. A name stands at
    its value's first line, however many the value takes: 4 + 16 is the
@@ -1416,6 +1446,20 @@
 .tasks__props dd {
   margin: 0;
   min-width: 0;
+}
+
+/* Who has it, what their agent does, and the way there, on one line: what
+   it does gives way first. */
+.tasks__holding {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tasks__holder-state {
+  flex: 0 100000 auto;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
 }
 
 /* A row of small things: labels, blockers, attachments. */

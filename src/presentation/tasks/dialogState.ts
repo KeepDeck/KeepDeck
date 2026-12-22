@@ -4,6 +4,7 @@
  * is, and the dialog's words.
  */
 import { visibleWorkspaces, type Workspace } from "../../domain/deck";
+import type { TaskQuery } from "./queryView";
 import { NEW_TASK_LABEL } from "./words";
 
 /**
@@ -77,6 +78,29 @@ export function startingTeam(
 ): string | null {
   const named = target?.workspaceId === workspaceId ? target.teamId : null;
   return [named, stageTeam, last].find((team) => team !== null && teamIds.includes(team)) ?? teamIds[0] ?? null;
+}
+
+/** Where the person was on a board when they left it for an agent's pane:
+ * the team, the task open and whether it filled the stage, and what narrowed
+ * the list. */
+export interface BoardPlace {
+  teamId: string;
+  taskId: string | null;
+  wide: boolean;
+  query: TaskQuery;
+}
+
+/** The place the board of `workspaceId` opens at again: the one left, when
+ * it opens by a door that names nothing — no team, no task — and on the same
+ * team, `teamId`. */
+export function placeToOpen(
+  left: BoardPlace | null,
+  { target, focus }: { target: BoardTarget | null; focus: TaskFocus | null },
+  workspaceId: string | null,
+  teamId: string | null,
+): BoardPlace | null {
+  const named = target?.workspaceId === workspaceId || focusOn(focus, workspaceId) !== null;
+  return !named && left !== null && left.teamId === teamId ? left : null;
 }
 
 /** The workspace a door took the person from, once one took them to `target`

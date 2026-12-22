@@ -134,6 +134,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     openTask,
     tasksBack,
     goBackFromTasks,
+    goToPaneFromTasks,
     stageTeamId,
     boardFolds,
     recentTasks,
@@ -468,6 +469,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onClose={closeTasks}
               backTo={tasksBack}
               onBack={goBackFromTasks}
+              onGoToPane={goToPaneFromTasks}
               canClose={canCloseDialog}
             />
           )}

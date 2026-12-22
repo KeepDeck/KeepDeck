@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
-import type { CardLayer, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
+import type { AgentAt, CardLayer, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { PickWindow } from "./PickWindow";
@@ -17,6 +17,8 @@ interface TaskWindowsProps {
   onBack: (() => void) | null;
   /** A label as it is typed, as the board would keep it. */
   measureLabel(text: string): Promise<LabelMeasure>;
+  /** Where a role of the task's team works. */
+  agentAt(role: string): AgentAt;
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
   onDuplicate(taskId: string): void;
   onTransfer(taskId: string, teamId: string): void;
@@ -36,6 +38,7 @@ export function TaskWindows({
   onCloseLayer,
   onBack,
   measureLabel,
+  agentAt,
   onPick,
   onDuplicate,
   onTransfer,
@@ -49,7 +52,7 @@ export function TaskWindows({
   return (
     <>
       {layer?.kind === "palette" && layer.palette !== "label" && (
-        <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} step={step} />
+        <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} agentAt={agentAt} step={step} />
       )}
       {layer?.kind === "palette" && layer.palette === "label" && (
         <LabelPickWindow
