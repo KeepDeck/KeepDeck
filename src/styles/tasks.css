@@ -744,15 +744,27 @@
   .tasks__card-story {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 260px;
+    grid-template-rows: auto 1fr auto;
     align-items: start;
-    gap: 24px;
+    gap: 12px 24px;
+  }
+
+  .tasks__card-story > .tasks__keys {
+    grid-area: 1 / 2;
+    flex-direction: column;
+    gap: 12px;
   }
 
   .tasks__card-story > .tasks__props {
-    grid-column: 2;
-    grid-row: 1;
+    grid-area: 2 / 2;
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .tasks__card-story > .tasks__props > .tasks__prop-label {
+    padding-top: 0;
   }
 
   .tasks__card-story > .tasks__props > .tasks__prop-label:not(:first-child) {
@@ -760,8 +772,11 @@
   }
 
   .tasks__card-story > .tasks__detail-main {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1 / span 2;
+  }
+
+  .tasks__card-story > .tasks__epic {
+    grid-area: 3 / 1;
   }
 }
 
@@ -847,7 +862,7 @@
 }
 
 
-/* An epic's tasks on its card, between the properties and the brief:
+/* An epic's tasks on its card, after its properties:
    how far it has come, a line per task (each opens it), the two adds. */
 .tasks__epic {
   display: flex;
@@ -941,13 +956,10 @@
   padding: 6px 8px;
 }
 
-/* The brief: the task's own words, on a tile of their own. */
+/* The brief: the card's own text, in the full ink and on no tile — a tile
+   is a comment's. */
 .tasks__body {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--kd-radius-pop);
-  background-color: var(--kd-tile);
-  color: var(--kd-text-2);
+  color: var(--kd-text);
   font-size: var(--kd-font-normal);
   line-height: 1.5;
 }
@@ -958,16 +970,43 @@
   font-size: var(--kd-font-small);
 }
 
-/* The properties: label on the left, value on the right, one row each —
-   the issue tracker's property list. */
-.tasks__props {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  align-items: center;
-  gap: 6px 10px;
+/* The key line: status, assignee, priority, each its name over its value.
+   A third of the line each; a value longer than its third takes the room it
+   needs and the next one goes under — the line wraps between them, never
+   inside one. */
+.tasks__keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   margin: 0;
 }
 
+.tasks__key {
+  box-sizing: border-box;
+  min-width: calc((100% - 28px) / 3);
+  max-width: 100%;
+}
+
+/* The other properties, under the brief: label on the left, value on the
+   right, one row each — the issue tracker's property list. A name stands at
+   its value's first line, however many the value takes: 4 + 16 is the
+   middle of a 24px control. */
+.tasks__props {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 10px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+.tasks__props > .tasks__prop-label {
+  padding-top: 4px;
+  line-height: 16px;
+}
+
+.tasks__key dd,
 .tasks__props dd {
   margin: 0;
   min-width: 0;
@@ -1049,23 +1088,20 @@
   text-decoration: inherit;
 }
 
-/* Work's epic: the picker, then its × on the first line of a value that
-   wraps — the picker's line is 22px, the × 20px. */
+/* Work's epic, on one line: the picker — or, with nowhere else to go, the
+   same words in its box (.dropdown-text) — which gives way; the word of a
+   closed one and the ×, which do not. */
 .tasks__epic-pick {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 2px;
 }
 
-.tasks__epic-pick > .ui-remove {
-  margin-top: 1px;
-}
-
-/* With nowhere else to go the epic is words, not a picker — the picker's
-   box (.dropdown-text) — wrapping as its value does. */
-.tasks__epic-fixed {
-  min-width: 0;
-  overflow-wrap: break-word;
+.tasks__epic-closed {
+  flex: none;
+  margin-right: 4px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
 }
 
 /* A field's name, on the card and in the form. The spaced capitals are a

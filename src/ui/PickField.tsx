@@ -35,7 +35,7 @@ export function PickField({ name, value, look, onOpen }: PickFieldProps) {
           onOpen();
         }}
       >
-        <span id={`${id}-value`} className="dropdown__label">
+        <span id={`${id}-value`} className="dropdown__label" title={value}>
           {value}
         </span>
         <ChevronDownIcon />

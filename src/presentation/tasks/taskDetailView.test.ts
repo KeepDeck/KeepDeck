@@ -81,7 +81,7 @@ describe("the open task over what the board publishes", () => {
   it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
     // Life 1 at 9: task-1, renamed and re-briefed, with one comment.
     const { panel } = opened(1, 9, "task-1");
-    expect(panel.meta.startsWith("task-1 · To do · by you · updated")).toBe(true);
+    expect([panel.meta, panel.stamp.words]).toEqual(["task-1 · by you", "updated"]);
     expect(panel.body).toBe("Two pages.");
     expect(panel.comments.map((comment) => [comment.who, comment.body])).toEqual([["you", "On it."]]);
     expect(panel.changes.map((change) => change.text)).toEqual(["title: Write the brief → Write the whole brief", "edited the brief (v1 → v2)"]);
@@ -254,8 +254,9 @@ describe("the panel's status, its words and its people", () => {
   it("words its meta, its ring, its blockers, the thread and the log", () => {
     // Life 1 at 9: task-2, the person's, last moved at 1040; it waits on task-1.
     const { panel } = opened(1, 9, "task-2");
-    expect([panel.meta, panel.updated.age]).toEqual(["task-2 · To do · by you · updated", "1m ago"]);
-    expect(panel.statusRing).toEqual(statusMark("todo"));
+    expect([panel.meta, panel.stamp.words, panel.stamp.at.age]).toEqual(["task-2 · by you", "updated", "1m ago"]);
+    // No word stands beside it in the head: it says the status itself.
+    expect(panel.statusRing).toEqual(statusRing("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
     expect(panel.blockers).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
     const worded = read({
@@ -316,6 +317,9 @@ describe("the panel of an epic and its tasks", () => {
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.disabled).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
     expect(under.statusNote).toBe("The epic task-7 is closed — reopen it first");
+    // Its field says so too, apart from the title that may be cut; an open one says nothing.
+    expect(under.parent?.closed).toBe("Done");
+    expect(lastOpened("task-2").panel.parent?.closed).toBeNull();
   });
 
   it("an epic with no tasks says so", () => {
@@ -338,7 +342,7 @@ describe("the panel of an epic and its tasks", () => {
   it("work's Epic field: where it stands, whether it could go elsewhere, and the × to leave", () => {
     // Life 3 at 3: task-1 under no epic, task-6 open.
     const loose = opened(3, 3, "task-1", { links: { ...NO_LINKS, epics: ["task-6"] } }).panel;
-    expect(loose.parent).toEqual({ words: "No epic", picks: true, detach: null });
+    expect(loose.parent).toEqual({ words: "No epic", picks: true, closed: null, detach: null });
     expect(loose.palette("epic").sections.flatMap((section) => section.items.map((row) => row.value))).toEqual(["", "task-6"]);
     expect(loose.kindChip).toBeNull();
     expect(loose.epic).toBeNull();
@@ -347,7 +351,7 @@ describe("the panel of an epic and its tasks", () => {
   });
 
   it("with nowhere else to go the Epic is words, not a button — under none with none open", () => {
-    expect(opened(1, 9, "task-1", { links: NO_LINKS }).panel.parent).toEqual({ words: "No epic", picks: false, detach: null });
+    expect(opened(1, 9, "task-1", { links: NO_LINKS }).panel.parent).toEqual({ words: "No epic", picks: false, closed: null, detach: null });
   });
 
   it("says in the activity where a task went among epics", () => {

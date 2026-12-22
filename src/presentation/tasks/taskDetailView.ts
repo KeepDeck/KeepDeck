@@ -71,6 +71,9 @@ export interface ParentPickerView {
   words: string;
   /** Whether another epic may be picked; else the words stand alone. */
   picks: boolean;
+  /** Where a closed epic stands ("Done"), said beside its words, which may
+   * be cut; null while it is open. */
+  closed: string | null;
   detach: { label: string; to: string } | null;
 }
 
@@ -96,11 +99,11 @@ export interface TaskDetailView {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
-  /** `task-4 · In progress · by you · updated` — the head's one line, after
-   * the status dot, up to the moment it ends with. */
+  /** `task-4 · by you` — the head's one line, after the status's ring. */
   meta: string;
-  updated: Moment;
-  /** The status's ring in the head. */
+  /** What it ends with, never cut: `updated`, and when. */
+  stamp: { words: string; at: Moment };
+  /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
   /** Whether the task's details are read: only then has the card a thread
    * — its rows are drawn, and a new comment is followed at its foot. A
@@ -225,6 +228,7 @@ export const TASK_DETAIL_WORDS = {
   /** The key itself onto the clipboard, to be named to an agent. */
   copyId: (id: string) => `Copy ${id}`,
   close: "Close",
+  updated: "updated",
   blockers: FIELD_WORDS.blockedBy,
   unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
@@ -394,9 +398,9 @@ export function taskDetailViewOf(
     title: task.title,
     status: task.status,
     priority: task.priority,
-    meta: [task.id, STATUS_LABEL[task.status], `by ${shownName(task.author, person)}`, "updated"].join(" · "),
-    updated: momentOf(task.updated, now),
-    statusRing: statusMark(task.status),
+    meta: `${task.id} · by ${shownName(task.author, person)}`,
+    stamp: { words: TASK_DETAIL_WORDS.updated, at: momentOf(task.updated, now) },
+    statusRing: statusRing(task.status),
     followsThread: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
     body: noBrief ? null : body,
@@ -407,7 +411,7 @@ export function taskDetailViewOf(
     statusNote: refused === null ? null : familyNote(refused),
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
     parent: board.facts.underEpic.includes(task.kind)
-      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [])
+      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
       : null,
     epic:
       task.kind === "epic" && facts.epicTasks !== null
@@ -536,10 +540,11 @@ function familyNote(problem: TaskRefusal): string | null {
 
 /** Work's epic field: where it stands, and whether it could go elsewhere.
  * With no other epic, leaving is the × beside it. */
-function parentPicker(current: Named | null, elsewhere: readonly string[]): ParentPickerView {
+function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null, elsewhere: readonly string[], open: readonly TaskStatus[]): ParentPickerView {
   return {
     words: epicWords(current),
     picks: elsewhere.length > 0,
+    closed: current === null || open.includes(current.status) ? null : STATUS_LABEL[current.status],
     detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
   };
 }

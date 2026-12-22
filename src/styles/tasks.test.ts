@@ -220,13 +220,17 @@ describe("Tasks text never widens its box", () => {
     expect(button("dropdown dropdown--inline dropdown--quiet")).not.toBe(button("dropdown dropdown--inline"));
   });
 
-  it("an inline value too long for its line wraps inside it — an epic's title never runs past the card", () => {
-    // As a flex item it shrinks too: an unbroken word held it wide and pushed the epic's × off the card.
+  it("an inline value too long for its line ends in an ellipsis — an epic's title never pushes its × off the card", () => {
+    // As a flex item it shrinks too: a long value held it wide and pushed the epic's × off the card.
     expect(ruleBody(readStyles("form.css"), ".dropdown--inline")["min-width"]).toBe("0");
     const label = ruleBody(readStyles("form.css"), ".dropdown--inline .dropdown__label");
     // Shrinks to the line, and only then: as wide as its words while they fit.
     expect([label.flex, label["min-width"]]).toEqual(["0 1 auto", "0"]);
-    expect([label["white-space"], label["overflow-wrap"]]).toEqual(["normal", "break-word"]);
+    expect(label["white-space"]).toBeUndefined();
+    const line = ruleBody(readStyles("form.css"), ".dropdown__label");
+    expect([line["white-space"], line.overflow, line["text-overflow"]]).toEqual(["nowrap", "hidden", "ellipsis"]);
+    // What stands after it does not shrink: the word of a closed epic, and the ×.
+    expect(ruleBody(readStyles("tasks.css"), ".tasks__epic-closed").flex).toBe("none");
     // Hung left by an offset: a negative margin took its width off the line and wrapped "Low".
     const button = ruleBody(readStyles("form.css"), ".dropdown--inline .dropdown__button");
     expect([button.left, button["margin-left"]]).toEqual(["-6px", undefined]);
@@ -234,7 +238,7 @@ describe("Tasks text never widens its box", () => {
     // that turns from one into the other moves neither its words (the border's 1px) nor its line.
     const box = ruleBody(readStyles("form.css"), ".dropdown--inline .dropdown__button,\n.dropdown-text");
     expect([box.border, box["line-height"], box["font-size"], box.color]).toEqual(["1px solid transparent", "22px", "var(--kd-font-normal)", "var(--kd-text)"]);
-    expect([button.border, button["line-height"], ruleBody(readStyles("tasks.css"), ".tasks__epic-fixed")["line-height"]]).toEqual([undefined, undefined, undefined]);
+    expect([button.border, button["line-height"]]).toEqual([undefined, undefined]);
     // A status with its ring is one line high like any other value: on the baseline it grew its line by 4px.
     const status = ruleBody(readStyles("tasks.css"), ".tasks__status-choice");
     expect([status.height, status["vertical-align"]]).toEqual(["22px", "top"]);

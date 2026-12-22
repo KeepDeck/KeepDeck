@@ -177,51 +177,64 @@ export function TaskDetail({
       case "story":
         return (
           <div className="tasks__card-story">
-            {/* The task's properties: label on the left, the value — a picker
-                where it can be changed — on the right. What may be picked is
+            {/* What a person changes most, on one line: what may be picked is
                 the transition table's answer, carried in the view. */}
+            <dl className="tasks__keys">
+              <div className="tasks__key">
+                <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
+                <dd>
+                  <Dropdown
+                    ariaLabel={FIELD_WORDS.status}
+                    options={view.statusOptions.map((option) => ({
+                      value: option.value,
+                      disabled: option.disabled,
+                      label: (
+                        <span className="tasks__status-choice">
+                          <StatusRing {...option.ring} />
+                          {option.label}
+                        </span>
+                      ),
+                    }))}
+                    note={view.statusNote}
+                    value={view.status}
+                    onChange={(value) => {
+                      const to = pickedStatus(view.status, value, view.statusOptions);
+                      if (to !== null) onMove(view.id, to);
+                    }}
+                    variant="inline"
+                  />
+                </dd>
+              </div>
+              <div className="tasks__key">
+                <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
+                <dd>
+                  <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
+                </dd>
+              </div>
+              <div className="tasks__key">
+                <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
+                <dd>
+                  <Dropdown
+                    ariaLabel={FIELD_WORDS.priority}
+                    options={view.priorityOptions}
+                    value={view.priority}
+                    onChange={(value) => {
+                      const to = pickedPriority(view.priority, value, view.priorityOptions);
+                      if (to !== null) onPriority(view.id, to);
+                    }}
+                    variant="inline"
+                  />
+                </dd>
+              </div>
+            </dl>
+            <div className="tasks__detail-main">
+              {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
+              {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
+              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
+            </div>
+            {/* The other properties: label on the left, the value — with its
+                picker and its adds — on the right. */}
             <dl className="tasks__props">
-              <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
-              <dd>
-                <Dropdown
-                  ariaLabel={FIELD_WORDS.status}
-                  options={view.statusOptions.map((option) => ({
-                    value: option.value,
-                    disabled: option.disabled,
-                    label: (
-                      <span className="tasks__status-choice">
-                        <StatusRing {...option.ring} />
-                        {option.label}
-                      </span>
-                    ),
-                  }))}
-                  note={view.statusNote}
-                  value={view.status}
-                  onChange={(value) => {
-                    const to = pickedStatus(view.status, value, view.statusOptions);
-                    if (to !== null) onMove(view.id, to);
-                  }}
-                  variant="inline"
-                />
-              </dd>
-              <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
-              <dd>
-                <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
-              </dd>
-              <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
-              <dd>
-                <Dropdown
-                  ariaLabel={FIELD_WORDS.priority}
-                  options={view.priorityOptions}
-                  value={view.priority}
-                  onChange={(value) => {
-                    const to = pickedPriority(view.priority, value, view.priorityOptions);
-                    if (to !== null) onPriority(view.id, to);
-                  }}
-                  variant="inline"
-                />
-              </dd>
-
               {view.parent && (
                 <>
                   <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
@@ -229,8 +242,11 @@ export function TaskDetail({
                     {view.parent.picks ? (
                       <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
                     ) : (
-                      <span className="dropdown-text tasks__epic-fixed">{view.parent.words}</span>
+                      <span className="dropdown-text kd-one-line" title={view.parent.words}>
+                        {view.parent.words}
+                      </span>
                     )}
+                    {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
                     {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
                   </dd>
                 </>
@@ -362,11 +378,6 @@ export function TaskDetail({
                 </div>
               </section>
             )}
-            <div className="tasks__detail-main">
-              {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
-              {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
-            </div>
           </div>
         );
       case "comments":
@@ -419,8 +430,7 @@ export function TaskDetail({
           <span className="tasks__detail-meta kd-selectable">
             <span className="kd-one-line">{view.meta}</span>
             <span className="tasks__detail-age">
-              &nbsp;
-              <MomentText moment={view.updated} />
+              &nbsp;· {view.stamp.words} <MomentText moment={view.stamp.at} />
             </span>
           </span>
           {/* The task's own menu stands with what names the task — its id

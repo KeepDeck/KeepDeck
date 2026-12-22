@@ -801,7 +801,7 @@ describe("TasksDialog", () => {
     // Under the only epic there is nowhere else to go: words, not a menu.
     const picker = () => pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card"));
     expect(picker()).toBeNull();
-    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__epic-fixed')?.textContent).toBe("task-6 · Ship the docs");
+    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__epic-pick .dropdown-text')?.textContent).toBe("task-6 · Ship the docs");
     const detach = () => document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Take out of the epic task-6"]');
     act(() => present(detach(), "the epic's ×").click());
     await flush();
@@ -1066,6 +1066,22 @@ describe("TasksDialog", () => {
     expect(links.map((link) => link.textContent)).toEqual(["run", "docs", "the plan", "https://a.dev/bare.png", "build"]);
     for (const link of links) act(() => link.click());
     expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
+  });
+
+  it("reads as a document: what is changed most, the brief, then the other properties and an epic's tasks", async () => {
+    // The last life: the epic task-1, with tasks under it.
+    focus = on("task-1");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
+    const names = (list: string) => [...document.querySelectorAll(`${list} dt`)].map((name) => name.textContent);
+    expect(names(".tasks__keys")).toEqual(["Status", "Assignee", "Priority"]);
+    expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Blocked by", "Artifacts"]));
+    expect(names(".tasks__props")).not.toEqual(expect.arrayContaining(["Status"]));
+    expect([...present(document.querySelector(".tasks__card-story"), "the story").children].map((part) => part.className)).toEqual([
+      "tasks__keys",
+      "tasks__detail-main",
+      "tasks__props",
+      "tasks__epic",
+    ]);
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {
