@@ -546,6 +546,22 @@ fn labels_are_logged_as_they_were_and_are_and_a_reordering_or_a_repeat_is_no_edi
 }
 
 #[test]
+fn artifacts_attached_and_taken_off_one_at_a_time_leave_the_rest_as_they_stand() {
+    let mut b = board(vec![Task { artifacts: ids(&["kd-a"]), ..task("task-1") }], vec![]);
+    let mut change = |change: TaskChange| apply(&mut b, "task-1", change, &impl1()).unwrap();
+    // Two asked one after the other, neither having seen the other land.
+    change(TaskChange::AddArtifact { id: "kd-b".into() });
+    let both = change(TaskChange::AddArtifact { id: "kd-c".into() });
+    assert_eq!(both.artifacts, ["kd-a", "kd-b", "kd-c"]);
+    assert_eq!(both.log.last(), Some(&entry(AT, "impl-1", TaskField::Artifacts, Some("kd-a,kd-b".into()), Some("kd-a,kd-b,kd-c".into()))));
+    let same = change(TaskChange::AddArtifact { id: "kd-a".into() });
+    assert!(Arc::ptr_eq(&same, &both), "one attached already changes nothing");
+    assert_eq!(change(TaskChange::RemoveArtifact { id: "kd-b".into() }).artifacts, ["kd-a", "kd-c"]);
+    let left = change(TaskChange::RemoveArtifact { id: "kd-gone".into() });
+    assert_eq!((left.artifacts.clone(), left.log.len()), (ids(&["kd-a", "kd-c"]), 3));
+}
+
+#[test]
 fn one_label_is_added_by_the_set_s_rule_to_the_labels_as_they_stand() {
     let t = Task { labels: ids(&["design", "ui"]), ..task("task-1") };
     let add = |on: Task, label: &str, actor: &Actor| alone(on, TaskChange::AddLabel { label: label.into() }, actor);

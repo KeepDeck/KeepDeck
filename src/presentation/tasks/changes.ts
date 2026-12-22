@@ -8,14 +8,15 @@ import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 
-/** The change that attaches `slug` to `task`. */
-export function attachArtifact(task: { artifacts: readonly string[] }, slug: string): TaskChange {
-  return { kind: "artifacts", to: [...task.artifacts, slug] };
+/** The change that attaches the artifact `slug` to a task: it alone, never
+ * the list as the page holds it — one attached meanwhile would be lost. */
+export function attachArtifact(slug: string): TaskChange {
+  return { kind: "addArtifact", id: slug };
 }
 
-/** The change that takes `slug` off `task`'s attachments. */
-export function detachArtifact(task: { artifacts: readonly string[] }, slug: string): TaskChange {
-  return { kind: "artifacts", to: task.artifacts.filter((other) => other !== slug) };
+/** The change that takes the artifact `slug` off a task. */
+export function detachArtifact(slug: string): TaskChange {
+  return { kind: "removeArtifact", id: slug };
 }
 
 /** The change that makes a task wait on `id` as well. */

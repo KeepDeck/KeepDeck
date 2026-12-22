@@ -1067,7 +1067,7 @@ describe("TasksDialog", () => {
     await flush();
     act(() => paletteOption("KeepDeck Tasks").click());
     await flush();
-    expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "artifacts", to: ["kd-tasks"] }] }]);
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "addArtifact", id: "kd-tasks" }] }]);
     // The board with it attached: the head's artifacts are a field no fact
     // reads, so the rest of the view stays the machine's.
     publish(shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-tasks"] } }))));
@@ -1081,7 +1081,7 @@ describe("TasksDialog", () => {
     expect(openArtifact).toHaveBeenCalledWith("ws-1", "kd-tasks");
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Detach kd-tasks"]'), "Detach kd-tasks").click());
     await flush();
-    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "artifacts", to: [] }] });
+    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-tasks" }] });
   });
 
   it("strikes an attached artifact out as gone only once the registry says so", async () => {

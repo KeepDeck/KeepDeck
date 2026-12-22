@@ -4,15 +4,9 @@ import { heldAt } from "./published.test-support";
 import { taskByKey } from "./boardView";
 
 describe("the changes a person's act asks the board for", () => {
-  it("attach and detach an artifact on the list as the task holds it", () => {
-    const task = { artifacts: ["art-1"] };
-    expect(attachArtifact(task, "art-2")).toEqual({ kind: "artifacts", to: ["art-1", "art-2"] });
-    expect(detachArtifact(task, "art-1")).toEqual({ kind: "artifacts", to: [] });
-    // Asked, not decided: the board says what a slug attached twice comes to.
-    expect(attachArtifact(task, "art-1")).toEqual({ kind: "artifacts", to: ["art-1", "art-1"] });
-  });
-
-  it("put a label on and take it off, and a blocker likewise, as asked", () => {
+  it("put one thing on and take it off, as asked: a label, a blocker, an artifact", () => {
+    expect(attachArtifact("art-1")).toEqual({ kind: "addArtifact", id: "art-1" });
+    expect(detachArtifact("art-1")).toEqual({ kind: "removeArtifact", id: "art-1" });
     expect(addLabel("Copy Edit")).toEqual({ kind: "addLabel", label: "Copy Edit" });
     expect(removeLabel("docs")).toEqual({ kind: "removeLabel", label: "docs" });
     expect(addBlocker("task-1")).toEqual({ kind: "addBlocker", id: "task-1" });

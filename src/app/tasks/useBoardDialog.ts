@@ -401,10 +401,7 @@ export function useBoardDialog(
      * the typed one when not. */
     rename: (taskId: string, title: string): Promise<boolean> => change(taskId, [{ kind: "title", to: title }]),
     comment: (taskId: string, body: string) => change(taskId, [{ kind: "comment", body }]),
-    attachArtifact: (taskId: string, slug: string) => {
-      const task = onBoard(taskId);
-      if (task) void change(taskId, [attachArtifact(task.head, slug)]);
-    },
+    attachArtifact: (taskId: string, slug: string) => void change(taskId, [attachArtifact(slug)]),
     /** Link two tasks by a blocker link, `side` as the first stands on it:
      * the change goes to whichever of them waits (`blockerLink`). */
     link: (taskId: string, otherId: string, side: BlockerSide) => {
@@ -418,10 +415,7 @@ export function useBoardDialog(
     /** Resolves to whether the label landed; the field clears only then. */
     addLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [addLabel(label)]),
     removeLabel: (taskId: string, label: string) => void change(taskId, [removeLabel(label)]),
-    detachArtifact: (taskId: string, slug: string) => {
-      const task = onBoard(taskId);
-      if (task) void change(taskId, [detachArtifact(task.head, slug)]);
-    },
+    detachArtifact: (taskId: string, slug: string) => void change(taskId, [detachArtifact(slug)]),
     /** Open an attached artifact in the browser — the registry's own
      * ladder resolves the live address at the click. */
     openArtifact: (slug: string) => {

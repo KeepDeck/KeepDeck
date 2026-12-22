@@ -41,7 +41,12 @@ pub enum TaskChange {
     /// the change lands, so one set meanwhile stays.
     AddBlocker { id: String },
     RemoveBlocker { id: String },
+    /// The whole list, replacing what is there.
     Artifacts { to: Vec<String> },
+    /// One artifact on, last, or off — applied to the list as it stands when
+    /// the change lands, so one attached meanwhile stays.
+    AddArtifact { id: String },
+    RemoveArtifact { id: String },
     /// The whole set, replacing what is there.
     Labels { to: Vec<String> },
     /// One label on, or off — applied to the labels as they stand when the
@@ -288,6 +293,15 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             let mut next = logged(task, [entry(at, by, TaskField::Artifacts, joined(&task.artifacts), joined(&ids))], at);
             next.artifacts = ids;
             Ok(Some(next))
+        }
+        TaskChange::AddArtifact { id } => {
+            let mut to = task.artifacts.clone();
+            to.push(id.clone());
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
+        }
+        TaskChange::RemoveArtifact { id } => {
+            let to = task.artifacts.iter().filter(|artifact| *artifact != id).cloned().collect();
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
         }
         TaskChange::Labels { to } => {
             if !may_label(actor, task.assignee.as_deref()) {
