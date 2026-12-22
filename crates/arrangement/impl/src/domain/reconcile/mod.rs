@@ -32,8 +32,9 @@
 //!   alone; the place is written once and never judged again.
 //! - WHERE HALVING MAKES A TILE TOO SMALL TOO, A LINE OF ITS OWN MAY LEAVE
 //!   MORE ROOM. The newcomer stands on a new line right after the anchor's
-//!   group, weighing as that group does, unless the smallest tile would then
-//!   hold fewer cells than with the largest halved. No line is added in a
+//!   group, weighing as that group does, unless the smallest of
+//!   the tiles that changes — its own, and those it shrinks — would then hold
+//!   fewer cells than with the largest halved. No line is added in a
 //!   group with the held place in it.
 
 #[cfg(test)]
@@ -162,16 +163,21 @@ fn stand(
     }
     let mut own_line = tree.clone();
     own_line.stand_after_group(anchor, pane);
-    if smallest(at, &own_line) < smallest(at, &halved) {
+    if smallest(at, &before, &own_line, pane) < smallest(at, &before, &halved, pane) {
         return halved;
     }
     own_line
 }
 
-/// The cells of the smallest tile of `tree` at the reference `at`.
-fn smallest(at: &Reference3, tree: &Tree) -> Option<u32> {
-    let grids = grids_at_reference(at, &Shape::Custom(tree.clone()), &tree.places());
-    grids.into_values().map(cells).min()
+/// The cells of the smallest tile the newcomer `pane` changes in `stood`.
+fn smallest(
+    at: &Reference3,
+    before: &BTreeMap<PaneId, Grid>,
+    stood: &Tree,
+    pane: PaneId,
+) -> Option<u32> {
+    let changed = changed(at, before, stood, pane);
+    changed.into_iter().map(cells).min()
 }
 
 /// How many cells `grid` holds.
@@ -187,16 +193,31 @@ fn newest(places: &[PaneId], held: &impl Fn(PaneId) -> bool) -> Option<PaneId> {
 }
 
 /// Whether `stood`, the tree with the newcomer `pane` standing, holds a
-/// tile too small at the reference `at`: the newcomer's, or one whose grid
-/// is smaller than it was `before`.
+/// tile too small at the reference `at` among those the newcomer changes.
 fn too_small(at: &Reference3, before: &BTreeMap<PaneId, Grid>, stood: &Tree, pane: PaneId) -> bool {
+    changed(at, before, stood, pane).into_iter().any(is_small)
+}
+
+/// The grids at the reference `at` of the tiles the newcomer `pane` changes
+/// in `stood`, the tree with it standing: its own, and each whose grid is
+/// smaller than it was `before`.
+fn changed(
+    at: &Reference3,
+    before: &BTreeMap<PaneId, Grid>,
+    stood: &Tree,
+    pane: PaneId,
+) -> Vec<Grid> {
     let after = grids_at_reference(at, &Shape::Custom(stood.clone()), &stood.places());
-    after.iter().any(|(place, grid)| {
-        let shrank = before
+    let shrank = |place: &PaneId, grid: &Grid| {
+        before
             .get(place)
-            .is_some_and(|was| grid.cols < was.cols || grid.rows < was.rows);
-        (*place == pane || shrank) && is_small(*grid)
-    })
+            .is_some_and(|was| grid.cols < was.cols || grid.rows < was.rows)
+    };
+    after
+        .into_iter()
+        .filter(|(place, grid)| *place == pane || shrank(place, grid))
+        .map(|(_, grid)| grid)
+        .collect()
 }
 
 /// Whether a tile of `grid` at the reference is smaller than [`SMALLEST`]

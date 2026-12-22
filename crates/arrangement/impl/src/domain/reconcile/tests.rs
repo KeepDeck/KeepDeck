@@ -520,9 +520,30 @@ fn a_newcomer_halves_the_largest_when_a_line_of_its_own_leaves_a_smaller_tile() 
 }
 
 #[test]
+fn a_newcomer_halves_a_tall_line_though_small_tiles_it_leaves_alone_stand_below() {
+    // Focus of nine, the first line of the others dragged to six times the
+    // height of the rest: half of it is more room than a line of its own.
+    let lines = |first: Tree| {
+        let rest = [row(&[4, 5]), row(&[6, 7]), row(&[8, 9])].map(|line| (1.0, line));
+        let lines = std::iter::once((6.0, first)).chain(rest).collect();
+        split(
+            Axis::Across,
+            vec![(0.6, focused(1)), (0.4, split(Axis::Down, lines))],
+        )
+    };
+    let halved = split(Axis::Down, vec![(1.0, leaf(2)), (1.0, leaf(10))]);
+    let first = split(Axis::Across, vec![(1.0, halved), (1.0, leaf(3))]);
+    let ids: Vec<u64> = (1..=10).collect();
+    assert_eq!(
+        with(lines(row(&[2, 3])), &ids, &no_arrivals()),
+        Shape::Custom(lines(first))
+    );
+}
+
+#[test]
 fn a_newcomer_takes_no_line_of_its_own_while_halving_the_largest_makes_no_tile_too_small() {
-    // 2 was dragged down to a row of its own height: the smallest tile
-    // either way, so a line of its own would leave as large a smallest.
+    // 2 was dragged down to a row, so a line of its own as tall as the
+    // four's would leave as much room as half of one of them, which fits.
     let over = |line: Tree| split(Axis::Down, vec![(0.05, leaf(2)), (1.0, line)]);
     let halved = split(Axis::Down, vec![(1.0, leaf(3)), (1.0, leaf(7))]);
     let line = std::iter::once(halved).chain([4, 5, 6].map(leaf));
