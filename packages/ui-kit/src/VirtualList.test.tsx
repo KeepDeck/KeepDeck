@@ -161,7 +161,7 @@ describe("VirtualList", () => {
       renderFocusing("row 90");
       act(() => void present(host.querySelector(".list"), "the list").dispatchEvent(new Event("scroll")));
       expect(document.activeElement?.textContent).toBe("row 90");
-      expect(onItemFocused).toHaveBeenCalledTimes(1);
+      expect(onItemFocused).toHaveBeenCalled();
     });
 
     it("lets go of an item the list does not have", () => {

@@ -295,6 +295,18 @@ describe("MenuButton", () => {
     expect(document.activeElement).toBe(items()[items().length - 1]);
   });
 
+  it("asks for the ring on what a key moves to, and on its button when a key closes it — never on what the mouse opened", () => {
+    render({ actions: ACTIONS([]) });
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    const asked = () => focus.mock.calls.map(([options]) => options !== undefined && "focusVisible" in options && options.focusVisible === true);
+    act(() => trigger().click());
+    press("ArrowDown");
+    press("Escape");
+    expect(document.activeElement).toBe(trigger());
+    expect(asked()).toEqual([false, true, true]);
+  });
+
   it("keeps every plain key while open, and lets a chord through", () => {
     render({ actions: ACTIONS([]) });
     act(() => trigger().click());
