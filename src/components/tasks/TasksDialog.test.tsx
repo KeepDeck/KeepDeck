@@ -35,11 +35,12 @@ import { present } from "@keepdeck/plugin-api/testing";
 const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
 vi.mock("../../ipc/clipboard", () => ({ writeText }));
 
-/** What the workspace published; null for a store that refuses. */
-const registry: { rows: { id: string; title: string }[] | null } = { rows: [] };
+/** What the workspace published, or a store that refuses or never answers. */
+const registry: { rows: { id: string; title: string }[] | "refuses" | "silent" } = { rows: [] };
 const artifactReads: ArtifactsRegistryReadPort = {
   list: async () => {
-    if (registry.rows === null) throw new Error("the store is another process's");
+    if (registry.rows === "silent") return new Promise(() => {});
+    if (registry.rows === "refuses") throw new Error("the store is another process's");
     return registry.rows.map((row) => ({ ...row, versionCount: 1, updatedAt: 0, generation: "g" }));
   },
   versions: async () => [],
@@ -1052,16 +1053,19 @@ describe("TasksDialog", () => {
     const chip = () => present(buttons().find((b) => b.textContent === "kd-tasks"), "the artifact's chip");
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     focus = on("task-1");
-    registry.rows = null;
-    await shown(withOne);
-    await flush();
-    expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual(["tasks__link", true]);
-    act(() => root.unmount());
-    root = createRoot(host);
-    registry.rows = [];
-    await shown(withOne);
-    await flush();
-    expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual(["tasks__link tasks__link--gone", false]);
+    const answers: { rows: typeof registry.rows; className: string; unread: boolean }[] = [
+      { rows: "silent", className: "tasks__link", unread: false },
+      { rows: "refuses", className: "tasks__link", unread: true },
+      { rows: [], className: "tasks__link tasks__link--gone", unread: false },
+    ];
+    for (const { rows, className, unread } of answers) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      registry.rows = rows;
+      await shown(withOne);
+      await flush();
+      expect([chip().className, text().includes("Artifacts cannot be read")]).toEqual([className, unread]);
+    }
   });
 
   it("makes the open task wait on another from the Blocked by row, and lets a blocker go", async () => {
