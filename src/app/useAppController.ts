@@ -203,6 +203,7 @@ export function useAppController(runtime: AppRuntime) {
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
     tasksOffered: tasksDoors.offered,
+    canOpenDialog,
     canOpenTasks: modal.canOpenTasks,
     openTasks: modal.openTasks,
     pushAlert,

@@ -584,6 +584,7 @@ describe("the Tasks dialog, on the host", () => {
       openSettings: () => false,
       openUsage: () => false,
       tasksOffered: () => true,
+      canOpenDialog: () => false,
       canOpenTasks: () => true,
       openTasks: (focus) => opened.push(focus) > 0,
       setCreating: nothing,

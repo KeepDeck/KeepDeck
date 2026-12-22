@@ -62,6 +62,8 @@ export interface ApplicationUi {
   openUsage(tab: StatsTab | null, week?: number): boolean;
   /** Whether the app offers a way into the task boards (`tasksDoorOpen`). */
   tasksOffered(): boolean;
+  /** Whether a dialog can come up now: none stands over the deck. */
+  canOpenDialog(): boolean;
   /** Whether the Tasks dialog can come up now: nothing else stands over
    * the deck. */
   canOpenTasks(): boolean;
@@ -105,6 +107,10 @@ export interface ApplicationController {
    * A refusal shows nothing: the pane's card already says why. */
   startFresh(wsId: string, paneId: string, role?: string): void;
   openNotification(notification: Notification): void;
+  /** A system banner opened: what a click on its line in the bell does, or
+   * nothing at all behind an open dialog, where it would go unseen. Whether
+   * it was done. */
+  openBanner(notification: Notification): boolean;
   createWorkspace(config: SpawnConfig): void;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
   retryProvisioning(wsId: string, teamId: string): void;
@@ -219,6 +225,92 @@ export function createApplicationController({
     ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);
   };
 
+  const openNotification = (notification: Notification) => {
+    switch (notification.source.type) {
+      case "pane": {
+        const { workspace, paneId } = notification.source;
+        const state = deck.getSnapshot();
+        const target = workspaceForNotification(
+          state.workspaces,
+          workspace,
+        );
+        if (!target) return;
+        if (target.panes.some((pane) => pane.id === paneId)) {
+          showPane(target.id, paneId);
+        } else {
+          selectWorkspace(target.id);
+        }
+        return;
+      }
+      case "plugin": {
+        const source = notification.source;
+        let preciseTargetResolved = true;
+        if (source.workspace !== undefined) {
+          const target = workspaceForNotification(
+            deck.getSnapshot().workspaces,
+            source.workspace,
+          );
+          if (target) selectWorkspace(target.id);
+          else preciseTargetResolved = false;
+        }
+        if (shouldRevealPluginDock(source, preciseTargetResolved)) {
+          preciseTargetResolved =
+            plugins.revealPluginDockTab(
+              source.pluginId,
+              source.dockTab,
+            ) && preciseTargetResolved;
+        }
+        const section = settingsSectionForNotification(
+          source,
+          preciseTargetResolved,
+        );
+        if (section !== null) ui?.openSettings(section);
+        return;
+      }
+      case "app": {
+        ui?.openSettings(
+          settingsSectionForNotification(notification.source),
+        );
+        return;
+      }
+      case "stats": {
+        ui?.openUsage(notification.source.tab ?? null, notification.source.week);
+        return;
+      }
+      case "artifacts": {
+        // The external destination: resolve the LIVE URL at click time
+        // (identifiers only — never a stored URL) and hand it to the
+        // system browser. Fallbacks and failures live in the helper:
+        // dead artifactId → the workspace index; unresolvable → a
+        // silent no-op, never an error dialog off a click.
+        void openArtifactFromNotification(
+          notification.source,
+          (workspace) =>
+            workspaceForNotification(
+              deck.getSnapshot().workspaces,
+              workspace,
+            ) !== null,
+        );
+        return;
+      }
+      case "tasks": {
+        // A workspace that is gone has no board to show — a silent no-op,
+        // never an error dialog off a click.
+        const { workspace, taskId } = notification.source;
+        const target = workspaceForNotification(
+          deck.getSnapshot().workspaces,
+          workspace,
+        );
+        if (target) openTask(target.id, taskId);
+        return;
+      }
+      default: {
+        const unhandled: never = notification.source;
+        void unhandled;
+      }
+    }
+  };
+
   return {
     start() {
       if (started || disposed) return;
@@ -284,90 +376,13 @@ export function createApplicationController({
       });
     },
 
-    openNotification(notification) {
-      switch (notification.source.type) {
-        case "pane": {
-          const { workspace, paneId } = notification.source;
-          const state = deck.getSnapshot();
-          const target = workspaceForNotification(
-            state.workspaces,
-            workspace,
-          );
-          if (!target) return;
-          if (target.panes.some((pane) => pane.id === paneId)) {
-            showPane(target.id, paneId);
-          } else {
-            selectWorkspace(target.id);
-          }
-          return;
-        }
-        case "plugin": {
-          const source = notification.source;
-          let preciseTargetResolved = true;
-          if (source.workspace !== undefined) {
-            const target = workspaceForNotification(
-              deck.getSnapshot().workspaces,
-              source.workspace,
-            );
-            if (target) selectWorkspace(target.id);
-            else preciseTargetResolved = false;
-          }
-          if (shouldRevealPluginDock(source, preciseTargetResolved)) {
-            preciseTargetResolved =
-              plugins.revealPluginDockTab(
-                source.pluginId,
-                source.dockTab,
-              ) && preciseTargetResolved;
-          }
-          const section = settingsSectionForNotification(
-            source,
-            preciseTargetResolved,
-          );
-          if (section !== null) ui?.openSettings(section);
-          return;
-        }
-        case "app": {
-          ui?.openSettings(
-            settingsSectionForNotification(notification.source),
-          );
-          return;
-        }
-        case "stats": {
-          ui?.openUsage(notification.source.tab ?? null, notification.source.week);
-          return;
-        }
-        case "artifacts": {
-          // The external destination: resolve the LIVE URL at click time
-          // (identifiers only — never a stored URL) and hand it to the
-          // system browser. Fallbacks and failures live in the helper:
-          // dead artifactId → the workspace index; unresolvable → a
-          // silent no-op, never an error dialog off a click.
-          void openArtifactFromNotification(
-            notification.source,
-            (workspace) =>
-              workspaceForNotification(
-                deck.getSnapshot().workspaces,
-                workspace,
-              ) !== null,
-          );
-          return;
-        }
-        case "tasks": {
-          // A workspace that is gone has no board to show — a silent no-op,
-          // never an error dialog off a click.
-          const { workspace, taskId } = notification.source;
-          const target = workspaceForNotification(
-            deck.getSnapshot().workspaces,
-            workspace,
-          );
-          if (target) openTask(target.id, taskId);
-          return;
-        }
-        default: {
-          const unhandled: never = notification.source;
-          void unhandled;
-        }
-      }
+    openNotification,
+
+    openBanner(notification) {
+      const free = notification.source.type === "tasks" ? ui?.canOpenTasks() : ui?.canOpenDialog();
+      if (free !== true) return false;
+      openNotification(notification);
+      return true;
     },
 
     // The form closes at once; the workspace lands, active, by the

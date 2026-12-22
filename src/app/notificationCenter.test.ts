@@ -9,7 +9,7 @@ import {
 import { setWindowFocusForTest } from "./windowFocus";
 
 const notifyIpc = vi.hoisted(() => ({
-  sendSystemNotification: vi.fn<(title: string, body?: string) => void>(),
+  sendSystemNotification: vi.fn<(id: string, title: string, body?: string) => void>(),
 }));
 vi.mock("../ipc/notify", () => notifyIpc);
 
@@ -49,6 +49,7 @@ let {
   notify,
   setSourceVisibilityProbe,
   subscribeNotifications,
+  takeBanner,
 }: NotificationCenter = createNotificationCenter();
 
 describe("notificationCenter", () => {
@@ -61,6 +62,7 @@ describe("notificationCenter", () => {
       notify,
       setSourceVisibilityProbe,
       subscribeNotifications,
+      takeBanner,
     } = createNotificationCenter());
     notifyIpc.sendSystemNotification.mockClear();
     settings.current = null; // pre-boot: DEFAULT_SETTINGS apply
@@ -98,6 +100,7 @@ describe("notificationCenter", () => {
       source: paneSource,
     });
     expect(notifyIpc.sendSystemNotification).toHaveBeenCalledWith(
+      expect.any(String),
       "Agent crashed",
       undefined,
     );
@@ -217,7 +220,7 @@ describe("notificationCenter", () => {
 
   describe("by how loud an entry is", () => {
     const about = (taskId: string) => ({ type: "tasks", workspace: paneSource.workspace, taskId }) as const;
-    const banners = () => notifyIpc.sendSystemNotification.mock.calls.map(([title]) => title);
+    const banners = () => notifyIpc.sendSystemNotification.mock.calls.map(([, title]) => title);
     const unread = () => getNotifications().filter((one) => one.readAt === undefined).map((one) => one.title);
 
     it("history lands read, with no banner, beside the news of its task", () => {
@@ -257,6 +260,36 @@ describe("notificationCenter", () => {
       setSourceVisibilityProbe(() => true);
       notify({ title: "blocked", source: about("task-1"), weight: "urgent" });
       expect([unread(), banners()]).toEqual([[], []]);
+    });
+  });
+
+  describe("a banner sent", () => {
+    const sent = () => notifyIpc.sendSystemNotification.mock.calls.map(([id]) => id);
+
+    it("hands over what it told of, once, also after the list was cleared", () => {
+      notify({ title: "a", source: paneSource, tag: "a" });
+      notify({ title: "b", source: paneSource, tag: "b" });
+      const listed = getNotifications();
+      const [a, b] = sent();
+      clearAllNotifications();
+      expect(takeBanner(b)).toBe(listed[0]);
+      expect(takeBanner(a)).toBe(listed[1]);
+      expect([takeBanner(a), takeBanner("of an earlier run")]).toEqual([null, null]);
+      // The list's own ids start anew at every launch: no banner goes by one.
+      expect(listed.map(({ id }) => id)).not.toContain(a);
+    });
+
+    it("does so in system mode, which keeps no list", () => {
+      withNotificationPrefs({ mode: "system" });
+      notify({ title: "a", source: paneSource });
+      expect(getNotifications()).toEqual([]);
+      expect(takeBanner(sent()[0])).toMatchObject({ title: "a", source: paneSource });
+    });
+
+    it("is remembered with the last 256", () => {
+      for (let i = 0; i < 257; i += 1) notify({ title: `n${i}`, source: paneSource, tag: `tag-${i}` });
+      const ids = sent();
+      expect([takeBanner(ids[0]), takeBanner(ids[1])?.title, takeBanner(ids[256])?.title]).toEqual([null, "n1", "n256"]);
     });
   });
 

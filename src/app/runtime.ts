@@ -24,6 +24,7 @@ import {
 } from "./agentOrchestrator";
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
+import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
@@ -133,7 +134,7 @@ import {
   replyToBridgeHook,
 } from "../ipc/status";
 import { createSessionBinding } from "./sessionBinding";
-import { notify } from "./notificationCenter";
+import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
@@ -755,6 +756,7 @@ export function createAppRuntime(
     typeof createWindowExhaustionNotifier
   > | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
+  let bannerClicks: ReturnType<typeof listenBannerClicks> | null = null;
   let disposed = false;
 
   return {
@@ -905,11 +907,13 @@ export function createAppRuntime(
         info: (message) => log.info("web:ipc", message),
       });
       windowReportJournal.start();
+      bannerClicks ??= listenBannerClicks(notificationCenter, application);
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      bannerClicks?.dispose();
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();

@@ -60,6 +60,9 @@ export interface NotificationCenter {
    * it shows the person what those entries were about. */
   markNotificationsReadWhere(match: (n: Notification) => boolean): void;
   clearAllNotifications(): void;
+  /** What the banner `id` told of, handed over once; null for one this run
+   * did not send, or sent too long ago. */
+  takeBanner(id: string): Notification | null;
   setSourceVisibilityProbe(
     probe: ((source: NotificationSource) => boolean) | null,
   ): void;
@@ -73,6 +76,17 @@ export interface NotificationCenter {
  * suppressed one. */
 const BANNER_COOLDOWN_KEYS_MAX = 512;
 
+/** How many banners sent are remembered for a click on one: macOS keeps them
+ * for as long as the person leaves them there. */
+const BANNERS_KEPT = 256;
+
+/** Drops the entry set first once `map` holds more than `max`. */
+function holdTo<T>(map: Map<string, T>, max: number): void {
+  if (map.size <= max) return;
+  const oldest = map.keys().next();
+  if (!oldest.done) map.delete(oldest.value);
+}
+
 /** Build one app-lifetime notification owner. Tests and embedded surfaces use
  * fresh instances instead of mutating a process singleton through reset-only
  * production API. */
@@ -81,6 +95,9 @@ export function createNotificationCenter(): NotificationCenter {
   let seq = 0;
   const listeners = new Set<() => void>();
   const lastBannerAt = new Map<string, number>();
+  /** What each banner sent told of, apart from the list: "system" mode has
+   * no list, and one cleared must not take the banner's answer with it. */
+  const banners = new Map<string, Notification>();
   /** Resolves whether a source is on screen right now; owned by the view root
    * (it knows the active workspace and pane visibility). Unset = not visible,
    * the direction that shows a possibly-redundant banner rather than
@@ -166,12 +183,15 @@ export function createNotificationCenter(): NotificationCenter {
       if (verdict === "banner") {
         lastBannerAt.delete(pause.key); // re-set → back of the order
         lastBannerAt.set(pause.key, now);
-        if (lastBannerAt.size > BANNER_COOLDOWN_KEYS_MAX) {
-          const oldest = lastBannerAt.keys().next();
-          if (!oldest.done) lastBannerAt.delete(oldest.value);
-        }
+        holdTo(lastBannerAt, BANNER_COOLDOWN_KEYS_MAX);
+        // Not the entry's own id, which starts anew at every launch: a banner
+        // of an earlier run would open another one's.
+        const banner = crypto.randomUUID();
+        banners.set(banner, notification);
+        holdTo(banners, BANNERS_KEPT);
         // The OS banner has no icon slot of ours — the emoji rides the title.
         sendSystemNotification(
+          banner,
           notification.icon !== undefined
             ? `${notification.icon} ${notification.title}`
             : notification.title,
@@ -220,6 +240,12 @@ export function createNotificationCenter(): NotificationCenter {
     emit();
   }
 
+  function takeBanner(id: string): Notification | null {
+    const told = banners.get(id) ?? null;
+    banners.delete(id);
+    return told;
+  }
+
   /** Notify on every list change (the `useSyncExternalStore` contract). */
   function subscribeNotifications(listener: () => void): () => void {
     listeners.add(listener);
@@ -236,6 +262,7 @@ export function createNotificationCenter(): NotificationCenter {
     markAllNotificationsRead,
     markNotificationsReadWhere,
     clearAllNotifications,
+    takeBanner,
     setSourceVisibilityProbe,
   };
 }
