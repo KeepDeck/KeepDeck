@@ -220,7 +220,7 @@
 .tasks__priority > i {
   width: 3px;
   height: 11px;
-  border-radius: 1px;
+  border-radius: 999px;
   background-color: var(--kd-seam-strong);
 }
 
@@ -785,7 +785,7 @@
 .tasks__row--closed .tasks__row-label,
 .tasks__row--closed .kd-tag.tasks__row-more,
 .tasks__row--closed .tasks__row-more > .kd-btn {
-  border-color: var(--kd-seam);
+  border: 1px solid var(--kd-seam);
   background-color: transparent;
 }
 
