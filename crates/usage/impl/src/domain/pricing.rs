@@ -123,7 +123,7 @@ pub struct Usage<'a> {
 }
 
 /// Every known price, by maker key, oldest first.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Journal {
     rows: BTreeMap<String, Vec<PriceRow>>,
     makers: Vec<String>,
@@ -147,6 +147,20 @@ impl Journal {
             rows.sort_by(|a, b| a.from.total_cmp(&b.from));
         }
         Self { rows: by_model, makers, aliases }
+    }
+
+    /// The journal with `rows` added. A price it already holds for a model
+    /// from the same instant on stays as it was.
+    pub fn with(&self, rows: &[PriceRow]) -> Self {
+        let mut journal = self.clone();
+        for row in rows {
+            let held = journal.rows.entry(row.model.clone()).or_default();
+            let at = held.partition_point(|other| other.from < row.from);
+            if held.get(at).is_none_or(|other| other.from != row.from) {
+                held.insert(at, row.clone());
+            }
+        }
+        journal
     }
 
     /// The newest row of each model — what a fresh catalogue is compared to.

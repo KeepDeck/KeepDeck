@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use keepdeck_usage::domain::booking::{decide, Batch, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source, TotalFacts};
+use keepdeck_usage::domain::booking::{decide, Batch, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Since, Source, TotalFacts};
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::model::{CallTokens, Place, Tally};
@@ -76,8 +76,6 @@ impl Memory {
             (key, TotalFacts { last: last(&key).map(Kept::Whole), inherited })
         };
         Facts {
-            first_seen: self.first_seen[session],
-            totals_since: self.totals_since,
             calls: needs.calls.iter().filter_map(call).collect(),
             totals: needs.totals.iter().map(|need| total(need.key, need.began)).collect(),
             session_calls,
@@ -87,7 +85,8 @@ impl Memory {
     fn book(&mut self, batch: &Batch, first_seen: f64, journal: &Journal) {
         let session = (batch.agent.clone(), batch.session.clone());
         self.first_seen.entry(session.clone()).or_insert(first_seen);
-        let changes = decide(batch, &self.facts(&session, &Needs::of(batch)), journal);
+        let since = Since { first_seen: self.first_seen[&session], totals: self.totals_since };
+        let changes = decide(batch, since, &self.facts(&session, &Needs::of(batch)), journal);
         for call in changes.calls {
             self.calls
                 .entry(call.key)

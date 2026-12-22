@@ -37,8 +37,10 @@ fn batch(calls: Vec<UsageCall>) -> Batch {
 }
 
 fn nothing_known() -> Facts {
-    Facts { first_seen: SEEN, totals_since: SEEN - MINUTE, calls: BTreeMap::new(), totals: BTreeMap::new(), session_calls: Vec::new() }
+    Facts::default()
 }
+
+const SINCE: Since = Since { first_seen: SEEN, totals: SEEN - MINUTE };
 
 fn call_key(id: &str) -> Key {
     Key::of_call("claude", id)
@@ -70,7 +72,11 @@ fn at_total(at: f64, input: f64, output: f64) -> Kept<KnownTotal> {
 }
 
 fn decided(calls: Vec<UsageCall>, facts: &Facts) -> Changes {
-    decide(&batch(calls), facts, &Journal::new(Vec::new(), Vec::new(), BTreeMap::new()))
+    decided_since(SINCE, calls, facts)
+}
+
+fn decided_since(since: Since, calls: Vec<UsageCall>, facts: &Facts) -> Changes {
+    decide(&batch(calls), since, facts, &Journal::default())
 }
 
 /// Input, output and calls of each entry.
@@ -96,10 +102,9 @@ fn a_call_up_to_the_first_sight_of_its_session_is_refused() {
 
 #[test]
 fn a_call_past_the_horizon_is_refused() {
-    let facts = Facts { first_seen: 0.0, ..nothing_known() };
-    let calls = |at| vec![call("a", at, tokens(100.0, 20.0))];
-    assert_eq!(decided(calls(NOW - HORIZON_MS - 1.0), &facts), Changes::default());
-    assert_eq!(figures(&decided(calls(NOW - HORIZON_MS), &facts)), [(100.0, 20.0, 1)]);
+    let decided = |at| decided_since(Since { first_seen: 0.0, ..SINCE }, vec![call("a", at, tokens(100.0, 20.0))], &nothing_known());
+    assert_eq!(decided(NOW - HORIZON_MS - 1.0), Changes::default());
+    assert_eq!(figures(&decided(NOW - HORIZON_MS)), [(100.0, 20.0, 1)]);
 }
 
 #[test]
@@ -140,18 +145,18 @@ fn a_total_closes_the_calls_reported_before_it_that_are_dated_later() {
 
 #[test]
 fn a_count_not_seen_from_its_start_only_sets_its_base() {
-    let base_only = |facts: &Facts, began: f64| {
-        let changes = decided(vec![total(NOW, began, tokens(130.0, 24.0))], facts);
+    let base_only = |totals_since: f64, facts: &Facts, began: f64| {
+        let changes = decided_since(Since { totals: totals_since, ..SINCE }, vec![total(NOW, began, tokens(130.0, 24.0))], facts);
         assert_eq!(changes.entries, []);
         assert_eq!((changes.totals[0].at, changes.totals[0].tokens.input), (NOW, Some(130.0)));
     };
-    let long_kept = Facts { totals_since: 0.0, ..nothing_known() };
-    base_only(&long_kept, SEEN - MINUTE - 1.0);
-    assert_eq!(decided(vec![total(NOW, SEEN - MINUTE, tokens(130.0, 24.0))], &long_kept).entries.len(), 1, "a minute before is its start");
-    base_only(&Facts { totals_since: SEEN + 1.0, ..nothing_known() }, SEEN);
+    base_only(0.0, &nothing_known(), SEEN - MINUTE - 1.0);
+    let a_minute_before = vec![total(NOW, SEEN - MINUTE, tokens(130.0, 24.0))];
+    assert_eq!(decided_since(Since { totals: 0.0, ..SINCE }, a_minute_before, &nothing_known()).entries.len(), 1, "that is its start");
+    base_only(SEEN + 1.0, &nothing_known(), SEEN);
     let mut inherited = nothing_known();
     inherited.totals.insert(count_key(), TotalFacts { last: None, inherited: true });
-    base_only(&inherited, SEEN);
+    base_only(SINCE.totals, &inherited, SEEN);
 }
 
 #[test]
@@ -181,7 +186,7 @@ fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
     let row = PriceRow { model: "anthropic/opus".into(), from: 0.0, name: None, price };
     let journal = Journal::new(vec![row], vec!["anthropic".into()], BTreeMap::new());
     let facts = knows_call(nothing_known(), "a", NOW, Kept::Whole(tokens(501.0, 20.0).counts()));
-    let changes = decide(&batch(vec![call("a", NOW, tokens(501.0, 30.0)), total(NOW, SEEN, tokens(901.0, 30.0))]), &facts, &journal);
+    let changes = decide(&batch(vec![call("a", NOW, tokens(501.0, 30.0)), total(NOW, SEEN, tokens(901.0, 30.0))]), SINCE, &facts, &journal);
     let tiers: Vec<_> = changes.entries.iter().map(|entry| (entry.source, entry.tier)).collect();
     assert_eq!(tiers, [(Source::Call, 500), (Source::Total, 0)], "a total is no one prompt");
 }
@@ -195,10 +200,11 @@ fn a_total_that_did_not_grow_keeps_its_date() {
 #[test]
 fn a_base_from_before_totals_were_kept_moves_to_when_they_began_to_be() {
     let since = SEEN + MINUTE;
-    let facts = knows_total(Facts { totals_since: since, ..nothing_known() }, at_total(SEEN, 100.0, 20.0));
-    let same = decided(vec![total(NOW, SEEN, tokens(100.0, 20.0))], &facts);
+    let facts = knows_total(nothing_known(), at_total(SEEN, 100.0, 20.0));
+    let decided = |calls| decided_since(Since { totals: since, ..SINCE }, calls, &facts);
+    let same = decided(vec![total(NOW, SEEN, tokens(100.0, 20.0))]);
     assert_eq!((same.entries.len(), same.totals[0].at), (0, since));
-    let larger = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
+    let larger = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))]);
     assert_eq!((larger.entries.len(), larger.totals[0].at), (0, NOW), "a growth from there books nothing");
 }
 

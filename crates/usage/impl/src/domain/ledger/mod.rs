@@ -1,0 +1,687 @@
+//! The ledger's machine: the one owner of what is booked, and of every write
+//! to the store it is kept in. The rule of what a batch adds is
+//! [`super::booking`]'s; this decides when it is asked, and what becomes of
+//! a write whose end is not known.
+//!
+//! The rules it holds:
+//!
+//! - ONE OPERATION AT A TIME. A batch is read for, decided and written with
+//!   no other write of ours in between.
+//! - A WRITE HOLDS ONLY ON THE STORE IT WAS DECIDED ON. It names the [`Mark`]
+//!   the store had; one that moved on — our own write landed unheard, another
+//!   build booked — refuses it, and nothing is written.
+//! - WHEN IN DOUBT, LOAD AGAIN. A write that failed, was refused or never
+//!   answered is not repeated: the store is loaded, and the batch decided
+//!   anew from what is there. If it had landed, the facts say so and nothing
+//!   is booked twice.
+//! - WHAT IS SHOWN IS WHAT WAS KEPT. A figure changes in memory only once its
+//!   write has landed.
+//! - A SESSION'S FIRST SIGHT IS KEPT AHEAD OF ITS CALLS, and never moved: a
+//!   call from before it is not the deck's to book, so losing it to an app
+//!   that is killed would lose every call made before the next one.
+//! - NOTHING BLOCKS THE QUEUE FOR GOOD. A batch that cannot be booked while
+//!   the store takes other writes is set aside as it came; where that is not
+//!   possible it waits, with the later ones of its session, and all others go
+//!   on.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use keepdeck_fsm::{to, Next, Owed};
+
+use super::booking::{decide, Batch, Changes, Facts, Needs, Since, HORIZON_MS};
+use super::bucket::{Bucket, Slot, BUCKET_MS};
+use super::catalogue::{self, CatalogueEntry};
+use super::model::Place;
+use super::pricing::{Journal, PriceRow};
+
+/// How long a read of facts or a write may take before its answer is given up
+/// on.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// How often in a row an operation may fail, on a store that takes other
+/// writes, before it is not tried again as it is.
+const TRIES: u32 = 3;
+
+/// How far before a session's newest booked call its file is read again — a
+/// subagent's file is read on its own schedule, so its calls can land
+/// slightly behind the root's.
+const CATCH_UP_MS: f64 = 10.0 * 60.0 * 1000.0;
+
+/// How far back single events are kept beside the buckets that hold them.
+const EVENTS_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
+
+/// How long to wait after the `troubles`-th trouble in a row.
+fn pause(troubles: u32) -> Duration {
+    Duration::from_secs(match troubles {
+        0 | 1 => 5,
+        2 => 15,
+        3 => 30,
+        _ => 60,
+    })
+}
+
+/// A conversation of one agent.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Session {
+    pub agent: String,
+    pub id: String,
+}
+
+impl Session {
+    fn of(batch: &Batch) -> Session {
+        Session { agent: batch.agent.clone(), id: batch.session.clone() }
+    }
+}
+
+/// Which state of the store something was read from or decided on. The
+/// store's to make and to compare; here it is only passed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// Raised by every write of ours.
+    pub revision: i64,
+    /// Changed by every write of anyone else.
+    pub version: i64,
+}
+
+/// What is booked for one session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spent {
+    pub first_seen: f64,
+    pub newest_call: Option<f64>,
+    pub buckets: BTreeMap<Slot, Bucket>,
+}
+
+/// What the store holds, all of one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contents {
+    /// Shared, so that a change copies one session and not all of them.
+    pub sessions: BTreeMap<Session, Arc<Spent>>,
+    /// The buckets that are there and cannot be read, with how many entries
+    /// each says it sums.
+    pub unreadable: BTreeMap<(Session, Slot), i64>,
+    /// The sum of all buckets' counts as our last write left it. Another
+    /// build books without it, so a difference tells that one did.
+    pub count_sum: Option<i64>,
+    pub journal: Arc<Journal>,
+    pub catalogue: Looked,
+    /// Since when running totals are kept.
+    pub totals_since: f64,
+    /// Since when usage is booked per model.
+    pub per_model_since: Option<f64>,
+    /// Everything the ledger ever recorded is here.
+    pub complete: bool,
+    /// How many rows and batches were set aside.
+    pub held_back: u64,
+}
+
+impl Contents {
+    fn counted(&self) -> i64 {
+        let booked: i64 = self.sessions.values().flat_map(|spent| spent.buckets.values()).map(|bucket| bucket.count).sum();
+        booked + self.unreadable.values().sum::<i64>()
+    }
+}
+
+/// When the makers' price list was last looked at, and its validator.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Looked {
+    pub etag: Option<String>,
+    pub at: Option<f64>,
+}
+
+/// Why the store cannot be used. The world's words are data, for the log:
+/// nothing decides by them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trouble {
+    pub code: TroubleCode,
+    pub why: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TroubleCode {
+    /// A newer build made it.
+    Newer,
+    /// It is gone, and copies of it are there: an empty one is not made in
+    /// its place.
+    Gone,
+    /// It could not be opened, read or written.
+    Refused,
+}
+
+/// Why there is no good copy of the store as it was, so that it was left
+/// unchanged.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoBackup {
+    Space { needed: u64, free: u64 },
+    /// The copy was made and is not the same.
+    Unsound,
+    Refused { why: String },
+}
+
+/// A caller waiting for an answer, by a number of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask(pub u64);
+
+/// One change of the store, whole or not at all.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Write {
+    /// When sessions were first seen.
+    Seen(BTreeMap<Session, f64>),
+    Book(Box<Booking>),
+    /// A batch that cannot be booked, as it came.
+    SetBatchAside(Arc<Batch>),
+    /// The buckets that cannot be read, as they stand.
+    SetBucketsAside(BTreeSet<(Session, Slot)>),
+    /// Another build booked: what is worked out beside the buckets starts
+    /// anew from them.
+    Recount,
+    Prices { rows: Vec<PriceRow>, looked: Looked },
+    /// The single events from before this instant go.
+    Prune { before: f64 },
+}
+
+/// A batch, decided: the changes, and each bucket they touch as it is then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Booking {
+    pub session: Session,
+    pub place: Place,
+    pub captured_at: f64,
+    pub changes: Changes,
+    pub buckets: BTreeMap<Slot, Bucket>,
+}
+
+/// What is done beside the batches, in the order it goes ahead of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Chore {
+    Recount,
+    SetBucketsAside,
+    Seen,
+    Prices,
+    Prune,
+}
+
+const CHORES: [Chore; 5] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune];
+
+#[derive(Clone, Debug, PartialEq)]
+enum Store {
+    /// It is brought to what this build needs, a copy of it first.
+    Preparing { ticket: u64 },
+    Loading { ticket: u64 },
+    /// It is tried again when the ticket is due.
+    Unusable { ticket: u64, trouble: Trouble },
+    Ready { mark: Mark },
+}
+
+#[derive(Clone, Debug)]
+struct Waiting {
+    number: u64,
+    batch: Arc<Batch>,
+    failures: u32,
+    /// It adds to a bucket that can be neither read nor set aside.
+    stuck: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Flight {
+    ticket: u64,
+    step: Step,
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Facts { number: u64, session: Session, needs: Arc<Needs> },
+    /// A batch's write, or a chore's.
+    Write { of: Origin, write: Arc<Write>, count_sum: i64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Origin {
+    Batch(u64),
+    Chore(Chore),
+}
+
+#[derive(Clone, Debug)]
+struct Asked {
+    ask: Ask,
+    session: Session,
+    seen: f64,
+    now: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct State {
+    store: Store,
+    prepared: bool,
+    limited: Option<NoBackup>,
+    /// As last loaded, and changed by every write that landed since.
+    contents: Option<Contents>,
+    /// First sights the store does not hold yet.
+    seen: BTreeMap<Session, f64>,
+    queue: VecDeque<Waiting>,
+    flight: Option<Flight>,
+    asked: Vec<Asked>,
+    recount: bool,
+    prices: Option<(Vec<PriceRow>, Looked)>,
+    prune: Option<f64>,
+    pruned: f64,
+    /// How often in a row each chore failed.
+    failed: BTreeMap<Chore, u32>,
+    troubles: u32,
+    /// The next ticket or number; never used twice.
+    next: u64,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            store: Store::Preparing { ticket: 0 },
+            prepared: false,
+            limited: None,
+            contents: None,
+            seen: BTreeMap::new(),
+            queue: VecDeque::new(),
+            flight: None,
+            asked: Vec::new(),
+            recount: false,
+            prices: None,
+            prune: None,
+            pruned: f64::NEG_INFINITY,
+            failed: BTreeMap::new(),
+            troubles: 0,
+            next: 1,
+        }
+    }
+}
+
+/// What a reader of the figures is told beside them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    /// Nothing was loaded yet: there are no figures, not none.
+    pub loading: bool,
+    pub trouble: Option<Trouble>,
+    pub limited: Option<NoBackup>,
+    /// Batches not booked yet.
+    pub waiting: usize,
+    pub held_back: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The store is as this build needs it, or as it was, without a good
+    /// copy.
+    Prepared { ticket: u64, limited: Option<NoBackup> },
+    Loaded { ticket: u64, mark: Mark, contents: Box<Contents> },
+    /// The store could be neither prepared nor loaded.
+    NotLoaded { ticket: u64, trouble: Trouble },
+    RetryDue(u64),
+    /// The deck accepted the session for a pane at this instant.
+    Bound { session: Session, at: f64 },
+    Arrived(Arc<Batch>),
+    Facts { ticket: u64, facts: Facts },
+    Landed { ticket: u64, mark: Mark },
+    /// The store was no longer at the write's mark: nothing was written.
+    Refused { ticket: u64 },
+    /// Nothing was read or written. None when a small write beside it works:
+    /// then it is the operation that cannot be done, and not the store.
+    Failed { ticket: u64, store: Option<Trouble> },
+    NoAnswer(u64),
+    /// The makers' price list was looked at; no entries when it had not
+    /// changed.
+    PricesLooked { entries: Option<Vec<CatalogueEntry>>, etag: Option<String>, at: f64 },
+    /// From when is a file of the session read again? It was seen at `seen`,
+    /// if the ledger does not know better.
+    ReadAgain { ask: Ask, session: Session, seen: f64, now: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Bring the store to what this build needs, once a copy of it is made
+    /// and checked; without one, leave it as it is and say why.
+    ///
+    /// This and a load are answered whatever happens, by a handler that also
+    /// speaks for work that died: a large store may take long, so no deadline
+    /// can tell a slow one from a lost one.
+    Prepare { ticket: u64 },
+    Load { ticket: u64 },
+    ReadFacts { ticket: u64, session: Session, needs: Arc<Needs> },
+    /// Write it if the store is still at `mark`, with `count_sum` as the sum
+    /// of all buckets' counts.
+    Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: i64 },
+    /// These buckets changed.
+    Booked { session: Session, slots: Vec<Slot> },
+    /// The answer to [`Event::ReadAgain`], unix ms.
+    ReadFrom { ask: Ask, at: f64 },
+}
+
+impl State {
+    /// What is booked; none before the first load.
+    pub fn contents(&self) -> Option<&Contents> {
+        self.contents.as_ref()
+    }
+
+    pub fn status(&self) -> Status {
+        Status {
+            loading: self.contents.is_none(),
+            trouble: match &self.store {
+                Store::Unusable { trouble, .. } => Some(trouble.clone()),
+                _ => None,
+            },
+            limited: self.limited.clone(),
+            waiting: self.queue.len(),
+            held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
+        }
+    }
+
+    fn ticket(&mut self) -> u64 {
+        let ticket = self.next;
+        self.next += 1;
+        ticket
+    }
+
+    /// The flight of `ticket`, over now; none for an answer that comes too
+    /// late.
+    fn ended(&mut self, ticket: u64) -> Option<Step> {
+        self.flight.take_if(|flight| flight.ticket == ticket).map(|flight| flight.step)
+    }
+
+    fn load(&mut self) {
+        self.flight = None;
+        self.store = Store::Loading { ticket: self.ticket() };
+    }
+
+    fn unusable(&mut self, trouble: Trouble) {
+        self.flight = None;
+        self.troubles += 1;
+        self.store = Store::Unusable { ticket: self.ticket(), trouble };
+    }
+
+    fn first_seen(&self, session: &Session) -> Option<f64> {
+        let kept = self.contents.as_ref().and_then(|contents| contents.sessions.get(session));
+        kept.map(|spent| spent.first_seen).or_else(|| self.seen.get(session).copied())
+    }
+
+    fn see(&mut self, session: &Session, at: f64) {
+        if self.first_seen(session).is_none() {
+            self.seen.insert(session.clone(), at);
+            self.failed.remove(&Chore::Seen);
+        }
+    }
+
+    fn may_try(&self, chore: Chore) -> bool {
+        self.failed.get(&chore).is_none_or(|failures| *failures < TRIES)
+    }
+
+    fn chore(&self, chore: Chore, contents: &Contents) -> Option<Write> {
+        match chore {
+            Chore::Recount => self.recount.then_some(Write::Recount),
+            Chore::SetBucketsAside => (self.limited.is_none() && !contents.unreadable.is_empty())
+                .then(|| Write::SetBucketsAside(contents.unreadable.keys().cloned().collect())),
+            Chore::Seen => (!self.seen.is_empty()).then(|| Write::Seen(self.seen.clone())),
+            Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
+            Chore::Prune => self.prune.map(|before| Write::Prune { before }),
+        }
+    }
+
+    /// The next step due on a store that is ready.
+    fn due(&self, contents: &Contents) -> Option<Step> {
+        for chore in CHORES {
+            if !self.may_try(chore) {
+                continue;
+            }
+            if let Some(write) = self.chore(chore, contents) {
+                let aside = match write {
+                    Write::SetBucketsAside(_) => contents.unreadable.values().sum(),
+                    _ => 0,
+                };
+                return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum: contents.counted() - aside });
+            }
+        }
+        // The later batches of a session wait behind one that waits: a total
+        // booked ahead of its calls would count them.
+        let mut behind: BTreeSet<Session> = self.seen.keys().cloned().collect();
+        for waiting in &self.queue {
+            let session = Session::of(&waiting.batch);
+            if behind.contains(&session) {
+                continue;
+            }
+            if waiting.failures < TRIES && !waiting.stuck {
+                let needs = Arc::new(Needs::of(&waiting.batch));
+                return Some(Step::Facts { number: waiting.number, session, needs });
+            }
+            if self.limited.is_none() && waiting.failures < 2 * TRIES && !waiting.stuck {
+                let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
+                return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: contents.counted() });
+            }
+            behind.insert(session);
+        }
+        None
+    }
+
+    /// Start the step that is due, and answer whoever waited for a store that
+    /// is loaded, or cannot be.
+    fn go_on(mut self, mut effects: Vec<Effect>) -> Next<State, Effect> {
+        if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
+            if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
+                self.flight = Some(Flight { ticket: self.ticket(), step });
+            }
+        }
+        if matches!(self.store, Store::Ready { .. } | Store::Unusable { .. }) {
+            for asked in std::mem::take(&mut self.asked) {
+                effects.push(Effect::ReadFrom { ask: asked.ask, at: self.read_from(&asked) });
+            }
+        }
+        effects.into_iter().fold(to(self), Next::run)
+    }
+
+    /// The latest instant before which every call of the session is booked or
+    /// refused already.
+    fn read_from(&self, asked: &Asked) -> f64 {
+        let since = (asked.now - HORIZON_MS).max(self.first_seen(&asked.session).unwrap_or(asked.seen));
+        let newest = self.contents.as_ref().and_then(|contents| contents.sessions.get(&asked.session)).and_then(|spent| spent.newest_call);
+        let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
+        // Not past a batch that still waits: were the app to end now, only
+        // the file would have it.
+        self.queue
+            .iter()
+            .filter(|waiting| Session::of(&waiting.batch) == asked.session)
+            .flat_map(|waiting| &waiting.batch.calls)
+            .fold(booked_to, |from, call| from.min(call.at))
+            .max(since)
+    }
+
+    /// Decide the batch `number` by `facts`, and write it unless it adds
+    /// nothing.
+    fn decided(&mut self, number: u64, facts: &Facts) {
+        let Some(at) = self.queue.iter().position(|waiting| waiting.number == number) else { return };
+        let batch = self.queue[at].batch.clone();
+        let session = Session::of(&batch);
+        let Some(contents) = &self.contents else { return };
+        let Some(spent) = contents.sessions.get(&session) else { return };
+        let since = Since { first_seen: spent.first_seen, totals: contents.totals_since };
+        let changes = decide(&batch, since, facts, &contents.journal);
+        if changes == Changes::default() {
+            self.queue.remove(at);
+            return;
+        }
+        let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
+        for entry in &changes.entries {
+            let slot = Slot::of(entry);
+            if contents.unreadable.contains_key(&(session.clone(), slot.clone())) {
+                self.queue[at].stuck = true;
+                return;
+            }
+            let bucket = Bucket::with(buckets.get(&slot).or_else(|| spent.buckets.get(&slot)), entry, &batch.place);
+            buckets.insert(slot, bucket);
+        }
+        let count_sum = contents.counted() + changes.entries.len() as i64;
+        let booking = Booking { session, place: batch.place.clone(), captured_at: batch.captured_at, changes, buckets };
+        let step = Step::Write { of: Origin::Batch(number), write: Arc::new(Write::Book(Box::new(booking))), count_sum };
+        self.flight = Some(Flight { ticket: self.ticket(), step });
+    }
+
+    /// The write landed: memory follows the store.
+    fn landed(&mut self, of: Origin, write: &Write, count_sum: i64) -> Vec<Effect> {
+        match of {
+            Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
+            Origin::Chore(chore) => {
+                self.failed.remove(&chore);
+            }
+        }
+        let Some(contents) = &mut self.contents else { return Vec::new() };
+        contents.count_sum = Some(count_sum);
+        match write {
+            Write::Seen(seen) => {
+                for (session, at) in seen {
+                    let new = || Arc::new(Spent { first_seen: *at, newest_call: None, buckets: BTreeMap::new() });
+                    contents.sessions.entry(session.clone()).or_insert_with(new);
+                    self.seen.remove(session);
+                }
+            }
+            Write::Book(booking) => {
+                if let Some(spent) = contents.sessions.get_mut(&booking.session).map(Arc::make_mut) {
+                    let newest = booking.changes.calls.iter().map(|call| call.at).reduce(f64::max);
+                    spent.newest_call = [spent.newest_call, newest].into_iter().flatten().reduce(f64::max);
+                    spent.buckets.extend(booking.buckets.clone());
+                }
+                let before = ((booking.captured_at - EVENTS_MS) / BUCKET_MS).floor() * BUCKET_MS;
+                if before > self.pruned {
+                    self.prune = Some(before);
+                }
+                return vec![Effect::Booked { session: booking.session.clone(), slots: booking.buckets.keys().cloned().collect() }];
+            }
+            Write::SetBatchAside(_) => contents.held_back += 1,
+            Write::SetBucketsAside(slots) => {
+                contents.unreadable.retain(|at, _| !slots.contains(at));
+                contents.held_back += slots.len() as u64;
+            }
+            Write::Recount => self.recount = false,
+            Write::Prices { rows, looked } => {
+                contents.journal = Arc::new(contents.journal.with(rows));
+                contents.catalogue = looked.clone();
+                self.prices = None;
+            }
+            Write::Prune { before } => {
+                self.pruned = *before;
+                self.prune = None;
+            }
+        }
+        Vec::new()
+    }
+
+    fn failed(&mut self, step: Step) {
+        let number = match step {
+            Step::Write { of: Origin::Chore(chore), .. } => {
+                *self.failed.entry(chore).or_default() += 1;
+                return;
+            }
+            Step::Write { of: Origin::Batch(number), .. } | Step::Facts { number, .. } => number,
+        };
+        for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
+            waiting.failures += 1;
+        }
+    }
+}
+
+pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    let mut next = state.clone();
+    let mut effects = Vec::new();
+    match event {
+        Event::Prepared { ticket, limited } if state.store == (Store::Preparing { ticket }) => {
+            next.prepared = true;
+            next.limited = limited;
+            next.load();
+        }
+        Event::Loaded { ticket, mark, contents } if state.store == (Store::Loading { ticket }) => {
+            next.store = Store::Ready { mark };
+            next.seen.retain(|session, _| !contents.sessions.contains_key(session));
+            next.recount = contents.count_sum != Some(contents.counted());
+            // A store put in this one's place may lack what a batch waits for.
+            for waiting in &state.queue {
+                let session = Session::of(&waiting.batch);
+                if !contents.sessions.contains_key(&session) {
+                    let at = state.first_seen(&session).unwrap_or(waiting.batch.captured_at);
+                    next.seen.insert(session, at);
+                }
+            }
+            for waiting in &mut next.queue {
+                waiting.stuck = false;
+            }
+            next.contents = Some(*contents);
+        }
+        Event::NotLoaded { ticket, trouble } if matches!(state.store, Store::Preparing { ticket: at } | Store::Loading { ticket: at } if at == ticket) => {
+            next.unusable(trouble);
+        }
+        Event::RetryDue(ticket) if matches!(state.store, Store::Unusable { ticket: at, .. } if at == ticket) => match next.prepared {
+            true => next.load(),
+            false => next.store = Store::Preparing { ticket: next.ticket() },
+        },
+        Event::Bound { session, at } => next.see(&session, at),
+        Event::Arrived(batch) => {
+            next.see(&Session::of(&batch), batch.captured_at);
+            let number = next.ticket();
+            next.queue.push_back(Waiting { number, batch, failures: 0, stuck: false });
+        }
+        Event::Facts { ticket, facts } => {
+            if let Some(Step::Facts { number, .. }) = next.ended(ticket) {
+                next.decided(number, &facts);
+            }
+        }
+        Event::Landed { ticket, mark } => {
+            if let Some(Step::Write { of, write, count_sum }) = next.ended(ticket) {
+                next.store = Store::Ready { mark };
+                next.troubles = 0;
+                effects = next.landed(of, &write, count_sum);
+            }
+        }
+        Event::Refused { ticket } | Event::NoAnswer(ticket) => {
+            if next.ended(ticket).is_some() {
+                next.load();
+            }
+        }
+        Event::Failed { ticket, store } => {
+            if let Some(step) = next.ended(ticket) {
+                match store {
+                    Some(trouble) => next.unusable(trouble),
+                    None => {
+                        next.failed(step);
+                        next.load();
+                    }
+                }
+            }
+        }
+        Event::PricesLooked { entries, etag, at } => {
+            // Before the first load there is nothing to compare them with:
+            // whoever looks at them looks again.
+            if let Some(contents) = &next.contents {
+                let rows = entries.map(|entries| catalogue::changes(&contents.journal, &entries, at)).unwrap_or_default();
+                let etag = etag.or_else(|| contents.catalogue.etag.clone());
+                next.prices = Some((rows, Looked { etag, at: Some(at) }));
+                next.failed.remove(&Chore::Prices);
+            }
+        }
+        Event::ReadAgain { ask, session, seen, now } => next.asked.push(Asked { ask, session, seen, now }),
+        // Answers and timers of a ticket that is over.
+        Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
+    }
+    next.go_on(effects)
+}
+
+pub fn work(state: &State) -> Owed<Effect, Event> {
+    match &state.store {
+        Store::Preparing { ticket } => Owed::nothing().run(Effect::Prepare { ticket: *ticket }),
+        Store::Loading { ticket } => Owed::nothing().run(Effect::Load { ticket: *ticket }),
+        Store::Unusable { ticket, .. } => Owed::nothing().after(pause(state.troubles), Event::RetryDue(*ticket)),
+        Store::Ready { mark } => {
+            let Some(Flight { ticket, step }) = &state.flight else { return Owed::nothing() };
+            let effect = match step {
+                Step::Facts { session, needs, .. } => Effect::ReadFacts { ticket: *ticket, session: session.clone(), needs: needs.clone() },
+                Step::Write { write, count_sum, .. } => Effect::Write { ticket: *ticket, mark: *mark, write: write.clone(), count_sum: *count_sum },
+            };
+            Owed::nothing().run(effect).after(DEADLINE, Event::NoAnswer(*ticket))
+        }
+    }
+}

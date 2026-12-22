@@ -7,11 +7,13 @@
 //! - [`catalogue`] — what models.dev and the shipped price files say;
 //! - [`key`] — how a call and a running total are remembered;
 //! - [`booking`] — what a batch of calls adds to the ledger;
-//! - [`bucket`] — the quarter hours all of the ledger is kept in.
+//! - [`bucket`] — the quarter hours all of the ledger is kept in;
+//! - [`ledger`] — the machine that books, and holds what was booked.
 
 pub mod booking;
 pub mod bucket;
 pub mod catalogue;
 pub mod key;
+pub mod ledger;
 pub mod model;
 pub mod pricing;

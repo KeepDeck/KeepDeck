@@ -133,14 +133,19 @@ pub struct TotalFacts {
     pub inherited: bool,
 }
 
-/// The answer to a batch's [`Needs`], all of one moment.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Facts {
+/// Since when a session's calls and totals count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Since {
     /// When the deck first saw the session.
     pub first_seen: f64,
-    /// Since when the ledger keeps running totals: calls booked earlier were
-    /// not filed by model, so no total can be set against them.
-    pub totals_since: f64,
+    /// When the ledger began to keep running totals: calls booked earlier
+    /// were not filed by model, so no total can be set against them.
+    pub totals: f64,
+}
+
+/// The answer to a batch's [`Needs`], all of one moment.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
     /// The calls remembered, of those asked for.
     pub calls: BTreeMap<Key, Kept<KnownCall>>,
     pub totals: BTreeMap<Key, TotalFacts>,
@@ -244,6 +249,7 @@ struct Booked {
 /// A batch while it is decided: the facts, and what it changed of them.
 struct Deciding<'a> {
     batch: &'a Batch,
+    since: Since,
     facts: &'a Facts,
     known: BTreeMap<Key, Kept<KnownCall>>,
     ours: BTreeMap<Key, Booked>,
@@ -253,10 +259,11 @@ struct Deciding<'a> {
 
 /// What `batch` changes, given `facts`; `journal` tells the price tier a
 /// call's prompt falls in.
-pub fn decide(batch: &Batch, facts: &Facts, journal: &Journal) -> Changes {
+pub fn decide(batch: &Batch, since: Since, facts: &Facts, journal: &Journal) -> Changes {
     let booked = |call: &SessionCall| Booked { at: call.at, model: Some(call.model.clone()), tokens: call.tokens.clone() };
     let mut deciding = Deciding {
         batch,
+        since,
         facts,
         known: facts.calls.clone(),
         ours: facts.session_calls.iter().map(|call| (call.key, booked(call))).collect(),
@@ -290,7 +297,7 @@ impl Deciding<'_> {
     }
 
     fn call(&mut self, call: &UsageCall, journal: &Journal) {
-        if call.at <= self.facts.first_seen || self.past_the_horizon(call.at) {
+        if call.at <= self.since.first_seen || self.past_the_horizon(call.at) {
             return;
         }
         let key = Key::of_call(&self.batch.agent, &call.id);
@@ -333,7 +340,7 @@ impl Deciding<'_> {
 
     fn total(&mut self, total: &Total<'_>) {
         let Total { call, began, covers } = *total;
-        let (first_seen, since) = (self.facts.first_seen, self.facts.totals_since);
+        let Since { first_seen, totals: since } = self.since;
         let key = Key::of_total(&self.batch.agent, &self.batch.session, &call.id);
         let reported = writes_as_one(&call.tokens.counts());
         let inherited = self.facts.totals.get(&key).is_some_and(|total| total.inherited);
