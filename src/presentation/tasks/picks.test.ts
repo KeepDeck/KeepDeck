@@ -4,7 +4,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { PERSON, refusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
@@ -250,13 +250,42 @@ describe("the labels of a task", () => {
   });
 });
 
-describe("the label the list is narrowed to", () => {
-  it("is one of all the team's, how many tasks each has, the one in use first and chosen", () => {
-    const view = filterPick("copy-edit", TEAM_LABELS);
-    expect(shape(view)).toEqual([["Labels", ["copy-edit", "tasks", "usage", "lane"]]]);
+describe("what the list is narrowed to", () => {
+  // Life 4 at 27: task-2 is impl-1's.
+  const { board } = heldAt(4, 27);
+  const people = assigneeChoices(board, "team-1", ["lead", "impl-1"]);
+  const NONE = { label: null, assignee: null };
+
+  it("is one of the team, one who left it with work open, or nobody", () => {
+    expect(people.map(({ role }) => role)).toEqual(["lead", "impl-1", null]);
+    expect(people.map(({ aside }) => aside)[0]).toBe("nothing open");
+    const without = assigneeChoices(board, "team-1", ["lead"]);
+    expect(without.map(({ role, name }) => [role, name])).toEqual([["lead", "lead"], ["impl-1", "impl-1"], [null, "Unassigned"]]);
+    expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
+    // As many as the assignee's own window says.
+    expect(assigneePick("task-9", null, ["lead", "impl-1"], board, { id: "team-1", name: "api" }).sections[0]?.items.map((row) => row.aside)).toEqual(people.slice(0, 2).map(({ aside }) => aside));
+  });
+
+  it("or a label, how many tasks each has, the one in use first and chosen", () => {
+    const view = filterPick({ ...NONE, label: "copy-edit" }, people, TEAM_LABELS, "label");
+    expect(shape(view)).toEqual([["Labels", ["label:copy-edit", "label:tasks", "label:usage", "label:lane"]]]);
     expect(view.sections[0].items.map((row) => [row.aside, row.chosen])).toEqual([["2 tasks", true], ["88 tasks", false], ["31 tasks", false], ["1 task", false]]);
     expect(view.several).toBe(false);
-    expect(shape(filterPick(null, TEAM_LABELS))[0][1]).toEqual(["tasks", "usage", "copy-edit", "lane"]);
+  });
+
+  it("is picked among those not set yet, or of the one kind asked for", () => {
+    const titles = (...asked: Parameters<typeof filterPick>) => filterPick(...asked).sections.map((section) => section.title);
+    expect(titles(NONE, people, TEAM_LABELS, null)).toEqual(["Assignee", "Labels"]);
+    expect(titles({ ...NONE, label: "lane" }, people, TEAM_LABELS, null)).toEqual(["Assignee"]);
+    expect(titles({ ...NONE, assignee: { role: null } }, people, TEAM_LABELS, null)).toEqual(["Labels"]);
+    expect(titles({ ...NONE, assignee: { role: null } }, people, TEAM_LABELS, "assignee")).toEqual(["Assignee"]);
+    const rows = filterPick({ ...NONE, assignee: { role: null } }, people, [{ label: "impl-1", count: 1 }], "assignee").sections.flatMap((section) => section.items);
+    expect(rows.map((row) => row.chosen)).toEqual([false, false, true]);
+  });
+
+  it("comes back from its row, a label by a role's name too", () => {
+    const rows = filterPick(NONE, people, [{ label: "impl-1", count: 1 }], null).sections.flatMap((section) => section.items);
+    expect(rows.map((row) => filterOf(row.value))).toEqual([{ assignee: { role: "lead" } }, { assignee: { role: "impl-1" } }, { assignee: { role: null } }, { label: "impl-1" }]);
   });
 });
 

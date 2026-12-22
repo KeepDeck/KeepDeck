@@ -623,7 +623,17 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector(".palette")).toBeNull();
     expect(buttons().map((one) => one.textContent)).toContain("label: docs ✕");
+    // The other of the two is still to be set.
+    act(() => button("+ filter").click());
+    await flush();
+    expect([...document.querySelectorAll(".palette__section")].map((one) => one.textContent)).toEqual(["Assignee"]);
+    act(() => paletteOption("Unassigned").click());
+    await flush();
+    expect(buttons().map((one) => one.textContent)).toEqual(expect.arrayContaining(["assignee: unassigned ✕", "label: docs ✕"]));
     expect(buttons().some((one) => one.textContent === "+ filter")).toBe(false);
+    act(() => button("assignee: unassigned ✕").click());
+    await flush();
+    expect(buttons().map((one) => one.textContent)).toEqual(expect.arrayContaining(["+ filter", "label: docs ✕"]));
   });
 
   it("keeps the list's folds across closing and opening the dialog — the team's, in the workspace's view", async () => {

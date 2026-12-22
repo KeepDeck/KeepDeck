@@ -3,6 +3,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import { heldAt } from "./published.test-support";
 import { SECTION_ROWS, epicForNew, spotlightView } from "./spotlightView";
+import { NO_QUERY } from "./queryView";
 import type { DirectValue, TaskAct } from "./taskActs";
 
 // Life 4 at 27: api has the epic task-1 open, task-2 of impl-1, task-3
@@ -13,7 +14,7 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 const view = (over: Partial<Parameters<typeof spotlightView>[0]> = {}) =>
-  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: [], label: null, labels: 0, writing: null, answer: null, ...over });
+  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: [], query: NO_QUERY, people: [], labels: 0, writing: null, answer: null, ...over });
 const titled = (id: string): Match => ({ id, number: false, title: [{ text: "the", hit: true }], snippet: null });
 const said = (id: string): Match => ({ id, number: false, title: [], snippet: { from: { kind: "comment", n: 2 }, pieces: [{ text: "the", hit: true }] } });
 const answer = (text: string, hits: Match[], more = false) => ({ text, answer: { text, matches: { hits, more } } });
@@ -26,7 +27,7 @@ describe("the spotlight with nothing typed", () => {
     const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-plan"], openId: "task-2" });
     expect(told(shown)).toEqual([
       ["Recent", "task-6", "task-1"],
-      ["This list", "Switch team…"],
+      ["This list", "Switch team…", "Show only one agent's tasks…"],
       ["Create", "New task…", "New epic…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
@@ -49,19 +50,19 @@ describe("the spotlight over an open task", () => {
   const over = { openId: "task-2", acts: [STATUS, TRANSFER] };
 
   it("begins with what can be changed of it, and ends with the list and what can be created", () => {
-    const shown = view({ ...over, recent: ["uid-plan"], label: "ui", labels: 2 });
+    const shown = view({ ...over, recent: ["uid-plan"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
     expect(told(shown)).toEqual([
       ["Change task-2", "Status…", "Transfer"],
       ["Recent", "task-1"],
-      ["This list", "Switch team…", "Show only a label…"],
+      ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
       ["Create", "New task…", "New epic…"],
     ]);
     expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
     expect(row(shown, "Transfer").refusal).toBe("No other team");
     expect(row(shown, "Switch team…")).toMatchObject({ aside: "api", pick: { open: { task: null, layer: { kind: "team" }, back: "" } } });
     expect(row(shown, "Show only a label…").aside).toBe("ui");
-    // With no other team and no label there is nothing to choose.
-    expect(told(view({ teams: TEAMS.slice(0, 1) }))).toEqual([["Create", "New task…", "New epic…"]]);
+    // With no other team and no label there is none to choose.
+    expect(told(view({ teams: TEAMS.slice(0, 1) }))[0]).toEqual(["This list", "Show only one agent's tasks…"]);
   });
 
   it("puts a value named whole over the tasks, before and after the search answers", () => {
@@ -70,6 +71,22 @@ describe("the spotlight over an open task", () => {
       expect(told(shown)[0]).toEqual(["Set on task-2", "Status: Done"]);
       expect(row(shown, "Status: Done")).toMatchObject({ aside: "now To do", sure: true, pick: { kind: "write", id: "task-2", field: "status", value: "done" } });
     }
+  });
+
+  it("offers to show only an agent's tasks once they are named whole, under giving the task to them", () => {
+    const impl2 = { role: "impl-2", name: "impl-2", aside: "3 open tasks" };
+    const people = [impl2, { role: null, name: "Unassigned", aside: "1 open task" }];
+    const give: DirectValue = { field: "assignee", value: "impl-2", label: "Assignee: impl-2", now: "now impl-1", refusal: null, whole: true };
+    const shown = view({ ...over, text: "Impl-2", values: [give], people });
+    expect(told(shown).slice(0, 2)).toEqual([
+      ["Set on task-2", "Assignee: impl-2"],
+      ["Agent", "Show only impl-2's tasks"],
+    ]);
+    expect(row(shown, "Show only impl-2's tasks")).toMatchObject({ aside: "3 open tasks", sure: true, pick: { kind: "only", by: { assignee: { role: "impl-2" } } } });
+    expect(told(view({ text: "unassigned", people }))[0]).toEqual(["Agent", "Show only unassigned tasks"]);
+    // Not by a beginning, nor once it is so.
+    expect(told(view({ text: "impl", people })).map(([title]) => title)).toEqual(["Create"]);
+    expect(told(view({ text: "impl-2", people, query: { ...NO_QUERY, assignee: { role: "impl-2" } } })).map(([title]) => title)).toEqual(["Create"]);
   });
 
   it("puts what only begins so under the tasks, and never as what Enter means", () => {
@@ -105,8 +122,9 @@ describe("the spotlight over a text", () => {
     const notes = present(board.tasks["uid-notes"], "task-2");
     const labelled = { ...board, tasks: { ...board.tasks, "uid-notes": { ...notes, head: { ...notes.head, labels: ["ui"] } } } };
     const hits = answer("the", [titled("task-2"), titled("task-4")]);
-    expect(row(view({ ...hits, board: labelled, label: "ui" }), "Show “the” in the list").aside).toBe("1 task with ui");
-    expect(told(view({ ...hits, board: labelled, label: "gone" })).map(([title]) => title)).not.toContain("This list");
+    expect(row(view({ ...hits, board: labelled, query: { ...NO_QUERY, label: "ui" } }), "Show “the” in the list").aside).toBe("1 task with ui");
+    expect(row(view({ ...hits, board: labelled, query: { ...NO_QUERY, label: "ui", assignee: { role: "impl-1" } } }), "Show “the” in the list").aside).toBe("1 task of impl-1 with ui");
+    expect(told(view({ ...hits, board: labelled, query: { ...NO_QUERY, label: "gone" } })).map(([title]) => title)).not.toContain("This list");
   });
 
   it("finds a number at once on the page, whatever team it is of, and only that is sure", () => {

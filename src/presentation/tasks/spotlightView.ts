@@ -11,7 +11,8 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { FOUND_WORDS, type TextAnswer } from "./foundView";
-import { QUERY_WORDS, matchesQuery } from "./queryView";
+import type { AssigneeChoice } from "./picks";
+import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
 import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { isTaskKey } from "./taskKeys";
@@ -37,9 +38,22 @@ export const SPOTLIGHT_WORDS = {
   change: (id: string) => `Change ${id}`,
   list: "This list",
   switchTeam: "Switch team…",
+  onlyAssignee: "Show only one agent's tasks…",
   onlyLabel: "Show only a label…",
+  /** An agent named whole. */
+  agent: "Agent",
+  only: ({ role, name }: AssigneeChoice) => (role === null ? "Show only unassigned tasks" : `Show only ${name}'s tasks`),
   showInList: (text: string) => `Show “${text}” in the list`,
-  inList: (count: number, more: boolean, label: string | null) => `${count}${more ? " or more" : ""} ${count === 1 && !more ? "task" : "tasks"}${label === null ? "" : ` with ${label}`}`,
+  inList: (count: number, more: boolean, { assignee, label }: Pick<TaskQuery, "assignee" | "label">) =>
+    [
+      `${count}${more ? " or more" : ""}`,
+      assignee?.role === null && POOL_LABEL,
+      count === 1 && !more ? "task" : "tasks",
+      assignee?.role != null && `of ${assignee.role}`,
+      label !== null && `with ${label}`,
+    ]
+      .filter(Boolean)
+      .join(" "),
   create: "Create",
   newTask: (text: string) => (text === "" ? "New task…" : `New task “${text}”…`),
   newInEpic: (text: string) => (text === "" ? "New task in this epic…" : `New task “${text}” in this epic…`),
@@ -57,6 +71,8 @@ export type SpotlightPick =
   | { kind: "compose"; as: TaskKind; epic: string | null; title: string }
   /** The form comes up on the task that is being written. */
   | { kind: "goOn" }
+  /** The list on screen is narrowed so. */
+  | { kind: "only"; by: FilterChange }
   /** Another window comes up in its place, with a way back. */
   | { kind: "step"; open: OpenLayer }
   /** The value is written to the task at once. */
@@ -115,8 +131,10 @@ export function spotlightView(asked: {
   /** What can be changed of it, and the values the text names. */
   acts: readonly TaskAct[];
   values: readonly DirectValue[];
-  /** The label the list is narrowed to, and how many the team has. */
-  label: string | null;
+  /** What the list is narrowed to, whose tasks it may be, and how many
+   * labels the team has. */
+  query: TaskQuery;
+  people: readonly AssigneeChoice[];
   labels: number;
   /** The title of the task being written, or null for none begun. */
   writing: string | null;
@@ -156,8 +174,8 @@ export function spotlightView(asked: {
   const own = titled.filter(({ task }) => ofTeam(task));
   const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, hit));
 
-  // The list stays narrowed to its label: as many as it will show.
-  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task.head, { label: asked.label, found: null })).length;
+  // The list keeps its filters: as many as it will show.
+  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task.head, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
     row(value, { kind: "compose", as, epic, title: text }, name, epic ?? teamNameIn(teams, teamId), true);
@@ -178,8 +196,12 @@ export function spotlightView(asked: {
   const values = (whole: boolean) => (openId === null ? [] : asked.values.filter((value) => value.whole === whole).map((value) => valueRow(openId, value)));
   const lists = [
     ...(teams.length > 1 ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, teamNameIn(teams, teamId))] : []),
-    ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter" } }, asked.label)] : []),
+    step("assignee", SPOTLIGHT_WORDS.onlyAssignee, { task: null, layer: { kind: "filter", only: "assignee" } }, asked.query.assignee && (asked.query.assignee.role ?? POOL_LABEL)),
+    ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter", only: "label" } }, asked.query.label)] : []),
   ].filter(({ name }) => named(name));
+  const agents = asked.people
+    .filter(({ role, name }) => name.toLowerCase() === text.toLowerCase() && asked.query.assignee?.role !== role)
+    .map((who): SpotlightRow => ({ ...row(`only:${who.name}`, { kind: "only", by: { assignee: { role: who.role } } }, SPOTLIGHT_WORDS.only(who), who.aside), sure: true }));
   const epic = epicForNew(board, teamId, openId);
   const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== openId);
 
@@ -189,6 +211,7 @@ export function spotlightView(asked: {
     { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, matches.hits.find((hit) => hit.id === exact.head.id), true)] : [] },
     // Named whole, it is what Enter writes.
     { title: SPOTLIGHT_WORDS.set(openId ?? ""), items: values(true) },
+    { title: SPOTLIGHT_WORDS.agent, items: agents },
     { title: SPOTLIGHT_WORDS.ofTeam(teamNameIn(teams, teamId)), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(titled.filter(({ task }) => !ofTeam(task))) },
     { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
@@ -196,7 +219,7 @@ export function spotlightView(asked: {
     // The count is this text's own answer's: an older one's is another's.
     {
       title: SPOTLIGHT_WORDS.list,
-      items: [...lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.label))])],
+      items: [...lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query))])],
     },
     {
       title: SPOTLIGHT_WORDS.create,
@@ -216,6 +239,6 @@ export function spotlightView(asked: {
 
 function noteOf(text: string, answer: TextAnswer | null, any: boolean): string | null {
   if (answer?.matches == null) return SPOTLIGHT_WORDS.failed;
-  if (!any) return QUERY_WORDS.nothing(text, null);
+  if (!any) return QUERY_WORDS.nothing(text, NOT_NARROWED);
   return answer.matches.more ? FOUND_WORDS.more : null;
 }

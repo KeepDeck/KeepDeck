@@ -13,6 +13,7 @@ import {
   queryToolbarView,
   withLabel,
   type Narrowing,
+  type TaskQuery,
 } from "./queryView";
 import { BOARD_ORDER } from "./words";
 
@@ -43,60 +44,74 @@ describe("the order within a status, as the board publishes it", () => {
   it("filters a published task by its labels", () => {
     const { snapshot } = heldAt(1, 12 - 1);
     const labelled = snapshot.tasks.find((view) => view.head.labels.includes("docs"));
-    expect(labelled && matchesQuery(labelled.head, { label: "docs", found: null })).toBe(true);
-    expect(nothingFoundOf(snapshot.tasks.map((view) => view.head), { label: "nowhere", found: null }, "")).toBe("No task has the label nowhere");
+    expect(labelled && matchesQuery(labelled.head, { label: "docs", assignee: null, found: null })).toBe(true);
+    expect(nothingFoundOf(snapshot.tasks.map((view) => view.head), { label: "nowhere", assignee: null, found: null }, "")).toBe("No task has the label nowhere");
   });
 });
 
 describe("the tracker's one set", () => {
-  it("narrows to one label — nothing by default", () => {
+  it("narrows to one label and one assignee, or nobody's, together with what was found — nothing by default", () => {
     const all = [
-      { id: "task-1", labels: ["ui"] },
-      { id: "task-2", labels: ["ui", "docs"] },
-      { id: "task-3", labels: [] },
+      { id: "task-1", labels: ["ui"], assignee: "impl-1" },
+      { id: "task-2", labels: ["ui", "docs"], assignee: null },
+      { id: "task-3", labels: [], assignee: "gone-1" },
     ];
+    const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
     const shown = (q: Narrowing) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
     expect(shown(NOT_NARROWED)).toEqual(["task-1", "task-2", "task-3"]);
-    expect(shown({ label: "ui", found: null })).toEqual(["task-1", "task-2"]);
+    expect(shown({ label: "ui", assignee: null, found: null })).toEqual(["task-1", "task-2"]);
+    expect(shown({ label: null, assignee: { role: "impl-1" }, found: null })).toEqual(["task-1"]);
+    expect(shown({ label: null, assignee: { role: null }, found: null })).toEqual(["task-2"]);
+    // One who left the team has their tasks still.
+    expect(shown({ label: null, assignee: { role: "gone-1" }, found: null })).toEqual(["task-3"]);
+    expect(shown({ label: "docs", assignee: { role: "impl-1" }, found: null })).toEqual([]);
+    expect(shown({ label: null, assignee: { role: "impl-1" }, found: found("task-2", "task-3") })).toEqual([]);
   });
 });
 
 describe("queryToolbarView — the filters as the toolbar draws them", () => {
-  it("shows the narrowing label as a chip that clears it — nothing while none narrows", () => {
-    expect(queryToolbarView(NO_QUERY, ["ui"]).label).toBeNull();
-    expect(queryToolbarView({ label: "ui", text: "" }, ["ui"]).label).toEqual({
-      text: "label: ui ✕",
-      clear: "label: ui, show every label",
-    });
+  it("shows each filter set as a chip that takes it off — nothing while none is", () => {
+    expect(queryToolbarView(NO_QUERY, ["ui"]).chips).toEqual([]);
+    expect(queryToolbarView({ label: "ui", assignee: { role: "impl-1" }, text: "" }, ["ui"]).chips).toEqual([
+      { text: "assignee: impl-1 ✕", clear: "assignee: impl-1, show everyone's", off: { assignee: null } },
+      { text: "label: ui ✕", clear: "label: ui, show every label", off: { label: null } },
+    ]);
+    expect(queryToolbarView({ ...NO_QUERY, assignee: { role: null } }, []).chips[0]?.text).toBe("assignee: unassigned ✕");
   });
 
-  it("offers a filter while none narrows, on a team with a label to narrow to", () => {
-    expect(queryToolbarView(NO_QUERY, ["ui"]).add).toBe("+ filter");
-    expect(queryToolbarView({ label: "ui", text: "" }, ["ui"]).add).toBeNull();
-    expect(queryToolbarView(NO_QUERY, []).add).toBeNull();
+  it("offers a filter while there is one more to set", () => {
+    const offered = (query: Partial<TaskQuery>, labels: string[]) => queryToolbarView({ ...NO_QUERY, ...query }, labels).add;
+    expect([offered({}, ["ui"]), offered({ label: "ui" }, ["ui"]), offered({ assignee: { role: null } }, ["ui"]), offered({}, [])]).toEqual(Array(4).fill("+ filter"));
+    expect(offered({ label: "ui", assignee: { role: null } }, ["ui"])).toBeNull();
+    // A team with no label has none to set.
+    expect(offered({ assignee: { role: "impl-1" } }, [])).toBeNull();
   });
 
-  it("narrows to a clicked label, and widens again on the same one or a clear", () => {
-    expect(withLabel(NO_QUERY, "ui")).toEqual({ label: "ui", text: "" });
-    expect(withLabel({ label: "ui", text: "" }, "ui")).toEqual({ label: null, text: "" });
-    expect(withLabel({ label: "ui", text: "" }, "bell")).toEqual({ label: "bell", text: "" });
-    expect(withLabel({ label: "ui", text: "" }, null)).toEqual({ label: null, text: "" });
+  it("narrows to a clicked label, and widens again on the same one", () => {
+    expect(withLabel(NO_QUERY, "ui")).toEqual({ label: "ui", assignee: null, text: "" });
+    expect(withLabel({ label: "ui", assignee: null, text: "" }, "ui")).toEqual({ label: null, assignee: null, text: "" });
+    expect(withLabel({ label: "ui", assignee: null, text: "" }, "bell")).toEqual({ label: "bell", assignee: null, text: "" });
     // The text stays: the two narrow together.
-    expect(withLabel({ label: null, text: "bell" }, "ui")).toEqual({ label: "ui", text: "bell" });
+    expect(withLabel({ label: null, assignee: null, text: "bell" }, "ui")).toEqual({ label: "ui", assignee: null, text: "bell" });
   });
 
-  it("is something to clear once a label or a text is set, answered or not", () => {
-    expect([NO_QUERY, { label: "ui", text: "" }, { label: null, text: "l" }].map(isQuery)).toEqual([false, true, true]);
+  it("is something to clear once a filter or a text is set, answered or not", () => {
+    expect([NO_QUERY, { label: "ui", assignee: null, text: "" }, { label: null, assignee: null, text: "l" }, { ...NO_QUERY, assignee: { role: null } }].map(isQuery)).toEqual([false, true, true, true]);
   });
 
   it("finds nothing only when something narrows and no task gets through, and says what was looked for", () => {
-    const tasks = [{ id: "task-1", labels: ["ui"] }];
+    const tasks = [{ id: "task-1", labels: ["ui"], assignee: "impl-1" }];
     const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
     expect(nothingFoundOf(tasks, NOT_NARROWED, "")).toBeNull();
     expect(nothingFoundOf([], NOT_NARROWED, "")).toBeNull();
-    expect(nothingFoundOf(tasks, { label: "ui", found: found("task-1") }, "bell")).toBeNull();
-    expect(nothingFoundOf(tasks, { label: "bell", found: null }, "")).toBe("No task has the label bell");
-    expect(nothingFoundOf(tasks, { label: null, found: found() }, "zz")).toBe("No task matches “zz”");
-    expect(nothingFoundOf(tasks, { label: "docs", found: found("task-1") }, "bell")).toBe("No task matches “bell” with the label docs");
+    expect(nothingFoundOf(tasks, { label: "ui", assignee: null, found: found("task-1") }, "bell")).toBeNull();
+    expect(nothingFoundOf(tasks, { label: "bell", assignee: null, found: null }, "")).toBe("No task has the label bell");
+    expect(nothingFoundOf(tasks, { label: null, assignee: null, found: found() }, "zz")).toBe("No task matches “zz”");
+    expect(nothingFoundOf(tasks, { label: "docs", assignee: null, found: found("task-1") }, "bell")).toBe("No task matches “bell” with the label docs");
+    const impl2 = { label: null, assignee: { role: "impl-2" }, found: null };
+    expect(nothingFoundOf(tasks, { ...impl2, assignee: { role: "impl-1" } }, "")).toBeNull();
+    expect(nothingFoundOf(tasks, impl2, "")).toBe("No task of impl-2");
+    expect(nothingFoundOf(tasks, { ...impl2, assignee: { role: null } }, "")).toBe("No unassigned task");
+    expect(nothingFoundOf(tasks, { label: "ui", assignee: { role: "impl-2" }, found: found() }, "zz")).toBe("No task of impl-2 matches “zz” with the label ui");
   });
 });

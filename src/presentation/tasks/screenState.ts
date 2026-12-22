@@ -10,8 +10,8 @@ import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
-import { NO_QUERY, isQuery, withLabel, type TaskQuery } from "./queryView";
-import type { FormPick, PaletteKind } from "./picks";
+import { NO_QUERY, isQuery, withLabel, type FilterChange, type TaskQuery } from "./queryView";
+import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
@@ -27,7 +27,7 @@ export type CardLayer =
 /** What opens over the dialog with no task of its own: a pick of the
  * new-task form, the pick of what the list is narrowed to, or of the team
  * whose board is shown, or the spotlight, with the text it opens on. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" } | { kind: "team" } | { kind: "spotlight"; text: string };
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "spotlight"; text: string };
 
 /** What is open, and over which task: null for one that is over none. `back`
  * is on one opened from the spotlight: the text that stood in it, to go back
@@ -135,9 +135,11 @@ export type ScreenAction =
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
   | { type: "toggleActivity" }
-  /** A label to narrow to; null, or the one already narrowing, widens. By
-   * the filter's own control when `from` says so, else by a row's label. */
-  | { type: "label"; label: string | null; from?: "filter" }
+  /** A row's label to narrow to; the one already narrowing widens. */
+  | { type: "label"; label: string }
+  /** A filter set or taken off by its own control, or from the spotlight:
+   * the list is to be seen. */
+  | { type: "filter"; by: FilterChange }
   /** What is typed in the search field, or put there from the spotlight to
    * be seen in the list. */
   | { type: "text"; text: string; from?: "spotlight" }
@@ -274,13 +276,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
-      return {
-        state: asking(state, withLabel(queryOn(state, state.chosenTeam), action.label)),
-        ...(action.from === "filter" && { focusOn: { at: "filter" } }),
-      };
+      return { state: asking(state, withLabel(queryOn(state, state.chosenTeam), action.label)) };
+    case "filter":
+      return { state: { ...asking(state, { ...queryOn(state, state.chosenTeam), ...action.by }), ...LIST_IN_SIGHT }, focusOn: { at: "filter" } };
     case "text": {
       const narrowed = asking(state, { ...queryOn(state, state.chosenTeam), text: action.text });
-      return action.from === "spotlight" ? { state: { ...narrowed, composing: false, composeOver: null, layer: null, wide: false }, focusOn: { at: "list" } } : { state: narrowed };
+      return action.from === "spotlight" ? { state: { ...narrowed, ...LIST_IN_SIGHT }, focusOn: { at: "list" } } : { state: narrowed };
     }
     case "clearQuery":
       return { state: asking(state, NO_QUERY), focusOn: { at: "list" } };
@@ -312,6 +313,9 @@ function openedBy({ back, ...opened }: Extract<ScreenAction, { type: "openLayer"
   const layer: OpenLayer = opened.task === null ? { task: null, layer: opened.layer } : { task: opened.task, layer: opened.layer };
   return back === undefined ? layer : { ...layer, back };
 }
+
+/** Nothing over the list: no form, no window, no wide card. */
+const LIST_IN_SIGHT = { composing: false, composeOver: null, layer: null, wide: false } as const;
 
 /** The board on screen narrowed by `query`, with nothing shut in it. */
 function asking(state: ScreenState, query: TaskQuery): ScreenState {
@@ -348,9 +352,10 @@ export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): For
   return state.composing && open?.kind === "form-pick" ? open.pick : null;
 }
 
-/** Whether the pick of a filter is open. */
-export function filterOpen(state: Pick<ScreenState, "layer">): boolean {
-  return state.layer?.task === null && state.layer.layer.kind === "filter";
+/** The filters the pick that is open offers: one kind, or with null those
+ * not set yet. Undefined while it is not open. */
+export function filterOpen(state: Pick<ScreenState, "layer">): FilterKind | null | undefined {
+  return state.layer?.task === null && state.layer.layer.kind === "filter" ? (state.layer.layer.only ?? null) : undefined;
 }
 
 /** Whether the choice of a team is open. */

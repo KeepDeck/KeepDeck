@@ -228,7 +228,7 @@ describe("statusRing — a task's place on the ladder as a ring", () => {
     const snippet = { from: { kind: "comment", n: 3 } as const, pieces: [{ text: "limits", hit: true }] };
     const found = (hit: Partial<Match>) => {
       const one: Match = { id: "task-1", number: false, title: [], snippet: null, ...hit };
-      return taskRowViewOf(task, board, NOW, { query: { label: null, found: new Map([["task-1", one]]) }, lastMoves: new Map() }).found;
+      return taskRowViewOf(task, board, NOW, { query: { label: null, assignee: null, found: new Map([["task-1", one]]) }, lastMoves: new Map() }).found;
     };
 
     it("marks its title, and says where else it was found only when the title does not", () => {

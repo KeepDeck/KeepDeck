@@ -12,6 +12,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
+import type { AssigneeFilter, FilterChange, TaskQuery } from "./queryView";
 import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
@@ -25,6 +26,9 @@ export type FormPick = "epic" | "assignee" | "label" | "blocked-by" | "artifact"
 /** What a task's pickers pick: those, a task that waits on it, a task to put
  * under it; and its status and priority, which the card itself picks from a
  * menu. */
+/** What a list is narrowed by, picked in one window. */
+export type FilterKind = "assignee" | "label";
+
 export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "priority";
 
 /** The new task, as a pick for the form names it: it has no number yet. */
@@ -84,7 +88,10 @@ const WORDS = {
   otherTeams: "The other teams",
   noTeam: (text: string) => `No team matches “${text}”`,
   filter: "Filter",
-  filterPrompt: "Show only the label…",
+  filterPrompt: "Show only…",
+  onlyLabel: "Show only the label…",
+  onlyAssignee: "Show only the tasks of…",
+  nothingMatches: (text: string) => `Nothing matches “${text}”`,
   carriedBy: (count: number) => (count === 1 ? "1 task" : `${count} tasks`),
   /** Nothing is left under `text` — what was looked for, and in what. */
   noTask: (text: string, offered: string) => (text === "" ? `No task to choose — ${offered}` : `No task matches “${text}” — ${offered}`),
@@ -246,8 +253,7 @@ export function assigneePick(
   board: HeldBoard,
   team: { id: string; name: string },
 ): PaletteView {
-  const open = viewsOfTeam(board, team.id).filter((task) => board.facts.open.includes(task.head.status));
-  const held = (role: string) => open.filter((task) => task.head.assignee === role).length;
+  const held = openTasksOf(board, team.id);
   const roles = [...(current === null ? [] : [current]), ...roster.filter((role) => role !== current)];
   return {
     label: FIELD_WORDS.assignee,
@@ -260,7 +266,7 @@ export function assigneePick(
         items: roles.map((role) => ({
           value: role,
           name: role,
-          aside: roster.includes(role) ? WORDS.holds(held(role)) : WORDS.left,
+          aside: roster.includes(role) ? WORDS.holds(held.get(role) ?? 0) : WORDS.left,
           chosen: role === current,
         })),
       },
@@ -268,6 +274,34 @@ export function assigneePick(
     ]),
     several: false,
   };
+}
+
+/** How many of the team's open tasks each has, nobody by null. */
+function openTasksOf(board: HeldBoard, teamId: string): ReadonlyMap<string | null, number> {
+  const held = new Map<string | null, number>();
+  for (const { head } of viewsOfTeam(board, teamId)) {
+    if (board.facts.open.includes(head.status)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
+  }
+  return held;
+}
+
+/** One whose tasks a list may be narrowed to. */
+export interface AssigneeChoice extends AssigneeFilter {
+  name: string;
+  /** How many open tasks they have. */
+  aside: string;
+}
+
+/** Whose tasks the team's list may be narrowed to: the roster, then those
+ * who left it and still have open work there, last nobody's. */
+export function assigneeChoices(board: HeldBoard, teamId: string, roster: readonly string[]): AssigneeChoice[] {
+  const held = openTasksOf(board, teamId);
+  const left = [...held.keys()].filter((role): role is string => role !== null && !roster.includes(role)).sort();
+  return [
+    ...roster.map((role) => ({ role, name: role, aside: WORDS.holds(held.get(role) ?? 0) })),
+    ...left.map((role) => ({ role, name: role, aside: `${WORDS.holds(held.get(role) ?? 0)} · ${WORDS.left}` })),
+    { role: null, name: WORDS.unassigned, aside: WORDS.holds(held.get(null) ?? 0) },
+  ];
 }
 
 /** Where the task `id` stands, and where it may be moved; a move the board
@@ -387,20 +421,42 @@ export function transferPick(id: string, others: readonly { id: string; name: st
   };
 }
 
-/** What the list is narrowed to: a label of the team, `current` first. */
-export function filterPick(current: string | null, team: readonly LabelCount[]): PaletteView {
-  const ordered = [...team].sort((a, b) => Number(b.label === current) - Number(a.label === current));
+/** What the list may be narrowed to: whose tasks, and which label, the one
+ * in use first. `only` one of the two when it was asked for, else those not
+ * set yet. */
+export function filterPick(query: Pick<TaskQuery, "label" | "assignee">, people: readonly AssigneeChoice[], labels: readonly LabelCount[], only: FilterKind | null): PaletteView {
+  const { label, assignee } = query;
+  const offers = (kind: FilterKind) => (only === null ? query[kind] === null : only === kind);
+  const ordered = [...labels].sort((a, b) => Number(b.label === label) - Number(a.label === label));
   return {
     label: WORDS.filter,
-    placeholder: WORDS.filterPrompt,
-    empty: WORDS.noLabel,
+    placeholder: only === null ? WORDS.filterPrompt : only === "label" ? WORDS.onlyLabel : WORDS.onlyAssignee,
+    empty: only === null ? WORDS.nothingMatches : only === "label" ? WORDS.noLabel : WORDS.noOne,
     read: true,
-    sections: [
+    sections: filled([
+      {
+        title: FIELD_WORDS.assignee,
+        items: offers("assignee")
+          ? people.map(({ role, name, aside }) => ({ value: filterValue({ assignee: { role } }), name, aside, chosen: assignee !== null && assignee.role === role }))
+          : [],
+      },
       {
         title: FIELD_WORDS.labels,
-        items: ordered.map(({ label, count }) => ({ value: label, name: label, aside: WORDS.carriedBy(count), chosen: label === current })),
+        items: offers("label") ? ordered.map(({ label: name, count }) => ({ value: filterValue({ label: name }), name, aside: WORDS.carriedBy(count), chosen: name === label })) : [],
       },
-    ],
+    ]),
     several: false,
   };
+}
+
+/** The value of the row that sets `by`: a label may go by a role's name. */
+function filterValue(by: { label: string } | { assignee: AssigneeFilter }): string {
+  if ("label" in by) return `label:${by.label}`;
+  return by.assignee.role === null ? "nobody" : `role:${by.assignee.role}`;
+}
+
+/** The filter a row of the pick sets, by the row's value. */
+export function filterOf(value: string): FilterChange {
+  if (value.startsWith("label:")) return { label: value.slice("label:".length) };
+  return { assignee: { role: value.startsWith("role:") ? value.slice("role:".length) : null } };
 }

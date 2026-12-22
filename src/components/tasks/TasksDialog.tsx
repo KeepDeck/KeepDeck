@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -221,11 +221,11 @@ function WorkspaceBoard({
                   onChange={board.search}
                   onLeave={board.leaveSearch}
                 />
-                {board.filters.label && (
-                  <Button size="sm" pressed className="tasks__filter" label={board.filters.label.clear} onClick={() => board.filterBy(null)}>
-                    <span className="kd-one-line">{board.filters.label.text}</span>
+                {board.filters.chips.map((chip) => (
+                  <Button key={chip.text} size="sm" pressed className="tasks__filter" label={chip.clear} onClick={() => board.filterBy(chip.off)}>
+                    <span className="kd-one-line">{chip.text}</span>
                   </Button>
-                )}
+                ))}
                 {board.filters.add && (
                   <Button size="sm" className="tasks__add-filter" onClick={board.openFilter}>
                     {board.filters.add}
@@ -328,8 +328,8 @@ function WorkspaceBoard({
         {board.filterPick !== null && (
           <PickWindow
             view={board.filterPick}
-            onPick={(label) => {
-              board.filterBy(label);
+            onPick={(value) => {
+              board.filterBy(filterOf(value));
               return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}

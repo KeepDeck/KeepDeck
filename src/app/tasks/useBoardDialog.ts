@@ -42,7 +42,9 @@ import {
   queryToolbarView,
   layerOn,
   filterOpen,
+  assigneeChoices,
   filterPick,
+  type FilterChange,
   startingTeam,
   teamPick,
   teamPickOpen,
@@ -314,7 +316,7 @@ export function useBoardDialog(
   const roster = useMemo(() => caller?.roster ?? [], [caller]);
   const query = queryOn(screen, teamId);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
-  const narrowing = useMemo(() => ({ label: query.label, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, searched]);
+  const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
@@ -422,8 +424,9 @@ export function useBoardDialog(
   const planned = plannedAct(layer);
   useEffect(() => opened?.planFor(planned), [opened, planned]);
   const formPick = formPickOn(screen);
-  const pickingFilter = filterOpen(screen);
+  const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
+  const people = held && teamId !== null ? assigneeChoices(held, teamId, roster) : [];
   const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teams.length }), [run, openId, openUid, teams.length]);
@@ -517,7 +520,8 @@ export function useBoardDialog(
                 openId,
                 acts: detail ? taskActs(detail) : [],
                 values: detail ? directValues(detail, text) : [],
-                label: query.label,
+                query,
+                people,
                 labels: teamLabels.length,
                 writing: titleWriting(written),
                 answer,
@@ -529,6 +533,8 @@ export function useBoardDialog(
       switch (picked.kind) {
         case "open":
           return void run({ type: "row", id: picked.id, open: null, from: "card" });
+        case "only":
+          return void run({ type: "filter", by: picked.by });
         case "list":
           return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
@@ -606,9 +612,8 @@ export function useBoardDialog(
     /** A label clicked on a row narrows the view to it; clicking the one
      * that already does, or clearing its chip, widens it again. */
     pickLabel: (label: string) => run({ type: "label", label }),
-    /** The same by the filter's own controls: its pick, and its chip's
-     * clearing. */
-    filterBy: (label: string | null) => run({ type: "label", label, from: "filter" }),
+    /** By the filters' own controls: their pick, and a chip taken off. */
+    filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
     compose: () => compose(null),
     /** The form, opened in an epic: the epic picked for the new task. */
@@ -629,7 +634,7 @@ export function useBoardDialog(
     formPick,
     openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
     /** The pick of what the list is narrowed to, while it is open. */
-    filterPick: pickingFilter ? filterPick(query.label, teamLabels) : null,
+    filterPick: filterPicked === undefined ? null : filterPick(query, people, teamLabels, filterPicked),
     openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
     closeLayer: () => run({ type: "closeLayer" }),
     /** Back to the spotlight, from a window opened there; else null. */

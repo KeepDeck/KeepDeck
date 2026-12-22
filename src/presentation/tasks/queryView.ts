@@ -4,31 +4,44 @@
  * dialog's life, never stored.
  */
 import type { Match } from "../../ipc/generated/tasks/Match";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { BOARD_ORDER } from "./words";
+import { BOARD_ORDER, POOL_LABEL } from "./words";
+
+/** Whose tasks a list is narrowed to: a role's, or with null nobody's. */
+export interface AssigneeFilter {
+  role: string | null;
+}
 
 export interface TaskQuery {
   /** Only the tasks carrying this label; null for any. */
   label: string | null;
+  /** Only this one's tasks; null for anyone's. */
+  assignee: AssigneeFilter | null;
   /** Only the tasks the search finds for it, as typed; empty for any. */
   text: string;
 }
 
-export const NO_QUERY: TaskQuery = { label: null, text: "" };
+export const NO_QUERY: TaskQuery = { label: null, assignee: null, text: "" };
 
-/** What the query comes to on the board: its label, and what the search
+/** One of the query's filters set to a value, or with null taken off. */
+export type FilterChange = Pick<TaskQuery, "label"> | Pick<TaskQuery, "assignee">;
+
+/** What the query comes to on the board: its filters, and what the search
  * found for its text, by the task's key — null for no text, and until the
  * search answers: the list stands as it was. */
-export interface Narrowing {
-  label: string | null;
+export interface Narrowing extends Omit<TaskQuery, "text"> {
   found: ReadonlyMap<string, Match> | null;
 }
 
-export const NOT_NARROWED: Narrowing = { label: null, found: null };
+export const NOT_NARROWED: Narrowing = { label: null, assignee: null, found: null };
 
-export function matchesQuery(task: { id: string; labels: readonly string[] }, { label, found }: Narrowing): boolean {
-  return (label === null || task.labels.includes(label)) && (found === null || found.has(task.id));
+/** What of a task the filters ask about. */
+type Filtered = Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
+
+export function matchesQuery(task: Filtered, { label, assignee, found }: Narrowing): boolean {
+  return (label === null || task.labels.includes(label)) && (assignee === null || task.assignee === assignee.role) && (found === null || found.has(task.id));
 }
 
 /**
@@ -64,27 +77,33 @@ export function labelsUnder(labels: readonly string[], query: Narrowing): readon
 }
 
 /** Whether the list leaves anything out. */
-export function narrows({ label, found }: Narrowing): boolean {
-  return label !== null || found !== null;
+export function narrows({ label, assignee, found }: Narrowing): boolean {
+  return label !== null || assignee !== null || found !== null;
 }
 
 /** Whether there is a query to clear, the search answered or not. */
-export function isQuery({ label, text }: TaskQuery): boolean {
-  return label !== null || text !== "";
+export function isQuery({ label, assignee, text }: TaskQuery): boolean {
+  return label !== null || assignee !== null || text !== "";
 }
 
 /** What is said when something narrows and no task of the team gets through,
- * not left as six zeros: the label looked for, and the `text` whose answer
+ * not left as six zeros: the filters set, and the `text` whose answer
  * it is — the one typed since is not answered yet. Else null. */
-export function nothingFoundOf(tasks: readonly { id: string; labels: readonly string[] }[], query: Narrowing, text: string): string | null {
+export function nothingFoundOf(tasks: readonly Filtered[], query: Narrowing, text: string): string | null {
   if (!narrows(query) || tasks.some((task) => matchesQuery(task, query))) return null;
-  return QUERY_WORDS.nothing(query.found === null ? null : text, query.label);
+  return QUERY_WORDS.nothing(query.found === null ? null : text, query);
 }
 
 export const QUERY_WORDS = {
-  nothing: (text: string | null, label: string | null) =>
-    [text === null ? "No task" : `No task matches “${text}”`, label !== null && (text === null ? `has the label ${label}` : `with the label ${label}`)].filter(Boolean).join(" "),
-  /** Takes away both, the text and the label. */
+  nothing: (text: string | null, { label, assignee }: Pick<TaskQuery, "label" | "assignee">) =>
+    [
+      assignee === null ? "No task" : assignee.role === null ? `No ${POOL_LABEL} task` : `No task of ${assignee.role}`,
+      text !== null && `matches “${text}”`,
+      label !== null && `${text === null ? "has" : "with"} the label ${label}`,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  /** Takes away all of it, the text and the filters. */
   clear: "Clear the filter",
   search: "Search this list",
   searchTip: "Search this list (⌘F)",
@@ -93,6 +112,9 @@ export const QUERY_WORDS = {
   chip: (label: string) => `label: ${label} ✕`,
   /** The chip's name: what it shows first, then what a press does. */
   clearLabel: (label: string) => `label: ${label}, show every label`,
+  /** The chip of the one whose tasks are shown, and its name. */
+  assigneeChip: (who: string) => `assignee: ${who} ✕`,
+  clearAssignee: (who: string) => `assignee: ${who}, show everyone's`,
   /** The labels a narrow row folds, behind their count. */
   moreLabels: (labels: readonly string[]) => `${labels.length} more ${labels.length === 1 ? "label" : "labels"}: ${labels.join(", ")}`,
   /** A label on a row, a press of which narrows the view to it. */
@@ -100,24 +122,29 @@ export const QUERY_WORDS = {
 } as const;
 
 export interface QueryToolbarView {
-  /** The label narrowing the view, as a chip that clears it — null while
-   * none does. A label is picked by clicking it on a row, or by `add`. */
-  label: { text: string; clear: string } | null;
-  /** The button that opens the pick of a filter: while none narrows the
-   * view, and the team has a label to narrow it to. */
+  /** The filters set, each a chip that takes it off: its text, its name,
+   * and what a press asks for. A label is picked by clicking it on a row
+   * too. */
+  chips: { text: string; clear: string; off: FilterChange }[];
+  /** The button that opens the pick of a filter: while there is one more to
+   * set. */
   add: string | null;
 }
 
 /** The filters as the toolbar draws them, on a team with `labels`. */
 export function queryToolbarView(query: TaskQuery, labels: readonly unknown[]): QueryToolbarView {
+  const who = query.assignee?.role ?? POOL_LABEL;
   return {
-    add: query.label === null && labels.length > 0 ? QUERY_WORDS.add : null,
-    label: query.label === null ? null : { text: QUERY_WORDS.chip(query.label), clear: QUERY_WORDS.clearLabel(query.label) },
+    add: query.assignee === null || (query.label === null && labels.length > 0) ? QUERY_WORDS.add : null,
+    chips: [
+      ...(query.assignee === null ? [] : [{ text: QUERY_WORDS.assigneeChip(who), clear: QUERY_WORDS.clearAssignee(who), off: { assignee: null } }]),
+      ...(query.label === null ? [] : [{ text: QUERY_WORDS.chip(query.label), clear: QUERY_WORDS.clearLabel(query.label), off: { label: null } }]),
+    ],
   };
 }
 
 /** The query after a label is clicked: that label — or none, when it is
  * the one already narrowing the view. */
-export function withLabel(query: TaskQuery, label: string | null): TaskQuery {
+export function withLabel(query: TaskQuery, label: string): TaskQuery {
   return { ...query, label: label === query.label ? null : label };
 }

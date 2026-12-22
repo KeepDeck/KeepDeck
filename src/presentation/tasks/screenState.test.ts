@@ -180,14 +180,15 @@ describe("screenState", () => {
 
     it("is the pick of a filter, over no task: it is no pick of the form's, and Escape takes it before the dialog", () => {
       const open = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "filter" } }, null).state;
-      expect([filterOpen(open), formPickOn(open), layerOn(open, card), filterOpen(INITIAL_SCREEN)]).toEqual([true, null, null, false]);
+      expect([filterOpen(open), formPickOn(open), layerOn(open, card), filterOpen(INITIAL_SCREEN)]).toEqual([null, null, null, undefined]);
+      expect(filterOpen({ layer: { task: null, layer: { kind: "filter", only: "assignee" } } })).toBe("assignee");
       expect(formPickOn({ ...open, composing: true })).toBeNull();
       expect(screenReducer(open, { type: "escape", open: null, layerOpen: true }, null)).toEqual({ state: INITIAL_SCREEN, focusOn: { at: "opener" } });
     });
 
     it("is the choice of a team: gone once it is made, or once there is none to make", () => {
       const open = screenReducer({ ...INITIAL_SCREEN, chosenTeam: "team-1" }, { type: "openLayer", task: null, layer: { kind: "team" } }, "team-1").state;
-      expect([teamPickOpen(open), filterOpen(open)]).toEqual([true, false]);
+      expect([teamPickOpen(open), filterOpen(open)]).toEqual([true, undefined]);
       expect(teamPickOpen(screenReducer(open, { type: "team", id: "team-2" }, "team-1").state)).toBe(false);
       expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: 2 }, "team-1").state)).toBe(true);
       expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: 1 }, "team-1").state)).toBe(false);
@@ -255,7 +256,7 @@ describe("screenState", () => {
 
   it("narrows by a label, per team: another team's board shows unnarrowed, however it came up", () => {
     const labelled = screenReducer(INITIAL_SCREEN, { type: "label", label: "ui" }, "team-1").state;
-    expect(queryOn(labelled, "team-1")).toEqual({ label: "ui", text: "" });
+    expect(queryOn(labelled, "team-1")).toEqual({ label: "ui", assignee: null, text: "" });
     expect(queryOn(screenReducer(labelled, { type: "label", label: "ui" }, "team-1").state, "team-1").label).toBeNull();
     // A pick of another team, or a link that put its task on screen.
     expect(queryOn(screenReducer(labelled, { type: "team", id: "team-2" }, "team-1").state, "team-2")).toEqual(NO_QUERY);
@@ -264,7 +265,7 @@ describe("screenState", () => {
     expect(queryOn(labelled, "team-1").label).toBe("ui");
     // A filter set on the second team starts from nothing, not the first's.
     const there = screenReducer(labelled, { type: "label", label: "api" }, "team-2").state;
-    expect(queryOn(there, "team-2")).toEqual({ label: "api", text: "" });
+    expect(queryOn(there, "team-2")).toEqual({ label: "api", assignee: null, text: "" });
   });
 
   it("rests the history compact, and its heading toggles it whole, kept from task to task", () => {
@@ -315,7 +316,7 @@ describe("screenState", () => {
       { what: "a close with no card", action: { type: "close", open: null }, goes: { at: "list" } },
       { what: "the form left", action: { type: "leaveCompose" }, goes: { at: "list" } },
       { what: "a window closed", action: { type: "closeLayer" }, goes: { at: "opener" } },
-      { what: "a filter set by its control", action: { type: "label", label: "ui", from: "filter" }, goes: { at: "filter" } },
+      { what: "a filter set by its control", action: { type: "filter", by: { label: "ui" } }, goes: { at: "filter" } },
     ])("after $what", ({ action, goes }) => {
       expect(screenReducer(INITIAL_SCREEN, action, "team-1").focusOn).toEqual(goes);
     });
@@ -343,11 +344,17 @@ describe("screenState", () => {
 
     it("is the team's it was typed on, together with its label", () => {
       const both = screenReducer(typed("bell"), { type: "label", label: "ui" }, "team-1").state;
-      expect(queryOn(both, "team-1")).toEqual({ label: "ui", text: "bell" });
+      expect(queryOn(both, "team-1")).toEqual({ label: "ui", assignee: null, text: "bell" });
+      const three = screenReducer(both, { type: "filter", by: { assignee: { role: null } } }, "team-1").state;
+      expect(queryOn(three, "team-1")).toEqual({ label: "ui", assignee: { role: null }, text: "bell" });
+      expect(queryOn(screenReducer(three, { type: "filter", by: { assignee: null } }, "team-1").state, "team-1")).toEqual(queryOn(both, "team-1"));
+      expect(queryOn(three, "team-2")).toEqual(NO_QUERY);
+      // Escape takes all of it off at once.
+      expect(queryOn(screenReducer(three, { type: "escape", open: null, layerOpen: false }, "team-1").state, "team-1")).toEqual(NO_QUERY);
       expect(queryOn(both, "team-2")).toEqual(NO_QUERY);
-      expect(queryOn(typed("li", both), "team-1")).toEqual({ label: "ui", text: "li" });
+      expect(queryOn(typed("li", both), "team-1")).toEqual({ label: "ui", assignee: null, text: "li" });
       // On another team it starts anew.
-      expect(queryOn(screenReducer(both, { type: "text", text: "x" }, "team-2").state, "team-2")).toEqual({ label: null, text: "x" });
+      expect(queryOn(screenReducer(both, { type: "text", text: "x" }, "team-2").state, "team-2")).toEqual({ label: null, assignee: null, text: "x" });
     });
 
     it("goes by one Escape, label and text, after the card and before the dialog", () => {
@@ -406,10 +413,19 @@ describe("screenState", () => {
       expect(screenReducer(own, { type: "back" }, null)).toEqual({ state: own });
     });
 
+    it("sets a filter and puts the list in sight: a wide card narrows, the form goes; another team's board keeps the form", () => {
+      const only = { type: "filter", by: { assignee: { role: "impl-1" } } } as const;
+      const wide = screenReducer({ ...INITIAL_SCREEN, wide: true, chosenTeam: "team-1" }, only, "team-1");
+      expect([queryOn(wide.state, "team-1"), wide.state.wide, wide.focusOn]).toEqual([{ ...NO_QUERY, assignee: { role: "impl-1" } }, false, { at: "filter" }]);
+      const form = { ...INITIAL_SCREEN, composing: true, composeOver: "task-6", chosenTeam: "team-1" };
+      expect(screenReducer(form, only, "team-1").state).toMatchObject({ composing: false, composeOver: null });
+      expect(screenReducer(form, { type: "team", id: "team-2" }, "team-1").state).toMatchObject({ composing: true, chosenTeam: "team-2" });
+    });
+
     it("puts its text in the list's field, in sight, beside the label", () => {
       const labelled = screenReducer({ ...INITIAL_SCREEN, wide: true }, { type: "label", label: "ui" }, "team-1").state;
       const shown = screenReducer(screenReducer(labelled, open, "team-1").state, { type: "text", text: "bell", from: "spotlight" }, "team-1");
-      expect([queryOn(shown.state, "team-1"), shown.state.wide, spotlightText(shown.state), shown.focusOn]).toEqual([{ label: "ui", text: "bell" }, false, null, { at: "list" }]);
+      expect([queryOn(shown.state, "team-1"), shown.state.wide, spotlightText(shown.state), shown.focusOn]).toEqual([{ label: "ui", assignee: null, text: "bell" }, false, null, { at: "list" }]);
       // The form goes: the list is what was asked for.
       const form = { ...INITIAL_SCREEN, composing: true, chosenTeam: "team-1" };
       expect(screenReducer(form, { type: "text", text: "bell", from: "spotlight" }, "team-1").state.composing).toBe(false);

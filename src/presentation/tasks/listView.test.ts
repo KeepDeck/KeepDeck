@@ -121,7 +121,7 @@ describe("the team's tasks as one list", () => {
 
   it("heads every status even when the query leaves it empty, counting those that match, of all", () => {
     // `docs` labels task-2 alone, under the epic task-1.
-    const items = listOf(last(), { query: { label: "docs", found: null } });
+    const items = listOf(last(), { query: { label: "docs", assignee: null, found: null } });
     expect(keys(items)).toEqual(["head:blocked", "head:backlog", "head:todo", "task-1", "task-2", "head:in-progress", "head:review", "head:done", "head:cancelled"]);
     // The epic is there for its task and is not counted.
     expect(items.find((i) => i.key === "head:todo")).toMatchObject({ kind: "head", label: "To do", count: "1 / 3", note: null, folded: false });
@@ -258,7 +258,7 @@ describe("the list in a drag", () => {
 
   it("frames what the query leaves shown: its last shown row closes the frame, none shown is the heading alone", () => {
     // `docs`: of the epic task-1's tasks, task-2 shows and task-9 does not.
-    const labelled = listOf(last(), { query: { label: "docs", found: null } });
+    const labelled = listOf(last(), { query: { label: "docs", assignee: null, found: null } });
     expect(["task-1", "task-2"].map((key) => edgeIn(labelled, key))).toEqual(["middle", "bottom"]);
     expect(edgeIn(labelled, "head:todo")).toBe("top");
     // Done has tasks, but none the query shows: its heading alone.
@@ -319,7 +319,7 @@ describe("what a heading says of its group", () => {
     // Life 3 at 4: task-1 is under the epic task-6; task-4 and task-5 under none.
     const at = teamAt(3, 4);
     const foundOf = (...hits: (Partial<Match> & { id: string })[]): Narrowing => ({
-      label: null,
+      ...NOT_NARROWED,
       found: new Map(hits.map((hit) => [hit.id, { number: false, title: [], snippet: null, ...hit }])),
     });
     const ids = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [item.key] : []));
@@ -347,7 +347,7 @@ describe("what a heading says of its group", () => {
   });
 
   it("puts the label the list is narrowed to first on its row, and on the row in flight", () => {
-    const query = { label: "fr", found: null };
+    const query = { label: "fr", assignee: null, found: null };
     const names = (line: TaskRowView | undefined) => line?.labels.map((label) => label.name);
     const others = ["fr", "de", "es", "i18n", "it"];
     const { tasks, board } = last();
@@ -415,7 +415,7 @@ describe("what a heading says of its group", () => {
 
   it("is not muted while an epic stands in it for a task that matches, and is with nothing at all", () => {
     // `docs` labels task-2 alone: moved to review, it leaves To do its epic.
-    const items = listOf(moved({ "task-2": "review" }), { query: { label: "docs", found: null } });
+    const items = listOf(moved({ "task-2": "review" }), { query: { label: "docs", assignee: null, found: null } });
     expect(headOf(items, "todo")).toMatchObject({ count: "0 / 2", empty: false, edge: "top" });
     expect(headOf(items, "blocked")).toMatchObject({ count: "0 / 1", empty: true, edge: "whole" });
   });
@@ -456,13 +456,13 @@ describe("an epic with its tasks under it (B1)", () => {
   it("keeps a task the query lets through under its epic, the epic shown over it whether or not it matches", () => {
     // Life 3 at 13: `docs` labels task-1 — under the epic task-6 — task-4 and task-5; the epic itself, nothing.
     const { snapshot, board } = heldAt(3, 13);
-    const items = listOf({ tasks: snapshot.tasks, board }, { query: { label: "docs", found: null } });
+    const items = listOf({ tasks: snapshot.tasks, board }, { query: { label: "docs", assignee: null, found: null } });
     expect(keys(items).filter((k) => !k.startsWith("head:"))).toEqual(["task-4", "task-6", "task-1", "task-5"]);
     // Two of To do's four: the epic is there for its task, which is Done's.
     expect(items.find((i) => i.key === "head:todo")).toMatchObject({ count: "2 / 4" });
     expect(items.find((i) => i.key === "head:done")).toMatchObject({ count: "1 / 1", empty: false, edge: "whole" });
     // An epic that matches with none of its tasks: shown alone.
-    const alone = listOf(last(), { query: { label: "site", found: null } });
+    const alone = listOf(last(), { query: { label: "site", assignee: null, found: null } });
     expect(keys(alone).filter((k) => !k.startsWith("head:"))).toEqual(["task-7"]);
   });
 });

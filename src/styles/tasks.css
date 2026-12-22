@@ -71,10 +71,12 @@
   margin: 0;
 }
 
-/* The names of workspaces give way first, then the team's and a label's. */
+/* The names of workspaces give way first, then the team's and a filter's. By
+   so much that the others lose no part of a pixel with them: that would cut
+   their last letters. */
 .tasks__place,
 .tasks__back {
-  flex: 0 1000 auto;
+  flex: 0 100000 auto;
   min-width: 0;
 }
 
@@ -94,10 +96,10 @@
   min-width: 0;
 }
 
-/* The search gives way before the team's name and the filter do, down to
+/* The search gives way before the team's name and the filters do, down to
    where its words still read. */
 .tasks__toolbar > .tasks__search {
-  flex: 0 1000 auto;
+  flex: 0 100000 auto;
   width: 240px;
   min-width: 130px;
   box-sizing: border-box;
