@@ -150,6 +150,9 @@ describe("TaskList", () => {
     const pinned = present(host.querySelector<HTMLButtonElement>(".tasks__list-pinned .tasks__group"), "element \".tasks__list-pinned .tasks__group\"");
     act(() => void pinned.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
     expect(onHover).toHaveBeenCalledWith("blocked");
+    // Every row and heading names its group, for a list scrolled under a still pointer.
+    expect(pinned.dataset.dropGroup).toBe("blocked");
+    expect([...host.querySelectorAll<HTMLElement>(".tasks__list-item > *")].every((at) => at.dataset.dropGroup)).toBe(true);
     // The real heading is the one the keyboard and a reader reach.
     expect(pinned.getAttribute("aria-hidden")).toBe("true");
     expect(pinned.tabIndex).toBe(-1);

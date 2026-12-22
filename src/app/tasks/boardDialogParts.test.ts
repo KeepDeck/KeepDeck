@@ -127,6 +127,31 @@ describe("the row drag", () => {
     expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
   });
 
+  it("finds the group under a still pointer again once the list scrolled, and drops on it", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { drag, run, moved } = dragging();
+    // A list from 0 to 400, more in it than it shows, the press on its row.
+    const list = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => list.remove());
+    list.style.overflowY = "auto";
+    list.innerHTML = '<button id="row"></button><div data-drop-group="in-progress"><i id="under"></i></div>';
+    Object.defineProperties(list, { clientHeight: { value: 400 }, scrollHeight: { value: 1000 }, scrollTop: { value: 0, writable: true } });
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    const under = vi.spyOn(document, "elementFromPoint").mockReturnValue(list.querySelector("#under"));
+    onTestFinished(() => under.mockRestore());
+    list.querySelector("#row")?.addEventListener("pointerdown", (event) => {
+      if (event instanceof PointerEvent) drag.latest().press(event, "task-1", grip);
+    });
+    act(() => void list.querySelector("#row")?.dispatchEvent(pointerEvent("pointerdown", { clientX: 50, clientY: 200 })));
+    pointer("pointermove", 50, 400);
+    act(() => void vi.advanceTimersByTime(100));
+    expect(list.scrollTop).toBeGreaterThan(0);
+    expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
+    pointer("pointerup", 50, 400);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
+  });
+
   it("says whether it is dragging as the pointer goes over a group", () => {
     const { drag, run } = dragging();
     act(() => drag.latest().hover("todo"));

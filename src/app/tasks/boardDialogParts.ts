@@ -10,12 +10,13 @@ import { artifactChanges } from "../artifacts/changes";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
-import { useDragManager } from "../../ui/dragManager";
+import { useDragManager, type DragPoint } from "../../ui/dragManager";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
 import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  BOARD_ORDER,
   DRAG_THRESHOLD_PX,
   IDLE,
   boardFolded,
@@ -169,6 +170,13 @@ export function useRowWalk(
   }, [surface, walks, listItems, openId, run]);
 }
 
+/** The status group whose heading or row is at `point` — each names it in
+ * its `data-drop-group` — or null. */
+function dropGroupAt(point: DragPoint): TaskStatus | null {
+  const named = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup;
+  return BOARD_ORDER.find((status) => status === named) ?? null;
+}
+
 /** What the drag reads of the board on screen. */
 export interface RowDragBoard {
   /** Where row `id` may be dropped, or null for a row the screen's board
@@ -218,6 +226,11 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     latest.current.run({ type: "hover", status: null, dragging: false });
   }, [updateDrag]);
 
+  const hover = useCallback((status: TaskStatus | null) => {
+    overRef.current = status;
+    latest.current.run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" });
+  }, []);
+
   const inFlight = board.inFlightOf(drag);
   // The task in flight left the board on screen: the drag has nothing to
   // drop, and its press ends.
@@ -249,6 +262,11 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
           else latest.current.run({ type: "hover", status: overRef.current, dragging: true });
         },
         onMove: ({ current }) => updateDrag(moveRow(dragRef.current, current.x, current.y)),
+        // The list went on under a still pointer: another group may be there.
+        onEdgeScroll: ({ current }) => {
+          const under = dropGroupAt(current);
+          if (under !== overRef.current) hover(under);
+        },
         onDrop: () => {
           // One release is one outcome: decided from the refs, applied once, here.
           const move = releaseRow(dragRef.current, overRef.current);
@@ -263,10 +281,7 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
       if (end) endRef.current = end;
     },
     /** The pointer is over a status group, or over none. */
-    hover: (status: TaskStatus | null) => {
-      overRef.current = status;
-      run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" });
-    },
+    hover,
   };
 }
 

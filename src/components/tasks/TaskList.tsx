@@ -57,7 +57,9 @@ interface TaskListProps {
 export function TaskList({ items, openId, drag, hover, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
+  // It names itself too, for a list that scrolls under a still pointer.
   const dropTarget = (status: TaskStatus) => ({
+    "data-drop-group": status,
     onPointerOver: () => onHover(status),
     onPointerLeave: () => onHover(null),
   });
@@ -146,6 +148,7 @@ function GroupHeading({
   className: string;
   onFold(status: TaskStatus): void;
   pinned?: boolean;
+  "data-drop-group"?: TaskStatus;
   onPointerOver?(): void;
   onPointerLeave?(): void;
   onPointerUp?(): void;

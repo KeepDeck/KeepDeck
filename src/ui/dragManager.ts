@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { browserClock, reducedMotion } from "@keepdeck/ui-kit/tween";
+import { edgeScroll, scrollerOf } from "./edgeScroll";
 
 /** How far a press on the stage goes before it is a drag, px: short of it,
  * it stays a click. One for every drag the stage takes — a path dragged
@@ -79,6 +80,10 @@ export interface PointerDrag<T> extends PointerDragOptions<T> {
   /** The stage tiles the drag holds, by pane id: a change of the deck that
    * takes one of them off the stage ends it. */
   tiles?: readonly string[];
+  /** Given, the list the press began in scrolls while the drag is near its
+   * top or bottom. Told after each step: what lies under a still pointer is
+   * another thing then, and no pointer event says so. */
+  onEdgeScroll?(frame: PointerDragFrame<T>): void;
 }
 
 /** The page's pointer drags: one session for the whole app. It owns the
@@ -131,9 +136,14 @@ export function createDragManager(): DragManager {
       dragging: false,
     };
 
+    const { onEdgeScroll } = drag;
+    const list = onEdgeScroll ? scrollerOf(event.target) : null;
+    const edge = list && edgeScroll(list, () => onEdgeScroll?.(frameFor(own, null)));
+
     const end = () => {
       if (session !== live) return;
       session = null;
+      edge?.stop();
       if (own.timer !== null) window.clearTimeout(own.timer);
       for (const off of listening) off();
     };
@@ -175,6 +185,7 @@ export function createDragManager(): DragManager {
       ev.preventDefault();
       ev.stopPropagation();
       drag.onMove?.(frameFor(own, ev));
+      edge?.at(own.current);
     };
 
     const onUp = (ev: PointerEvent) => {
