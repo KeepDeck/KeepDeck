@@ -20,6 +20,8 @@
   /* The open task floats over the dialog (.tasks__detail). */
   position: relative;
   width: min(1180px, 94vw);
+  /* A long name in its head never holds it wider than the window. */
+  min-width: 0;
   max-width: none;
   height: min(780px, 88vh);
   display: flex;
@@ -76,12 +78,18 @@
   min-width: 0;
 }
 
+/* It still reads "Back…" with no room for the name. */
+.tasks__back {
+  min-width: 60px;
+}
+
 .tasks__place {
   margin-left: -4px;
   color: var(--kd-text-3);
   font-size: var(--kd-font-title);
 }
 
+.tasks__toolbar > .dropdown,
 .tasks__filter {
   min-width: 0;
 }
