@@ -4,13 +4,16 @@
 //! everything back if it cannot take the database's place.
 //!
 //! Each call opens the files it names by their paths, on a connection of its
-//! own that only reads. How many copies are kept, under which names, when one
-//! is due and what a failure means are the caller's.
+//! own that only reads. When a copy is due, what it is named after and what a
+//! failure means are the caller's, and so is how many are kept: none is ever
+//! removed here.
 
 mod copy;
 mod error;
+mod keep;
 mod restore;
 
 pub use copy::{check, compare, copy, free_space, place_copy, verdict, Depth, Difference};
 pub use error::{Error, Result, Step};
+pub use keep::{keep_copy, NotKept};
 pub use restore::{copy_durably, place_restored, set_aside, stage};
