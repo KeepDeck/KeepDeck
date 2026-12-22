@@ -32,6 +32,9 @@ const openArtifact = vi.hoisted(() => vi.fn(async (_workspaceId: string, _ref: s
 vi.mock("../../app/artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => openArtifact }));
 import { present } from "@keepdeck/plugin-api/testing";
 
+const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
+vi.mock("../../ipc/clipboard", () => ({ writeText }));
+
 const registry: { rows: { id: string; title: string }[] } = { rows: [] };
 const artifactReads: ArtifactsRegistryReadPort = {
   list: async () => registry.rows.map((row) => ({ ...row, versionCount: 1, updatedAt: 0, generation: "g" })),
@@ -348,6 +351,22 @@ describe("TasksDialog", () => {
     await flush();
     expect(heading("To do").getAttribute("aria-expanded")).toBe("false");
     expect(heading("Done").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("copies the open task's key from its menu, and says it when the clipboard would not take it", async () => {
+    focus = on("task-1");
+    await shown(shownAt(2, 1));
+    const copy = async () => {
+      act(() => menuOf("task-1").click());
+      act(() => menuItem("Copy task-1").click());
+      await flush();
+    };
+    writeText.mockRejectedValueOnce(new Error("no clipboard"));
+    await copy();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("no clipboard");
+    await copy();
+    expect(writeText).toHaveBeenLastCalledWith("task-1");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("duplicates the open task as a fresh one and opens the copy", async () => {

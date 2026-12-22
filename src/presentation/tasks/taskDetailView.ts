@@ -196,7 +196,7 @@ export function menuActionDisabled(action: TaskAction, copying: boolean): boolea
 }
 
 export interface TaskAction {
-  id: "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
+  id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
   label: string;
   refusal: string | null;
 }
@@ -225,6 +225,8 @@ export interface CommentItem {
  * maps these and spells nothing. */
 export const TASK_DETAIL_WORDS = {
   panel: (id: string) => `Task ${id}`,
+  /** The key itself onto the clipboard, to be named to an agent. */
+  copyId: (id: string) => `Copy ${id}`,
   close: "Close",
   blockers: "Blocked by",
   unblocks: "Unblocks",
@@ -460,6 +462,7 @@ export function taskDetailViewOf(
     menu: {
       label: TASK_DETAIL_WORDS.menu(task.id),
       actions: [
+        { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null },
         { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null },
         {
           id: "blocked-by",

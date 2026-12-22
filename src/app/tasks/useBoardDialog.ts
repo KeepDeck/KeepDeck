@@ -17,6 +17,7 @@ import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
 import { teamsOf, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
+import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
@@ -427,6 +428,13 @@ export function useBoardDialog(
       void openArtifactAt(workspaceId, slug)
         .then(() => setError(null))
         .catch((e: unknown) => setError(errorMessage(e)));
+    },
+    /** Put a task's key on the clipboard, to be named to an agent. */
+    copyId: (taskId: string) => {
+      void writeText(taskId).then(
+        () => setError(null),
+        (e: unknown) => setError(errorMessage(e)),
+      );
     },
     /** Confirmed: copy a task as a fresh one and open the copy — in the
      * panel as it stands (wide stays wide). One copy per press

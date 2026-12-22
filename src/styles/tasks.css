@@ -30,8 +30,10 @@
   margin-bottom: 10px;
 }
 
+/* It takes the line's free width where no toolbar does — while the board
+   loads, or there is none — so the close keeps its corner. */
 .tasks__title {
-  margin: 0;
+  margin: 0 auto 0 0;
 }
 
 .tasks__toolbar {

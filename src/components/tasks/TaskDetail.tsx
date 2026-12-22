@@ -59,6 +59,8 @@ interface TaskDetailProps {
   copying: boolean;
   /** Hand this task to another team. */
   onTransfer(taskId: string, teamId: string): void;
+  /** Put the task's key on the clipboard. */
+  onCopyId(taskId: string): void;
   /** Give the task a new title; resolves to whether it was taken. */
   onRename(taskId: string, title: string): Promise<boolean>;
   /** The activity's heading: shut ⇄ open. */
@@ -101,6 +103,7 @@ export function TaskDetail({
   onDuplicate,
   copying,
   onTransfer,
+  onCopyId,
   onRename,
   onToggleActivity,
   onClose,
@@ -143,6 +146,7 @@ export function TaskDetail({
     });
   });
   const actionOf: Record<TaskAction["id"], () => void> = {
+    "copy-id": () => onCopyId(view.id),
     rename: () => rename.start(view.id, view.title),
     "blocked-by": () => openPalette("blocked-by"),
     blocks: () => openPalette("blocks"),
@@ -431,7 +435,7 @@ export function TaskDetail({
         <div className="tasks__detail-line">
           <StatusRing {...view.statusRing} />
           {view.kindChip && <EpicChip text={view.kindChip} />}
-          <span className="tasks__detail-meta kd-one-line">{view.meta}</span>
+          <span className="tasks__detail-meta kd-one-line kd-selectable">{view.meta}</span>
           {/* The task's own menu stands with what names the task — its id
               and state, as Linear's beside the issue key — apart from the
               window's controls at the line's end. Bordered, not ghost: a

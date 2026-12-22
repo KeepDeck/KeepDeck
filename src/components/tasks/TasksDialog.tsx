@@ -112,6 +112,7 @@ function WorkspaceBoard({
       onDuplicate={board.duplicate}
       copying={board.copying}
       onTransfer={board.transfer}
+      onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
       onClose={board.close}

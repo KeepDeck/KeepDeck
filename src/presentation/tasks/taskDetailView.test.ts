@@ -450,12 +450,13 @@ describe("what was said, and what was changed, apart", () => {
 });
 
 describe("the open task's menu", () => {
-  it("offers Rename, the two links, Duplicate and Transfer — each refused, with why, where it cannot be done", () => {
+  it("offers its key to copy, Rename, the two links, Duplicate and Transfer — each refused, with why, where it cannot be done", () => {
     // Life 1 at 5: task-1 alone on the board.
     const { panel } = opened(1, 5, "task-1", { links: NO_LINKS });
     expect(panel.menu).toEqual({
       label: "More for task-1",
       actions: [
+        { id: "copy-id", label: "Copy task-1", refusal: null },
         { id: "rename", label: "Rename", refusal: null },
         { id: "blocked-by", label: "Blocked by…", refusal: "No task on its team it could wait on" },
         { id: "blocks", label: "Blocks…", refusal: "No task on its team could wait on it" },
