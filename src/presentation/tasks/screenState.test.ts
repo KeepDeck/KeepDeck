@@ -312,6 +312,16 @@ describe("screenState", () => {
       expect(linksOn(after(shows(1), shows(2), walk(0, 1, { card: null, list: null })), "uid-1")).toBe(NOTHING_CHOSEN);
     });
 
+    it("spends the list's place once the list stands there, and the card's goes on", () => {
+      const list = { key: "task-1", by: 0, group: null, top: 40 };
+      const back = after(shows(1), shows(2), walk(0, 1, { card, list }));
+      expect(returnedTo(back, "uid-1")?.list).toBe(list);
+      // Told by the page, not done by the person: no team is chosen by it.
+      const stands = screenReducer({ ...back, chosenTeam: null }, { type: "listStands" }, oneTeam("team-2")).state;
+      expect([returnedTo(stands, "uid-1"), stands.chosenTeam]).toEqual([{ card, list: null }, null]);
+      expect(screenReducer(stands, { type: "listStands" }, null).state).toBe(stands);
+    });
+
     it.each<ScreenAction>([
       { type: "row", id: "task-2", open: "task-2" },
       { type: "close", open: "task-2" },

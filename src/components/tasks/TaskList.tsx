@@ -52,7 +52,7 @@ interface TaskListProps {
   /** The open task's row, kept in view as the walk moves it. */
   openId: string | null;
   /** Where the list was when the open task was left, on the way back to it:
-   * the list stands there again instead of showing the row. */
+   * the list goes there over showing the row; null once it stands there. */
   returnTo: ListPlace | null;
   onPlace(place: ListPlace): void;
   onSelect(id: string): void;
@@ -100,7 +100,7 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
       item={{ as: "li", className: "tasks__list-item" }}
       role="list"
       ariaLabel={label}
-      revealKey={returnTo === null ? openId : null}
+      revealKey={openId}
       goTo={returnTo}
       onPlace={onPlace}
       focusItem={focusRow}

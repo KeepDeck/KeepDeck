@@ -162,6 +162,9 @@ export type ScreenAction =
   /** Back or forward along the trail, to its stop `at` (`trailTarget`), left
    * at `place`. */
   | { type: "walk"; at: number; to: { id: string; uid: string }; place: ReturnPlace }
+  /** The list stands where Back or Forward led it, or where the person took it
+   * on the way: drawn anew it shows the open row, as it does for any other. */
+  | { type: "listStands" }
   /** Put the open task away. */
   | { type: "close"; open: string | null }
   /** The form comes up over the task `open`, or over none, for `team`. */
@@ -243,11 +246,11 @@ export interface ScreenOutcome {
  * the board — a board opened on another team's task by a link used to
  * fall back to the first team the moment the task was put away, and the
  * form on it created into that team. Pinned once, here, before `step`
- * and every transition it delegates to. Only `shown` and `named` pin
- * nothing: they are no act of the person's on the board.
+ * and every transition it delegates to. Only `shown`, `named` and `listStands`
+ * pin nothing: they are no act of the person's on the board.
  */
 export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: TeamChoice | null): ScreenOutcome {
-  if (action.type === "shown" || action.type === "named") return step(state, action);
+  if (action.type === "shown" || action.type === "named" || action.type === "listStands") return step(state, action);
   return step(onScreen === null || choiceKey(onScreen) === choiceKey(state.chosenTeam) ? state : { ...state, chosenTeam: onScreen }, action);
 }
 
@@ -276,6 +279,9 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
         focus: action.to.id,
         focusOn: { at: "card", id: action.to.id },
       };
+    case "listStands":
+      if (!state.returned?.place.list) return { state };
+      return { state: { ...state, returned: { ...state.returned, place: { ...state.returned.place, list: null } } } };
     case "close":
       return {
         // Opened again it opens by itself, as any other: only Back and

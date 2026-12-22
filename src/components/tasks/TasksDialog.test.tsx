@@ -3103,6 +3103,13 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.getAttribute("data-task")).toBe(id);
     expect(leads("Forward")).toContain(`Forward to ${id}`);
 
+    // The return is spent: the list drawn anew shows the open row.
+    scroll(list(), 900);
+    await press("Expand");
+    await press("Expand");
+    expect(list().scrollTop).not.toBe(300);
+    expect(rowOpens().some((row) => row.getAttribute("aria-pressed") === "true")).toBe(true);
+
     // Closed and opened from its row, it is at its top and opens by itself.
     escapeOn();
     await flush();

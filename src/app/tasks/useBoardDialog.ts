@@ -751,6 +751,8 @@ export function useBoardDialog(
     },
     onListPlace: (at: ListPlace) => {
       if (openUid !== null && listKey !== null) places.keep(openUid, { list: { at, key: listKey, query } });
+      // It says so only once it is not on its way.
+      if (returned?.list) run({ type: "listStands" });
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
