@@ -244,6 +244,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "Too late", parent: closed });
     await call("lead", "task.update", { id: "task-2", parent: "" });
     await call("lead", "task.update", { id: "task-2", assignee: "" });
+    await call("lead", "task.update", { id: "task-2", body: "" });
     await call("lead", "task.history", { id: "task-2", kind: "comments", field: "status" });
     await call("lead", "task.update", { id: "task-2", parent: "none" });
     // Still linked by an open blocker to this team: it stays.

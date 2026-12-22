@@ -360,6 +360,9 @@ refused: parent is empty — name an epic, or "none" to take the task out of its
 ## lead: task.update {"id":"task-2","assignee":""}
 refused: assignee is empty — name a role, or "pool" to unassign
 
+## lead: task.update {"id":"task-2","body":""}
+refused: body is empty — give the new brief whole, or leave the argument out to keep the one it has
+
 ## lead: task.history {"id":"task-2","kind":"comments","field":"status"}
 refused: field is for kind=log, not for comments
 

@@ -211,6 +211,7 @@ export const BAD_ARGUMENT = {
    * has would be lost by it. */
   blankChange: {
     assignee: (pool: string) => `assignee is empty — name a role, or "${pool}" to unassign`,
+    body: () => "body is empty — give the new brief whole, or leave the argument out to keep the one it has",
     parent: () => 'parent is empty — name an epic, or "none" to take the task out of its epic',
   },
   notATaskId: (sent: string) => `"${sent}" is not a task id — ids look like task-N`,

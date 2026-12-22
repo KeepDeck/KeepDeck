@@ -151,20 +151,20 @@ function oneOf<const T extends string>(args: CommandArgs, name: string, values: 
 /** The role or the epic an argument names, or null for nobody and none:
  * "pool", "none" and a blank all say so, for either; absent when not given.
  * The one reading of these words, for every command. */
-function namedOrNone(args: CommandArgs, name: "assignee" | "parent"): string | null | undefined {
-  const value = args[name];
+function namedOrNone(value: CommandArgs[string] | undefined): string | null | undefined {
   if (typeof value !== "string") return undefined;
   const named = value.trim();
   return named === "" || named === "none" || named === POOL ? null : named;
 }
 
-/** The same of a change, where a blank is refused: some agents send every
- * optional argument, and one left empty must not take a task from its
- * holder, or out of its epic, unsaid. */
-function changedTo(args: CommandArgs, name: "assignee" | "parent"): string | null | undefined {
+/** What a change gives for `name`, where a blank is refused: some agents
+ * send every optional argument, and one left empty must not take a task from
+ * its holder, out of its epic, or its brief from it, unsaid. */
+function changedTo(args: CommandArgs, name: keyof typeof BAD_ARGUMENT.blankChange): string | undefined {
   const value = args[name];
-  if (typeof value === "string" && value.trim() === "") throw new Error(BAD_ARGUMENT.blankChange[name](POOL));
-  return namedOrNone(args, name);
+  if (typeof value !== "string") return undefined;
+  if (value.trim() === "") throw new Error(BAD_ARGUMENT.blankChange[name](POOL));
+  return value;
 }
 
 /** A task's key as an argument spells it: `task-N`. Read as the call's
@@ -245,7 +245,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const parent = namedOrNone(args, "parent");
+      const parent = namedOrNone(args.parent);
       // On the caller's own team: it names none. Where it may start is the
       // board's to judge.
       const applied = await intend(deps, who, {
@@ -253,7 +253,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
         task: {
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
-          assignee: namedOrNone(args, "assignee") ?? null,
+          assignee: namedOrNone(args.assignee) ?? null,
           priority: oneOf(args, "priority", TASK_PRIORITIES),
           blockedBy: ids(args, "blockedBy"),
           artifacts: ids(args, "artifacts"),
@@ -339,8 +339,8 @@ function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undef
 /** The filters every list-shaped answer shares, as the call names them. */
 function filtersOf(args: CommandArgs, statuses: readonly TaskStatus[] | undefined): Filters {
   // A blank filter holds the list to nothing, as one not given.
-  const assignee = str(args, "assignee") === undefined ? undefined : namedOrNone(args, "assignee");
-  const parent = str(args, "parent") === undefined ? undefined : namedOrNone(args, "parent");
+  const assignee = str(args, "assignee") === undefined ? undefined : namedOrNone(args.assignee);
+  const parent = str(args, "parent") === undefined ? undefined : namedOrNone(args.parent);
   return {
     statuses: statuses === undefined ? null : [...statuses],
     assignee: assignee === undefined ? null : assignee === null ? { kind: "pool" } : { kind: "role", value: assignee },
@@ -505,19 +505,20 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       // The board applies a status move after the rest of the batch,
       // whatever order the changes come in.
       const changes: TaskChange[] = [];
-      const assignee = changedTo(args, "assignee");
+      const assignee = namedOrNone(changedTo(args, "assignee"));
       if (assignee !== undefined) changes.push({ kind: "assign", assignee });
       const priority = oneOf(args, "priority", TASK_PRIORITIES);
       if (priority !== undefined) changes.push({ kind: "priority", to: priority });
       if (typeof args.title === "string") changes.push({ kind: "title", to: args.title });
-      if (typeof args.body === "string") changes.push({ kind: "body", to: args.body });
+      const body = changedTo(args, "body");
+      if (body !== undefined) changes.push({ kind: "body", to: body });
       const blockedBy = ids(args, "blockedBy");
       if (blockedBy !== undefined) changes.push({ kind: "blockedBy", to: blockedBy });
       const artifacts = ids(args, "artifacts");
       if (artifacts !== undefined) changes.push({ kind: "artifacts", to: artifacts });
       const labels = ids(args, "labels");
       if (labels !== undefined) changes.push({ kind: "labels", to: labels });
-      const parent = changedTo(args, "parent");
+      const parent = namedOrNone(changedTo(args, "parent"));
       if (parent !== undefined) changes.push({ kind: "parent", to: parent });
       const comment = typeof args.comment === "string" ? args.comment : undefined;
       if (comment !== undefined) changes.push({ kind: "comment", body: comment });

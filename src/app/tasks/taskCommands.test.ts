@@ -261,6 +261,7 @@ describe("the writes", () => {
     for (const blank of ["", " "]) {
       expect(await refused("task.update", { id: "task-1", title: "T", assignee: blank }, LEAD)).toBe('assignee is empty — name a role, or "pool" to unassign');
       expect(await refused("task.update", { id: "task-1", title: "T", parent: blank }, LEAD)).toBe('parent is empty — name an epic, or "none" to take the task out of its epic');
+      expect(await refused("task.update", { id: "task-1", title: "T", body: blank }, LEAD)).toBe("body is empty — give the new brief whole, or leave the argument out to keep the one it has");
     }
     expect(calls.intents).toEqual([]);
   });
