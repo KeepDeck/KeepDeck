@@ -333,6 +333,8 @@ fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_link
     let first = Links::of(&b, at("task-3"));
     assert_eq!((first.can_add_blocker, first.can_add_dependant), (false, true));
     assert_eq!(candidates(&b, at("task-3"), Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
+    assert_eq!(last.chain_starts, ["task-3"], "past task-1, which waits itself");
+    assert!(first.chain_starts.is_empty(), "nothing holds it");
     assert!(last.epics.is_empty() && last.admits_task.is_none(), "no epic to go under; no epic itself");
     assert!(to_value(&last).unwrap().get("admitsTask").is_none());
 

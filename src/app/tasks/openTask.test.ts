@@ -65,8 +65,8 @@ function linked(life: number, version: number, links: Links): Answered<PageAnswe
   return { life, version, rev: null, answer: { kind: "links", links } };
 }
 
-const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [] };
-const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [] };
+const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
+const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [], chainStarts: [] };
 
 /** The state a message carries the view to. */
 function reaches(message: Published): { life: number; version: number } | null {

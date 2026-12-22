@@ -603,9 +603,10 @@ impl TaskDetails {
     }
 }
 
-/// What the task a person has open could be linked to. Each answer weighs
-/// the task against every other, so it is read for the open task alone,
-/// never published for every task.
+/// What the task a person has open could be linked to, and where its wait
+/// starts. Each answer weighs the task against every other or walks the board
+/// from it, so it is read for the open task alone, never published for every
+/// task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -620,6 +621,9 @@ pub struct Links {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub admits_task: Option<bool>,
+    /// Where its wait starts ([`Board::chain_starts`]): its own open
+    /// blockers, when they wait on nothing themselves.
+    pub chain_starts: Vec<String>,
 }
 
 impl Links {
@@ -629,6 +633,7 @@ impl Links {
             can_add_dependant: has_blocker_candidate(board, task, BlockerSide::Blocks),
             epics: keys(epic_candidates(board, Joining::from(task))),
             admits_task: (task.kind == TaskKind::Epic).then(|| has_epic_task_candidate(board, task)),
+            chain_starts: keys(board.chain_starts(task)),
         }
     }
 }

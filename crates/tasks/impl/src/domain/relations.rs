@@ -90,6 +90,16 @@ impl Board {
         walk(uid, |at| kinds(|rule| rule.orders_ends).flat_map(move |kind| self.links_from(kind, at)).map(|link| link.to.as_str()))
     }
 
+    /// Where the wait of `task` starts: the open tasks reached from it through
+    /// open blockers alone that wait on nothing open themselves, in board
+    /// order. None in a loop that no other task holds — an old file may
+    /// carry one.
+    pub fn chain_starts(&self, task: &Task) -> Vec<&Arc<Task>> {
+        let holding = |uid: &str| self.by_uid(uid).map(|task| self.open_blockers_of(task)).unwrap_or_default();
+        let reached = walk(&task.uid, |at| holding(at).into_iter().map(|blocker| blocker.uid.as_str()));
+        self.present(reached.into_iter().filter(|&uid| uid != task.uid && holding(uid).is_empty()))
+    }
+
     /// Makes `task`'s blockers `blockers` (uids), as a diff: a link that stays
     /// keeps who made it and when, a new one is `by`'s at `at`, a dropped one
     /// goes. A blocker not on this board can't be named here, so it can't be
@@ -258,6 +268,33 @@ mod tests {
         // walked once round, not for ever.
         let looped = board(vec![task("task-1"), task("task-2")], vec![blocks("task-2", "task-1"), blocks("task-1", "task-2")]);
         assert_eq!(looped.transitive_blockers("uid-task-1").len(), 2);
+    }
+
+    #[test]
+    fn a_wait_starts_at_the_open_tasks_that_wait_on_nothing_open_however_far_down() {
+        // task-1 ← task-2 ← task-3 and task-4; task-5, done, holds task-3 no
+        // more, whatever it waits on itself.
+        let b = board(
+            vec![task("task-1"), task("task-2"), task("task-3"), task("task-4"), in_status("task-5", TaskStatus::Done), task("task-6")],
+            vec![
+                blocks("task-2", "task-1"),
+                blocks("task-3", "task-2"),
+                blocks("task-4", "task-2"),
+                blocks("task-5", "task-3"),
+                blocks("task-6", "task-5"),
+            ],
+        );
+        let starts = |b: &Board, n: usize| keys(&b.chain_starts(&b.tasks()[n]));
+        assert_eq!(starts(&b, 0), ["task-3", "task-4"], "every branch's end, not what stands between");
+        assert_eq!(starts(&b, 1), ["task-3", "task-4"], "its own blockers, when they wait on nothing");
+        assert!(starts(&b, 2).is_empty(), "nothing holds it");
+        let looped = board(
+            vec![task("task-1"), task("task-2"), task("task-3")],
+            vec![blocks("task-2", "task-1"), blocks("task-1", "task-2"), blocks("task-3", "task-2")],
+        );
+        assert_eq!(starts(&looped, 0), ["task-3"], "a loop is walked once round");
+        let closed = board(vec![task("task-1"), task("task-2")], vec![blocks("task-2", "task-1"), blocks("task-1", "task-2")]);
+        assert!(starts(&closed, 0).is_empty(), "a loop alone starts nowhere");
     }
 
     #[test]

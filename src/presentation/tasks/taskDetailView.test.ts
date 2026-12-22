@@ -81,7 +81,7 @@ const led = (change: Change, at = 1): LogChange => ({ at, by: by("lead"), change
 /** A line told apart by the title it was renamed from. */
 const change = (at: number, was: string): LogChange => led({ kind: "title", was, now: "x" }, at);
 const comment = (n: number, at: number): TaskComment => ({ n, at, from: "impl-1", body: `c${n}` });
-const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [] };
+const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [] };
 
 describe("the open task over what the board publishes", () => {
   it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
@@ -131,7 +131,7 @@ describe("the open task over what the board publishes", () => {
   });
 
   it("names its blockers from its facts, and offers the moves and pickers the board answered", () => {
-    const links = { canAddBlocker: true, canAddDependant: false, epics: [] };
+    const links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
     const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": ["task-1"] } });
     expect(panel.blockers.map((blocker) => [blocker.id, blocker.ring.label, blocker.resolved, blocker.removeLabel])).toEqual([["task-1", "To do", false, "Stop waiting on task-1"]]);
     expect(panel.blockersEmpty).toBeNull();
