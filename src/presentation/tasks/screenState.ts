@@ -1,15 +1,30 @@
 /**
  * The dialog's screen as a state machine with no React in it: which
- * team, whether the form or the wide view is up,
- * which status group a drag hovers — and every transition between them,
- * with the effects a transition owes the outside (the open task to set,
- * the dialog to close). The hook holds one state and applies what this
- * answers; it decides nothing.
+ * team, whether the form or the wide view is up, what is open over the
+ * open task, which status group a drag hovers — and every transition
+ * between them, with the effects a transition owes the outside (the open
+ * task to set, the dialog to close). The hook holds one state and applies
+ * what this answers; it decides nothing.
  */
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
+import type { PaletteKind, TaskDetailView } from "./taskDetailView";
 import type { RestoreView } from "./words";
+
+/** What opens over the open task, one at a time: a palette to pick from,
+ * the copy's confirm (a stray click must not make a task), or the
+ * transfer's, on the team picked so far — null when there is none to
+ * pick. */
+export type CardLayer =
+  | { kind: "palette"; palette: PaletteKind }
+  | { kind: "duplicate" }
+  | { kind: "transfer"; team: string | null };
+
+/** The layer as the card draws it: the transfer's team with its name. */
+export type ShownLayer =
+  | Exclude<CardLayer, { kind: "transfer" }>
+  | { kind: "transfer"; team: TaskDetailView["transfer"]["options"][number] };
 
 export interface ScreenState {
   /** The team they picked; the team on screen is `teamOnScreen`'s call. */
@@ -22,6 +37,9 @@ export interface ScreenState {
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
+  /** What is open over a task, and the task it was opened over — read
+   * through [`layerOn`]: over another task it is not open. */
+  layer: { task: string; open: CardLayer } | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
   /** The open task's activity (its changes) opened under its heading —
@@ -43,6 +61,7 @@ export const INITIAL_SCREEN: ScreenState = {
   composing: false,
   composeEpic: null,
   wide: false,
+  layer: null,
   hover: null,
   query: NO_QUERY,
   queryTeam: null,
@@ -69,7 +88,13 @@ export type ScreenAction =
   | { type: "toggleCompose" }
   | { type: "toggleWide"; detailOpen: boolean }
   | { type: "narrow" }
-  | { type: "escape"; detailOpen: boolean }
+  /** Something opens over the task `task`, in place of what was. */
+  | { type: "openLayer"; task: string; layer: CardLayer }
+  | { type: "closeLayer" }
+  /** The task the dialog shows now, or null: what a link or the board
+   * itself may change, with no act of the person's in the dialog. */
+  | { type: "shown"; task: string | null }
+  | { type: "escape"; detailOpen: boolean; layerOpen: boolean }
   | { type: "team"; id: string }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
@@ -101,9 +126,11 @@ export interface ScreenOutcome {
  * the board — a board opened on another team's task by a link used to
  * fall back to the first team the moment the task was put away, and the
  * form on it created into that team. Pinned once, here, before `step`
- * and every transition it delegates to.
+ * and every transition it delegates to. Only `shown` pins nothing: it is
+ * no act of the person's.
  */
 export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: string | null): ScreenOutcome {
+  if (action.type === "shown") return step(state, action);
   return step(onScreen === null || onScreen === state.chosenTeam ? state : { ...state, chosenTeam: onScreen }, action);
 }
 
@@ -111,12 +138,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
   switch (action.type) {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
-      return { state: { ...state, composing: false, wide: focus === null ? false : state.wide }, focus };
+      return { state: { ...state, composing: false, layer: null, wide: focus === null ? false : state.wide }, focus };
     }
     case "close":
-      return { state: { ...state, wide: false }, focus: null };
+      return { state: { ...state, layer: null, wide: false }, focus: null };
     case "compose":
-      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, wide: false }, focus: null };
+      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, wide: false }, focus: null };
     case "cancelCompose":
       return { state: { ...state, composing: false } };
     case "toggleCompose":
@@ -126,10 +153,20 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, wide: action.detailOpen ? !state.wide : false } };
     case "narrow":
       return { state: { ...state, wide: false } };
+    case "openLayer":
+      return { state: { ...state, layer: { task: action.task, open: action.layer } } };
+    case "closeLayer":
+      return { state: { ...state, layer: null } };
+    case "shown":
+      // What was open over another task is gone for good: it does not wait
+      // there for the person to come back.
+      return { state: state.layer !== null && state.layer.task !== action.task ? { ...state, layer: null } : state };
     case "escape":
-      switch (escapeTarget({ composing: state.composing, wide: state.wide, detailOpen: action.detailOpen })) {
+      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.detailOpen })) {
         case "form":
           return step(state, { type: "cancelCompose" });
+        case "layer":
+          return step(state, { type: "closeLayer" });
         case "wide":
           return step(state, { type: "narrow" });
         case "detail":
@@ -140,12 +177,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.id, wide: false }, focus: null };
+      return { state: { ...state, chosenTeam: action.id, layer: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
     case "created":
-      return { state: { ...state, composing: false, wide: false }, focus: action.id };
+      return { state: { ...state, composing: false, layer: null, wide: false }, focus: action.id };
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
@@ -165,6 +202,17 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
  * filter set on another team's board does not follow to this one. */
 export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, teamId: string | null): TaskQuery {
   return state.queryTeam === teamId ? state.query : NO_QUERY;
+}
+
+/** What is open over the task on screen, as its card draws it: what was
+ * opened over this very task, and a transfer only while the team picked is
+ * one the task may still go to. */
+export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): ShownLayer | null {
+  if (state.layer === null || state.layer.task !== detail?.id) return null;
+  const { open } = state.layer;
+  if (open.kind !== "transfer") return open;
+  const team = detail.transfer.options.find((option) => option.value === open.team);
+  return team ? { kind: "transfer", team } : null;
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

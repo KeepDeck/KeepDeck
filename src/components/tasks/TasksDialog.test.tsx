@@ -397,6 +397,12 @@ describe("TasksDialog", () => {
     const confirm = present(document.querySelector('.confirm[role="dialog"]'), "the confirm");
     expect(confirm.querySelector(".confirm__title")?.textContent).toBe("Transfer task-3");
     expect(confirm.textContent).toContain("Move it to api?");
+    // Another team picked, the question names it.
+    for (const team of ["keepdeck", "api"]) {
+      act(() => present(confirm.querySelector<HTMLButtonElement>('button[aria-label="To team"]'), "the team's pick").click());
+      act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === team), `option "${team}"`).click());
+      expect(confirm.textContent).toContain(`Move it to ${team}?`);
+    }
     act(() => present(Array.from(confirm.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Move"), "button \"Move\"").click());
     await flush();
     expect(rig.intents).toEqual([
@@ -450,6 +456,21 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector("textarea.tasks__detail-title-edit")).toBeNull();
     expect(focus).toEqual(on("task-1"));
+  });
+
+  it("a link to another task takes the confirm with it, and the way back does not bring it again", async () => {
+    focus = on("task-1");
+    const { render } = await shown(shownAt(2, 1));
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Duplicate").click());
+    expect(document.querySelector('.confirm[role="dialog"]')).not.toBeNull();
+    for (const id of ["task-2", "task-1"]) {
+      focus = on(id);
+      render();
+      await flush();
+      expect(document.querySelector(`aside[aria-label="Task ${id}"]`)).not.toBeNull();
+      expect(document.querySelector('.confirm[role="dialog"]')).toBeNull();
+    }
   });
 
   it("creates a task from the form as the person and opens it", async () => {

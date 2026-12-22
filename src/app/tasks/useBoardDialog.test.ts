@@ -210,6 +210,23 @@ describe("the board dialog over the feed", () => {
     expect(dialog().error).toBeNull();
   });
 
+  it("a confirm over the open task goes with its answer, before the board's, and with an Escape that leaves the task", async () => {
+    focus = on("task-1");
+    const { feed, send, onClose } = mounted(() => new Promise(() => {}));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    const answers: (() => void)[] = [() => dialog().escape(), () => void dialog().duplicate("task-1"), () => dialog().transfer("task-1", "team-2")];
+    for (const answer of answers) {
+      act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+      expect(dialog().layer).toEqual({ kind: "transfer", team: { value: "team-2", label: "web" } });
+      act(answer);
+      expect(dialog().layer).toBeNull();
+      expect(dialog().detail?.id).toBe("task-1");
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    await settle();
+  });
+
   it("opens the copy it made and the task it created, and closes the panel on a handover", async () => {
     const { feed, send, intents } = mounted(async (op) => applied(op.kind === "duplicate" ? "task-9" : op.kind === "create" ? "task-10" : undefined));
     act(() => feed.switched(true));

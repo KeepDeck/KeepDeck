@@ -3,11 +3,12 @@ import { IDLE, dragOutlived, liftRow } from "./rowDrag";
 import { DIALOG_WORDS, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
-  it("Escape peels the form, then the wide view, then the task, then the dialog", () => {
-    expect(escapeTarget({ composing: true, wide: true, detailOpen: true })).toBe("form");
-    expect(escapeTarget({ composing: false, wide: true, detailOpen: true })).toBe("wide");
-    expect(escapeTarget({ composing: false, wide: false, detailOpen: true })).toBe("detail");
-    expect(escapeTarget({ composing: false, wide: false, detailOpen: false })).toBe("dialog");
+  it("Escape peels the form, then what is open over the task, then the wide view, then the task, then the dialog", () => {
+    expect(escapeTarget({ composing: true, layerOpen: true, wide: true, detailOpen: true })).toBe("form");
+    expect(escapeTarget({ composing: false, layerOpen: true, wide: true, detailOpen: true })).toBe("layer");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: true, detailOpen: true })).toBe("wide");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: true })).toBe("detail");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false })).toBe("dialog");
   });
 
   it("a drag that outlived its task ends", () => {

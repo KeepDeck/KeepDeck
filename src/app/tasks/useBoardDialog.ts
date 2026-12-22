@@ -36,6 +36,7 @@ import {
   newTaskFormViewOf,
   queryOn,
   queryToolbarView,
+  layerOn,
   restoreConfirm,
   restoreView,
   rowInFlightOf,
@@ -44,6 +45,7 @@ import {
   teamOnScreen,
   viewOnScreen,
   wideView,
+  type CardLayer,
   type TaskFocus,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
@@ -297,6 +299,9 @@ export function useBoardDialog(
   // Stable by identity between renders that change nothing it shows: the
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
+  const layer = layerOn(screen, detail);
+  // A link, or the board, may change the task on screen by itself.
+  useEffect(() => void run({ type: "shown", task: openId }), [run, openId]);
   const listItems = useMemo(
     () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
@@ -318,7 +323,7 @@ export function useBoardDialog(
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     close: () => run({ type: "close" }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null }),
+    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -354,6 +359,10 @@ export function useBoardDialog(
     toggleCompose: () => run({ type: "toggleCompose" }),
     wide: wideView(screen, detail !== null),
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
+    /** What is open over the open task: a palette, a confirm, or nothing. */
+    layer,
+    openLayer: (taskId: string, opened: CardLayer) => run({ type: "openLayer", task: taskId, layer: opened }),
+    closeLayer: () => run({ type: "closeLayer" }),
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
@@ -416,19 +425,23 @@ export function useBoardDialog(
         .then(() => setError(null))
         .catch((e: unknown) => setError(errorMessage(e)));
     },
-    /** Copy a task as a fresh one and open the copy — in the panel as it
-     * stands (wide stays wide). One copy per press (`useOneCopy`). */
-    duplicate: (taskId: string) =>
-      copy(() =>
+    /** Confirmed: copy a task as a fresh one and open the copy — in the
+     * panel as it stands (wide stays wide). One copy per press
+     * (`useOneCopy`). */
+    duplicate: (taskId: string) => {
+      run({ type: "closeLayer" });
+      return copy(() =>
         intend({ kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "row", id: made.id, open: null });
         }),
-      ),
+      );
+    },
     copying,
-    /** Hand a task to another team; once it has left this board, the panel
-     * closes. */
+    /** Confirmed: hand a task to another team; once it has left this board,
+     * the panel closes. */
     transfer: (taskId: string, toTeam: string) => {
+      run({ type: "closeLayer" });
       const task = onBoard(taskId);
       if (!task) return;
       const teamsOfMove = {

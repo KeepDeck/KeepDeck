@@ -105,6 +105,9 @@ function WorkspaceBoard({
       measureLabel={board.measureLabel}
       wide={board.wide}
       onToggleWide={board.toggleWide}
+      layer={board.layer}
+      onOpenLayer={board.openLayer}
+      onCloseLayer={board.closeLayer}
       onDuplicate={board.duplicate}
       copying={board.copying}
       onTransfer={board.transfer}

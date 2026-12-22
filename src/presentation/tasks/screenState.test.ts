@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, initialScreen, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 
 describe("screenState", () => {
@@ -47,13 +47,83 @@ describe("screenState", () => {
   });
 
   it("Escape peels one layer at a time and only the last one closes the dialog", () => {
-    const form = screenReducer(open, { type: "escape", detailOpen: true }, null);
+    const form = screenReducer(open, { type: "escape", detailOpen: true, layerOpen: false }, null);
     expect(form).toEqual({ state: { ...open, composing: false } });
-    const wide = screenReducer(form.state, { type: "escape", detailOpen: true }, null);
+    const wide = screenReducer(form.state, { type: "escape", detailOpen: true, layerOpen: false }, null);
     expect(wide).toEqual({ state: { ...open, composing: false, wide: false } });
-    const detail = screenReducer(wide.state, { type: "escape", detailOpen: true }, null);
+    const detail = screenReducer(wide.state, { type: "escape", detailOpen: true, layerOpen: false }, null);
     expect(detail).toEqual({ state: wide.state, focus: null });
-    expect(screenReducer(detail.state, { type: "escape", detailOpen: false }, null)).toEqual({ state: detail.state, closeDialog: true });
+    expect(screenReducer(detail.state, { type: "escape", detailOpen: false, layerOpen: false }, null)).toEqual({ state: detail.state, closeDialog: true });
+  });
+
+  describe("what is open over the open task", () => {
+    const transfer = { title: "", prompt: "", options: [{ value: "team-2", label: "web" }], initial: "team-2", confirm: () => "", move: "", cancel: "" };
+    const card = { id: "task-1", transfer };
+    const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
+
+    it.each<{ layer: CardLayer; shown: unknown }>([
+      { layer: { kind: "palette", palette: "blocked-by" }, shown: { kind: "palette", palette: "blocked-by" } },
+      { layer: { kind: "palette", palette: "blocks" }, shown: { kind: "palette", palette: "blocks" } },
+      { layer: { kind: "palette", palette: "artifact" }, shown: { kind: "palette", palette: "artifact" } },
+      { layer: { kind: "palette", palette: "epic-task" }, shown: { kind: "palette", palette: "epic-task" } },
+      { layer: { kind: "duplicate" }, shown: { kind: "duplicate" } },
+      { layer: { kind: "transfer", team: "team-2" }, shown: { kind: "transfer", team: { value: "team-2", label: "web" } } },
+    ])("opens $layer over the task, and closes it leaving the task as it was", ({ layer, shown }) => {
+      const wide = { ...INITIAL_SCREEN, wide: true };
+      const opened = screenReducer(wide, { type: "openLayer", task: "task-1", layer }, null);
+      expect(layerOn(opened.state, card)).toEqual(shown);
+      expect(opened.focus).toBeUndefined();
+      expect(screenReducer(opened.state, { type: "closeLayer" }, null)).toEqual({ state: wide });
+    });
+
+    it("holds one at a time, and none before one is opened", () => {
+      expect(layerOn(INITIAL_SCREEN, card)).toBeNull();
+      expect(layerOn(over({ kind: "duplicate" }, over({ kind: "palette", palette: "artifact" })), card)).toEqual({ kind: "duplicate" });
+    });
+
+    it("asks of a transfer only while the team picked is one the task may go to", () => {
+      expect(layerOn(over({ kind: "transfer", team: null }), card)).toBeNull();
+      expect(layerOn(over({ kind: "transfer", team: "team-9" }), card)).toBeNull();
+    });
+
+    it("is open over its own task alone", () => {
+      const state = over({ kind: "duplicate" });
+      expect(layerOn(state, { ...card, id: "task-2" })).toBeNull();
+      expect(layerOn(state, null)).toBeNull();
+    });
+
+    it.each<ScreenAction>([
+      { type: "row", id: "task-2", open: "task-1" },
+      { type: "row", id: "task-1", open: "task-1" },
+      { type: "close" },
+      { type: "compose" },
+      { type: "toggleCompose" },
+      { type: "created", id: "task-4" },
+      { type: "team", id: "team-2" },
+      { type: "shown", task: "task-2" },
+      { type: "shown", task: null },
+    ])("goes with its task: $type", (action) => {
+      expect(screenReducer(over({ kind: "duplicate" }), action, "team-1").state.layer).toBeNull();
+    });
+
+    it.each<ScreenAction>([
+      { type: "shown", task: "task-1" },
+      { type: "toggleWide", detailOpen: true },
+      { type: "toggleActivity" },
+      { type: "label", label: "ui" },
+    ])("stays while its task does: $type", (action) => {
+      expect(layerOn(screenReducer(over({ kind: "duplicate" }), action, "team-1").state, card)).toEqual({ kind: "duplicate" });
+    });
+
+    it("is Escape's first over a wide task; the task and its width wait for the next presses", () => {
+      const state = over({ kind: "duplicate" }, { ...INITIAL_SCREEN, wide: true });
+      expect(screenReducer(state, { type: "escape", detailOpen: true, layerOpen: true }, null)).toEqual({ state: { ...INITIAL_SCREEN, wide: true } });
+    });
+
+    it("hears of the task on screen as a fact, not as the person's act: the board they chose stays", () => {
+      const state = { ...INITIAL_SCREEN, chosenTeam: "team-1" };
+      expect(screenReducer(state, { type: "shown", task: "task-3" }, "team-2").state).toBe(state);
+    });
   });
 
   it("another team takes the open task with it; a group hovers only under a drag", () => {
@@ -110,9 +180,9 @@ describe("screenState", () => {
       screenReducer(linked, { type: "compose" }, "team-2"),
       // Delegated: escape→narrow→… and toggleCompose→compose go through
       // the machine's own steps, and the pin must not be lost on the way.
-      screenReducer(linked, { type: "escape", detailOpen: true }, "team-2"),
-      screenReducer(wideOpen, { type: "escape", detailOpen: true }, "team-2"),
-      screenReducer(composingOpen, { type: "escape", detailOpen: false }, "team-2"),
+      screenReducer(linked, { type: "escape", detailOpen: true, layerOpen: false }, "team-2"),
+      screenReducer(wideOpen, { type: "escape", detailOpen: true, layerOpen: false }, "team-2"),
+      screenReducer(composingOpen, { type: "escape", detailOpen: false, layerOpen: false }, "team-2"),
       screenReducer(linked, { type: "toggleCompose" }, "team-2"),
     ];
     for (const outcome of ways) expect(outcome.state.chosenTeam).toBe("team-2");

@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useRef } from "react";
 import { Combobox, DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -18,9 +18,11 @@ import {
   menuActionDisabled,
   cardRowKey,
   cardRows,
+  type CardLayer,
   type CardRow,
   type FeedChange,
   type PaletteKind,
+  type ShownLayer,
   type TaskAction,
   type TaskDetailView,
 } from "../../presentation/tasks";
@@ -47,6 +49,10 @@ interface TaskDetailProps {
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
+  /** What is open over the task, if anything. */
+  layer: ShownLayer | null;
+  onOpenLayer(taskId: string, layer: CardLayer): void;
+  onCloseLayer(): void;
   /** Copy this task as a fresh one, and open the copy. */
   onDuplicate(taskId: string): void;
   /** A copy is on its way: the control waits. */
@@ -89,6 +95,9 @@ export function TaskDetail({
   measureLabel,
   wide,
   onToggleWide,
+  layer,
+  onOpenLayer,
+  onCloseLayer,
   onDuplicate,
   copying,
   onTransfer,
@@ -112,13 +121,9 @@ export function TaskDetail({
 }: TaskDetailProps) {
   const composer = useComposer(view.id, measure, onComment);
   const label = useLabelAdd(view.id, measureLabel, onLabel);
-  // The transfer's inline confirm: the team picked, or null while closed.
-  const [transferTo, setTransferTo] = useState<string | null>(null);
-  // The copy's confirm, open or not: a stray click must not make a task.
-  const [duplicating, setDuplicating] = useState(false);
-  /** The picker open over the task, if any. */
-  const [palette, setPalette] = useState<PaletteKind | null>(null);
-  const current = palette ? view.palette(palette) : null;
+  const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
+  const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
+  const palette = layer?.kind === "palette" ? view.palette(layer.palette) : null;
   // What a pick in each picker asks for.
   const pickOf: Record<PaletteKind, (value: string) => void> = {
     artifact: (value) => onAttach(view.id, value),
@@ -139,12 +144,11 @@ export function TaskDetail({
   });
   const actionOf: Record<TaskAction["id"], () => void> = {
     rename: () => rename.start(view.id, view.title),
-    "blocked-by": () => setPalette("blocked-by"),
-    blocks: () => setPalette("blocks"),
-    duplicate: () => setDuplicating(true),
-    transfer: () => setTransferTo(view.transfer.initial),
+    "blocked-by": () => openPalette("blocked-by"),
+    blocks: () => openPalette("blocks"),
+    duplicate: () => onOpenLayer(view.id, { kind: "duplicate" }),
+    transfer: () => pickTeam(view.transfer.initial),
   };
-  const transferTeam = view.transfer.options.find((option) => option.value === transferTo);
   const commentField = useRef<HTMLTextAreaElement>(null);
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
@@ -275,7 +279,7 @@ export function TaskDetail({
                     </span>
                   ))
                 )}
-                {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => setPalette("blocked-by")} />}
+                {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => openPalette("blocked-by")} />}
               </dd>
 
               {view.unblocksShown && (
@@ -288,7 +292,7 @@ export function TaskDetail({
                         <span className="kd-two-lines">{other.id}</span>
                       </button>
                     ))}
-                    {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => setPalette("blocks")} />}
+                    {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
                   </dd>
                 </>
               )}
@@ -327,7 +331,7 @@ export function TaskDetail({
                   </span>
                 ))}
                 {view.canAttach ? (
-                  <AddButton label={TASK_DETAIL_WORDS.addArtifact} onClick={() => setPalette("artifact")} />
+                  <AddButton label={TASK_DETAIL_WORDS.addArtifact} onClick={() => openPalette("artifact")} />
                 ) : (
                   view.attachEmpty && (
                     <span className="tasks__muted" title={view.attachEmpty.title}>
@@ -365,7 +369,7 @@ export function TaskDetail({
                       </Button>
                     )}
                     {view.epic.addExisting && (
-                      <Button size="sm" onClick={() => setPalette("epic-task")}>
+                      <Button size="sm" onClick={() => openPalette("epic-task")}>
                         <PlusIcon /> {view.epic.addExisting}
                       </Button>
                     )}
@@ -479,12 +483,12 @@ export function TaskDetail({
             {view.readRefusal}
           </p>
         )}
-        {palette && current && (
+        {layer?.kind === "palette" && palette && (
           <CommandPalette
-            label={current.label}
-            placeholder={current.placeholder}
-            empty={current.empty}
-            sections={current.sections.map((section) => ({
+            label={palette.label}
+            placeholder={palette.placeholder}
+            empty={palette.empty}
+            sections={palette.sections.map((section) => ({
               title: section.title,
               items: section.items.map((item) => ({
                 value: item.value,
@@ -493,44 +497,38 @@ export function TaskDetail({
                 leading: item.ring && <StatusRing {...item.ring} />,
               })),
             }))}
-            onPick={(value) => pickOf[palette](value)}
-            onClose={() => setPalette(null)}
+            onPick={(value) => pickOf[layer.palette](value)}
+            onClose={onCloseLayer}
           />
         )}
-        {duplicating && (
+        {layer?.kind === "duplicate" && (
           <ConfirmDialog
             title={view.duplicate.title}
             message={view.duplicate.message}
             confirmLabel={view.duplicate.confirm}
             cancelLabel={view.duplicate.cancel}
-            onConfirm={() => {
-              setDuplicating(false);
-              onDuplicate(view.id);
-            }}
-            onCancel={() => setDuplicating(false)}
+            onConfirm={() => onDuplicate(view.id)}
+            onCancel={onCloseLayer}
           />
         )}
         {/* The house confirm, centred over everything: where to, what it
             means, and the two answers. */}
-        {transferTeam && (
+        {layer?.kind === "transfer" && (
           <ConfirmDialog
             title={view.transfer.title}
-            message={view.transfer.confirm(transferTeam.label)}
+            message={view.transfer.confirm(layer.team.label)}
             confirmLabel={view.transfer.move}
             cancelLabel={view.transfer.cancel}
-            onConfirm={() => {
-              setTransferTo(null);
-              onTransfer(view.id, transferTeam.value);
-            }}
-            onCancel={() => setTransferTo(null)}
+            onConfirm={() => onTransfer(view.id, layer.team.value)}
+            onCancel={onCloseLayer}
           >
             <label className="tasks__transfer-pick">
               <span className="tasks__prop-label">{view.transfer.prompt}</span>
               <Dropdown
                 ariaLabel={view.transfer.prompt}
                 options={view.transfer.options}
-                value={transferTeam.value}
-                onChange={setTransferTo}
+                value={layer.team.value}
+                onChange={pickTeam}
               />
             </label>
           </ConfirmDialog>
