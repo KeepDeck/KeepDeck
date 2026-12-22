@@ -109,7 +109,7 @@ export interface TaskDetailView {
    * — its rows are drawn, and a new comment is followed at its foot. A
    * thread that arrives in a card already open must not be: that card is
    * read from its start. */
-  followsThread: boolean;
+  detailsRead: boolean;
   /** Said in the brief's place until the details are read; null once they
    * are, and when the board refused to read them (`readRefusal` says why). */
   loading: string | null;
@@ -216,6 +216,10 @@ export interface TaskAction {
 
 export interface CommentItem {
   key: string;
+  /** Its number on the task: it grows, and is never used again. */
+  n: number;
+  /** Written by the person at the screen. */
+  mine: boolean;
   who: string;
   at: Moment;
   body: string;
@@ -239,6 +243,7 @@ export const TASK_DETAIL_WORDS = {
   addLabel: "Add a label",
   comments: "Comments",
   commentsEmpty: "Nothing said yet",
+  newComments: (count: number) => (count === 1 ? "1 new comment" : `${count} new comments`),
   activity: "Activity",
   changesEmpty: "Nothing changed yet",
   labelAdded: (label: string) => `added label ${label}`,
@@ -401,7 +406,7 @@ export function taskDetailViewOf(
     meta: `${task.id} · by ${shownName(task.author, person)}`,
     stamp: { words: TASK_DETAIL_WORDS.updated, at: momentOf(task.updated, now) },
     statusRing: statusRing(task.status),
-    followsThread: read.details !== null,
+    detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
@@ -656,6 +661,8 @@ function copyRows(source: Named | "gone" | null, copies: readonly Named[]): Copy
 function commentItems(comments: readonly TaskComment[], now: number, person: string): CommentItem[] {
   return comments.map((comment) => ({
     key: `comment-${comment.n}`,
+    n: comment.n,
+    mine: comment.from === person,
     who: shownName(comment.from, person),
     at: momentOf(comment.at, now),
     body: comment.body,

@@ -43,6 +43,7 @@ import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
 import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
+import { useNewComments } from "./useNewComments";
 
 interface TaskDetailProps {
   view: TaskDetailView;
@@ -133,6 +134,7 @@ export function TaskDetail({
   onNewInEpic,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, measure, onComment);
+  const { news, revealKey, onFootChange, open: openNews } = useNewComments(view);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   // What a press on a row of each picker asks for: the one picked, or a row
@@ -166,6 +168,7 @@ export function TaskDetail({
     transfer: () => pickTeam(view.transfer.initial),
   };
   const commentField = useRef<HTMLTextAreaElement>(null);
+  const newsBox = useRef<HTMLDivElement>(null);
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const detach = view.parent?.detach ?? null;
@@ -542,9 +545,30 @@ export function TaskDetail({
         className="tasks__detail-body"
         item={{ className: "tasks__card-row" }}
         easeKey={view.activity.open}
-        followEnd={view.followsThread}
+        followEnd={view.detailsRead}
+        onFootChange={onFootChange}
+        revealKey={revealKey}
+        revealAt="start"
       />
       <div className="tasks__detail-composer">
+        {/* On the seam, over the list's foot: it moves nothing. The box is
+            always there, so a reader hears the button arrive. */}
+        <div ref={newsBox} className="tasks__news" role="status">
+          {news && (
+            <Button
+              size="sm"
+              className="tasks__news-button"
+              onClick={() => {
+                // Pressed by key, it goes with the focus on it: the field
+                // under it is the next stop.
+                if (newsBox.current?.contains(document.activeElement)) commentField.current?.focus();
+                openNews();
+              }}
+            >
+              {news.words}
+            </Button>
+          )}
+        </div>
         <div className="tasks__composer-row">
           <div className="tasks__field tasks__field--grow">
             <textarea

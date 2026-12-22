@@ -8,6 +8,7 @@ export * from "./palette";
 export * from "./picks";
 export * from "./taskDetailView";
 export * from "./cardRows";
+export * from "./newComments";
 export * from "./newTaskFormView";
 export * from "./ladderView";
 export * from "./teamCardTasksLine";

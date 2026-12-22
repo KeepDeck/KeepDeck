@@ -23,9 +23,9 @@ export type CardRow =
 /** The card's rows, in reading order: the story alone until the task's
  * details are read, the activity's changes only while it is open. */
 export function cardRows(
-  view: Pick<TaskDetailView, "followsThread" | "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
+  view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
 ): CardRow[] {
-  if (!view.followsThread) return [{ kind: "story" }];
+  if (!view.detailsRead) return [{ kind: "story" }];
   return [
     { kind: "story" },
     { kind: "comments", empty: view.commentsEmpty },

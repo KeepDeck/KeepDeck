@@ -719,9 +719,25 @@
 /* The comment field: under the list, always in reach — a new comment
    never pushes it out of view, and it never leaves the page. */
 .tasks__detail-composer {
+  position: relative;
   flex: none;
   padding: 10px 16px;
   border-top: 1px solid var(--kd-seam);
+}
+
+/* What was said below while the reader was elsewhere: a button floating
+   over the list's foot, on the seam. It takes no room. */
+.tasks__news {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.tasks__news > .tasks__news-button {
+  border-radius: 999px;
+  background-color: var(--kd-float);
+  box-shadow: var(--kd-shadow-float);
 }
 
 .tasks__detail-main {

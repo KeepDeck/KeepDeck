@@ -114,7 +114,7 @@ describe("the open task over what the board publishes", () => {
     const refused: OpenRead["refused"] = { kind: "board", refusal: { kind: "off" } };
     const said = (opening: Opening) => {
       const { panel } = opened(1, 9, "task-1", opening);
-      return [panel.loading, panel.followsThread, panel.readRefusal !== null];
+      return [panel.loading, panel.detailsRead, panel.readRefusal !== null];
     };
     expect(said({ details: null })).toEqual(["Loading…", false, false]);
     expect(said({ details: null, refused })).toEqual([null, false, true]);
