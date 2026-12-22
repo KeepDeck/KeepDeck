@@ -890,16 +890,64 @@ fn a_store_that_cannot_be_opened_says_why_and_shows_no_figures() {
     assert!(matches!(run.todo.front(), Some(Effect::Prepare { .. })), "it is prepared before it is loaded");
 }
 
+/// From when a file of the session is read again at `now`, by a page that
+/// sees it at `AT`.
+fn read_from(run: &mut Run, id: &str, now: f64) -> Option<f64> {
+    run.told.clear();
+    run.send(Event::ReadAgain { ask: Ask(1), session: session(id), seen: AT, now });
+    match run.told[..] {
+        [Effect::ReadFrom { ask: Ask(1), at }] => Some(at),
+        _ => None,
+    }
+}
+
+const DAY: f64 = 24.0 * 60.0 * MINUTE;
+
+/// A run after a restart, on what `disk` kept.
+fn restarted(disk: &mut Disk) -> Run {
+    let mut run = Run::started();
+    run.settle(disk);
+    run
+}
+
+#[test]
+fn a_call_dated_ahead_of_the_clock_does_not_say_how_far_a_file_was_read() {
+    let (mut run, mut disk) = bound("s");
+    let now = AT + 60.0 * MINUTE;
+    let (read, ahead) = (call("read", AT, 1.0), call("ahead", now + DAY, 10.0));
+    run.send(batch("s", now, vec![read.clone(), ahead.clone()]));
+    run.settle(&mut disk);
+    let mut run = restarted(&mut disk);
+    assert_eq!(read_from(&mut run, "s", now), Some(MADE), "from the first sight");
+    run.send(batch("s", now, vec![read, call("missed", AT + MINUTE, 100.0), ahead]));
+    run.settle(&mut disk);
+    assert_eq!(disk.output("s"), 111.0, "what is read again counts nothing");
+    assert_eq!(read_from(&mut restarted(&mut disk), "s", now + DAY), Some(now + DAY - CATCH_UP_MS), "its date has come");
+}
+
+#[test]
+fn a_clock_set_back_reads_a_file_again_from_its_first_sight() {
+    let (mut run, mut disk) = bound("s");
+    let newest = AT + 60.0 * MINUTE;
+    run.send(batch("s", newest, vec![call("a", newest, 1.0)]));
+    run.settle(&mut disk);
+    let mut run = restarted(&mut disk);
+    assert_eq!(read_from(&mut run, "s", newest), Some(newest - CATCH_UP_MS));
+    assert_eq!(read_from(&mut run, "s", newest - 60.0 * MINUTE), Some(MADE));
+}
+
+#[test]
+fn a_file_with_a_call_dated_ahead_is_read_again_at_most_to_the_horizon() {
+    let (mut run, mut disk) = bound("s");
+    let now = MADE + 100.0 * DAY;
+    run.send(batch("s", now, vec![call("ahead", now + DAY, 1.0)]));
+    run.settle(&mut disk);
+    assert_eq!(read_from(&mut restarted(&mut disk), "s", now), Some(now - HORIZON_MS));
+}
+
 #[test]
 fn a_file_is_read_again_from_no_later_than_a_batch_that_waits() {
-    let ask = |run: &mut Run, id: &str| {
-        run.told.clear();
-        run.send(Event::ReadAgain { ask: Ask(1), session: session(id), seen: AT, now: AT + 90.0 * MINUTE });
-        match run.told[..] {
-            [Effect::ReadFrom { ask: Ask(1), at }] => Some(at),
-            _ => None,
-        }
-    };
+    let ask = |run: &mut Run, id: &str| read_from(run, id, AT + 90.0 * MINUTE);
     let (mut run, mut disk) = bound("s");
     assert_eq!(ask(&mut run, "s"), Some(MADE), "from its first sight, as kept");
     assert_eq!(ask(&mut run, "new"), Some(AT), "from the one it is told of");

@@ -595,7 +595,9 @@ impl State {
         // of an old session, with calls that are not booked yet.
         let Some(contents) = &self.contents else { return horizon };
         let since = self.first_seen(&asked.session).map_or(horizon, |seen| seen.max(horizon));
-        let newest = contents.sessions.get(&asked.session).and_then(|spent| spent.newest_call);
+        // One dated ahead of the clock says nothing of how far the file was
+        // read.
+        let newest = contents.sessions.get(&asked.session).and_then(|spent| spent.newest_call).filter(|newest| *newest <= asked.now);
         let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
         // Not past a batch that still waits: were the app to end now, only
         // the file would have it.

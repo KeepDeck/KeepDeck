@@ -5,6 +5,7 @@ mod support;
 
 use std::path::Path;
 
+use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
 use keepdeck_usage::model::CallTokens;
 use keepdeck_usage_0_38_9 as older;
@@ -20,10 +21,15 @@ fn tokens(output: f64) -> CallTokens {
 
 /// 0.38.9 books one call.
 fn older_books(store: &mut older::UsageStore, id: &str, at: f64, output: f64) {
+    older_books_since(store, BOUND, id, at, output);
+}
+
+/// The same, the session first seen at `first_seen`.
+fn older_books_since(store: &mut older::UsageStore, first_seen: f64, id: &str, at: f64, output: f64) {
     let batch = older::CallBatch {
         agent: "claude".into(),
         session_id: "s".into(),
-        first_seen: BOUND,
+        first_seen,
         place: older::Place {
             workspace_id: "ws".into(),
             workspace_name: "Workspace".into(),
@@ -95,6 +101,20 @@ async fn a_store_goes_forward_back_and_forward_again() {
     assert_eq!((kept, booked), (4, 4), "that another build had booked was noticed and settled");
     let copy = dir.path().join("usage.sqlite.v4.bak");
     assert_eq!(older_shows(&older_opens(&copy)), (100.0, 1), "the copy is the store as that build left it");
+}
+
+/// The door asks the real clock.
+#[tokio::test]
+async fn a_call_the_older_build_booked_ahead_of_the_clock_does_not_say_how_far_a_file_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
+    let (hour, first_seen) = (3_600_000.0, now - 7_200_000.0);
+    let mut then = older::UsageStore::open(&dir.path().join("usage.sqlite"), first_seen).unwrap();
+    older_books_since(&mut then, first_seen, "read", now - hour, 1.0);
+    older_books_since(&mut then, first_seen, "ahead", now + 24.0 * hour, 10.0);
+    drop(then);
+    let usage = Usage::start_in(dir.path(), None);
+    assert_eq!(usage.since("claude".into(), "s".into(), now).await, Some(first_seen));
 }
 
 #[tokio::test(start_paused = true)]
