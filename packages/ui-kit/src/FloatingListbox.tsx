@@ -166,7 +166,9 @@ export interface FloatingListboxProps
   onAnchorHidden?: () => void;
   /** Called once the list is placed and drawn: it spends its first frame
    *  hidden while it is measured, and a hidden element takes no focus — so
-   *  a list that wants the keyboard takes it here, not as it mounts. */
+   *  a list that wants the keyboard takes it here, not as it mounts. Called
+   *  again when the item holding the focus is taken away while the list is
+   *  open: the focus would be the page's, and an Escape with it. */
   onShown?: () => void;
   /** The tallest the list is drawn before it scrolls, the viewport aside.
    *  The shared 240px cap by default: a list of states is scrolled through
@@ -332,6 +334,24 @@ export function FloatingListbox({
   useEffect(() => {
     if (placed) shownRef.current?.();
   }, [placed]);
+
+  // The item in the list that last had the focus. Asked after every render,
+  // as any may have dropped it; a focus that went elsewhere is left there.
+  const heldRef = useRef<Node | null>(null);
+  useEffect(() => {
+    const list = ownListRef.current;
+    if (!list) return;
+    const hold = (event: FocusEvent) => {
+      heldRef.current = event.target instanceof Node ? event.target : null;
+    };
+    list.addEventListener("focusin", hold);
+    return () => list.removeEventListener("focusin", hold);
+  }, []);
+  useEffect(() => {
+    if (!heldRef.current || heldRef.current.isConnected) return;
+    heldRef.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) shownRef.current?.();
+  });
 
   // A menu opened inside an existing modal/peek belongs to that overlay's
   // stacking context. Base menus stay below those overlays, so a dialog that

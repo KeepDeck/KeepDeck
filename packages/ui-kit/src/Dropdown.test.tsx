@@ -378,6 +378,25 @@ describe("Dropdown", () => {
       };
       const list = present(menu(), "the menu");
       expect([down(present(list.querySelector('[role="option"]'), "an option")), down(list)]).toEqual([true, false]);
+      // Pressed there, the list takes the focus itself, and its keys go on.
+      act(() => list.focus());
+      expect(document.activeElement).toBe(list);
+      press("Escape");
+      expect([menu(), document.activeElement, heard]).toEqual([null, button(), []]);
+    });
+
+    it("keeps the focus in the list when the option holding it is taken away, and leaves it where it went", () => {
+      openOn("backlog");
+      press("End");
+      expect(focused()).toBe("Done");
+      mount("backlog", STATUSES.slice(0, 3));
+      expect(focused()).toBe("Backlog");
+      // The one with the focus stays: nothing moves it.
+      press("Home");
+      mount("backlog", STATUSES.slice(0, 2));
+      expect(focused()).toBe("Blocked");
+      press("Escape");
+      expect(heard).toEqual([]);
     });
   });
 

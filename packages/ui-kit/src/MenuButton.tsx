@@ -12,12 +12,13 @@
  *
  * Positioning, portalling and clipping are `FloatingListbox`'s, and going-away
  * is `useAwayClose`'s — the same one `Dropdown` uses, so a menu and a select
- * cannot drift apart in how they let go. Escape stays local to each of them:
- * it closes this menu only while focus is inside, so a dialog above keeps its
- * own Escape.
+ * cannot drift apart in how they let go. What a key does is one rule for both
+ * too (`pickerKeyOf`), and stays local to each: open, the menu keeps every
+ * plain key, and a dialog above keeps its own Escape.
  */
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
+import { pickerKeyOf } from "./dropdownView";
 import { FloatingListbox } from "./FloatingListbox";
 import { listStep } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
@@ -87,14 +88,8 @@ export function MenuButton({
     <div
       ref={rootRef}
       className={`kd-menu${className ? ` ${className}` : ""}`}
-      onKeyDown={(event) => {
-        // Escape on the closed-over trigger. Inside the list the list owns
-        // its keys (`MenuList`), and stops the ones it handles.
-        if (event.key === "Escape" && open) {
-          event.stopPropagation();
-          closeAndRestore();
-        }
-      }}
+      // The trigger's keys: the open list keeps its own (`MenuList`).
+      onKeyDown={(event) => onMenuKey(event, menuOpen, menuRef.current, closeAndRestore)}
     >
       <Button
         ref={triggerRef}
@@ -167,21 +162,11 @@ export function MenuList({
       aria-label={ariaLabel}
       onAnchorHidden={onAnchorHidden}
       onShown={() => itemsOf(listRef.current)[0]?.focus()}
-      onKeyDown={(event) => {
-        // Local, not a window listener: the menu owns its keys only while
-        // focus is inside it, so modal layers keep their own Esc semantics.
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose();
-          return;
-        }
-        const items = itemsOf(listRef.current);
-        const to = listStep(event.key, document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1, items.length);
-        if (to === null) return;
-        event.preventDefault();
-        event.stopPropagation();
-        items[to]?.focus();
-      }}
+      // A press on its scrollbar or on a refused item leaves the focus in
+      // the menu: WebKit gives a pressed button none, and an Escape would
+      // be the dialog's around it.
+      tabIndex={-1}
+      onKeyDown={(event) => onMenuKey(event, true, listRef.current, onClose)}
     >
       {actions.map((action, at) => (
         <MenuItem key={action.id} action={action} separated={at > 0 && action.separatorBefore === true} onClose={onClose} />
@@ -221,6 +206,24 @@ function MenuItem({ action, separated, onClose }: { action: MenuAction; separate
       </li>
     </>
   );
+}
+
+/** Carries out what a key does to a menu, by the pickers' own rule
+ * (`pickerKeyOf`). Local, not a window listener: the keys are the menu's
+ * only while focus is on it, so modal layers keep their own. */
+function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLElement | null, close: () => void): void {
+  const does = pickerKeyOf(event, open);
+  if (does === "pass") return;
+  event.stopPropagation();
+  if (does === "press") return;
+  if (does === "seek") {
+    const items = itemsOf(menu);
+    const to = listStep(event.key, items.findIndex((item) => item === document.activeElement), items.length);
+    if (to === null) return;
+    items[to].focus();
+  }
+  event.preventDefault();
+  if (does === "close") close();
 }
 
 /** A menu's items, in order. */

@@ -76,9 +76,9 @@ export function dropdownView(input: {
   };
 }
 
-/** What a key press does to the control: nothing of its own (`pass`: it is
+/** What a key press does to a picker or a menu: nothing of its own (`pass`: it is
  * the page's), let the menu go (`close`), press what has the focus
- * (`press`), look for an option (`seek`), or nothing at all (`drop`). */
+ * (`press`), look for an item (`seek`), or nothing at all (`drop`). */
 export type PickerKey = "pass" | "close" | "press" | "seek" | "drop";
 
 /** What a key does. Open, every plain key is the menu's, used or not: a

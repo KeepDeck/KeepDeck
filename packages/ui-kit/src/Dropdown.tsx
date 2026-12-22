@@ -146,7 +146,8 @@ export function Dropdown({
           }}
           // A press inside the list takes the focus nowhere — onto the
           // dialog around it, where Escape is the dialog's. On the list
-          // itself it is its scrollbar's.
+          // itself it is its scrollbar's, and the list takes the focus.
+          tabIndex={-1}
           onMouseDown={(e) => {
             if (e.target !== e.currentTarget) e.preventDefault();
           }}
