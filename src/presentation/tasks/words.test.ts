@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { publishedFacts } from "./published.test-support";
 import {
+  BOARD_ORDER,
   blockerLinkWords,
   openWorkWords,
   measureCount,
@@ -16,6 +18,11 @@ import {
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("words", () => {
+  it("reads the board blocked first, then down the ladder, every status once", () => {
+    expect(BOARD_ORDER).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
+    expect([...BOARD_ORDER].sort()).toEqual([...TASK_STATUSES].sort());
+  });
+
   it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {
     expect([priorityMark("high"), priorityMark("normal"), priorityMark("low")]).toEqual(["HIGH", null, "LOW"]);
     const statuses: TaskStatus[] = ["in-progress", "review", "blocked", "done", "todo", "cancelled"];

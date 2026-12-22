@@ -10,6 +10,7 @@ import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 
@@ -173,17 +174,9 @@ export const NEW_TASK_LABEL = "+ Task";
 
 /** The order the list's status groups read in, top to bottom — and the
  * order every status list follows. Blocked stands first: it is what waits
- * on a person. Then the ladder in order: parked work, then what may be
- * started, and on. */
-export const BOARD_ORDER: readonly TaskStatus[] = [
-  "blocked",
-  "backlog",
-  "todo",
-  "in-progress",
-  "review",
-  "done",
-  "cancelled",
-];
+ * on a person. Then the ladder in its own order: parked work, then what may
+ * be started, and on — a status the ladder gains is a group here. */
+export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...TASK_STATUSES.filter((status) => status !== "blocked")];
 
 /** The blocker links that keep a task on its team, as the person reads
  * them: what it waits on, then what waits on it. One wording for the
