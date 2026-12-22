@@ -328,6 +328,58 @@ fn a_seam_needs_a_link_s_character_on_either_side() {
 }
 
 #[test]
+fn an_address_that_starts_a_line_goes_on_from_none_before_it() {
+    // The first line fills the 18 columns to the edge.
+    for scheme in ["https", "http"] {
+        for indent in [0, 2] {
+            let lower = format!("{scheme}://b.com");
+            let bytes = format!("https://a.com/1234\r\n{:indent$}{lower}", "");
+            let mut em = screen(18, 3, bytes.as_bytes());
+            let upper = (point(0, 0), point(0, 18), "https://a.com/1234".into());
+            assert_eq!(one(&mut em, 0), upper, "above {lower}, indent {indent}");
+            let (start, end) = (indent as u32, (indent + lower.len()) as u32);
+            let own = (point(1, start), point(1, end), lower);
+            assert_eq!(one(&mut em, 1), own, "indent {indent}");
+        }
+    }
+    // The scheme's name alone is a path's as any other.
+    let mut em = screen(10, 3, b"/aa/bb/ccc\r\n  http/x.ts");
+    let path = (point(0, 0), point(1, 11), "/aa/bb/ccchttp/x.ts".into());
+    assert_eq!(one(&mut em, 1), path);
+}
+
+#[test]
+fn an_address_in_another_s_value_goes_on_from_the_line_before() {
+    for indent in [0, 2] {
+        let bytes = format!("https://a.com/?to=\r\n{:indent$}https://b.com", "");
+        let mut em = screen(18, 3, bytes.as_bytes());
+        let end = point(1, indent as u32 + 13);
+        let whole = (point(0, 0), end, "https://a.com/?to=https://b.com".into());
+        for line in 0..=1 {
+            assert_eq!(one(&mut em, line), whole, "line {line}, indent {indent}");
+        }
+    }
+}
+
+#[test]
+fn an_address_the_screen_wraps_before_a_scheme_is_one_link() {
+    let whole = "https://a.com/1234https://b.com";
+    let mut em = screen(18, 3, whole.as_bytes());
+    assert_eq!(one(&mut em, 0), (point(0, 0), point(0, 31), whole.into()));
+    // The same where a line too long to store whole is cut: 256 rows of it are
+    // one line, and the next starts with the scheme.
+    let before = 255 * 18;
+    let bytes = format!("{} {whole} {}", "x".repeat(before - 1), "x".repeat(40));
+    let mut em = screen(18, 2, bytes.as_bytes());
+    for row in [255, 256] {
+        let found = on_cell(&mut em, row, 0, 0).expect("a link");
+        let ends = (point(0, before as u32), point(1, 13));
+        assert_eq!((found.start, found.end), ends, "from row {row}");
+        assert_eq!(found.link.target, whole, "from row {row}");
+    }
+}
+
+#[test]
 fn a_link_across_lines_holds_every_cell_between_its_ends() {
     // A path wrapped by a program 10 wide, from cell 4 of line 1 to cell 2 of
     // line 3.

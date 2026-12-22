@@ -17,8 +17,10 @@
 //!   agent wraps a long path with a hanging indent — the line fills its last
 //!   row to the terminal's edge and ends in a link's character, and the next
 //!   line, past the spaces it is indented by, resumes with one.
-//!   The indent is not the link's. A line too long to store whole goes on in
-//!   the next too.
+//!   The indent is not the link's. A line that starts with a URL's scheme
+//!   there is an address of its own, not the rest of one, unless the line
+//!   before ends in `=`, as a URL that takes another for a value. A line too
+//!   long to store whole goes on in the next, whatever that starts with.
 //! - **By parts** ([`stretch`]): a link is read with no whole line held, as
 //!   far as its own characters go and in no more than [`LONGEST`] bytes — one
 //!   longer than that is none.
@@ -134,10 +136,14 @@ pub(crate) struct Edges {
     /// It fills its last row to the terminal's edge and ends in a link's
     /// character.
     brims: bool,
+    /// It ends in `=`: a URL may come next as a value.
+    asks: bool,
     continues: bool,
     /// The bytes of the spaces it is indented by, when a link's character
     /// comes next.
     resumes: Option<u32>,
+    /// A URL's scheme comes there.
+    addressed: bool,
 }
 
 impl Edges {
@@ -152,8 +158,10 @@ impl Edges {
         let resumes = at(body, indent).is_some_and(linked);
         Edges {
             brims: full && filled.chars().next_back().is_some_and(linked),
+            asks: filled.ends_with('='),
             continues: text.continues(),
             resumes: u32::try_from(indent).ok().filter(|_| resumes),
+            addressed: scheme(&body[indent..]).is_some(),
         }
     }
 
@@ -192,9 +200,11 @@ fn linked(ch: char) -> bool {
 /// from its start when it continues it; from past its indent when the program
 /// wrapped a token itself — `upper` fills its last row to the edge and ends in
 /// a link's character, and `lower`, past the spaces it is indented by, resumes
-/// with one; else it does not.
+/// with one, but with no URL's scheme unless `upper` ends in `=`; else it does
+/// not.
 pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
-    lower.entry().filter(|_| lower.continues || upper.brims)
+    let wrapped = upper.brims && (upper.asks || !lower.addressed);
+    lower.entry().filter(|_| lower.continues || wrapped)
 }
 
 /// Where the hyperlink the program wrote on `cell` leads; none where there is
@@ -334,19 +344,19 @@ fn run(text: &str, from: usize, class: fn(char) -> bool) -> usize {
         .map_or(text.len(), |(at, _)| from + at)
 }
 
+/// The bytes of the scheme of the URL `text` starts with, if it does.
+fn scheme(text: &str) -> Option<usize> {
+    let schemes = ["https://", "http://"];
+    let found = schemes.iter().find(|scheme| text.starts_with(**scheme));
+    found.map(|scheme| scheme.len())
+}
+
 fn urls(text: &str) -> Vec<Detected> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(offset) = text[from..].find("http") {
         let start = from + offset;
-        let rest = &text[start..];
-        let scheme = if rest.starts_with("https://") {
-            8
-        } else if rest.starts_with("http://") {
-            7
-        } else {
-            0
-        };
+        let scheme = scheme(&text[start..]).unwrap_or(0);
         let boundary = before(text, start).is_none_or(|ch| !word(ch));
         let body = start + scheme;
         let end = run(text, body, |ch| !breaks(ch));
