@@ -3,7 +3,8 @@
 //! claim's text, says what a display says of itself at attach, and hands on
 //! every call of its port, in order.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use keepdeck_terminal::domain::display::{
     DisplayFact, Drawn, FrameSource, ScrollerStyle, TerminalDisplay,
@@ -13,6 +14,7 @@ use keepdeck_terminal::domain::layout::{Layout, ViewId};
 use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::infrastructure::terminals::Terminals;
 
+use super::lock;
 use super::window::{WindowDisplay, WindowFacts};
 
 /// What the recording window was told, in order.
@@ -60,37 +62,53 @@ impl WindowDisplay for RecordingWindow {
         told.display(DisplayFact::Scale(SCALE));
         told.display(DisplayFact::CellMetrics(CELL));
         told.display(DisplayFact::ScrollerStyle(ScrollerStyle::Overlay));
-        Some(Arc::new(Recording(Arc::clone(&self.0))))
+        Some(Arc::new(Recording {
+            tell: Arc::clone(&self.0),
+            drawn: Mutex::default(),
+        }))
     }
 }
 
-/// The recording window's display.
-struct Recording(Tell);
+/// The recording window's display. It draws each Frame as it is shown one,
+/// whole: the time a real display takes until its next refresh, a glide's
+/// cut then, and a hidden view's lack of panes are not here.
+struct Recording {
+    tell: Tell,
+    /// The last Frame each view was shown, until it is forgotten.
+    drawn: Mutex<BTreeMap<ViewId, Drawn>>,
+}
 
 impl TerminalDisplay for Recording {
     fn connect(&self) {
-        (self.0)(Told::Connect);
+        lock(&self.drawn).clear();
+        (self.tell)(Told::Connect);
     }
 
     fn place(&self, layout: Layout) {
-        (self.0)(Told::Place(layout));
+        (self.tell)(Told::Place(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
-        (self.0)(Told::Show(view, frame));
+    fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
+        let drawn = Drawn {
+            frame: Arc::clone(&frame),
+            source,
+        };
+        lock(&self.drawn).insert(view, drawn);
+        (self.tell)(Told::Show(view, frame));
     }
 
     fn release(&self, view: ViewId) {
-        (self.0)(Told::Release(view));
+        lock(&self.drawn).remove(&view);
+        (self.tell)(Told::Release(view));
     }
 
     fn forget(&self, view: ViewId) {
-        (self.0)(Told::Forget(view));
+        lock(&self.drawn).remove(&view);
+        (self.tell)(Told::Forget(view));
     }
 
-    /// It draws nothing.
-    fn drawn(&self, _: ViewId) -> Option<Drawn> {
-        None
+    fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        lock(&self.drawn).get(&view).cloned()
     }
 }
 
