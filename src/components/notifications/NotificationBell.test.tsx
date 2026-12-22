@@ -26,7 +26,7 @@ const paneSource = {
 describe("NotificationBell", () => {
   let root: Root;
   let center: NotificationCenter;
-  const onOpen = vi.fn();
+  const onOpen = vi.fn(() => true);
   const onOpenRow = vi.fn();
   const notify = (input: NotifyInput) => center.notify(input);
   const mount = (rows: readonly NeedsYouRow[], feedOn = true) =>
@@ -196,6 +196,17 @@ describe("NotificationBell", () => {
     );
     expect(document.querySelector(".bell__panel")).toBeNull();
     expect(document.querySelector(".bell__badge")).toBeNull(); // read
+  });
+
+  it("an entry that could not be opened stays unread", () => {
+    onOpen.mockReturnValueOnce(false);
+    act(() => {
+      notify({ title: "crash", source: paneSource });
+    });
+    act(() => bellButton().click());
+    act(() => present(document.querySelector<HTMLButtonElement>(".bell__item"), "the entry").click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".bell__badge")?.textContent).toBe("1");
   });
 
   it("mark-all-read clears the badge but keeps history clearable", () => {

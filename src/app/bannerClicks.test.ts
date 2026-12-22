@@ -9,7 +9,7 @@ function rig(opens = true) {
   let heard = () => {};
   const unlisten = vi.fn();
   const center = { takeBanner: vi.fn((id: string) => (id === "b-1" ? told : null)), markNotificationRead: vi.fn() };
-  const application = { openBanner: vi.fn(() => opens) };
+  const application = { openNotification: vi.fn(() => opens) };
   const clicks = listenBannerClicks(center, application, (handler) => {
     click = handler;
     return new Promise((resolve) => {
@@ -26,16 +26,16 @@ describe("listenBannerClicks", () => {
   it("opens what the banner told of and reads its line", () => {
     const { center, application, click } = rig();
     click("b-1");
-    expect(application.openBanner).toHaveBeenCalledWith(told);
+    expect(application.openNotification).toHaveBeenCalledWith(told);
     expect(center.markNotificationRead).toHaveBeenCalledWith("ntf-1");
   });
 
   it("leaves the line unread when nothing could be opened, and does nothing for a banner it does not know", () => {
     const { center, application, click } = rig(false);
     click("of an earlier run");
-    expect(application.openBanner).not.toHaveBeenCalled();
+    expect(application.openNotification).not.toHaveBeenCalled();
     click("b-1");
-    expect(application.openBanner).toHaveBeenCalledTimes(1);
+    expect(application.openNotification).toHaveBeenCalledTimes(1);
     expect(center.markNotificationRead).not.toHaveBeenCalled();
   });
 
@@ -43,7 +43,7 @@ describe("listenBannerClicks", () => {
     const early = rig();
     early.clicks.dispose();
     early.click("b-1");
-    expect(early.application.openBanner).not.toHaveBeenCalled();
+    expect(early.application.openNotification).not.toHaveBeenCalled();
     await early.listening();
     expect(early.unlisten).toHaveBeenCalledTimes(1);
 

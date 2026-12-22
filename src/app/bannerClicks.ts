@@ -12,7 +12,7 @@ import type { NotificationCenter } from "./notificationCenter";
  */
 export function listenBannerClicks(
   center: Pick<NotificationCenter, "takeBanner" | "markNotificationRead">,
-  application: Pick<ApplicationController, "openBanner">,
+  application: Pick<ApplicationController, "openNotification">,
   subscribe: typeof onBannerOpened = onBannerOpened,
 ): { dispose(): void } {
   let disposed = false;
@@ -20,7 +20,7 @@ export function listenBannerClicks(
   subscribe((id) => {
     if (disposed) return;
     const told = center.takeBanner(id);
-    if (told !== null && application.openBanner(told)) center.markNotificationRead(told.id);
+    if (told !== null && application.openNotification(told)) center.markNotificationRead(told.id);
   }).then(
     (unlisten) => {
       if (disposed) unlisten();

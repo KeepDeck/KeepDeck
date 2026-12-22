@@ -592,7 +592,7 @@ describe("application controller", () => {
     expect(view.openUsage).toHaveBeenLastCalledWith("weekly", 1_000);
   });
 
-  it("a banner opened does what its line in the bell does, and nothing behind a dialog that would hide it", () => {
+  it("goes nowhere for a notification behind a dialog that would hide it, and says so", () => {
     const target = workspace();
     const deck = createDeckStore({ ...initialDeckState, workspaces: [target], activeId: "ws-1" });
     const { plugins, orchestrator } = dependencies();
@@ -612,18 +612,18 @@ describe("application controller", () => {
     const stats: Notification = { id: "n-1", title: "Badge", severity: "info", at: 0, source: { type: "stats", tab: "achievements" } };
     const task: Notification = { id: "n-2", title: "A task", severity: "info", at: 0, source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: "task-7" } };
     // No page to open anything on yet.
-    expect(controller.openBanner(stats)).toBe(false);
+    expect(controller.openNotification(stats)).toBe(false);
 
     const view = ui();
     controller.bindUi(view);
-    expect([controller.openBanner(stats), controller.openBanner(task)]).toEqual([true, true]);
+    expect([controller.openNotification(stats), controller.openNotification(task)]).toEqual([true, true]);
     expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 1]);
 
     // Tasks itself is up: a task goes on in it, the rest would be hidden by it.
     view.canOpenDialog.mockReturnValue(false);
-    expect([controller.openBanner(stats), controller.openBanner(task)]).toEqual([false, true]);
+    expect([controller.openNotification(stats), controller.openNotification(task)]).toEqual([false, true]);
     view.canOpenTasks.mockReturnValue(false);
-    expect(controller.openBanner(task)).toBe(false);
+    expect(controller.openNotification(task)).toBe(false);
     expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 2]);
   });
 

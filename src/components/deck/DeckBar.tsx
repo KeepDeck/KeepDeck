@@ -114,7 +114,7 @@ export interface DeckBarProps {
    *  delegated to the system. */
   notifications: {
     center: NotificationCenter;
-    onOpen(notification: Notification): void;
+    onOpen(notification: Notification): boolean;
     places: BellPlaces;
   } | null;
 }

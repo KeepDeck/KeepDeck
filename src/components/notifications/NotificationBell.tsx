@@ -29,9 +29,9 @@ interface NotificationBellProps {
   notifications: {
     center: NotificationCenter;
     /** Navigate to the notification's source — the composition root
-     * resolves each origin (pane / plugin / app). Called after the entry is
-     * marked read and the panel closes. */
-    onOpen(notification: Notification): void;
+     * resolves each origin (pane / plugin / app). Whether it could: the
+     * entry is read only then. */
+    onOpen(notification: Notification): boolean;
     /** What a line reads to say where its event was. */
     places: BellPlaces;
   } | null;
@@ -42,8 +42,8 @@ interface NotificationBellProps {
  * no bell. Its badge counts unread notifications. Its anchored panel lists
  * the agents that need the person first, then the notification history
  * (newest first).
- * Clicking an agent brings it forward; clicking an entry marks it read and
- * navigates to its source.
+ * Clicking an agent brings it forward; clicking an entry navigates to its
+ * source and marks it read.
  */
 export function NotificationBell({
   needsYou,
@@ -210,9 +210,8 @@ export function NotificationBell({
                         type="button"
                         className={`bell__item${unread ? " bell__item--unread" : ""}`}
                         onClick={() => {
-                          feed.center.markNotificationRead(notification.id);
                           setOpen(false);
-                          feed.onOpen(notification);
+                          if (feed.onOpen(notification)) feed.center.markNotificationRead(notification.id);
                         }}
                       >
                         <span className="bell__leading" aria-hidden>

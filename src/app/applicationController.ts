@@ -106,11 +106,10 @@ export interface ApplicationController {
    * root team, and show it to the person once the machine took it there.
    * A refusal shows nothing: the pane's card already says why. */
   startFresh(wsId: string, paneId: string, role?: string): void;
-  openNotification(notification: Notification): void;
-  /** A system banner opened: what a click on its line in the bell does, or
-   * nothing at all behind an open dialog, where it would go unseen. Whether
-   * it was done. */
-  openBanner(notification: Notification): boolean;
+  /** Go to what `notification` told of — its line in the bell pressed, or its
+   * system banner clicked. Nothing at all behind an open dialog, where it
+   * would go unseen. Whether it was done. */
+  openNotification(notification: Notification): boolean;
   createWorkspace(config: SpawnConfig): void;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
   retryProvisioning(wsId: string, teamId: string): void;
@@ -225,7 +224,7 @@ export function createApplicationController({
     ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);
   };
 
-  const openNotification = (notification: Notification) => {
+  const goTo = (notification: Notification) => {
     switch (notification.source.type) {
       case "pane": {
         const { workspace, paneId } = notification.source;
@@ -376,12 +375,10 @@ export function createApplicationController({
       });
     },
 
-    openNotification,
-
-    openBanner(notification) {
+    openNotification(notification) {
       const free = notification.source.type === "tasks" ? ui?.canOpenTasks() : ui?.canOpenDialog();
       if (free !== true) return false;
-      openNotification(notification);
+      goTo(notification);
       return true;
     },
 
