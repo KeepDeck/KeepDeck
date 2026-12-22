@@ -1004,6 +1004,68 @@ fn a_record_two_reads_hold_goes_once_with_the_last_of_them() {
     assert_left(&dir, &quota, 0, 0);
 }
 
+/// The file cannot be removed as the read its removal waited for ends: what
+/// was read is given all the same, and the record is counted, as stuck and no
+/// longer as held, until its removal is asked for again and succeeds.
+#[test]
+fn a_removal_that_fails_after_the_read_it_waited_for_keeps_the_read_and_is_tried_again() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(107);
+    let (mut dir, quota) = under_quota(&root, reserve);
+    let written = write_record(&mut dir, emulator_with_packed_block(0), reserve);
+    let len = written.descriptor.record_len;
+    let whole = dir.usage();
+    assert_eq!((whole.files, whole.bytes, whole.pending), (1, len, 0));
+    let assert_to_go = |dir: &SpillDir, held: u64, stuck: u64, when: &str| {
+        let pending = held + stuck;
+        let usage = Usage {
+            pending,
+            held,
+            stuck,
+            ..whole
+        };
+        assert_eq!(dir.usage(), usage, "{when}");
+        assert_eq!(quota.used_bytes(), OTHERS + len, "{when}");
+    };
+
+    let mut held = dir.take_read(written.job).expect("the record held");
+    let asked = dir.remove(reserve).expect("the removal waits");
+    assert_eq!(asked, Removal::Deferred);
+    assert_to_go(&dir, len, 0, "the read holds it");
+
+    // The two steps of `SpillRead::read`, the file out of reach between them:
+    // before, it could not be read either.
+    let read = held.file.read(held.job);
+    out_of_reach(&root, reserve, || {
+        let outcome = held.finish(read);
+        let done = outcome.read.expect("what was read is not lost");
+        assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+        match outcome.removal {
+            Err(Error::Io(_)) => {}
+            other => panic!("the removal cannot succeed: {other:?}"),
+        }
+        assert!(!dir.has_holds(), "the read is over");
+        assert_to_go(&dir, 0, len, "the removal failed");
+
+        match dir.remove(reserve) {
+            Err(Error::Io(_)) => {}
+            other => panic!("nor can it now: {other:?}"),
+        }
+        assert_to_go(&dir, 0, len, "it failed again");
+    });
+
+    assert!(written.file.path.exists(), "the file is left");
+    let removal = dir.remove(reserve).expect("the retried removal");
+    assert_eq!(removal, Removal::Removed);
+    assert!(!written.file.path.exists());
+    assert_left(&dir, &quota, 0, 0);
+    match dir.remove(reserve) {
+        Err(Error::Record(record::Error::WrongRecord)) => {}
+        other => panic!("nothing is left to remove: {other:?}"),
+    }
+    assert_left(&dir, &quota, 0, 0);
+}
+
 #[test]
 fn a_record_a_byte_longer_or_shorter_than_written_is_not_read() {
     let root = TemporaryDir::new();
