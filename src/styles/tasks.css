@@ -590,6 +590,11 @@ button.tasks__work:hover .tasks__work-title {
   font-size: var(--kd-font-normal);
 }
 
+/* A control got to by Tab brings the row's own edge into view with it. */
+.tasks__row button {
+  scroll-margin-block: var(--tasks-row-pad);
+}
+
 .tasks__row:hover {
   --tasks-row-quiet: var(--kd-text-2);
   background-color: var(--kd-hover);

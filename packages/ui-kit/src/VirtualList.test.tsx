@@ -1433,6 +1433,17 @@ describe("VirtualList with headings of two levels", () => {
     expect(layer("outer").style.transform).toBe("translateY(-7px)");
   });
 
+  it("keeps what Tab brings into view from under the headings, one of them out of view for now too", async () => {
+    render();
+    const room = () => list().style.scrollPaddingTop;
+    // With nothing in it the layer has no height.
+    Object.defineProperty(layer("inner"), "offsetHeight", { get: () => (layer("inner").textContent ? H + 10 : 0) });
+    await scrollTo(at("row 1a4"));
+    expect([pinned(), room()]).toEqual([["group 1", "work 1a"], `${2 * H + 10}px`]);
+    await scrollTo(at("group 2"));
+    expect([pinned(), room()]).toEqual([["group 2", ""], `${2 * H + 10}px`]);
+  });
+
   it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {
     render();
     await scrollTo(at("row 3b5"));

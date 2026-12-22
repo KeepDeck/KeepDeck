@@ -23,6 +23,9 @@ export interface PinnedLevel {
  * stands right under those outside it, reads the first row in view from
  * there, and is pushed out by the next heading of its own or of theirs.
  *
+ * What the browser brings into view itself, a control got to by Tab, stops
+ * below them: the list's `scroll-padding` is their room.
+ *
  * CONTRACT, as `useRowAnchoring`'s: the scroll element is mounted with the
  * hook and stays the same element for its life.
  */
@@ -36,6 +39,9 @@ export function usePinnedHeadings(
   const latest = useRef({ rows, levels });
   // The groups the layers' shifts were last written for.
   const shown = useRef<number[]>([]);
+  // How tall each level stood last: with no heading of it in view, the row
+  // brought from above may well come under one.
+  const talls = useRef<number[]>([]);
   // From a render (`settled`): the rows are this render's, and an empty
   // window means nothing to pin. From a scroll: the rows are the last
   // render's, and a fling past them keeps the headings until the window
@@ -48,6 +54,7 @@ export function usePinnedHeadings(
     const next = each.map(({ height }, at) => {
       const layer = layers.current[at] ?? null;
       const tall = height ?? layer?.offsetHeight ?? 0;
+      talls.current[at] = tall || (talls.current[at] ?? 0);
       const frame = pinnedFrame(mounted, list.scrollTop + above, tall, (index) => each.slice(0, at + 1).some(({ heads }) => heads(index)));
       above += tall;
       const was = shown.current[at] ?? -1;
@@ -62,6 +69,8 @@ export function usePinnedHeadings(
       }
       return frame.first;
     });
+    const room = `${talls.current.reduce((sum, tall) => sum + tall, 0)}px`;
+    if (list.style.scrollPaddingTop !== room) list.style.scrollPaddingTop = room;
     setFirsts((before) => (before.length === next.length && next.every((first, at) => first === before[at]) ? before : next));
   });
   useLayoutEffect(() => {
