@@ -3,9 +3,12 @@
  * may be done now, what is running, and what the last cleanups came to — in
  * words, from the app's codes. Nothing here promises the bytes a cleanup
  * freed: a size of zero is no success of its own, the terminals' answers
- * are; what remains is what the core published, or unknown.
+ * are; what remains is what the core published, or unknown. An answer tells
+ * of its own terminal's history, never of the files on the disk: those are
+ * the remainder's to tell.
  */
-import type { HistoryCleanupState } from "../app/historyCleanupManager";
+import type { ClearOutcome, HistoryCleanupState } from "../app/historyCleanupManager";
+import { byCount, counted } from "./countWords";
 import type { StorageRead } from "./historyStorageView";
 
 export interface CleanupNote {
@@ -58,27 +61,7 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
       warn: true,
     });
   }
-  const clear = state.clear;
-  if (clear !== null) {
-    if (clear.open === 0) {
-      notes.push({ text: "No terminal was open: only files left behind were removed.", warn: false });
-    } else if (clear.notApplied > 0) {
-      notes.push({
-        text: `${clear.notApplied === 1 ? "1 terminal was" : `${clear.notApplied} terminals were`} busy and kept its history. Clear again to try.`,
-        warn: true,
-      });
-    } else if (clear.applied > 0) {
-      notes.push({ text: "Old history cleared.", warn: false });
-    } else {
-      notes.push({ text: "There was no old history on disk to clear.", warn: false });
-    }
-    if (clear.kept) {
-      notes.push({
-        text: "Some old history stays on disk: it sits behind lines kept only in memory.",
-        warn: false,
-      });
-    }
-  }
+  if (state.clear !== null) notes.push(...clearNotes(state.clear));
   // What remains: the size asked since, which counts what the core removed on
   // its own; until it comes, what the cleanup itself was told.
   const remainder = state.remainder;
@@ -87,7 +70,9 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   if (now === null && remainder?.kind === "unknown") {
     notes.push({ text: "What remains on disk is not known.", warn: true });
   }
-  if (stuck > 0) notes.push({ text: "Some files could not be removed.", warn: true });
+  if (stuck > 0) {
+    notes.push({ text: "Some history files are still on disk: they could not be removed.", warn: true });
+  }
   // Files waiting for a read are ordinary between cleanups; said only of one.
   if (remainder !== null && held > 0) {
     notes.push({ text: "Some files go once the reads still using them finish.", warn: false });
@@ -98,4 +83,36 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
     running: null,
     notes,
   };
+}
+
+/** What the terminals answered the last clear, a note for each answer given,
+ * with how many gave it: one's success never speaks for the others. */
+function clearNotes({ open, applied, notApplied, kept }: ClearOutcome): CleanupNote[] {
+  // None was open, or each closed before it answered: the counts do not tell
+  // which, so neither is said.
+  if (open === 0) return [{ text: "No terminal confirmed clearing its history.", warn: false }];
+  const notes: CleanupNote[] = [];
+  if (applied > 0) {
+    notes.push({ text: `Old history cleared from ${counted(applied, "terminal")}.`, warn: false });
+  }
+  if (notApplied > 0) {
+    const were = byCount(notApplied, "was", "were");
+    const their = byCount(notApplied, "its", "their");
+    notes.push({
+      text: `${counted(notApplied, "terminal")} ${were} busy and kept ${their} history. Try clearing again.`,
+      warn: true,
+    });
+  }
+  // It may have none on the disk, or have it behind lines in memory alone.
+  const nothing = open - applied - notApplied;
+  if (nothing > 0) {
+    notes.push({ text: `${counted(nothing, "terminal")} had nothing that could be cleared.`, warn: false });
+  }
+  if (kept) {
+    notes.push({
+      text: "Some old history stays on disk: it sits behind lines kept only in memory.",
+      warn: false,
+    });
+  }
+  return notes;
 }
