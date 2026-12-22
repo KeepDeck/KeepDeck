@@ -117,7 +117,7 @@ export function useTaskArtifacts(
     void artifactReads
       .list({ workspaceId })
       .then((rows) => {
-        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "read", artifacts: rows.map((row) => ({ id: row.id, title: row.title })) } });
+        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "read", artifacts: rows } });
       })
       .catch(() => {
         if (live) setArtifacts({ ws: workspaceId, registry: { kind: "failed" } });

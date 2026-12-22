@@ -1085,7 +1085,6 @@
   position: relative;
   width: min(900px, calc(100vw - 48px));
   height: min(780px, 88vh);
-  border-radius: var(--kd-radius-dialog);
 }
 
 /* The headings are headings for a reader, and the section's own type for
@@ -1589,6 +1588,40 @@
 .tasks__tag--artifact,
 .tasks__blocker--edit {
   padding-right: 0;
+}
+
+/* Its version and age, whole beside a title that gives way. */
+.tasks__artifact-version {
+  flex: none;
+  margin-left: 6px;
+  color: var(--kd-text-3);
+}
+
+/* What the text names and the task does not hold: under the attached, one
+   artifact to a line with its +. */
+.tasks__named {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.tasks__named-artifact {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.tasks__named-artifact > .tasks__link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks__named-artifact > .kd-btn {
+  flex: none;
 }
 
 /* A blocker in the open task: its ring on the first line, its key in the

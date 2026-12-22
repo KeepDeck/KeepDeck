@@ -5,7 +5,7 @@ import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
-import { heard } from "../../ipc/generated/tasks/feedExamples";
+import { details, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { SessionMention } from "../../ipc/history";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
@@ -2469,6 +2469,25 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Detach kd-tasks"]'), "Detach kd-tasks").click());
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-tasks" }] });
+  });
+
+  it("attaches what the text names, from the line that says so, and the line goes with it", async () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
+    const read = present(details.find((one) => one.life === 1 && one.version === 5 && one.task.id === "task-1"), "task-1's details").task;
+    const rig = boardRig({ task: async () => ({ life: 1, version: 5, rev: null, answer: { kind: "details", task: { ...read, body: "As kd-tasks has it." } } }) });
+    focus = on("task-1");
+    const { publish } = await shown(shownAt(1, 5), rig);
+    await flush();
+    const line = () => document.querySelector('[role="group"][aria-label="Named in the text"]');
+    expect(line()?.textContent).toContain("KeepDeck Tasks");
+    await act(async () => present(line()?.querySelector<HTMLButtonElement>('button[aria-label="Attach kd-tasks"]'), "its +").click());
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "addArtifact", id: "kd-tasks" }] }]);
+    expect(line()).not.toBeNull();
+    publish(shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-tasks"] } }))));
+    await flush();
+    expect(line()).toBeNull();
+    expect(document.querySelector(".tasks__tag--artifact")?.textContent).toContain("v1 · ");
   });
 
   it("attaches several from one window: two before the first answer, each row marked by the board alone", async () => {

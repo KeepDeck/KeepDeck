@@ -439,6 +439,7 @@ export function TaskDetail({
                       >
                         <span className="kd-two-lines">{artifact.title}</span>
                       </button>
+                      {artifact.version !== null && <span className="tasks__artifact-version">{artifact.version}</span>}
                       <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => takeOff("artifact", artifact.slug)} />
                     </span>
                   ))}
@@ -450,6 +451,21 @@ export function TaskDetail({
                         {view.attachEmpty.text}
                       </span>
                     )
+                  )}
+                  {view.named !== null && (
+                    <div className="tasks__named" role="group" aria-label={view.named.heading}>
+                      <span className="tasks__muted">{view.named.heading}</span>
+                      {view.named.artifacts.map((artifact) => (
+                        <span key={artifact.slug} className="tasks__named-artifact">
+                          <button type="button" className="tasks__link" title={artifact.openTitle} onClick={() => onOpenArtifact(view.id, artifact.slug)}>
+                            {artifact.title}
+                          </button>
+                          <Button variant="ghost" size="sm" label={artifact.attachLabel} onClick={() => void onPick(view.id, "artifact", artifact.slug, false)}>
+                            + {TASK_DETAIL_WORDS.attach}
+                          </Button>
+                        </span>
+                      ))}
+                    </div>
                   )}
                   {refusedIn("artifact")}
                 </dd>

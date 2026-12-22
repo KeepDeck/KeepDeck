@@ -39,8 +39,8 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 
-/** A registry read, with these published. */
-const published = (...artifacts: { id: string; title: string }[]): ArtifactsRegistry => ({ kind: "read", artifacts });
+/** A registry read, with these published: each once, at NOW. */
+const published = (...artifacts: { id: string; title: string }[]): ArtifactsRegistry => ({ kind: "read", artifacts: artifacts.map((one) => ({ versionCount: 1, updatedAt: NOW, ...one })) });
 
 /** How a test opens a task: what was read of it beyond the board's own
  * details, and the panel's own inputs. */
@@ -417,8 +417,8 @@ describe("the panel's artifacts and labels", () => {
     // The last life: task-5 carries kd-tasks and gone.
     const { panel } = lastOpened("task-5", { registry });
     expect(panel.artifacts).toEqual([
-      { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, className: "tasks__link", openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
-      { slug: "gone", title: "gone", known: false, className: "tasks__link tasks__link--gone", openTitle: "No longer published — gone", detachLabel: "Detach gone" },
+      { slug: "kd-tasks", title: "KeepDeck Tasks", version: "v1 · now", known: true, className: "tasks__link", openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
+      { slug: "gone", title: "gone", version: null, known: false, className: "tasks__link tasks__link--gone", openTitle: "No longer published — gone", detachLabel: "Detach gone" },
     ]);
     expect(panel.canAttach).toBe(true);
     expect(panel.palette("artifact").sections.map((section) => section.items.map((row) => [row.name, row.chosen]))).toEqual([
@@ -429,6 +429,30 @@ describe("the panel's artifacts and labels", () => {
     // Nothing published: said where the task has none, not beside its chips.
     expect(lastOpened("task-5", { registry: published() }).panel.attachEmpty).toBeNull();
     expect(lastOpened("task-2", { registry: published() }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this workspace yet" });
+  });
+
+  it("says the version and the age of an attached one", () => {
+    const registry: ArtifactsRegistry = { kind: "read", artifacts: [{ id: "kd-tasks", title: "KeepDeck Tasks", versionCount: 3, updatedAt: NOW - 90 * 60_000 }] };
+    expect(lastOpened("task-5", { registry }).panel.artifacts.map(({ version }) => version)).toEqual(["v3 · 1h ago", null]);
+  });
+
+  it("offers what the brief or a comment names and the task does not hold, and nothing no longer published", () => {
+    const registry = published({ id: "auth-flow", title: "The flow" }, { id: "kd-tasks", title: "KeepDeck Tasks" }, { id: "limits", title: "Limits" });
+    const comments: TaskComment[] = [{ n: 1, at: 1, from: "lead", body: "And `limits`, by auth-flow." }];
+    const named = (fields: Partial<TaskDetails>) => read(fields, { registry }).named;
+    expect(named({ body: "See kd-tasks and old-plan.", comments })).toEqual({
+      heading: "Named in the text",
+      artifacts: [
+        { slug: "kd-tasks", title: "KeepDeck Tasks", openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", attachLabel: "Attach kd-tasks" },
+        { slug: "limits", title: "Limits", openTitle: "Open in the browser — Limits (limits)", attachLabel: "Attach limits" },
+        { slug: "auth-flow", title: "The flow", openTitle: "Open in the browser — The flow (auth-flow)", attachLabel: "Attach auth-flow" },
+      ],
+    });
+    expect(named({ body: "The limits." })).toBeNull();
+    // Task-5 holds kd-tasks already, and the deleted "gone".
+    const held = present(taskByKey(lastOpened("task-5").board, "task-5"), "task-5").head;
+    const details: TaskDetails = { uid: held.uid, id: "task-5", body: "See kd-tasks, `gone` and auth-flow.", bodyV: 1, comments: [], briefs: [], log: [], handIn: null };
+    expect(lastOpened("task-5", { registry, details }).panel.named?.artifacts.map(({ slug }) => slug)).toEqual(["auth-flow"]);
   });
 
   it("with the feature off says so, and does not call an attached artifact unpublished", () => {

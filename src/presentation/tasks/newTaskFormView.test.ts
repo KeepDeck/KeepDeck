@@ -78,7 +78,7 @@ describe("the new-task form over what the board publishes", () => {
 
   it("shows a kept draft without what the board does not take now, and says so under the field", () => {
     const { board } = heldAt(3, 4);
-    const registry: ArtifactsRegistry = { kind: "read", artifacts: [{ id: "plan", title: "The plan" }] };
+    const registry: ArtifactsRegistry = { kind: "read", artifacts: [{ id: "plan", title: "The plan", versionCount: 1, updatedAt: 0 }] };
     const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, registry);
     const whole = { ...IN_EPIC, title: "Fix the index", assignee: "impl-1", blockedBy: ["task-1"], artifacts: ["plan"] };
     expect(view.read(whole)).toEqual({ draft: whole, leftOut: {} });
@@ -138,7 +138,7 @@ describe("the new-task form over what the board publishes", () => {
   describe("the labels, the blockers and the artifacts of a task not made yet", () => {
     // Life 3 at 4: task-1 is under the epic task-6, task-4 and task-5 under none.
     const { board } = heldAt(3, 4);
-    const registry: ArtifactsRegistry = { kind: "read", artifacts: [{ id: "kd-tasks", title: "KeepDeck Tasks" }, { id: "plan", title: "The plan" }] };
+    const registry: ArtifactsRegistry = { kind: "read", artifacts: [{ id: "kd-tasks", title: "KeepDeck Tasks", versionCount: 1, updatedAt: 0 }, { id: "plan", title: "The plan", versionCount: 1, updatedAt: 0 }] };
     const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, registry);
     const shape = (sections: readonly { title: string; items: readonly { value: string; chosen?: boolean }[] }[]) =>
       sections.map((section) => [section.title, ...section.items.map((row) => `${row.value}${row.chosen ? "*" : ""}`)]);

@@ -11,7 +11,9 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
+import { versionWords } from "../artifacts/rowMeta";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
+import { artifactsNamedIn } from "./artifactsNamed";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
 import { agentOn } from "./holderView";
@@ -182,7 +184,19 @@ export interface TaskDetailView {
   copies: CopyRow[];
   /** Attached artifacts, titled when the registry knows them; a slug the
    * registry no longer holds is still shown — the task said so. */
-  artifacts: { slug: string; title: string; known: boolean; className: string; openTitle: string; detachLabel: string }[];
+  artifacts: {
+    slug: string;
+    title: string;
+    /** Its version and age; null for one the registry does not know. */
+    version: string | null;
+    known: boolean;
+    className: string;
+    openTitle: string;
+    detachLabel: string;
+  }[];
+  /** What the brief and the comments name of the workspace's artifacts and
+   * the task does not hold, each to be opened or attached; null with none. */
+  named: { heading: string; artifacts: { slug: string; title: string; openTitle: string; attachLabel: string }[] } | null;
   /** The task's labels, each with the name of its × . */
   labels: { label: string; removeLabel: string }[];
   /** Whether the board has said what the task could be linked to. */
@@ -304,6 +318,8 @@ export const TASK_DETAIL_WORDS = {
   openEpic: (id: string) => `Open the epic ${id}`,
   detachEpic: (id: string) => `Take out of the epic ${id}`,
   addArtifact: "Attach an artifact",
+  attach: "Attach",
+  namedInText: "Named in the text",
   openArtifact: "Open in the browser",
   artifactGone: "No longer published",
   noArtifacts: "Nothing published in this workspace yet",
@@ -364,10 +380,12 @@ function handInOf(
   return { place: handIn.then === null ? "head" : "props", words: handInWords(handIn, closedAt, now) };
 }
 
-/** An artifact as the registry lists it — the two facts a task needs. */
+/** An artifact as the registry lists it — the facts a task needs. */
 export interface ArtifactRef {
   id: string;
   title: string;
+  versionCount: number;
+  updatedAt: number;
 }
 
 /** The workspace's artifacts registry as the page has it: switched off, its
@@ -445,6 +463,7 @@ export function taskDetailViewOf(
     ready: message !== null,
   });
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
+  const named = artifactsNamedIn([body ?? "", ...(comments ?? []).map((comment) => comment.body)].join("\n"), attachable);
   return {
     id: task.id,
     readRefusal: read.refused === null ? null : notReadWords(read.refused, PERSON),
@@ -516,6 +535,7 @@ export function taskDetailViewOf(
       return {
         slug,
         title: known?.title ?? slug,
+        version: known === undefined ? null : versionWords(known, now),
         known: known !== undefined,
         // Struck where it is gone; a registry not read does not know.
         className: registry.kind === "read" && known === undefined ? "tasks__link tasks__link--gone" : "tasks__link",
@@ -523,6 +543,18 @@ export function taskDetailViewOf(
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };
     }),
+    named:
+      named.length === 0
+        ? null
+        : {
+            heading: TASK_DETAIL_WORDS.namedInText,
+            artifacts: named.map((artifact) => ({
+              slug: artifact.id,
+              title: artifact.title,
+              openTitle: artifactTitle(registry.kind, artifact.id, artifact),
+              attachLabel: `${TASK_DETAIL_WORDS.attach} ${artifact.id}`,
+            })),
+          },
     linksRead: read.links !== null,
     canAttach: attachable.length > 0,
     attachEmpty: attachEmptyOf(registry, task.artifacts),
