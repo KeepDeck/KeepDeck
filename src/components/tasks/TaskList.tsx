@@ -270,11 +270,7 @@ export function TaskRowLine({
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
-      {line.team !== null && (
-        <span className="tasks__row-team kd-one-line" title={line.team}>
-          {line.team}
-        </span>
-      )}
+      {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
       {line.epic && <EpicChip text={line.epic.chip} />}
       <span className="tasks__row-text">
         <span className="tasks__row-title" dir="auto">

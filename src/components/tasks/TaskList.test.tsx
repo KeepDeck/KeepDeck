@@ -89,15 +89,14 @@ describe("TaskList", () => {
     expect(host.querySelector(".tasks__list-pinned .tasks__group-label")?.textContent).toBe("Blocked");
   });
 
-  it("names a row's team where the list has several, the name whole in its tip", () => {
+  it("names a row's team where the list has several, the name whole", () => {
     const { board } = heldAt(4, 27);
     const teams = [{ id: "team-1", name: "api" }, { id: "team-2", name: "kimi-parity-extra-usage-and-booster-wallet" }];
     const tasks = Object.values(board.tasks).filter((task) => ["task-1", "task-6"].includes(task.head.id));
     const drawnBy = (shown: typeof teams) => drawn({ tasks: tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), board }, {}, null, shown);
     drawnBy(teams);
     const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-team")];
-    expect(new Set(names.map((name) => name.title))).toEqual(new Set(teams.map((team) => team.name)));
-    for (const name of names) expect(name.textContent).toBe(name.title);
+    expect(new Set(names.map((name) => name.textContent))).toEqual(new Set(teams.map((team) => team.name)));
     drawnBy(teams.slice(0, 1));
     expect(host.querySelector(".tasks__row-team")).toBeNull();
   });

@@ -655,11 +655,12 @@
 }
 
 /* Whose the task is, where the list has several teams: a column of its own
-   width, so the titles beside it start on one line; the name whole is its
-   tip. */
+   width, so the titles beside it start on one line. The name is whole, on as
+   many lines as it takes. */
 .tasks__row-team {
   flex: none;
-  width: 76px;
+  width: 120px;
+  overflow-wrap: anywhere;
   color: var(--tasks-row-quiet, var(--kd-text-3));
   font-size: var(--kd-font-small);
 }
