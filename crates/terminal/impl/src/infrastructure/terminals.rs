@@ -54,6 +54,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 
@@ -75,7 +76,7 @@ use crate::domain::metrics::CellMetrics;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
-use crate::domain::terminal::{self, Event, FreezeBy, Frozen, Grid, PtyWriter};
+use crate::domain::terminal::{self, Event, FreezeBy, Frozen, Grid, PtyWriter, Waits};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Metrics};
 use serde::Serialize;
@@ -156,12 +157,14 @@ pub struct Terminals {
     gesture: Runner,
 }
 
-/// What every feeder is given alike: the theme its screen is shown in, the
-/// histories' packer, the outlet, the clipboard, where the views are shown,
+/// What every feeder is given alike: the theme its screen is shown in, how
+/// long its terminal waits and its cursor's blink stays, the histories' packer, the outlet, the clipboard, where the views are shown,
 /// and the flag the app's closing sets.
 #[derive(Clone)]
 struct Common {
     theme: TerminalTheme,
+    waits: Waits,
+    blink: Duration,
     packer: Arc<Packer>,
     out: Outs,
     clipboard: Arc<dyn Clipboard>,
@@ -255,14 +258,17 @@ impl Credit {
 impl Terminals {
     /// No terminal yet, and no display: a Frame goes nowhere until one is
     /// attached. Each screen opened in `theme`'s colours with `history`
-    /// rows of history, its program's texts for the clipboard written to
-    /// `clipboard`. `out` is called on a feeder's thread, for that terminal
+    /// rows of history, each terminal waiting as `waits` says and its
+    /// cursor shown and hidden for `blink` each, its program's texts for the
+    /// clipboard written to `clipboard`. `out` is called on a feeder's thread, for that terminal
     /// — a released one's too, until its feeder has read what came before
     /// the release: it must not block. Starts the history's packer; an
     /// error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
+        waits: Waits,
+        blink: Duration,
         clipboard: Arc<dyn Clipboard>,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
@@ -290,6 +296,8 @@ impl Terminals {
             table,
             common: Common {
                 theme,
+                waits,
+                blink,
                 packer: Arc::new(Packer::start()?),
                 out: Arc::new(out),
                 clipboard,

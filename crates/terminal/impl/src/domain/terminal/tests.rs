@@ -2,6 +2,13 @@ use super::*;
 use crate::domain::theme::Rgba;
 use keepdeck_fsm::Work;
 
+/// What a terminal here is told to wait: none of the app's own values.
+const GIVEN: Waits = Waits {
+    hold: Duration::from_secs(1),
+    settle: Duration::from_secs(2),
+    input: Duration::from_secs(3),
+};
+
 const START: Grid = Grid { cols: 80, rows: 24 };
 const WIDE: Grid = Grid {
     cols: 120,
@@ -67,7 +74,7 @@ fn hold(terminal: &Terminal) -> Option<Hold> {
 fn hold_timer(terminal: &Terminal) -> Option<Attempt> {
     work(terminal).into_iter().find_map(|work| match work {
         Work::After(delay, Event::HoldOver(attempt)) => {
-            assert_eq!(delay, HOLD, "an update is held for HOLD");
+            assert_eq!(delay, GIVEN.hold, "how long an update is held");
             Some(attempt)
         }
         _ => None,
@@ -78,7 +85,7 @@ fn hold_timer(terminal: &Terminal) -> Option<Attempt> {
 fn settle_timer(terminal: &Terminal) -> Option<Attempt> {
     work(terminal).into_iter().find_map(|work| match work {
         Work::After(delay, Event::Settled(attempt)) => {
-            assert_eq!(delay, SETTLE, "a size waits for SETTLE");
+            assert_eq!(delay, GIVEN.settle, "how long a size waits");
             Some(attempt)
         }
         _ => None,
@@ -88,7 +95,7 @@ fn settle_timer(terminal: &Terminal) -> Option<Attempt> {
 /// A terminal whose program has spoken, and that the deck's input no
 /// longer waits for.
 fn started() -> Terminal {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, output(1));
     on(&mut terminal, Event::Ready);
     terminal
@@ -96,7 +103,7 @@ fn started() -> Terminal {
 
 /// A terminal holding an update opened by a piece that ended with it.
 fn held() -> Terminal {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, opening(10));
     terminal
 }
@@ -269,7 +276,7 @@ fn a_late_timeout_changes_nothing() {
 
 #[test]
 fn a_resize_waits_for_quiet_and_the_screen_keeps_its_size_meanwhile() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     assert_eq!(on(&mut terminal, Event::Resized(WIDE)), []);
     assert!(settle_timer(&terminal).is_some(), "the size waits");
 
@@ -281,7 +288,7 @@ fn a_resize_waits_for_quiet_and_the_screen_keeps_its_size_meanwhile() {
 
 #[test]
 fn each_resize_restarts_the_wait() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Resized(WIDE));
     let first = settle_timer(&terminal).expect("a wait runs");
     on(&mut terminal, Event::Resized(NARROW));
@@ -300,7 +307,7 @@ fn each_resize_restarts_the_wait() {
 
 #[test]
 fn quiet_gives_the_screen_and_the_pty_the_size_together() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Resized(WIDE));
     let attempt = settle_timer(&terminal).expect("a wait runs");
     assert_eq!(
@@ -324,7 +331,7 @@ fn quiet_gives_the_screen_and_the_pty_the_size_together() {
 fn a_size_back_before_quiet_leaves_the_screen_and_the_pty_as_they_are() {
     // The screen never stood at a size its program did not hear: rows the
     // program fills at its width have nothing to wrap into the next row.
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Resized(NARROW));
     let first = settle_timer(&terminal).expect("a wait runs");
     assert_eq!(on(&mut terminal, Event::Resized(START)), []);
@@ -340,7 +347,7 @@ fn a_size_back_before_quiet_leaves_the_screen_and_the_pty_as_they_are() {
 
 #[test]
 fn a_late_wait_changes_nothing() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Resized(WIDE));
     let first = settle_timer(&terminal).expect("a wait runs");
     on(&mut terminal, Event::Resized(NARROW));
@@ -376,7 +383,7 @@ fn an_exit_gives_the_screen_the_size_waiting_and_keeps_the_hold() {
 
 #[test]
 fn after_an_exit_a_resize_shows_and_waits_for_nothing() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Exited);
     assert_eq!(
         on(&mut terminal, Event::Resized(WIDE)),
@@ -555,7 +562,7 @@ fn an_exit_while_frozen_keeps_the_size_remembered() {
 
 #[test]
 fn a_second_exit_changes_nothing() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     on(&mut terminal, Event::Exited);
     let before = terminal;
     assert_eq!(on(&mut terminal, Event::Exited), []);
@@ -603,7 +610,7 @@ fn a_released_terminal_takes_no_event() {
 
 #[test]
 fn whether_an_update_is_held_is_the_terminal_s_fact() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     assert!(!terminal.holds());
     on(&mut terminal, opening(10));
     assert!(terminal.holds());
@@ -678,8 +685,8 @@ fn work_owes_the_hold_and_the_wait_and_nothing_once_released() {
     assert_eq!(
         work(&terminal),
         Owed::nothing()
-            .after(HOLD, Event::HoldOver(open))
-            .after(SETTLE, Event::Settled(waited))
+            .after(GIVEN.hold, Event::HoldOver(open))
+            .after(GIVEN.settle, Event::Settled(waited))
     );
     on(&mut terminal, Event::Release);
     assert_eq!(work(&terminal), Owed::nothing());
@@ -718,22 +725,22 @@ fn setup_gives_the_grid_the_history_the_palette_and_the_panes_options() {
 
 #[test]
 fn the_programs_first_bytes_say_it_is_launched_once_before_what_they_ask() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     assert_eq!(on(&mut terminal, output(0)), [Effect::Show], "no bytes yet");
     assert_eq!(on(&mut terminal, output(5)), [Effect::Spoke, Effect::Show]);
     assert_eq!(on(&mut terminal, output(5)), [Effect::Show], "once");
     // Its first bytes the start of an update held: launched all the same.
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     assert_eq!(on(&mut terminal, inside(10)), [Effect::Spoke]);
     assert_eq!(on(&mut terminal, closing(10)), [Effect::Show]);
 }
 
 #[test]
 fn the_decks_input_waits_for_the_program_to_read_input_and_the_persons_never_does() {
-    let mut terminal = Terminal::new(START);
+    let mut terminal = Terminal::new(START, GIVEN);
     assert_eq!(
         work(&terminal),
-        Owed::nothing().after(INPUT_SETTLE, Event::Ready),
+        Owed::nothing().after(GIVEN.input, Event::Ready),
         "the wait runs from the open"
     );
     let deck = Event::Input(Writer::Deck);

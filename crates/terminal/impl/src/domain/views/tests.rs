@@ -8,6 +8,8 @@ use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
 use crate::domain::pointer::{Action, Button};
 use crate::domain::routes::{self, Routes};
 
+/// How long a blinking cursor stays shown here: not the app's own value.
+const PHASE: Duration = Duration::from_secs(1);
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const TALL: Grid = Grid { cols: 80, rows: 40 };
 const V: ViewId = ViewId(1);
@@ -129,7 +131,7 @@ fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
 /// A terminal of `size` no view shows yet, the display's metrics known,
 /// its scrollbars beside the grid: shown always, they owe no fade.
 fn measured(size: Grid) -> Views {
-    let mut state = Views::new(size);
+    let mut state = Views::new(size, PHASE);
     on(&mut state, Event::Metrics(METRICS));
     on(&mut state, Event::Scroller(ScrollerStyle::Legacy));
     state
@@ -185,7 +187,7 @@ fn scrolled_v() -> Views {
 
 #[test]
 fn a_new_view_follows_the_newest_output() {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, PHASE);
     on(&mut views, Event::Metrics(METRICS));
     let effects = on(
         &mut views,
@@ -217,7 +219,7 @@ fn a_new_view_follows_the_newest_output() {
 
 #[test]
 fn a_terminal_no_view_shows_draws_nothing() {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, PHASE);
     assert!(on(&mut views, changed()).is_empty(), "no view yet");
     let mut views = showing(&[V]);
     assert!(on(&mut views, laid(Vec::new())).is_empty());
@@ -304,7 +306,7 @@ fn each_view_is_drawn_at_its_own_width() {
 
 #[test]
 fn a_view_is_shown_once_the_display_s_cell_is_known_and_sizes_the_terminal_then() {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, PHASE);
     on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
     assert!(
         on(&mut views, laid(vec![(V, TALL)])).is_empty(),
@@ -895,7 +897,7 @@ fn a_wheel_over_a_hidden_view_or_with_no_metrics_turns_nothing() {
         mods: Mods::default(),
         at: ms(1),
     };
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, PHASE);
     on(&mut views, laid(vec![(V, SIZE)]));
     assert!(on(&mut views, wheel.clone()).is_empty(), "no metrics");
     let mut views = showing(&[V]);
@@ -1101,7 +1103,7 @@ fn eviction_keeps_the_line_read_until_it_goes_then_the_oldest_held() {
 fn a_gliding_view_is_seated_where_it_stands_when_the_screen_changes() {
     const SMALL: Grid = Grid { cols: 4, rows: 2 };
     let mut em = twenty(30);
-    let mut views = Views::new(SMALL);
+    let mut views = Views::new(SMALL, PHASE);
     on(&mut views, Event::Metrics(METRICS));
     let effects = on(
         &mut views,
@@ -1450,7 +1452,7 @@ fn shift_page_keys_page_a_view_by_its_rows_less_one() {
     let effects = on(&mut views, page(Page::Down));
     assert_eq!(draw_of(&effects, V).by, 23.0 * ROW_PT);
     // No cell known yet: no row to page by.
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, PHASE);
     on(&mut views, laid(vec![(V, SIZE)]));
     assert!(on(&mut views, page(Page::Up)).is_empty());
 }
@@ -1459,7 +1461,7 @@ fn shift_page_keys_page_a_view_by_its_rows_less_one() {
 fn blink_timer(views: &Views) -> Option<Attempt> {
     work(views).into_iter().find_map(|work| match work {
         Work::After(delay, Event::Blinked(attempt)) => {
-            assert_eq!(delay, BLINK, "the cursor blinks every BLINK");
+            assert_eq!(delay, PHASE, "how long the cursor stays as it is");
             Some(attempt)
         }
         _ => None,
