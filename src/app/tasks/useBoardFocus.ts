@@ -96,8 +96,8 @@ export function useFocusCarried(
   listItems: readonly ListItem[],
   openId: string | null,
 ): (event: KeyboardEvent<HTMLElement>) => void {
-  // The list as the open task's row was last in it: where to look for the
-  // nearest once it is gone.
+  // The list as the open task's row last had its own place in it: where to
+  // look for the nearest once it is gone.
   const seen = useRef(listItems);
   const how = (): FocusHow => ({ preventScroll: true, ...(byKey.current !== undefined && { focusVisible: byKey.current }) });
   const focusRow = (key: string) => setRowFocus({ key, how: how() });
@@ -111,7 +111,7 @@ export function useFocusCarried(
       else if (carry(box, ask.target)) owed.current = null;
       else ask.waits = true;
     }
-    if (openId === null || listItems.some((item) => item.key === openId)) seen.current = listItems;
+    if (openId === null || listItems.some((item) => item.kind === "row" && item.key === openId && item.mark === null)) seen.current = listItems;
   });
 
   /** Whether `target` was on the page, and has the keyboard. */

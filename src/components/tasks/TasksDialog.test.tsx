@@ -413,6 +413,45 @@ describe("TasksDialog", () => {
     expect(document.querySelector('[data-item-focus="task-2"]')).toBeNull();
   });
 
+  describe("closing a card whose task left its place in the list", () => {
+    /** Ten more in To do, every other one labelled "ui". */
+    const board = (version: number, moved?: TaskView["head"]["status"]) =>
+      shownWith(1, version, (tasks) => {
+        const [one] = tasks;
+        const more = Array.from({ length: 10 }, (_, n) => ({ ...one, head: { ...one.head, id: `task-${20 + n}`, uid: `uid-${20 + n}`, title: `Part ${n}`, labels: n % 2 === 0 ? [] : ["ui"], ...(n === 4 && moved && { status: moved }) } }));
+        return [...tasks, ...more];
+      });
+    const keys = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__row-open")).map((row) => present(row.dataset.itemFocus, "its key"));
+    const close = async () => {
+      escapeOn(present(document.activeElement, "the focus"));
+      await flush();
+      await flush();
+      return document.activeElement instanceof HTMLElement ? document.activeElement.dataset.itemFocus : undefined;
+    };
+
+    it("puts the keyboard on the row next to where it was, not to where it was drawn as the open one", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 4").click());
+      await flush();
+      const before = keys();
+      publish(board(11, "cancelled"));
+      await flush();
+      expect(document.querySelector('[data-item-focus="task-24"] .tasks__row-now')).not.toBeNull();
+      expect(await close()).toBe(before[before.indexOf("task-24") + 1]);
+    });
+
+    it("the same when a filter leaves the task out", async () => {
+      await shown(board(9));
+      act(() => rowOpen("Part 4").click());
+      await flush();
+      const before = keys();
+      act(() => present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label").click());
+      await flush();
+      const left = keys().filter((key) => key !== "task-24");
+      expect(await close()).toBe(before.slice(before.indexOf("task-24")).find((key) => left.includes(key)));
+    });
+  });
+
   it("keeps the keyboard on the side where the person is: the list, a row, its card, and back", async () => {
     const rig = boardRig();
     const { render } = await shown(shownAt(1, 9), rig);
