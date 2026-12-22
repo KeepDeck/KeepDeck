@@ -1463,6 +1463,60 @@ fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
     }
 }
 
+/// A slot let go wakes A's write, and a read a person waits for takes it
+/// before A handles the wake. The write, taken again as decided or decided on
+/// anew, finds no room and waits on where it did: that turn does not give its
+/// request up, and the next slot is A's, ahead of the other terminal's.
+#[test]
+fn a_write_woken_whose_slot_a_visible_read_took_keeps_its_place() {
+    for anew in [false, true] {
+        let mut waiting = write_waiting();
+        a_write_at_the_head(&mut waiting);
+        let WriteWaiting {
+            feeder,
+            inbound,
+            packer,
+            held,
+            woken,
+            ..
+        } = &mut waiting;
+        if anew {
+            feeder.window_facts_changed();
+        }
+        unlooked(feeder);
+        drop(held.remove(0));
+        let read = packer.reserve(PACKER_OF_ALL, Kind::Read, 1, WaitPriority::Visible);
+        assert!(read.is_some(), "the read takes the slot A was woken for");
+
+        woken_alone(feeder, inbound);
+        assert_eq!(
+            feeder.window.timers.next().is_none(),
+            anew,
+            "the facts looked at only to decide anew"
+        );
+        assert!(
+            packer.is_waiting(feeder.sender, Kind::Write),
+            "A's request still in the queue, anew {anew}"
+        );
+        assert!(
+            matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+            "the write waits on, anew {anew}, not {:?}",
+            feeder.spilling.phase()
+        );
+
+        // Given up and asked for again, it would wait behind the other's.
+        drop(read);
+        assert!(
+            woken.try_recv().is_err(),
+            "the other's request waits behind, anew {anew}"
+        );
+        assert!(
+            pump(feeder, inbound).1,
+            "A's write woken again and admitted, anew {anew}"
+        );
+    }
+}
+
 /// The body gone from VT, with the feeder not told as it always is: VT gives
 /// no job for it, and the policy decides anew in the next turn.
 #[test]
