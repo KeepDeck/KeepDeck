@@ -157,7 +157,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     since: {
-      title: `What changed on the team's board since a mark: the tasks touched since then, as task.list rows, each with what changed — changed.new (made since), changed.comments (how many it gained), changed.fields (what its log says moved). The mark is a rev — every task answer carries the board's, exact — or a time (ISO 8601, "2026-10-06T10:00"), which counts a task changed at that moment as changed. ${MORE_NOTE}`,
+      title: `What changed on the team's board since a mark: the tasks touched since then, as task.list rows, each with what changed — changed.new (made since), changed.comments (how many it gained), changed.fields (what its log says moved). The mark is a rev — every task answer carries the board's, exact — or a time (ISO 8601, "2026-10-06T10:00Z" — the updated of any answer is one), which counts a task changed at that moment as changed. ${MORE_NOTE}`,
       args: {
         since: "A rev from an earlier answer, or an ISO time",
       },

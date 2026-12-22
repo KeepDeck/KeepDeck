@@ -40,8 +40,9 @@ describe("the task board, on the host", () => {
     return recordOf(result.value, "the answer");
   }
   /** That a command was refused. */
-  function refused(result: Answer): void {
+  function refused(result: Answer): string {
     if (result.ok) throw new Error(`carried out: ${JSON.stringify(result.value)}`);
+    return result.error.message;
   }
   /** Put a task on the board; its id. */
   async function create(ask: Ask, args: RawArgs): Promise<string> {
@@ -337,6 +338,24 @@ describe("the task board, on the host", () => {
     expect(await get(theirs, closed)).toMatchObject({ status: "cancelled" });
   });
 
+  it("work is handed in with its comment in one call, read from there on, and a list's filter naming nobody is refused", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const id = await create(lead, { title: "Profile the startup", assignee: "impl-1" });
+    await move(impl, id, "in-progress");
+    expect(answered(await impl("task.update", { id, comment: "Halfway." }))).toMatchObject({ changed: [], comment: 1, status: "in-progress" });
+    // Refused whole: the comment is not left behind.
+    refused(await impl("task.update", { id, status: "done", comment: "Done." }));
+    expect(answered(await impl("task.update", { id, status: "review", comment: "Ready." }))).toMatchObject({ changed: ["status"], comment: 2, status: "review" });
+    const read = answered(await lead("task.history", { id, kind: "comments", after: 1 }));
+    expect(read).toMatchObject({ comments: [{ n: 2, from: "impl-1", body: "Ready." }], more: { comments: 2 } });
+    expect(recordsOf(read.comments, "the comments")).toHaveLength(1);
+
+    expect(answered(await lead("task.list", { status: "review", assignee: "impl-1" }))).toMatchObject({ count: 1 });
+    expect(refused(await lead("task.list", { status: "review", assignee: "impl-9" }))).toContain('no "impl-9" on this team');
+    expect(refused(await lead("task.list", { status: "review", parent: id }))).toContain("not an epic");
+  });
+
   it("a task keeps its thread and its past: comments in order, every change in its log, each brief it had, and what changed since a mark", async () => {
     const d = await open();
     const { lead, impl } = await team(d);
@@ -367,6 +386,10 @@ describe("the task board, on the host", () => {
     // What changed since the mark: this task, and nothing else.
     const since = recordsOf(answered(await lead("task.since", { since: String(mark) })).tasks, "what changed");
     expect(since).toEqual([expect.objectContaining({ id, changed: expect.objectContaining({ comments: 2 }) })]);
+    // The time an answer gives is a mark too, and holds the task it is of.
+    const { updated } = await get(lead, id);
+    const from = recordsOf(answered(await lead("task.since", { since: String(updated) })).tasks, "what changed since its time");
+    expect(from.map((task) => task.id)).toContain(id);
     // Found by the words of its thread.
     const hits = recordsOf(answered(await lead("task.search", { query: "tokenizer" })).hits, "the hits");
     expect(hits).toEqual([expect.objectContaining({ id, matched: "comment 1" })]);

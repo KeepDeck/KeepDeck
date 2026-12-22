@@ -31,6 +31,8 @@ describe("the board's answers to agents, on the host", () => {
 
   /** Answer keys that hold a time. */
   const TIMES = new Set(["at", "created", "updated"]);
+  /** The one form a time is answered in; any other stays to be seen. */
+  const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
   /** `value` with its times and team ids written as what they stand for. */
   function steady(value: unknown, teams: Map<string, string>): unknown {
@@ -38,7 +40,7 @@ describe("the board's answers to agents, on the host", () => {
     if (Array.isArray(value)) return value.map((item) => steady(item, teams));
     if (typeof value === "object" && value !== null) {
       return Object.fromEntries(
-        Object.entries(value).map(([key, field]) => [key, TIMES.has(key) && typeof field === "number" ? "<time>" : steady(field, teams)]),
+        Object.entries(value).map(([key, field]) => [key, TIMES.has(key) && typeof field === "string" && TIME.test(field) ? "<time>" : steady(field, teams)]),
       );
     }
     return value;

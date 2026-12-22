@@ -52,7 +52,7 @@ A task's past, one kind at a time: its change log (who moved what, when — a br
 - after (number): For the comments: only those after this one, by its number n — what you have read already stays out
 
 ## task_since
-What changed on the team's board since a mark: the tasks touched since then, as task.list rows, each with what changed — changed.new (made since), changed.comments (how many it gained), changed.fields (what its log says moved). The mark is a rev — every task answer carries the board's, exact — or a time (ISO 8601, "2026-10-06T10:00"), which counts a task changed at that moment as changed. `more` counts what is left for task.history: comments, the change log, earlier briefs
+What changed on the team's board since a mark: the tasks touched since then, as task.list rows, each with what changed — changed.new (made since), changed.comments (how many it gained), changed.fields (what its log says moved). The mark is a rev — every task answer carries the board's, exact — or a time (ISO 8601, "2026-10-06T10:00Z" — the updated of any answer is one), which counts a task changed at that moment as changed. `more` counts what is left for task.history: comments, the change log, earlier briefs
 - since (string, required): A rev from an earlier answer, or an ISO time
 
 ## task_brief

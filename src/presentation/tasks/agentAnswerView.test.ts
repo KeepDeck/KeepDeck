@@ -5,7 +5,7 @@ import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Since } from "../../ipc/generated/tasks/Since";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { recordsOf } from "../../testing/values.test-support";
-import { briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, handedAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
+import { timeAnswer, briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, handedAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
 
 const more = { comments: 0, history: 1, briefVersions: 0 };
 const row: Row = {
@@ -32,6 +32,12 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(Object.keys(rowAnswer(epic))).toEqual(["id", "title", "kind", "progress", ...ROW_KEYS.slice(2)]);
     expect(Object.keys(rowAnswer({ ...row, kind: "task", parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
     expect(listAnswer([row])).toEqual({ count: 1, tasks: [rowAnswer(row)] });
+  });
+
+  it("says a moment in ISO 8601, UTC, to the second and never after it", () => {
+    expect(timeAnswer(Date.UTC(2026, 11, 22, 2, 38, 55, 999))).toBe("2026-12-22T02:38:55Z");
+    expect(timeAnswer(Date.UTC(2026, 11, 22, 2, 38, 55))).toBe("2026-12-22T02:38:55Z");
+    expect(rowAnswer({ ...row, updated: 61_500 }).updated).toBe("1970-01-01T00:01:01Z");
   });
 
   it("names a copy's source by its key, gone, or nothing, and keeps a task's thread only where the board gave it", () => {
@@ -63,6 +69,8 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(fullAnswer({ ...full, copiedFrom: { kind: "gone" } }).copiedFrom).toBe("gone");
     expect(fullAnswer({ ...full, copiedFrom: null }).copiedFrom).toBeNull();
     expect(fullAnswer(full)).not.toHaveProperty("comments");
+    const told = fullAnswer({ ...full, created: 1_000, updated: 2_000, comments: [{ n: 1, at: 1_500, from: "lead", body: "Hi" }] });
+    expect(told).toMatchObject({ created: "1970-01-01T00:00:01Z", updated: "1970-01-01T00:00:02Z", comments: [{ at: "1970-01-01T00:00:01Z" }] });
     expect(Object.keys(fullAnswer({ ...full, comments: [] }))).toEqual([
       "id", "teamId", "kind", "title", "body", "bodyV", "status", "priority", "assignee", "author", "artifacts", "labels", "created", "updated",
       "parent", "comments", "more", "blockedBy", "issuable", "blockers", "unblocks", "copiedFrom", "copies",
@@ -71,7 +79,9 @@ describe("an agent's answer from what the board's machine answers", () => {
 
   it("says a task's past without the kind the board tags it with", () => {
     const log = [{ at: 1, from: "lead", field: "status" as const, was: "todo", now: "done" }];
-    expect(pastAnswer({ kind: "log", id: "task-1", log, more })).toEqual({ id: "task-1", log, more });
+    expect(pastAnswer({ kind: "log", id: "task-1", log, more })).toEqual({ id: "task-1", log: [{ ...log[0], at: "1970-01-01T00:00:00Z" }], more });
+    const comments = [{ n: 1, at: 1_000, from: "lead", body: "Hi" }];
+    expect(pastAnswer({ kind: "comments", id: "task-1", comments, more })).toEqual({ id: "task-1", comments: [{ ...comments[0], at: "1970-01-01T00:00:01Z" }], more });
     expect(pastAnswer({ kind: "briefs", id: "task-1", current: 2, briefs: [{ v: 1, body: "" }], more })).toEqual({ id: "task-1", current: 2, briefs: [{ v: 1, body: "" }], more });
   });
 
