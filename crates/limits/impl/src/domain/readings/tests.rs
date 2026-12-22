@@ -257,7 +257,10 @@ fn a_limit_filed_under_another_meter_goes_on_as_one() {
     let sent = |at, windows: &[(Option<&str>, f64)]| Claim { known: Some(account(at, windows)), ..claim(at, 0.0) };
     let mut live = Run::begun(vec![]);
     live.claimed(sent(ago(20), &[(old, 40.0)]));
-    let (handed, said) = told(&live.claimed(sent(ago(10), &[(new, 41.0)])));
+    let effects = live.claimed(sent(ago(10), &[(new, 41.0)]));
+    let Some(Effect::Hand { portion, .. }) = effects.first() else { panic!("handed on") };
+    assert_eq!(portion.moves, [Move { from: limit(old), to: limit(new), at: ago(10) }], "the peaks hear of it");
+    let (handed, said) = told(&effects);
     assert_eq!(handed, [(3, vec![line(new, ago(10), 41.0)])], "kept as it was reported");
     assert_eq!(said, Some(vec![(limit(old), 41.0)]), "and said by its first name");
     let mut loaded = Run::begun(vec![line(old, ago(20), 40.0), line(new, ago(10), 41.0)]);
@@ -405,8 +408,10 @@ fn two_meters_in_one_report_are_two_limits_though_the_journal_would_join_them() 
     // The old one's reading tells nothing new, so the last kept of it is
     // from before the new one's first.
     let mut run = Run::begun(vec![line(old, ago(7), 41.0)]);
-    run.claimed(Claim { known: Some(account(ago(5), &[(old, 41.0), (new, 42.0)])), ..claim(ago(5), 0.0) });
+    let effects = run.claimed(Claim { known: Some(account(ago(5), &[(old, 41.0), (new, 42.0)])), ..claim(ago(5), 0.0) });
     assert_eq!(run.state.series(&limit(new)).len(), 1);
+    let Some(Effect::Hand { portion, .. }) = effects.first() else { panic!("handed on") };
+    assert_eq!(portion.moves, [], "nor is it told of as moved");
 }
 
 #[test]
@@ -458,4 +463,22 @@ fn all_of_a_proven_claim_is_as_new_as_its_arrival() {
     let known = &run.state.accounts[CODEX];
     let Account::Reported { extra: held, at, .. } = &known.account else { panic!("reported") };
     assert_eq!((held.as_ref(), *at, known.stated_at), (Some(&extra(NOW)), NOW, Some(NOW)));
+}
+
+#[test]
+fn a_move_seen_before_the_journal_was_read_reaches_the_peaks_after_it() {
+    let (old, new) = (Some("secondary"), Some("primary"));
+    let sent = |at, meter, used_pct| Claim { known: Some(account(at, &[(meter, used_pct)])), ..claim(at, 0.0) };
+    let mut run = Run::default();
+    run.claimed(sent(ago(20), old, 40.0));
+    assert_eq!(run.claimed(sent(ago(10), new, 41.0)), []);
+    let handed: Vec<_> = run
+        .journal(Some(Journal::default()))
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Hand { portion, .. } => Some((portion.number, portion.lines.len(), !portion.moves.is_empty())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(handed, [(1, 2, false), (2, 0, true)]);
 }

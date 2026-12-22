@@ -18,16 +18,17 @@ fn kept(name: &str, (from, to): (i64, i64), used_pct: f64) -> Kept {
     Kept { window: meter(name), first: read(from, used_pct), last: read(to, used_pct) }
 }
 
-fn from_to(from: &str, to: &str) -> Vec<Move> {
-    vec![Move { from: meter(from), to: meter(to) }]
+/// The move, first read under its new meter at `at`.
+fn from_to(from: &str, to: &str, at: i64) -> Vec<Move> {
+    vec![Move { from: meter(from), to: meter(to), at }]
 }
 
 /// 13 December: the weekly limit left "secondary" and went on as "primary".
 #[test]
 fn a_limit_that_changed_its_meter_goes_on() {
-    assert_eq!(moved(&[told("secondary", 40.0)], &[told("primary", 41.0)]), from_to("secondary", "primary"));
+    assert_eq!(moved(&[told("secondary", 40.0)], &[told("primary", 41.0)]), from_to("secondary", "primary", 1));
     let kept = [kept("primary", (300, 400), 41.0), kept("secondary", (100, 200), 40.0)];
-    assert_eq!(moved_among(&kept), from_to("secondary", "primary"));
+    assert_eq!(moved_among(&kept), from_to("secondary", "primary", 300));
 }
 
 #[test]
@@ -92,8 +93,8 @@ fn a_limit_that_moved_back_is_one_live_and_split_once_loaded() {
 fn a_limit_keeps_its_first_name() {
     let mut slots = Slots::default();
     assert_eq!(slots.limit_of(&meter("b")), &meter("b"));
-    slots.join(from_to("a", "b"));
-    slots.join(from_to("b", "c"));
+    slots.join(from_to("a", "b", 1));
+    slots.join(from_to("b", "c", 2));
     assert_eq!(slots.limit_of(&meter("c")), &meter("a"));
     assert_eq!(slots.windows_of(&meter("a")), [meter("a"), meter("b"), meter("c")]);
 }
@@ -101,7 +102,7 @@ fn a_limit_keeps_its_first_name() {
 #[test]
 fn two_windows_of_one_report_are_two_limits_again() {
     let mut slots = Slots::default();
-    slots.join(from_to("a", "b"));
+    slots.join(from_to("a", "b", 1));
     slots.part(&[meter("b"), meter("other")]);
     assert_eq!(slots.limit_of(&meter("b")), &meter("a"));
     slots.part(&[meter("a"), meter("b")]);

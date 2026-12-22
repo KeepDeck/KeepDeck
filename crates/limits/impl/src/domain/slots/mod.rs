@@ -45,6 +45,8 @@ pub struct Kept {
 pub struct Move {
     pub from: LimitWindow,
     pub to: LimitWindow,
+    /// The first reading under the new meter.
+    pub at: i64,
 }
 
 /// What moved between the account `held` and the `reported` one that takes
@@ -58,7 +60,7 @@ pub fn moved(held: &[Told], reported: &[Told]) -> Vec<Move> {
     let new = missing(reported, held);
     pairs(&gone, &new, |old, new| continues((&old.window, &old.read), (&new.window, &new.read)))
         .into_iter()
-        .map(|(old, new)| Move { from: old.window.clone(), to: new.window.clone() })
+        .map(|(old, new)| Move { from: old.window.clone(), to: new.window.clone(), at: new.read.at })
         .collect()
 }
 
@@ -71,7 +73,7 @@ pub fn moved_among(kept: &[Kept]) -> Vec<Move> {
     };
     pairs(kept, kept, fits)
         .into_iter()
-        .map(|(old, new)| Move { from: old.window.clone(), to: new.window.clone() })
+        .map(|(old, new)| Move { from: old.window.clone(), to: new.window.clone(), at: new.first.at })
         .collect()
 }
 
@@ -114,7 +116,7 @@ impl Slots {
     /// Take the moves in. One back to a meter the limit had before adds
     /// nothing.
     pub fn join(&mut self, moves: Vec<Move>) {
-        for Move { from, to } in moves {
+        for Move { from, to, .. } in moves {
             let mut limit = self.take(&from);
             for window in self.take(&to) {
                 if !limit.contains(&window) {

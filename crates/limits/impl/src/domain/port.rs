@@ -16,6 +16,9 @@ pub enum Line {
         day: Day,
         peak: Peak,
     },
+    /// The limit filed under `from` was filed under `to` from this instant
+    /// on. Only the readings show it, and they do not last.
+    Moved { from: LimitWindow, to: LimitWindow, at: i64 },
 }
 
 /// What the peaks' file holds.

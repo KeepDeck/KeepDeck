@@ -150,6 +150,8 @@ impl Default for Kept {
 pub struct Portion {
     pub number: u64,
     pub lines: Vec<Line>,
+    /// What the readings show to have moved to another meter.
+    pub moves: Vec<slots::Move>,
 }
 
 impl Kept {
@@ -380,7 +382,15 @@ impl Kept {
 
     fn hand(&mut self, lines: Vec<Line>) -> Portion {
         self.handed += 1;
-        Portion { number: self.handed, lines }
+        Portion { number: self.handed, lines, moves: Vec::new() }
+    }
+
+    /// A portion for moves alone. None before the journal was read: the
+    /// peaks hear of nothing then.
+    pub fn hand_moves(&mut self) -> Option<Portion> {
+        let portion = (self.file == File::Read).then(|| self.hand(Vec::new()));
+        self.go_on();
+        portion
     }
 
     /// Ask for what is due and may be asked for now.

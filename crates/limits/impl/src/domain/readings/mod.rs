@@ -39,7 +39,7 @@ use super::forecast::{forecast, STALE_MS};
 use super::judgement::{Judged, Judgement};
 use super::reading::LimitWindow;
 use super::series::Read;
-use super::slots::{moved, moved_among, Slots, Told};
+use super::slots::{moved, moved_among, Move, Slots, Told};
 use super::standing::{AccountStanding, AgentStanding, Standing, WindowStanding};
 use kept::{Ask, Journal, Kept, Line, Portion};
 use last::{Accounts, Last, LastAsk};
@@ -139,6 +139,8 @@ pub struct State {
     /// the journal, or an agent's first account of this run. With no account
     /// before it, no report shows what moved.
     unmatched: bool,
+    /// What moved, still to be handed to the peaks.
+    moves: Vec<Move>,
     schedule: Schedule,
     kept: Kept,
     last: Last,
@@ -288,6 +290,7 @@ impl State {
     /// anything.
     fn accept(&mut self, agent: &str, known: Known, now: i64) -> bool {
         let held = self.accounts.get(agent);
+        let first = held.is_none();
         let next = merged(held, known);
         if held == Some(&next) {
             return false;
@@ -296,19 +299,27 @@ impl State {
         // account only when a whole report newer than it lacks it, so what
         // is missing here is gone for sure.
         let before = held.map(|held| told_of(agent, held, now)).unwrap_or_default();
-        self.slots.join(moved(&before, &told_of(agent, &next, now)));
-        self.unmatched |= held.is_none();
+        self.join(moved(&before, &told_of(agent, &next, now)));
+        self.unmatched |= first;
         self.accounts.insert(agent.into(), next);
         self.part();
         true
     }
 
-    /// Two windows of one account are two limits.
+    fn join(&mut self, moves: Vec<Move>) {
+        self.moves.extend(moves.iter().cloned());
+        self.slots.join(moves);
+    }
+
+    /// Two windows of one account are two limits, and what was thought to
+    /// have moved between them did not.
     fn part(&mut self) {
         for (agent, known) in &self.accounts {
             let windows: Vec<_> = known.account.filed(agent).into_iter().map(|(window, _)| window).collect();
             self.slots.part(&windows);
         }
+        let slots = &self.slots;
+        self.moves.retain(|moved| slots.limit_of(&moved.from) == slots.limit_of(&moved.to));
     }
 
     /// Keep what the accounts of `agents` say now, hand it to the peaks, and
@@ -322,11 +333,18 @@ impl State {
                 lines.push(Line { window, read: read.read(now), pane: pane.clone() });
             }
         }
-        let portion = self.kept.take(lines, now).map(|portion| Effect::Hand { portion, now });
+        let mut portion = self.kept.take(lines, now);
         if std::mem::take(&mut self.unmatched) {
-            self.slots.join(moved_among(&self.kept.ends()));
+            self.join(moved_among(&self.kept.ends()));
             self.part();
         }
+        if !self.moves.is_empty() {
+            portion = portion.or_else(|| self.kept.hand_moves());
+            if let Some(portion) = &mut portion {
+                portion.moves = std::mem::take(&mut self.moves);
+            }
+        }
+        let portion = portion.map(|portion| Effect::Hand { portion, now });
         portion.into_iter().chain(self.judge(now).map(Effect::Say)).collect()
     }
 

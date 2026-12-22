@@ -11,6 +11,9 @@
 //!   in the file or in the first hand-in of a start, which is all readings
 //!   kept: the earlier of the two, whichever came first. What came before is
 //!   not known, and a week that began before says so.
+//! - A LIMIT THAT MOVED TO ANOTHER METER IS TOLD OF AS ONE, by its first
+//!   name. Peaks stay filed as they were reported, so a move that was none
+//!   spoils nothing: with a peak of the old meter read after it, they are two.
 //! - THE FILE IS WRITTEN ANEW ONLY ONCE IT WAS READ. Every raise adds a
 //!   line, so at each start the file is brought back to one line per window
 //!   and day — from what it held and what the readings add. One that is
@@ -31,6 +34,7 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use super::pause::pause;
 use super::port::{Contents, Line};
 use super::reading::{Day, LimitWindow, Peak, Reading};
+use super::slots::Move;
 
 /// How far ahead of the clock a reading may be stamped and still be
 /// believed: beyond it, the stamp is wrong and so is the day.
@@ -66,6 +70,7 @@ enum File {
 enum Lacks {
     Since(LimitWindow),
     Highest(LimitWindow, Day),
+    Moved(LimitWindow, LimitWindow),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +92,9 @@ pub enum Save {
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     known: BTreeMap<LimitWindow, Known>,
+    /// From which window a limit moved to which, and when it was first read
+    /// there.
+    moves: BTreeMap<(LimitWindow, LimitWindow), i64>,
     /// The file's lines this build cannot read.
     foreign: Vec<String>,
     file: File,
@@ -107,6 +115,7 @@ impl Default for State {
     fn default() -> State {
         State {
             known: BTreeMap::new(),
+            moves: BTreeMap::new(),
             foreign: Vec::new(),
             file: File::Reading { attempt: 0, tries: 0 },
             seeded: false,
@@ -120,9 +129,10 @@ impl Default for State {
     }
 }
 
-/// A window's highest reading over some days.
+/// A limit's highest reading over some days.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowPeak {
+    /// The first window it was filed under.
     pub window: LimitWindow,
     pub peak: Peak,
     /// Since when the window's readings are known: days before it may have
@@ -145,23 +155,63 @@ impl State {
         self.settled
     }
 
-    /// Every window read from `from` to `to`, both days included, with its
+    /// Every limit read from `from` to `to`, both days included, with its
     /// highest reading of them.
     pub fn between(&self, from: Day, to: Day) -> Vec<WindowPeak> {
         if from > to {
             return Vec::new();
         }
-        let highest = |known: &Known| {
-            known.days.range(from..=to).map(|(_, peak)| *peak).reduce(|top, peak| {
-                if peak.used_pct > top.used_pct { peak } else { top }
-            })
-        };
-        self.known
-            .iter()
-            .filter_map(|(window, known)| {
-                Some(WindowPeak { window: window.clone(), peak: highest(known)?, since: known.since })
-            })
+        let higher = |top: Peak, peak: Peak| if peak.used_pct > top.used_pct { peak } else { top };
+        let mut limits: BTreeMap<&LimitWindow, (Option<Peak>, i64)> = BTreeMap::new();
+        for (window, known) in &self.known {
+            let highest = known.days.range(from..=to).map(|(_, peak)| *peak).reduce(higher);
+            let limit = limits.entry(self.first_name(window)).or_insert((None, known.since));
+            limit.0 = limit.0.into_iter().chain(highest).reduce(higher);
+            limit.1 = limit.1.min(known.since);
+        }
+        limits
+            .into_iter()
+            .filter_map(|(window, (peak, since))| Some(WindowPeak { window: window.clone(), peak: peak?, since }))
             .collect()
+    }
+
+    /// The window `window`'s limit was filed under first. Where two moves
+    /// lead to one window or from one, neither is followed; and where they
+    /// lead back to `window`, none came first and each keeps its own name.
+    fn first_name<'a>(&'a self, window: &'a LimitWindow) -> &'a LimitWindow {
+        let mut name = window;
+        loop {
+            let mut into = self.held_moves().filter(|(_, to)| *to == name);
+            let (Some((from, _)), None) = (into.next(), into.next()) else { break };
+            if self.held_moves().filter(|(of, _)| *of == from).count() > 1 {
+                break;
+            }
+            // With one way into a window and one out of it, a ring always
+            // comes back to where it was entered.
+            if from == window {
+                return window;
+            }
+            name = from;
+        }
+        name
+    }
+
+    /// The moves no later peak of the old window speaks against.
+    fn held_moves(&self) -> impl Iterator<Item = (&LimitWindow, &LimitWindow)> {
+        self.moves.iter().filter_map(|((from, to), at)| {
+            let old = self.known.get(from)?;
+            old.days.values().all(|peak| peak.at <= *at).then_some((from, to))
+        })
+    }
+
+    /// Note a move, by the earliest reading under the new window.
+    fn note_move(&mut self, Move { from, to, at }: Move) {
+        let key = (from, to);
+        if self.moves.get(&key).is_some_and(|known| *known <= at) {
+            return;
+        }
+        self.lacks.insert(Lacks::Moved(key.0.clone(), key.1.clone()));
+        self.moves.insert(key, at);
     }
 
     fn attempt(&mut self) -> u64 {
@@ -220,6 +270,7 @@ impl State {
         self.foreign = contents.foreign;
         self.lacks.clear();
         let meanwhile = std::mem::take(&mut self.known);
+        let moved_meanwhile = std::mem::take(&mut self.moves);
         let mut since: BTreeMap<LimitWindow, i64> = BTreeMap::new();
         let mut held = Vec::new();
         for line in contents.lines {
@@ -229,6 +280,7 @@ impl State {
                     *first = at.min(*first);
                 }
                 Line::Highest { window, day, peak } => held.push(Reading { window, day, peak }),
+                Line::Moved { from, to, at } => self.note_move(Move { from, to, at }),
             }
         }
         for (window, since) in since {
@@ -238,6 +290,9 @@ impl State {
         // All of it came from the file, but for the start of a window whose
         // line of it was lost.
         self.lacks.retain(|lacks| matches!(lacks, Lacks::Since(_)));
+        for ((from, to), at) in moved_meanwhile {
+            self.note_move(Move { from, to, at });
+        }
         for (window, Known { since, days }) in meanwhile {
             self.cover(window.clone(), since);
             self.take(days.into_iter().map(|(day, peak)| Reading { window: window.clone(), day, peak }).collect(), false);
@@ -254,10 +309,15 @@ impl State {
                 let peak = *self.known.get(window)?.days.get(day)?;
                 Some(Line::Highest { window: window.clone(), day: *day, peak })
             }
+            Lacks::Moved(from, to) => {
+                let at = *self.moves.get(&(from.clone(), to.clone()))?;
+                Some(Line::Moved { from: from.clone(), to: to.clone(), at })
+            }
         }
     }
 
-    /// One line per window for its start, and one for each of its days.
+    /// One line per window for its start, one for each of its days, and one
+    /// for each move.
     fn all(&self) -> Vec<Line> {
         self.known
             .iter()
@@ -265,6 +325,7 @@ impl State {
                 let days = known.days.keys().map(|day| Lacks::Highest(window.clone(), *day));
                 std::iter::once(Lacks::Since(window.clone())).chain(days)
             })
+            .chain(self.moves.keys().map(|(from, to)| Lacks::Moved(from.clone(), to.clone())))
             .filter_map(|line| self.line(&line))
             .collect()
     }
@@ -314,9 +375,10 @@ pub enum Event {
     ReadDue(u64),
     /// Every reading still kept, at `now` by the clock.
     Kept { ask: Ask, readings: Vec<Reading>, now: i64 },
-    /// The readings of the portion named, at `now` by the clock. The first
-    /// of a start holds every reading still kept, each next one what is new.
-    Handed { portion: u64, readings: Vec<Reading>, now: i64 },
+    /// The readings of the portion named, at `now` by the clock, and what
+    /// they show to have moved. The first of a start holds every reading
+    /// still kept, each next one what is new.
+    Handed { portion: u64, readings: Vec<Reading>, moves: Vec<Move>, now: i64 },
     /// The write of the attempt named landed, or did not.
     Written { attempt: u64, landed: bool },
     /// The time to write again, of the attempt named.
@@ -362,8 +424,9 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.waiting.push(ask);
             next.go_on(0)
         }
-        Event::Handed { portion, readings, now } => {
+        Event::Handed { portion, readings, moves, now } => {
             next.hand_in(readings, now);
+            moves.into_iter().for_each(|moved| next.note_move(moved));
             next.heard = portion.max(next.heard);
             next.go_on(0)
         }

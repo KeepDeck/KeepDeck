@@ -31,8 +31,9 @@ pub async fn hand(
 ) {
     while let Some(Handed { portion, now }) = portions.recv().await {
         let calendar = Arc::clone(&calendar);
-        match supervised(move || Ok(on_days(portion.lines, calendar.as_ref()))).await {
-            Ok(readings) => peaks.send(peaks::Event::Handed { portion: portion.number, readings, now }),
+        let Portion { number, lines, moves } = portion;
+        match supervised(move || Ok(on_days(lines, calendar.as_ref()))).await {
+            Ok(readings) => peaks.send(peaks::Event::Handed { portion: number, readings, moves, now }),
             Err(why) => {
                 log::error!(target: LOG, "readings did not reach the peaks, so the journal is only added to until the next start: {why}");
                 return;

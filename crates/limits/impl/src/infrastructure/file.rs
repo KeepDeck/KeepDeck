@@ -4,10 +4,22 @@
 //! ```text
 //! {"kind":"covered","agent":"claude","windowMinutes":300.0,"since":1797940800000}
 //! {"kind":"highest","agent":"claude","windowMinutes":300.0,"day":"2026-12-22","usedPct":42.3,"at":1797940800000,"resetsAt":null}
+//! {"kind":"moved","agent":"codex","windowMinutes":10080.0,"meter":"codex/secondary","to":"codex/primary","at":1797940800000}
 //! ```
+//!
+//! The last says that the limit first filed under the window it names is
+//! filed under the meter `to` since that reading.
 //!
 //! Of two lines for one window and day the higher counts, so a raise is
 //! written as one more line. A line of any other form is kept as it stands.
+//!
+//! A field this build does not know is lost when the file is written anew. So
+//! whatever tells windows apart in a new way needs a new kind of line, not a
+//! new field: an older build would take two limits for one.
+//!
+//! Days on which only a build up to 0.38.9 ran lack the peaks of windows
+//! whose readings were gone when this one ran again, though the window reads
+//! as known throughout.
 
 use std::io;
 use std::path::PathBuf;
@@ -17,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::form::{day_named, day_text, WindowForm};
 use crate::domain::port::{Contents, Line, PeakStore, StoreError};
-use crate::domain::reading::Peak;
+use crate::domain::reading::{Filed, LimitWindow, Peak};
 
 /// The peaks' file in KeepDeck's home.
 pub const PEAKS_FILE: &str = "usage-peaks.jsonl";
@@ -38,6 +50,12 @@ enum OnDisk {
         at: i64,
         resets_at: Option<i64>,
     },
+    Moved {
+        #[serde(flatten)]
+        window: WindowForm,
+        to: String,
+        at: i64,
+    },
 }
 
 fn encode(line: &Line) -> io::Result<String> {
@@ -50,6 +68,11 @@ fn encode(line: &Line) -> io::Result<String> {
             at: peak.at,
             resets_at: peak.resets_at,
         },
+        Line::Moved { from, to, at } => {
+            // Only a limit that names its meter can be seen to move.
+            let Filed::Meter(to) = to.filed else { return Err(io::Error::other("a limit moved to no meter")) };
+            OnDisk::Moved { window: from.into(), to, at }
+        }
     };
     Ok(serde_json::to_string(&on_disk)?)
 }
@@ -62,6 +85,10 @@ fn decode(line: &str) -> Option<Line> {
             day: day_named(&day)?,
             peak: Peak { used_pct, at, resets_at },
         },
+        OnDisk::Moved { window, to, at } => {
+            let from = LimitWindow::from(window);
+            Line::Moved { to: LimitWindow { filed: Filed::Meter(to), ..from.clone() }, from, at }
+        }
     })
 }
 
@@ -111,7 +138,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::domain::reading::{Day, Filed, LimitWindow};
+    use crate::domain::reading::Day;
 
     fn window(filed: Filed) -> LimitWindow {
         LimitWindow { agent: "codex".into(), length_ms: Some(18_000_000), scope: None, filed }
@@ -130,6 +157,11 @@ mod tests {
                 window: window(Filed::Position(1)),
                 day: Day { year: 2027, month: 1, day: 31 },
                 peak: Peak { used_pct: 100.0 / 3.0, at: 400, resets_at: None },
+            },
+            Line::Moved {
+                from: window(Filed::Meter("secondary".into())),
+                to: window(Filed::Meter("primary".into())),
+                at: 500,
             },
         ]
     }
@@ -155,11 +187,18 @@ mod tests {
             r#"{"kind":"covered","agent":"codex","windowMinutes":300.0,"since":100}"#, "\n",
             r#"{"kind":"highest","agent":"codex","windowMinutes":null,"scope":"m","meter":"primary","day":"2026-12-02","usedPct":31.245270191439438,"at":200,"resetsAt":300}"#, "\n",
             r#"{"kind":"highest","agent":"codex","windowMinutes":300.0,"ordinal":1,"day":"2027-01-31","usedPct":33.333333333333336,"at":400,"resetsAt":null}"#, "\n",
+            r#"{"kind":"moved","agent":"codex","windowMinutes":300.0,"meter":"secondary","to":"primary","at":500}"#, "\n",
         );
         fs::write(home.path().join(PEAKS_FILE), text).unwrap();
         assert_eq!(at(&home).load(), Ok(Contents { lines: lines(), foreign: vec![] }));
         at(&home).rewrite(&Contents { lines: lines(), foreign: vec![] }).unwrap();
         assert_eq!(fs::read_to_string(home.path().join(PEAKS_FILE)).unwrap(), text);
+    }
+
+    #[test]
+    fn a_reset_left_out_is_none() {
+        let line = r#"{"kind":"highest","agent":"codex","windowMinutes":300,"ordinal":1,"day":"2027-01-31","usedPct":33.333333333333336,"at":400}"#;
+        assert_eq!(decode(line), Some(lines()[2].clone()));
     }
 
     #[test]

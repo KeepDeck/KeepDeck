@@ -8,6 +8,19 @@ use crate::domain::reading::Filed;
 /// Long after every reading here.
 const NOW: i64 = 1_000_000;
 
+fn meter(name: &str) -> LimitWindow {
+    LimitWindow { filed: Filed::Meter(name.into()), ..window("codex") }
+}
+
+fn at_meter(name: &str, on: u8, used_pct: f64, at: i64) -> Reading {
+    Reading { window: meter(name), ..reading(on, used_pct, at) }
+}
+
+/// The limit went on under "primary" after "secondary".
+fn moved_at(at: i64) -> Move {
+    Move { from: meter("secondary"), to: meter("primary"), at }
+}
+
 fn window(agent: &str) -> LimitWindow {
     LimitWindow {
         agent: agent.into(),
@@ -356,7 +369,7 @@ fn like_windows_are_kept_apart() {
 #[test]
 fn a_portion_is_settled_once_the_file_has_it_and_stays_so() {
     let mut run = Run::new();
-    let hand = |portion, readings| Event::Handed { portion, readings, now: NOW };
+    let hand = |portion, readings| Event::Handed { portion, readings, moves: vec![], now: NOW };
     run.loaded(file(vec![]));
     assert_eq!(run.state.settled(), 0);
     run.send(hand(1, vec![reading(21, 40.0, 100)]));
@@ -380,13 +393,88 @@ fn a_portion_is_settled_once_the_file_has_it_and_stays_so() {
 #[test]
 fn a_portion_of_nothing_is_settled_at_once_and_one_before_the_file_was_read_is_not() {
     let mut empty = Run::new();
-    empty.send(Event::Handed { portion: 1, readings: vec![], now: NOW });
+    empty.send(Event::Handed { portion: 1, readings: vec![], moves: vec![], now: NOW });
     assert_eq!(empty.state.settled(), 1);
     let mut run = Run::new();
-    run.send(Event::Handed { portion: 1, readings: vec![reading(21, 40.0, 100)], now: NOW });
+    run.send(Event::Handed { portion: 1, readings: vec![reading(21, 40.0, 100)], moves: vec![], now: NOW });
     assert_eq!(run.state.settled(), 0);
     run.loaded(None);
     assert_eq!(run.state.settled(), 0);
     run.written(true);
     assert_eq!(run.state.settled(), 1, "added to a file not read, it is in it");
+}
+
+/// What is told of the week: each limit's window, its peak and its start.
+fn told(run: &Run) -> Vec<(LimitWindow, f64, i64)> {
+    run.state.between(day(21), day(27)).into_iter().map(|top| (top.window, top.peak.used_pct, top.since)).collect()
+}
+
+#[test]
+fn a_limit_that_moved_is_one_by_its_first_name_though_its_readings_are_gone() {
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("primary", 22, 60.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200)], now: NOW });
+    let one = vec![(meter("secondary"), 60.0, 100)];
+    assert_eq!(told(&run), one);
+    let Save::Rewrite(written) = run.written(true) else { panic!("written anew") };
+    let mut next = Run::new();
+    next.loaded(Some(written));
+    next.send(Event::Handed { portion: 1, readings: vec![], moves: vec![], now: NOW });
+    assert_eq!(told(&next), one, "the file alone says so");
+}
+
+#[test]
+fn a_meter_read_again_after_the_move_was_another_limit() {
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("primary", 22, 60.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200)], now: NOW });
+    run.send(Event::Handed { portion: 2, readings: vec![at_meter("secondary", 23, 41.0, 300)], moves: vec![], now: NOW });
+    assert_eq!(told(&run), [(meter("primary"), 60.0, 200), (meter("secondary"), 41.0, 100)]);
+}
+
+#[test]
+fn a_move_told_again_changes_nothing_and_the_earliest_counts() {
+    let mut run = Run::new();
+    let line = |at| Line::Moved { from: meter("secondary"), to: meter("primary"), at };
+    run.loaded(file(vec![line(300), line(200), line(200)]));
+    run.send(Event::Handed { portion: 1, readings: vec![], moves: vec![moved_at(250)], now: NOW });
+    assert_eq!(run.written(true), rewrite(vec![line(200)]));
+    run.send(Event::Handed { portion: 2, readings: vec![], moves: vec![moved_at(200)], now: NOW });
+    assert_eq!(run.writing(), None);
+}
+
+#[test]
+fn a_move_is_owed_until_it_is_in_the_file() {
+    let mut run = Run::new();
+    run.loaded(file(vec![covered(100)]));
+    run.send(Event::Handed { portion: 1, readings: vec![], moves: vec![], now: NOW });
+    run.written(true);
+    run.send(Event::Handed { portion: 2, readings: vec![], moves: vec![moved_at(200)], now: NOW });
+    assert_eq!(run.state.settled(), 1);
+    let line = Line::Moved { from: meter("secondary"), to: meter("primary"), at: 200 };
+    assert_eq!(run.written(true), Save::Append(vec![line]));
+    assert_eq!(run.state.settled(), 2);
+}
+
+#[test]
+fn moves_that_do_not_agree_join_nothing() {
+    let to = |name: &str| Move { to: meter(name), ..moved_at(200) };
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("a", 22, 60.0, 200), at_meter("b", 22, 50.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![to("a"), to("b")], now: NOW });
+    assert_eq!(told(&run).len(), 3);
+}
+
+#[test]
+fn moves_there_and_back_leave_each_meter_its_own_name() {
+    let back = Move { from: meter("primary"), to: meter("secondary"), at: 300 };
+    let elsewhere = Move { from: meter("a"), to: meter("b"), at: 200 };
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("primary", 22, 41.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200), back, elsewhere], now: NOW });
+    assert_eq!(told(&run), [(meter("primary"), 41.0, 200), (meter("secondary"), 40.0, 100)]);
 }
