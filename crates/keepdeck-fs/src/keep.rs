@@ -31,8 +31,22 @@ pub fn building(name: &Path) -> PathBuf {
 pub fn place_new(built: &Path, name: &Path) -> io::Result<()> {
     File::open(built)?.sync_all()?;
     // A link, not a rename: a rename would replace what stands there.
-    fs::hard_link(built, name)?;
-    let _ = fs::remove_file(built);
+    match fs::hard_link(built, name) {
+        Ok(()) => {
+            let _ = fs::remove_file(built);
+        }
+        // A disk without links (exFAT). It has no rename that refuses a
+        // taken name either, so the name is looked at first: what is put
+        // there between the two is the one thing still written over. No test
+        // on an ordinary disk comes here; with the temporary folder on an
+        // exFAT volume, the tests of this crate do.
+        Err(error) if error.kind() == ErrorKind::Unsupported => match fs::symlink_metadata(name) {
+            Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => fs::rename(built, name)?,
+            Err(error) => return Err(error),
+        },
+        Err(error) => return Err(error),
+    }
     if let Some(dir) = name.parent() {
         // The name itself is on the disk, not only the bytes.
         let _ = File::open(dir).and_then(|dir| dir.sync_all());
