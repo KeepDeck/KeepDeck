@@ -144,7 +144,7 @@ mod tests {
     const NOON: i64 = 1_797_940_800_000;
 
     #[test]
-    fn a_line_is_read_as_the_page_reads_it() {
+    fn a_line_is_one_reading_of_one_window() {
         let line = format!(
             r#"{{"agent":"codex","windowMinutes":300,"scope":"m","usedPct":42.3,"reportedAt":{NOON},"flightMs":5,"resetsAt":{NOON},"meter":"primary","sourcePaneId":"pane-1"}}"#
         );

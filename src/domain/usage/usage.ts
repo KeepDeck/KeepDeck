@@ -81,9 +81,7 @@ function mergePaneFields(base: PaneUsage, overlay: PaneUsage): PaneUsage {
   // sort) does walk it backwards. But this field answers WHEN THIS
   // OBSERVATION HAPPENED, not how fresh the pane is. A max would stamp a
   // stale payload with a fresh instant, and would let a replay win the one
-  // field `mergePaneReplay` exists to keep it from winning. The reader that
-  // genuinely wants "newest" is the activity witness, and it takes its own
-  // max over every report it sees.
+  // field `mergePaneReplay` exists to keep it from winning.
   return { ...base, ...overlay, ...(context ? { context } : {}) };
 }
 

@@ -24,10 +24,9 @@ export function createUsageMaintenanceLane({
    *
    * An agent that also runs outside KeepDeck can have spent quota this deck
    * never saw, so its own files can know fresher account limits than the
-   * limits kept. This used to find that agent BY NAME and ask a
-   * command that knew where it keeps its files; both facts went home, and
-   * what is left here is the part that was always the host's — reading
-   * candidates in order until a normalizer makes a claim, then stopping.
+   * limits kept. Which agent that is and where it keeps its files, its
+   * plugin declares; here its candidates are read in order until a
+   * normalizer makes a claim.
    */
   const sweepDeclaredStores = () => {
     if (disposed) return;
