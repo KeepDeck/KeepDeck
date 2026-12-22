@@ -27,6 +27,8 @@
 //!   it completes on the next poll).
 
 #[cfg(test)]
+mod claude_session_tests;
+#[cfg(test)]
 mod context_tests;
 mod dialects;
 mod reader;
