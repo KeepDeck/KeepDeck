@@ -870,6 +870,27 @@ describe("VirtualList's measured heights", () => {
 
     expect(present(tops().get("row 11"), "the entry for \"row 11\"") - list().scrollTop).toBe(anchor);
   });
+
+  it("stays with the rows that stayed when the one it held is moved, up or down the list, and holds them on", async () => {
+    // The first row in view goes to another group, by an agent or a drag.
+    for (const to of [2, 60]) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      render(items);
+      await scrollTo(20 * MEASURED);
+      await scrollTo(20 * MEASURED + 3);
+      const view = () => ["row 22", "row 25"].map((key) => present(tops().get(key), key) - list().scrollTop);
+      const stood = view();
+      const moved = items.filter((item) => item !== "row 21");
+      moved.splice(to, 0, "row 21");
+      render(moved);
+      await act(async () => {});
+      expect(view(), `to ${to}`).toEqual(stood);
+      render(["new 0", "new 1", ...moved]);
+      await act(async () => {});
+      expect(view(), `to ${to}, then rows above`).toEqual(stood);
+    }
+  });
 });
 
 describe("VirtualList as a grouped list", () => {

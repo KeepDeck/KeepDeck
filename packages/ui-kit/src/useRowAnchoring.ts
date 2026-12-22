@@ -4,7 +4,7 @@ import type {
   ReactVirtualizer,
   VirtualItem,
 } from "@tanstack/react-virtual";
-import { anchoredScroll, heldScroll, inView, pickAnchor, type AnchorState, type View } from "./rowAnchor";
+import { anchorThatStayed, anchoredScroll, heldScroll, inView, leftPlace, pickAnchor, type AnchorRow, type AnchorState, type View } from "./rowAnchor";
 
 interface UseRowAnchoringInput<Row> {
   /** The SCROLL container — a list element in one caller, the panel
@@ -183,6 +183,8 @@ export function useRowAnchoring<Row>({
     indexOfAnchor,
   };
   const queueRef = useRef(queue);
+  // The rows as the last commit drew them: where each stood before this one.
+  const drawnRef = useRef<readonly AnchorRow[]>([]);
   useLayoutEffect(() => {
     const {
       listRef,
@@ -218,8 +220,11 @@ export function useRowAnchoring<Row>({
       arm(list, holdKey, heldStart);
       return;
     }
-    const prev = anchorRef.current;
-    if (prev === null) return;
+    const seen = anchorRef.current;
+    if (seen === null) return;
+    // One still in the queue may have been moved in it: held is a row that was
+    // not (rowAnchor.ts, MOVED KEY). One gone has a branch of its own below.
+    const prev = indexOfAnchor(queue, keyOf, seen.key) < 0 ? seen : anchorThatStayed(seen, drawnRef.current, list.clientHeight, leftPlace(prevQueue.map(keyOf), queue.map(keyOf)));
     const nextIndex = indexOfAnchor(queue, keyOf, prev.key);
     if (nextIndex >= 0) {
       // Positions as measured NOW (see `startOf`): the rows that just
@@ -261,6 +266,10 @@ export function useRowAnchoring<Row>({
     if (nextIndex < 0) armFirstVisible(list);
     // The trigger is the queue; the values are `latest.current` above.
   }, [queue]);
+  // After the compensation, which reads the commit before this one.
+  useLayoutEffect(() => {
+    drawnRef.current = latest.current.windowRowsOf();
+  });
   // ARMING — on SCROLL POSITION, not the range's last index: a small
   // scroll may change the row being read while the last
   // index stands (the seam peer-4 found) — arming keyed on the index
