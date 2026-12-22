@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Tooltip } from "./Tooltip";
 import { present } from "@keepdeck/plugin-api/testing";
 import { elementOf } from "../testing/values.test-support";
@@ -129,5 +129,107 @@ describe("Tooltip", () => {
     expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
     act(() => anchor.blur());
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  });
+
+  describe("held: a card the pointer may go to", () => {
+    /** The anchor, its card open; the timers are the test's. */
+    function held(tip: unknown = createElement("button", { type: "button", id: "in-card" }, "press")) {
+      const host = render({ hold: true, tip });
+      const anchor = present(host.querySelector(".kd-tip__anchor"), "the tooltip anchor");
+      over(anchor, "mouseover");
+      return { host, anchor };
+    }
+    const card = () => document.querySelector(".kd-tip");
+    /** The pointer goes from one element to another, as a browser tells it. */
+    const moves = (from: Element, to: Element | null) =>
+      act(() => {
+        from.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: to }));
+        to?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: from }));
+      });
+    const waits = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    const elsewhere = () => document.body.appendChild(document.createElement("p"));
+
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("goes 200 ms after the pointer left, though it goes on over other things", () => {
+      const { anchor } = held();
+      const [one, other] = [elsewhere(), elsewhere()];
+      moves(anchor, one);
+      waits(150);
+      expect(card()).not.toBeNull();
+      moves(one, other);
+      waits(49);
+      expect(card()).not.toBeNull();
+      waits(1);
+      expect(card()).toBeNull();
+    });
+
+    it("goes as well when the pointer is thrown out of the window", () => {
+      const { anchor } = held();
+      moves(anchor, null);
+      waits(200);
+      expect(card()).toBeNull();
+    });
+
+    it("stays on the way to the card and while the pointer is in it, and goes once it leaves the card", () => {
+      const { anchor } = held();
+      const between = elsewhere();
+      const inCard = present(document.querySelector("#in-card"), "the button in the card");
+      moves(anchor, between);
+      waits(150);
+      moves(between, inCard);
+      waits(5000);
+      expect(card()).not.toBeNull();
+      moves(inCard, between);
+      waits(200);
+      expect(card()).toBeNull();
+    });
+
+    it("lets a press in it arrive, and goes with the click", () => {
+      const pressed = vi.fn();
+      held(createElement("button", { type: "button", id: "in-card", onClick: pressed }, "press"));
+      const inCard = elementOf(document, "#in-card", HTMLButtonElement);
+      act(() => void inCard.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+      expect(card()).not.toBeNull();
+      act(() => inCard.click());
+      expect(pressed).toHaveBeenCalledOnce();
+      expect(card()).toBeNull();
+    });
+
+    it("takes Escape for itself, and any other key closes it and goes on", () => {
+      const { anchor } = held();
+      const under = vi.fn();
+      window.addEventListener("keydown", under);
+      const press = (key: string) => act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+      press("Escape");
+      expect(card()).toBeNull();
+      expect(under).not.toHaveBeenCalled();
+      press("Escape");
+      expect(under).toHaveBeenCalledOnce();
+      moves(anchor, null);
+      over(anchor, "mouseover");
+      expect(card()).not.toBeNull();
+      press("k");
+      expect(card()).toBeNull();
+      expect(under).toHaveBeenCalledTimes(2);
+      window.removeEventListener("keydown", under);
+    });
+
+    it("does not come up over what a key opened while it was awaited", () => {
+      const host = render({ hold: true, delayMs: 400 });
+      over(present(host.querySelector(".kd-tip__anchor"), "the tooltip anchor"), "mouseover");
+      act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true })));
+      waits(1000);
+      expect(card()).toBeNull();
+    });
+
+    it("goes at once when the page scrolls, and not at a scroll of its own", () => {
+      const { host } = held();
+      act(() => void present(card(), "the card").dispatchEvent(new Event("scroll")));
+      expect(card()).not.toBeNull();
+      act(() => void host.dispatchEvent(new Event("scroll")));
+      expect(card()).toBeNull();
+    });
   });
 });

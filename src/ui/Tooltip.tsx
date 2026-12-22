@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredTooltipPosition } from "./tooltip/useAnchoredTooltipPosition";
@@ -15,6 +16,9 @@ import { useScrollExit } from "./tooltip/useScrollExit";
  * once (a focused anchor plus a hovered one) read as a glitch: opening
  * any tip closes whichever other one is up. */
 let closeOpenTip: (() => void) | null = null;
+
+/** How long a held tip stays once the pointer has left it. */
+const LEAVE_MS = 200;
 
 /** The generic hover tip for plain-HTML surfaces (the weeks bar, the
  * achievement cards), styled like the chart's own tooltip so hover
@@ -29,6 +33,9 @@ export function Tooltip({
   style,
   delayMs = 0,
   focusable = false,
+  hold = false,
+  tipClassName,
+  beside,
   children,
 }: {
   /** What the card holds; null while there is nothing to say, and no card. */
@@ -47,6 +54,16 @@ export function Tooltip({
    * fifty cards would flood the tab order with generic stops; a handful
    * of bars will not. */
   focusable?: boolean;
+  /** A card of more than words: the pointer may go to it, and one that takes
+   * the pointer (by `tipClassName`) may be pressed. It goes [`LEAVE_MS`]
+   * after the pointer left both it and the anchor, whatever the pointer does
+   * meanwhile, and at any key: Escape is then its own. It is no `tooltip` to
+   * a reader: what it holds says what it is. */
+  hold?: boolean;
+  /** Class of the card itself. */
+  tipClassName?: string;
+  /** The panel the card stands to the left of, where there is room. */
+  beside?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const id = useId();
@@ -56,10 +73,19 @@ export function Tooltip({
   /** The cursor is on the anchor: a tip it asked for is pending or up. */
   const [hovered, setHovered] = useState(false);
 
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const leaveTimer = useRef<number | null>(null);
+
   const cancelEnter = () => {
     if (enterTimer.current !== null) {
       clearTimeout(enterTimer.current);
       enterTimer.current = null;
+    }
+  };
+  const cancelLeave = () => {
+    if (leaveTimer.current !== null) {
+      clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
     }
   };
   const hide = useCallback(function hideTip() {
@@ -74,6 +100,7 @@ export function Tooltip({
   useEffect(
     () => () => {
       cancelEnter();
+      cancelLeave();
       if (closeOpenTip === hide) closeOpenTip = null;
     },
     [hide],
@@ -94,11 +121,45 @@ export function Tooltip({
   // cursor is not.
   const cursorLeft = useCallback(() => {
     cancelEnter();
+    cancelLeave();
     setHovered(false);
     if (anchorRef.current !== anchorRef.current?.ownerDocument.activeElement) hide();
   }, [hide]);
+  const inLayer = (target: EventTarget | null) => target instanceof Node && layerRef.current?.contains(target) === true;
+  // The card's own scroll takes nothing out from under the cursor.
+  const scrolled = useCallback(
+    (event: Event) => {
+      if (!inLayer(event.target)) cursorLeft();
+    },
+    [cursorLeft],
+  );
 
-  useScrollExit(hovered, anchorRef, cursorLeft);
+  useScrollExit(hovered, anchorRef, scrolled);
+
+  /** The question the tip was answering is over. */
+  const dismiss = useCallback(() => {
+    cancelEnter();
+    cancelLeave();
+    setHovered(false);
+    hide();
+  }, [hide]);
+
+  // Captured: ahead of the dialog under the card, whose Escape this is not.
+  // One still pending goes at a key too, but takes no key from anyone.
+  const asked = hold && (open || hovered);
+  useEffect(() => {
+    if (!asked) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (open && event.key === "Escape") {
+        // Handled, as useEscape says it: it goes on to no pane.
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      dismiss();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [asked, open, dismiss]);
 
   return (
     <span
@@ -116,15 +177,24 @@ export function Tooltip({
             onBlur: hide,
           }
         : {})}
+      // React tells of the pointer by its own tree: the card, a child of the
+      // anchor there, is the anchor to these two.
       onMouseEnter={() => {
+        cancelLeave();
         setHovered(true);
+        if (hold && open) return;
         if (delayMs > 0) {
           enterTimer.current = window.setTimeout(show, delayMs);
         } else {
           show();
         }
       }}
-      onMouseLeave={cursorLeft}
+      onMouseLeave={() => {
+        if (!hold) return cursorLeft();
+        cancelEnter();
+        cancelLeave();
+        leaveTimer.current = window.setTimeout(cursorLeft, LEAVE_MS);
+      }}
       // A press ends the question the tip was answering. It stays on the
       // anchor after a click — the pointer has not moved — and whatever the
       // press opened arrives UNDER it: a menu button's own menu came up
@@ -134,14 +204,16 @@ export function Tooltip({
       // On pointerdown rather than click, so the tip is gone before the menu
       // paints, and in the capture phase so a child that stops the event
       // (a button minding its own press) cannot leave the card standing.
-      onPointerDownCapture={() => {
-        cancelEnter();
-        setHovered(false);
-        hide();
+      //
+      // In the card itself the press is only begun: its click closes it.
+      onPointerDownCapture={(event) => {
+        if (!inLayer(event.target)) dismiss();
       }}
     >
       {children}
-      {open && tip !== null && <TipLayer id={id} getAnchorRect={getAnchorRect} tip={tip} />}
+      {open && tip !== null && (
+        <TipLayer id={id} layerRef={layerRef} getAnchorRect={getAnchorRect} beside={beside} className={tipClassName} role={hold ? undefined : "tooltip"} onClick={hold ? dismiss : undefined} tip={tip} />
+      )}
     </span>
   );
 }
@@ -150,24 +222,40 @@ export function Tooltip({
  * (and its window listeners) exists exactly as long as the card does. */
 function TipLayer({
   id,
+  layerRef,
   getAnchorRect,
+  beside,
+  className,
+  role,
+  onClick,
   tip,
 }: {
   id: string;
+  layerRef: RefObject<HTMLDivElement | null>;
   getAnchorRect(): DOMRect | null;
+  beside: RefObject<HTMLElement | null> | undefined;
+  className: string | undefined;
+  role: "tooltip" | undefined;
+  onClick: (() => void) | undefined;
   tip: ReactNode;
 }) {
+  const getBesideRect = useCallback(() => beside?.current?.getBoundingClientRect() ?? null, [beside]);
   const { tooltipRef, position } = useAnchoredTooltipPosition({
     ownerDocument: document,
     getAnchorRect,
+    getBesideRect,
     align: "center",
   });
   return createPortal(
     <div
-      ref={tooltipRef}
+      ref={(layer) => {
+        tooltipRef.current = layer;
+        layerRef.current = layer;
+      }}
       id={id}
-      className="kd-tip"
-      role="tooltip"
+      className={`kd-tip${className ? ` ${className}` : ""}`}
+      role={role}
+      onClick={onClick}
       style={
         position
           ? {

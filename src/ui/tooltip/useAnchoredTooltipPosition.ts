@@ -11,6 +11,8 @@ export type TooltipAnchorRect = Pick<DOMRect, "top" | "bottom" | "left"> & {
 interface AnchoredTooltipPositionInput {
   ownerDocument: Document;
   getAnchorRect(): TooltipAnchorRect | null;
+  /** The panel to stand beside, as it is now; null for none. */
+  getBesideRect?(): Pick<DOMRect, "left"> | null;
   /** Forwarded to the placement rule; see [`calculateTooltipPosition`]. */
   align?: "start" | "center";
 }
@@ -19,6 +21,7 @@ interface AnchoredTooltipPositionInput {
 export function useAnchoredTooltipPosition({
   ownerDocument,
   getAnchorRect,
+  getBesideRect,
   align,
 }: AnchoredTooltipPositionInput) {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
@@ -46,9 +49,10 @@ export function useAnchoredTooltipPosition({
         viewportWidth,
         viewportHeight,
         align,
+        beside: getBesideRect?.() ?? null,
       }),
     );
-  }, [align, getAnchorRect, ownerDocument]);
+  }, [align, getAnchorRect, getBesideRect, ownerDocument]);
 
   useLayoutEffect(() => {
     recompute();

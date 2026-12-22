@@ -81,4 +81,22 @@ describe("calculateTooltipPosition", () => {
       }),
     ).toEqual({ top: 153, left: 41, maxHeight: 284 });
   });
+
+  it("stands beside the panel it is given, level with the anchor and inside the window; with no room there, above as any other", () => {
+    const at = (left: number, top: number) =>
+      calculateTooltipPosition({
+        anchorRect: { top, bottom: top + 26, left: left + 20, right: left + 220 },
+        tooltipWidth: 200,
+        tooltipHeight: 100,
+        viewportWidth: 1000,
+        viewportHeight: 500,
+        beside: { left },
+      });
+    expect(at(600, 200)).toMatchObject({ left: 394, top: 200 });
+    expect(at(600, 470)).toMatchObject({ left: 394, top: 392 });
+    expect(at(600, 2)).toMatchObject({ left: 394, top: 8 });
+    // 8 of margin, 200 of the layer and 6 between: 214 is the least.
+    expect(at(214, 200).left).toBe(8);
+    expect(at(213, 200)).toMatchObject({ left: 233, top: 94 });
+  });
 });

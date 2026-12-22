@@ -19,9 +19,13 @@ export interface TooltipPlacementInput {
    * anchor's (details cards), `center` centers it on the anchor (the
    * weeks bar). Both obey the viewport clamp. */
   align?: "start" | "center";
+  /** A panel the anchor is in: the layer stands to the left of it, level
+   * with the anchor, where there is room for it whole. */
+  beside?: Pick<DOMRect, "left"> | null;
 }
 
-/** THE placement rule for every anchored hover layer: above when the
+/** THE placement rule for every anchored hover layer: beside the panel it
+ * was given, when there is room; else above when the
  * MEASURED height fits, otherwise below; clamped to the viewport on both
  * axes; height capped; landed on WHOLE pixels — a layer on a half-pixel
  * blurs its text. */
@@ -32,11 +36,17 @@ export function calculateTooltipPosition({
   viewportWidth,
   viewportHeight,
   align = "start",
+  beside = null,
 }: TooltipPlacementInput): TooltipPosition {
   const maxWidth = Math.max(0, viewportWidth - VIEWPORT_MARGIN * 2);
   const maxHeight = Math.max(0, viewportHeight - VIEWPORT_MARGIN * 2);
   const renderedWidth = Math.min(Math.max(0, tooltipWidth), maxWidth);
   const renderedHeight = Math.min(Math.max(0, tooltipHeight), maxHeight);
+  const besideLeft = beside === null ? null : beside.left - TOOLTIP_GAP - renderedWidth;
+  if (besideLeft !== null && besideLeft >= VIEWPORT_MARGIN) {
+    const top = Math.min(anchorRect.top, viewportHeight - renderedHeight - VIEWPORT_MARGIN);
+    return { top: Math.round(Math.max(VIEWPORT_MARGIN, top)), left: Math.round(besideLeft), maxHeight };
+  }
   const desiredLeft =
     align === "center"
       ? (anchorRect.left + (anchorRect.right ?? anchorRect.left)) / 2 -
