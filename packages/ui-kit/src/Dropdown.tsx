@@ -10,6 +10,8 @@ interface DropdownProps {
   options: DropdownOption[];
   value: string;
   onChange(value: string): void;
+  /** What is picked here, as a noun ("Status"): the control is named by it
+   *  and its value, "Status: Review". */
   ariaLabel: string;
   /** Extra class on the wrapper (layout belongs to the call site). */
   className?: string;
@@ -83,6 +85,9 @@ export function Dropdown({
         }
       }}
     >
+      <span id={`${listId}-name`} hidden>
+        {ariaLabel}:
+      </span>
       <button
         ref={buttonRef}
         type="button"
@@ -90,11 +95,14 @@ export function Dropdown({
         aria-haspopup="listbox"
         aria-expanded={menuOpen}
         aria-controls={menuOpen ? listId : undefined}
-        aria-label={ariaLabel}
+        // Named by what it picks AND what is picked: an `aria-label` alone
+        // would stand in place of the value the control shows. By reference,
+        // as a value may be a composition, not only text.
+        aria-labelledby={`${listId}-name ${listId}-value`}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="dropdown__label">{view.current}</span>
+        <span id={`${listId}-value`} className="dropdown__label">{view.current}</span>
         <ChevronDownIcon />
       </button>
       {menuOpen && (

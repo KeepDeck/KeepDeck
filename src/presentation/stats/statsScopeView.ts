@@ -66,7 +66,7 @@ export function statsScopeView(
   }
   const idle = TAB_SPECS[tab].scoped !== true;
   return {
-    label: "Workspaces",
+    label: "Scope",
     value: workspace ?? EVERY,
     options,
     idle,

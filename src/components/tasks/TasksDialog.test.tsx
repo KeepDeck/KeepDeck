@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appliedAs, boardRig, exampleDetails, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
@@ -96,7 +97,7 @@ const button = (label: string) => {
   if (!found) throw new Error(`no button "${label}" among ${buttons().map((b) => b.textContent).join(" | ")}`);
   return found;
 };
-const teamPicked = () => document.querySelector('button[aria-label="Team"] .dropdown__label')?.textContent;
+const teamPicked = () => pickerNamed("Team")?.querySelector(".dropdown__label")?.textContent;
 /** Each shown row's own control — what a click opens. */
 const rowOpens = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__row .tasks__row-open"));
 const rowTitles = () => Array.from(document.querySelectorAll(".tasks__list .tasks__row-title")).map((t) => t.textContent);
@@ -237,7 +238,7 @@ describe("TasksDialog", () => {
     await flush();
     // The status picker offers the person every status, in board order —
     // the moves the board published for the task, and where it stands.
-    const statusPicker = () => present(document.querySelector<HTMLButtonElement>('button[aria-label="Status"]'), "the status picker");
+    const statusPicker = () => present(pickerNamed("Status"), "the status picker");
     const options = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
     const EVERY = ["Blocked", "Backlog", "To do", "In progress", "Review", "Done", "Cancelled"];
     act(() => statusPicker().click());
@@ -382,7 +383,7 @@ describe("TasksDialog", () => {
     expect(text()).toContain("Copied from");
     // Its source's title, and held by no one.
     expect(copyCard.querySelector(".tasks__detail-title")?.textContent).toBe("Write the whole brief");
-    expect(copyCard.querySelector(`button[aria-label="${FIELD_WORDS.assignee}"] .dropdown__label`)?.textContent).toBe(POOL_LABEL);
+    expect(pickerNamed(FIELD_WORDS.assignee, copyCard)?.querySelector(".dropdown__label")?.textContent).toBe(POOL_LABEL);
   });
 
   it("transfers the open task to another team from its menu: confirmed in a dialog, then the panel closes", async () => {
@@ -399,7 +400,7 @@ describe("TasksDialog", () => {
     expect(confirm.textContent).toContain("Move it to api?");
     // Another team picked, the question names it.
     for (const team of ["keepdeck", "api"]) {
-      act(() => present(confirm.querySelector<HTMLButtonElement>('button[aria-label="To team"]'), "the team's pick").click());
+      act(() => present(pickerNamed("To team", confirm), "the team's pick").click());
       act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === team), `option "${team}"`).click());
       expect(confirm.textContent).toContain(`Move it to ${team}?`);
     }
@@ -603,17 +604,17 @@ describe("TasksDialog", () => {
     expect([...section().querySelectorAll(".tasks__epic-task .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
     expect(section().querySelector(".tasks__epic-summary")?.textContent).toBe("0 of 1 done");
     // The status menu: Done shown, refused, and why.
-    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Status"]'), "the status picker").click());
+    act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     const done = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Done"), "option \"Done\"");
     expect(done.getAttribute("aria-disabled")).toBe("true");
     expect(document.querySelector(".dropdown__note")?.textContent).toBe("Done and Cancelled wait for the epic's tasks: task-1 (to do)");
-    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Status"]'), "the status picker").click());
+    act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     // A new task made in the epic goes under it.
     act(() => present(Array.from(section().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("New task in the epic")), "New task in the epic").click());
     await flush();
-    expect(document.querySelector('aside[aria-label="New task"] button[aria-label="Epic"] .dropdown__label')?.textContent).toBe("task-6 · Ship the docs");
+    expect(pickerNamed("Epic", present(document.querySelector('aside[aria-label="New task"]'), "the form"))?.querySelector(".dropdown__label")?.textContent).toBe("task-6 · Ship the docs");
     typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
     await flush();
     act(() => button("Create task").click());
@@ -636,7 +637,7 @@ describe("TasksDialog", () => {
     focus = on("task-1");
     const { publish } = await shown(shownAt(3, 3), rig);
     const pick = (label: string) => {
-      act(() => present(document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Epic"]'), "the Epic picker").click());
+      act(() => present(pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Epic picker").click());
       act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === label), `option "${label}"`).click());
     };
     pick("task-6 · Ship the docs");
@@ -645,7 +646,7 @@ describe("TasksDialog", () => {
     publish(heardDelta(32, 3, 3));
     await flush();
     // Under the only epic there is nowhere else to go: words, not a menu.
-    const picker = () => document.querySelector('aside[aria-label="Task task-1"] button[aria-label="Epic"]');
+    const picker = () => pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card"));
     expect(picker()).toBeNull();
     expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__epic-fixed')?.textContent).toBe("task-6 · Ship the docs");
     const detach = () => document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Take out of the epic task-6"]');

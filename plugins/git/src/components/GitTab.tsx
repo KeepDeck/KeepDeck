@@ -95,7 +95,7 @@ export function GitTab({ workspace, selectedPaneId }: DockTabProps) {
           options={targets}
           value={target}
           onChange={pick}
-          ariaLabel="Repository to show changes for"
+          ariaLabel="Repository"
         />
       </div>
 

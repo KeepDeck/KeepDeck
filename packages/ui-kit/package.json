@@ -37,6 +37,7 @@
     "./useFocusHandoff": "./src/useFocusHandoff.ts",
     "./rowAnchor": "./src/rowAnchor.ts",
     "./virtualGeometry.test-support": "./src/virtualGeometry.test-support.ts",
+    "./dropdown.test-support": "./src/dropdown.test-support.ts",
     "./tween.test-support": "./src/tween.test-support.ts"
   },
   "peerDependencies": {

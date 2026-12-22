@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
@@ -386,9 +387,7 @@ describe("RunTab — target follows the highlighted pane", () => {
   });
 
   const target = () =>
-    present(document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Run target directory"]',
-    ), "the button[aria-label=\"Run target directory\"] element");
+    present(pickerNamed("Run in"), "the target's picker");
 
   it("re-highlighting another worktree pane moves the target (the ▶ flow)", async () => {
     const render = async (selectedPaneId: string) => {

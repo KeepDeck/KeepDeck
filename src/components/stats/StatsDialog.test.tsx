@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { UsageRow } from "../../domain/usage/history/event";
 
@@ -436,7 +437,7 @@ describe("UsageStats", () => {
   it("narrows Overview and Breakdown to a workspace picked from the menu, idles it on Limits, and clears it", () => {
     history.snapshot = ledger([usageEvent({ workspaceName: "KeepDeck" }), usageEvent({ workspaceName: "Docs" })]);
     act(() => root.render(createElement(Host)));
-    const menu = () => present(host.querySelector<HTMLButtonElement>('button[aria-label="Workspaces"]'), "the workspace menu");
+    const menu = () => present(pickerNamed("Scope", host), "the workspace menu");
     expect(menu().textContent).toBe("All workspaces");
     expect(overview().workspace).toBeNull();
 

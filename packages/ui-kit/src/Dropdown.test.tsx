@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dropdown } from "./Dropdown";
+import { pickerName, pickerNamed } from "./dropdown.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const OPTIONS = [
@@ -27,7 +28,7 @@ describe("Dropdown", () => {
       ),
     );
   const button = () =>
-    present(document.querySelector<HTMLButtonElement>('button[aria-label="Pick"]'), "the button[aria-label=\"Pick\"] element");
+    present(pickerNamed("Pick"), "the picker");
   const menu = (): HTMLElement | null => {
     const found = document.querySelector('[role="listbox"]');
     return found instanceof HTMLElement ? found : null;
@@ -40,6 +41,16 @@ describe("Dropdown", () => {
     root = createRoot(host);
   });
   afterEach(() => act(() => root.unmount()));
+
+  it("is named by what it picks and what is picked, a composed value too", () => {
+    mount();
+    expect(pickerName(button())).toBe("Pick: kd/a");
+    mount("/repo");
+    expect(pickerName(button())).toBe("Pick: Workspace folder");
+    const composed = [{ value: "/wt/a", label: createElement("span", null, createElement("i", { "aria-hidden": true }), "kd/a") }];
+    act(() => root.render(createElement(Dropdown, { options: composed, value: "/wt/a", onChange, ariaLabel: "Pick" })));
+    expect(pickerName(button())).toBe("Pick: kd/a");
+  });
 
   it("inline: a value in a line, its menu as wide as its options — not as the narrow value", () => {
     const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
