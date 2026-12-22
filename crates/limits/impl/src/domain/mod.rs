@@ -11,7 +11,9 @@
 //! - [`series`] — its readings over time, and where one run of it ends;
 //! - [`slots`] — which windows are one limit, though its meter changed;
 //! - [`forecast`] — whether it lasts until its reset;
+//! - [`burn`] — how it was used up, and where its pace takes it;
 //! - [`judgement`] — what is said of every known limit at one instant;
+//! - [`standing`] — the same for whoever shows it, with all there is to show;
 //! - [`alarms`] — the machine that tells of a limit about to run out;
 //! - [`pause`] — how long to wait before a failed step is tried again;
 //! - [`port`] — what the limits need from the world.
@@ -19,6 +21,7 @@
 pub mod account;
 pub mod activity;
 pub mod alarms;
+pub mod burn;
 pub mod forecast;
 pub mod judgement;
 pub mod pause;
@@ -28,4 +31,5 @@ pub mod reading;
 pub mod readings;
 pub mod series;
 pub mod slots;
+pub mod standing;
 pub mod window;

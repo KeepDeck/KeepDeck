@@ -308,3 +308,60 @@ fn a_journal_that_cannot_be_read_does_not_keep_the_limits_unsaid() {
     let appends = |effect: &Effect| matches!(effect, Effect::Journal { ask: Ask::Save(Save::Append(_)), .. });
     assert!(run.owed().iter().any(appends));
 }
+
+#[test]
+fn whoever_shows_the_limits_is_told_the_same_as_the_alarms() {
+    let mut run = Run::default();
+    run.last(None);
+    assert_eq!(run.state.standing(), None, "not known yet, which is not the same as none");
+    run.journal(Some(Journal { lines: vec![line(None, ago(20), 30.0), line(None, ago(10), 40.0)], torn: false }));
+    let first = run.state.standing().expect("looked for").clone();
+    assert_eq!((first.number, first.at, first.agents), (1, NOW, vec![]));
+    let effects = run.claimed(claim(ago(5), 45.0));
+    let Some(Effect::Say(Judgement { limits, .. })) = effects.last() else { panic!("said") };
+    let standing = run.state.standing().unwrap();
+    let [agent] = &standing.agents[..] else { panic!("one agent") };
+    let AccountStanding::Reported { windows, .. } = &agent.account else { panic!("reported") };
+    assert_eq!((standing.number, agent.reported_at, agent.old), (2, ago(5), false));
+    assert_eq!((&windows[0].limit, windows[0].forecast), (&limits[0].limit, limits[0].forecast));
+    let used: Vec<f64> = windows[0].burn.observed.iter().map(|point| point.used_pct).collect();
+    assert_eq!((used, windows[0].over), (vec![30.0, 40.0, 45.0], false));
+}
+
+#[test]
+fn a_report_grows_old_and_a_reset_passes_without_any_reading() {
+    let mut run = Run::begun(vec![]);
+    run.claimed(claim(ago(0), 45.0));
+    let mut at = |minutes: i64| {
+        run.send(Event::Looked { now: NOW + minutes * MINUTE });
+        let agent = run.state.standing().unwrap().agents[0].clone();
+        let AccountStanding::Reported { windows, .. } = agent.account else { panic!("reported") };
+        (agent.old, windows[0].over)
+    };
+    assert_eq!(at(30), (false, false));
+    assert_eq!(at(31), (true, false));
+    assert_eq!(at(60), (true, true));
+}
+
+#[test]
+fn an_account_without_windows_is_told_of_as_one() {
+    let mut run = Run::begun(vec![]);
+    let billed = Known { account: Account::Unavailable { at: ago(5) }, stated_at: Some(ago(5)) };
+    run.claimed(Claim { known: Some(billed), ..claim(ago(5), 0.0) });
+    assert_eq!(run.state.standing().unwrap().agents[0].account, AccountStanding::Unavailable);
+}
+
+#[test]
+fn a_page_that_began_anew_is_asked_for_a_read_of_its_own() {
+    let mut run = Run::begun(vec![]);
+    run.send(Event::Hidden(true));
+    run.send(Event::Hidden(false));
+    run.send(Event::Declared { agent: CODEX.into() });
+    let old = run.reading().unwrap();
+    run.send(Event::PageAnew);
+    assert_eq!(run.reading(), None, "nobody has said what sources there are");
+    run.send(Event::Declared { agent: CODEX.into() });
+    assert!(run.reading().is_some_and(|new| new != old));
+    let answer = Some(account(ago(1), &[(None, 40.0)]));
+    assert_eq!(run.send(Event::Read { attempt: old, answer, now: NOW }), []);
+}

@@ -34,11 +34,13 @@ use keepdeck_fsm::{to, Next, Owed};
 
 use super::account::{merged, Account, Known};
 use super::activity::{witnessed, Counters};
-use super::forecast::forecast;
+use super::burn::burn;
+use super::forecast::{forecast, STALE_MS};
 use super::judgement::{Judged, Judgement};
 use super::reading::LimitWindow;
 use super::series::Read;
 use super::slots::{moved, moved_among, Slots, Told};
+use super::standing::{AccountStanding, AgentStanding, Standing, WindowStanding};
 use kept::{Ask, Journal, Kept, Line, Portion};
 use last::{Accounts, Last, LastAsk};
 use schedule::{Ended, Schedule};
@@ -90,6 +92,9 @@ pub enum Event {
     Started { agent: String },
     Stopped { agent: String },
     Hidden(bool),
+    /// The page began anew: it tells of the sources, of who runs and whether
+    /// it is hidden from the start, and the one before it answers no more.
+    PageAnew,
     Claimed { claim: Claim, now: i64 },
     /// The pane has a new session, or its process ended, or it was closed:
     /// what its counters were says nothing of the next.
@@ -116,7 +121,7 @@ pub enum Effect {
     Last { attempt: u64, ask: LastAsk },
     /// Hand these readings to the peaks.
     Hand { portion: Portion, now: i64 },
-    /// Say how every limit stands, to the alarms and to the page.
+    /// Say how every limit stands, to the alarms.
     Say(Judgement),
     /// Tell the time.
     Look,
@@ -134,6 +139,7 @@ pub struct State {
     kept: Kept,
     last: Last,
     beat: u64,
+    standing: Option<Standing>,
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -145,6 +151,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Started { agent } => next.schedule.started(&agent),
         Event::Stopped { agent } => next.schedule.stopped(&agent),
         Event::Hidden(hidden) => next.schedule.hidden(hidden),
+        Event::PageAnew => next.schedule.anew(),
         Event::Claimed { claim, now } => {
             let agent = claim.agent.clone();
             if let Some(known) = next.counted(claim, now) {
@@ -208,7 +215,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 effects.push(Effect::Look);
             }
         }
-        Event::Looked { now } => effects.extend(next.judged(now).map(Effect::Say)),
+        Event::Looked { now } => effects.extend(next.judge(now).map(Effect::Say)),
     }
     next.last.go_on(&next.accounts);
     effects.into_iter().fold(to(next), Next::run)
@@ -232,6 +239,13 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
 }
 
 impl State {
+    /// How every limit stood when it was last judged, for whoever shows it.
+    /// None before the journal and the last accounts were looked for: that
+    /// is no word on whether there are any.
+    pub fn standing(&self) -> Option<&Standing> {
+        self.standing.as_ref()
+    }
+
     /// What of a claim counts, dated as it is to be taken.
     fn counted(&mut self, claim: Claim, now: i64) -> Option<Known> {
         let Claim { agent, pane, known, witness, replay, taken_at } = claim;
@@ -307,7 +321,7 @@ impl State {
             }
         }
         let portion = self.kept.take(lines, now).map(|portion| Effect::Hand { portion, now });
-        portion.into_iter().chain(self.judged(now).map(Effect::Say)).collect()
+        portion.into_iter().chain(self.judge(now).map(Effect::Say)).collect()
     }
 
     fn told_all(&mut self, now: i64) -> Vec<Effect> {
@@ -315,18 +329,43 @@ impl State {
         self.told(&agents, now)
     }
 
-    /// How every known limit stands at `now`; none before both files were
-    /// looked for.
-    fn judged(&self, now: i64) -> Option<Judgement> {
+    /// Judge how every known limit stands at `now`; not before both files
+    /// were looked for.
+    fn judge(&mut self, now: i64) -> Option<Judgement> {
         if !self.kept.begun() || !self.last.begun() {
             return None;
         }
-        let limits = self.accounts.iter().flat_map(|(agent, known)| known.account.filed(agent)).map(|(window, held)| Judged {
-            limit: self.slots.limit_of(&window).clone(),
-            read: held.read(now),
-            forecast: forecast(&self.series(&window), &held.period, now),
-        });
-        Some(Judgement { at: now, limits: limits.collect() })
+        let mut judged = Vec::new();
+        let mut agents = Vec::new();
+        for (agent, known) in &self.accounts {
+            let account = match &known.account {
+                Account::Unavailable { .. } => AccountStanding::Unavailable,
+                Account::Reported { extra, .. } => {
+                    let mut windows = Vec::new();
+                    for (window, held) in known.account.filed(agent) {
+                        let limit = self.slots.limit_of(&window).clone();
+                        let reads = self.series(&window);
+                        let forecast = forecast(&reads, &held.period, now);
+                        judged.push(Judged { limit: limit.clone(), read: held.read(now), forecast });
+                        windows.push(WindowStanding {
+                            limit,
+                            period: held.period,
+                            used_pct: held.used_pct,
+                            parts: held.parts.clone(),
+                            over: held.period.over(now),
+                            forecast,
+                            burn: burn(&reads, &held.period, &forecast, now),
+                        });
+                    }
+                    AccountStanding::Reported { windows, extra: extra.clone() }
+                }
+            };
+            let reported_at = known.account.at();
+            agents.push(AgentStanding { agent: agent.clone(), reported_at, old: now - reported_at > STALE_MS, account });
+        }
+        let number = self.standing.as_ref().map_or(1, |last| last.number + 1);
+        self.standing = Some(Standing { number, at: now, agents });
+        Some(Judgement { at: now, limits: judged })
     }
 
     /// The readings of the limit `window` is one of, under all its windows,

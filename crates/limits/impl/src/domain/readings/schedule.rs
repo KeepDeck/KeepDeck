@@ -99,6 +99,11 @@ impl Schedule {
         };
     }
 
+    /// Whoever told of the sources and the agents tells of them anew.
+    pub fn anew(&mut self) {
+        *self = Schedule { next: self.next, ..Schedule::default() };
+    }
+
     pub fn hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
         self.go_on();
