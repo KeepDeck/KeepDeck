@@ -294,7 +294,7 @@ impl Feeder {
         }
     }
 
-    fn withdraw_read_wait(&mut self) {
+    pub(super) fn withdraw_read_wait(&mut self) {
         if self.read_waiting {
             self.packer.withdraw(self.sender, Kind::Read);
             self.read_waiting = false;

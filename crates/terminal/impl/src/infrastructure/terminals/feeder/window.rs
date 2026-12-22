@@ -709,8 +709,9 @@ impl Feeder {
     }
 
     /// Withdraws any waiting write-budget request and clears the window
-    /// machine's waiting choice before a non-write decision.
-    fn window_wait_clear(&mut self) {
+    /// machine's waiting choice before a non-write decision, and once the
+    /// screen fell.
+    pub(super) fn window_wait_clear(&mut self) {
         let had_wait = self.window.wait.take().is_some();
         if had_wait && self.packer.is_waiting(self.sender, Kind::Write) {
             self.packer.withdraw(self.sender, Kind::Write);

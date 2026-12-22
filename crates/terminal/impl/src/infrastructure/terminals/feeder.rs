@@ -633,8 +633,21 @@ impl Feeder {
     /// [`Out::Fell`]: the screen is gone, which the views and the copies are
     /// told first, each in a guard of its own, so nothing of theirs waits for
     /// it any more. Nor does the output: there is no history to hold it for.
+    ///
+    /// Nor does the shared budget: the work that fell may have been the answer
+    /// to a wake, which the budget sends once and keeps a share for until it is
+    /// answered. So the requests that wait for a pack, a read and a write are
+    /// withdrawn here, and a copy's as the copies are told. What was granted
+    /// stays reserved until its job is done with.
     fn fell(&mut self) {
         self.step_overload(overload::Event::Hindered);
+        self.guarded(|feeder| {
+            // With no screen there is nothing to pack, which withdraws it.
+            feeder.pack();
+            feeder.withdraw_read_wait();
+            feeder.window_wait_clear();
+            Flow::On
+        });
         self.guarded(|feeder| feeder.steps(Step::Views(views::Event::Fell)));
         self.guarded(|feeder| feeder.steps(Step::Copies(copies::Event::Fell)));
         self.say(Out::Fell);
