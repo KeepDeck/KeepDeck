@@ -124,6 +124,17 @@ impl Contents {
         let booked: i64 = self.sessions.values().flat_map(|spent| spent.buckets.values()).map(|bucket| bucket.count).sum();
         booked + self.unreadable.values().sum::<i64>()
     }
+
+    /// Of the booked models no maker lists, when the newest one was first
+    /// used.
+    pub fn newest_unlisted(&self) -> Option<f64> {
+        let mut first_used: BTreeMap<&str, f64> = BTreeMap::new();
+        for (slot, bucket) in self.sessions.values().flat_map(|spent| &spent.buckets) {
+            let first = first_used.entry(&slot.model).or_insert(bucket.first_at);
+            *first = first.min(bucket.first_at);
+        }
+        first_used.into_iter().filter(|(model, _)| self.journal.resolve(model).is_none()).map(|(_, at)| at).reduce(f64::max)
+    }
 }
 
 /// When the makers' price list was last looked at, and its validator.

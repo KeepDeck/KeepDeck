@@ -8,7 +8,9 @@
 //! - [`key`] — how a call and a running total are remembered;
 //! - [`booking`] — what a batch of calls adds to the ledger;
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
-//! - [`ledger`] — the machine that books, and holds what was booked.
+//! - [`ledger`] — the machine that books, and holds what was booked;
+//! - [`prices`] — the machine that says when the makers' price list is
+//!   looked at.
 
 pub mod booking;
 pub mod bucket;
@@ -16,4 +18,5 @@ pub mod catalogue;
 pub mod key;
 pub mod ledger;
 pub mod model;
+pub mod prices;
 pub mod pricing;

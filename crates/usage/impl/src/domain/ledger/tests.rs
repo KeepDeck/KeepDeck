@@ -587,6 +587,23 @@ fn looked_up_prices_are_kept_with_the_time_of_the_look() {
     assert_eq!(disk.looked, Looked { etag: Some("one".into()), at: Some(AT + 1.0) }, "unchanged since: its validator still holds");
 }
 
+#[test]
+fn the_newest_unlisted_model_is_dated_by_its_first_use() {
+    let entries = catalogue::parse_api(r#"{"anthropic":{"models":{"opus":{"id":"opus","name":"Opus","cost":{"input":4,"output":20}}}}}"#).unwrap();
+    let mut disk = Disk { journal: Journal::new(Vec::new(), vec!["anthropic".into()], BTreeMap::new()), ..Disk::default() };
+    let mut run = Run::started();
+    run.send(Event::Bound { session: session("s"), at: MADE });
+    let of = |model: &str, id: &str, at: f64| UsageCall { model: model.into(), ..call(id, at, 1.0) };
+    let hour = 60.0 * MINUTE;
+    run.send(batch("s", AT, vec![of("old", "a", AT), of("new", "b", AT + hour)]));
+    run.send(batch("t", AT, vec![of("new", "c", AT + 2.0 * hour), of("old", "d", AT + 3.0 * hour), of("opus", "e", AT + 4.0 * hour)]));
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + 4.0 * hour), "nothing is listed yet");
+    run.send(Event::PricesLooked { entries: Some(entries), etag: None, at: AT });
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour));
+}
+
 /// Numbers in an order that is the same on every run.
 struct Draw(u64);
 
