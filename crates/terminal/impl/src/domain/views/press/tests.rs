@@ -15,6 +15,7 @@ use crate::domain::pointer::{Action, Button, CursorKind, Hit, Pointer, TextHit};
 use crate::domain::screen_for_tests;
 use crate::domain::selection::{Kind, Unit, Word, LINE_END};
 use crate::domain::theme::Rgba;
+use crate::domain::under::LinkTold;
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const V: ViewId = ViewId(1);
@@ -749,6 +750,47 @@ fn the_cursor_is_the_default_one_for_the_program_s_mouse_and_a_crosshair_with_op
             link: false,
         })
     );
+}
+
+/// A click's link read past the frame opens only as the very one [`hover`] had
+/// underlined: no other address, and no other cells. One seen whole needs no
+/// link under the pointer.
+#[test]
+fn a_link_not_seen_whole_opens_only_as_the_one_underlined_under_the_pointer() {
+    let click = opening::ClickId(7);
+    let (address, other) = ("https://x.dev", "https://y.dev");
+    let cases = [
+        ("the same", true, address, (4, 9), false, true),
+        ("none underlined", false, address, (4, 9), false, false),
+        ("another address", true, other, (4, 9), false, false),
+        ("another start", true, address, (3, 9), false, false),
+        ("another end", true, address, (4, 10), false, false),
+        ("whole, none underlined", false, address, (4, 9), true, true),
+    ];
+    for (what, underlined, target, (start, end), whole, opens) in cases {
+        let mut views = legacy();
+        hover(&mut views, NONE, 10.0, underlined, false);
+        on(&mut views, Event::Clicked { view: V, click });
+        let link = Link {
+            kind: LinkKind::Url,
+            target: target.into(),
+        };
+        let found = Found {
+            start: point(3, start),
+            end: point(3, end),
+            link: link.clone(),
+        };
+        let came = opening::Came::Told(Some(LinkTold { found, whole }));
+        let told = Event::LinkCame {
+            view: V,
+            click,
+            came,
+        };
+        let mut answers = on(&mut views, told);
+        answers.retain(|effect| matches!(effect, Effect::Opened { .. }));
+        let link = opens.then_some(link);
+        assert_eq!(answers, [Effect::Opened { click, link }], "{what}");
+    }
 }
 
 // ---- the scrollbar ----
