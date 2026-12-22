@@ -1,4 +1,4 @@
-import { formatUsd } from "../usage/format";
+import { formatShare, formatUsd } from "../usage/format";
 import type { CostTally } from "../../domain/usage/history/event";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
@@ -49,9 +49,8 @@ export function sumCoverage({ all, approximate }: CoveredSum): string {
     notes.push("Some are approximate, priced by the nearest known rate.");
   }
   if (all.unpriced > 0) {
-    const share = (all.unpriced / all.tokens) * 100;
     notes.push(
-      `${share < 1 ? "<1" : Math.round(share)}% of tokens ran on models without a known price and are not counted; a sum marked “+” leaves them out.`,
+      `${formatShare(all.unpriced / all.tokens)} of tokens ran on models without a known price and are not counted; a sum marked “+” leaves them out.`,
     );
   }
   return notes.join(" ");

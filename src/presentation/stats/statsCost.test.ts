@@ -27,8 +27,9 @@ describe("the note on costs", () => {
     expect(sumCoverage(tallySum(tally({ unpricedTokens: 250 })))).toBe(
       `${SOURCE} 25% of tokens ran on models without a known price and are not counted; a sum marked “+” leaves them out.`,
     );
-    // A sliver is never rounded away to "0%".
+    // A sliver is never rounded away to "0%", nor all but one up to "100%".
     expect(sumCoverage(tallySum(tally({ unpricedTokens: 1 })))).toContain("<1% of tokens");
+    expect(sumCoverage(tallySum(tally({ unpricedTokens: 997 })))).toContain(">99% of tokens");
   });
 
   it("keeps the tokens on offer when nothing in the period has a price", () => {
