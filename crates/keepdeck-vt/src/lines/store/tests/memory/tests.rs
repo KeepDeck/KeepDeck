@@ -2,9 +2,10 @@ use std::collections::BTreeSet;
 
 use super::super::accepted::{confirm_record, reference_store};
 use crate::lines::block::tests::{block_memory, memory_sizes};
-use crate::lines::pack::unpack_count;
+use crate::lines::block::BlockView;
+use crate::lines::pack::{pack, unpack_count};
 use crate::lines::tests::{pack_all, printed};
-use crate::lines::{Closed, LineStore};
+use crate::lines::{Closed, LineStore, BLOCK_LINES};
 use crate::record::prepare_spill;
 use crate::{Cell, Finished, Reserve, Row};
 
@@ -192,6 +193,90 @@ fn print_accounting(label: &str, acc: &Accounting) {
         acc.fragments,
         acc.plain_blocks,
     );
+}
+
+/// How long the text of [`text_for`] is.
+const TEXT_LEN: usize = 70;
+
+/// What line `number` says, like a line of a compiler's output and like no
+/// other line.
+fn text_for(number: u64) -> String {
+    let (module, file, at) = (number % 40, number * 7 % 1_000, number * 37 % 10_000);
+    let value = number.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20;
+    let text = format!(
+        "{number:04} src/module_{module:02}/file_{file:03}.rs:{at:04}: unused variable value_{value:011x}"
+    );
+    assert_eq!(text.len(), TEXT_LEN);
+    text
+}
+
+/// An address of `len` bytes for line `number` alone: its number, then letters
+/// that packing hardly shrinks, as of a signed link.
+fn address_for(number: u64, len: usize) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut address = format!("https://example.com/{number:04}/");
+    let mut seed = (number + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    while address.len() < len {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        address.push(char::from(LETTERS[(seed >> 58) as usize]));
+    }
+    address
+}
+
+/// What the first block takes, closed by its own rule and then packed, when
+/// its lines have no link, and when each has a link of its own. A measure to
+/// read: no size is asserted.
+#[test]
+#[ignore = "prints the sizes of a block with links: run with --nocapture"]
+fn block_size_with_a_link_on_each_line() {
+    for link in [None, Some(100), Some(2_048)] {
+        let mut store = LineStore::new(usize::MAX, COLS);
+        let mut addresses = BTreeSet::new();
+        for number in 0..BLOCK_LINES as u64 {
+            assert!(store.take_pack_job().is_none(), "closed by {number} lines");
+            let text = text_for(number);
+            let bytes = match link {
+                None => text,
+                Some(len) => {
+                    let address = address_for(number, len);
+                    format!("\x1b]8;;{address}\x1b\\{text}\x1b]8;;\x1b\\")
+                }
+            };
+            let rows = printed(bytes.as_bytes(), COLS, COLS);
+            assert_eq!(rows.len(), 1);
+            for cell in &rows[0].cells()[..TEXT_LEN] {
+                assert_eq!(cell.hyperlink().map(str::len), link);
+            }
+            addresses.extend(rows[0].cells()[0].hyperlink().map(str::to_owned));
+            store.push(&rows, number, None);
+        }
+        let job = store.take_pack_job().expect("closed by its last line");
+        assert_eq!((store.lines(), store.blocks.len()), (BLOCK_LINES, 1));
+
+        let view = BlockView::of(&job.body);
+        let mut visible = 0;
+        for number in 0..BLOCK_LINES {
+            let text = view.line(number).text;
+            assert_eq!(text, text_for(number as u64));
+            visible += text.len();
+        }
+        if link.is_some() {
+            assert_eq!(addresses.len(), BLOCK_LINES, "no two addresses the same");
+            let styles = view.palette().offsets.len() / 4;
+            assert_eq!(styles, BLOCK_LINES, "each address in the block");
+        }
+
+        let packed = pack(&job);
+        let packed_len = packed.bytes.len();
+        assert!(store.install(packed).is_some(), "the block takes it");
+        println!(
+            "block link={} lines={BLOCK_LINES} text={visible} raw={} packed={packed_len}",
+            link.unwrap_or(0),
+            job.body.len(),
+        );
+    }
 }
 
 #[test]
