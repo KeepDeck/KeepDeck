@@ -7,8 +7,9 @@
  * every item is a thing that happens when pressed. Reusing the listbox for
  * actions would tell a screen-reader user they are choosing among states.
  *
- * It shows three dots wherever it stands: what more can be done with the
- * thing beside it, or what did not fit in a bar. Its name says which.
+ * It shows three dots: what more can be done with the thing beside it, or
+ * what did not fit in a bar. Its name says which. Where what did not fit is
+ * counted, it shows the count (`+2`) instead.
  *
  * Positioning, portalling and clipping are `FloatingListbox`'s, and going-away
  * is `useAwayClose`'s — the same one `Dropdown` uses, so a menu and a select
@@ -49,6 +50,8 @@ export interface MenuButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
+  /** What the button shows in place of the three dots. */
+  children?: ReactNode;
 }
 
 export function MenuButton({
@@ -58,6 +61,7 @@ export function MenuButton({
   variant,
   size,
   className,
+  children = "⋯",
 }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -102,7 +106,7 @@ export function MenuButton({
         controls={menuOpen ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
-        ⋯
+        {children}
       </Button>
       {menuOpen && (
         <MenuList

@@ -56,6 +56,9 @@ describe("MenuButton", () => {
   it("shows its three dots, and is named for what it opens", () => {
     render({ actions: ACTIONS([]) });
     expect([trigger().textContent, trigger().getAttribute("aria-label")]).toEqual(["⋯", "Create"]);
+    // Or the count of what did not fit.
+    render({ actions: ACTIONS([]), children: "+2" });
+    expect([trigger().textContent, trigger().getAttribute("aria-label")]).toEqual(["+2", "Create"]);
   });
 
   it("keeps its menu closed, and says so", () => {
