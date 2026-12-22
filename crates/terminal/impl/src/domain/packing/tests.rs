@@ -280,6 +280,26 @@ fn a_visible_read_is_ahead_of_a_background_request_woken_before_it() {
     assert_eq!(rig.show(21, 1), GRANTED);
 }
 
+/// A person comes to wait for a read that waits already, behind a write woken
+/// and yet to answer: the read's one request goes ahead and takes the place.
+#[test]
+fn a_waiting_read_made_visible_goes_ahead_of_the_write_woken_before_it() {
+    let mut rig = Rig::full();
+    rig.wait([10], 1);
+    let read = rig.ask_as(20, 1, Kind::Read, Priority::Background);
+    assert_eq!(read, REFUSED);
+    assert!(rig.state.is_waiting_kind(sender(20), Kind::Read));
+    assert_eq!(rig.release(0), [10], "the write is ahead of the read");
+    assert_eq!(rig.show(20, 1), GRANTED);
+    assert!(!rig.state.is_waiting(sender(20)), "nothing of it waits on");
+    // The write is refused, waits on and is woken again for the next place.
+    assert_eq!(rig.ask(10, 1), REFUSED);
+    assert!(rig.state.is_waiting_kind(sender(10), Kind::Write));
+    assert_eq!(rig.release(20), [10]);
+    assert_eq!(rig.ask(10, 1), GRANTED);
+    assert!(rig.release(1).is_empty(), "no one is left to wake");
+}
+
 #[test]
 fn a_place_given_up_goes_to_the_next_in_the_queue() {
     let mut rig = Rig::full();
