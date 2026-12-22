@@ -1255,19 +1255,82 @@ fn newest(em: &mut VtEmulator, count: u64) -> Vec<(u64, String)> {
     held
 }
 
+/// Two lines of wide characters, each in one row of 160 columns and in two of
+/// 80: the first row full, and one with a gap where the next character did
+/// not fit.
+fn wide_lines() -> [String; 2] {
+    ["界".repeat(50), format!("a{}", "界".repeat(50))]
+}
+
+#[test]
+fn a_line_of_wide_characters_partly_on_the_screen_drops_no_old_line() {
+    for line in wide_lines() {
+        let mut em = full_history_from(160, 1, &[&line]);
+        for way in [&[25, 24][..], &[25, 26, 24]].repeat(2) {
+            for &height in way {
+                em.resize(80, height);
+                assert_eq!(em.check(0), Ok(0), "{way:?} at {height}: no line left");
+            }
+            assert_eq!(v00(&em), 10_000, "{way:?}");
+            assert_eq!(em.view().visible_start(), 10_001, "{way:?}");
+            assert_eq!(newest(&mut em, 1), [(9999, line.clone())], "{way:?}");
+            assert_eq!(lines(&mut em)[0], (0, "FIRST".to_string()), "{way:?}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_tail_of_wide_characters_keeps_its_change_beside_its_line() {
+    for (line, kept) in wide_lines().into_iter().zip([40, 39]) {
+        let mut em = full_history_from(160, 1, &[&line]);
+        em.resize(80, 25);
+        // Half of the tail's first character goes, and the rest with it.
+        feed(&mut em, b"\x1b[1;2H\x1b[X\x1b[25;4H");
+        em.resize(80, 24);
+        assert_eq!(em.check(0), Ok(1), "one old line left");
+        assert_eq!(v00(&em), 10_001);
+        let head: String = line.chars().take_while(|&c| c == 'a').collect();
+        let tail = 50 - kept - 1;
+        assert_eq!(
+            newest(&mut em, 2),
+            [
+                (9999, head + &"界".repeat(kept)),
+                (10_000, format!("  {}", "界".repeat(tail))),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_line_of_wide_characters_cut_by_the_height_is_whole_at_another_width() {
+    for line in wide_lines() {
+        let mut em = full_history_from(160, 1, &[&line]);
+        em.resize(80, 25);
+        em.resize(100, 25);
+        assert_eq!(em.check(0), Ok(0), "no line left");
+        let mut held = lines(&mut em);
+        held.retain(|(_, text)| text.contains('界'));
+        let texts: Vec<_> = held.into_iter().map(|(_, text)| text).collect();
+        assert_eq!(texts, [line]);
+    }
+}
+
 #[test]
 fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() {
     let (y, wide) = ("y".repeat(100), "中".repeat(45));
     let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
+    let [even, gapped] = wide_lines();
     // The last two are of three rows that count one, and of four that count
     // two.
-    let cases: [(usize, usize, &[&str]); 8] = [
+    let cases: [(usize, usize, &[&str]); 10] = [
         (160, 100, &[]),
         (160, 100, &["short"]),
         (160, 100, &[&y, "short"]),
         (160, 100, &[&y, &y]),
         (160, 100, &[&y, &red]),
         (160, 100, &[&wide, &red]),
+        (160, 100, &[&even]),
+        (160, 100, &[&gapped]),
         (240, 200, &[]),
         (160, 300, &["short"]),
     ];
@@ -1280,16 +1343,13 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
         // At once, then down row by row.
         let mut heights = vec![high, low, high];
         heights.extend((low..high).rev());
-        // Up row by row, then both ways down, and from within a line. One of
-        // wide characters is cut in two at once, not at a boundary.
-        if !below.contains(&wide.as_str()) {
-            heights.extend(low + 1..=high);
-            heights.extend((low..high).rev());
-            heights.extend(low + 1..=high);
-            heights.extend([low, low + 1, high, low]);
-            heights.extend([low + 1, low + 2, low + 1, low + 2, low]);
-            heights.extend([low + 1, low]);
-        }
+        // Up row by row, then both ways down, and from within a line.
+        heights.extend(low + 1..=high);
+        heights.extend((low..high).rev());
+        heights.extend(low + 1..=high);
+        heights.extend([low, low + 1, high, low]);
+        heights.extend([low + 1, low + 2, low + 1, low + 2, low]);
+        heights.extend([low + 1, low]);
         let (mut last, mut whole) = (low, true);
         for (step, height) in heights.into_iter().enumerate() {
             let what = format!("{x_count} x, {below:?} below, step {step}, {height} rows");

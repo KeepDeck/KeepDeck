@@ -382,7 +382,7 @@ fn cut_last_reads_without_changing_the_store_and_refuses_a_unit_cut() {
             .cut_last(1)
             .expect("a valid item boundary before mutation");
         assert_eq!(cut.number, line, "{kind}: the original L is returned");
-        assert_eq!(cut.k, 8, "{kind}: k is the independent cell boundary");
+        assert_eq!(cut.clip.k, 8, "{kind}: k is the independent cell boundary");
         assert_eq!(cut.rows.len(), 1, "{kind}: the tail is one row");
         assert_eq!(tail_text(&cut.rows), "ij", "{kind}: the tail text");
         assert_eq!(snapshot(&store, 4), before, "{kind}: cut_last only reads");

@@ -1330,6 +1330,7 @@ impl LineStore {
     #[cfg(test)]
     pub(crate) fn check(&self) -> Result<(), String> {
         use super::block::tests::{index_owners, recorded_index_ptr};
+        use super::line::row_starts;
 
         let (mut rows, mut arrival, mut lines) = (0, 0, 0);
         let mut next = None;
@@ -1605,12 +1606,6 @@ impl LineStore {
                     last.number(index)
                 ));
             }
-            if shape.has_unit() {
-                return Err(format!(
-                    "the deferred prefix stands on unit line {}",
-                    last.number(index)
-                ));
-            }
             let free_in_width = usize::try_from(free)
                 .ok()
                 .is_some_and(|free| free <= last.laid);
@@ -1620,23 +1615,40 @@ impl LineStore {
                     last.laid
                 ));
             }
-            let on_row = usize::try_from(k)
-                .ok()
-                .is_some_and(|k| last.laid > 0 && k % last.laid == 0);
+            let arrival = last.arrival(index);
+            // Without a unit every row but the last is full; with one the
+            // line's own breaks tell.
+            let (on_row, came, rows) = if shape.has_unit() {
+                let body = body::peek(&self.cache, last)
+                    .map_err(|_| "a clip on a unit line lacks its body".to_string())?;
+                let line = body.view().line(index);
+                let whole = LinePrefix::all(shape);
+                let head = LinePrefix::new(shape, k);
+                (
+                    LineText::new(line, whole).boundary(k).is_some()
+                        && row_starts(line, whole, last.laid).any(|start| start == k),
+                    row_starts(line, head, usize::from(shape.width())).count() as u32,
+                    row_starts(line, head, last.laid).count() as u32,
+                )
+            } else {
+                (
+                    last.laid > 0 && (k as usize).is_multiple_of(last.laid),
+                    k.div_ceil(u32::from(shape.width())),
+                    count_line(shape, k, None, index, last.laid),
+                )
+            };
             if !on_row {
                 return Err(format!(
                     "the deferred prefix {k} is not on a row at width {}",
                     last.laid
                 ));
             }
-            let arrival = last.arrival(index);
-            let head = arrival.min(k.div_ceil(u32::from(shape.width())));
+            let head = arrival.min(came);
             if owed != arrival - head {
                 return Err(format!(
                     "the deferred prefix {k} owes {owed} of {arrival} rows and counts {head}"
                 ));
             }
-            let rows = count_line(shape, k, None, index, last.laid);
             if last.simple_max_cells().is_none() && last.rows(index) != rows {
                 return Err(format!(
                     "the deferred prefix of line {} displays {} rows for {rows}",

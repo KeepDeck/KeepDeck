@@ -992,7 +992,7 @@ fn a_boundary_on_a_line_wider_when_it_arrived_counts_the_rows_of_its_head() {
 }
 
 #[test]
-fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
+fn a_unit_line_stays_whole_with_a_boundary_until_it_is_written() {
     let rows = printed("ab中ef".as_bytes(), 8, 20);
     assert_eq!(rows.len(), 1, "the unit line arrives on one row");
     let mut store = LineStore::new(usize::MAX, 8);
@@ -1008,12 +1008,26 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
     assert!(store.blocks[0].shape(0).has_unit(), "still a unit line");
 
     let cut = store.cut_last(1).expect("a valid unit boundary");
-    assert_eq!(cut.k, 4, "the boundary is at the prefix edge");
+    assert_eq!(cut.clip.k, 4, "the boundary is at the prefix edge");
     assert_eq!(texts(&cut.rows), ["ef"], "the cut tail is ef");
     let tail = store.split_last(1).expect("the unit cut is valid");
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
     assert_eq!(texts(&tail.rows), ["ef"], "the tail is ef");
-    assert_eq!(store.clip, None, "a unit line is written immediately");
+    let clip = store.clip.expect("a boundary stands");
+    assert_eq!((clip.k, clip.free, clip.owed), (4, 0, 0));
+    let block = &store.blocks[0];
+    assert_eq!(block.shape(0).cells(), 6, "the body keeps every cell");
+    assert_eq!(line_bytes(block, 0).0, "ab中ef", "and its text");
+    assert_eq!((store.arrival(), store.rows_at(4)), (1, Ok(1)));
+    assert_eq!(
+        scanned_toward(&mut store, 0, Toward::Newer),
+        [(0, "ab中".to_string())],
+        "read up to the boundary"
+    );
+    store.check().expect("the divided store is valid");
+
+    assert!(store.resolve_clip(), "the prefix is written");
+    assert_eq!(store.clip, None);
     let block = &store.blocks[0];
     assert_eq!(block.made, 0, "the source serial stays");
     assert_eq!(block.shape(0).cells(), 4, "the physical prefix cells");
@@ -1055,4 +1069,42 @@ fn a_unit_line_cuts_immediately_when_the_prefix_arrival_matches() {
         "older scan prefix"
     );
     store.check().expect("the unit-cut store is valid");
+}
+
+/// Six wide signs that came in 3 rows of 5 columns, each row but the last
+/// with a gap, take 6 rows of 3.
+#[test]
+fn a_boundary_on_a_unit_line_counts_the_rows_its_gaps_ended() {
+    let rows = printed("界".repeat(6).as_bytes(), 5, 20);
+    assert_eq!(texts(&rows), ["界界"; 3]);
+    let mut untouched = LineStore::new(usize::MAX, 5);
+    let mut store = LineStore::new(usize::MAX, 5);
+    for store in [&mut untouched, &mut store] {
+        store.push(&rows, 0, None);
+        store.set_width(3).expect("the body is available");
+        assert_eq!((store.arrival(), store.rows_at(3)), (3, Ok(6)));
+    }
+
+    // Ten cells took all 3 rows, though they would fill 2; eight took 2.
+    let mut tail = Vec::new();
+    for (k, owed, counted, left) in [(10, 0, 3, 5), (8, 1, 2, 4)] {
+        let cut = store.split_last(1).expect("a deferrable boundary");
+        assert_eq!(texts(&cut.rows), ["界"], "at {k}");
+        tail = [cut.rows, tail].concat();
+        let clip = store.clip.expect("a boundary stands");
+        assert_eq!((clip.k, clip.free, clip.owed), (k, 0, owed));
+        assert_eq!(store.arrival(), counted, "at {k}");
+        assert_eq!(store.rows_at(3), Ok(left), "at {k}");
+        assert_eq!(store.rows_at(5), Ok(counted), "at {k}, where it came");
+        store.check().expect("the divided store is valid");
+    }
+
+    assert_eq!(
+        store.return_tail(&tail, true),
+        Some(Returned::Whole { number: 0 })
+    );
+    assert_eq!(store.clip, None);
+    assert_eq!(store.arrival(), 3);
+    assert_same_rows_from(&store, &untouched, 3);
+    store.check().expect("the whole store is valid");
 }

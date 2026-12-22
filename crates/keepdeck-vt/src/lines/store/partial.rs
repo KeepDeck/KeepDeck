@@ -8,29 +8,32 @@
 use std::num::NonZeroUsize;
 
 use super::super::block::count_line;
-use super::super::line::{layout, layout_until, rows_at, LinePrefix, LineText, Links, Shape};
+use super::super::line::{
+    layout, layout_until, rows_at, Encoded, LinePrefix, LineText, Links, Shape,
+};
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled, Returned};
 use crate::Row;
 
 pub(super) struct Cut {
     pub(super) number: u64,
-    pub(super) k: u32,
     pub(super) rows: Vec<Row>,
-    /// The boundary at `k`, when the line can be held whole with it.
-    pub(super) clip: Option<Clip>,
+    /// The boundary the rows start at.
+    pub(super) clip: Clip,
 }
 
 impl Clip {
-    /// The boundary at cell `k` of a line of `shape` without units, laid out
-    /// at `width` and counting `arrival` rows whole; `empties` empty cells
-    /// stand immediately before it.
-    fn new(shape: Shape, arrival: u32, k: u32, empties: u32, width: usize) -> Self {
-        Self {
+    /// The boundary at cell `k` of `line`, of `shape`, laid out at `width`
+    /// and counting `arrival` rows whole; none when no item starts there, as
+    /// inside a unit. The gaps units left where the line arrived are rows'
+    /// ends its layout alone tells.
+    fn new(line: Encoded<'_>, shape: Shape, arrival: u32, k: u32, width: usize) -> Option<Self> {
+        let empties = LineText::new(line, LinePrefix::all(shape)).boundary(k)?;
+        Some(Self {
             k,
             free: empties.min(u32::try_from(width).unwrap_or(u32::MAX)),
-            owed: arrival - capped_arrival(shape, &[], k, arrival),
-        }
+            owed: arrival - capped_arrival(shape, line.layout, k, arrival),
+        })
     }
 }
 
@@ -38,9 +41,9 @@ impl LineStore {
     /// Takes only the last `need` rows of the newest held line when it is
     /// taller at the store's width and the cut starts a whole item; leaves
     /// that line its prefix under the same number and returns the tail as a
-    /// new line after it. A line without units whose body is its own stays
-    /// whole with a boundary until the store changes it, and another cut of
-    /// it moves the boundary. Invalid cuts fall back to `pull`.
+    /// new line after it. A line whose body is its own stays whole with a
+    /// boundary until the store changes it, and another cut of it moves the
+    /// boundary. Invalid cuts fall back to `pull`.
     pub(crate) fn split_last(&mut self, need: usize) -> Option<Pulled> {
         // A boundary ends a row at the width its block is laid out at.
         if self.blocks.back()?.laid != self.width && !self.resolve_clip() {
@@ -51,13 +54,13 @@ impl LineStore {
             .blocks
             .back()
             .is_some_and(|block| block.source().is_ok());
-        if let Some(clip) = cut.clip.filter(|_| own_source) {
+        if own_source {
             let tail = u32::try_from(cut.rows.len()).ok()?;
             let block = self.blocks.back()?;
             let left = block.rows(block.end - 1).checked_sub(tail)?;
-            self.divide_last(left, Some(clip))?;
+            self.divide_last(left, Some(cut.clip))?;
         } else {
-            self.seal_last(cut.k)?;
+            self.seal_last(cut.clip.k)?;
             self.clip = None;
         }
         Some(Pulled {
@@ -112,10 +115,7 @@ impl LineStore {
                 return None;
             }
             let clip = match next {
-                Some(k) => {
-                    let empties = LineText::new(line, whole).boundary(k)?;
-                    Some(Clip::new(shape, block.arrival(index), k, empties, width))
-                }
+                Some(k) => Some(Clip::new(line, shape, block.arrival(index), k, width)?),
                 None => None,
             };
             let shown = head.checked_add(u32::try_from(rows.len()).ok()?)?;
@@ -204,14 +204,10 @@ impl LineStore {
         if k == 0 || k >= end {
             return None;
         }
-        let empties = LineText::new(line, prefix).boundary(k)?;
-        let clip =
-            (!shape.has_unit()).then(|| Clip::new(shape, block.arrival(index), k, empties, width));
         Some(Cut {
             number: block.number(index),
-            k,
             rows,
-            clip,
+            clip: Clip::new(line, shape, block.arrival(index), k, width)?,
         })
     }
 
