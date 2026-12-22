@@ -360,7 +360,7 @@ describe("how the ledger stands", () => {
     void ledger.init();
     const changed = vi.fn();
     ledger.subscribe(changed);
-    const tell = (status = statusOf(), rev = 1) => say({ kind: "ledger", status, rev, change: null });
+    const tell = (status = statusOf(), rev = 1) => say({ kind: "ledger", status, rev });
     return { ledger, subscribe, changed, tell, ask: (ask: UsageAsk) => say(ask) };
   }
 

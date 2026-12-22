@@ -3,9 +3,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::domain::places::Identity;
-use crate::domain::pricing::CostBasis;
-
 /// Token counters, by kind. Each one is optional: a row reports the kinds it
 /// has. Counts are kept as the JSON numbers they arrive as.
 ///
@@ -322,56 +319,6 @@ pub struct Place {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub team: Option<TeamPlace>,
-}
-
-/// One row of the ledger as the webview reads it: either one booked event
-/// (`count` 1) or a compacted bucket of a session's events. Its fields are an
-/// event's, so every derivation reads both alike.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "usage/")]
-pub struct LedgerRow {
-    pub event_id: String,
-    pub occurred_at: f64,
-    pub captured_at: f64,
-    pub agent: String,
-    /// The booked `<provider>/<model>` key. One model may have several:
-    /// [`crate::domain::models::key`] tells which are the same.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub model: Option<String>,
-    /// The catalogue's name for the model, when it knows the model.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub model_name: Option<String>,
-    pub workspace_id: String,
-    pub workspace_name: String,
-    pub workspace_cwd: String,
-    /// What tells its workspace from every other.
-    pub workspace_identity: Identity,
-    pub pane_id: String,
-    pub pane_name: String,
-    pub session_id: String,
-    pub root_session_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub worktree: Option<Worktree>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub team: Option<TeamPlace>,
-    pub tokens: TokenCounts,
-    /// Priced from the journal as the row is served; absent when unpriced.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cost_usd: Option<f64>,
-    /// What the row's cache reads saved against fresh input, at the same
-    /// price — an estimate; absent when unpriced.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub saved_usd: Option<f64>,
-    pub cost_basis: CostBasis,
-    pub count: u32,
-    pub calls: u32,
 }
 
 #[cfg(test)]

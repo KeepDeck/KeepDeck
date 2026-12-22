@@ -40,7 +40,6 @@ const BUSY: Duration = Duration::from_secs(5);
 
 const REVISION: &str = "ledger.revision";
 const COUNT_SUM: &str = "ledger.count_sum";
-const WITHHELD: &str = "withheld";
 /// Old usage has all the teams it will ever get.
 const TEAMS_FILLED: &str = "teams.filled";
 const CATALOGUE_ETAG: &str = "catalogue.etag";
@@ -182,7 +181,6 @@ impl Store {
             catalogue: Looked { etag: meta(&tx, CATALOGUE_ETAG)?, at: number(&tx, CATALOGUE_AT)? },
             totals_since: number(&tx, TOTALS_SINCE)?.unwrap_or(0.0),
             per_model_since: number(&tx, PER_MODEL_SINCE)?,
-            complete: meta(&tx, WITHHELD)?.is_none_or(|lines| lines == "0"),
             held_back,
             teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
             corrections,

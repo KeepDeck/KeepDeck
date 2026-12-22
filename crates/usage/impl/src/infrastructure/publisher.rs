@@ -1,8 +1,9 @@
-//! The ledger told to the page: all of it to a page that subscribes, then
-//! what each change of it changed. One page at a time, and its messages in
-//! the order they were told: the channel keeps it. The figures, asked of the
-//! state told last; what was won and the days with a report belong to that
-//! state. And what the user is to be told, asked of the page.
+//! The ledger told to the page: how it stands and which state its figures are
+//! of, to a page that subscribes and at every change. One page at a time, and
+//! its messages in the order they were told: the channel keeps it. The
+//! figures, asked of the state told last; what was won and the days with a
+//! report belong to that state. And what the user is to be told, asked of the
+//! page.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -11,7 +12,7 @@ use keepdeck_calendar::Zone;
 use keepdeck_fsm_runtime::At;
 use tokio::sync::watch;
 
-use super::wire::{Change, FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
+use super::wire::{FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
 use super::{now, LOG};
 use crate::domain::activity::Days;
 use crate::domain::awards::catalogue::{Ladder, LADDERS};
@@ -24,7 +25,6 @@ use crate::domain::figures::state::Figures;
 use crate::domain::figures::window::{cuts, Cut, Overcounted};
 use crate::domain::ledger::{self, Contents};
 use crate::domain::port::{AwardNotices, DigestNotices};
-use crate::domain::rows;
 use crate::domain::snapshot::Snapshot;
 use crate::infrastructure::ledger::earlier::Earlier;
 
@@ -103,46 +103,27 @@ impl Held {
         })
     }
 
-    fn send(&self, change: Option<Change>) {
+    fn send(&self) {
         let (Some(page), Some(status)) = (&self.page, &self.status) else { return };
-        page.send(UsageTold::Ledger(LedgerTold { status: status.clone(), rev: self.rev, change }));
+        page.send(UsageTold::Ledger(LedgerTold { status: status.clone(), rev: self.rev }));
     }
 
     /// The figures may read otherwise, by something beside the ledger.
     fn figures_changed(&mut self) {
         if self.published.is_some() {
             self.rev += 1;
-            self.send(None);
+            self.send();
         }
     }
 }
 
-fn all(snapshot: &Snapshot) -> Change {
-    let Contents { complete, per_model_since, .. } = snapshot.contents;
-    Change::All { rows: rows::rows(snapshot), complete, per_model_since }
-}
-
-/// None when a reader of `before` has nothing to change.
-fn change(before: Option<&Snapshot>, now: &Snapshot) -> Option<Change> {
-    let Some(before) = before else { return Some(all(now)) };
-    let whole = |of: &Snapshot| (of.contents.complete, of.contents.per_model_since);
-    if whole(before) != whole(now) {
-        return Some(all(now));
-    }
-    match rows::changed(before, now) {
-        None => Some(all(now)),
-        Some(rows) if rows.is_empty() => None,
-        Some(rows) => Some(Change::Rows { rows }),
-    }
-}
-
 impl Told {
-    /// The page from now on, told all there is. Under the lock every message
+    /// The page from now on, told how it stands. Under the lock every message
     /// is sent under, so none is told ahead of it.
     pub fn subscribe(&self, page: Arc<dyn Page>) {
         let mut held = self.lock();
         held.page = Some(page);
-        held.send(held.published.as_ref().map(|published| all(&published.snapshot)));
+        held.send();
     }
 
     /// What is asked, answered from the state told last; none before there is
@@ -207,19 +188,16 @@ impl Told {
         let late = contents.is_some().then_some(delayed);
         status.files = held.files.clone();
         held.revision = revision;
-        let before = held.published.clone();
-        let new = contents.filter(|contents| !before.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
-        let snapshot = new.map(|contents| Snapshot::of(contents, now()));
-        let change = snapshot.as_ref().and_then(|snapshot| change(before.as_ref().map(|before| &before.snapshot), snapshot));
-        let is_new = snapshot.is_some();
-        if let Some(snapshot) = snapshot {
+        let new = contents.filter(|contents| !held.published.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
+        let is_new = new.is_some();
+        if let Some(contents) = new {
             // In its place before the page is told: who asks then has it.
-            held.published = Some(Arc::new(Published { snapshot, figures: OnceLock::new() }));
+            held.published = Some(Arc::new(Published { snapshot: Snapshot::of(contents, now()), figures: OnceLock::new() }));
             held.rev += 1;
         }
         if is_new || held.status.as_ref() != Some(&status) {
             held.status = Some(status);
-            held.send(change);
+            held.send();
         }
         held.late.send_if_modified(|held| std::mem::replace(held, late) != late);
         if let Some(ledger) = held.published.clone() {
@@ -266,7 +244,7 @@ impl Told {
         let Some(status) = &mut held.status else { return };
         if status.files != files {
             status.files = files;
-            held.send(None);
+            held.send();
         }
     }
 
@@ -281,7 +259,7 @@ impl Told {
         if let Some(status) = &mut held.status {
             status.trouble = Some(TroubleForm::Stopped);
         }
-        held.send(None);
+        held.send();
         // There are no more states: whoever follows them ends.
         (held.late, held.measurable) = Default::default();
     }
@@ -352,14 +330,14 @@ mod tests {
     /// Later than the session was first seen: a call of then is not booked.
     const AT: f64 = MADE + MINUTE;
 
-    /// What was told, in order: the rev, and whether rows came with it.
+    /// The rev of each message, in order.
     #[derive(Default)]
-    struct Heard(Mutex<Vec<(u64, bool)>>);
+    struct Heard(Mutex<Vec<u64>>);
 
     impl Page for Heard {
         fn send(&self, told: UsageTold) {
             let UsageTold::Ledger(told) = told else { return };
-            self.0.lock().unwrap().push((told.rev, told.change.is_some()));
+            self.0.lock().unwrap().push(told.rev);
         }
     }
 
@@ -394,7 +372,7 @@ mod tests {
         disk.journal = Journal::new([price], vec!["anthropic".into()], BTreeMap::new());
         told.tell(StatusForm::default(), Some(disk.contents()), Some(1));
         assert_eq!(spent(&told, 2), Some((2, vec![Some(2.0), Some(2.0)])));
-        assert_eq!(*page.0.lock().unwrap(), [(0, false), (1, true), (2, true)]);
+        assert_eq!(*page.0.lock().unwrap(), [0, 1, 2]);
     }
 
     /// Whoever hears that nothing is late, and asks then, has what was.
@@ -424,7 +402,7 @@ mod tests {
         told.tell(StatusForm::default(), Some(contents.clone()), Some(1));
         told.tell(StatusForm { delayed: 1, ..StatusForm::default() }, Some(contents.clone()), Some(1));
         told.tell(StatusForm { delayed: 1, ..StatusForm::default() }, Some(Contents { held_back: 1, ..contents }), Some(1));
-        assert_eq!(*page.0.lock().unwrap(), [(1, true), (1, false), (2, false)], "what is held back is told with the figures");
+        assert_eq!(*page.0.lock().unwrap(), [1, 1, 2], "what is held back is told with the figures");
         told.stop();
         assert!(spent(&told, 1).is_some(), "what was told stays");
     }
@@ -446,7 +424,7 @@ mod tests {
         let (told, page) = told();
         let ids = |of: &[&str]| Some(of.iter().map(|id| id.to_string()).collect());
         told.tell_won(ids(&["sessions-1"]));
-        assert_eq!(*page.0.lock().unwrap(), [], "there is nothing to ask for yet");
+        assert!(page.0.lock().unwrap().is_empty(), "there is nothing to ask for yet");
         told.tell(StatusForm::default(), Some(Disk::default().contents()), Some(1));
         let later = |(day, reports): (Day, Reports)| (day, Reports { last: reports.last + 1, ..reports });
         told.tell_days(Some([day(26)].into()));
@@ -456,7 +434,7 @@ mod tests {
         told.tell_won(ids(&["sessions-1", "sessions-5"]));
         told.tell_measured(measured(&told));
         told.tell_measured(measured(&told));
-        assert_eq!(*page.0.lock().unwrap(), [(1, true), (2, false), (3, false), (4, false), (5, false)], "the same once more is nothing new");
+        assert_eq!(*page.0.lock().unwrap(), [1, 2, 3, 4, 5], "the same once more is nothing new");
     }
 
     #[test]

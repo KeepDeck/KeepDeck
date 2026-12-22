@@ -10,7 +10,7 @@ use crate::domain::figures::ask::Answer;
 use crate::domain::figures::spans::Date;
 use crate::domain::files;
 use crate::domain::ledger::{NoBackup, Session, Status, Trouble, TroubleCode};
-use crate::domain::model::{LedgerRow, Place, UsageCall};
+use crate::domain::model::{Place, UsageCall};
 use crate::domain::repair::decided::{NotDone, NotNow, Outcome, Pick};
 use crate::domain::repair::SessionFile;
 use crate::infrastructure::ledger::restore::BackupKind;
@@ -117,7 +117,7 @@ impl From<Digest> for DigestForm {
     }
 }
 
-/// How the ledger stands, and what of it changed since the last message.
+/// How the ledger stands, and which state its figures are of.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "usage/")]
 pub struct LedgerTold {
@@ -126,24 +126,6 @@ pub struct LedgerTold {
     /// figure may read otherwise, and 0 before there is any.
     #[ts(type = "number")]
     pub rev: u64,
-    pub change: Option<Change>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export, export_to = "usage/", rename = "LedgerChange")]
-pub enum Change {
-    /// All there is, in the place of whatever the page has.
-    All {
-        rows: Vec<LedgerRow>,
-        /// False when the store left out history it could not read.
-        complete: bool,
-        /// Since when usage is booked per model, unix ms; rows before it
-        /// count each session as one sum.
-        per_model_since: Option<f64>,
-    },
-    /// These rows, each in the place of the one with its id.
-    Rows { rows: Vec<LedgerRow> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, TS)]
@@ -335,12 +317,12 @@ mod tests {
     #[test]
     fn what_is_told_reads_as_the_page_reads_it() {
         let files = FilesForm { awards: Some(files::Trouble::Damaged { kept_as: "a.bak".into() }.into()), digest: None, activity: Some(files::Trouble::NotWritten.into()) };
-        let told = UsageTold::Ledger(LedgerTold { status: StatusForm { files, ..StatusForm::default() }, rev: 3, change: None });
+        let told = UsageTold::Ledger(LedgerTold { status: StatusForm { files, ..StatusForm::default() }, rev: 3 });
         let status = serde_json::json!({
             "loading": false, "trouble": null, "limited": null, "delayed": 0, "heldBack": 0,
             "files": { "awards": { "code": "damaged", "keptAs": "a.bak" }, "digest": null, "activity": { "code": "notWritten" } },
         });
-        assert_eq!(serde_json::to_value(told).unwrap(), serde_json::json!({ "kind": "ledger", "status": status, "rev": 3, "change": null }));
+        assert_eq!(serde_json::to_value(told).unwrap(), serde_json::json!({ "kind": "ledger", "status": status, "rev": 3 }));
         assert_eq!(serde_json::to_value(UsageTold::Won { attempt: 1, awards: Vec::new() }).unwrap(), serde_json::json!({ "kind": "won", "attempt": 1, "awards": [] }));
     }
 

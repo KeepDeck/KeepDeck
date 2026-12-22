@@ -17,15 +17,14 @@ use keepdeck_usage::domain::booking::Batch;
 use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::ledger::Session;
-use keepdeck_usage::domain::rows::rows;
 use keepdeck_usage::domain::snapshot::Snapshot;
 use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
-use keepdeck_usage::{LedgerRow, UsageCall};
+use keepdeck_usage::UsageCall;
 use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
 use keepdeck_usage_0_38_9::{self as older, UsageStore};
 use rusqlite::Connection;
-use serde::Serialize;
 use serde_json::json;
+use support::rows::rows;
 use support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
@@ -206,10 +205,10 @@ fn with_totals(path: &Path) -> BTreeSet<String> {
     sessions.map(Result::unwrap).collect()
 }
 
-/// The rows the page is served, by what they stand for: 0.38.9 serves the
-/// last hours singly, so its rows are summed by quarter hour. Money only
-/// where every row has a price.
-fn served(rows: &impl Serialize, but: &BTreeSet<String>) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
+/// The rows by what they stand for: 0.38.9 serves the last hours singly, so
+/// its rows are summed by quarter hour. Money only where every row has a
+/// price.
+fn served(rows: &[older::LedgerRow], but: &BTreeSet<String>) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
     let mut sums = BTreeMap::new();
     let text = |of: &serde_json::Value| of.as_str().unwrap().to_string();
     for row in serde_json::to_value(rows).unwrap().as_array().unwrap() {
@@ -229,8 +228,8 @@ fn served(rows: &impl Serialize, but: &BTreeSet<String>) -> BTreeMap<String, (To
 
 /// The tokens and counts are compared exactly, money to a millionth of a
 /// cent. A model 0.38.9 had no price for may have one now.
-fn same_figures(older: &[older::LedgerRow], ours: &[LedgerRow], but: &BTreeSet<String>) {
-    let (older, ours) = (served(&older, but), served(&ours, but));
+fn same_figures(older: &[older::LedgerRow], ours: &[older::LedgerRow], but: &BTreeSet<String>) {
+    let (older, ours) = (served(older, but), served(ours, but));
     assert_eq!(older.keys().collect::<Vec<_>>(), ours.keys().collect::<Vec<_>>());
     let (mut differ, mut priced_since) = (0, 0);
     for (was, is) in older.values().zip(ours.values()) {

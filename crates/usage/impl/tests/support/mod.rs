@@ -5,6 +5,7 @@
 
 pub mod claude_file;
 pub mod files;
+pub mod rows;
 
 use std::path::Path;
 use std::sync::Arc;

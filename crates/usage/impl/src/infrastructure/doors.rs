@@ -206,23 +206,20 @@ fn tell_beside(
 #[cfg(test)]
 mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
-    use super::super::wire::{Change, FileTroubleForm, FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
+    use super::super::wire::{FileTroubleForm, FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
     use super::*;
     use crate::domain::awards::standing::Stands;
     use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
     use crate::domain::figures::window::Cut;
-    use crate::domain::model::{LedgerRow, Place, UsageCall};
-    use std::collections::BTreeMap;
+    use crate::domain::model::{Place, UsageCall};
     use std::sync::Mutex;
     use tokio::sync::Notify;
 
-    /// A page that does with each message what the message says.
+    /// A page that keeps what it was told last.
     #[derive(Default)]
     struct Reader {
-        rows: Mutex<BTreeMap<String, LedgerRow>>,
-        all: Mutex<u32>,
         last: Mutex<Option<LedgerTold>>,
         asked: Mutex<Vec<UsageTold>>,
         heard: Notify,
@@ -230,31 +227,28 @@ mod tests {
 
     impl Page for Reader {
         fn send(&self, told: UsageTold) {
-            let told = match told {
-                UsageTold::Ledger(told) => told,
-                ask => {
-                    self.asked.lock().unwrap().push(ask);
-                    return self.heard.notify_one();
-                }
-            };
-            let by_id = |rows: &[LedgerRow]| rows.iter().map(|row| (row.event_id.clone(), row.clone())).collect::<Vec<_>>();
-            let mut rows = self.rows.lock().unwrap();
-            match &told.change {
-                None => {}
-                Some(Change::All { rows: all, .. }) => {
-                    *self.all.lock().unwrap() += 1;
-                    *rows = by_id(all).into_iter().collect();
-                }
-                Some(Change::Rows { rows: changed }) => rows.extend(by_id(changed)),
+            match told {
+                UsageTold::Ledger(told) => *self.last.lock().unwrap() = Some(told),
+                ask => self.asked.lock().unwrap().push(ask),
             }
-            *self.last.lock().unwrap() = Some(told);
             self.heard.notify_one();
         }
     }
 
+    /// The tokens of all that is booked, and the state they are of; none while
+    /// nothing is loaded.
+    fn booked(told: &Told) -> Option<(f64, u64)> {
+        let everything = [Question::Totals { span: Period::All, scope: None, measure: Measure::Tokens, compare: false }];
+        let reply = told.ask(&everything, AT as i64 + 1_000, &Zone::named("UTC").unwrap(), |_| None)?;
+        let Found::Totals { sum, .. } = &reply.answers[0].found else { panic!("{reply:?}") };
+        Some((sum.tokens, reply.rev))
+    }
+
     impl Reader {
-        fn output(&self) -> f64 {
-            self.rows.lock().unwrap().values().filter_map(|row| row.tokens.output).sum()
+        /// Whether it is told that all is well, of a state with so many tokens.
+        fn rests_with(&self, told: &Told, tokens: f64) -> bool {
+            let rev = self.last.lock().unwrap().as_ref().map(|told| told.rev);
+            self.rests() && booked(told).is_some_and(|(booked, of)| (booked, Some(of)) == (tokens, rev))
         }
 
         fn rests(&self) -> bool {
@@ -292,16 +286,11 @@ mod tests {
         usage.subscribe(early.clone());
         usage.bound("claude".into(), "s".into(), MADE);
         usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
-        early.until(|page| page.output() == 100.0 && page.rests()).await;
-        let everything = [Question::Totals { span: Period::All, scope: None, measure: Measure::Tokens, compare: false }];
-        let reply = usage.told.ask(&everything, AT as i64, &Zone::named("UTC").unwrap(), |_| None).expect("it is loaded");
-        let Found::Totals { sum, .. } = &reply.answers[0].found else { panic!("{reply:?}") };
-        assert_eq!((sum.tokens, Some(reply.rev)), (100.0, early.last.lock().unwrap().as_ref().map(|told| told.rev)), "of the state it was told");
+        early.until(|page| page.rests_with(&usage.told, 100.0)).await;
         assert_eq!(usage.since("claude".into(), "s".into(), AT).await, Some(MADE), "a little before the newest call, and not before the first sight");
         usage.book(report(Some("s"), Some("next"), AT + 1.0, vec![call("a", AT, 130.0), total(AT + 1.0, 150.0)]));
         usage.book(report(None, None, AT, vec![call("nobody's", AT, 1_000.0)]));
-        early.until(|page| page.output() == 150.0 && page.rests()).await;
-        assert_eq!(*early.all.lock().unwrap(), 1, "then only what changed");
+        early.until(|page| page.rests_with(&usage.told, 150.0)).await;
         // What the total showed beside the call, by the store as it lies there.
         let inside = || {
             let window = Window { agent: "claude".into(), from: AT as i64 + 1, to: AT as i64 + 1_000 };
@@ -320,11 +309,12 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(60), taken_off).await.expect("the state told last is that of the store");
         let late = Arc::new(Reader::default());
         usage.subscribe(late.clone());
-        assert_eq!(*late.rows.lock().unwrap(), *early.rows.lock().unwrap());
+        assert_eq!(*late.last.lock().unwrap(), *early.last.lock().unwrap(), "at once");
+        let told = Arc::clone(&usage.told);
         drop(usage);
         let stopped = |told: &LedgerTold| told.status.trouble == Some(TroubleForm::Stopped);
         late.until(|page| page.last.lock().unwrap().as_ref().is_some_and(stopped)).await;
-        assert_eq!(late.output(), 150.0, "what is shown stays");
+        assert_eq!(booked(&told).map(|(tokens, _)| tokens), Some(150.0), "what is shown stays");
     }
 
     #[tokio::test(start_paused = true)]
@@ -410,7 +400,7 @@ mod tests {
         let usage = Usage::start_in(dir.path(), None);
         usage.subscribe(again.clone());
         again.until(|page| page.rests()).await;
-        assert_eq!(again.output(), 100.0);
+        assert_eq!(booked(&usage.told).map(|(tokens, _)| tokens), Some(100.0));
         usage.book(report(None, Some("s"), AT + 1.0, vec![call("b", AT + 1.0, 1.0)]));
         tokio::task::yield_now().await;
         let began = std::time::Instant::now();

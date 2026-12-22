@@ -120,7 +120,6 @@ impl Disk {
             teams_filled: self.teams_filled,
             corrections: self.corrections.clone(),
             unread_decision: self.unread_decision,
-            complete: true,
             held_back: self.aside.len() as u64 + self.rows_aside,
         }
     }

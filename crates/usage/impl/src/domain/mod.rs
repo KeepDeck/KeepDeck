@@ -3,7 +3,7 @@
 //! it.
 //!
 //! - [`activity`] — on which days an agent reported;
-//! - [`model`] — the words of it all: calls, tokens, places, rows;
+//! - [`model`] — the words of it all: calls, tokens, places;
 //! - [`awards`] — what can be won, and how far the ledger has come;
 //! - [`pricing`] — what usage cost, from a journal of the makers' prices;
 //! - [`catalogue`] — what models.dev and the shipped price files say;
@@ -22,7 +22,6 @@
 //!   looked at;
 //! - [`repair`] — what an older build counted twice, and the proof of it;
 //! - [`restore`] — how a restore that was cut short is ended;
-//! - [`rows`] — the ledger as the page reads it;
 //! - [`snapshot`] — one state of it, as all its readers have it.
 
 pub mod activity;
@@ -43,5 +42,4 @@ pub mod prices;
 pub mod pricing;
 pub mod repair;
 pub mod restore;
-pub mod rows;
 pub mod snapshot;

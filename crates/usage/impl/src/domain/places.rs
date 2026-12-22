@@ -105,11 +105,6 @@ impl Workspaces {
         }
     }
 
-    /// Whether a row belongs to the same workspace by both.
-    pub fn tell_apart_as(&self, other: &Workspaces) -> bool {
-        (self.since, &self.holders) == (other.since, &other.holders)
-    }
-
     pub fn known(&self) -> &BTreeMap<Identity, Workspace> {
         &self.known
     }
