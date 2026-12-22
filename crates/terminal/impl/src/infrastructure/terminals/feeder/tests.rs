@@ -20,7 +20,7 @@ use keepdeck_vt::{
 
 use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
 use crate::domain::clipboard::Turns;
-use crate::domain::display::ScrollerStyle;
+use crate::domain::display::{FrameSource, ScrollerStyle};
 use crate::domain::frame::{TextPoint, Thumb};
 use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{Input, Writer};
@@ -421,6 +421,33 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     feeder.handle(printed(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
+}
+
+#[test]
+fn a_view_moved_to_another_terminal_tells_no_frame_of_the_one_before() {
+    let (mut feeder, _inbound, _heard) = feeder();
+    let other = SessionId(2);
+    feeder.handle(printed(b"same".to_vec()));
+    let shown = Arc::clone(&feeder.shown);
+    let drawn = shown.drawn(A, VIEW).expect("A's frame");
+    assert_eq!(drawn.source.session, A);
+
+    lay(&shown, &listed(other));
+    assert!(shown.drawn(A, VIEW).is_none(), "the view is the other's");
+    assert!(shown.drawn(other, VIEW).is_none(), "the frame is still A's");
+
+    // The other shows the same; A's last words come after it.
+    let source = FrameSource {
+        session: other,
+        ..drawn.source
+    };
+    assert!(shown.show(VIEW, Arc::clone(&drawn.frame), source));
+    feeder.handle(printed(b"late".to_vec()));
+    feeder.handle(Inbound::Event(terminal::Event::Release));
+    let told = shown.drawn(other, VIEW).expect("the other's frame");
+    assert!(Arc::ptr_eq(&told.frame, &drawn.frame));
+    assert_eq!(told.source, source);
+    assert!(shown.drawn(A, VIEW).is_none());
 }
 
 #[test]

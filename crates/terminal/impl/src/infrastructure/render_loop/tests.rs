@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::ScrollExtent;
 use objc2::rc::{autoreleasepool, Retained, Weak};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -68,6 +69,20 @@ impl Rig {
     fn submit(&mut self, view: ViewId, frame: Frame) -> Vec<Output> {
         lock(&self.shared.latest).insert(view, Arc::new(frame));
         self.handle(Input::Submitted)
+    }
+
+    /// `frame`, made from `source`, becomes [`VIEW`]'s latest, as the
+    /// display's port hands it over.
+    fn show(&mut self, frame: &Arc<Frame>, source: FrameSource) -> Vec<Output> {
+        self.shared.submit(VIEW, Arc::clone(frame), source);
+        self.handle(Input::Submitted)
+    }
+
+    /// Whether [`VIEW`]'s hole tells this very `frame`, made from `source`.
+    fn tells(&self, frame: &Arc<Frame>, source: FrameSource) -> bool {
+        self.shared
+            .drawn(VIEW)
+            .is_some_and(|drawn| Arc::ptr_eq(&drawn.frame, frame) && drawn.source == source)
     }
 
     /// A new layer at 2×, a surface on it and a pane, made with the loop's
@@ -427,6 +442,61 @@ fn a_view_s_hole_and_ghost_are_drawn_from_its_one_frame() {
     assert!(Arc::ptr_eq(&shown, &latest.expect("the view's Frame")));
 }
 
+/// What a Frame of 10 × 4 cells of `session` was made from at `revision`.
+fn source(session: u64, revision: u64) -> FrameSource {
+    FrameSource {
+        session: SessionId(session),
+        revision,
+        buffer: 0,
+        cols: 10,
+        rows: 4,
+        metrics: None,
+    }
+}
+
+#[test]
+fn a_hole_tells_the_frame_it_shows_not_the_one_sent_and_an_equal_one_with_no_draw() {
+    let mut rig = Rig::new(sf_mono());
+    let (_layer, _) = rig.adopt(HOLE, 0, None);
+    let first = Arc::new(screen(10, 4, CellText::Char('a')));
+    rig.show(&first, source(1, 1));
+    assert!(rig.shared.drawn(VIEW).is_none(), "sent, not drawn yet");
+    rig.handle(tick());
+    assert!(rig.tells(&first, source(1, 1)));
+
+    let second = Arc::new(screen(10, 4, CellText::Char('b')));
+    rig.show(&second, source(1, 2));
+    assert!(rig.tells(&first, source(1, 1)), "the second only sent");
+    rig.handle(tick());
+    assert!(rig.tells(&second, source(1, 2)));
+    let outputs = rig.handle(tick());
+    assert!(matches!(outputs[..], [Output::Ticks(false)]), "{outputs:?}");
+
+    // The same cells, their row elsewhere in its line: of the same terminal,
+    // then of another one.
+    for (session, start) in [(1, 10), (2, 20)] {
+        let mut equal = screen(10, 4, CellText::Char('b'));
+        equal.rows[0].start = start;
+        equal.rows[0].end = Some(start + 10);
+        assert_eq!(equal, *second, "it draws the same");
+        let equal = Arc::new(equal);
+        let outputs = rig.show(&equal, source(session, 3));
+        assert!(outputs.is_empty(), "no draw is asked for: {outputs:?}");
+        assert!(rig.tells(&equal, source(session, 3)));
+        let told = rig.shared.drawn(VIEW).expect("told");
+        let row = &told.frame.rows[0];
+        assert_eq!((row.start, row.end), (start, Some(start + 10)));
+        let shown = shows(&rig, HOLE).expect("drawn whole");
+        assert!(Arc::ptr_eq(&shown, &second), "not drawn again");
+    }
+
+    // The view let go tells nothing until its next Frame.
+    rig.shared.forget(VIEW);
+    assert!(rig.shared.drawn(VIEW).is_none());
+    rig.show(&second, source(2, 4));
+    assert!(rig.tells(&second, source(2, 4)));
+}
+
 /// When the test's glides start.
 const START: Duration = Duration::from_secs(5);
 
@@ -473,6 +543,29 @@ fn a_gliding_frame_is_drawn_cut_at_each_tick_s_time() {
         rig.grid(10, 4, 2.0),
         "sized to the view, not to the glide's rows"
     );
+}
+
+#[test]
+fn a_hole_tells_the_cut_of_a_glide_it_was_last_drawn_with_until_it_is_hidden() {
+    let mut rig = Rig::new(sf_mono());
+    let (_layer, _) = rig.adopt(HOLE, 0, None);
+    let glide = Arc::new(gliding(60, 2000.0));
+    rig.show(&glide, source(1, 1));
+    let at = START + Duration::from_millis(33);
+    rig.handle(tick_at(at));
+    let cut = rig.shared.drawn(VIEW).expect("drawn").frame;
+    assert_eq!(*cut, glide_at(&glide, at));
+    assert!(cut.offset_px > 0.0, "a part of a row down");
+    let shown = shows(&rig, HOLE).expect("drawn whole");
+    assert_eq!(*cut, *shown, "the cut on screen");
+
+    // The glide stopped elsewhere, and that is not drawn yet.
+    let still = Arc::new(screen(10, 4, CellText::Char('s')));
+    rig.show(&still, source(1, 2));
+    assert!(rig.tells(&cut, source(1, 1)), "the cut, with its own source");
+
+    rig.handle(Input::Release(HOLE));
+    assert!(rig.shared.drawn(VIEW).is_none(), "hidden, it shows nothing");
 }
 
 #[test]
