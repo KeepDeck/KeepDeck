@@ -185,6 +185,29 @@ fn an_epic_moves_with_every_task_under_it_open_work_back_to_the_start_closed_wor
 }
 
 #[test]
+fn a_subtree_moves_whole_each_task_in_its_place_and_its_root_alone_leaves_its_parent() {
+    let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+    // task-1 over task-2 over task-3 over task-4; task-5 stays under task-1.
+    let tasks = || vec![task("task-1"), task("task-2"), epic("task-3"), in_status("task-4", TaskStatus::InProgress), task("task-5"), task("task-6")];
+    let links = vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-3"), under("task-5", "task-1"), blocks("task-5", "task-6")];
+    let mut b = board(tasks(), links.clone());
+    let plan = transfer_plan(&b, b.find("task-2").unwrap());
+    assert_eq!(plan.movers.iter().map(|mover| mover.id.as_str()).collect::<Vec<_>>(), ["task-2", "task-3", "task-4"]);
+    assert_eq!(plan.leaves_epic.as_deref(), Some("task-1"));
+    let moved = hand(&mut b, "task-2", &lead()).unwrap();
+    let teams: Vec<&str> = b.tasks().iter().map(|task| task.team_id.as_str()).collect();
+    assert_eq!(teams, ["team-1", "team-2", "team-2", "team-2", "team-1", "team-1"]);
+    assert_eq!(keys(&b.parents_of(b.find("task-4").unwrap())), ["task-3", "task-2"]);
+    assert_eq!((b.epic_of(&moved), b.find("task-3").unwrap().kind), (None, super::super::model::TaskKind::Epic));
+    assert!(!lines(b.find("task-3").unwrap()).iter().any(|(field, ..)| *field == TaskField::Parent.into()), "only the root left its parent");
+    // Work at the bottom tied to what stays holds the whole subtree here.
+    let mut tied = board(tasks(), [links, vec![blocks("task-6", "task-4")]].concat());
+    let before = tied.clone();
+    assert_eq!(hand(&mut tied, "task-2", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(Some("task-4"), "task-6")], dependants: vec![] }));
+    assert_eq!(tied, before);
+}
+
+#[test]
 fn an_epic_whose_family_is_tied_by_live_links_to_what_stays_is_refused_naming_them() {
     let mut b = board(vec![epic("task-1"), task("task-2"), in_status("task-3", TaskStatus::InProgress)], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-3", "task-2")]);
     assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(Some("task-2"), "task-3")], dependants: vec![] }));

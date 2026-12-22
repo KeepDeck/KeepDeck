@@ -1,6 +1,5 @@
-//! Handing a task to another team of the same workspace — an epic with every
-//! task under it. The same tasks — keys,
-//! briefs, labels, priorities, artifacts, comments and logs — on the other
+//! Handing a task to another team of the same workspace, with every task under
+//! it, however deep. The same tasks — keys, briefs, labels, priorities, artifacts, comments and logs — on the other
 //! team, held by no one: a role belongs to its team.
 
 use std::collections::BTreeSet;
@@ -12,7 +11,7 @@ use ts_rs::TS;
 use super::board::{keys, Board};
 use super::change::{entry, logged, manages_board, on_team};
 use super::log::joined;
-use super::model::{Actor, LogLink, Task, TaskField, TaskKind, TaskStatus};
+use super::model::{Actor, LogLink, Task, TaskField, TaskStatus};
 use super::refusal::{TaskRefusal, TeamTie};
 
 /// A team as a transfer names it: its id, and its name as the log keeps it —
@@ -34,15 +33,11 @@ pub struct TransferTeams {
     pub to: TeamName,
 }
 
-/// The tasks a transfer of `task` moves: an epic with every task under it —
-/// a task's epic is on its own team, so the family goes whole — and any
-/// other task alone, out of its epic.
+/// The tasks a transfer of `task` moves: it and every task under it, however
+/// deep — a task's parent is on its own team, so the family goes whole. Each
+/// keeps its place in it; `task` alone leaves its parent.
 fn transfer_family<'a>(board: &'a Board, task: &'a Task) -> Vec<&'a Task> {
-    let mut family = vec![task];
-    if task.kind == TaskKind::Epic {
-        family.extend(board.tasks_of_epic(task).into_iter().map(|work| &**work));
-    }
-    family
+    std::iter::once(task).chain(board.subtree_of(task).into_iter().map(|under| &**under)).collect()
 }
 
 /// What handing a task over would do, as the board stands: what the page
@@ -51,9 +46,9 @@ fn transfer_family<'a>(board: &'a Board, task: &'a Task) -> Vec<&'a Task> {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct TransferPlan {
-    /// The task, and with an epic every task under it.
+    /// The task, then every task under it.
     pub movers: Vec<TransferMover>,
-    /// The epic a task moved alone leaves.
+    /// The parent the task leaves.
     pub leaves_epic: Option<String>,
 }
 
@@ -71,7 +66,7 @@ pub struct TransferMover {
 
 impl TransferMover {
     /// Open work goes back to the ladder's start: todo, or the backlog if it
-    /// was parked. A closed task under a moving epic stays closed — moved,
+    /// was parked. A closed task under a moving one stays closed — moved,
     /// not reopened.
     fn of(task: &Task) -> TransferMover {
         let lands = match task.status {
@@ -131,8 +126,8 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
 /// No blocker link may cross teams, so the ones that hold nothing
 /// go both ways: resolved blockers, and the moving tasks from the closed
 /// ones that named them (one reopened would otherwise wait on another team's
-/// task). A link inside the family moves with it; a task moved alone leaves
-/// its epic; a copy's link is a fact and stays. Each log says
+/// task). A link inside the family moves with it; the task leaves its own
+/// parent; a copy's link is a fact and stays. Each log says
 /// `transferred: A → B` and, before it, every field the move reset.
 pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams, actor: &Actor, at: i64) -> Result<Arc<Task>, TaskRefusal> {
     // The team it leaves is named into its log: a call that names another

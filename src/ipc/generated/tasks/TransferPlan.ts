@@ -7,10 +7,10 @@ import type { TransferMover } from "./TransferMover";
  */
 export type TransferPlan = {
 /**
- * The task, and with an epic every task under it.
+ * The task, then every task under it.
  */
 movers: Array<TransferMover>,
 /**
- * The epic a task moved alone leaves.
+ * The parent the task leaves.
  */
 leavesEpic: string | null, };
