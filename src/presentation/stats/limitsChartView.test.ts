@@ -122,7 +122,10 @@ describe("the Limits chart", () => {
       const end = { at: NOW + ms, usedPct: 100 };
       return chart({ ...WEEK, usedPct: 99, observed: climb(32), forecast: { kind: "out", outAt: end.at, urgency: "critical" }, paceEnds: end }).now.low;
     };
-    expect([outIn(30 * MINUTE), outIn(2 * DAY), outIn(5 * DAY)]).toEqual([true, true, false]);
+    // On one side of both points a name's own width apart is enough.
+    expect([outIn(30 * MINUTE), outIn(2 * DAY)]).toEqual([true, false]);
+    // Past the middle the limit's name turns back towards now's.
+    expect([outIn(3.3 * DAY), outIn(4 * DAY)]).toEqual([true, false]);
     // What is left at the reset is named low in the plot: the top is free.
     const lasts = { ...WEEK, resetsAt: NOW + DAY, usedPct: 30, observed: climb(9) };
     expect(chart({ ...lasts, forecast: { kind: "lasts", outAt: NOW + 9 * DAY, endPct: 40 }, paceEnds: { at: NOW + DAY, usedPct: 40 } }).now.low).toBe(false);

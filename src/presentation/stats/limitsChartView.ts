@@ -27,13 +27,16 @@ export interface ChartPoint {
   pct: number;
 }
 
+/** Where a name stands from the point or the line it names. */
+type Side = "after" | "before";
+
 export interface LimitsChartView {
   /** The window's start and reset, named. */
   start: string;
   end: string;
   /** Its name goes after the line, or before it in the right part of the plot;
    * `low`, at the line's foot, where another name has its place at the top. */
-  now: { x: number; label: string; side: "after" | "before"; low: boolean };
+  now: { x: number; label: string; side: Side; low: boolean };
   /** Local midnights (or hours) inside the window. */
   grid: number[];
   /** A label per day (or hour) wide enough to carry one, at its middle. */
@@ -45,10 +48,10 @@ export interface LimitsChartView {
    * left at the reset — the forecast, said on the chart. */
   current: {
     geometry: BurnInspectionGeometry;
-    end: (ChartPoint & { label: string; className?: string; side: "after" | "before"; below: boolean }) | null;
+    end: (ChartPoint & { label: string; className?: string; side: Side; below: boolean }) | null;
     /** Said beside the only reading the window has so far, so one dot does
      * not read as a line that failed to draw. */
-    lone: (ChartPoint & { label: string; side: "after" | "before" }) | null;
+    lone: (ChartPoint & { label: string; side: Side }) | null;
   };
   /** What this machine used per day (per hour in a short window), as the
    * hover card says it of the step under the point — never drawn: the user
@@ -66,9 +69,10 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
  * where now has its name. */
 const TOP_STRIP_PCT = 70;
 
-/** Names whose points are closer than this share of the plot can meet: both
- * may stand between their points, and the plot can be narrow. */
-const NAMES_MEET = 0.4;
+/** How close two points can be, as a share of a narrow plot, for their names
+ * to meet: on one side of both a name's own width, and twice that where both
+ * stand between their points. */
+const NAMES_MEET = { sameSide: 0.25, between: 0.5 };
 
 /** Said of a window with a single report so far. */
 const LONE = "1 report so far";
@@ -94,14 +98,15 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
   const reading = ({ at, usedPct }: BurnValue): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
   const alone = lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? ("before" as const) : ("after" as const) } : null;
   const end = lone ? null : forecastEnd(window, x, now);
+  const nowSide = x(now) > 0.6 ? "before" : "after";
   return {
     start: `started ${formatStep(span.from, "hour", "long")}`,
     end: `resets ${formatStep(span.to, "hour", "long")}`,
     now: {
       x: x(now),
       label: `now · ${formatStep(now, "hour", steps === "day" ? "long" : "short")}`,
-      side: x(now) > 0.6 ? "before" : "after",
-      low: takesTheTop(end ?? alone, x(now)),
+      side: nowSide,
+      low: takesTheTop(end ?? alone, { x: x(now), side: nowSide }),
     },
     grid: cuts(span, steps).map(x),
     ticks: ticks(span, steps).map((tick) => ({ x: x(tick.at), label: tick.label })),
@@ -121,8 +126,9 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
 }
 
 /** Whether the name at `point` has its place where now's name would be. */
-function takesTheTop(point: ChartPoint | null, now: number): boolean {
-  return point !== null && point.pct > TOP_STRIP_PCT && Math.abs(point.x - now) < NAMES_MEET;
+function takesTheTop(point: (ChartPoint & { side: Side }) | null, now: { x: number; side: Side }): boolean {
+  if (point === null || point.pct <= TOP_STRIP_PCT) return false;
+  return Math.abs(point.x - now.x) < (point.side === now.side ? NAMES_MEET.sameSide : NAMES_MEET.between);
 }
 
 function usedSteps({ used }: LimitRow): LimitsChartView["usage"] {
