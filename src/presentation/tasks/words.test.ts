@@ -20,7 +20,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 describe("words", () => {
   it("reads the board blocked first, then down the ladder, every status once", () => {
     expect(BOARD_ORDER).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
-    expect([...BOARD_ORDER].sort()).toEqual([...TASK_STATUSES].sort());
+    expect(BOARD_ORDER).toEqual(["blocked", ...TASK_STATUSES.filter((status) => status !== "blocked")]);
   });
 
   it("marks only the ends of the priority scale, and maps statuses onto the four hues", () => {

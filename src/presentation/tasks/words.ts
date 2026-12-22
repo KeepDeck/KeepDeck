@@ -11,10 +11,11 @@ import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 
+/** Every status as the person reads it, in ladder order: the compiler asks
+ * for each one, and the order the statuses are shown in is read from here. */
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
   todo: "To do",
@@ -182,11 +183,16 @@ export const LOADING = "Loading…";
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
 
+function isStatus(word: string): word is TaskStatus {
+  return word in STATUS_LABEL;
+}
+
 /** The order the list's status groups read in, top to bottom — and the
  * order every status list follows. Blocked stands first: it is what waits
  * on a person. Then the ladder in its own order: parked work, then what may
- * be started, and on — a status the ladder gains is a group here. */
-export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...TASK_STATUSES.filter((status) => status !== "blocked")];
+ * be started, and on — a status the ladder gains is a group here, as it
+ * must have a label. */
+export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
 
 /** The blocker links that keep a task on its team, as the person reads
  * them: what it waits on, then what waits on it. One wording for the
