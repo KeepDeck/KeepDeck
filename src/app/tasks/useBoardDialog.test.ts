@@ -20,6 +20,7 @@ import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
+import type { PaneDoors } from "./tasksDoors";
 import { createBoardMemory } from "./boardMemory";
 import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
 
@@ -129,7 +130,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   let door = { target, stageTeam: null as string | null };
   const onClose = vi.fn();
   const onGroups = vi.fn();
-  const onGoToPane = vi.fn();
+  const panes = { goTo: vi.fn(), typeInto: vi.fn<PaneDoors["typeInto"]>(async () => "taken") };
   function Probe() {
     shown = useBoardDialog(
       access,
@@ -141,7 +142,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
         render();
       },
       onClose,
-      onGoToPane,
+      panes,
       1_000,
       artifactReads,
       { epics: [], onEpics: vi.fn(), groups: {}, onGroups },
@@ -169,7 +170,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     door = { target: by.target ?? null, stageTeam: by.stageTeam ?? null };
     render();
   };
-  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, onGoToPane, disband, reopened };
+  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, panes, disband, reopened };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -622,6 +623,26 @@ describe("the board dialog over the feed", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
   });
 
+  it("tells whoever runs the board: the number typed, then their pane — and not taken there, the card stays and says so", async () => {
+    const { feed, send, panes, warn } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    const tell = () => act(async () => dialog().tell("task-1", "lead", "pane-1"));
+    panes.typeInto.mockResolvedValueOnce("noTerminal");
+    await tell();
+    expect(panes.goTo).not.toHaveBeenCalled();
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "comment", why: { kind: "not-typed", to: "lead" } });
+    panes.typeInto.mockRejectedValueOnce(new Error("the bridge is gone"));
+    await tell();
+    expect(panes.goTo).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
+    await tell();
+    expect(panes.typeInto).toHaveBeenLastCalledWith("pane-1", "task-1 ");
+    expect(panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-1");
+    expect(dialog().refusal).toBeNull();
+  });
+
   describe("the place left for an agent's pane", () => {
     /** The board at 1@9, left from task-1 wide with a search typed. */
     function left() {
@@ -632,7 +653,7 @@ describe("the board dialog over the feed", () => {
       act(() => dialog().select("task-1"));
       act(() => dialog().toggleWide());
       act(() => dialog().goToPane("pane-2"));
-      expect(rig.onGoToPane).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
+      expect(rig.panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
       return rig;
     }
     const place = () => [dialog().teamId, dialog().openId, dialog().wide, dialog().searchText];

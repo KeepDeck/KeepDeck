@@ -48,7 +48,9 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
+import type { TeamSeat } from "../../domain/mail";
 import { HolderLine } from "./HolderDot";
+import { TellButton } from "./TellButton";
 import { Holder, PriorityMark } from "./RowMarks";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
@@ -77,6 +79,10 @@ interface TaskDetailProps {
   agentAt(role: string): AgentAt;
   onGoToPane(paneId: string): void;
   canGo: boolean;
+  /** The task's number, typed for `role`, who runs the board of `seats`. */
+  seats: readonly TeamSeat[];
+  onTell(taskId: string, role: string, paneId: string): void;
+  telling: boolean;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -142,6 +148,9 @@ export function TaskDetail({
   agentAt,
   onGoToPane,
   canGo,
+  seats,
+  onTell,
+  telling,
   wide,
   onToggleWide,
   layer,
@@ -707,9 +716,12 @@ export function TaskDetail({
               value={composer.draft}
               onChange={(e) => composer.type(e.target.value)}
             />
-            <span id={`${activityId}-count`} className={composer.count?.className}>
-              {composer.count?.text}
-            </span>
+            <div className="tasks__field-foot">
+              <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />
+              <span id={`${activityId}-count`} className={composer.count?.className}>
+                {composer.count?.text}
+              </span>
+            </div>
           </div>
           <Button onClick={composer.send} disabled={!composer.sendable}>
             {TASK_DETAIL_WORDS.comment}

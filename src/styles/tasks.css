@@ -1818,6 +1818,11 @@
   margin-left: auto;
 }
 
+/* Beside a button, on the line of its word. */
+.tasks__detail-composer .tasks__count {
+  align-self: baseline;
+}
+
 .tasks__field-problem {
   min-width: 0;
   color: var(--kd-err-strong);

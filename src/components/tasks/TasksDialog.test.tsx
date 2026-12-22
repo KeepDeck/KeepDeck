@@ -97,7 +97,7 @@ let target: BoardTarget | null = null;
 /** The workspace a notification took the person from, as App names it. */
 let backTo: string | null = null;
 const onBack = vi.fn();
-const onGoToPane = vi.fn();
+const panes = { goTo: vi.fn(), typeInto: vi.fn(async () => "taken" as const) };
 /** No question of the app stands over the dialog. */
 let canClose = true;
 /** What the agents say of themselves: nothing, until a case has one speak. */
@@ -114,7 +114,7 @@ beforeEach(() => {
   target = null;
   backTo = null;
   onBack.mockClear();
-  onGoToPane.mockClear();
+  panes.goTo.mockClear();
   canClose = true;
   statusTracker = createAgentStatusTracker();
   deckView.foldedEpics = [];
@@ -222,7 +222,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       canClose,
       backTo,
       onBack,
-      onGoToPane,
+      panes,
       boardFolds: boardFolds(() => void render()),
       recentTasks: recentTasks(() => void render()),
     });
@@ -3024,7 +3024,7 @@ describe("TasksDialog", () => {
     expect(card().querySelector(".tasks__holder-state")?.textContent?.trim()).toBe("working");
     expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(1);
     act(() => button("Go to impl-1's pane").click());
-    expect(onGoToPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+    expect(panes.goTo).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
   });
 
   it("leads to no pane while a question of the app stands over it", async () => {

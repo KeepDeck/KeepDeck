@@ -1,6 +1,8 @@
 import type { Settings } from "../../domain/settings";
 import type { Workspace } from "../../domain/deck";
 import { backTo } from "../../presentation/tasks/dialogState";
+import type { ApplicationController } from "../applicationController";
+import type { PaneTook } from "../typeIntoPane";
 import type { useModalRouter } from "../useModalRouter";
 import { tasksDoorOpen } from "./door";
 
@@ -8,6 +10,14 @@ type TasksRouter = Pick<
   ReturnType<typeof useModalRouter>,
   "openTasks" | "openTeamBoard" | "closeTasks" | "canCloseDialog" | "tasksCameFrom"
 >;
+
+/** The way from a board to an agent's pane. */
+export interface PaneDoors {
+  /** Tasks closed, then that pane in front of the person. */
+  goTo(workspaceId: string, paneId: string): void;
+  /** Text into that pane's input line, not sent. */
+  typeInto(paneId: string, text: string): Promise<PaneTook>;
+}
 
 /**
  * The ways into the Tasks dialog and the way back out of it, over the modal
@@ -18,7 +28,7 @@ export function tasksDoorsOf(
   settings: Settings | null,
   router: TasksRouter,
   deck: { workspaces: readonly Workspace[]; activeId: string | null },
-  { selectWorkspace, showPane }: { selectWorkspace(id: string): void; showPane(workspaceId: string, paneId: string): void },
+  { selectWorkspace, showPane, typeInto }: Pick<ApplicationController, "selectWorkspace" | "showPane" | "typeInto">,
 ) {
   const offered = tasksDoorOpen(settings);
   const back = backTo(router.tasksCameFrom, deck.workspaces, deck.activeId);
@@ -36,11 +46,13 @@ export function tasksDoorsOf(
       router.closeTasks();
       selectWorkspace(back.id);
     },
-    /** Tasks closed, then that pane in front of the person. */
-    goToPane(workspaceId: string, paneId: string) {
-      if (!router.canCloseDialog) return;
-      router.closeTasks();
-      showPane(workspaceId, paneId);
-    },
+    panes: {
+      goTo(workspaceId, paneId) {
+        if (!router.canCloseDialog) return;
+        router.closeTasks();
+        showPane(workspaceId, paneId);
+      },
+      typeInto,
+    } satisfies PaneDoors,
   };
 }

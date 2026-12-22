@@ -627,7 +627,7 @@ export function useAppController(runtime: AppRuntime) {
     /** Where the Tasks dialog leads back to, and the way there. */
     tasksBack: tasksDoors.back,
     goBackFromTasks: tasksDoors.goBack,
-    goToPaneFromTasks: tasksDoors.goToPane,
+    panesFromTasks: tasksDoors.panes,
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,

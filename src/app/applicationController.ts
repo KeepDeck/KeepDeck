@@ -28,6 +28,7 @@ import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { Arrival } from "./useModalRouter";
 import { askForTeamBack } from "./resumeOutcome";
 import type { StageActions } from "./stageActions";
+import { typeIntoPane, type PaneTook } from "./typeIntoPane";
 
 /** The plugin side the controller drives: the one bootstrap at start, and
  * a plugin's dock tab revealed for its notification. */
@@ -84,6 +85,9 @@ export interface ApplicationController {
    * and taking the keyboard — once the show is written; a show the stage
    * did not write goes no further. */
   showPane(wsId: string, paneId: string): void;
+  /** Type `text` into a pane's input line as if by hand, Enter not
+   * pressed: whether its terminal took it. */
+  typeInto(paneId: string, text: string): Promise<PaneTook>;
   /** Open one task to the person, on every path that names one — a
    * notification, a pane's chip: its workspace on screen, then Tasks open on
    * the task, or on the board when none is named. While the app offers no
@@ -256,6 +260,8 @@ export function createApplicationController({
     activateTeam,
 
     showPane,
+
+    typeInto: (paneId, text) => typeIntoPane(paneId, orchestrator.reachOf(paneId), { kind: "text", text, submit: false }),
 
     openTask,
 

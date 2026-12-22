@@ -98,10 +98,12 @@ describe("the Tasks dialog, on the host", () => {
     const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
     unmount = await renderInPage(d, function Dialog() {
       const [open, setOpen] = useState(taskId);
+      const [closed, setClosed] = useState(false);
       // Its folds are the deck's, as the app hands them.
       const inDeck = useDeck(d.runtime.deckStore);
       const boardFolds = useBoardFolds(inDeck, wsId);
       const recentTasks = useRecentTasks(inDeck, wsId);
+      if (closed) return null;
       return createElement(TasksDialog, {
         tasks: d.runtime.tasks,
         workspace,
@@ -112,7 +114,13 @@ describe("the Tasks dialog, on the host", () => {
         onClose: () => {},
         backTo: null,
         onBack: () => {},
-        onGoToPane: () => {},
+        panes: {
+          goTo: (ws: string, paneId: string) => {
+            setClosed(true);
+            d.runtime.application.showPane(ws, paneId);
+          },
+          typeInto: d.runtime.application.typeInto,
+        },
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
         boardFolds,
@@ -450,5 +458,20 @@ describe("the Tasks dialog, on the host", () => {
     if (stands?.stage.kind !== "ready") throw new Error("the board is not shown");
     expect(Object.values(stands.stage.board.tasks).map((task) => task.head.teamId)).toEqual([epic.teamId, epic.teamId, epic.teamId]);
     expect(epic.teamId).not.toBe(limits);
+  });
+
+  it("tells the lead: the task's number in their input line and not sent, Tasks closed, the keyboard in their pane", async () => {
+    const { d, wsId, make } = await board();
+    const task = await make("Settle the format");
+    const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    await dialogOver(d, wsId, [], task.id);
+    const tell = () => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === "Tell lead"), "the button");
+    await answered("the lead can be told", () => document.querySelector(".tasks__field-foot button") !== null && !tell().disabled);
+    act(() => tell().click());
+    await answered("Tasks closed", () => document.querySelector(".tasks__detail") === null);
+    await host().until("the keyboard is in the lead's pane", () => d.runtime.paneInputFocus.getSnapshot().paneId === lead);
+    // Written on from where it stands: one line only while no Enter went.
+    await d.type(lead, "is this still wanted");
+    await host().until("the line is the number and what was written after it", () => d.output(lead).includes(`${task.id} is this still wanted`));
   });
 });

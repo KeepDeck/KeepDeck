@@ -16,7 +16,9 @@ export type NotDone =
   | { kind: "store"; error: StoreError }
   | { kind: "restore-failed" }
   | { kind: "artifact-not-opened" }
-  | { kind: "id-not-copied" };
+  | { kind: "id-not-copied" }
+  /** A task's number, into the input line of `to`'s agent. */
+  | { kind: "not-typed"; to: string };
 
 /** What an act answered: done, or why not. */
 export type Written = { ok: true } | { ok: false; why: NotDone };

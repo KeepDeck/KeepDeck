@@ -108,6 +108,8 @@ export function notAppliedWords(why: NotDone, reader: Reader): string {
       return begun("the artifact did not open — try again; the log says why", reader);
     case "id-not-copied":
       return begun("the id was not copied — try again; the log says why", reader);
+    case "not-typed":
+      return begun(`nothing was typed for ${why.to} — its agent takes no input now`, reader);
   }
 }
 

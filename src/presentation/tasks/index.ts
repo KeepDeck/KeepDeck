@@ -6,6 +6,7 @@ export * from "./briefChanges";
 export * from "./taskKeys";
 export * from "./taskRowView";
 export * from "./holderView";
+export * from "./tellView";
 export * from "./taskAgeWords";
 export * from "./taskRef";
 export * from "./queryView";

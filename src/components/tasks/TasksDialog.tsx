@@ -19,6 +19,7 @@ import { TaskWindows } from "./TaskWindows";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import type { RecentTasks } from "../../app/tasks/useRecentTasks";
+import type { PaneDoors } from "../../app/tasks/tasksDoors";
 import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
@@ -38,9 +39,7 @@ interface TasksDialogProps {
   focus: TaskFocus | null;
   onFocus(workspaceId: string, taskId: string | null): void;
   onClose(): void;
-  /** To the pane of an agent of `workspaceId`: Tasks closed, then that pane
-   * in front of the person. */
-  onGoToPane(workspaceId: string, paneId: string): void;
+  panes: PaneDoors;
   /** The workspace a notification took the person from, by name, while there
    * is a way back to it; and that way: the dialog closed, it on screen. */
   backTo: string | null;
@@ -83,7 +82,7 @@ function WorkspaceBoard({
   focus,
   onFocus,
   onClose,
-  onGoToPane,
+  panes,
   backTo,
   onBack,
   canClose = true,
@@ -94,7 +93,7 @@ function WorkspaceBoard({
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, onGoToPane, now, artifactReads, boardFolds, recentTasks, surface);
+  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, panes, now, artifactReads, boardFolds, recentTasks, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -158,6 +157,9 @@ function WorkspaceBoard({
       agentAt={board.agentAt}
       onGoToPane={board.goToPane}
       canGo={canClose}
+      seats={board.seats}
+      onTell={board.tell}
+      telling={board.telling}
       wide={board.wide}
       onToggleWide={board.toggleWide}
       layer={board.layer}

@@ -17,6 +17,7 @@ import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
 import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
+import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -36,6 +37,7 @@ import {
   nothingFoundOf,
   searchNotes,
   agentAmong,
+  tellText,
   initialScreen,
   placeToOpen,
   focusOn,
@@ -122,6 +124,7 @@ import {
 } from "./boardDialogParts";
 import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
+import type { PaneDoors } from "./tasksDoors";
 import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
 import { useCountOpened, type RecentTasks } from "./useRecentTasks";
@@ -243,8 +246,7 @@ export function useBoardDialog(
   onFocus: (workspaceId: string, taskId: string | null) => void,
   /** The dialog's own close — what an Escape with nothing left to peel does. */
   onClose: () => void,
-  /** The way to an agent's pane, with Tasks closed. */
-  onGoToPane: (workspaceId: string, paneId: string) => void,
+  panes: PaneDoors,
   now: number,
   /** The artifacts registry as this surface may read it — for the open
    * task's attachments. */
@@ -311,6 +313,7 @@ export function useBoardDialog(
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: transferring, send: sendTransfer } = useOneSend();
+  const { sending: telling, send: sendTelling } = useOneSend();
   const openArtifactAt = useArtifactOpener();
 
   const held = heldBoard(view);
@@ -339,6 +342,7 @@ export function useBoardDialog(
     const members = workspace && of !== null ? membersOf(workspace, of) : [];
     return (role: string) => agentAmong(members, role);
   };
+  const seats = useMemo(() => (workspace && teamId !== null ? seatsOnTeam(workspace, teamId) : []), [workspace, teamId]);
   const query = queryOn(screen, teamId);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
@@ -537,6 +541,12 @@ export function useBoardDialog(
   /** `layer` of the found task, still a step from the spotlight. */
   const openOnFound = (id: string, layer: CardLayer | null) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer }, back: screen.layer?.back });
 
+  /** To an agent's pane: the board is left at this place, to come back to. */
+  const goToPane = (paneId: string) => {
+    if (workspaceId === null || teamId === null) return;
+    memory.leftPlace(workspaceId).keep({ teamId, taskId: openId, wide: wideView(screen, detail !== null), query });
+    panes.goTo(workspaceId, paneId);
+  };
   return {
     ladder,
     teams: teams.map((team) => ({ id: team.id, name: team.name })),
@@ -612,12 +622,24 @@ export function useBoardDialog(
     },
     /** Where a role of the team on screen works. */
     agentAt: agentsOf(teamId),
-    /** To an agent's pane: the board is left at this place, to come back to. */
-    goToPane: (paneId: string) => {
-      if (workspaceId === null || teamId === null) return;
-      memory.leftPlace(workspaceId).keep({ teamId, taskId: openId, wide: wideView(screen, detail !== null), query });
-      onGoToPane(workspaceId, paneId);
-    },
+    goToPane,
+    /** The seats of the team on screen, for who runs its board. */
+    seats,
+    /** The task's number into the input line of `role`'s agent, then to its
+     * pane; not taken there, the card stays and says so. */
+    tell: (taskId: string, role: string, paneId: string) =>
+      void sendTelling(() =>
+        act(onTask(taskId, "comment"), async () => {
+          const took = await panes.typeInto(paneId, tellText(taskId)).catch((error: unknown) => {
+            access.warn(`tasks: ${taskId} was not typed into ${paneId} — ${errorMessage(error)}`);
+            return null;
+          });
+          if (took !== "taken") return notDone({ kind: "not-typed", to: role });
+          goToPane(paneId);
+          return { ok: true };
+        }),
+      ),
+    telling,
     detail,
     /** The comment being written on the open task; null with none open. */
     commentDraft,

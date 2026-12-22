@@ -13,6 +13,7 @@ const ON: Settings = { ...DEFAULT_SETTINGS, tasks: true };
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
   const showPane = vi.fn();
+  const typeInto = vi.fn(async () => "taken" as const);
   afterEach(() => {
     act(() => root?.unmount());
     root = null;
@@ -26,7 +27,7 @@ describe("the doors of Tasks", () => {
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
       const router = useModalRouter({ transactionOpen });
-      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane }) };
+      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto }) };
     }
     function Probe() {
       seen.now = useDoors();
@@ -72,10 +73,10 @@ describe("the doors of Tasks", () => {
     showPane.mockClear();
     act(() => now().router.openTasks());
     now.confirming(true);
-    act(() => now().doors.goToPane("ws-1", "pane-2"));
+    act(() => now().doors.panes.goTo("ws-1", "pane-2"));
     expect([now().router.tasksOpen, showPane.mock.calls]).toEqual([true, []]);
     now.confirming(false);
-    act(() => now().doors.goToPane("ws-1", "pane-2"));
+    act(() => now().doors.panes.goTo("ws-1", "pane-2"));
     expect(now().router.tasksOpen).toBe(false);
     expect(showPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
   });
