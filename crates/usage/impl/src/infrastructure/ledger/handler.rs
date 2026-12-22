@@ -10,7 +10,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use keepdeck_fsm_runtime::request::PendingReplies;
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
@@ -21,6 +21,7 @@ use super::{schema, trouble, LOG};
 use crate::domain::catalogue;
 use crate::domain::ledger::{Ask, Effect, Event, NoBackup, Trouble, TroubleCode};
 use crate::domain::port::Announce;
+use crate::infrastructure::now;
 
 /// How long preparing or loading may go unmentioned. A large store may take
 /// longer, so it is waited for all the same.
@@ -115,10 +116,6 @@ async fn mentioned<T>(what: &str, work: impl Future<Output = T>) -> T {
     }
     log::warn!(target: LOG, "{what} the store takes more than {} s; it is waited for", NOTICED.as_secs());
     work.await
-}
-
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
 }
 
 impl Effects<Effect, Event> for Handler {

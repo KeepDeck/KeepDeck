@@ -11,7 +11,8 @@
 //! - [`ledger`] — the machine that books, and holds what was booked;
 //! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is
-//!   looked at.
+//!   looked at;
+//! - [`rows`] — the ledger as the page reads it.
 
 pub mod booking;
 pub mod bucket;
@@ -22,3 +23,4 @@ pub mod model;
 pub mod port;
 pub mod prices;
 pub mod pricing;
+pub mod rows;

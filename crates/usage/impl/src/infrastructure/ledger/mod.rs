@@ -16,10 +16,8 @@ use keepdeck_sqlite::Error;
 
 use crate::domain::ledger::{update, work, Ask, Event, State, Trouble, TroubleCode};
 use crate::domain::port::Announce;
+use crate::infrastructure::LOG;
 use handler::Handler;
-
-/// What the log files its lines under.
-const LOG: &str = "usage";
 
 /// The machine, for the doors: they tell it what happened, ask it from when
 /// a file is read again, and read what is booked off its state.

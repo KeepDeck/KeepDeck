@@ -6,15 +6,17 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepdeck_usage::catalogue::seed;
 use keepdeck_usage::domain::booking::Batch;
 use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::ledger::Session;
-use keepdeck_usage::model::{CallTokens, Tally};
+use keepdeck_usage::domain::rows::rows;
+use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
 use keepdeck_usage::pricing::{Price, PriceRow, Rates, Tier};
-use keepdeck_usage::{CallBatch, UsageCall, UsageStore};
+use keepdeck_usage::{CallBatch, LedgerRow, UsageCall, UsageStore};
 use rusqlite::Connection;
 use support::{place, App};
 
@@ -76,7 +78,7 @@ fn stored(path: &Path, events: f64) -> BTreeMap<&'static str, Vec<String>> {
         (
             "call",
             all("SELECT c.key, s.agent, s.session_id, c.at, c.model, c.tokens FROM call c JOIN session s ON s.id = c.session", &|r| {
-                Ok(format!("{} {} {} {} {} {}", hex(r.get(0)?), text(r, 1)?, text(r, 2)?, real(r, 3)?, text(r, 4)?, text(r, 5)?))
+                Ok(format!("{} {} {} {} {:?} {}", hex(r.get(0)?), text(r, 1)?, text(r, 2)?, real(r, 3)?, r.get::<_, Option<String>>(4)?, text(r, 5)?))
             }),
         ),
         (
@@ -162,6 +164,87 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     (batch, first_seen)
 }
 
+/// The rows the page is served, by what they stand for: today's store serves
+/// the last hours singly, so its rows are summed by quarter hour. The tokens
+/// and counts are compared exactly, money to a millionth of a cent.
+fn served(rows: Vec<LedgerRow>) -> BTreeMap<String, (TokenCounts, u32, u32, f64)> {
+    let mut sums: BTreeMap<String, (TokenCounts, u32, u32, f64)> = BTreeMap::new();
+    for row in rows {
+        let quarter = (row.occurred_at / BUCKET_MS).floor();
+        let key = format!("{} {} {:?} {quarter}", row.agent, row.session_id, row.model);
+        let sum = sums.entry(key).or_default();
+        sum.0.add(&row.tokens);
+        sum.1 += row.count;
+        sum.2 += row.calls;
+        sum.3 += row.cost_usd.unwrap_or(0.0);
+    }
+    sums
+}
+
+fn same_figures(today: Vec<LedgerRow>, ours: Vec<LedgerRow>) {
+    let (today, ours) = (served(today), served(ours));
+    assert_eq!(today.keys().collect::<Vec<_>>(), ours.keys().collect::<Vec<_>>());
+    let differ = |(key, was): &(&String, &(TokenCounts, u32, u32, f64))| {
+        let is = &ours[*key];
+        (&was.0, was.1, was.2) != (&is.0, is.1, is.2) || (was.3 - is.3).abs() > 1e-8
+    };
+    assert_eq!(today.iter().filter(differ).count(), 0, "of {} quarter hours", today.len());
+}
+
+/// Since when single events are kept, at `now`.
+fn raw_from(now: f64) -> f64 {
+    ((now - 6.0 * HOUR) / BUCKET_MS).floor() * BUCKET_MS
+}
+
+/// Of rows that differ it tells how many and where, never what they say: a
+/// store may be somebody's own.
+fn same_rows(today: &Path, ours: &Path, events: f64) {
+    let (today, ours) = (stored(today, events), stored(ours, events));
+    for (table, rows) in &today {
+        let differ = rows.iter().zip(&ours[table]).filter(|(a, b)| a != b).count();
+        println!("{table}: {} rows, {differ} differ", rows.len());
+        assert_eq!((rows.len(), differ), (ours[table].len(), 0), "table {table}");
+    }
+}
+
+/// On a copy of a store that was really used, named by `KEEPDECK_USAGE_COPY`:
+/// brought over, it holds and shows the same, and the same batches leave the
+/// same rows. It says how much there was and what differs, never whose it is.
+#[tokio::test]
+#[ignore = "needs a copy of a real store"]
+async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
+    let copy = std::env::var("KEEPDECK_USAGE_COPY").expect("the path of a copy, which is not written to");
+    let dir = tempfile::tempdir().unwrap();
+    let (today, ours) = (dir.path().join("today.sqlite"), dir.path().join("usage.sqlite"));
+    for path in [&today, &ours] {
+        keepdeck_sqlite::copy(Path::new(&copy), path).unwrap();
+    }
+    let began = std::time::Instant::now();
+    let app = App::start(&ours).await;
+    println!("brought over and loaded in {} ms", began.elapsed().as_millis());
+    let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64;
+    let mut store = UsageStore::open(&today, started).unwrap();
+    store.adopt_seed(&seed().unwrap(), started).unwrap();
+    assert_eq!(app.state().status().limited, None);
+    same_rows(&today, &ours, f64::NEG_INFINITY);
+    same_figures(store.ledger(started).unwrap().rows, rows(app.state().contents().unwrap()));
+    let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
+    let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+    let mut now = started;
+    for _ in 0..200 {
+        now += draw.of(&[250.0, 2_000.0, MINUTE, HOUR]);
+        let (batch, _) = drawn(&mut draw, now);
+        let session = &sessions[draw.below(sessions.len() as u64) as usize];
+        let batch = Batch { agent: session.agent.clone(), session: session.id.clone(), ..batch };
+        let (place, calls) = (batch.place.clone(), batch.calls.clone());
+        let sent = CallBatch { agent: session.agent.clone(), session_id: session.id.clone(), first_seen: now, place, calls };
+        store.book(&sent, now).unwrap();
+        app.batch(batch).await;
+    }
+    same_rows(&today, &ours, raw_from(now));
+    same_figures(store.ledger(now).unwrap().rows, rows(app.state().contents().unwrap()));
+}
+
 #[tokio::test]
 async fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
     let (mut entries, mut from_totals) = (0, 0);
@@ -189,14 +272,9 @@ async fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
             app.bound(&Session { agent: batch.agent.clone(), id: batch.session.clone() }, first_seen).await;
             app.batch(batch).await;
         }
-        let events = ((now - 6.0 * HOUR) / BUCKET_MS).floor() * BUCKET_MS;
-        let mut decided = stored(&ours, events);
-        for (table, rows) in stored(&today, events) {
-            let decided = decided.remove(table).unwrap();
-            let only = |these: &[String], others: &[String]| these.iter().filter(|row| !others.contains(row)).cloned().collect::<Vec<_>>();
-            let (new, old) = (only(&decided, &rows), only(&rows, &decided));
-            assert!(new.is_empty() && old.is_empty() && rows.len() == decided.len(), "table {table}, draw {seed_of_draw}\nours: {new:#?}\ntoday's: {old:#?}");
-        }
+        println!("draw {seed_of_draw}");
+        same_rows(&today, &ours, raw_from(now));
+        same_figures(store.ledger(now).unwrap().rows, rows(app.state().contents().unwrap()));
         let held = app.state().contents().unwrap().clone();
         drop(app);
         assert_eq!(Some(&held), App::start(&ours).await.state().contents(), "draw {seed_of_draw}: memory is what a start reads");
