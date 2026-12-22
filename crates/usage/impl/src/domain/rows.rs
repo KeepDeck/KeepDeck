@@ -84,7 +84,7 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, journal: &Journal) -> Le
 mod tests {
     use super::*;
     use crate::domain::ledger::Looked;
-    use crate::domain::model::{Place, TokenCounts};
+    use crate::domain::model::{Place, TeamPlace, TokenCounts};
     use crate::domain::pricing::{Price, PriceRow, Rates};
     use std::collections::BTreeMap;
 
@@ -132,6 +132,25 @@ mod tests {
         held.extend(by_id(changed(before, now).expect("no need to read it all")));
         assert_eq!(held, by_id(rows(now)));
         held
+    }
+
+    #[test]
+    fn a_row_says_whose_team_its_bucket_was_on_and_that_it_was_on_none() {
+        let placed = |team: Option<TeamPlace>| {
+            let mut bucket = bucket(1.0);
+            bucket.place.team = team;
+            let stored = serde_json::to_value(&bucket.place).unwrap();
+            let read: Place = serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(read, bucket.place);
+            let session = Session { agent: "claude".into(), id: "s".into() };
+            let told = serde_json::to_value(row(&session, &slot(1), &bucket, &Journal::default())).unwrap();
+            assert_eq!(told.get("team"), stored.get("team"));
+            stored.get("team").cloned()
+        };
+        assert_eq!(placed(Some(TeamPlace::None)), Some(serde_json::json!({ "kind": "none" })));
+        let member = TeamPlace::Member { id: "team-1".into(), name: "statistics".into(), role: "lead".into() };
+        assert_eq!(placed(Some(member)), Some(serde_json::json!({ "kind": "member", "id": "team-1", "name": "statistics", "role": "lead" })));
+        assert_eq!(placed(None), None, "from before teams were recorded, which is not the same as none");
     }
 
     #[test]

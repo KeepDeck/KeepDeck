@@ -4,7 +4,7 @@ use super::super::fixtures::*;
 use super::super::schema;
 use super::*;
 use crate::domain::ledger::{Trouble, TroubleCode};
-use crate::domain::model::UsageCall;
+use crate::domain::model::{Tally, UsageCall};
 use rusqlite::hooks::Wal;
 use std::cell::RefCell;
 use std::ffi::c_int;
@@ -211,4 +211,65 @@ fn a_store_left_as_it_was_takes_every_write_but_setting_aside() {
     let facts = store.facts(&session(), &Needs::of(&batch(vec![total(AT, 130.0)]))).unwrap();
     let Some(Kept::Whole(last)) = &facts.totals.values().next().unwrap().last else { panic!("{facts:?}") };
     assert_eq!((last.own_at, last.base_at), (AT, None), "known by one date, its base's not known");
+}
+
+/// What the store holds once these batches were booked, one after another.
+fn booked_in_turn(mut store: Store, batches: Vec<Vec<UsageCall>>) -> f64 {
+    for calls in batches {
+        book(&mut store, calls);
+    }
+    output(&store.load().unwrap().1)
+}
+
+/// The count's total, of a count that began before the ledger kept totals,
+/// which it does since `MADE`.
+fn old_total(at: f64, output: f64) -> UsageCall {
+    UsageCall { tally: Some(Tally { began: MADE - 1_000.0 }), ..total(at, output) }
+}
+
+/// Batches of a session that holds 400 as its base, dated before the ledger
+/// kept totals.
+fn behind_an_old_base(batches: Vec<Vec<UsageCall>>) -> f64 {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seen_at(&path_in(&dir), MADE - 86_400_000.0);
+    book(&mut store, vec![old_total(MADE - 500.0, 400.0)]);
+    booked_in_turn(store, batches)
+}
+
+#[test]
+fn a_total_repeated_behind_a_newer_call_does_not_book_that_call_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seen_at(&path_in(&dir), MADE + 1_000.0);
+    let at = |offset: f64| MADE + 1_000.0 + offset;
+    let total = |at: f64, output: f64| UsageCall { tally: Some(Tally { began: MADE + 500.0 }), ..total(at, output) };
+    // The old total is read again beside a call it does not hold.
+    let again = vec![call("a", at(300.0), 900.0), total(at(100.0), 100.0)];
+    let batches = vec![vec![total(at(100.0), 100.0)], again, vec![total(at(400.0), 1_000.0)]];
+    assert_eq!(booked_in_turn(store, batches), 1_000.0, "the total that holds the call is set against it");
+}
+
+#[test]
+fn an_old_base_the_same_total_confirms_books_what_grows_from_there() {
+    let batches = vec![vec![old_total(MADE + 200.0, 400.0)], vec![old_total(MADE + 400.0, 450.0)]];
+    assert_eq!(behind_an_old_base(batches), 50.0);
+}
+
+#[test]
+fn a_total_that_confirms_an_old_base_is_not_taken_to_hold_the_calls_before_it() {
+    let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
+    let batches = vec![confirmed, vec![old_total(MADE + 400.0, 750.0)]];
+    assert_eq!(behind_an_old_base(batches), 350.0, "the call's 300, and the 50 no call shows");
+}
+
+#[test]
+fn an_old_total_read_once_more_does_not_take_a_confirmed_base_back() {
+    let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
+    let batches = vec![confirmed, vec![old_total(MADE - 500.0, 400.0)], vec![old_total(MADE + 400.0, 750.0)]];
+    assert_eq!(behind_an_old_base(batches), 350.0);
+}
+
+#[test]
+fn an_old_total_read_again_does_not_confirm_its_base() {
+    let batches = vec![vec![old_total(MADE - 300.0, 400.0)], vec![old_total(MADE + 200.0, 450.0)]];
+    assert_eq!(behind_an_old_base(batches), 0.0, "the 50 may have been spent before the ledger kept totals");
 }

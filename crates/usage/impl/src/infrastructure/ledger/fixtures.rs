@@ -59,9 +59,14 @@ pub fn open(path: &Path) -> Store {
 
 /// A new store with the session in it.
 pub fn seen(path: &Path) -> Store {
+    seen_at(path, MADE)
+}
+
+/// The same, the session first seen at `at`.
+pub fn seen_at(path: &Path, at: f64) -> Store {
     let mut store = open(path);
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::Seen(BTreeMap::from([(session(), MADE)])), Some(0)).unwrap().unwrap();
+    store.write(mark, &Write::Seen(BTreeMap::from([(session(), at)])), Some(0)).unwrap().unwrap();
     store
 }
 
