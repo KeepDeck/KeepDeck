@@ -151,8 +151,8 @@ function useTab(initialTab: StatsTab) {
   return { tab, onSelectTab };
 }
 
-function Host({ initialTab = "overview" }: { initialTab?: StatsTab }) {
-  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces: DECK, teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS });
+function Host({ initialTab = "overview", workspaces = DECK, sessions = NO_SESSIONS }: { initialTab?: StatsTab; workspaces?: typeof DECK; sessions?: typeof NO_SESSIONS }) {
+  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces, teams: NO_TEAM_HISTORY, sessions });
 }
 
 function DialogHost({ onClose = () => {} }: { onClose?: () => void }) {
@@ -335,6 +335,18 @@ describe("UsageStats", () => {
     expect(askedGroups()).toEqual([["agent", null]]);
     act(() => breakdown().view.selectDimension("workspace"));
     expect(askedGroups()).toEqual(withIt);
+  });
+
+  it("asks nothing anew when the deck changes, and hands the table what it is now", () => {
+    figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
+    act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
+    const asked = figures.asked;
+    const workspaces = DECK.map((workspace) => ({ ...workspace, name: "Renamed" }));
+    const sessions = { ...NO_SESSIONS, held: () => true };
+    act(() => root.render(createElement(Host, { initialTab: "breakdown", workspaces, sessions })));
+    expect(breakdown()).toMatchObject({ deck: workspaces, sessions });
+    // The feed looks again only for another array.
+    expect(figures.asked).toBe(asked);
   });
 
   it("asks for a new time range, and keeps Overview whole when it holds no usage", () => {
