@@ -1,35 +1,24 @@
 import { useMemo, type ReactElement } from "react";
-import type { StatsView } from "../../app/useStatsView";
 import { useUsageHistorySnapshot } from "../../app/useUsageHistorySnapshot";
 import type { AgentIcon } from "../../domain/agents/agents";
-import { latestOccurredAt } from "../../domain/usage/history/ledger";
-import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { statsPanelView } from "../../presentation/stats/statsDialogView";
 import type { FiguresTab } from "../../presentation/stats/usageQuestions";
-import { useWallClock } from "../../ui/useWallClock";
 import { Achievements } from "./Achievements";
 import { Providers } from "./Providers";
 import { StatsPanel } from "./StatsPanel";
-import { Weekly } from "./Weekly";
 
-/** A tab that still reads the ledger's rows. The rows and the clock they are
- * cut by are here, so that a tab the core's answers fill follows neither. */
+/** A tab that still reads the ledger's rows. They are here, so that a tab the
+ * core's answers fill does not follow them. */
 export function LedgerTab({
   tab,
-  onSelectTab,
-  view,
-  teams,
   colors,
   agentIcons,
   limits,
   backups,
 }: {
   tab: Exclude<StatsTab, FiguresTab>;
-  onSelectTab(tab: StatsTab): void;
-  view: StatsView;
-  teams: TeamHistory;
   /** The dialog's series colours (presentation/usagePalette.ts). */
   colors: ReadonlyMap<string, string>;
   agentIcons: ReadonlyMap<string, AgentIcon | null>;
@@ -38,12 +27,6 @@ export function LedgerTab({
   backups: boolean;
 }) {
   const { ledger, ready, status } = useUsageHistorySnapshot();
-  // THE tab body's one clock: stable between 30s ticks, so it sits in every
-  // memo's deps — aggregates, captions and bars all agree on the same now.
-  // The ledger's newest instant floors it, so an append seconds after a tick
-  // is inside the queries' `<= now` bound immediately.
-  const latest = useMemo(() => latestOccurredAt(ledger.events), [ledger]);
-  const now = useWallClock(latest);
   const panel = useMemo(
     () => statsPanelView(tab, { ready, status, rows: ledger.events }, backups),
     [tab, ready, status, ledger, backups],
@@ -55,18 +38,6 @@ export function LedgerTab({
     switch (tab) {
       case "limits":
         return <Providers limits={limits} ledger={ledger} colors={colors} agentIcons={agentIcons} />;
-      case "weekly":
-        return (
-          <Weekly
-            ledger={ledger}
-            now={now}
-            week={view.week}
-            onSelectWeek={view.selectWeek}
-            teams={teams}
-            measure={view.measure}
-            onOpenGallery={() => onSelectTab("achievements")}
-          />
-        );
       case "achievements":
         return <Achievements ledger={ledger} />;
     }

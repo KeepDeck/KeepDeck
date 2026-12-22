@@ -11,9 +11,9 @@ import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
  */
 
 /** What a tab renders from. A dead ledger blocks every tab of its rows, which
- * are all-time or a week by definition. `figures` is what the core answers
- * over the period: the tab reads no row, and says itself where the period
- * holds nothing. Limits run on the provider's clock. */
+ * are all-time by definition. `figures` is what the core answers: the tab
+ * reads no row, and says itself where there was no usage. Limits run on the
+ * provider's clock. */
 export type StatsTabData =
   | "figures"
   | "all-ledger"
@@ -36,7 +36,7 @@ export interface StatsTabSpec {
 export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
   overview: { label: "Overview", data: "figures", scoped: true, measured: true },
   limits: { label: "Limits", data: "live-accounts", note: "Account-wide · each window runs on its provider's clock" },
-  weekly: { label: "Weekly", data: "all-ledger", note: "Calendar weeks, local time · all workspaces", measured: true },
+  weekly: { label: "Weekly", data: "figures", note: "Calendar weeks, local time · all workspaces", measured: true },
   breakdown: { label: "Breakdown", data: "figures", scoped: true, measured: true, fills: true },
   achievements: { label: "Achievements", data: "all-ledger", note: "All time · all workspaces" },
 };
@@ -50,10 +50,10 @@ export function panelSpec(tab: StatsTab, repairing: boolean): Omit<StatsTabSpec,
   return repairing ? REPAIR_SPEC : TAB_SPECS[tab];
 }
 
-/** Whether the panel is independent of the period: it is unless the core
- * answers it. */
+/** Whether the panel is independent of the period: it says then what it
+ * covers instead. */
 export function periodless(tab: StatsTab, repairing = false): boolean {
-  return panelSpec(tab, repairing).data !== "figures";
+  return panelSpec(tab, repairing).note !== undefined;
 }
 
 /** The tab an arrow key selects from `current`: the next or previous one,

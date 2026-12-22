@@ -61,6 +61,8 @@ function answeredRange(reply: UsageReply | null, withSessions: boolean): string 
   if (totals === null) return null;
   const { first, last, used } = totals;
   const { span } = totals.question;
+  // Weekly's, which stays until this tab is answered, says nothing of the period.
+  if (span.kind === "week") return null;
   const days = span.kind === "all" ? "All time" : `${span.kind === "today" ? "Today, " : ""}${formatDays(first, last, "–", last)}`;
   if (!used || !withSessions) return days;
   const { sessions } = totals.found.sum;

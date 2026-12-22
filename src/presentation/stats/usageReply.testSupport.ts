@@ -11,10 +11,12 @@ import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageRest } from "../../ipc/generated/usage/UsageRest";
+import type { UsageRhythm } from "../../ipc/generated/usage/UsageRhythm";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
-import { tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
+import { localDayFromOrdinal, localDayName } from "../../domain/usage/time";
+import { CALENDAR_WEEKS, tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
 
 /**
  * Answers as the core tells them, for tests of what the page makes of them.
@@ -124,7 +126,7 @@ export function modelGroup([provider, id]: [string | null, string], sum: UsageSu
 
 /** What the reader set, where a case names nothing else. */
 export function pickedOf(over: Partial<Picked> = {}): Picked {
-  return { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, ...over };
+  return { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null, ...over };
 }
 
 interface Told extends Partial<Picked> {
@@ -135,6 +137,7 @@ interface Told extends Partial<Picked> {
   found?: Partial<Answered<"groups">["found"]>;
   rest?: Partial<Record<UsageGrouping, UsageRest>>;
   steps?: UsageStep[];
+  rhythm?: Partial<UsageRhythm>;
   /** The sessions of the opened group. */
   sessions?: UsageGroup[];
   /** The workspaces of the menu, beside those that are groups. */
@@ -145,9 +148,9 @@ interface Told extends Partial<Picked> {
 
 /** Everything a tab asks for, answered as given. */
 function replyTo(tab: FiguresTab, told: Told): UsageReply {
-  const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, groups = {}, found = {}, rest = {}, steps = [] } = told;
+  const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, groups = {}, found = {}, rest = {}, steps = [], rhythm = {} } = told;
   const { sessions = [], workspaces = [], answer, reply, ...picked } = told;
-  const { period, workspace, measure, dimension, opened } = pickedOf(picked);
+  const { period, workspace, measure, dimension, opened, week } = pickedOf(picked);
   const answers = (question: UsageQuestion): UsageFound => {
     switch (question.kind) {
       case "totals":
@@ -160,16 +163,45 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
       case "menu":
         return { kind: "menu", workspaces: menuLines([...(groups.workspace ?? []), ...workspaces.map((of) => workspaceGroup(of, sum))]), sum };
       case "rhythm":
+        return { kind: "rhythm", weekdays: times(7), hours: times(24), busiest: null, ...rhythm };
       case "window":
         throw new Error(`${tab} asks for no ${question.kind}`);
     }
   };
-  const questions = tabQuestions(tab, { period, workspace, measure, dimension, opened });
+  const questions = tabQuestions(tab, { period, workspace, measure, dimension, opened, week });
   return replyOf(questions.map((question) => answerOf(question, answers(question), answer)), reply);
 }
 
 export const overviewReply = (told: Told = {}): UsageReply => replyTo("overview", told);
 export const breakdownReply = (told: Told = {}): UsageReply => replyTo("breakdown", told);
+
+
+/** The report of this week, or of the one `answer` is about. Its calendar
+ * runs up to today whichever it is. */
+export function weeklyReply(told: Told = {}): UsageReply {
+  const reply = replyTo("weekly", { steps: calendarSteps(), ...told, answer: { ...THIS_WEEK, ...told.answer } });
+  const answers = reply.answers.map((answer) => (answer.found.kind === "timeline" ? { ...answer, week: null, first: CALENDAR_FIRST, last: THIS_WEEK.last } : answer));
+  return { ...reply, answers };
+}
+
+/** The Monday Weekly's calendar begins with. */
+const CALENDAR_FIRST = "2026-08-24";
+
+/** The days of Weekly's calendar, with what was used on some of them. */
+export function calendarSteps(used: Record<string, UsageSum> = {}): UsageStep[] {
+  const first = Date.parse(CALENDAR_FIRST) / 86_400_000;
+  // Of the last week, Monday and Tuesday are there.
+  return Array.from({ length: (CALENDAR_WEEKS - 1) * 7 + 2 }, (_, index) => {
+    const date = localDayFromOrdinal(first + index);
+    const day = date === null ? "" : localDayName(date);
+    return { day, hour: null, sum: used[day] ?? sumOf({}), agents: [] };
+  });
+}
+
+/** So many days or hours without usage, but for those of `used`. */
+export function times(count: number, used: Record<number, UsageSum> = {}): UsageSum[] {
+  return Array.from({ length: count }, (_, index) => used[index] ?? sumOf({}));
+}
 
 const menuLines = (groups: UsageGroup[]) =>
   groups.flatMap(({ of, sum, share }) => {

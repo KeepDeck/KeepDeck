@@ -1,6 +1,6 @@
 import { weekSpans } from "../domain/usage/stats/weekly";
 import { HOUR_MS, localDayFromOrdinal, type LocalDayNumber } from "../domain/usage/time";
-import { weeklyDigestView } from "../presentation/stats/weeklyView";
+import { weeklyDigestView } from "../presentation/stats/weeklyDigestView";
 import type { NotifyInput } from "./notificationCenter";
 import type { UsageHistorySnapshot } from "./usageHistoryManager";
 import { isJsonRecord } from "@keepdeck/plugin-api";

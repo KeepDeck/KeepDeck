@@ -11,7 +11,7 @@ import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
 import type { UsageRepairSnapshot } from "../../app/usageRepairFeed";
 import { repairRow, repairsOf } from "../../presentation/stats/repairView.testSupport";
-import { breakdownReply, overviewReply, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { breakdownReply, overviewReply, sumOf, weeklyReply, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
@@ -91,6 +91,7 @@ const panels = vi.hoisted(() => ({
   overview: vi.fn<(props: ComponentProps<typeof Overview>) => void>(),
   providers: vi.fn<(props: ComponentProps<typeof Providers>) => void>(),
   breakdown: vi.fn<(props: ComponentProps<typeof Breakdown>) => void>(),
+  weekly: vi.fn<(props: ComponentProps<typeof Weekly>) => void>(),
   achievements: vi.fn<(props: ComponentProps<typeof Achievements>) => void>(),
 }));
 vi.mock("./Overview", () => ({
@@ -111,6 +112,12 @@ vi.mock("./Breakdown", () => ({
     return null;
   },
 }));
+vi.mock("./Weekly", () => ({
+  Weekly: (props: ComponentProps<typeof Weekly>) => {
+    panels.weekly(props);
+    return null;
+  },
+}));
 vi.mock("./Achievements", () => ({
   Achievements: (props: ComponentProps<typeof Achievements>) => {
     panels.achievements(props);
@@ -127,11 +134,11 @@ import type { Achievements } from "./Achievements";
 import type { Overview } from "./Overview";
 import type { Providers } from "./Providers";
 import type { Breakdown } from "./Breakdown";
+import type { Weekly } from "./Weekly";
 import { StatsDialog, UsageStats } from "./StatsDialog";
 import { useStatsView } from "../../app/useStatsView";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { present } from "@keepdeck/plugin-api/testing";
-import { NO_TEAM_HISTORY } from "../../domain/usage/stats/teams";
 
 /** What the shell last handed a panel. */
 const handed = <P,>(panel: Mock<(props: P) => void>, name: string): P =>
@@ -139,6 +146,7 @@ const handed = <P,>(panel: Mock<(props: P) => void>, name: string): P =>
 const overview = () => handed(panels.overview, "Overview");
 const providers = () => handed(panels.providers, "Providers");
 const breakdown = () => handed(panels.breakdown, "Breakdown");
+const weekly = () => handed(panels.weekly, "Weekly");
 const achievements = () => handed(panels.achievements, "Achievements");
 
 /** The dialog's tab and view are controlled by app-layer owners; tests
@@ -165,11 +173,11 @@ function useTab(initialTab: StatsTab) {
 }
 
 function Host({ initialTab = "overview", workspaces = DECK, sessions = NO_SESSIONS }: { initialTab?: StatsTab; workspaces?: typeof DECK; sessions?: typeof NO_SESSIONS }) {
-  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces, teams: NO_TEAM_HISTORY, sessions });
+  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces, sessions });
 }
 
 function DialogHost({ onClose = () => {} }: { onClose?: () => void }) {
-  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), workspaces: DECK, teams: NO_TEAM_HISTORY, sessions: NO_SESSIONS, onClose });
+  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), workspaces: DECK, sessions: NO_SESSIONS, onClose });
 }
 
 const NOW = TEST_NOW;
@@ -317,7 +325,7 @@ describe("UsageStats", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("hands Overview and Breakdown the answer and no row of the ledger", () => {
+  it("hands Overview, Breakdown and Weekly the answer and no row of the ledger", () => {
     act(() => root.render(createElement(Host)));
     expect(overview().reply).toBe(figures.snapshot.reply);
     expect(overview().deck).toBe(DECK);
@@ -328,6 +336,29 @@ describe("UsageStats", () => {
     expect(breakdown().reply).toBe(figures.snapshot.reply);
     expect(breakdown().view).toMatchObject({ dimension: "workspace", order: "amount" });
     expect(history.reads, "nor does Breakdown").toBe(0);
+
+    figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
+    clickTab("Weekly");
+    expect(weekly()).toMatchObject({ reply: figures.snapshot.reply, deck: DECK });
+    expect(history.reads, "nor does the shell for Weekly").toBe(0);
+  });
+
+  it("asks for the week that is picked, keeps it over another tab, and the earlier figures until it is answered", () => {
+    const span = () => figures.asked[0]?.kind === "totals" && figures.asked[0].span;
+    figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
+    act(() => root.render(createElement(Host, { initialTab: "weekly" })));
+    expect(span()).toEqual({ kind: "week", of: null });
+    const before = figures.snapshot.reply;
+    figures.snapshot = { ...figures.snapshot, current: false };
+    act(() => weekly().onSelectWeek(Date.UTC(2026, 11, 14) / 86_400_000));
+    expect(span()).toEqual({ kind: "week", of: "2026-12-14" });
+    expect(weekly().reply).toBe(before);
+    expect(host.querySelector('[role="tabpanel"]')?.getAttribute("aria-busy")).toBe("true");
+    clickTab("Limits");
+    clickTab("Weekly");
+    expect(span()).toEqual({ kind: "week", of: "2026-12-14" });
+    act(() => weekly().onOpenGallery());
+    expect(panels.achievements).toHaveBeenCalled();
   });
 
   it("keeps the figures of the earlier pick, marked, until the new one is answered", () => {

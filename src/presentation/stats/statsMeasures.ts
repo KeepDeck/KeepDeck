@@ -33,6 +33,20 @@ export function sumAmount(sum: UsageSum, measure: StatsMeasure): string {
   return measure === "spend" ? partCost(sum.all) : formatTokens(sum.tokens);
 }
 
+/** What stands for an amount where nothing was used: never that it was
+ * free. */
+export const NOTHING_USED: Record<StatsMeasure, string> = { spend: "—", tokens: "0" };
+
+/** The same as {@link sumAmount} of a stretch of time that may hold nothing. */
+export function usedAmount(sum: UsageSum, measure: StatsMeasure): string {
+  return sum.all.tokens === 0 ? NOTHING_USED[measure] : sumAmount(sum, measure);
+}
+
+/** How much a bar or a square of it is drawn by. */
+export function sumValue(sum: UsageSum, measure: StatsMeasure): number {
+  return measure === "spend" ? (sum.all.costUsd ?? 0) : sum.tokens;
+}
+
 /** A bare amount — a chart's bar or axis — in the measure. */
 export function formatAmount(value: number, measure: StatsMeasure): string {
   return measure === "spend" ? formatUsd(value, { approx: true }) : formatTokens(value);

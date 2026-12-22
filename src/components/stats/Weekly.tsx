@@ -1,45 +1,31 @@
 import { useMemo, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
-import { useKeptAchievements } from "../../app/useKeptAchievements";
-import type { TeamHistory } from "../../domain/usage/stats/teams";
-import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
-import type { UsageLedger } from "../../domain/usage/history/ledger";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { useLimitsPeaks } from "../../app/useLimitsPeaks";
-import { shownWeek, weeklyView, type BarsView, type WeeklyView } from "../../presentation/stats/weeklyView";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { peaksView, weeklyView, type BarsView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
+import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import { NextBadges } from "./NextBadges";
 
-/** The Weekly tab body: one calendar week as a report. What it says is
- * settled in presentation/stats/weeklyView.ts; which week is shown is this
- * tab's own UI state, opening on this week. */
+/** The Weekly tab body: one calendar week as a report, over the core's answer
+ * for it, which also says which week that is. What it says is settled in
+ * presentation/stats/weeklyView.ts. The limits' readings and the badges are
+ * not in that answer: each card asks for its own. */
 export function Weekly({
-  ledger,
-  now,
-  week,
+  reply,
+  deck,
   onSelectWeek,
-  teams,
-  measure,
   onOpenGallery,
 }: {
-  ledger: UsageLedger;
-  now: number;
-  /** The reported week's Monday (a day ordinal), held by the app-level view
-   * so a digest can land on it; null follows the current week. */
-  week: number | null;
+  reply: UsageReply;
+  deck: readonly DeckWorkspace[];
+  /** Another week, by its Monday's day ordinal; null follows the current
+   * one. */
   onSelectWeek(week: number | null): void;
-  /** What the session journal says of past sessions' teams. */
-  teams: TeamHistory;
-  /** What the report counts: money, or tokens less cache reads. */
-  measure: StatsMeasure;
   onOpenGallery(): void;
 }) {
-  const kept = useKeptAchievements();
-  const ladders = useMemo(() => usageAchievementLadders(ledger.events, kept), [ledger, kept]);
-  const peaks = useLimitsPeaks(shownWeek(week, now).current);
-  const view = useMemo(
-    () => weeklyView(ledger.events, { now, week, teams, peaks, ladders, measure }),
-    [ledger, now, week, teams, peaks, ladders, measure],
-  );
+  const view = useMemo(() => weeklyView(reply, deck), [reply, deck]);
+  if (view === null) return null;
   return (
     <div className="stats__weekly">
       <div className="stats__weeknav">
@@ -69,20 +55,7 @@ export function Weekly({
         {view.rhythm.map((group) => (
           <Bars key={group.title} view={group} />
         ))}
-        <section className="stats__top" aria-label={view.peaks.title}>
-          <h3>{view.peaks.title}</h3>
-          {view.peaks.empty !== null && <p className="stats__top-empty">{view.peaks.empty}</p>}
-          {view.peaks.rows.map((row) => (
-            <div key={row.key} className="stats__top-row">
-              <span className="stats__top-name">
-                {row.label}
-                {row.since !== null && <small>{row.since}</small>}
-              </span>
-              <b>{row.pct}</b>
-            </div>
-          ))}
-          {view.peaks.later !== null && <p className="stats__top-empty">{view.peaks.later}</p>}
-        </section>
+        <Peaks week={view.week} />
       </div>
       <div className="stats__glance">
         {view.lists.map((list) => (
@@ -102,27 +75,35 @@ export function Weekly({
             ))}
           </section>
         ))}
-        {view.badges && (
-          <section className="stats__top" aria-label={view.badges.title}>
-            <h3>
-              {view.badges.title}
-              <button type="button" className="stats__link" onClick={onOpenGallery}>
-                {view.badges.link}
-              </button>
-            </h3>
-            {view.badges.rows.map((row) => (
-              <div key={row.id} className="stats__top-row">
-                <span className="stats__top-name">{row.title}</span>
-                <b>{row.pct}</b>
-              </div>
-            ))}
-          </section>
-        )}
+        {/* Badge progress is about now: a past week does not show it. */}
+        {!view.week.over && <NextBadges onOpenGallery={onOpenGallery} />}
       </div>
       {view.notes.map((note) => (
         <p key={note} className="stats__coverage">{note}</p>
       ))}
     </div>
+  );
+}
+
+/** The limits' highest readings in the week. */
+function Peaks({ week }: { week: WeekShown }) {
+  const known = useLimitsPeaks(week.first, week.last);
+  const view = useMemo(() => peaksView(known, week), [known, week]);
+  return (
+    <section className="stats__top" aria-label={view.title}>
+      <h3>{view.title}</h3>
+      {view.empty !== null && <p className="stats__top-empty">{view.empty}</p>}
+      {view.rows.map((row) => (
+        <div key={row.key} className="stats__top-row">
+          <span className="stats__top-name">
+            {row.label}
+            {row.since !== null && <small>{row.since}</small>}
+          </span>
+          <b>{row.pct}</b>
+        </div>
+      ))}
+      {view.later !== null && <p className="stats__top-empty">{view.later}</p>}
+    </section>
   );
 }
 

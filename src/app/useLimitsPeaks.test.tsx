@@ -2,7 +2,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { inZoneAsync } from "../domain/usage/time.testSupport";
 import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
 import type { LimitsStanding } from "../ipc/generated/limits/LimitsStanding";
 import { limitsStanding } from "../presentation/usage/limits.testSupport";
@@ -13,9 +12,9 @@ vi.mock("../ipc/log", () => ({ log: { warn: vi.fn() } }));
 import { AppRuntimeProvider } from "./runtimeContext";
 import { useLimitsPeaks } from "./useLimitsPeaks";
 
-const at = (iso: string) => new Date(iso).getTime();
-const LAST_WEEK = { from: at("2026-11-02T00:00:00+02:00"), to: at("2026-11-09T00:00:00+02:00") };
-const THIS_WEEK = { from: at("2026-11-09T00:00:00+02:00"), to: at("2026-11-11T21:00:00+02:00") + 1 };
+type Days = [from: string, to: string];
+const LAST_WEEK: Days = ["2026-11-02", "2026-11-08"];
+const THIS_WEEK: Days = ["2026-11-09", "2026-11-11"];
 const peaksOf = (knownSince: number): LimitsPeaks => ({ peaks: [], knownSince, laterKnown: [] });
 
 describe("useLimitsPeaks", () => {
@@ -38,24 +37,23 @@ describe("useLimitsPeaks", () => {
     subscribe: (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener)),
     onAsk: () => () => {},
   };
-  function Reader({ span }: { span: { from: number; to: number } }) {
-    seen.peaks = useLimitsPeaks(span);
+  function Reader({ days: [from, to] }: { days: Days }) {
+    seen.peaks = useLimitsPeaks(from, to);
     return null;
   }
-  /** In Nicosia until every render and effect of it is done. */
-  const settle = (body: () => void) => inZoneAsync("Asia/Nicosia", () => act(async () => body()));
-  const show = (span: { from: number; to: number }) =>
-    settle(() => root.render(createElement(AppRuntimeProvider, { runtime: { limits: feed } }, createElement(Reader, { span }))));
+  const settle = (body: () => void) => act(async () => body());
+  const show = (days: Days) =>
+    settle(() => root.render(createElement(AppRuntimeProvider, { runtime: { limits: feed } }, createElement(Reader, { days }))));
   const told = (next: LimitsStanding) =>
     settle(() => {
       standing = next;
       for (const listener of [...listeners]) listener();
     });
 
-  it("asks for the span's days by the reader's calendar, both included", async () => {
+  it("asks for the days it is given", async () => {
     limitsPeaks.mockResolvedValue(peaksOf(1));
     await show(LAST_WEEK);
-    expect(limitsPeaks.mock.calls).toEqual([["2026-11-02", "2026-11-08"]]);
+    expect(limitsPeaks.mock.calls).toEqual([LAST_WEEK]);
     expect(seen.peaks).toEqual(peaksOf(1));
   });
 

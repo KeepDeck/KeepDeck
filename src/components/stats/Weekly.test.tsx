@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState, type ReactElement } from "react";
+import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { UsageRow } from "../../domain/usage/history/event";
 import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
 import { Weekly } from "./Weekly";
 import { present } from "@keepdeck/plugin-api/testing";
-import { NO_TEAM_HISTORY } from "../../domain/usage/stats/teams";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { LimitsTold } from "../../ipc/generated/limits/LimitsTold";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { breakdownReply, LAST_WEEK, sumOf, teamGroup, weeklyReply } from "../../presentation/stats/usageReply.testSupport";
 import { limitsStanding } from "../../presentation/usage/limits.testSupport";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createLimitsFeed } from "../../app/testing";
@@ -22,10 +24,22 @@ vi.mock("../../ipc/limits", () => ({ limitsPeaks }));
  * about the ledger's own crossings, so none is kept. */
 vi.mock("../../app/useKeptAchievements", () => ({ useKeptAchievements: () => new Set<string>() }));
 
+/** The rows of the ledger, which the badge card alone still reads. */
+const history = vi.hoisted(() => ({ reads: 0, ready: true, events: [] as readonly UsageRow[] }));
+vi.mock("../../app/useUsageHistorySnapshot", () => ({
+  useUsageHistorySnapshot: () => {
+    history.reads += 1;
+    return { ready: history.ready, ledger: ledgerOf([...history.events]) };
+  },
+}));
+
 /** The tab maps weeklyView (tested on its own); the cases here read what
  * the reader sees and what the tab emits. */
-const NOW = Date.parse("2026-11-11T19:00:00Z");
+const NOW = Date.parse("2026-12-22T12:00:00Z");
 const DAY = 86_400_000;
+const priced = (costUsd: number) => sumOf({ input: 1_000 }, { costs: { input: costUsd } });
+const THIS = weeklyReply({ measure: "spend", sum: priced(3) });
+const LAST = weeklyReply({ measure: "spend", sum: priced(7), answer: LAST_WEEK });
 
 describe("Weekly", () => {
   let root: Root;
@@ -36,6 +50,7 @@ describe("Weekly", () => {
 
   beforeEach(async () => {
     limitsPeaks.mockReset().mockResolvedValue(null);
+    Object.assign(history, { reads: 0, ready: true, events: [usageEvent({ costUsd: 3 })] });
     feed = createLimitsFeed(async (onTold) => void (hear = onTold));
     await feed.start();
     document.body.innerHTML = "<div id='host'></div>";
@@ -44,25 +59,19 @@ describe("Weekly", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  /** The week is the app-level view's; the host keeps it as the owner does. */
-  function Host({ onOpenGallery }: { onOpenGallery(): void }) {
-    const [week, setWeek] = useState<number | null>(null);
-    const rows = [usageEvent({ occurredAt: NOW - 60_000, costUsd: 3 }), usageEvent({ occurredAt: NOW - 9 * DAY, costUsd: 7 })];
-    return createElement(Weekly, {
-      ledger: ledgerOf(rows), now: NOW, week, onSelectWeek: setWeek, teams: NO_TEAM_HISTORY, measure: "spend", onOpenGallery,
-    });
-  }
   const mount = (tab: ReactElement) => act(async () => root.render(createElement(AppRuntimeProvider, { runtime: { limits: feed } }, tab)));
-  const render = async (onOpenGallery = vi.fn()) => {
-    await mount(createElement(Host, { onOpenGallery }));
-    return onOpenGallery;
+  /** The tab over an answer; which one it is is the feed's. */
+  const render = async (reply: UsageReply = THIS) => {
+    const emitted = { onSelectWeek: vi.fn<(week: number | null) => void>(), onOpenGallery: vi.fn() };
+    await mount(createElement(Weekly, { reply, deck: [], ...emitted }));
+    return emitted;
   };
-  const page = (label: string) => act(async () => arrow(label).click());
   const arrow = (label: string) => present(host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`), label);
+  const badges = () => host.querySelector('[aria-label="Closest to the next badge"]');
 
-  it("opens on this week and pages back to an earlier one and forward again", async () => {
-    await render();
-    expect(host.querySelector(".stats__weeknav b")?.textContent).toMatch(/^This week/);
+  it("shows the week of its answer, and asks for the one before or after", async () => {
+    const { onSelectWeek } = await render();
+    expect(host.querySelector(".stats__weeknav b")?.textContent).toBe("This week · Dec 21 – today");
     expect(host.querySelector(".stats__week-value")?.textContent).toBe("≈$3.00");
     expect(arrow("Later week").disabled).toBe(true);
     // The shared small button, drawn with the icon set's chevrons — back for
@@ -71,19 +80,20 @@ describe("Weekly", () => {
       expect([...arrow(label).classList]).toEqual(["kd-btn", "kd-btn--secondary", "kd-btn--sm"]);
       expect(arrow(label).innerHTML).toBe(renderToStaticMarkup(createElement(icon)));
     }
-    await page("Earlier week");
-    expect(host.querySelector(".stats__weeknav b")?.textContent).not.toMatch(/^This week/);
+    act(() => arrow("Earlier week").click());
+    expect(onSelectWeek).toHaveBeenCalledExactlyOnceWith(Date.UTC(2026, 11, 14) / DAY);
+    // Until that week is answered, the figures and their words stay together.
+    expect(host.querySelector(".stats__week-value")?.textContent).toBe("≈$3.00");
+
+    const later = await render(LAST);
+    expect(host.querySelector(".stats__weeknav b")?.textContent).toBe("Dec 14 – Dec 20");
     expect(host.querySelector(".stats__week-value")?.textContent).toBe("≈$7.00");
-    await page("Later week");
-    expect(host.querySelector(".stats__weeknav b")?.textContent).toMatch(/^This week/);
+    act(() => arrow("Later week").click());
+    expect(later.onSelectWeek).toHaveBeenCalledExactlyOnceWith(null);
   });
 
   it("says a week with no usage in words, in place of its bars and list rows", async () => {
-    await mount(
-        createElement(Weekly, {
-          ledger: ledgerOf([]), now: NOW, week: null, onSelectWeek: vi.fn(), teams: NO_TEAM_HISTORY, measure: "tokens", onOpenGallery: vi.fn(),
-        }),
-    );
+    await render(weeklyReply({ sum: sumOf({}, { sessions: 0 }), comparison: { kind: "noUsage" }, answer: { used: false } }));
     const said = (selector: string) => [...host.querySelectorAll(selector)].map((node) => node.textContent);
     expect(said(".stats__bars--empty")).toEqual(["No usage this week", "No usage this week"]);
     expect(host.querySelectorAll(".stats__bars span")).toHaveLength(0);
@@ -92,10 +102,29 @@ describe("Weekly", () => {
     }
   });
 
-  it("opens the badge gallery from this week's badge panel", async () => {
-    const open = await render();
+  it("shows a team beside its workspace", async () => {
+    await render(weeklyReply({ groups: { team: [teamGroup("Core", sumOf({ input: 1 }))] } }));
+    expect(host.querySelector('[aria-label="Teams"] .stats__top-name')?.textContent).toMatch(/^CoreA/);
+  });
+
+  it("draws nothing over the answer of another tab", async () => {
+    await render(breakdownReply());
+    expect(host.innerHTML).toBe("");
+  });
+
+  it("opens the badge gallery from this week's badge panel, which waits for the rows", async () => {
+    history.ready = false;
+    await render();
+    expect(badges()).toBeNull();
+    history.ready = true;
+    const { onOpenGallery } = await render(weeklyReply());
     act(() => present(host.querySelector<HTMLButtonElement>(".stats__link"), "the gallery door").click());
-    expect(open).toHaveBeenCalledOnce();
+    expect(onOpenGallery).toHaveBeenCalledOnce();
+  });
+
+  it("reads no row of the ledger for a past week, and shows no badge there", async () => {
+    await render(LAST);
+    expect([history.reads, badges()]).toEqual([0, null]);
   });
 
   describe("the highest limit readings", () => {
@@ -116,10 +145,16 @@ describe("Weekly", () => {
       expect(values()).toEqual(["55%"]);
     });
 
+    it("are asked for of the answer's own days", async () => {
+      await render(LAST);
+      expect(limitsPeaks).toHaveBeenLastCalledWith("2026-12-14", "2026-12-20");
+      await render(THIS);
+      expect(limitsPeaks).toHaveBeenLastCalledWith("2026-12-21", "2026-12-22");
+    });
+
     it("says under the rows what was not recorded yet that week", async () => {
-      limitsPeaks.mockResolvedValue(peaksOf(40, [{ agent: "kimi", windowMinutes: 10_080, coveredSince: NOW - 2 * DAY }]));
-      await render();
-      await page("Earlier week");
+      limitsPeaks.mockResolvedValue(peaksOf(40, [{ agent: "kimi", windowMinutes: 10_080, coveredSince: NOW - DAY }]));
+      await render(LAST);
       expect(card().lastElementChild?.className).toBe("stats__top-empty");
       expect(card().lastElementChild?.textContent).toMatch(/^Not recorded yet that week: kimi week \(from Nov \d+\)\.$/);
     });

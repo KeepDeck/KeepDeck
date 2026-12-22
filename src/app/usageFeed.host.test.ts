@@ -2,7 +2,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
 import { groupKey } from "../presentation/stats/usageGroups";
-import { openedOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import { openedOf, rhythmOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import { localDayNamed } from "../domain/usage/time";
+import { weeklyView } from "../presentation/stats/weeklyView";
 import type { StatsPeriod } from "../domain/usage/stats/period";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { callsOf, useHost } from "../testing/host/host";
@@ -34,7 +36,7 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const { usageFeed } = d.runtime;
     return {
       feed: usageFeed,
-      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null })),
+      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
       /** The agent makes a call of `tokens`, dated `at`. */
       calls: (id: string, tokens: number, at = Date.now()) =>
         d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
@@ -60,7 +62,7 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const { calls, feed } = await withAgent();
     await calls("a", 100);
     const look = (opened: UsageGroupKey | null) =>
-      feed.look(tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened }));
+      feed.look(tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened, week: null }));
     look(null);
     const group = () => tableOf(feed.getSnapshot().reply)?.found.groups[0];
     await until("the group is in", () => group()?.sum.tokens === 100);
@@ -76,6 +78,43 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     stop();
     expect(tokensOf()).toEqual([120, [120]]);
     expect(seen, "never one without the other").not.toContainEqual([120, [100]]);
+  });
+
+  const weekly = (week: number | null) =>
+    tabQuestions("weekly", { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week });
+
+  it("grows the week's headline, its bars and its calendar together", async () => {
+    const { calls, feed, tokens } = await withAgent();
+    feed.look(weekly(null));
+    await until("the first answer is in", () => tokens() === 0);
+    const seen: (number | undefined)[][] = [];
+    const sums = () => {
+      const { reply } = feed.getSnapshot();
+      const add = (each: readonly { tokens: number }[] = []) => each.reduce((sum, { tokens }) => sum + tokens, 0);
+      return [tokens(), add(rhythmOf(reply)?.found.weekdays), add(timelineOf(reply)?.found.steps.map(({ sum }) => sum))];
+    };
+    const stop = feed.subscribe(() => seen.push(sums()));
+    await calls("a", 100);
+    await until("the call is in the week", () => tokens() === 100);
+    stop();
+    expect(sums()).toEqual([100, 100, 100]);
+    expect(seen.filter((each) => new Set(each).size > 1), "never one without the others").toEqual([]);
+  });
+
+  it("opens the week a digest names by its Monday, whole", async () => {
+    const { calls, feed } = await withAgent();
+    feed.look(weekly(null));
+    const thisMonday = () => totalsOf(feed.getSnapshot().reply)?.week?.monday ?? null;
+    await until("this week is in", () => thisMonday() !== null);
+    const monday = thisMonday() ?? "";
+    await calls("friday", 100, Date.parse(`${monday}T12:00:00`) - 3 * 86_400_000);
+    feed.look(weekly(localDayNamed(monday) - 7));
+    const shown = () => {
+      const { reply } = feed.getSnapshot();
+      return reply === null ? null : weeklyView(reply, []);
+    };
+    await until("that week is in", () => shown()?.headline.value === "100");
+    expect(shown()).toMatchObject({ week: { over: true }, headline: { label: "Tokens that week" }, nav: { newer: { week: null } } });
   });
 
   it("keeps the earlier answer, marked, while a new pick is answered, and drops one that comes too late", async () => {

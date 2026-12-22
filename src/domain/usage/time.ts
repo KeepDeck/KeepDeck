@@ -104,6 +104,13 @@ export function localDayName(day: LocalDayNumber): string {
   return new Date(day * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The day of a calendar date the core tells: {@link localDayName} back. */
+export function localDayNamed(date: string): LocalDayNumber {
+  const day = Date.parse(date) / DAY_MS;
+  if (!isLocalDayNumber(day)) throw new Error(`${date} is not a date`);
+  return day;
+}
+
 /** The Monday that opens the reader's calendar week containing `day`. */
 export function localWeekStart(day: LocalDayNumber): LocalDayNumber {
   const mondayOffset = (new Date(day * DAY_MS).getUTCDay() + 6) % 7;

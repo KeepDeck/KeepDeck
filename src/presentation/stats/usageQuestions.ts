@@ -1,6 +1,7 @@
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
 import type { StatsTab } from "../../domain/usage/statsTabs";
+import { localDayFromOrdinal, localDayName } from "../../domain/usage/time";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
@@ -25,6 +26,9 @@ export function spanOf(period: StatsPeriod): UsagePeriod {
 /** How many groups a short list names before it tells the rest as one. */
 const LIST_TOP = 3;
 
+/** How many weeks the calendar of Weekly shows, this one the last. */
+export const CALENDAR_WEEKS = 18;
+
 export interface Picked {
   period: StatsPeriod;
   workspace: WorkspaceIdentity | null;
@@ -34,6 +38,9 @@ export interface Picked {
   /** The group opened there. It stays the pick while another grouping is on
    * show, and is open again with its own. */
   opened: UsageGroupKey | null;
+  /** The week Weekly reports, by its Monday's day ordinal; null is this
+   * one. */
+  week: number | null;
 }
 
 /** What Breakdown can group by. Inside one workspace a group per workspace
@@ -57,6 +64,7 @@ export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
   const menu: UsageQuestion = { kind: "menu", span: spanOf(picked.period), measure: picked.measure };
   if (tab === "overview") return [...overviewQuestions(picked), menu];
   if (tab === "breakdown") return [...breakdownQuestions(picked), menu];
+  if (tab === "weekly") return weeklyQuestions(picked);
   return TAB_SPECS[tab].scoped === true ? [menu] : [];
 }
 
@@ -90,6 +98,21 @@ function breakdownQuestions({ period, workspace: scope, measure, dimension, open
   ];
 }
 
+/** A week and the calendar it sits in, of one reply, so that they agree. Of
+ * every workspace, whichever is picked. */
+function weeklyQuestions({ week, measure }: Picked): UsageQuestion[] {
+  const monday = week === null ? null : localDayFromOrdinal(week);
+  const span = { kind: "week", of: monday === null ? null : localDayName(monday) } as const;
+  const groups = { kind: "groups", within: null, span, scope: null, measure, list: { kind: "top", n: LIST_TOP }, compare: false } as const;
+  return [
+    { kind: "totals", span, scope: null, measure, compare: true },
+    { ...groups, by: "model" },
+    { ...groups, by: "team" },
+    { kind: "rhythm", span, measure },
+    { kind: "timeline", step: "day", span: { kind: "weeks", count: CALENDAR_WEEKS }, scope: null, measure },
+  ];
+}
+
 /** The groups a short list names: those before the rest, or all when there
  * is none. */
 export function shortList({ groups, rest }: Answered<"groups">["found"]): UsageGroup[] {
@@ -108,6 +131,11 @@ export function totalsOf(reply: UsageReply | null): Answered<"totals"> | null {
 
 export function timelineOf(reply: UsageReply | null): Answered<"timeline"> | null {
   return reply?.answers.find((answer): answer is Answered<"timeline"> => answer.found.kind === "timeline") ?? null;
+}
+
+/** Only Weekly asks for one. */
+export function rhythmOf(reply: UsageReply | null): Answered<"rhythm"> | null {
+  return reply?.answers.find((answer): answer is Answered<"rhythm"> => answer.found.kind === "rhythm") ?? null;
 }
 
 /** The groups of all that was used, not of what one group did. */
@@ -132,12 +160,19 @@ export function openedOf(reply: UsageReply | null): Answered<"groups"> | null {
 }
 
 /** A tab whose figures are the core's answers. */
-export type FiguresTab = "overview" | "breakdown";
+export type FiguresTab = "overview" | "breakdown" | "weekly";
 
 /** Whether a reply is that tab's, to whatever was picked there: the last one
  * stays when the tab changes. */
 export function isReplyOf(tab: FiguresTab, reply: UsageReply): boolean {
-  return (tab === "overview" ? timelineOf(reply) : tableOf(reply)) !== null;
+  switch (tab) {
+    case "overview":
+      return timelineOf(reply) !== null && rhythmOf(reply) === null;
+    case "breakdown":
+      return tableOf(reply) !== null;
+    case "weekly":
+      return rhythmOf(reply) !== null;
+  }
 }
 
 /** The workspaces to choose from. */

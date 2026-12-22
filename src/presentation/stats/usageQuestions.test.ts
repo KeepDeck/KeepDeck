@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { groupsOf, isReplyOf, menuOf, openedOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
-import { agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf } from "./usageReply.testSupport";
+import { groupsOf, isReplyOf, menuOf, openedOf, rhythmOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
+import { agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
 const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, pickedOf({ period, workspace, measure: "spend" }));
@@ -34,7 +34,7 @@ describe("what a tab asks for", () => {
   });
 
   it("is nothing on a tab no answer fills", () => {
-    for (const tab of ["limits", "weekly", "achievements"] as const) expect(asked(tab)).toEqual([]);
+    for (const tab of ["limits", "achievements"] as const) expect(asked(tab)).toEqual([]);
   });
 });
 
@@ -66,6 +66,37 @@ describe("what Breakdown asks for", () => {
     expect([tableOf(reply)?.question.by, openedOf(reply)?.question.by]).toEqual(["team", "session"]);
     expect(openedOf(breakdownReply())).toBeNull();
     expect((["overview", "breakdown"] as const).map((tab) => [isReplyOf(tab, reply), isReplyOf(tab, overviewReply())])).toEqual([[false, true], [true, false]]);
+  });
+});
+
+describe("what Weekly asks for", () => {
+  const MONDAY = Date.UTC(2026, 11, 14) / 86_400_000;
+  const weekly = (over: Parameters<typeof pickedOf>[0] = {}) => tabQuestions("weekly", pickedOf({ measure: "spend", ...over }));
+
+  it("is one week and the calendar it sits in, and no menu", () => {
+    const span = { kind: "week", of: "2026-12-14" };
+    const groups = { kind: "groups", within: null, span, scope: null, measure: "spend", list: { kind: "top", n: 3 }, compare: false };
+    expect(weekly({ week: MONDAY })).toEqual([
+      { kind: "totals", span, scope: null, measure: "spend", compare: true },
+      { ...groups, by: "model" },
+      { ...groups, by: "team" },
+      { kind: "rhythm", span, measure: "spend" },
+      { kind: "timeline", step: "day", span: { kind: "weeks", count: 18 }, scope: null, measure: "spend" },
+    ]);
+  });
+
+  it("is the week that runs, by no date, where none is picked or the link names none", () => {
+    for (const week of [null, MONDAY + 0.5]) expect(weekly({ week })[0]).toMatchObject({ span: { kind: "week", of: null } });
+  });
+
+  it("is of every workspace and no period, whatever is picked for the other tabs", () => {
+    expect(weekly({ workspace: ASKED, period: 30 })).toEqual(weekly());
+  });
+
+  it("is told apart from the answers of the others", () => {
+    const [reply, overview] = [weeklyReply(), overviewReply()];
+    expect([rhythmOf(reply)?.found.weekdays.length, rhythmOf(overview)]).toEqual([7, null]);
+    expect((["overview", "breakdown", "weekly"] as const).map((tab) => [isReplyOf(tab, reply), isReplyOf(tab, overview)])).toEqual([[false, true], [false, false], [true, false]]);
   });
 });
 

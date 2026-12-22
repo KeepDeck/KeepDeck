@@ -9,7 +9,7 @@ import { formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
 import { comparisonView, noUsageLine, noUsageWords, type ComparedView } from "./comparisonWords";
 import { partCost } from "./statsCost";
-import { measureNote, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
+import { measureNote, NOTHING_USED, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
 import { groupModelNames, type GroupName } from "./statsNames";
 import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
 import { groupId } from "./usageGroups";
@@ -70,9 +70,6 @@ export interface OverviewView {
 /** What the headline is called in each measure. */
 const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "Tokens" };
 
-/** What stands for each figure of a period without usage. */
-const NOTHING: Record<UsageMeasure, string> = { spend: "—", tokens: "0" };
-
 /** Null while the answer is not Overview's: it then still answers another
  * tab. Every word goes by what the answer was asked, for the reader may have
  * picked something else since. */
@@ -92,7 +89,7 @@ export function overviewView(
     label: "Summary",
     headline: totals.used
       ? { label: HEADLINES[measure], value: sumAmount(sum, measure), ...headlineWords(comparison, sum, totals.question) }
-      : { label: HEADLINES[measure], value: NOTHING[measure], caption: noUsageWords(span), change: null },
+      : { label: HEADLINES[measure], value: NOTHING_USED[measure], caption: noUsageWords(span), change: null },
     parts: partViews(sum, measure, totals.used),
     chartNote: nothingToDraw(empty, sum.all.costUsd !== null, measure),
     legend: agents.found.groups
@@ -124,7 +121,7 @@ function partViews({ classes }: UsageSum, measure: UsageMeasure, used: boolean):
     ["Cache reads", classes.cacheReads, "not in Tokens"],
   ];
   return parts.map(([label, part, aside]) => {
-    if (!used) return { label, value: NOTHING[measure], caption: null };
+    if (!used) return { label, value: NOTHING_USED[measure], caption: null };
     const tokens = formatTokens(part.tokens);
     if (measure === "spend") return { label, value: partCost(part), caption: `${tokens} tokens` };
     const said = [part.tokens > 0 ? partCost(part) : null, aside].filter((words) => words !== null);

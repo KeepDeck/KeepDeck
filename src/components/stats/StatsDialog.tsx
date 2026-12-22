@@ -6,7 +6,6 @@ import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import { useUsageBackups } from "../../app/useUsageBackups";
 import { useUsageFigures } from "../../app/useUsageFigures";
 import { useUsageRepair } from "../../app/useUsageRepair";
-import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
 import { repairLink, repairNotice } from "../../presentation/stats/repairView";
@@ -28,6 +27,7 @@ import { StatsPanel } from "./StatsPanel";
 import { StatsScope } from "./StatsScope";
 import { StreakBadge } from "./StreakBadge";
 import { UsageBackups } from "./UsageBackups";
+import { Weekly } from "./Weekly";
 
 /** Global usage analytics has its own app surface: it is observational data,
  * not a setting, and it spans every workspace and CLI. The tab is CONTROLLED
@@ -38,7 +38,6 @@ export function StatsDialog({
   onSelectTab,
   view,
   workspaces,
-  teams,
   sessions,
   onClose,
   canClose = true,
@@ -51,8 +50,6 @@ export function StatsDialog({
   /** The deck's workspaces, whose names a workspace of the history that is
    * still there goes by. */
   workspaces: readonly DeckWorkspace[];
-  /** What the session journal says of past sessions' teams. */
-  teams: TeamHistory;
   /** Whether a pane holds a session, and bringing it in front. */
   sessions: StatsSessions;
   onClose(): void;
@@ -74,7 +71,7 @@ export function StatsDialog({
           <CloseButton label={STATS_DIALOG.close} onClick={onClose} />
         </div>
         <div className="stats-dialog__body">
-          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} workspaces={workspaces} teams={teams} sessions={sessions} />
+          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} workspaces={workspaces} sessions={sessions} />
         </div>
         <div className="confirm__actions stats-dialog__actions">
           <StreakBadge />
@@ -91,22 +88,20 @@ export function StatsDialog({
  * the selected one's panel. The period switcher is global; the Limits tab
  * ignores it (subscription windows run on the provider's clock) and
  * achievements are all-time by definition. The figures are the core's
- * answers, kept up to date by the feed; the tabs that still read the
- * ledger's rows do so in LedgerTab. What the shell shows is settled in
+ * answers, kept up to date by the feed; what still reads the ledger's rows
+ * does so in LedgerTab and in Weekly's NextBadges. What the shell shows is settled in
  * presentation/stats/statsDialogView.ts. */
 export function UsageStats({
   tab,
   onSelectTab,
   view,
   workspaces,
-  teams,
   sessions,
 }: {
   tab: StatsTab;
   onSelectTab(tab: StatsTab): void;
   view: StatsView;
   workspaces: readonly DeckWorkspace[];
-  teams: TeamHistory;
   sessions: StatsSessions;
 }) {
   const status = useLedgerStatus();
@@ -135,11 +130,11 @@ export function UsageStats({
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
   const limits = useLimits();
-  const { period, measure, dimension, opened, workspace: picked, selectWorkspace } = view;
+  const { period, measure, dimension, opened, week, workspace: picked, selectWorkspace } = view;
   const workspace = picked?.identity ?? null;
   const questions = useMemo(
-    () => tabQuestions(tab, { period, workspace, measure, dimension, opened }),
-    [tab, period, workspace, measure, dimension, opened],
+    () => tabQuestions(tab, { period, workspace, measure, dimension, opened, week }),
+    [tab, period, workspace, measure, dimension, opened, week],
   );
   const figures = useUsageFigures(questions);
   const menu = menuOf(figures.reply);
@@ -198,10 +193,13 @@ export function UsageStats({
       </div>
       {repairing ? (
         <RepairPanel snapshot={repair} feed={repairFeed} backups={backups !== null} onClose={closeRepair} />
-      ) : tab === "overview" || tab === "breakdown" ? (
+      ) : tab === "overview" || tab === "breakdown" || tab === "weekly" ? (
         <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
           {figures.reply && tab === "breakdown" && (
             <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
+          )}
+          {figures.reply && tab === "weekly" && (
+            <Weekly reply={figures.reply} deck={workspaces} onSelectWeek={view.selectWeek} onOpenGallery={() => onSelectTab("achievements")} />
           )}
           {figures.reply && tab === "overview" && (
             <>
@@ -224,9 +222,6 @@ export function UsageStats({
       ) : (
         <LedgerTab
           tab={tab}
-          onSelectTab={onSelectTab}
-          view={view}
-          teams={teams}
           colors={colors}
           agentIcons={agentIcons}
           limits={limits}

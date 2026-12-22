@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   localDayFromOrdinal,
+  localDayNamed,
   localDayName,
   localDayNumber,
   localDayStart,
@@ -67,6 +68,16 @@ describe("a day ordinal read back from outside", () => {
     expect(localDayFromOrdinal(20_400.5)).toBeNull();
     expect(localDayFromOrdinal("20400")).toBeNull();
     expect(localDayFromOrdinal(undefined)).toBeNull();
+  });
+});
+
+describe("a day by its name", () => {
+  it("is the day that is called so, in any zone", () => {
+    for (const zone of ["Asia/Nicosia", "America/Los_Angeles"]) {
+      inZone(zone, () => expect(localDayName(localDayNamed("2027-03-28"))).toBe("2027-03-28"));
+    }
+    expect(localDayNamed("1970-01-02")).toBe(1);
+    expect(() => localDayNamed("soon")).toThrow();
   });
 });
 

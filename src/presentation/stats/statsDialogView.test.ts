@@ -5,7 +5,7 @@ import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { figuresPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
 import type { FiguresTab } from "./usageQuestions";
-import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
+import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 /** A ledger with one row. */
 const ROWS = [usageEvent()];
@@ -87,6 +87,11 @@ describe("what the numbers cover, in the header", () => {
   it("is a tab's own note where no answer fills it", () => {
     expect(statsRange("limits", null)).toBe("Account-wide · each window runs on its provider's clock");
     expect(statsRange("achievements", overviewReply())).toBe("All time · all workspaces");
+    expect(statsRange("weekly", weeklyReply())).toBe("Calendar weeks, local time · all workspaces");
+  });
+
+  it("is nothing while the answer is still that of a week", () => {
+    expect([statsRange("overview", weeklyReply()), statsRange("breakdown", weeklyReply())]).toEqual([null, null]);
   });
 });
 
@@ -100,10 +105,11 @@ describe("the panel of a tab the answers fill", () => {
       expect(shown(null, { status })).toEqual({ kind: "loading", text: "Loading usage history…" });
     }
     expect(shown(null)).toEqual({ kind: "pending" });
-    // Both have totals, and groups by workspace.
+    // They have parts in common: totals, groups by workspace, a timeline.
     const panel = (tab: FiguresTab, reply: UsageReply) => figuresPanelView(tab, { reply, current: false, failedAt: null }, statusOf(), false).kind;
     expect([panel("overview", breakdownReply()), panel("breakdown", overviewReply())], "another tab's answer is none of it").toEqual(["pending", "pending"]);
-    expect([panel("overview", overviewReply()), panel("breakdown", breakdownReply())]).toEqual(["tab", "tab"]);
+    expect([panel("overview", weeklyReply()), panel("breakdown", weeklyReply()), panel("weekly", overviewReply())]).toEqual(["pending", "pending", "pending"]);
+    expect([panel("overview", overviewReply()), panel("breakdown", breakdownReply()), panel("weekly", weeklyReply())]).toEqual(["tab", "tab", "tab"]);
   });
 
   it("stays whole over a period without usage", () => {
@@ -143,7 +149,7 @@ describe("Breakdown's panel", () => {
 
 describe("statsPanelView", () => {
   it("waits while the history loads", () => {
-    expect(statsPanelView("weekly", history({ ready: false, status: null }), false)).toEqual({
+    expect(statsPanelView("achievements", history({ ready: false, status: null }), false)).toEqual({
       kind: "loading",
       text: "Loading usage history…",
     });
@@ -163,13 +169,13 @@ describe("statsPanelView", () => {
     const said = "the file could not be read or written. The log says why.";
     const wayOut = " If it stays like this after a restart, a copy can be brought back: see Backups.";
     for (const [backups, words] of [[true, said + wayOut], [false, said]] as const) {
-      expect(statsPanelView("weekly", history({ status, rows: [] }), backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
-      expect(statsPanelView("weekly", history({ status }), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
+      expect(statsPanelView("achievements", history({ status, rows: [] }), backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
+      expect(statsPanelView("achievements", history({ status }), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
     }
   });
 
   it("says above the tab what the ledger has to say beside its figures", () => {
-    expect(statsPanelView("weekly", history({ status: statusOf({ trouble: { code: "full" } }) }), false)).toMatchObject({
+    expect(statsPanelView("achievements", history({ status: statusOf({ trouble: { code: "full" } }) }), false)).toMatchObject({
       kind: "tab",
       warning: "New usage is not being saved: the disk is full.",
     });
