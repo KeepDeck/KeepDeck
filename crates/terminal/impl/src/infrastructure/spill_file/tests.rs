@@ -17,6 +17,8 @@ use super::{
 };
 
 mod segment;
+#[cfg(feature = "bench-window")]
+mod trial;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -546,12 +548,18 @@ fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
 /// a record of its own counted out twice would take from them.
 pub(crate) const OTHERS: u64 = 10_000;
 
-/// An empty directory for `reserve`'s session under a quota with room, of
-/// which others take [`OTHERS`].
-pub(crate) fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) {
+/// A quota with room, of which others take [`OTHERS`].
+fn others_quota(root: &TemporaryDir) -> Arc<Quota> {
     let quota = Arc::new(Quota::with_available(1 << 20, 0, |_| Ok(u64::MAX)));
     let others = quota.reserve(OTHERS, &root.0).expect("room for the others");
     others.commit(OTHERS);
+    quota
+}
+
+/// An empty directory for `reserve`'s session under a quota with room, of
+/// which others take [`OTHERS`].
+pub(crate) fn under_quota(root: &TemporaryDir, reserve: Reserve) -> (SpillDir, Arc<Quota>) {
+    let quota = others_quota(root);
     let dir = SpillDir::create_with_quota(
         &root.0,
         reserve.session,

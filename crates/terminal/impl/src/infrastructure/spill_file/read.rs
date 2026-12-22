@@ -108,10 +108,14 @@ pub(super) fn geometry_at(
 }
 
 /// The file of `spill`'s record opened for `job`, and the record in it: the
-/// whole file, which is refused at any other length.
-fn whole(spill: &SpillFile, job: ReadJob) -> Result<(Source, Address), Error> {
+/// whole file, which is refused at any other length, unless it is a segment.
+fn locate(spill: &SpillFile, job: ReadJob) -> Result<(Source, Address), Error> {
     spill.check_job(job)?;
     let source = Source::open(&spill.path)?;
+    #[cfg(feature = "bench-window")]
+    if let Some(at) = spill.at {
+        return Ok((source, at));
+    }
     let len = spill.descriptor.record_len;
     if source.len != len {
         return Err(Error::Record(record::Error::Size));
@@ -119,14 +123,14 @@ fn whole(spill: &SpillFile, job: ReadJob) -> Result<(Source, Address), Error> {
     Ok((source, Address { offset: 0, len }))
 }
 
-/// [`full_at`] of a record in its own file.
+/// [`full_at`] of a registered record, wherever it lies.
 pub(super) fn full(spill: &SpillFile, job: ReadJob) -> Result<ReadDone, Error> {
-    let (source, at) = whole(spill, job)?;
+    let (source, at) = locate(spill, job)?;
     full_at(source, at, spill.geometry_len, job)
 }
 
-/// [`geometry_at`] of a record in its own file.
+/// [`geometry_at`] of a registered record, wherever it lies.
 pub(super) fn geometry(spill: &SpillFile, job: ReadJob) -> Result<GeometryDone, Error> {
-    let (source, at) = whole(spill, job)?;
+    let (source, at) = locate(spill, job)?;
     geometry_at(source, at, spill.geometry_len, job)
 }

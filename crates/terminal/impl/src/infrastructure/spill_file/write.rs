@@ -93,6 +93,20 @@ impl Measured<'_> {
     pub(super) fn record_len(&self) -> u64 {
         self.record_len
     }
+
+    /// The record's file, once it is written at `path`, which it has to
+    /// itself.
+    pub(super) fn file_at(&self, path: PathBuf) -> SpillFile {
+        let parts = self.prepared.parts();
+        SpillFile {
+            path,
+            reserve: self.prepared.reserve(),
+            descriptor: *parts.descriptor(),
+            geometry_len: parts.geometry().len(),
+            #[cfg(feature = "bench-window")]
+            at: None,
+        }
+    }
 }
 
 /// Verifies the prepared sections, once for a write, before any file or quota
@@ -151,9 +165,8 @@ pub(super) fn attempt_through<W: Write>(
     record: &Measured<'_>,
     through: impl FnOnce(File) -> W,
 ) -> Attempt {
-    let parts = record.prepared.parts();
-    let descriptor = *parts.descriptor();
-    let path = dir.path.join(super::block_file_name(descriptor.id));
+    let id = record.prepared.parts().descriptor().id;
+    let path = dir.path.join(super::block_file_name(id));
     #[cfg(feature = "bench-window")]
     let creating = cost::begin(cost::FileOp::Create);
     let file = match create_file(&path) {
@@ -185,10 +198,5 @@ pub(super) fn attempt_through<W: Write>(
             },
         };
     }
-    Attempt::Written(SpillFile {
-        path,
-        reserve: record.prepared.reserve(),
-        descriptor,
-        geometry_len: parts.geometry().len(),
-    })
+    Attempt::Written(record.file_at(path))
 }
