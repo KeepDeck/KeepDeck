@@ -69,20 +69,20 @@ describe("Tasks text never widens its box", () => {
     // The class flips at once while the width eases; the layout must turn
     // with the width, or the column stands in a 440px card mid-ease.
     const css = readStyles("tasks.css");
-    expect(css).toMatch(/\.tasks__detail \{\s*container-type: inline-size;\s*\}/);
+    expect(css).toMatch(/\.tasks__detail \{\s*container-type: size;\s*\}/);
     const wide = css.slice(css.indexOf("@container (min-width: 720px)"));
-    expect(wide).toMatch(/^@container \(min-width: 720px\)\s*\{\s*\.tasks__card-story \{[^}]*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 300px;/);
+    expect(wide).toMatch(/^@container \(min-width: 720px\)\s*\{(?:[^{}]*\{[^}]*\})*?\s*\.tasks__card-story \{[^}]*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 300px;/);
     // The text on the left, the properties on the right.
     expect(wide).toMatch(/\.tasks__card-text \{\s*grid-area: 1 \/ 1;/);
     expect(wide).toMatch(/\.tasks__card-props \{\s*grid-area: 1 \/ 2;/);
     expect(css).not.toMatch(/\.tasks__detail--wide \.tasks__card-story/);
   });
 
-  it("draws the narrow card's parts in one column: the key line, the brief, the other properties, an epic's tasks", () => {
+  it("draws the narrow card's story in one column: the brief, then the other properties", () => {
     const css = readStyles("tasks.css");
     expect(css).toMatch(/\.tasks__card-props,\s*\.tasks__card-text \{\s*display: contents;/);
     const order = (part: string) => Number(ruleBody(css, part).order);
-    expect([".tasks__card-text > .tasks__detail-main", ".tasks__card-props > .tasks__props", ".tasks__card-text > .tasks__epic"].map(order)).toEqual([1, 2, 3]);
+    expect([".tasks__card-text > .tasks__detail-main", ".tasks__card-props > .tasks__props"].map(order)).toEqual([1, 2]);
   });
 
   it("sizes a property's row by its content, which WebKit does not do for an auto row in a card whose width eases", () => {
@@ -172,7 +172,7 @@ describe("Tasks text never widens its box", () => {
     // What holds the task stands whole; who has it gives way after the labels.
     expect(ruleBody(css, ".tasks__row-control").flex).toBe("none");
     expect(ruleBody(css, ".tasks__row-who").flex).toBe("0 1 auto");
-    expect(ruleBody(css, ".tasks__epic-task .tasks__row-who")["max-width"]).toBe("33%");
+    expect(ruleBody(css, ".tasks__link-open > .tasks__row-who")["max-width"]).toBe("33%");
   });
 
   it("a row too narrow for all an epic can carry leaves the spare parts out, asked of the row itself", () => {
