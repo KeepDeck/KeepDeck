@@ -41,7 +41,7 @@ export function repairWhyWords(why: UsageRepairWhy): string {
 export function notDoneWords(why: UsageRepairNotDone): string {
   switch (why.code) {
     case "changed":
-      return "Its figures changed in the meantime. It is listed again with the new ones.";
+      return "It changed in the meantime. What is still counted twice there is listed again.";
     case "notProven":
       return why.why === null ? "Nothing is counted twice there any more." : `It can no longer be proven: ${repairWhyWords(why.why)}.`;
     case "notHeld":

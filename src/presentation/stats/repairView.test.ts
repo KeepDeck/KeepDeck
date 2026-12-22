@@ -30,8 +30,9 @@ describe("the line that leads to what was counted twice", () => {
     expect(repairNotice(repairsOf({ decided: [{ id: 1, decision: "applied", row: repairRow() }] }))).toBeNull();
   });
 
-  it("leads back to what was decided once something was", () => {
-    expect(repairLink(repairsOf({ offered: [repairRow()] }))).toBeNull();
+  it("leads to what was decided or could not be checked, once something was", () => {
+    expect([repairLink(null), repairLink(repairsOf({ offered: [repairRow()] }))]).toEqual([null, null]);
+    expect(repairLink(repairsOf({ unchecked: [{ session: OTHER, why: ["notHeld"] }] }))).toBe("Usage counted twice");
     expect(repairLink(repairsOf({ decided: [{ id: 1, decision: "kept", row: repairRow() }] }))).toBe("Usage counted twice (1)");
   });
 });
@@ -116,7 +117,7 @@ describe("what became of the last decision", () => {
       text: "Nothing was changed.",
       failed: true,
       left: [
-        "0a1b2c3d: Its figures changed in the meantime. It is listed again with the new ones.",
+        "0a1b2c3d: It changed in the meantime. What is still counted twice there is listed again.",
         "The history no longer holds that much there.",
       ],
     });

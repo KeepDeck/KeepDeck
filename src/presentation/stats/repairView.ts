@@ -80,10 +80,12 @@ export function repairNotice(repairs: UsageRepairs | null): string | null {
   return `${several(sessions, "session was", "sessions were")} counted too high by ${tokensOf(repairs.offered)}.`;
 }
 
-/** The way back to what was decided, under the statistics; none before
- * anything was. */
+/** The way to what was decided, with how many that are, and to what could not
+ * be checked, under the statistics; none without either. */
 export function repairLink(repairs: UsageRepairs | null): string | null {
-  return repairs === null || repairs.decided.length === 0 ? null : `${REPAIR.title} (${repairs.decided.length})`;
+  const { decided = [], unchecked = [] } = repairs ?? {};
+  if (decided.length > 0) return `${REPAIR.title} (${decided.length})`;
+  return unchecked.length > 0 ? REPAIR.title : null;
 }
 
 /** A line, told apart by its figures too: one that changed is another. */

@@ -27,13 +27,17 @@ export function forgetTeams(home: string): void {
   }
 }
 
+function one(what: string, { changes }: { changes: number | bigint }): void {
+  if (Number(changes) !== 1) throw new Error(`${changes} ${what} instead of one`);
+}
+
 /** Have `sessionId` seen since `at` already, and running totals kept since
  * then. With the app down. */
 export function seeEarlier(home: string, sessionId: string, at: number): void {
   const store = open(home);
   try {
-    store.prepare("UPDATE session SET first_seen = ? WHERE session_id = ?").run(at, sessionId);
-    store.prepare("UPDATE meta SET value = ? WHERE key = 'tallies_since'").run(String(at));
+    one("sessions", store.prepare("UPDATE session SET first_seen = ? WHERE session_id = ?").run(at, sessionId));
+    one("instants", store.prepare("UPDATE meta SET value = ? WHERE key = 'tallies_since'").run(String(at)));
   } finally {
     store.close();
   }
@@ -44,13 +48,13 @@ export function seeEarlier(home: string, sessionId: string, at: number): void {
 export function countTwice(home: string, sessionId: string, start: number, output: number): void {
   const store = open(home);
   try {
-    const { changes } = store
+    const changed = store
       .prepare(
         `UPDATE bucket SET tokens = json_set(tokens, '$.output', json_extract(tokens, '$.output') + :more, '$.total', json_extract(tokens, '$.total') + :more)
          WHERE start = :start AND session = (SELECT id FROM session WHERE session_id = :session)`,
       )
       .run({ more: output, start, session: sessionId });
-    if (Number(changes) !== 1) throw new Error(`${changes} buckets instead of one`);
+    one("buckets", changed);
   } finally {
     store.close();
   }
