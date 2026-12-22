@@ -315,6 +315,22 @@ mod tests {
         assert_eq!(journal.resolve("kimi-code/k3-256k"), Some("moonshotai/kimi-k3"));
     }
 
+    #[test]
+    fn kimis_k3_1_pro_is_priced_as_its_maker_lists_it_under_both_keys_it_was_booked_by() {
+        let journal = journal(seed().unwrap().rows);
+        for key in ["kimi-code/k3.1-pro", "kimi-code/kimi-code/k3.1-pro"] {
+            assert_eq!(journal.resolve(key), Some("moonshotai/kimi-k3.1-pro"), "{key}");
+        }
+    }
+
+    #[test]
+    fn kimis_k3_1_pro_highspeed_is_priced_as_the_highspeed_model_not_the_plain_one() {
+        let journal = journal(seed().unwrap().rows);
+        for key in ["kimi-code/k3.1-pro-highspeed", "kimi-code/kimi-code/k3.1-pro-highspeed"] {
+            assert_eq!(journal.resolve(key), Some("moonshotai/kimi-k3.1-pro-highspeed"), "{key}");
+        }
+    }
+
     const API: &str = r#"{
       "anthropic": { "models": {
         "claude-opus-5-5": { "name": "Claude Opus 5.5",

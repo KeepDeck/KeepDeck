@@ -15,6 +15,16 @@
       "id": "k3-256k",
       "model": "moonshotai/kimi-k3",
       "why": "k3-256k is Kimi K3 held to a 256K context window: models.dev kimi-code-plan-cn/k3-256k has base_model moonshotai/kimi-k3, 'the 256K-context version of Kimi K3'; Moonshot lists no separate model or price for it."
+    },
+    {
+      "id": "k3.1-pro",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "why": "Kimi Code's plan serves Kimi K3.1 Pro as k3.1-pro: models.dev kimi-code-plan-cn/k3.1-pro and kimi-code-plan-global/k3.1-pro have canonical_model_id moonshotai/kimi-k3.1-pro."
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "model": "moonshotai/kimi-k3.1-pro-highspeed",
+      "why": "Kimi Code's plan serves Kimi K3.1 Pro Highspeed as k3.1-pro-highspeed: models.dev kimi-code-plan-cn/k3.1-pro-highspeed has canonical_model_id moonshotai/kimi-k3.1-pro-highspeed. Not the plain kimi-k3.1-pro: Moonshot lists the highspeed one at twice its input and output price."
     }
   ]
 }
