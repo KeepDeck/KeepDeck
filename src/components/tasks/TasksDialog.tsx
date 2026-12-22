@@ -98,10 +98,14 @@ function WorkspaceBoard({
     teams: board.teams,
     teamId: board.teamId,
     composing: board.composing,
-    detailOpen: board.detail !== null,
+    detail: board.detail,
     wide: board.wide,
     nothingFound: board.nothingFound,
+    refusal: board.refusal,
+    saving: board.saving,
   });
+  const saving = view.saving && <BoardLine tone={view.saving.tone} words={view.saving.words} />;
+  const lead = view.saving?.at === "panel" ? saving : null;
   const panel =
     view.panel === "form" && board.form ? (
     <NewTaskForm
@@ -113,6 +117,9 @@ function WorkspaceBoard({
       newBlockers={board.newBlockers}
       onCreate={board.create}
       creating={board.creating}
+      refusal={view.refusal?.at === "form" ? view.refusal.words : null}
+      onDismissRefusal={board.dismissRefusal}
+      lead={lead}
       onCancel={board.cancelCompose}
       pick={board.formPick}
       onOpenPick={board.openFormPick}
@@ -138,25 +145,20 @@ function WorkspaceBoard({
       onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
-      refusal={board.error}
+      refusal={view.refusal}
+      onDismissRefusal={board.dismissRefusal}
+      lead={lead}
       onClose={board.close}
       onMove={board.move}
-      onAssign={board.assign}
       onPriority={board.setPriority}
       onComment={board.comment}
       trail={board.trail}
       returnTo={board.returnTo}
       onWalk={board.walk}
       onFollow={board.follow}
-      onAttach={board.attachArtifact}
-      onDetach={board.detachArtifact}
-      onLink={board.link}
-      onUnblock={board.unblock}
+      onPick={board.pick}
       onOpenArtifact={board.openArtifact}
       onOpenUrl={onOpenUrl}
-      onLabel={board.addLabel}
-      onUnlabel={board.removeLabel}
-      onParent={board.setParent}
       onNewInEpic={board.composeIn}
     />
   ) : null;
@@ -218,8 +220,8 @@ function WorkspaceBoard({
           </div>
         </div>
 
-        {board.error !== null && <BoardLine tone="alarm" words={board.error} />}
-        {board.unsaved !== null && <BoardLine {...board.unsaved} />}
+        {view.refusal?.at === "head" && <BoardLine tone="alarm" words={view.refusal.words} onDismiss={board.dismissRefusal} />}
+        {view.saving?.at === "head" && saving}
         {board.restore !== null && (
           <div className="tasks__restore">
             <Button onClick={board.askRestore}>{board.restore.label}</Button>
@@ -275,10 +277,9 @@ function WorkspaceBoard({
         {board.teamPick !== null && (
           <PickWindow
             view={board.teamPick}
-            refusal={null}
             onPick={(team) => {
               board.selectTeam(team);
-              return Promise.resolve(true);
+              return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}
           />
@@ -286,10 +287,9 @@ function WorkspaceBoard({
         {board.filterPick !== null && (
           <PickWindow
             view={board.filterPick}
-            refusal={null}
             onPick={(label) => {
               board.pickLabel(label);
-              return Promise.resolve(true);
+              return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}
           />

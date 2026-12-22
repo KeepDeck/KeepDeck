@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "./changes";
-import { heldAt } from "./published.test-support";
-import { taskByKey } from "./boardView";
+import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, pickedChange, removeBlocker, removeLabel } from "./changes";
 
 describe("the changes a person's act asks the board for", () => {
   it("put one thing on and take it off, as asked: a label, a blocker, an artifact", () => {
@@ -13,11 +11,28 @@ describe("the changes a person's act asks the board for", () => {
     expect(removeBlocker("task-1")).toEqual({ kind: "removeBlocker", id: "task-1" });
   });
 
-  it("link two published tasks on the waiting one, whichever side the link was asked from", () => {
-    const { board } = heldAt(1, 9);
-    const [first, second] = [taskByKey(board, "task-1"), taskByKey(board, "task-2")];
-    if (!first || !second) throw new Error("two tasks on the board");
-    expect(blockerLink(second.head, first.head, "blocked-by")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
-    expect(blockerLink(first.head, second.head, "blocks")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
+  it("link two tasks on the waiting one, whichever side the link was asked from", () => {
+    expect(blockerLink("task-2", "task-1", "blocked-by")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
+    expect(blockerLink("task-1", "task-2", "blocks")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
+  });
+
+  it("are what a press in each pick asks for, on the task the change is made on", () => {
+    const asked = (...press: Parameters<typeof pickedChange>) => {
+      const { taskId, change } = pickedChange(...press);
+      return [taskId, change];
+    };
+    expect(asked("task-1", "epic", "task-6", false)).toEqual(["task-1", { kind: "parent", to: "task-6" }]);
+    expect(asked("task-1", "epic", "", false)).toEqual(["task-1", { kind: "parent", to: null }]);
+    expect(asked("task-1", "assignee", "", false)).toEqual(["task-1", { kind: "assign", assignee: null }]);
+    expect(asked("task-1", "label", "docs", false)).toEqual(["task-1", addLabel("docs")]);
+    expect(asked("task-1", "label", "docs", true)).toEqual(["task-1", removeLabel("docs")]);
+    expect(asked("task-1", "artifact", "art-1", false)).toEqual(["task-1", attachArtifact("art-1")]);
+    expect(asked("task-1", "artifact", "art-1", true)).toEqual(["task-1", detachArtifact("art-1")]);
+    expect(asked("task-1", "blocked-by", "task-2", false)).toEqual(["task-1", addBlocker("task-2")]);
+    expect(asked("task-1", "blocked-by", "task-2", true)).toEqual(["task-1", removeBlocker("task-2")]);
+    expect(asked("task-1", "blocks", "task-2", false)).toEqual(["task-2", addBlocker("task-1")]);
+    expect(asked("task-1", "blocks", "task-2", true)).toEqual(["task-2", removeBlocker("task-1")]);
+    expect(asked("task-6", "epic-task", "task-2", false)).toEqual(["task-2", { kind: "parent", to: "task-6" }]);
+    expect(asked("task-6", "epic-task", "task-2", true)).toEqual(["task-2", { kind: "parent", to: null }]);
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { Written } from "../../presentation/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import { createBoardMemory, type BoardMemory } from "../../app/testing";
@@ -20,8 +21,8 @@ let card: string;
 
 const written = vi.fn(
   (_taskId: string, _text: string) =>
-    new Promise<boolean>((resolve) => {
-      answer = (landed) => act(async () => resolve(landed));
+    new Promise<Written>((resolve) => {
+      answer = (landed) => act(async () => resolve(landed ? { ok: true } : { ok: false, why: { kind: "unanswered" } }));
     }),
 );
 const once = <T,>(value: T) => (measured ? Promise.resolve(value) : new Promise<T>(() => {}));

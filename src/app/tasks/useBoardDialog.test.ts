@@ -10,11 +10,11 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { focusAfter, type TaskFocus } from "../../presentation/tasks/dialogState";
+import type { Written } from "../../presentation/tasks/actRefusal";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
-import { storeErrorWords } from "../../presentation/tasks/boardWords";
-import { PERSON, notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { PERSON, notReadWords } from "../../presentation/tasks/refusalWords";
 import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
@@ -29,7 +29,8 @@ import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } f
 
 const settingsStore = vi.hoisted(() => ({ current: null as Settings | null }));
 vi.mock("../useSettings", async () => (await import("../testing")).settingsHooksOver(settingsStore));
-vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => async () => "http://x" }));
+const openArtifact = vi.hoisted(() => vi.fn(async (): Promise<unknown> => "http://x"));
+vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => openArtifact }));
 
 const WS = "ws-1";
 const artifactReads: ArtifactsRegistryReadPort = { list: async () => [], versions: async () => [] };
@@ -212,18 +213,18 @@ describe("the board dialog over the feed", () => {
     const { feed, send, intents } = mounted(async () => (refuse ? { kind: "refused", refusal } : applied()));
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    let taken: boolean | undefined;
+    let taken: Written | undefined;
     await act(async () => {
       taken = await dialog().rename("task-1", "");
     });
-    expect(taken).toBe(false);
+    expect(taken).toEqual({ ok: false, why: { kind: "refused", refusal } });
     expect(intents[0]).toEqual({
       source: { workspace: WS },
       actor: { kind: "user" },
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "title", to: "" }] },
     });
-    expect(dialog().error).toBe(refusalWords(refusal, PERSON));
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "title", why: { kind: "refused", refusal } });
     refuse = false;
     await act(async () => {
       dialog().move("task-1", "in-progress");
@@ -231,7 +232,47 @@ describe("the board dialog over the feed", () => {
     });
     await settle();
     expect(intents[1]?.op).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] });
-    expect(dialog().error).toBeNull();
+    expect(dialog().refusal).toBeNull();
+  });
+
+  it("holds a refusal by the task touched, and lets it go as the person moves on — but not one that comes after", async () => {
+    const refusal = { kind: "self-blocker" } as const;
+    const answers: ((asked: Asked) => void)[] = [];
+    focus = on("task-1");
+    const { feed, send, intents } = mounted(() => new Promise((resolve) => void answers.push(resolve)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => void dialog().pick("task-1", "blocks", "task-2", false));
+    // The change is the other task's; the refusal is of the card's own field.
+    expect(intents[0]?.op).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "addBlocker", id: "task-1" }] });
+    await act(async () => answers[0]?.({ kind: "refused", refusal }));
+    const held = { act: "task", taskId: "task-1", field: "blocks", why: { kind: "refused", refusal } };
+    expect(dialog().refusal).toEqual(held);
+    act(() => dialog().select("task-2"));
+    expect(dialog().refusal).toBeNull();
+    act(() => void dialog().pick("task-2", "label", "docs", false));
+    act(() => dialog().select("task-1"));
+    await act(async () => answers[1]?.({ kind: "refused", refusal }));
+    expect(dialog().refusal).toEqual({ ...held, taskId: "task-2", field: "label" });
+    act(() => dialog().dismissRefusal());
+    expect(dialog().refusal).toBeNull();
+    await settle();
+  });
+
+  it("says an act on no board as one not sent, and what broke with no code by its act, the text in the log alone", async () => {
+    focus = on("task-1");
+    const { feed, send, warn, disband } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    openArtifact.mockRejectedValueOnce(new Error("the server is gone"));
+    act(() => dialog().openArtifact("task-1", "kd-a"));
+    await settle();
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "artifact", why: { kind: "artifact-not-opened" } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the server is gone"));
+    disband("team-1");
+    disband("team-2");
+    await act(async () => void (await dialog().comment("task-1", "hi")));
+    expect(dialog().refusal?.why).toEqual({ kind: "not-sent" });
   });
 
   it("a confirm over the open task goes with its answer, before the board's, and with an Escape that leaves the task", async () => {
@@ -371,11 +412,11 @@ describe("the board dialog over the feed", () => {
     const { feed, send } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    expect(dialog().unsaved).toBeNull();
+    expect(dialog().saving).toBeNull();
     send(owedAt9());
     const board = owedAt9();
-    expect(dialog().unsaved).toEqual(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : null);
-    expect(dialog().unsaved).not.toBeNull();
+    expect(dialog().saving).toEqual(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : null);
+    expect(dialog().saving).not.toBeNull();
   });
 
   it("sends each act's change as the board takes it", async () => {
@@ -383,17 +424,17 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     await act(async () => {
-      dialog().link("task-1", "task-2", "blocked-by");
-      dialog().link("task-1", "task-2", "blocks");
-      dialog().assign("task-1", "");
-      dialog().setParent("task-1", "");
-      await dialog().addLabel("task-1", "docs");
+      void dialog().pick("task-1", "blocked-by", "task-2", false);
+      void dialog().pick("task-1", "blocks", "task-2", false);
+      void dialog().pick("task-1", "assignee", "", false);
+      dialog().setPriority("task-1", "high");
+      await dialog().pick("task-1", "label", "docs", false);
     });
     expect(intents.map((one) => one.op)).toEqual([
       { kind: "change", id: "task-1", changes: [{ kind: "addBlocker", id: "task-2" }] },
       { kind: "change", id: "task-2", changes: [{ kind: "addBlocker", id: "task-1" }] },
       { kind: "change", id: "task-1", changes: [{ kind: "assign", assignee: null }] },
-      { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
+      { kind: "change", id: "task-1", changes: [{ kind: "priority", to: "high" }] },
       { kind: "change", id: "task-1", changes: [{ kind: "addLabel", label: "docs" }] },
     ]);
   });
@@ -482,7 +523,7 @@ describe("the board dialog over the feed", () => {
     act(() => dialog().confirmRestore());
     await settle();
     expect(startEmpty).toHaveBeenCalledTimes(1);
-    expect(dialog().error).toBe(storeErrorWords({ code: "busy" }));
+    expect(dialog().refusal).toEqual({ act: "restore", taskId: null, field: null, why: { kind: "store", error: { code: "busy" } } });
   });
 
   it("offers nothing for a database a newer build wrote: the store's answer says no restore is taken", async () => {
@@ -541,7 +582,7 @@ describe("the board dialog over the feed", () => {
     await act(async () => {
       await dialog().comment("task-1", "hi");
     });
-    expect(dialog().error).toContain("it may have been done");
+    expect(dialog().refusal?.why).toEqual({ kind: "unanswered" });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
   });
 });

@@ -1,11 +1,11 @@
 /**
  * The task board dialog's wiring that reads no board: the screen and its
  * one machine, the row drag's pointer facts, the J / K walk, the open
- * task's attachments, the list's folds, and the dialog's one line of error.
+ * task's attachments, the list's folds, and the act refused last.
  * None of it asks what the board says; reading the board is the caller's
  * (`useBoardDialog`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
@@ -24,6 +24,7 @@ import {
   initialScreen,
   liftRow,
   moveRow,
+  refusalAfter,
   releaseRow,
   rowStepOf,
   screenReducer,
@@ -32,11 +33,14 @@ import {
   type ArtifactsRegistry,
   type DragState,
   type ListItem,
+  type Place,
   type RowGrip,
   type RowInFlight,
   type ScreenAction,
   type ScreenOutcome,
   type ScreenState,
+  type Touched,
+  type Written,
 } from "../../presentation/tasks";
 
 /** What is folded on the workspace's board, as the deck keeps it — the
@@ -292,19 +296,18 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
   };
 }
 
-/** What a write answered: done, or refused with the words to say. */
-export type Written = { ok: true } | { ok: false; words: string };
-
-/** The dialog's one line of error: the words of the last write refused,
- * cleared by the next that lands. */
-export function useBoardError() {
-  const [error, setError] = useState<string | null>(null);
-  const write = useCallback(async (work: () => Promise<Written>): Promise<boolean> => {
+/** The person's act refused last, held while they stay where they are
+ * (`refusalAfter`). `act` does one and answers what became of it. */
+export function useActRefusal({ task, team, composing }: Place) {
+  const [held, tell] = useReducer(refusalAfter, { place: { task, team, composing }, refusal: null });
+  useEffect(() => tell({ type: "at", place: { task, team, composing } }), [task, team, composing]);
+  const act = useCallback(async (touched: Touched, work: () => Promise<Written>): Promise<Written> => {
     const result = await work();
-    setError(result.ok ? null : result.words);
-    return result.ok;
+    tell(result.ok ? { type: "done" } : { type: "refused", refusal: { ...touched, why: result.why } });
+    return result;
   }, []);
-  return { error, setError, write };
+  const dismiss = useCallback(() => tell({ type: "dismissed" }), []);
+  return { refusal: held.refusal, act, dismiss };
 }
 
 /** One send at a time, for what makes a task: a second press while one is on

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heldRows, matching, rowCount, type PaletteRowView, type PaletteSectionView } from "./palette";
+import { footNote, heldRows, matching, rowCount, type PaletteRowView, type PaletteSectionView } from "./palette";
 
 const values = (sections: readonly PaletteSectionView[]) => sections.map((section) => section.items.map((row) => row.value));
 
@@ -64,5 +64,14 @@ describe("the rows of an open window", () => {
     expect(values(heldRows(held, opened))).toEqual([["a"], ["b", "c", "new"]]);
     // A window opened on nothing at all has it alone.
     expect(heldRows([], now)).toEqual([{ title: "Chosen", items: [row("a", true), row("new", true)] }]);
+  });
+});
+
+describe("a palette's foot", () => {
+  it("says the newer of a press refused and what the view says of the text", () => {
+    expect(footNote(null, "too long", false)).toBe("too long");
+    expect(footNote("refused", null, false)).toBe("refused");
+    expect(footNote("refused", "too long", false)).toBe("refused");
+    expect(footNote("refused", "too long", true)).toBe("too long");
   });
 });

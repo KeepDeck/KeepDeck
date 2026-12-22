@@ -111,6 +111,8 @@ export const DIALOG_WORDS = {
   title: "Tasks",
   place: (workspace: string) => `· ${workspace}`,
   back: (workspace: string) => `Back to ${workspace}`,
+  /** The × of a line that says what was refused. */
+  dismiss: "Dismiss",
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
   /** The open task's two window buttons, as their tips say them: what the

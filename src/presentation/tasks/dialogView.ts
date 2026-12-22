@@ -4,11 +4,13 @@
  * panel is open, the task in flight. The component maps these fields and
  * decides nothing; every choice below was once a branch in its JSX.
  */
+import { refusalView, type ActRefusal, type OpenCard, type OpenPanel, type RefusalView } from "./actRefusal";
 import { ghostBox, type DragState } from "./rowDrag";
 import { DIALOG_WORDS, teamControlView } from "./dialogState";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
+import type { SavingBanner } from "./words";
 
 /** Words in place of the list. The backend's own refusal is read out
  * (`titleRole`) and selectable (its class). */
@@ -53,6 +55,11 @@ export interface TasksDialogView {
     box: { left: number; top: number; width: number };
     row: RowInFlight;
   } | null;
+  /** The act refused last, where it is said (`refusalView`). */
+  refusal: RefusalView | null;
+  /** How the board stands with its store, in one place: the first line of
+   * the panel, which covers the head, or the head. */
+  saving: (SavingBanner & { at: "panel" | "head" }) | null;
 }
 
 export function tasksDialogView(input: {
@@ -65,16 +72,20 @@ export function tasksDialogView(input: {
   teams: readonly { id: string; name: string }[];
   teamId: string | null;
   composing: boolean;
-  detailOpen: boolean;
+  /** The open task's card, or null. */
+  detail: OpenCard | null;
   wide: boolean;
   /** The filter lets no task through (`findsNothing`). */
   nothingFound: boolean;
+  refusal: ActRefusal | null;
+  saving: SavingBanner | null;
 }): TasksDialogView {
   const { ladder, drag } = input;
   const staged = ladder.kind === "board" || ladder.kind === "empty";
   const box = ghostBox(drag);
   const row = input.inFlight;
-  const panel = input.composing ? "form" : input.detailOpen ? "detail" : null;
+  const panel = input.composing ? "form" : input.detail !== null ? "detail" : null;
+  const drawn = staged ? openPanel(input.composing, input.detail) : null;
   const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
     className: ["form tasks", drag.kind === "dragging" && "tasks--dragging", headCover === "trail" && "tasks--beside-card"].filter(Boolean).join(" "),
@@ -87,7 +98,14 @@ export function tasksDialogView(input: {
     panel,
     headCover,
     ghost: box && row ? { box, row } : null,
+    refusal: refusalView(input.refusal, drawn),
+    saving: input.saving === null ? null : { ...input.saving, at: drawn === null ? "head" : "panel" },
   };
+}
+
+function openPanel(composing: boolean, card: OpenCard | null): OpenPanel {
+  if (composing) return { kind: "form" };
+  return card === null ? null : { kind: "card", card };
 }
 
 function stageMain(

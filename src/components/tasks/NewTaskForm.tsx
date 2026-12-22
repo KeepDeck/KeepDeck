@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useMeasure } from "../../app/tasks/useMeasure";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
@@ -14,6 +14,7 @@ import {
 import { Button } from "../../ui/Button";
 import { PickField } from "../../ui/PickField";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { BoardLine } from "./BoardLine";
 import { BlockersPickWindow } from "./BlockersPickWindow";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { PickWindow } from "./PickWindow";
@@ -30,6 +31,11 @@ interface NewTaskFormProps {
   onCreate(draft: TaskDraft): void;
   /** The task is on its way: the control waits. */
   creating: boolean;
+  /** Why the task was not made, or null. */
+  refusal: string | null;
+  onDismissRefusal(): void;
+  /** What the panel says first (`saving`), drawn; the form covers the head. */
+  lead: ReactNode;
   onCancel(): void;
   /** The field whose window is open, or null. */
   pick: FormPick | null;
@@ -41,7 +47,21 @@ interface NewTaskFormProps {
  * want, who does it. Nothing here delivers anything. No × of its own: the
  * dialog's is right above it, and two stacked read as a mistake — Cancel,
  * + Task again and Escape put the form away. */
-export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate, creating, onCancel, pick, onOpenPick, onClosePick }: NewTaskFormProps) {
+export function NewTaskForm({
+  view,
+  measure,
+  measureLabel,
+  newBlockers,
+  onCreate,
+  creating,
+  refusal,
+  onDismissRefusal,
+  lead,
+  onCancel,
+  pick,
+  onOpenPick,
+  onClosePick,
+}: NewTaskFormProps) {
   const [draft, setDraft] = useState(view.draft);
   // Touched once the board has measured something the person typed: until
   // then the answer held is still the one for the title they had not begun.
@@ -65,10 +85,9 @@ export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate
   // A press changes the draft: the board hears of it at Create, and until
   // then refuses nothing.
   const asWindow = {
-    refusal: null,
     onPick: (value: string, chosen: boolean) => {
       if (pick !== null) setDraft((before) => view.pick(before, pick, value, chosen));
-      return Promise.resolve(true);
+      return Promise.resolve({ ok: true as const });
     },
     onClose: onClosePick,
   };
@@ -77,6 +96,7 @@ export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate
       {/* The fields scroll; the actions do not — a Create button that has
           to be scrolled to is a form that looks like it cannot be sent. */}
       <div className="tasks__compose-body">
+      {lead}
       <h3 className="tasks__detail-title">{view.title}</h3>
       <p className="tasks__muted">{NEW_TASK_WORDS.intro}</p>
       <span className="tasks__prop-label">{FIELD_WORDS.kind}</span>
@@ -168,13 +188,16 @@ export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate
         <BlockersPickWindow {...asWindow} epic={view.epicOf(draft)} viewOf={(blockers) => view.palette(pick, draft, { blockers })} read={newBlockers} />
       )}
       {(pick === "epic" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} />}
-      <div className="tasks__composer-actions tasks__compose-actions">
-        <Button variant="secondary" onClick={onCancel}>
-          {NEW_TASK_WORDS.cancel}
-        </Button>
-        <Button variant="primary" onClick={() => onCreate(draft)} disabled={!now.canCreate}>
-          {NEW_TASK_WORDS.create}
-        </Button>
+      <div className="tasks__compose-actions">
+        {refusal !== null && <BoardLine tone="alarm" words={refusal} onDismiss={onDismissRefusal} />}
+        <div className="tasks__composer-actions">
+          <Button variant="secondary" onClick={onCancel}>
+            {NEW_TASK_WORDS.cancel}
+          </Button>
+          <Button variant="primary" onClick={() => onCreate(draft)} disabled={!now.canCreate}>
+            {NEW_TASK_WORDS.create}
+          </Button>
+        </div>
       </div>
     </aside>
   );

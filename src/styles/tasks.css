@@ -103,11 +103,35 @@
 
 .tasks__error,
 .tasks__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0 0 10px;
   padding: 8px 10px;
   border: 1px solid var(--kd-err-line);
   border-radius: var(--kd-radius-control);
   background-color: var(--kd-err-tint);
+  color: var(--kd-err-strong);
+  font-size: var(--kd-font-small);
+}
+
+/* Its × is at the end of the first line. */
+.tasks__error > [role],
+.tasks__notice > [role],
+.tasks__field-refusal > [role] {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Why an act was refused, under the field it was made in: a line of its own
+   among the field's chips. */
+.tasks__field-refusal {
+  display: flex;
+  align-items: flex-start;
+  flex: none;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
   color: var(--kd-err-strong);
   font-size: var(--kd-font-small);
 }
@@ -191,6 +215,7 @@
 .tasks__log-text,
 .tasks__error,
 .tasks__notice,
+.tasks__field-refusal,
 .tasks__placeholder-title {
   overflow-wrap: break-word;
 }
@@ -1655,6 +1680,23 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+}
+
+/* The epic's, under its row, which does not wrap: in the values' column,
+   the only one on a wide card. */
+.tasks__props > .tasks__props-refusal {
+  grid-column: -2 / -1;
+}
+
+.tasks__detail-composer > .tasks__field-refusal {
+  margin-top: 4px;
+}
+
+/* Beside the count, not over it. */
+.tasks__field-foot > .tasks__field-refusal {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 
 .tasks__field-foot > .tasks__count {

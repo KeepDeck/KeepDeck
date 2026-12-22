@@ -1,7 +1,6 @@
-import { Fragment, useCallback, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
-import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
@@ -20,8 +19,8 @@ import {
   menuActionDisabled,
   cardRowKey,
   commentRowKey,
-  NO_EPIC_CHOICE,
   cardRows,
+  type CardField,
   type CardLayer,
   type CardRow,
   type FeedChange,
@@ -29,6 +28,7 @@ import {
   type HandInWords,
   type PaletteKind,
   type Piece,
+  type RefusalView,
   type ReturnPlace,
   type ShownLayer,
   type TaskAction,
@@ -36,12 +36,14 @@ import {
   type TrailPlace,
   type TrailStep,
   type TrailView,
+  type Written,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { BoardLine } from "./BoardLine";
 import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
@@ -83,19 +85,21 @@ interface TaskDetailProps {
   onTransfer(taskId: string, teamId: string): void;
   /** Put the task's key on the clipboard. */
   onCopyId(taskId: string): void;
-  /** Give the task a new title; resolves to whether it was taken. */
-  onRename(taskId: string, title: string): Promise<boolean>;
+  /** Give the task a new title. */
+  onRename(taskId: string, title: string): Promise<Written>;
   /** The activity's heading: shut ⇄ open. */
   onToggleActivity(): void;
-  /** Why the last write was refused, or null: an open picker says it. */
-  refusal: string | null;
+  /** The act refused last and where it is said, or null. */
+  refusal: RefusalView | null;
+  onDismissRefusal(): void;
+  /** What the panel says first (`saving`), drawn. */
+  lead: ReactNode;
   onClose(): void;
   onMove(taskId: string, to: TaskStatus): void;
-  onAssign(taskId: string, assignee: string): Promise<boolean>;
   onPriority(taskId: string, priority: TaskPriority): void;
-  /** Resolves to whether the comment was accepted; the draft is cleared
-   * only then — a refused comment must not vanish with its refusal. */
-  onComment(taskId: string, body: string): Promise<boolean>;
+  /** The draft is cleared only once it is accepted — a refused comment must
+   * not vanish with its refusal. */
+  onComment(taskId: string, body: string): Promise<Written>;
   /** The way back and forward among the tasks opened from one another. */
   trail: TrailView | null;
   /** The link this card was left by, when it is come back to. Read as the
@@ -104,20 +108,12 @@ interface TaskDetailProps {
   onWalk(step: TrailStep): void;
   /** A link to another task was pressed, at `place` on this card. */
   onFollow(taskId: string, place: TrailPlace): void;
-  /** Each of these resolves to whether the change was accepted. */
-  onAttach(taskId: string, slug: string): Promise<boolean>;
-  /** Link the open task to `otherId` on `side` of a blocker link. */
-  onLink(taskId: string, otherId: string, side: BlockerSide): Promise<boolean>;
-  onUnblock(taskId: string, blockerId: string): Promise<boolean>;
-  onDetach(taskId: string, slug: string): Promise<boolean>;
-  onOpenArtifact(slug: string): void;
+  /** A row of a pick pressed, `chosen` as it stood — or the × of what one
+   * put on the card, which is a press on a chosen row. */
+  onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
+  onOpenArtifact(taskId: string, slug: string): void;
   /** Open an address a brief or a comment names, in the browser. */
   onOpenUrl(url: string): void;
-  onLabel(taskId: string, label: string): Promise<boolean>;
-  onUnlabel(taskId: string, label: string): Promise<boolean>;
-  /** Put a task under the epic a pick names — its id, or the empty pick
-   * for none. */
-  onParent(taskId: string, picked: string): Promise<boolean>;
   /** Open the new-task form with this epic picked. */
   onNewInEpic(epicId: string): void;
 }
@@ -144,24 +140,19 @@ export function TaskDetail({
   onRename,
   onToggleActivity,
   refusal,
+  onDismissRefusal,
+  lead,
   onClose,
   onMove,
-  onAssign,
   onPriority,
   onComment,
   trail,
   returnTo,
   onWalk,
   onFollow,
-  onAttach,
-  onDetach,
-  onLink,
-  onUnblock,
+  onPick,
   onOpenArtifact,
   onOpenUrl,
-  onLabel,
-  onUnlabel,
-  onParent,
   onNewInEpic,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, commentDraft, measure, onComment);
@@ -169,26 +160,21 @@ export function TaskDetail({
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
-  // What a press on a row of each picker asks for: the one picked, or a row
-  // on or off again.
-  const pickOf: Record<PaletteKind, (value: string, chosen: boolean) => Promise<boolean>> = {
-    epic: (id) => onParent(view.id, id),
-    assignee: (role) => onAssign(view.id, role),
-    label: (label, chosen) => (chosen ? onUnlabel(view.id, label) : onLabel(view.id, label)),
-    artifact: (slug, chosen) => (chosen ? onDetach(view.id, slug) : onAttach(view.id, slug)),
-    "blocked-by": (id, chosen) => (chosen ? onUnblock(view.id, id) : onLink(view.id, id, "blocked-by")),
-    blocks: (id, chosen) => (chosen ? onUnblock(id, view.id) : onLink(view.id, id, "blocks")),
-    "epic-task": (id, chosen) => onParent(id, chosen ? NO_EPIC_CHOICE.value : view.id),
-  };
+  const pickIn = (palette: PaletteKind) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
+  const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
+  /** Why the last act in one of these fields was refused, under them. */
+  const refusedIn = (...fields: CardField[]) =>
+    refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} />;
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {
     const title = renamedTitle(from, typed);
     if (title === null) return;
     // Refused (past the cap, say): the field opens again on what was typed,
-    // never dropping it — the refusal shows above as any write's does.
-    void onRename(taskId, title).then((landed) => {
-      if (!landed) rename.start(taskId, typed);
+    // never dropping it, and says why. It is no edit only by the title the
+    // task still has: pressed again as it is, it is asked again.
+    void onRename(taskId, title).then((written) => {
+      if (!written.ok) rename.start(taskId, typed, from);
     });
   });
   const actionOf: Record<TaskAction["id"], () => void> = {
@@ -284,6 +270,7 @@ export function TaskDetail({
                   </dd>
                 </div>
               </dl>
+              {refusedIn("status", "assignee", "priority")}
               {/* The other properties: label on the left, the value — with its
                   picker and its adds — on the right. */}
               <dl className="tasks__props">
@@ -314,8 +301,9 @@ export function TaskDetail({
                           </TipButton>
                         </span>
                       )}
-                      {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
+                      {detach && <RemoveButton label={detach.label} onClick={() => void onPick(view.id, "epic", detach.to, false)} />}
                     </dd>
+                    {refusal?.at === "field" && refusal.field === "epic" && <dd className="tasks__props-refusal">{refusedIn("epic")}</dd>}
                   </>
                 )}
 
@@ -326,10 +314,11 @@ export function TaskDetail({
                       <span className="kd-one-line" title={item.label}>
                         {item.label}
                       </span>
-                      <RemoveButton size="sm" label={item.removeLabel} onClick={() => void onUnlabel(view.id, item.label)} />
+                      <RemoveButton size="sm" label={item.removeLabel} onClick={() => takeOff("label", item.label)} />
                     </span>
                   ))}
                   <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
+                  {refusedIn("label")}
                 </dd>
 
                 <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.blockers}</dt>
@@ -344,11 +333,12 @@ export function TaskDetail({
                           <StatusRing {...blocker.ring} />
                           <LinkedTaskWords task={blocker} />
                         </button>
-                        <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => void onUnblock(view.id, blocker.id)} />
+                        <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => takeOff("blocked-by", blocker.id)} />
                       </span>
                     ))
                   )}
                   {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => openPalette("blocked-by")} />}
+                  {refusedIn("blocked-by")}
                 </dd>
 
                 {view.unblocksShown && (
@@ -360,6 +350,7 @@ export function TaskDetail({
                         <LinkedTaskTag key={other.id} task={other} onFollow={follow} />
                       ))}
                       {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
+                      {refusedIn("blocks")}
                     </dd>
                   </>
                 )}
@@ -388,11 +379,11 @@ export function TaskDetail({
                         className={artifact.className}
                         disabled={!artifact.known}
                         title={artifact.openTitle}
-                        onClick={() => onOpenArtifact(artifact.slug)}
+                        onClick={() => onOpenArtifact(view.id, artifact.slug)}
                       >
                         <span className="kd-two-lines">{artifact.title}</span>
                       </button>
-                      <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => void onDetach(view.id, artifact.slug)} />
+                      <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => takeOff("artifact", artifact.slug)} />
                     </span>
                   ))}
                   {view.canAttach ? (
@@ -404,6 +395,7 @@ export function TaskDetail({
                       </span>
                     )
                   )}
+                  {refusedIn("artifact")}
                 </dd>
               </dl>
             </div>
@@ -445,6 +437,7 @@ export function TaskDetail({
                           <PlusIcon /> {view.epic.addExisting}
                         </Button>
                       )}
+                      {refusedIn("epic-task")}
                     </div>
                   </div>
                 </section>
@@ -523,6 +516,8 @@ export function TaskDetail({
   return (
     <aside ref={card} className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
       <header className="tasks__detail-head">
+        {lead}
+        {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
         <div className="tasks__detail-line">
           <StatusRing {...view.statusRing} />
           {view.kindChip && <EpicChip text={view.kindChip} />}
@@ -590,15 +585,18 @@ export function TaskDetail({
           </div>
         )}
         {rename.editing === view.id ? (
-          <TitleRename rename={rename} measure={measure} />
+          <TitleRename rename={rename} measure={measure} refusal={refusedIn("title")} />
         ) : (
-          <h3
-            className={view.titleClassName}
-            dir="auto"
-            onDoubleClick={() => rename.start(view.id, view.title)}
-          >
-            {view.title}
-          </h3>
+          <>
+            <h3
+              className={view.titleClassName}
+              dir="auto"
+              onDoubleClick={() => rename.start(view.id, view.title)}
+            >
+              {view.title}
+            </h3>
+            {refusedIn("title")}
+          </>
         )}
         {view.handIn?.place === "head" && (
           <p className="tasks__hand-in">
@@ -611,14 +609,13 @@ export function TaskDetail({
           </p>
         )}
         {layer?.kind === "palette" && layer.palette !== "label" && (
-          <PickWindow key={layer.palette} view={view.palette(layer.palette)} refusal={refusal} onPick={pickOf[layer.palette]} onClose={onCloseLayer} />
+          <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} />
         )}
         {layer?.kind === "palette" && layer.palette === "label" && (
           <LabelPickWindow
             viewOf={(typed) => view.palette("label", typed)}
             measure={measureLabel}
-            refusal={refusal}
-            onPick={pickOf.label}
+            onPick={pickIn("label")}
             onClose={onCloseLayer}
           />
         )}
@@ -717,6 +714,7 @@ export function TaskDetail({
             {TASK_DETAIL_WORDS.comment}
           </Button>
         </div>
+        {refusedIn("comment")}
       </div>
     </aside>
   );

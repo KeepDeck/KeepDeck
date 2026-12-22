@@ -48,6 +48,13 @@ describe("useInlineRename", () => {
     expect(api.editing).toBeNull();
   });
 
+  it("opened again on a name refused, it is still an edit of the one the subject has", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.inputProps.value).toBe("too long");
+    act(() => api.inputProps.onKeyDown({ key: "Enter" }));
+    expect(commit).toHaveBeenCalledWith("ws-1", "too long", "old");
+  });
+
   it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {
     act(() => api.start("ws-1", "old"));
     act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent: { isComposing: true } }));

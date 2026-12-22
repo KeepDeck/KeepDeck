@@ -21,7 +21,6 @@ import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
-import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
@@ -58,29 +57,32 @@ import {
   viewOnScreen,
   wideView,
   type CardLayer,
+  type CardField,
   type FormPick,
+  type NotDone,
+  type PaletteKind,
   type TaskFocus,
   type TrailPlace,
   type TrailStep,
+  type Touched,
+  type Written,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
-import { storeErrorWords } from "../../presentation/tasks/boardWords";
 import { isNotRead, isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
-import { addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
-import { assigneeOf, newTaskOf, pickedOrNone, type TaskDraft } from "../../presentation/tasks/formDraft";
-import { PERSON, notAppliedWords } from "../../presentation/tasks/refusalWords";
+import { pickedChange } from "../../presentation/tasks/changes";
+import { newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
 import type { BoardMemory } from "./boardMemory";
 import {
-  useBoardError,
+  useActRefusal,
   useBoardPosture,
   useBoardScreen,
   useOneSend,
@@ -88,7 +90,6 @@ import {
   useRowWalk,
   useTaskArtifacts,
   type BoardFolds,
-  type Written,
 } from "./boardDialogParts";
 import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
@@ -132,6 +133,11 @@ export interface BoardAccess {
 
 /** An intent applied, as its answer says. */
 type Applied = Extract<Asked, { kind: "applied" }>;
+
+const notDone = (why: NotDone): Written => ({ ok: false, why });
+
+/** An act on `field` of `taskId`'s card, or on the task whole. */
+const onTask = (taskId: string, field: CardField | null): Touched => ({ act: "task", taskId, field });
 
 /** What the person can recover the task database from while the store's
  * facts say it cannot be used (`storeUnusable`): the store's own answer,
@@ -244,7 +250,6 @@ export function useBoardDialog(
   );
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
-  const { error, setError, write } = useBoardError();
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: creating, send: sendNew } = useOneSend();
   const openArtifactAt = useArtifactOpener();
@@ -258,6 +263,9 @@ export function useBoardDialog(
     focused?.head.teamId ?? null,
   );
   const { groups, folded, foldedEpics, folds } = useBoardPosture(boardFolds, teamId);
+  // The task they opened, by the router: a card gone while its board is read
+  // again is not one put away.
+  const { refusal, act, dismiss } = useActRefusal({ task: focus, team: teamId, composing });
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
     onScreen.current = teamId;
@@ -271,28 +279,45 @@ export function useBoardDialog(
   const query = queryOn(screen, teamId);
   const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
 
-  /** An intent asked as the person; whether it was applied. Refused, or
-   * not decided, it says why in the dialog's line of error. */
+  /** An intent asked as the person, from what they `touched`; what became of
+   * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
-    (op: Op, then?: (applied: Applied) => void): Promise<boolean> => {
-      if (caller === null) return Promise.resolve(false);
-      return write(async (): Promise<Written> => {
+    (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
+      act(touched, async () => {
+        if (caller === null) return notDone({ kind: "not-sent" });
         let asked: Asked;
         try {
           asked = await doors.intent(caller.source, caller.asker, caller.roster, op);
         } catch (thrown: unknown) {
           // No code: whether it was done is not known, and the log says why.
           access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);
-          return { ok: false, words: notAppliedWords({ kind: "unanswered" }, PERSON) };
+          return notDone({ kind: "unanswered" });
         }
-        if (asked.kind !== "applied") return { ok: false, words: notAppliedWords(asked, PERSON) };
+        if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
-      });
-    },
-    [access, caller, doors, write],
+      }),
+    [access, act, caller, doors],
   );
-  const change = useCallback((id: string, changes: TaskChange[]) => intend({ kind: "change", id, changes }), [intend]);
+  /** A change of the task whose card, or row, the person has in hand. */
+  const change = useCallback(
+    (id: string, field: CardField, asked: TaskChange) => intend(onTask(id, field), { kind: "change", id, changes: [asked] }),
+    [intend],
+  );
+  /** What an act asks of others than the board. What breaks there with no
+   * code of its own is `broken`, and what it said is the log's. */
+  const attempt = (touched: Touched, broken: NotDone, work: () => Promise<unknown>) =>
+    void act(touched, async () => {
+      try {
+        await work();
+        return { ok: true };
+      } catch (thrown: unknown) {
+        // Only the store answers in the store's codes.
+        if (touched.act === "restore" && isStoreError(thrown)) return notDone({ kind: "store", error: thrown });
+        access.warn(`tasks: ${broken.kind} — ${errorMessage(thrown)}`);
+        return notDone(broken);
+      }
+    });
 
   const rowDrag = useRowDrag(
     {
@@ -301,7 +326,7 @@ export function useBoardDialog(
         return task ? new Set(task.facts.moves) : null;
       },
       inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, query, foldedEpics),
-      move: (id, to) => void change(id, [{ kind: "status", to }]),
+      move: (id, to) => void change(id, "status", { kind: "status", to }),
     },
     run,
   );
@@ -441,8 +466,6 @@ export function useBoardDialog(
     compose: () => run({ type: "compose" }),
     /** The form, opened in an epic: the epic picked for the new task. */
     composeIn: (epicId: string) => run({ type: "compose", epic: epicId }),
-    /** Put a task under the epic a pick names, or under none. */
-    setParent: (taskId: string, picked: string): Promise<boolean> => change(taskId, [{ kind: "parent", to: pickedOrNone(picked) }]),
     cancelCompose: () => run({ type: "cancelCompose" }),
     toggleCompose: () => run({ type: "toggleCompose" }),
     wide: wideView(screen, detail !== null),
@@ -465,9 +488,11 @@ export function useBoardDialog(
     measure: doors.measure,
     /** A label, as the board would keep it, as it is typed. */
     measureLabel: doors.measureLabel,
-    error,
+    /** The act refused last, and its ×. */
+    refusal,
+    dismissRefusal: dismiss,
     /** How the board stands with its store, while it owes it anything. */
-    unsaved: held ? savingBanner(held.saving) : null,
+    saving: held ? savingBanner(held.saving) : null,
     /** The way out a database that cannot be used offers, or null. */
     restore: offer,
     /** The offer, asked to be confirmed; null until it is. */
@@ -478,55 +503,36 @@ export function useBoardDialog(
      * one that cannot be used. The boards read it anew by themselves. */
     confirmRestore: () => {
       if (!run({ type: "confirmRestore" }).restore || !offer) return;
-      const done = offer.choice.kind === "backup" ? doors.restoreBackup(offer.choice.at) : doors.startEmpty();
-      done.then(
-        () => setError(null),
-        (refused: unknown) => setError(isStoreError(refused) ? storeErrorWords(refused) : errorMessage(refused)),
+      const { choice } = offer;
+      attempt({ act: "restore", taskId: null, field: null }, { kind: "restore-failed" }, () =>
+        choice.kind === "backup" ? doors.restoreBackup(choice.at) : doors.startEmpty(),
       );
     },
-    move: (taskId: string, to: TaskStatus) => void change(taskId, [{ kind: "status", to }]),
-    assign: (taskId: string, assignee: string): Promise<boolean> => change(taskId, [{ kind: "assign", assignee: assigneeOf(assignee) }]),
-    setPriority: (taskId: string, to: TaskPriority) => void change(taskId, [{ kind: "priority", to }]),
-    /** Resolves to whether the title was taken; the field opens again on
-     * the typed one when not. */
-    rename: (taskId: string, title: string): Promise<boolean> => change(taskId, [{ kind: "title", to: title }]),
-    comment: (taskId: string, body: string) => change(taskId, [{ kind: "comment", body }]),
-    attachArtifact: (taskId: string, slug: string): Promise<boolean> => change(taskId, [attachArtifact(slug)]),
-    /** Link two tasks by a blocker link, `side` as the first stands on it:
-     * the change goes to whichever of them waits (`blockerLink`). */
-    link: (taskId: string, otherId: string, side: BlockerSide): Promise<boolean> => {
-      const task = onBoard(taskId);
-      const other = onBoard(otherId);
-      if (!task || !other) return Promise.resolve(false);
-      const { taskId: waiting, change: link } = blockerLink(task.head, other.head, side);
-      return change(waiting, [link]);
+    move: (taskId: string, to: TaskStatus) => void change(taskId, "status", { kind: "status", to }),
+    setPriority: (taskId: string, to: TaskPriority) => void change(taskId, "priority", { kind: "priority", to }),
+    rename: (taskId: string, title: string) => change(taskId, "title", { kind: "title", to: title }),
+    comment: (taskId: string, body: string) => change(taskId, "comment", { kind: "comment", body }),
+    /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
+     * the × of what one put there (`pickedChange`). */
+    pick: (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
+      const asked = pickedChange(taskId, palette, value, chosen);
+      return intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
     },
-    unblock: (taskId: string, blockerId: string): Promise<boolean> => change(taskId, [removeBlocker(blockerId)]),
-    addLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [addLabel(label)]),
-    removeLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [removeLabel(label)]),
-    detachArtifact: (taskId: string, slug: string): Promise<boolean> => change(taskId, [detachArtifact(slug)]),
-    /** Open an attached artifact in the browser — the registry's own
-     * ladder resolves the live address at the click. */
-    openArtifact: (slug: string) => {
+    /** Open an artifact attached to `taskId` in the browser — the registry's
+     * own ladder resolves the live address at the click. */
+    openArtifact: (taskId: string, slug: string) => {
       if (workspaceId === null) return;
-      void openArtifactAt(workspaceId, slug)
-        .then(() => setError(null))
-        .catch((e: unknown) => setError(errorMessage(e)));
+      attempt(onTask(taskId, "artifact"), { kind: "artifact-not-opened" }, () => openArtifactAt(workspaceId, slug));
     },
     /** Put a task's key on the clipboard, to be named to an agent. */
-    copyId: (taskId: string) => {
-      void writeText(taskId).then(
-        () => setError(null),
-        (e: unknown) => setError(errorMessage(e)),
-      );
-    },
+    copyId: (taskId: string) => attempt(onTask(taskId, null), { kind: "id-not-copied" }, () => writeText(taskId)),
     /** Confirmed: copy a task as a fresh one and open the copy — in the
      * panel as it stands (wide stays wide). One copy per press
      * (`useOneSend`). */
     duplicate: (taskId: string) => {
       run({ type: "closeLayer" });
       void sendCopy(() =>
-        intend({ kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
+        intend(onTask(taskId, null), { kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "row", id: made.id, open: null });
         }),
@@ -537,13 +543,13 @@ export function useBoardDialog(
      * the panel closes. */
     transfer: (taskId: string, toTeam: string) => {
       run({ type: "closeLayer" });
-      const task = onBoard(taskId);
-      if (!task) return;
+      const from = onBoard(taskId)?.head.teamId ?? teamId;
+      if (from === null) return;
       const teamsOfMove = {
-        from: { id: task.head.teamId, name: teamName(task.head.teamId) },
+        from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void intend({ kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" }));
+      void intend(onTask(taskId, null), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" }));
     },
     /** The form's draft, put on the team on screen; the task made opens.
      * One task per press (`useOneSend`). */
@@ -551,7 +557,7 @@ export function useBoardDialog(
       if (!held || teamId === null) return;
       const task = { ...newTaskOf(draft, held.facts.underEpic), teamId };
       void sendNew(() =>
-        intend({ kind: "create", task, uid: mintTaskUid() }, (applied) => {
+        intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "created", id: made.id });
         }),

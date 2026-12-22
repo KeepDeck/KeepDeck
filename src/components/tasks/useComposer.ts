@@ -3,7 +3,7 @@ import type { CommentDraft } from "../../app/tasks/boardMemory";
 import { useMeasure } from "../../app/tasks/useMeasure";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import { beginSendAs, composerSendable, finishSend, measuredCount, typeDraft } from "../../presentation/tasks";
+import { beginSendAs, composerSendable, finishSend, measuredCount, typeDraft, type Written } from "../../presentation/tasks";
 
 /**
  * The comment field of the open task: its draft, measured by the board as it
@@ -17,8 +17,7 @@ export function useComposer(
   /** The draft of the task `taskId`. */
   kept: CommentDraft,
   measure: (field: CappedField, text: string) => Promise<Measure>,
-  /** Resolves to whether the comment was accepted. */
-  comment: (taskId: string, body: string) => Promise<boolean>,
+  comment: (taskId: string, body: string) => Promise<Written>,
 ) {
   const composer = useSyncExternalStore(kept.subscribe, kept.read);
   const measured = useMeasure(composer.draft, (text) => measure("comment", text));
@@ -32,7 +31,7 @@ export function useComposer(
       const begun = beginSendAs(composer, sendable);
       if (!begun) return;
       kept.change(() => begun.state);
-      void comment(taskId, begun.body).then((accepted) => kept.change((current) => finishSend(current, accepted)));
+      void comment(taskId, begun.body).then((written) => kept.change((current) => finishSend(current, written.ok)));
     },
   };
 }

@@ -6,7 +6,8 @@
  */
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
-import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import { assigneeOf, pickedOrNone } from "./formDraft";
+import type { PaletteKind } from "./picks";
 
 /** The change that attaches the artifact `slug` to a task: it alone, never
  * the list as the page holds it — one attached meanwhile would be lost. */
@@ -39,8 +40,36 @@ export function removeLabel(label: string): TaskChange {
   return { kind: "removeLabel", label };
 }
 
-/** The change that links `task` to `other` as `side` says, and the task it
- * is made on — always the waiting one, whose blockers it sets. */
-export function blockerLink(task: Pick<TaskHead, "id">, other: Pick<TaskHead, "id">, side: BlockerSide): { taskId: string; change: TaskChange } {
-  return side === "blocked-by" ? { taskId: task.id, change: addBlocker(other.id) } : { taskId: other.id, change: addBlocker(task.id) };
+/** A change, and the task it is made on. */
+export interface TaskChangeOn {
+  taskId: string;
+  change: TaskChange;
+}
+
+/** The change that links `task` to `other` as `side` says, made always on
+ * the waiting one, whose blockers it sets. */
+export function blockerLink(task: string, other: string, side: BlockerSide): TaskChangeOn {
+  return side === "blocked-by" ? { taskId: task, change: addBlocker(other) } : { taskId: other, change: addBlocker(task) };
+}
+
+/** What a press on the row `value` of the pick `palette` on `task`'s card
+ * asks for: the one picked, or a row on or off again — `chosen` as it stood.
+ * A link under Unblocks and a task of the epic change the other task. */
+export function pickedChange(task: string, palette: PaletteKind, value: string, chosen: boolean): TaskChangeOn {
+  switch (palette) {
+    case "epic":
+      return { taskId: task, change: { kind: "parent", to: pickedOrNone(value) } };
+    case "assignee":
+      return { taskId: task, change: { kind: "assign", assignee: assigneeOf(value) } };
+    case "label":
+      return { taskId: task, change: chosen ? removeLabel(value) : addLabel(value) };
+    case "artifact":
+      return { taskId: task, change: chosen ? detachArtifact(value) : attachArtifact(value) };
+    case "blocked-by":
+      return chosen ? { taskId: task, change: removeBlocker(value) } : blockerLink(task, value, palette);
+    case "blocks":
+      return chosen ? { taskId: value, change: removeBlocker(task) } : blockerLink(task, value, palette);
+    case "epic-task":
+      return { taskId: value, change: { kind: "parent", to: chosen ? null : task } };
+  }
 }

@@ -247,6 +247,9 @@ function heldIntent(answer: Asked) {
   return { intent: () => gate.then(() => answer), release };
 }
 
+/** What the open panel says was refused, if anything. */
+const panelAlert = () => document.querySelector(".tasks__detail [role=\"alert\"]")?.textContent;
+
 describe("TasksDialog", () => {
   it("offers a damaged database's restore, and restores only once the person confirms", async () => {
     const takenAt = Date.now();
@@ -453,6 +456,31 @@ describe("TasksDialog", () => {
       expect(document.querySelector(".palette__note")?.textContent).toBe(refusalWords(problem, PERSON));
     });
 
+    it("say the newer in the foot: a press refused, then a text the board would not have, then the press again", async () => {
+      onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+      focus = on("task-1");
+      const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
+      const refusal = { kind: "too-many-labels", max: 5 } as const;
+      await shown(
+        labelled(["docs"]),
+        boardRig({
+          intent: () => Promise.resolve({ kind: "refused", refusal }),
+          measureLabel: (text) => Promise.resolve({ kept: text, problem: text === "a/b" ? problem : null }),
+        }),
+      );
+      await openLabels();
+      const note = () => document.querySelector(".palette__note")?.textContent;
+      act(() => paletteOption("docs").click());
+      await flush();
+      expect(note()).toBe(refusalWords(refusal, PERSON));
+      typeInto(field(), "a/b");
+      await flush();
+      expect(note()).toBe(refusalWords(problem, PERSON));
+      typeInto(field(), "");
+      await flush();
+      expect(note()).toBe(refusalWords(refusal, PERSON));
+    });
+
     it("land both when two are pressed before the first answer", async () => {
       onTestFinished(pinListViewport("palette__list", 400, 640, 34));
       const rig = boardRig({ intent: () => new Promise<Asked>(() => {}) });
@@ -508,7 +536,7 @@ describe("TasksDialog", () => {
     };
     writeText.mockRejectedValueOnce(new Error("no clipboard"));
     await copy();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("no clipboard");
+    expect(panelAlert()).toBe("The id was not copied — try again; the log says why");
     await copy();
     expect(writeText).toHaveBeenLastCalledWith("task-1");
     expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -602,6 +630,42 @@ describe("TasksDialog", () => {
     typeAndEnter("Review it");
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "title", to: "Review it" }] });
+  });
+
+  it("keeps a refused rename open on what was typed, the reason under it, and asks again when pressed again", async () => {
+    const refusal = { kind: "field-cap", field: "title", max: 120, length: 121 } as const;
+    const rig = boardRig({ intent: () => Promise.resolve({ kind: "refused", refusal }) });
+    focus = on("task-2");
+    await shown(shownAt(2, 3), rig);
+    const field = () => present(document.querySelector<HTMLTextAreaElement>("textarea.tasks__detail-title-edit"), "the title's field");
+    const enter = async () => {
+      act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      await flush();
+    };
+    act(() => menuOf("task-2").click());
+    act(() => menuItem("Rename").click());
+    typeInto(field(), "x".repeat(121));
+    await enter();
+    expect(field().value).toBe("x".repeat(121));
+    expect(field().closest(".tasks__field")?.querySelector('[role="alert"]')?.textContent).toBe(refusalWords(refusal, PERSON));
+    await enter();
+    expect(rig.intents).toHaveLength(2);
+    expect(field().value).toBe("x".repeat(121));
+  });
+
+  it("says why a field's change was refused in that field, until its × or another task", async () => {
+    focus = on("task-1");
+    await shown(shownAt(1, 9), boardRig({ intent: () => Promise.resolve({ kind: "refused", refusal: { kind: "self-blocker" } }) }));
+    const pickPriority = async () => {
+      act(() => present(pickerNamed("Priority"), "the priority").click());
+      act(() => present([...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "High"), "High").click());
+      await flush();
+    };
+    await pickPriority();
+    expect(panelAlert()).toBe("A task cannot block itself");
+    expect(document.querySelector(".tasks__card-props .tasks__field-refusal")).not.toBeNull();
+    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), "its ×").click());
+    expect(panelAlert()).toBeUndefined();
   });
 
   it("counts a rename as it is typed, and asks the board nothing of a title that is only read", async () => {
@@ -935,8 +999,9 @@ describe("TasksDialog", () => {
     expect(rig.intents).toEqual([
       expect.objectContaining({ kind: "create", task: expect.objectContaining({ parent: "task-6", labels: ["docs", "copy-edit"], blockedBy: ["task-4"], artifacts: ["kd-tasks"] }) }),
     ]);
-    // Refused, the task it is about named: the draft stands as it was.
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on the epic task-6");
+    // Refused, the task it is about named, in the form: the draft stands as
+    // it was.
+    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on the epic task-6");
     expect(held()).toEqual(whole);
   });
 
@@ -1606,6 +1671,8 @@ describe("TasksDialog", () => {
     // The one refused is not marked, and the foot says why.
     expect(marks()).toEqual(["true", "false"]);
     expect(document.querySelector(".palette__note")?.textContent).toBe(notAppliedWords({ kind: "refused", refusal: { kind: "not-on-team" } }, PERSON));
+    // The field behind the window says it no more: an act was done since.
+    expect(panelAlert()).toBeUndefined();
     // Neither has moved, and a press on the marked one takes it off; the
     // words of the press before go with it.
     expect([...document.querySelectorAll(".palette__name")].map((name) => name.textContent)).toEqual(["First", "Second"]);

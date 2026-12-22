@@ -122,3 +122,9 @@ export function heldRows(held: readonly PaletteSectionView[], now: readonly Pale
 export function rowCount(sections: readonly PaletteSectionView[]): number {
   return sections.reduce((count, section) => count + section.items.length, 0);
 }
+
+/** The foot's line: why the last press was refused, or what the view says of
+ * the text — the newer of the two (`viewNewer`). */
+export function footNote(refused: string | null, viewSays: string | null, viewNewer: boolean): string | null {
+  return refused === null || viewNewer ? viewSays : refused;
+}

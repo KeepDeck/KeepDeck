@@ -9,8 +9,9 @@ import { isBehindModalLayer } from "./inertBackground";
 export interface InlineRename {
   /** The subject being edited, or null when the widget shows plain text. */
   editing: string | null;
-  /** Enter edit mode on `key`, seeding the draft with the current name. */
-  start(key: string, current: string): void;
+  /** Enter edit mode on `key`, seeding the draft with the current name — or
+   * with a name typed for it before and refused, `from` the one it had. */
+  start(key: string, current: string, from?: string): void;
   /** The editable input's behavior: controlled value, blur/Enter commit,
    * Escape cancels without committing. Blur needs the node so it can tell a
    * user leaving the field from a modal layer taking the keyboard. */
@@ -75,9 +76,9 @@ export function useInlineRename(
 
   return {
     editing,
-    start(key, current) {
+    start(key, current, from = current) {
       setDraft(current);
-      setFrom(current);
+      setFrom(from);
       setEditing(key);
     },
     inputProps: {

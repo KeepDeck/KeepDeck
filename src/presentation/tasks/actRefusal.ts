@@ -1,0 +1,116 @@
+/**
+ * The person's last act that was not done: which one, on what they touched,
+ * and why, as a code — how long it stands, and where the dialog says it.
+ * One is held: a person does one thing at a time.
+ */
+import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { StoreError } from "../../ipc/generated/tasks/StoreError";
+import type { PaletteKind } from "./picks";
+import { PERSON, notAppliedWords } from "./refusalWords";
+import type { TaskDetailView } from "./taskDetailView";
+
+/** Why an act was not done. What broke with no code of its own is named by
+ * the act that broke; what it said is the log's. */
+export type NotDone =
+  | Exclude<Asked, { kind: "applied" }>
+  | { kind: "store"; error: StoreError }
+  | { kind: "restore-failed" }
+  | { kind: "artifact-not-opened" }
+  | { kind: "id-not-copied" };
+
+/** What an act answered: done, or why not. */
+export type Written = { ok: true } | { ok: false; why: NotDone };
+
+/** A field of the card an act may be made in: what its pickers pick, and
+ * what is changed in place. */
+export type CardField = PaletteKind | "status" | "priority" | "title" | "comment";
+
+/** What the person touched, which is not always what the change is made on:
+ * a link added under Unblocks changes the other task. */
+export interface Touched {
+  /** A new task from the form, the task database's restore, or a task's. */
+  act: "create" | "restore" | "task";
+  taskId: string | null;
+  field: CardField | null;
+}
+
+export interface ActRefusal extends Touched {
+  why: NotDone;
+}
+
+/** Where in the dialog the person is. */
+export interface Place {
+  /** The task they opened. */
+  task: string | null;
+  team: string | null;
+  /** The new-task form is up. */
+  composing: boolean;
+}
+
+/** The refusal held, and where the person was as it was last looked at. */
+export interface HeldRefusal {
+  place: Place;
+  refusal: ActRefusal | null;
+}
+
+export type RefusalEvent =
+  | { type: "refused"; refusal: ActRefusal }
+  /** An act was done, whatever its field. */
+  | { type: "done" }
+  /** The × on it. */
+  | { type: "dismissed" }
+  /** Where the person is now. */
+  | { type: "at"; place: Place };
+
+/** What is held after `event`: a refusal goes with the place it was read at,
+ * with its ×, and with the next act done. One that comes after the person
+ * moved on is held where they are by then. */
+export function refusalAfter(held: HeldRefusal, event: RefusalEvent): HeldRefusal {
+  switch (event.type) {
+    case "refused":
+      return { ...held, refusal: event.refusal };
+    case "done":
+    case "dismissed":
+      return held.refusal === null ? held : { ...held, refusal: null };
+    case "at":
+      return samePlace(held.place, event.place) ? held : { place: event.place, refusal: null };
+  }
+}
+
+const samePlace = (one: Place, other: Place) => one.task === other.task && one.team === other.team && one.composing === other.composing;
+
+/** Where a refusal is said: under the card's field, on the card's own line,
+ * in the form, or in the dialog's head. */
+export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "head"; words: string };
+
+/** The open task's card, as much of it as a refusal's place depends on. */
+export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
+
+/** The panel drawn over the dialog: the form, or a task's card. */
+export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard } | null;
+
+/** Where `refusal` is said over the panel that is open, and in what words:
+ * away from what it is about, they name it. */
+export function refusalView(refusal: ActRefusal | null, panel: OpenPanel): RefusalView | null {
+  if (refusal === null) return null;
+  const words = notAppliedWords(refusal.why, PERSON);
+  if (refusal.act === "create") return panel?.kind === "form" ? { at: "form", words } : { at: "head", words: `New task: ${words}` };
+  if (refusal.taskId === null) return { at: "head", words };
+  if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: "head", words: `${refusal.taskId}: ${words}` };
+  return refusal.field !== null && showsField(panel.card, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
+}
+
+/** Whether the card has the field now: some are drawn only while there is
+ * something to say in them. */
+function showsField(card: OpenCard, field: CardField): boolean {
+  switch (field) {
+    case "epic":
+      return card.parent !== null;
+    case "epic-task":
+      return card.epic !== null;
+    case "blocks":
+      return card.unblocksShown;
+    default:
+      return true;
+  }
+}

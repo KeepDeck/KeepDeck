@@ -3,6 +3,8 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { NO_QUERY, QUERY_WORDS } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
+import type { ActRefusal, OpenCard } from "./actRefusal";
+import type { SavingBanner } from "./words";
 import { IDLE, liftRow } from "./rowDrag";
 import { tasksDialogView } from "./dialogView";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
@@ -25,10 +27,14 @@ const base = {
   teams: TEAMS,
   teamId: "team-1" as string | null,
   composing: false,
-  detailOpen: false,
+  detail: null as OpenCard | null,
   wide: false,
   nothingFound: false,
+  refusal: null as ActRefusal | null,
+  saving: null as SavingBanner | null,
 };
+/** The card of task-1, as much as its frame asks of it. */
+const CARD: OpenCard = { id: "task-1", parent: null, epic: null, unblocksShown: true };
 const view = (over: Partial<typeof base> = {}) => tasksDialogView({ ...base, ...over });
 
 /** How our own words stand in the list's place. */
@@ -47,6 +53,8 @@ describe("tasksDialogView", () => {
       place: { words: "· KeepDeck", tip: "KeepDeck" },
       back: null,
       ghost: null,
+      refusal: null,
+      saving: null,
     });
   });
 
@@ -72,19 +80,19 @@ describe("tasksDialogView", () => {
   });
 
   it("the form outranks an open task for the panel; + Task needs a team", () => {
-    expect(view({ composing: true, detailOpen: true }).panel).toBe("form");
-    expect(view({ detailOpen: true }).panel).toBe("detail");
+    expect(view({ composing: true, detail: CARD }).panel).toBe("form");
+    expect(view({ detail: CARD }).panel).toBe("detail");
     expect(view({ teamId: null }).newTaskDisabled).toBe(true);
   });
 
   it("only what lies under a panel is out of reach: + Task and the close under the card, the whole head under a wide one and under the form", () => {
     expect(view().headCover).toBe("none");
-    expect(view({ detailOpen: true })).toMatchObject({ headCover: "trail", className: "form tasks tasks--beside-card" });
-    expect(view({ detailOpen: true, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
+    expect(view({ detail: CARD })).toMatchObject({ headCover: "trail", className: "form tasks tasks--beside-card" });
+    expect(view({ detail: CARD, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
     expect(view({ composing: true })).toMatchObject({ headCover: "all", className: "form tasks" });
-    expect(view({ composing: true, detailOpen: true }).headCover).toBe("all");
+    expect(view({ composing: true, detail: CARD }).headCover).toBe("all");
     // No board to show, no panel over it: a task still named covers nothing.
-    expect(view({ ladder: { kind: "loading" }, detailOpen: true }).headCover).toBe("none");
+    expect(view({ ladder: { kind: "loading" }, detail: CARD }).headCover).toBe("none");
   });
 
   it("names the workspace, and the way back while there is one — over any rung", () => {
@@ -112,5 +120,21 @@ describe("tasksDialogView", () => {
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
     expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NO_QUERY, new Set()) }).ghost).toBeNull();
     expect(rowInFlightOf(dragging, null, "team-1", 0, NO_QUERY, new Set())).toBeNull();
+  });
+
+  it("says what was refused, and what is not saved, on the panel drawn — else in the head", () => {
+    const refusal: ActRefusal = { act: "task", taskId: "task-1", field: "status", why: { kind: "unanswered" } };
+    const saving: SavingBanner = { tone: "neutral", words: "not yet" };
+    const places = (over: Partial<typeof base>) => {
+      const shown = view({ refusal, saving, ...over });
+      return [shown.refusal?.at, shown.saving?.at];
+    };
+    expect(places({})).toEqual(["head", "head"]);
+    expect(places({ detail: CARD })).toEqual(["field", "panel"]);
+    expect(places({ detail: { ...CARD, id: "task-2" } })).toEqual(["head", "panel"]);
+    expect(places({ composing: true, detail: CARD })).toEqual(["head", "panel"]);
+    // The card of a board that cannot be shown is not drawn.
+    expect(places({ ladder: { kind: "loading" }, detail: CARD })).toEqual(["head", "head"]);
+    expect(view({ saving }).saving).toEqual({ at: "head", ...saving });
   });
 });

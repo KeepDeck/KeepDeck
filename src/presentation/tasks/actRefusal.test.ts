@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { refusalAfter, refusalView, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
+
+const ON_TASK: Place = { task: "task-1", team: "team-1", composing: false };
+const WHY = { kind: "refused", refusal: { kind: "self-blocker" } } as const;
+const WORDS = "A task cannot block itself";
+const onTask = (over: Partial<ActRefusal> = {}): ActRefusal => ({ act: "task", taskId: "task-1", field: "blocked-by", why: WHY, ...over });
+
+describe("a refusal the dialog holds", () => {
+  const held: HeldRefusal = { place: ON_TASK, refusal: onTask() };
+
+  it.each<[string, RefusalEvent, ActRefusal | null]>([
+    ["stands while the person stays", { type: "at", place: { ...ON_TASK } }, onTask()],
+    ["goes with another task", { type: "at", place: { ...ON_TASK, task: "task-2" } }, null],
+    ["goes with the card put away", { type: "at", place: { ...ON_TASK, task: null } }, null],
+    ["goes with another team", { type: "at", place: { ...ON_TASK, team: "team-2" } }, null],
+    ["goes with the form opened", { type: "at", place: { ...ON_TASK, composing: true } }, null],
+    ["goes with its ×", { type: "dismissed" }, null],
+    ["goes with an act done", { type: "done" }, null],
+    ["gives way to the next", { type: "refused", refusal: onTask({ field: "title" }) }, onTask({ field: "title" })],
+  ])("%s", (_name, event, left) => {
+    expect(refusalAfter(held, event).refusal).toEqual(left);
+  });
+
+  it("that comes after the person moved on stands where they are, until they move again", () => {
+    const moved = refusalAfter({ place: ON_TASK, refusal: null }, { type: "at", place: { ...ON_TASK, task: "task-2" } });
+    const late = refusalAfter(moved, { type: "refused", refusal: onTask() });
+    expect(refusalAfter(late, { type: "at", place: { ...ON_TASK, task: "task-2" } }).refusal).toEqual(onTask());
+    expect(refusalAfter(late, { type: "at", place: ON_TASK }).refusal).toBeNull();
+  });
+});
+
+describe("where a refusal is said", () => {
+  const card = (over: Partial<OpenCard> = {}): OpenPanel => ({
+    kind: "card",
+    card: { id: "task-1", parent: null, epic: null, unblocksShown: true, ...over },
+  });
+
+  it("is the field the person touched, on its task's card", () => {
+    expect(refusalView(onTask(), card())).toEqual({ at: "field", field: "blocked-by", words: WORDS });
+    // The change is made on the other task: the field touched is this card's.
+    expect(refusalView(onTask({ field: "blocks" }), card())).toEqual({ at: "field", field: "blocks", words: WORDS });
+  });
+
+  it("is the card's own line for an act of no field, and for a field it no longer shows", () => {
+    expect(refusalView(onTask({ field: null }), card())).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "blocks" }), card({ unblocksShown: false }))).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "epic" }), card())).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "epic-task" }), card())).toEqual({ at: "card", words: WORDS });
+  });
+
+  it("is the head, by the task's id, once its card is not the one open", () => {
+    const named = { at: "head", words: `task-1: ${WORDS}` };
+    expect(refusalView(onTask(), card({ id: "task-2" }))).toEqual(named);
+    expect(refusalView(onTask(), null)).toEqual(named);
+    expect(refusalView(onTask(), { kind: "form" })).toEqual(named);
+  });
+
+  it("is the form for a task it could not make, and the head once the form is gone", () => {
+    const create: ActRefusal = { act: "create", taskId: null, field: null, why: WHY };
+    expect(refusalView(create, { kind: "form" })).toEqual({ at: "form", words: WORDS });
+    expect(refusalView(create, card())).toEqual({ at: "head", words: `New task: ${WORDS}` });
+  });
+
+  it("is the head for the database's restore, and nothing with nothing refused", () => {
+    expect(refusalView({ act: "restore", taskId: null, field: null, why: { kind: "store", error: { code: "diskFull" } } }, null)).toEqual({ at: "head", words: "The disk is full" });
+    expect(refusalView(null, card())).toBeNull();
+  });
+});

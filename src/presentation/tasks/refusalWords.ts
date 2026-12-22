@@ -6,7 +6,6 @@
  * them through it. A phrase has one core. Its reader changes the first
  * letter, the names of the statuses, and where it sends them to look.
  */
-import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
@@ -14,6 +13,7 @@ import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { sentence } from "../sentence";
+import type { NotDone } from "./actRefusal";
 import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { taskKeysIn } from "./taskKeys";
 import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence } from "./words";
@@ -84,19 +84,29 @@ export function notReadWords(why: NotRead, reader: Reader): string {
   }
 }
 
-/** An intent that was not applied, as its reader hears it: refused, or
- * never decided — the boards off, the ask never sent, or sent and never
- * answered. Only the last may have been done, and the words say so. */
-export function notAppliedWords(asked: Exclude<Asked, { kind: "applied" }>, reader: Reader): string {
-  switch (asked.kind) {
+/** An act that was not done, as its reader hears it: refused, or never
+ * decided — the boards off, the ask never sent, or sent and never answered.
+ * Only the last may have been done, and the words say so. Then what the
+ * page asks of others than the board: its store, the registry of artifacts,
+ * the clipboard. */
+export function notAppliedWords(why: NotDone, reader: Reader): string {
+  switch (why.kind) {
     case "refused":
-      return refusalWords(asked.refusal, reader);
+      return refusalWords(why.refusal, reader);
     case "off":
       return begun(TASKS_OFF_WORDS, reader);
     case "not-sent":
       return begun("the board did not get this — nothing was done; try again", reader);
     case "unanswered":
       return begun("the board did not answer — it may have been done; look at the task before trying again", reader);
+    case "store":
+      return begun(storeErrorWords(why.error), reader);
+    case "restore-failed":
+      return begun("the task database was not restored — try again; the log says why", reader);
+    case "artifact-not-opened":
+      return begun("the artifact did not open — try again; the log says why", reader);
+    case "id-not-copied":
+      return begun("the id was not copied — try again; the log says why", reader);
   }
 }
 
