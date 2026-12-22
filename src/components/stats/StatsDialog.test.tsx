@@ -466,7 +466,17 @@ describe("UsageStats", () => {
     expect(figures.asked.map((question) => question.kind)).not.toContain("window");
   });
 
-  it("keeps Limits alive when the ledger failed to load", () => {
+  it("shows Limits while the history still loads", () => {
+    history.snapshot = { ...ledger([]), ready: false, status: statusOf({ loading: true }) };
+    figures.snapshot = { reply: null, current: false, failedAt: null };
+    limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
+    act(() => root.render(createElement(Host, { initialTab: "limits" })));
+    expect(providers()).toMatchObject({ limits: limits.standing, reply: null });
+    expect(host.textContent).not.toContain("Loading usage history");
+    expect(history.reads, "it reads no row").toBe(0);
+  });
+
+  it("keeps Limits alive when the ledger failed to load, between what is wrong and the backups", () => {
     history.snapshot = {
       ready: true,
       ledger: { events: [], version: 0 },
@@ -476,6 +486,7 @@ describe("UsageStats", () => {
     };
     figures.snapshot = { reply: null, current: true, failedAt: null };
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
+    kept.backups = [{ name: "usage.sqlite.v4.bak", bytes: 1_000_000, at: NOW, kind: "beforeUpdate", command: ["/KeepDeck", "--restore-usage", "usage.sqlite.v4.bak"] }];
     act(() => root.render(createElement(Host)));
 
     // Ledger-backed tabs surface the failure…
@@ -484,6 +495,8 @@ describe("UsageStats", () => {
     // …but Providers reads the limits, which stand apart from it, and renders.
     expect(providers().limits).toBe(limits.standing);
     expect(host.textContent).not.toContain("Usage history is unavailable");
+    expect(host.querySelector(".stats__warning")?.textContent).toContain("New usage is not being saved");
+    expect(host.querySelector("details")?.textContent).toContain("usage.sqlite.v4.bak");
   });
 
   it("lays Breakdown out under what the ledger has to say, and scrolls the other tabs", () => {

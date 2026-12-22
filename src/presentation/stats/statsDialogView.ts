@@ -102,11 +102,10 @@ export interface StatsHistoryState {
 }
 
 /**
- * The tab panel's state. The one gate is read off the tab's data policy, never
- * a hand-listed tab: a dead ledger (in trouble and no row at all) blocks every
- * tab but Limits, which stands apart from it. What the ledger has to say
- * beside its figures (`ledgerWords`) stands above whatever shows, and a tab
- * that scrolls its own rows fills what room the warning leaves.
+ * The tab panel's state. A dead ledger (in trouble and no row at all) blocks
+ * every tab but Limits, which stands apart from it. What the ledger has to
+ * say beside its figures (`ledgerWords`) stands above whatever shows, and a
+ * tab that scrolls its own rows fills what room the warning leaves.
  */
 export type StatsPanelView =
   | { kind: "loading"; text: string }
@@ -147,14 +146,18 @@ export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status:
   return { kind: "tab", tab, warning: said.length === 0 ? null : said.join(" "), fills: TAB_SPECS[tab].fills === true, old: !current };
 }
 
+/** The panel of Limits, which waits for no usage: the limits have a source and
+ * a loading text of their own. What the ledger has to say stands above them
+ * all the same, for the hover names usage. */
+export function limitsPanelView(status: LedgerStatus | null, backups: boolean): StatsPanelView {
+  return { kind: "tab", tab: "limits", warning: status && ledgerNotice(status, backups), fills: false, old: false };
+}
+
 /** The panel of a tab that reads the ledger's rows. `backups`: whether copies
  * of the history are listed in the dialog. */
 export function statsPanelView(tab: StatsTab, history: StatsHistoryState, backups: boolean): StatsPanelView {
   if (!history.ready) return LOADING;
   const trouble = history.status?.trouble ?? null;
-  const spec = TAB_SPECS[tab];
-  const dead = trouble !== null && history.rows.length === 0;
-  if (history.status && dead && spec.data !== "live-accounts") return unavailable(history.status, trouble, backups);
-  const warning = history.status && !dead ? ledgerNotice(history.status, backups) : null;
-  return { kind: "tab", tab, warning, fills: spec.fills === true, old: false };
+  if (history.status && trouble !== null && history.rows.length === 0) return unavailable(history.status, trouble, backups);
+  return { kind: "tab", tab, warning: history.status && ledgerNotice(history.status, backups), fills: TAB_SPECS[tab].fills === true, old: false };
 }

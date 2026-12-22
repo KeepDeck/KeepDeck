@@ -10,7 +10,7 @@ import { useUsageRepair } from "../../app/useUsageRepair";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
 import { repairLink, repairNotice } from "../../presentation/stats/repairView";
-import { figuresPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
+import { figuresPanelView, limitsPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
 import { menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
@@ -22,6 +22,7 @@ import { useEscape } from "../../ui/useEscape";
 import { Breakdown } from "./Breakdown";
 import { LedgerTab } from "./LedgerTab";
 import { Overview } from "./Overview";
+import { Providers } from "./Providers";
 import { RepairNotice } from "./RepairNotice";
 import { RepairPanel } from "./RepairPanel";
 import { StatsPanel } from "./StatsPanel";
@@ -89,9 +90,9 @@ export function StatsDialog({
  * the selected one's panel. The period switcher is global; the Limits tab
  * ignores it (subscription windows run on the provider's clock) and
  * achievements are all-time by definition. The figures are the core's
- * answers, kept up to date by the feed; what still reads the ledger's rows
- * does so in LedgerTab and in Weekly's NextBadges. What the shell shows is settled in
- * presentation/stats/statsDialogView.ts. */
+ * answers, kept up to date by the feed; the badges, which still read the
+ * ledger's rows, do so in LedgerTab and in Weekly's NextBadges. What the shell
+ * shows is settled in presentation/stats/statsDialogView.ts. */
 export function UsageStats({
   tab,
   onSelectTab,
@@ -221,15 +222,12 @@ export function UsageStats({
             </>
           )}
         </StatsPanel>
+      ) : tab === "limits" ? (
+        <StatsPanel tab={tab} view={limitsPanelView(status, backups !== null)}>
+          <Providers limits={limits} reply={figures.reply} colors={colors} agentIcons={agentIcons} />
+        </StatsPanel>
       ) : (
-        <LedgerTab
-          tab={tab}
-          colors={colors}
-          agentIcons={agentIcons}
-          limits={limits}
-          reply={figures.reply}
-          backups={backups !== null}
-        />
+        <LedgerTab tab={tab} backups={backups !== null} />
       )}
       {backups && <UsageBackups view={backups} />}
       {pastRepairs !== null && !repairing && (

@@ -3,7 +3,7 @@ import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { statusOf } from "./ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { figuresPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
+import { figuresPanelView, limitsPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
 import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 /** A ledger with one row. */
@@ -137,6 +137,19 @@ describe("Breakdown's panel", () => {
   });
 });
 
+describe("Limits' panel", () => {
+  it("waits for no usage: neither before the ledger said how it stands, nor while it loads", () => {
+    for (const status of [null, statusOf({ loading: true }), statusOf()]) {
+      expect(limitsPanelView(status, false)).toEqual({ kind: "tab", tab: "limits", warning: null, fills: false, old: false });
+    }
+  });
+
+  it("stands under what the ledger has to say, also when that cannot be used at all", () => {
+    const gone = statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } });
+    expect(limitsPanelView(gone, true)).toMatchObject({ kind: "tab", warning: expect.stringMatching(/^New usage is not being saved: the file usage\.sqlite is missing.*Backups/) });
+  });
+});
+
 describe("statsPanelView", () => {
   it("waits while the history loads", () => {
     expect(statsPanelView("achievements", history({ ready: false, status: null }), false)).toEqual({
@@ -145,13 +158,12 @@ describe("statsPanelView", () => {
     });
   });
 
-  it("blocks a ledger tab on a dead ledger, and leaves Limits to its own snapshot", () => {
+  it("shows nothing over a dead ledger, and says why", () => {
     const dead = history({ status: statusOf({ loading: true, trouble: { code: "full" } }), rows: [] });
     expect(statsPanelView("achievements", dead, false)).toEqual({
       kind: "unavailable",
       text: "Usage history is unavailable: the disk is full.",
     });
-    expect(statsPanelView("limits", dead, false)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
   });
 
   it("points to the backups of a history that cannot be read only while some are listed", () => {
