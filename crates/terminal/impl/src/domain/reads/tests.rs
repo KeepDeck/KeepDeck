@@ -1,4 +1,5 @@
-//! A need that joins the read issued for another: when it raises it.
+//! A need that comes for a record being read for another: when it raises that
+//! read, and when that read brings what it needs.
 
 use super::*;
 
@@ -8,13 +9,13 @@ const RECORD: Reserve = Reserve {
     id: 7,
 };
 
-/// `source`'s need for the whole of [`RECORD`].
-fn need(source: Source, priority: Priority) -> Event {
+/// `source`'s need for `kind` of [`RECORD`].
+fn need(source: Source, kind: ReadKind, priority: Priority) -> Event {
     Event::Need {
         source,
         request: RequestId(1),
         reserve: RECORD,
-        kind: ReadKind::Full,
+        kind,
         priority,
     }
 }
@@ -28,24 +29,45 @@ fn tell(reads: &mut Reads, event: Event) -> Vec<Effect> {
     next.effects
 }
 
+/// The one read of [`RECORD`] issued now, for `kind` at `priority`.
+fn issued(reads: &mut Reads, kind: ReadKind, priority: Priority) -> AttemptId {
+    let effects = tell(reads, Event::Issue);
+    let attempt = reads.attempt().expect("a read issued").id;
+    let enqueued = Effect::Enqueue {
+        attempt,
+        reserve: RECORD,
+        kind,
+        priority,
+    };
+    assert_eq!(effects, [enqueued]);
+    attempt
+}
+
+fn loaded(source: Source) -> Effect {
+    Effect::Loaded {
+        source,
+        request: RequestId(1),
+    }
+}
+
+fn finished(attempt: AttemptId) -> Event {
+    Event::Finished {
+        attempt,
+        outcome: Outcome::Loaded,
+    }
+}
+
 /// A frame comes to need the record already being read for the link under the
 /// pointer. The one read serves both: raised once while it waits for the
 /// worker, and not at all once the worker has started it.
 #[test]
 fn a_read_a_visible_need_joins_is_raised_once_and_only_before_it_starts() {
     let (frame, link) = (Source::Frame(ViewId(1)), Source::Text(ViewId(1)));
-    let visible = need(frame, Priority::Visible);
+    let visible = need(frame, ReadKind::Full, Priority::Visible);
+    let background = need(link, ReadKind::Full, Priority::Background);
     let mut waiting = Reads::new();
-    assert_eq!(tell(&mut waiting, need(link, Priority::Background)), []);
-    let issued = tell(&mut waiting, Event::Issue);
-    let attempt = waiting.attempt().expect("the link's read").id;
-    let enqueued = Effect::Enqueue {
-        attempt,
-        reserve: RECORD,
-        kind: ReadKind::Full,
-        priority: Priority::Background,
-    };
-    assert_eq!(issued, [enqueued]);
+    assert_eq!(tell(&mut waiting, background), []);
+    let attempt = issued(&mut waiting, ReadKind::Full, Priority::Background);
     let mut started = waiting.clone();
 
     // The frame's need comes first, then the start.
@@ -64,17 +86,49 @@ fn a_read_a_visible_need_joins_is_raised_once_and_only_before_it_starts() {
     assert_eq!(tell(&mut started, Event::Issue), [], "no second read");
 
     // Either way both were waiting for that one read, and nothing is left.
-    let loaded = [frame, link].map(|source| Effect::Loaded {
-        source,
-        request: RequestId(1),
-    });
-    let finished = Event::Finished {
-        attempt,
-        outcome: Outcome::Loaded,
-    };
     for mut reads in [waiting, started] {
         assert_eq!(reads.choice(), None, "neither waits for another read");
-        assert_eq!(tell(&mut reads, finished), loaded);
+        let served = tell(&mut reads, finished(attempt));
+        assert_eq!(served, [loaded(frame), loaded(link)]);
         assert_eq!(tell(&mut reads, Event::Issue), []);
     }
+}
+
+/// The window needs a record's geometry and a frame the whole of it, the
+/// second once the first one's read has started. The whole brings the
+/// geometry too; the geometry leaves the frame waiting for a read of its own,
+/// which it does not ask for again.
+#[test]
+fn a_whole_read_serves_a_late_need_of_geometry_and_not_the_other_way_round() {
+    let (window, frame) = (Source::Window, Source::Frame(ViewId(1)));
+    let geometry = need(window, ReadKind::Geometry, Priority::Background);
+    let whole = need(frame, ReadKind::Full, Priority::Visible);
+
+    let mut reads = Reads::new();
+    assert_eq!(tell(&mut reads, whole), []);
+    let attempt = issued(&mut reads, ReadKind::Full, Priority::Visible);
+    assert_eq!(tell(&mut reads, Event::Started { attempt }), []);
+    assert_eq!(tell(&mut reads, geometry), []);
+    let served = tell(&mut reads, finished(attempt));
+    assert_eq!(served, [loaded(window), loaded(frame)]);
+    assert_eq!(reads.needs().next(), None);
+    assert_eq!(tell(&mut reads, finished(attempt)), [], "told once");
+    assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
+
+    let mut reads = Reads::new();
+    assert_eq!(tell(&mut reads, geometry), []);
+    let first = issued(&mut reads, ReadKind::Geometry, Priority::Background);
+    assert_eq!(tell(&mut reads, Event::Started { attempt: first }), []);
+    assert_eq!(tell(&mut reads, whole), []);
+    assert_eq!(tell(&mut reads, Event::Issue), [], "one read at a time");
+    assert_eq!(tell(&mut reads, finished(first)), [loaded(window)]);
+    let left: Vec<Source> = reads.needs().map(|need| need.source).collect();
+    assert_eq!(left, [frame]);
+    let second = issued(&mut reads, ReadKind::Full, Priority::Visible);
+    assert_eq!(tell(&mut reads, Event::Started { attempt: second }), []);
+    assert_eq!(tell(&mut reads, finished(first)), [], "over already");
+    assert_eq!(tell(&mut reads, finished(second)), [loaded(frame)]);
+    assert_eq!(reads.needs().next(), None);
+    assert_eq!(tell(&mut reads, finished(second)), [], "told once");
+    assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
 }
