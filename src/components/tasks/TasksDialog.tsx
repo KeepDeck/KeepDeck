@@ -128,7 +128,8 @@ function WorkspaceBoard({
       refusal={view.refusal?.at === "form" ? view.refusal.words : null}
       onDismissRefusal={board.dismissRefusal}
       lead={lead}
-      onCancel={board.cancelCompose}
+      onLeave={board.toggleCompose}
+      onDiscard={board.discardDraft}
       pick={board.formPick}
       onOpenPick={board.openFormPick}
       onClosePick={board.closeLayer}

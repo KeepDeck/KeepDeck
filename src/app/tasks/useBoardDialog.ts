@@ -543,7 +543,7 @@ export function useBoardDialog(
     /** The form, opened in an epic: the epic picked for the new task. */
     composeIn: (epicId: string) => compose(epicId),
     /** Cancel: the form is put away, and what was typed goes. */
-    cancelCompose: () => {
+    discardDraft: () => {
       newTask.change(() => null);
       run({ type: "leaveCompose" });
     },

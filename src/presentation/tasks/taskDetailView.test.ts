@@ -234,7 +234,7 @@ describe("task panel and form words and classes", () => {
   });
 
   it("names the form's own buttons", () => {
-    expect([NEW_TASK_WORDS.panel, NEW_TASK_WORDS.cancel, NEW_TASK_WORDS.create]).toEqual(["New task", "Cancel", "Create task"]);
+    expect([NEW_TASK_WORDS.panel, NEW_TASK_WORDS.discard, NEW_TASK_WORDS.create]).toEqual(["New task", "Discard", "Create task"]);
   });
 
   it("renames to the typed title — nothing for an empty one, or for the title the edit began with", () => {

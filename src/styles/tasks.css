@@ -1973,6 +1973,18 @@
   overflow: hidden;
 }
 
+/* What the form is, and its × at the corner, where the card has it. */
+.tasks__compose-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tasks__compose-head > .tasks__detail-title {
+  margin: 0;
+}
+
 .tasks__compose-body {
   display: flex;
   flex: 1;

@@ -1370,12 +1370,23 @@ describe("TasksDialog", () => {
       expect([typed(), epic()]).toEqual([WRITTEN, "task-6 · Ship the docs"]);
     });
 
-    it("goes with Cancel, which gives the card back", async () => {
+    it("stays when the form is put away by its ×, which says so, and gives the card back", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5));
       await inEpic();
       await write();
-      await press("Cancel");
+      await press("Close");
+      expect([typed(), card()]).toEqual([null, "Task task-6"]);
+      await press("+ Task");
+      expect(typed()).toEqual(WRITTEN);
+    });
+
+    it("goes with Discard, which gives the card back", async () => {
+      focus = on("task-6");
+      await shown(shownAt(3, 5));
+      await inEpic();
+      await write();
+      await press("Discard");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
       await press("+ Task");
       expect([typed(), epic()]).toEqual([["", ""], "No epic"]);
@@ -1494,7 +1505,7 @@ describe("TasksDialog", () => {
     });
   });
 
-  it("the form can be put away three ways — Cancel, + Task again, Escape — and Escape does not take the dialog with it", async () => {
+  it("the form can be put away three ways — Discard, + Task again, Escape — and Escape does not take the dialog with it", async () => {
     const onClose = vi.fn();
     await shown(shownAt(1, 5), boardRig(), teamedWorkspaces()[0], false, onClose);
     const formOpen = () => document.querySelector('aside[aria-label="New task"]') !== null;
@@ -1506,7 +1517,7 @@ describe("TasksDialog", () => {
     expect(formOpen()).toBe(false);
     act(() => button("+ Task").click());
     await flush();
-    act(() => button("Cancel").click());
+    act(() => button("Discard").click());
     await flush();
     expect(formOpen()).toBe(false);
     act(() => button("+ Task").click());

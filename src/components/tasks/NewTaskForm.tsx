@@ -12,7 +12,9 @@ import {
   type TaskDraft,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
+import { CloseIcon } from "../../ui/icons";
 import { PickField } from "../../ui/PickField";
+import { TipButton } from "../../ui/TipButton";
 import { useCaretAtEnd } from "../../ui/useCaretAtEnd";
 import { useGrowingField } from "../../ui/useGrowingField";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
@@ -42,7 +44,10 @@ interface NewTaskFormProps {
   onDismissRefusal(): void;
   /** What the panel says first (`saving`), drawn; the form covers the head. */
   lead: ReactNode;
-  onCancel(): void;
+  /** Put away, what is typed kept. */
+  onLeave(): void;
+  /** Put away for good, what is typed with it. */
+  onDiscard(): void;
   /** The field whose window is open, or null. */
   pick: FormPick | null;
   onOpenPick(pick: FormPick): void;
@@ -50,10 +55,9 @@ interface NewTaskFormProps {
 }
 
 /** The person's own door onto the board: they name the work and, if they
- * want, who does it. Nothing here delivers anything. No × of its own: the
- * dialog's is right above it, and two stacked read as a mistake. Escape,
- * + Task again and a row put it away with what is typed kept; Cancel and
- * Create are the two that end the draft. */
+ * want, who does it. Nothing here delivers anything. Its ×, Escape, + Task
+ * again and a row put it away with what is typed kept; Discard and Create
+ * are the two that end the draft. */
 export function NewTaskForm({
   view,
   kept,
@@ -66,7 +70,8 @@ export function NewTaskForm({
   refusal,
   onDismissRefusal,
   lead,
-  onCancel,
+  onLeave,
+  onDiscard,
   pick,
   onOpenPick,
   onClosePick,
@@ -117,11 +122,16 @@ export function NewTaskForm({
   const left = (field: FormPick) => leftOut[field] !== undefined && <p className="tasks__muted">{leftOut[field]}</p>;
   return (
     <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel} aria-busy={now.busy} onKeyDown={onKeyDown}>
+      <div className="tasks__detail-head tasks__compose-head">
+        <h3 className="tasks__detail-title">{view.title}</h3>
+        <TipButton size="sm" tip={NEW_TASK_WORDS.closeTip} label={NEW_TASK_WORDS.close} onClick={onLeave}>
+          <CloseIcon />
+        </TipButton>
+      </div>
       {/* The fields scroll; the actions do not — a Create button that has
           to be scrolled to is a form that looks like it cannot be sent. */}
       <div className="tasks__compose-body">
       {lead}
-      <h3 className="tasks__detail-title">{view.title}</h3>
       <p className="tasks__muted">{NEW_TASK_WORDS.intro}</p>
       <span className="tasks__prop-label">{FIELD_WORDS.title}</span>
       <div className="tasks__field">
@@ -224,8 +234,8 @@ export function NewTaskForm({
       <div className="tasks__compose-actions">
         {refusal !== null && <BoardLine tone="alarm" words={refusal} onDismiss={onDismissRefusal} />}
         <div className="tasks__composer-actions">
-          <Button variant="secondary" onClick={onCancel}>
-            {NEW_TASK_WORDS.cancel}
+          <Button variant="secondary" onClick={onDiscard}>
+            {NEW_TASK_WORDS.discard}
           </Button>
           <Button variant="primary" onClick={onCreate} disabled={!now.canCreate}>
             {NEW_TASK_WORDS.create}
