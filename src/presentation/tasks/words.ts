@@ -158,6 +158,9 @@ export const FIELD_WORDS = {
   assignee: "Assignee",
   kind: "Type",
   epic: "Epic",
+  labels: "Labels",
+  blockedBy: "Blocked by",
+  artifacts: "Artifacts",
 } as const;
 
 /** What a task is, as a choice names it. */
@@ -180,6 +183,14 @@ export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
 export function epicWords(epic: Pick<TaskHead, "id" | "title"> | null): string {
   return epic === null ? NO_EPIC_CHOICE.label : `${epic.id} · ${epic.title}`;
 }
+
+/** What several picked are, as their field shows them. */
+export function pickedWords(names: readonly string[]): string {
+  return names.length === 0 ? NONE : names.join(", ");
+}
+
+/** What stands where nothing is. */
+export const NONE = "none";
 
 /** What stands where something is still being read. */
 export const LOADING = "Loading…";

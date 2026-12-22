@@ -56,7 +56,7 @@ import {
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
 import { storeErrorWords } from "../../presentation/tasks/boardWords";
-import { isStoreError } from "../../ipc/tasks";
+import { isNotRead, isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
@@ -89,6 +89,9 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
+  /** What a task made now on `team`, under `epic` or none, could wait on;
+   * refused with a `NotRead`. */
+  newBlockers(ws: string, team: string, epic: string | null): Promise<Answered<string[]>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -215,7 +218,7 @@ export function useBoardDialog(
   const teams = workspace ? teamsOf(workspace) : [];
   const { screen, run, onScreen } = useBoardScreen(stageTeam, focusHere, onClose);
   const { chosenTeam, composing, hover } = screen;
-  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus);
+  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
   const { error, setError, write } = useBoardError();
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: creating, send: sendNew } = useOneSend();
@@ -319,7 +322,22 @@ export function useBoardDialog(
   );
   useRowWalk(surface, screen, listItems, openId, run);
   const teamName = (id: string) => teams.find((team) => team.id === id)?.name ?? id;
-  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic) : null;
+  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic, knownArtifacts) : null;
+  /** What the task in the form could wait on, under the epic picked for it;
+   * null when the board would not say: why it cannot be read stands in the
+   * dialog's place then. */
+  const newBlockers = useCallback(
+    async (epic: string | null): Promise<readonly string[] | null> => {
+      if (workspaceId === null || teamId === null) return null;
+      try {
+        return (await doors.newBlockers(workspaceId, teamId, epic)).answer;
+      } catch (error: unknown) {
+        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${teamId} could wait on was not read — ${errorMessage(error)}`);
+        return null;
+      }
+    },
+    [access, doors, workspaceId, teamId],
+  );
 
   /** The task `id` as the board on screen holds it. */
   const onBoard = (id: string) => (held ? taskByKey(held, id) : undefined);
@@ -384,6 +402,7 @@ export function useBoardDialog(
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
+    newBlockers,
     /** A capped field, measured by the board as it is typed. */
     measure: doors.measure,
     /** A label, as the board would keep it, as it is typed. */

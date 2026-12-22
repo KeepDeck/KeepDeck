@@ -17,18 +17,18 @@ import { epicMarkOf, statusRing } from "./taskRowView";
 import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
- * the epic it is under, and who does it. */
-export type FormPick = "epic" | "assignee";
+ * the epic it is under, who does it, its labels, the tasks it waits on and
+ * its artifacts. */
+export type FormPick = "epic" | "assignee" | "label" | "blocked-by" | "artifact";
 
-/** What a task's pickers pick: those, a task it waits on, a task that waits
- * on it, an artifact to attach, a task to put under it, a label. */
-export type PaletteKind = FormPick | BlockerSide | "artifact" | "epic-task" | "label";
+/** What a task's pickers pick: those, a task that waits on it, a task to put
+ * under it. */
+export type PaletteKind = FormPick | BlockerSide | "epic-task";
 
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";
 
 const WORDS = {
-  blockedBy: "Blocked by",
   blockedByPrompt: (id: string) => `Find a task ${id} waits on…`,
   blockedByChosen: "Waits on",
   blocks: "Blocks",
@@ -62,7 +62,6 @@ const WORDS = {
   noOne: (text: string) => `No one matches “${text}”`,
   /** How many open tasks of the team somebody has. */
   holds: (count: number) => (count === 0 ? "nothing open" : count === 1 ? "1 open task" : `${count} open tasks`),
-  label: "Labels",
   labelPrompt: (who: string) => `Label ${who}…`,
   labelsOn: (count: number, max: number) => `On the task · ${count} of ${max}`,
   teamLabels: "The team's labels",
@@ -119,7 +118,7 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, i
   const near = offered.filter((task) => inEpic(task.id));
   const rest = offered.filter((task) => !inEpic(task.id));
   return {
-    label: blockedBy ? WORDS.blockedBy : WORDS.blocks,
+    label: blockedBy ? FIELD_WORDS.blockedBy : WORDS.blocks,
     placeholder: blockedBy ? WORDS.blockedByPrompt(id) : WORDS.blocksPrompt(id),
     empty: (text) => (rows.offered === null ? LOADING : WORDS.noTask(text, WORDS.linkable)),
     read: rows.offered !== null,
@@ -294,7 +293,7 @@ export function labelPick(who: string, on: readonly string[], team: readonly Lab
           near: { title: WORDS.closeLabels, values: closeLabels(said.kept, [...on, ...others]) },
         };
   return {
-    label: WORDS.label,
+    label: FIELD_WORDS.labels,
     placeholder: WORDS.labelPrompt(who),
     empty: () => WORDS.noLabel(typed.of.trim()),
     read: true,
@@ -320,7 +319,7 @@ export function filterPick(current: string | null, team: readonly LabelCount[]):
     read: true,
     sections: [
       {
-        title: WORDS.label,
+        title: FIELD_WORDS.labels,
         items: ordered.map(({ label, count }) => ({ value: label, name: label, aside: WORDS.carriedBy(count), chosen: label === current })),
       },
     ],

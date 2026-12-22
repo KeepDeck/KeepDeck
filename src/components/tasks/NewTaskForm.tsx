@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { useMeasure } from "../../app/tasks/useMeasure";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
+import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import {
   FIELD_WORDS,
@@ -13,12 +14,19 @@ import {
 import { Button } from "../../ui/Button";
 import { PickField } from "../../ui/PickField";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { BlockersPickWindow } from "./BlockersPickWindow";
+import { LabelPickWindow } from "./LabelPickWindow";
 import { PickWindow } from "./PickWindow";
 
 interface NewTaskFormProps {
   view: NewTaskFormView;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
+  /** A label as it is typed, as the board would keep it. */
+  measureLabel(text: string): Promise<LabelMeasure>;
+  /** What the new task could wait on, under the epic picked; null when the
+   * board would not say. */
+  newBlockers(epic: string | null): Promise<readonly string[] | null>;
   onCreate(draft: TaskDraft): void;
   /** The task is on its way: the control waits. */
   creating: boolean;
@@ -33,7 +41,7 @@ interface NewTaskFormProps {
  * want, who does it. Nothing here delivers anything. No × of its own: the
  * dialog's is right above it, and two stacked read as a mistake — Cancel,
  * + Task again and Escape put the form away. */
-export function NewTaskForm({ view, measure, onCreate, creating, onCancel, pick, onOpenPick, onClosePick }: NewTaskFormProps) {
+export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate, creating, onCancel, pick, onOpenPick, onClosePick }: NewTaskFormProps) {
   const [draft, setDraft] = useState(view.draft);
   // Touched once the board has measured something the person typed: until
   // then the answer held is still the one for the title they had not begun.
@@ -53,10 +61,16 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel, pick,
   });
   const countId = useId();
   const picked = view.picked(draft);
-  // What a pick changes in the draft: the board hears of it at Create.
-  const pickOf: Record<FormPick, (value: string) => void> = {
-    epic: (parent) => setDraft({ ...draft, parent }),
-    assignee: (assignee) => setDraft({ ...draft, assignee }),
+  const attachEmpty = view.attachEmpty(draft);
+  // A press changes the draft: the board hears of it at Create, and until
+  // then refuses nothing.
+  const asWindow = {
+    refusal: null,
+    onPick: (value: string, chosen: boolean) => {
+      if (pick !== null) setDraft((before) => view.pick(before, pick, value, chosen));
+      return Promise.resolve(true);
+    },
+    onClose: onClosePick,
   };
   return (
     <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel} aria-busy={now.busy}>
@@ -136,19 +150,24 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel, pick,
       <span className="tasks__prop-label">{FIELD_WORDS.assignee}</span>
       <PickField name={FIELD_WORDS.assignee} value={picked.assignee} look="field" onOpen={() => onOpenPick("assignee")} />
       <p className="tasks__muted">{view.addressHint}</p>
-      </div>
-      {pick !== null && (
-        <PickWindow
-          key={pick}
-          view={view.palette(pick, draft)}
-          refusal={null}
-          onPick={(value) => {
-            pickOf[pick](value);
-            return Promise.resolve(true);
-          }}
-          onClose={onClosePick}
-        />
+      <span className="tasks__prop-label">{FIELD_WORDS.labels}</span>
+      <PickField name={FIELD_WORDS.labels} value={picked.label} look="field" onOpen={() => onOpenPick("label")} />
+      <span className="tasks__prop-label">{FIELD_WORDS.blockedBy}</span>
+      <PickField name={FIELD_WORDS.blockedBy} value={picked["blocked-by"]} look="field" onOpen={() => onOpenPick("blocked-by")} />
+      <span className="tasks__prop-label">{FIELD_WORDS.artifacts}</span>
+      {attachEmpty === null ? (
+        <PickField name={FIELD_WORDS.artifacts} value={picked.artifact} look="field" onOpen={() => onOpenPick("artifact")} />
+      ) : (
+        <span className="dropdown-text" title={attachEmpty.title}>
+          {attachEmpty.text}
+        </span>
       )}
+      </div>
+      {pick === "label" && <LabelPickWindow {...asWindow} viewOf={(typed) => view.palette(pick, draft, { typed })} measure={measureLabel} />}
+      {pick === "blocked-by" && (
+        <BlockersPickWindow {...asWindow} epic={view.epicOf(draft)} viewOf={(blockers) => view.palette(pick, draft, { blockers })} read={newBlockers} />
+      )}
+      {(pick === "epic" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} />}
       <div className="tasks__composer-actions tasks__compose-actions">
         <Button variant="secondary" onClick={onCancel}>
           {NEW_TASK_WORDS.cancel}

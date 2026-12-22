@@ -93,6 +93,8 @@ function WorkspaceBoard({
       key={board.form.draft.parent}
       view={board.form}
       measure={board.measure}
+      measureLabel={board.measureLabel}
+      newBlockers={board.newBlockers}
       onCreate={board.create}
       creating={board.creating}
       onCancel={board.cancelCompose}

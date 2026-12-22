@@ -118,6 +118,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
     feed,
     doors: {
       task: (ws, id) => exampleDetails(feed, ws, id),
+      newBlockers: () => new Promise(() => {}),
       measure: (field, text) => Promise.resolve({ kept: [...text].length, cap: caps[field], problem: null }),
       // Kept as typed: a test that pins what the board makes of a label
       // says so with a door of its own.
@@ -151,7 +152,7 @@ export function boardsOff(): BoardAccess {
   const unasked = () => Promise.reject(new Error("the boards are off"));
   return {
     feed: createBoardFeed({ subscribe: () => Promise.resolve(), open: unasked, warn: () => {} }),
-    doors: { intent: unasked, task: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    doors: { intent: unasked, task: unasked, newBlockers: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     warn: () => {},
   };
 }

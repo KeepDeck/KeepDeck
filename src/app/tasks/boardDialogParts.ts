@@ -73,15 +73,20 @@ export function useBoardScreen(stageTeam: string | null, onFocus: (taskId: strin
   return { screen, run, onScreen };
 }
 
-/** The workspace's artifacts, for the open task's attachments: read while a
- * task is open and again when the registry changes. A list once read stands
- * until the next answer. */
-export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactsRegistry {
+/** The workspace's artifacts, for the attachments of the open task and of
+ * the one in the form: read while either is open and again when the registry
+ * changes. A list once read stands until the next answer. */
+export function useTaskArtifacts(
+  artifactReads: ArtifactsRegistryReadPort,
+  workspaceId: string | null,
+  focus: string | null,
+  composing: boolean,
+): ArtifactsRegistry {
   const on = artifactsDoorOpen(useSettings());
   const [artifacts, setArtifacts] = useState<{ ws: string; registry: ArtifactsRegistry } | null>(null);
   const artifactRevision = useSyncExternalStore(artifactChanges.subscribe, artifactChanges.revision, artifactChanges.revision);
   useEffect(() => {
-    if (!on || workspaceId === null || focus === null) return;
+    if (!on || workspaceId === null || (focus === null && !composing)) return;
     let live = true;
     void artifactReads
       .list({ workspaceId })
@@ -94,7 +99,7 @@ export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, works
     return () => {
       live = false;
     };
-  }, [on, artifactReads, workspaceId, focus, artifactRevision]);
+  }, [on, artifactReads, workspaceId, focus, composing, artifactRevision]);
   if (!on) return { kind: "off" };
   return artifacts !== null && artifacts.ws === workspaceId ? artifacts.registry : { kind: "reading" };
 }

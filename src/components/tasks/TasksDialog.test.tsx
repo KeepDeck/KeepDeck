@@ -844,6 +844,64 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toMatchObject({ kind: "create", task: { title: "Fix the index", parent: "task-6", assignee: "impl-1" } });
   });
 
+  it("gives a new task its labels, blockers and artifacts from the same windows, the blockers asked for under the epic picked", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
+    const asked: unknown[] = [];
+    const refusal: Asked = { kind: "refused", refusal: { kind: "cyclic-epic", id: "task-6", ids: ["task-4"] } };
+    const rig = boardRig({
+      newBlockers: (...ask) => {
+        asked.push(ask);
+        return Promise.resolve({ life: 3, version: 4, rev: null, answer: ["task-1", "task-4"] });
+      },
+      measureLabel: (text) => Promise.resolve({ kept: text.trim().toLowerCase().replace(/\s+/g, "-"), problem: null }),
+      intent: () => Promise.resolve(refusal),
+    });
+    await shown(shownAt(3, 4), rig);
+    act(() => button("+ Task").click());
+    await flush();
+    const form = () => present(document.querySelector('aside[aria-label="New task"]'), "the form");
+    const field = (name: string) => present(pickerNamed(name, form()), `the ${name} field`);
+    const said = (name: string) => field(name).querySelector(".dropdown__label")?.textContent;
+    const open = async (name: string) => {
+      act(() => field(name).click());
+      await flush();
+    };
+    const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+    const press = (key: string) => act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
+    await open("Epic");
+    act(() => paletteOption("Ship the docs").click());
+    await open("Labels");
+    act(() => paletteOption("docs").click());
+    typeInto(search(), "Copy Edit");
+    await flush();
+    press("Enter");
+    await flush();
+    expect(paletteOption("copy-edit").getAttribute("aria-checked")).toBe("true");
+    escapeOn(search());
+    await open("Blocked by");
+    act(() => paletteOption("Another's task").click());
+    escapeOn(search());
+    await open("Artifacts");
+    act(() => paletteOption("KeepDeck Tasks").click());
+    escapeOn(search());
+    await flush();
+    const held = () => ["Epic", "Labels", "Blocked by", "Artifacts"].map(said);
+    const whole = ["task-6 · Ship the docs", "docs, copy-edit", "task-4 · Another's task", "KeepDeck Tasks"];
+    expect(held()).toEqual(whole);
+    expect([asked, rig.intents]).toEqual([[["ws-1", "team-1", "task-6"]], []]);
+    act(() => button("Create task").click());
+    await flush();
+    expect(rig.intents).toEqual([
+      expect.objectContaining({ kind: "create", task: expect.objectContaining({ parent: "task-6", labels: ["docs", "copy-edit"], blockedBy: ["task-4"], artifacts: ["kd-tasks"] }) }),
+    ]);
+    // Refused, the task it is about named: the draft stands as it was.
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("task-4 would wait on the epic task-6");
+    expect(held()).toEqual(whole);
+  });
+
   it("the form can be put away three ways — Cancel, + Task again, Escape — and Escape does not take the dialog with it", async () => {
     const onClose = vi.fn();
     await shown(shownAt(1, 5), boardRig(), teamedWorkspaces()[0], false, onClose);

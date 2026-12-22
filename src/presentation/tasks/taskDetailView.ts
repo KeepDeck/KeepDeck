@@ -30,6 +30,8 @@ import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
+  FIELD_WORDS,
+  NONE,
   POOL_LABEL,
   STATUS_LABEL,
   EPIC_CHIP,
@@ -222,13 +224,13 @@ export const TASK_DETAIL_WORDS = {
   /** The key itself onto the clipboard, to be named to an agent. */
   copyId: (id: string) => `Copy ${id}`,
   close: "Close",
-  blockers: "Blocked by",
+  blockers: FIELD_WORDS.blockedBy,
   unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
   copiesLabel: "Copies",
   copyGone: "a task no longer on the board",
-  artifacts: "Artifacts",
-  labels: "Labels",
+  artifacts: FIELD_WORDS.artifacts,
+  labels: FIELD_WORDS.labels,
   addLabel: "Add a label",
   comments: "Comments",
   commentsEmpty: "Nothing said yet",
@@ -261,7 +263,7 @@ export const TASK_DETAIL_WORDS = {
   briefEdited: (was: number, now: number) => `edited the brief (v${was} → v${now})`,
   briefEditedUnkept: "edited the brief (its earlier text was not kept)",
   detach: "Detach",
-  none: "none",
+  none: NONE,
   addBlocker: "Add a blocker",
   addDependant: "Add a task that waits on this one",
   blockedByAction: "Blocked by…",
@@ -587,7 +589,7 @@ function artifactTitle(registry: ArtifactsRegistry["kind"], slug: string, known:
 }
 
 /** What stands where the + to attach one would. */
-function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly string[]): TaskDetailView["attachEmpty"] {
+export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly string[]): TaskDetailView["attachEmpty"] {
   switch (registry.kind) {
     case "off":
       return { text: TASK_DETAIL_WORDS.artifactsOff, title: TASK_DETAIL_WORDS.artifactsOffHint };

@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
+import type { ArtifactMetaRow } from "../../app/artifacts/registryRead";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -70,7 +71,7 @@ describe("the Tasks dialog, on the host", () => {
   }
 
   /** The dialog in the deck's page, over the boards the runtime holds. */
-  async function dialogOver(d: Deck, wsId: string) {
+  async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = []) {
     installResizeObserver();
     restores.push(pinListViewport("tasks__list", 600, 900, 34), pinListViewport("tasks__detail-body", 4000, 440, 40));
     const { TasksDialog } = await import("./TasksDialog");
@@ -83,7 +84,7 @@ describe("the Tasks dialog, on the host", () => {
         focus: null,
         onFocus: () => {},
         onClose: () => {},
-        artifactReads: { list: async () => [], versions: async () => [] },
+        artifactReads: { list: async () => artifacts, versions: async () => [] },
         epicFolds: { folded: [], onChange: () => {} },
       });
     });
@@ -172,5 +173,70 @@ describe("the Tasks dialog, on the host", () => {
     expect(groupHeading("Done").getAttribute("aria-expanded")).toBe("false");
     expect(folds()).toEqual(before);
     expect(rowTitles()).toEqual(["Pooled work"]);
+  });
+
+  it("makes a task with its labels, blockers and artifacts in one act, and keeps the form whole when an epic picked after a blocker clashes with it", async () => {
+    const { d, wsId, make } = await board();
+    d.updateSettings({ artifacts: true });
+    const epic = await make("The release", { kind: "epic" });
+    const after = await make("Announce it", { blockedBy: [epic.id] });
+    await make("Write the notes");
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [{ id: "kd-plan", title: "The plan", versionCount: 1, updatedAt: 0, generation: "g" }]);
+    await shownOnce("the board shown", () => rowTitles().length === 3);
+
+    const button = (text: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === text), `button "${text}"`);
+    const form = () => document.querySelector('aside[aria-label="New task"]');
+    const fields = () => Array.from(present(form(), "the form").querySelectorAll<HTMLButtonElement>(".dropdown__button"));
+    const nameOf = (one: HTMLButtonElement) => present(one.previousElementSibling, "the field's name").textContent;
+    const field = (name: string) => present(fields().find((one) => nameOf(one) === `${name}:`), `the ${name} field`);
+    const said = () => fields().map((one) => one.querySelector(".dropdown__label")?.textContent);
+    const type = (into: HTMLInputElement, text: string) =>
+      act(() => {
+        const { set } = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor");
+        present(set, "the value's setter").call(into, text);
+        into.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.textContent === name);
+    const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the window's field");
+    /** The window of `name` opened, `row` pressed once it is there. */
+    const pick = async (name: string, what: string, text = "") => {
+      act(() => field(name).click());
+      await flush();
+      if (text !== "") type(search(), text);
+      await shownOnce(`"${what}" offered`, () => row(what) !== undefined);
+      act(() => present(row(what), what).click());
+      await flush();
+      if (document.querySelector(".palette")) act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await flush();
+    };
+
+    act(() => button("+ Task").click());
+    await flush();
+    type(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Ship it");
+    await pick("Labels", "Create label “copy-edit”", "Copy Edit");
+    await pick("Blocked by", "Announce it");
+    await pick("Artifacts", "The plan");
+    // What waits on the epic cannot hold a task of the epic.
+    await pick("Epic", "The release");
+    const whole = [`${epic.id} · The release`, "unassigned", "copy-edit", `${after.id} · Announce it`, "The plan"];
+    expect(said()).toEqual(whole);
+    act(() => button("Create task").click());
+    await shownOnce("the refusal said", () => document.querySelector('[role="alert"]')?.textContent?.includes(after.id) ?? false);
+    expect(said()).toEqual(whole);
+    // Offered for that epic, it is not there any more: only what is chosen.
+    act(() => field("Blocked by").click());
+    await shownOnce("the board's offer under the epic", () => row("Write the notes") !== undefined);
+    expect(row("The release")).toBeUndefined();
+    act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
+
+    await pick("Epic", "No epic");
+    act(() => button("Create task").click());
+    await shownOnce("the task made, open", () => form() === null && document.querySelector(".tasks__detail") !== null);
+    await shownOnce("it holds all three", () => {
+      const card = document.querySelector(".tasks__detail")?.textContent ?? "";
+      return ["copy-edit", after.id, "The plan"].every((one) => card.includes(one));
+    });
   });
 });
