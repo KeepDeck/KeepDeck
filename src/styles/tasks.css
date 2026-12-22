@@ -665,6 +665,25 @@
   font-size: var(--kd-font-small);
 }
 
+/* A row with no room for that column gives it to the title: the name stands
+   under it, in the last column, which is the title's own. */
+@container tasks-row (max-width: 900px) {
+  .tasks__row-open:has(> .tasks__row-team) {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .tasks__row-open:has(> .tasks__row-team):has(> .tasks__epic-chip) {
+    grid-template-columns: auto auto auto auto minmax(0, 1fr);
+  }
+
+  .tasks__row-team {
+    grid-area: 2 / -2 / 3 / -1;
+    width: auto;
+  }
+}
+
 .tasks__row-title,
 .tasks__row-text {
   flex: 1;
