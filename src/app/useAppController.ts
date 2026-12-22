@@ -618,6 +618,8 @@ export function useAppController(runtime: AppRuntime) {
     openTasks: tasksDoors.open,
     /** A team's board, from its card's line; null with no door, as above. */
     openTeamBoard: tasksDoors.openTeamBoard,
+    /** A task of a workspace, from its agent's pane; null with no door. */
+    openTask: tasksDoors.offered ? runtime.application.openTask : null,
     tasksTarget: modal.tasksTarget,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,

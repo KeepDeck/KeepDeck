@@ -131,6 +131,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     tasksFocus,
     tasksTarget,
     openTeamBoard,
+    openTask,
     tasksBack,
     goBackFromTasks,
     stageTeamId,
@@ -243,6 +244,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onRenamePane={deck.renamePane}
               onEnterTeam={runtime.stageActions.enterFromCard}
               onOpenTeamBoard={openTeamBoard}
+              onOpenTask={openTask}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}

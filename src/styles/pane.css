@@ -157,6 +157,34 @@
   color: var(--kd-text-3);
 }
 
+/* The task its agent is on: a press opens it. The most it takes is fixed,
+   so the ladder below can count on it: a key of four digits and a count
+   fit, a longer key ellipsizes. */
+.pane__task {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 114px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  cursor: pointer;
+}
+
+.pane__task:hover {
+  background-color: var(--kd-hover);
+  color: var(--kd-text-2);
+}
+
+.pane__task-key {
+  min-width: 0;
+}
+
 .pane__actions {
   display: flex;
   align-items: center;
@@ -216,10 +244,17 @@
 
      everything     110 state + 34 ctx + 16 yolo + 3×22 + 5×6 gaps = 256,
                     + 8 bar gap + 7 dot + 11 glyph + 2×8 identity gaps
-                    = 298  → shed context and the role below 310
+                    + 114 task + 8 gap = 420 → shed the task below 420
+     no task        = 298  → shed context and the role below 310
      no ctx         = 216, + 42 = 258 → shed the state word, yolo and
                                         minimize below 270
      minimal        max + close = 50, + 42 = 92 — fits any real pane. */
+@container pane-header (max-width: 420px) {
+  .pane__task {
+    display: none;
+  }
+}
+
 @container pane-header (max-width: 310px) {
   .pane__ctx,
   .pane__role {

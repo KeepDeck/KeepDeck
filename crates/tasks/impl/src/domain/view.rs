@@ -174,6 +174,8 @@ pub struct BoardFacts {
     pub statuses: Vec<TaskStatus>,
     /// The ones on the board's live half.
     pub open: Vec<TaskStatus>,
+    /// The ones work is under way in.
+    pub under_way: Vec<TaskStatus>,
     /// Every priority, highest first, and the one a task gets unasked.
     pub priorities: Vec<TaskPriority>,
     pub default_priority: TaskPriority,
@@ -210,6 +212,7 @@ impl BoardFacts {
             caps: Caps { title: TITLE_MAX, body: BODY_MAX, comment: COMMENT_MAX, labels: LABELS_MAX, label: LABEL_MAX },
             statuses: TaskStatus::ALL.to_vec(),
             open: TaskStatus::ALL.into_iter().filter(|status| status.is_open()).collect(),
+            under_way: TaskStatus::ALL.into_iter().filter(|status| status.under_way()).collect(),
             priorities: TaskPriority::ALL.to_vec(),
             default_priority: TaskPriority::default(),
             kinds: TaskKind::ALL.to_vec(),
@@ -377,6 +380,7 @@ mod tests {
         assert_eq!(facts["caps"], json!({ "title": 120, "body": 8192, "comment": 4000, "labels": 5, "label": 24 }));
         assert_eq!(facts["statuses"], json!(["backlog", "todo", "in-progress", "blocked", "review", "done", "cancelled"]));
         assert_eq!(facts["open"], json!(["backlog", "todo", "in-progress", "blocked", "review"]));
+        assert_eq!(facts["underWay"], json!(["in-progress", "blocked", "review"]));
         assert_eq!((facts["priorities"].clone(), facts["defaultPriority"].clone()), (json!(["high", "normal", "low"]), json!("normal")));
         assert_eq!((facts["kinds"].clone(), facts["underEpic"].clone()), (json!(["task", "epic"]), json!(["task"])));
         assert_eq!((facts["createStatuses"].clone(), facts["person"].clone()), (json!(["todo", "backlog"]), json!("user")));

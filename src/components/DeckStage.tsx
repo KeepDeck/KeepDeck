@@ -42,9 +42,12 @@ import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
+import { useRuntimePart } from "../app/runtimeContext";
+import { useHeldBoard } from "../app/tasks/useHeldBoard";
 import { useWindowFocused } from "../app/useWindowFocused";
 import { useDividerDrag } from "../app/useDividerDrag";
 import { useHeaderMove } from "../app/useHeaderMove";
+import { paneTaskOf } from "../presentation/tasks/paneTaskView";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -125,6 +128,9 @@ interface DeckStageProps {
   onEnterTeam(wsId: string, teamId: string): void;
   /** Open a team's board, from its card's line; null while Tasks is off. */
   onOpenTeamBoard: ((wsId: string, teamId: string) => void) | null;
+  /** Open a task of a workspace, from its agent's pane; null while Tasks is
+   * off, and no pane names one. */
+  onOpenTask: ((wsId: string, taskId: string) => void) | null;
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
@@ -261,6 +267,7 @@ export function DeckStage({
   onRenamePane,
   onEnterTeam,
   onOpenTeamBoard,
+  onOpenTask,
   onAddTeamMember,
   onRenameTeam,
   onDisbandTeam,
@@ -302,6 +309,10 @@ export function DeckStage({
   // the stage in front: its open team as the stage shows it, each member by
   // its header's name.
   const front = shown.find((ws) => ws.id === activeId);
+  // The board of the workspace on screen, asked once here and handed down by
+  // pane: a pane that asked for its own would open the boards of workspaces
+  // nobody looks at.
+  const frontBoard = useHeldBoard(useRuntimePart("tasks").feed, front?.id ?? null);
   const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
   const frontName = nameIn(front?.panes ?? [], agents);
   const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
@@ -312,6 +323,7 @@ export function DeckStage({
           in it runs, so there is no terminal to keep mounted. */}
       {shown.map((ws) => {
         const isActive = ws.id === activeId;
+        const board = isActive && onOpenTask !== null ? frontBoard : null;
 
         const view = viewByWs[ws.id];
         // ── The slice. ────────────────────────────────────────────────────
@@ -473,6 +485,8 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
+              task={paneTaskOf(board, pane.team)}
+              onOpenTask={(taskId) => onOpenTask?.(ws.id, taskId)}
               visible={place.visible}
               focused={place.focused}
               hidden={place.hidden}

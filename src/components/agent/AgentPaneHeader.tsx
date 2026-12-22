@@ -9,12 +9,14 @@ import {
   type KeyboardMark,
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
+import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
 import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { MaximizeIcon, MinimizeIcon, RestoreIcon } from "../../ui/icons";
 import { YoloBadge } from "../../ui/badges";
 import { CloseButton } from "../../ui/CloseButton";
+import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { AgentGlyph, type AgentGlyphIcon } from "../../ui/AgentGlyph";
 import { PaneHeaderMenu } from "./PaneHeaderMenu";
 
@@ -30,6 +32,9 @@ export interface AgentPaneHeaderProps {
    * by paneHeaderView; this header only maps it. */
   view: PaneHeaderView;
   yolo?: boolean;
+  /** The task its agent is on, or null. */
+  task: PaneTaskView | null;
+  onOpenTask(taskId: string): void;
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
@@ -69,9 +74,18 @@ function pressOf(event: ReactMouseEvent): HeaderPress {
   };
 }
 
+/** The press that opens the menu is the menu's alone: on a control, its
+ * click does not do the control's act as well. */
+function keepFromControls(event: ReactMouseEvent): void {
+  if (!opensHeaderMenu(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /**
  * One pane's header bar: the status dot, identity (glyph, inline-renamable
- * title, then the role after a quiet separator), and the cluster — the
+ * title, the role after a quiet separator, then the task it is on, which a
+ * press opens), and the cluster — the
  * state in words when it needs a person, context as plain text, YOLO, and
  * the window actions — and, at any width, the same acts in the menu a right
  * click on the bar opens (`paneWindowView`). A press on the bar selects
@@ -90,6 +104,8 @@ export function AgentPaneHeader({
   solo,
   view,
   yolo,
+  task,
+  onOpenTask,
   keyboardFocusEnabled,
   mark,
   minimize,
@@ -136,7 +152,7 @@ export function AgentPaneHeader({
         if (windowView.menuOpens) setMenuAt({ x: event.clientX, y: event.clientY });
       }}
     >
-      <div className="pane__identity">
+      <div className="pane__identity" onClickCapture={keepFromControls}>
         {view.status && (
           <span
             className={`pane__status pane__status--${view.status.tone}`}
@@ -175,17 +191,15 @@ export function AgentPaneHeader({
             <span className="pane__role-text">{view.role.text}</span>
           </span>
         )}
+        {task && (
+          <button type="button" className="pane__task" title={task.tip} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
+            <StatusRing {...task.ring} />
+            <span className="pane__task-key kd-one-line">{task.id}</span>
+            {task.more && <span>{task.more}</span>}
+          </button>
+        )}
       </div>
-      <div
-        className="pane__actions"
-        // The press that opens the menu is the menu's alone: on a control,
-        // its click does not do the control's act as well.
-        onClickCapture={(event) => {
-          if (!opensHeaderMenu(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-      >
+      <div className="pane__actions" onClickCapture={keepFromControls}>
         {view.status && view.stateWord && (
           <span className={`pane__state pane__state--${view.status.tone}`}>
             {view.stateWord}

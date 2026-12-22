@@ -18,6 +18,8 @@ const baseProps: AgentPaneHeaderProps = {
   solo: false,
   view: { status: null, stateWord: null, role: null, ctx: null },
   mark: "plain",
+  task: null,
+  onOpenTask: () => {},
   minimize: null,
   keep: false,
   onRename: () => {},
@@ -182,6 +184,27 @@ describe("AgentPaneHeader", () => {
 
     render({ focused: true, keep: false });
     expect(host.querySelector(".pane__action--keep")).toBeNull();
+  });
+
+  it("names the task its agent is on after the role, and a press opens it — a Control-click does not, nor grabs the tile", () => {
+    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, more: "+2", tip: "task-7 · In progress · Fix it", label: "Open task-7" };
+    const acts = { onOpenTask: vi.fn(), onSelect: vi.fn(), onGrab: vi.fn() };
+    render({ task, view: view({ role: { text: "impl-1", title: "" } }), ...acts });
+    const chip = present(host.querySelector<HTMLButtonElement>(".pane__task"), "the task's chip");
+    expect(chip.previousElementSibling?.className).toBe("pane__role");
+    expect([chip.textContent, chip.title, chip.getAttribute("aria-label")]).toEqual(["task-7+2", task.tip, task.label]);
+    act(() => void chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+    expect(acts.onOpenTask).not.toHaveBeenCalled();
+    act(() => {
+      chip.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      chip.click();
+    });
+    expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
+    expect(acts.onGrab).not.toHaveBeenCalled();
+    expect(acts.onSelect).not.toHaveBeenCalled();
+
+    render();
+    expect(host.querySelector(".pane__task")).toBeNull();
   });
 
   describe("its menu", () => {

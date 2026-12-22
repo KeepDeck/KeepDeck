@@ -35,6 +35,7 @@ export const deckStageCallbacks = () => ({
   onRenamePane: vi.fn(),
   onEnterTeam: vi.fn(),
   onOpenTeamBoard: vi.fn(),
+  onOpenTask: vi.fn(),
   onAddTeamMember: vi.fn(),
   onRenameTeam: vi.fn(),
   onDisbandTeam: vi.fn(),
@@ -145,12 +146,13 @@ const drags = createDragManager();
 
 /** The stage under the runtime slice it reads — its panes' activity and
  * ctx%, a divider's gesture and where a pane is asked to take the keyboard
- * — and the page's drag manager; the team cards read the boards' feed, off
- * here, so no board. */
+ * — and the page's drag manager; the panes' headers and the team cards read
+ * the boards' feed: off, so no board, unless a case brings its own. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
   stageGesture: StageGesture = quietGesture,
+  tasks: ReturnType<typeof boardsOff> = boardsOff(),
 ) =>
   createElement(
     AppRuntimeProvider,
@@ -158,7 +160,7 @@ export const stageElement = (
       runtime: {
         statusTracker,
         usageManager: createUsageManager(),
-        tasks: boardsOff(),
+        tasks,
         stageGesture,
         paneInputFocus: createPaneInputFocusController(),
       },
