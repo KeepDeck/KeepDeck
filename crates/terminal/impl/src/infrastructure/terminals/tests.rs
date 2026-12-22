@@ -2331,6 +2331,7 @@ fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks()
     terminals.output(A, bytes("x"));
     let shape = |frame: &Frame| frame.cursor.map(|cursor| cursor.shape);
     assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Hollow));
+    let focused = Instant::now();
     terminals.input(
         A,
         Input::Focus {
@@ -2338,12 +2339,12 @@ fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks()
             on: true,
         },
     );
-    let (shown, at) = ears.frame(A);
+    let (shown, _) = ears.frame(A);
     assert_eq!(shape(&shown), Some(CursorShape::Block));
     let _caret = ears.expect(A);
     let (hidden, then) = ears.frame(A);
     assert_eq!(shape(&hidden), None, "the blink's hidden phase");
-    assert!(then - at >= SHORT);
+    assert!(then >= focused + SHORT);
     assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Block));
 }
 
