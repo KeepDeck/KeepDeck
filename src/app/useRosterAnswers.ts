@@ -67,6 +67,14 @@ export function useRoleChoice(held: readonly Seat[]): RoleChoice {
   }, [catalog, key, open]);
 }
 
+/** Whoever of a team holding `held` runs its board and is spoken to: null
+ * with nobody, undefined until the catalog answers. */
+export function useBoardRunner(held: readonly Seat[]): Seat | null | undefined {
+  const key = JSON.stringify(held);
+  const runners = useJudged(new Map([[key, held]]), (team: readonly Seat[]) => rosterDoors.boardRunners(team)).get(key);
+  return runners && (runners[0] ?? null);
+}
+
 /** A move asked of the catalog: onto a team holding `held`, carrying
  * `seat`. */
 export interface CarryAsk {

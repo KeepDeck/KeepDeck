@@ -25,6 +25,7 @@ export function rosterDoors() {
     admit: vi.fn(async (_held: readonly Seat[], asks: readonly (string | null)[]) => judged<Seating>({ kind: "seated", seats: asks.map((asked) => at(asked ?? "")) })),
     carry: vi.fn(async (_held: readonly Seat[], seat: Seat) => judged<Admission>({ kind: "admitted", seat })),
     open: vi.fn(async () => judged([])),
+    boardRunners: vi.fn(async () => judged([])),
     reassign: vi.fn(async (_caller: Seat, _others: readonly Seat[], _current: Seat, asked: string) => judged<Reassignment>({ kind: "admitted", seat: at(asked.trim().toLowerCase()) })),
   } satisfies RosterDoors;
 }

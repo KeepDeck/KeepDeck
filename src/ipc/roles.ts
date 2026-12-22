@@ -76,6 +76,9 @@ export interface RosterDoors {
   carry(held: readonly Seat[], seat: Seat): Promise<Judged<Admission>>;
   /** The roles a team holding `held` takes its next member under. */
   open(held: readonly Seat[]): Promise<Judged<OpenRole[]>>;
+  /** Who runs the board of a team holding `held`: the head's place first,
+   * then in the team's order. */
+  boardRunners(held: readonly Seat[]): Promise<Judged<Seat[]>>;
   /** The seat a member at `current` takes when `caller`, a member of its
    * team, changes its role to `asked` — the rest of its team holding
    * `others` — or why not, the caller's powers among it. */
@@ -86,5 +89,6 @@ export const rosterDoors: RosterDoors = {
   admit: async (held, asks) => await invoke<Judged<Seating>>("roles_admit", { held, asks }),
   carry: async (held, seat) => await invoke<Judged<Admission>>("roles_carry", { held, seat }),
   open: async (held) => await invoke<Judged<OpenRole[]>>("roles_open", { held }),
+  boardRunners: async (held) => await invoke<Judged<Seat[]>>("roles_board_runners", { held }),
   reassign: async (caller, others, current, asked) => await invoke<Judged<Reassignment>>("roles_reassign", { caller, others, current, asked }),
 };
