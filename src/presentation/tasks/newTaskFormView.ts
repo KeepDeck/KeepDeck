@@ -19,6 +19,8 @@ export interface FormRead {
 }
 
 export interface NewTaskFormView {
+  /** Names the team the task goes to. */
+  title: string;
   /** What the fields that open a window say for a draft. */
   picked(draft: TaskDraft): Record<FormPick, string>;
   /** The window a field opens, on what the draft holds: the card's own
@@ -55,6 +57,7 @@ export interface NewTaskFormView {
 /** The form's own words; the fields' names are FIELD_WORDS. */
 export const NEW_TASK_WORDS = {
   panel: "New task",
+  title: (team: string) => `New task · ${team}`,
   intro: `Put work on the team's board. ${BOARD_TELLS_NO_ONE}.`,
   cancel: "Cancel",
   create: "Create task",
@@ -130,6 +133,7 @@ export function newTaskFormViewOf(
     return key === null ? null : (taskByKey(board, key) ?? null);
   };
   return {
+    title: NEW_TASK_WORDS.title(team.name),
     kindOptions: facts.kinds.map((kind) => ({ value: kind, label: KIND_LABEL[kind] })),
     picked: (draft) => ({
       epic: epicWords(epicPicked(draft)?.head ?? null),

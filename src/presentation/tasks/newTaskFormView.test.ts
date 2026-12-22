@@ -61,6 +61,7 @@ describe("the new-task form over what the board publishes", () => {
     // Life 3 at 4: the epic task-6 is open, and team-1's new work may go under it.
     const { board } = heldAt(3, 4);
     const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-6", NOTHING);
+    expect(view.title).toBe("New task · Docs");
     expect(view.kindOptions).toEqual([{ value: "task", label: "Task" }, { value: "epic", label: "Epic" }]);
     expect(view.kindOptions.map((option) => option.value)).toEqual(board.facts.kinds);
     expect(view.priorityOptions.map((option) => option.value)).toEqual(board.facts.priorities);

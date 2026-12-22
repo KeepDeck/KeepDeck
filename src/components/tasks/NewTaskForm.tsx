@@ -77,7 +77,7 @@ export function NewTaskForm({ view, measure, measureLabel, newBlockers, onCreate
       {/* The fields scroll; the actions do not — a Create button that has
           to be scrolled to is a form that looks like it cannot be sent. */}
       <div className="tasks__compose-body">
-      <h3 className="tasks__detail-title">{NEW_TASK_WORDS.panel}</h3>
+      <h3 className="tasks__detail-title">{view.title}</h3>
       <p className="tasks__muted">{NEW_TASK_WORDS.intro}</p>
       <span className="tasks__prop-label">{FIELD_WORDS.kind}</span>
       <Segmented
