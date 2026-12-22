@@ -64,6 +64,11 @@ pub struct Finding {
     /// Its first hit could not be shown, nor was any since: a step shows the
     /// current one, chosen by then, before it goes past it.
     unshown: bool,
+    /// The way the last step went.
+    toward: Option<Toward>,
+    /// The last hit that could not be shown, while its steps go that way and
+    /// none is shown.
+    failed: Option<Failed>,
     pending: Vec<Pending>,
     /// The record its pages wait for, one at a time, by the request it was
     /// asked by.
@@ -71,6 +76,18 @@ pub struct Finding {
     /// A choice of the current hit that goes on once the counts it goes by
     /// are read ([`Finding::counting`]).
     waiting: Option<Choice>,
+}
+
+/// A hit that could not be shown, and where the steps from the one shown go
+/// on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Failed {
+    hit: Hit,
+    /// The hit the search went back to; none before the first one shown.
+    shown: Option<Hit>,
+    /// The last one that failed twice in a row: a step from `shown` goes on
+    /// past it. None until one did.
+    past: Option<Hit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -356,6 +373,8 @@ impl Finding {
             wipes: history.wipes,
             revealed: false,
             unshown: false,
+            toward: None,
+            failed: None,
             pending: Vec::new(),
             page_read: None,
             waiting: None,
@@ -386,13 +405,22 @@ impl Finding {
         self.found.current.filter(|_| !self.unshown)
     }
 
-    /// The hit it moved to cannot be shown: the search is at `shown` again,
-    /// the last one that was — [`shown`](Self::shown) before it moved. With
-    /// none, it is at no hit, and a step goes to the first one again. Nothing
-    /// is revealed; a step whose page is read already goes on from the hit it
-    /// was asked at.
-    pub fn back(&self, shown: Option<Hit>) -> Change {
+    /// The hit it moved to is not shown: the search is at `shown` again, the
+    /// last one that was — [`shown`](Self::shown) before it moved. With none,
+    /// it is at no hit, and a step goes to the first one again. A hit that
+    /// cannot be shown is the one `failed`: the next step tries it again, and
+    /// once it failed twice in a row, goes on past it. Nothing is revealed; a
+    /// step whose page is read already goes on from the hit it was asked at.
+    pub fn back(&self, shown: Option<Hit>, failed: Option<Hit>) -> Change {
         let mut next = self.clone();
+        if let Some(hit) = failed {
+            let before = next.failed.filter(|before| before.shown == shown);
+            let past = match before {
+                Some(before) if before.hit == hit => Some(hit),
+                before => before.and_then(|before| before.past),
+            };
+            next.failed = Some(Failed { hit, shown, past });
+        }
         let pages = match shown {
             Some(hit) => next.return_to(hit),
             None => {
@@ -403,6 +431,19 @@ impl Finding {
             }
         };
         Change::to(next, None, pages)
+    }
+
+    /// The hit it moved to is shown: steps go on from it.
+    pub fn landed(&mut self) {
+        self.failed = None;
+    }
+
+    /// The hit that failed twice a step goes on past, while the search is at
+    /// the one shown last.
+    fn past_failed(&self) -> Option<Hit> {
+        self.failed
+            .filter(|failed| failed.shown == self.shown())
+            .and_then(|failed| failed.past)
     }
 
     /// Makes `hit` current, checked on a page of its own if the window does
@@ -932,8 +973,7 @@ impl Finding {
     /// Goes on with `choice`, as far as what is read allows.
     fn choose(&mut self, choice: Choice) -> (Option<Hit>, Vec<Page>) {
         match (choice, self.found.current) {
-            (Choice::Step(toward), Some(current)) => self.step_after_window(toward, current),
-            (Choice::Step(_), None) => (None, self.choose_newest(true)),
+            (Choice::Step(toward), _) => self.step_on(toward),
             // Chosen meanwhile: what is left is to show it.
             (Choice::Newest { reveal }, Some(current)) => {
                 (Some(current).filter(|_| reveal), Vec::new())
@@ -1106,17 +1146,19 @@ impl Finding {
                     next.found.set_current_window(hit, window);
                     next.revealed = true;
                     reveal = Some(hit);
-                } else if let Some(current) = next.found.current {
+                } else {
                     // Not the current one if the search went back meanwhile.
                     let from = match select {
-                        Select::Before(hit) | Select::After(hit) => hit,
-                        _ => current,
+                        Select::Before(hit) | Select::After(hit) => Some(hit),
+                        _ => next.past_failed().or(next.found.current),
                     };
-                    let (r, p) = next.step_exit(toward, from);
-                    reveal = r;
-                    pages = p;
-                } else {
-                    pages = next.choose_newest(true);
+                    if let Some(from) = from {
+                        let (r, p) = next.step_exit(toward, from);
+                        reveal = r;
+                        pages = p;
+                    } else {
+                        pages = next.choose_newest(true);
+                    }
                 }
             }
             Op::Validate => {
@@ -1383,6 +1425,22 @@ impl Finding {
         (None, Vec::new())
     }
 
+    /// One hit on: from the one that failed twice, else from the current one —
+    /// which is shown first if none was yet — else to the newest.
+    fn step_on(&mut self, toward: Toward) -> (Option<Hit>, Vec<Page>) {
+        if let Some(past) = self.past_failed() {
+            return self.step_after_window(toward, past);
+        }
+        match self.found.current {
+            Some(current) if self.unshown && self.found.has_current() => {
+                (Some(current), Vec::new())
+            }
+            Some(current) => self.step_after_window(toward, current),
+            None => (None, self.choose_newest(true)),
+        }
+    }
+
+    /// The step from `current`, on the window kept if it holds it.
     fn step_after_window(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
         let band = self.found.band_of(current.line);
         let Some(window) = self.found.window.as_ref().filter(|w| w.band == band).cloned() else {
@@ -1391,9 +1449,6 @@ impl Finding {
         let Ok(index) = window.hits.binary_search(&current) else {
             return self.ask_step_page(toward, current);
         };
-        if self.unshown {
-            return (Some(current), Vec::new());
-        }
         match toward {
             Toward::Older if index > 0 => {
                 let hit = window.hits[index - 1];
@@ -1428,11 +1483,11 @@ impl Finding {
 
     pub fn step(&self, toward: Toward) -> Change {
         let mut next = self.clone();
-        if let Some(current) = next.found.current {
-            if next.found.has_current() {
-                let (reveal, pages) = next.step_after_window(toward, current);
-                return Change::to(next, reveal, pages);
-            }
+        let last = next.toward.replace(toward);
+        if last.is_some_and(|last| last != toward) {
+            next.failed = None;
+        }
+        if let Some(current) = next.found.current.filter(|_| !next.found.has_current()) {
             next.found.clear_current();
             let pages = next.settle_gone(current);
             return Change {
@@ -1441,12 +1496,8 @@ impl Finding {
                 pages,
             };
         }
-        let pages = next.choose_newest(true);
-        Change {
-            finding: next,
-            reveal: None,
-            pages,
-        }
+        let (reveal, pages) = next.step_on(toward);
+        Change::to(next, reveal, pages)
     }
 
     /// The screen changed, and holds `history` now. The pages below the edge
@@ -1519,6 +1570,9 @@ impl Finding {
         }
         let held = |line: &LineNo| *line >= history.first;
         next.missed = next.missed.filter(held);
+        next.failed = next.failed.filter(|failed| {
+            !wiped && failed.past.is_none_or(|past| held(&past.line))
+        });
         if let Some(pass) = next.pass.as_mut() {
             if pass.stage == Stage::Frame {
                 // The frame is closed.

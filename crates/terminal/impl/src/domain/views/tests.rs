@@ -1125,10 +1125,7 @@ fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood(
     print(&mut other, 0..10);
     other.close_frame();
     let hit = Reveal {
-        point: TextPoint {
-            line: LineNo(5),
-            col: 0,
-        },
+        hit: hit(5, 0, 5),
         from: None,
     };
     for reveal in [None, Some(hit)] {
@@ -3168,6 +3165,199 @@ fn a_first_hit_that_cannot_be_shown_is_what_the_next_step_shows() {
             assert_eq!(draw_of(&effects, V).reveal, Some(step_point(102)));
         }
     }
+}
+
+/// Every page asked from `effects` on, answered in order by the search of
+/// `hits`; what came of the last.
+fn answered(views: &mut Views, mut effects: Vec<Effect>, hits: &[search::Hit]) -> Vec<Effect> {
+    let mut left = pages(&effects);
+    while !left.is_empty() {
+        let page = left.remove(0);
+        let within = |hit: &&search::Hit| match page.band {
+            search::Band::Zone { from } => hit.line >= from,
+            search::Band::Bucket(bucket) => search::bucket_of(hit.line) == bucket,
+            search::Band::Range { from, to } => (from..=to).contains(&hit.line),
+        };
+        let band: Vec<search::Hit> = hits.iter().filter(within).copied().collect();
+        let (skip, end) = match page.select {
+            search::Select::Before(hit) => (0, band.partition_point(|at| *at < hit)),
+            search::Select::After(hit) => (band.partition_point(|at| *at <= hit), band.len()),
+            search::Select::AtOrAfter(hit) => (band.partition_point(|at| *at < hit), band.len()),
+            _ => (0, band.len()),
+        };
+        let answer = paged_as(&page, band.len() as u64, skip as u64, &band[skip..end]);
+        effects = on(views, answer);
+        left.extend(pages(&effects));
+    }
+    effects
+}
+
+/// A step of a search of `hits`, its pages read.
+fn stepped(views: &mut Views, step: &Search, hits: &[search::Hit]) -> Vec<Effect> {
+    let effects = on(views, asked(step.clone()));
+    answered(views, effects, hits)
+}
+
+/// A step to the hit on `line`, whose record cannot be read.
+fn fails(views: &mut Views, step: &Search, line: u64, hits: &[search::Hit]) {
+    let effects = stepped(views, step, hits);
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+    let attempt = missing(views, &effects);
+    let effects = on(views, unread(attempt));
+    let effects = answered(views, effects, hits);
+    assert_eq!(draw_of(&effects, V).reveal, None, "one step, one try");
+}
+
+#[test]
+fn a_hit_that_failed_twice_is_passed_over_by_the_next_step_the_same_way() {
+    let hits = hits_on(100..110);
+    // The window read holds every hit, or ends at the one shown.
+    for first in [100, 107] {
+        for (step, [near, next, last, after]) in [
+            (Search::Older, [106, 105, 104, 103]),
+            (Search::Newer, [108, 109, 100, 101]),
+        ] {
+            let mut views = third_shown(first);
+            for line in [near, near, next, next] {
+                fails(&mut views, &step, line, &hits);
+                assert_eq!(place(&views), Some(3), "{step:?} to {line}");
+            }
+            let effects = stepped(&mut views, &step, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(last)));
+            seated(&mut views, &effects, pinned(100, 0.0));
+
+            // From the one shown, a hit is tried twice again.
+            fails(&mut views, &step, after, &hits);
+            let finding = views.rows[&V].finding.as_ref().expect("finding");
+            assert_eq!(finding.found().current(), Some(hit(last, 0, 5)));
+            let effects = stepped(&mut views, &step, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(after)));
+        }
+    }
+}
+
+#[test]
+fn a_step_that_waited_for_the_counts_goes_on_past_the_failed_hit_too() {
+    let hits = hits_on(100..110);
+    let twice = |first| {
+        let mut views = third_shown(first);
+        for _ in 0..2 {
+            fails(&mut views, &Search::Older, 106, &hits);
+        }
+        views
+    };
+    let fifth = |views: &mut Views, effects| {
+        let effects = answered(views, effects, &hits);
+        assert_eq!(draw_of(&effects, V).reveal, Some(step_point(105)));
+        assert_eq!(place(views), Some(5));
+    };
+
+    // Asked while the screen's lines are read again.
+    let mut views = twice(100);
+    let effects = on(&mut views, main_screen(0, 101));
+    on(&mut views, changed());
+    assert!(on(&mut views, asked(Search::Older)).is_empty(), "it waits");
+    fifth(&mut views, effects);
+
+    // Its page's lines leave the screen.
+    let mut views = twice(107);
+    on(&mut views, asked(Search::Older));
+    let effects = on(&mut views, main_screen(0, 130));
+    on(&mut views, changed());
+    fifth(&mut views, effects);
+
+    // Its page is read before the counts, and has nothing for it.
+    let mut views = twice(107);
+    on(&mut views, asked(Search::Older));
+    let mut left = pages(&on(&mut views, main_screen(0, 101)));
+    on(&mut views, changed());
+    let before = search::Select::Before(hit(106, 0, 5));
+    let step = left.iter().position(|page| page.select == before);
+    let step = left.remove(step.expect("the step's page"));
+    assert!(pages(&on(&mut views, paged_as(&step, 10, 0, &[]))).is_empty());
+    assert_eq!(left.len(), 1, "the counts: {left:?}");
+    let effects = on(&mut views, paged_as(&left[0], 10, 7, &hits_on(107..110)));
+    fifth(&mut views, effects);
+}
+
+#[test]
+fn a_first_hit_that_failed_twice_is_passed_over_in_either_way() {
+    let hits = hits_on(101..104);
+    for output in [false, true] {
+        for (step, next) in [(Search::Older, 102), (Search::Newer, 101)] {
+            let mut views = searchable();
+            let effects = on(&mut views, find("alpha", 1));
+            let effects = answered(&mut views, effects, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(103)));
+            let attempt = missing(&mut views, &effects);
+            on(&mut views, unread(attempt));
+
+            fails(&mut views, &step, 103, &hits);
+            assert_eq!(place(&views), None);
+            if output {
+                // It has the newest chosen again, and nothing shown.
+                let effects = on(&mut views, main_screen(0, 101));
+                on(&mut views, changed());
+                let effects = answered(&mut views, effects, &hits);
+                assert_eq!(draw_of(&effects, V).reveal, None);
+                assert_eq!(place(&views), Some(1));
+            }
+            let effects = stepped(&mut views, &step, &hits);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(next)));
+        }
+    }
+}
+
+#[test]
+fn only_reads_that_failed_twice_in_a_row_one_way_pass_a_hit_over() {
+    let hits = hits_on(100..110);
+    let older = Search::Older;
+    let goes = |views: &mut Views, line| {
+        let effects = stepped(views, &older, &hits);
+        assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+        effects
+    };
+
+    // One dropped is no failure, nor does it forget one.
+    let mut views = third_shown(100);
+    fails(&mut views, &older, 106, &hits);
+    let effects = goes(&mut views, 106);
+    let attempt = missing(&mut views, &effects);
+    on(&mut views, dropped(attempt));
+    fails(&mut views, &older, 106, &hits);
+    goes(&mut views, 105);
+
+    // A step the other way forgets them.
+    let mut views = third_shown(100);
+    for (step, line) in [(&older, 106), (&older, 106), (&Search::Newer, 108)] {
+        fails(&mut views, step, line, &hits);
+    }
+    goes(&mut views, 106);
+
+    // So does any hit shown since: here all of them, around to the third.
+    let mut views = third_shown(100);
+    fails(&mut views, &older, 106, &hits);
+    for line in (100..107).rev().chain((107..110).rev()) {
+        let effects = goes(&mut views, line);
+        seated(&mut views, &effects, pinned(100, 0.0));
+    }
+    assert_eq!(place(&views), Some(3));
+    fails(&mut views, &older, 106, &hits);
+    goes(&mut views, 106);
+
+    // And the failed hit's line leaving the history.
+    let mut views = third_shown(100);
+    for _ in 0..2 {
+        fails(&mut views, &older, 106, &hits);
+    }
+    let left = hits_on(107..110);
+    let effects = on(&mut views, main_screen(107, 110));
+    on(&mut views, changed());
+    answered(&mut views, effects, &left);
+    assert_eq!(place(&views), Some(3));
+    let effects = on(&mut views, asked(older.clone()));
+    assert!(pages(&effects).is_empty(), "from the third: {effects:?}");
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(109)));
 }
 
 #[test]

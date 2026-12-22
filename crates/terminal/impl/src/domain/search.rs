@@ -40,7 +40,9 @@
 //!   leaves it where it is. With hits and none current, the newest is; the
 //!   first one the Find's own reading brings is revealed. A step goes one
 //!   hit older or newer, round both ends, asking only for the page a band
-//!   needs.
+//!   needs. A hit it cannot show leaves the search at the last one shown:
+//!   the next step tries that hit again, and once it failed twice in a row,
+//!   the steps the same way go on past it.
 
 #[cfg(test)]
 mod tests;

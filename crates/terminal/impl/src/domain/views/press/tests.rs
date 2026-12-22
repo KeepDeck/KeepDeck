@@ -1177,9 +1177,10 @@ fn a_page_of_no_rows_leaves_the_jump_and_what_is_owed_but_not_a_hit_to_show() {
         let row = views.rows.get_mut(&V).expect("shown");
         row.owed = 3.0;
         row.reveal = Some(Reveal {
-            point: TextPoint {
+            hit: search::Hit {
                 line: LineNo(7),
-                col: 0,
+                start: 0,
+                end: 5,
             },
             from: None,
         });

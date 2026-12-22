@@ -470,8 +470,7 @@ struct Row {
 /// A hit a view's search moved to, not shown yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Reveal {
-    /// Where it starts.
-    point: TextPoint,
+    hit: search::Hit,
     /// The hit shown last, however many the search moved over since: where it
     /// goes back to if this one cannot be shown. None before the first.
     from: Option<search::Hit>,
@@ -1549,10 +1548,7 @@ impl Views {
                 Some(before) => before.from,
                 None => row.finding.as_ref().and_then(Finding::shown),
             };
-            row.reveal = Some(Reveal {
-                point: hit.point(),
-                from,
-            });
+            row.reveal = Some(Reveal { hit, from });
         }
         row.finding = Some(finding);
         drawn || reveal.is_some()
@@ -1710,7 +1706,7 @@ impl Row {
 
     /// Where the hit it is to show starts.
     fn reveals(&self) -> Option<TextPoint> {
-        self.reveal.map(|reveal| reveal.point)
+        self.reveal.map(|reveal| reveal.hit.point())
     }
 
     fn clear_steps(&mut self) {
@@ -2576,9 +2572,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             } else if let Some(reveal) = row.reveal.take() {
                 // The hit cannot be shown: the view stays where it stands,
                 // drawn there as output comes, and asks for that place anew.
-                // Only the person's next step tries that hit again.
+                // Only the person's next step tries that hit again, or goes on
+                // past one whose reads failed.
                 row.read = FrameRead::Idle;
-                let back = row.finding.as_ref().map(|finding| finding.back(reveal.from));
+                let failed = matches!(event, Event::Failed { .. }).then_some(reveal.hit);
+                let back = row
+                    .finding
+                    .as_ref()
+                    .map(|finding| finding.back(reveal.from, failed));
                 let mut asked = Vec::new();
                 if let Some(change) = back {
                     next.search(view, change, &mut asked);
@@ -2645,6 +2646,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let revealed = row.reveal.take().is_some();
             if revealed {
                 row.glide = None;
+                if let Some(finding) = &mut row.finding {
+                    finding.landed();
+                }
             }
             if position == Position::Follow {
                 // The place it glided from is gone: at the bottom, it
