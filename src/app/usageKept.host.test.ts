@@ -155,7 +155,8 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       const letGo = holdUsageStore(host().home);
       try {
         await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
-        await until("the page knows that usage is not saved", () => d.usage.savingFails());
+        // The app waits for the lock twice, five seconds each.
+        await host().until("the page knows that usage is not saved", () => d.usage.savingFails(), 30_000);
         expect(d.usage.spent(session)).toEqual({ calls: 0 });
       } finally {
         letGo();
@@ -163,7 +164,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("the call is counted", () => d.usage.spent(session).calls > 0);
       expect(d.usage.savingFails()).toBe(false);
       await hasSpent(d, paneId, session, { calls: 1, input: 100, output: 20 });
-    });
+    }, 60_000);
 
     /** Only the agent's file has them then: it is read again from when the
      * conversation was first seen, which the app had to keep before them. */
