@@ -3,8 +3,8 @@ use super::{assert_same_rows, line_bytes, line_texts, scanned};
 use crate::lines::block::tests::closed_bytes;
 use crate::lines::block::BlockView;
 use crate::lines::pack::Source;
-use crate::lines::tests::{printed, texts};
-use crate::lines::LineStore;
+use crate::lines::tests::{emulator, feed, printed, texts};
+use crate::lines::{LineStore, BLOCK_LINES};
 use crate::{Row, TermColor};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -353,6 +353,60 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
         .expect("the split colored open store is valid");
 }
 
+fn styles_held(store: &LineStore) -> usize {
+    palette_snapshot(store).offsets.len / 4
+}
+
+/// A screen that grows takes the newest line back whole, and gives it again
+/// to the same open block as it shrinks. Drawn anew each time in between, it
+/// leaves the block the style it has last and none of those before.
+#[test]
+fn a_line_drawn_anew_at_each_height_change_leaves_only_its_last_style() {
+    let color = |shade: u8| TermColor::Rgb {
+        r: shade,
+        g: 20,
+        b: 30,
+    };
+    let mut em = emulator(80, 2, 10_000, b"a\r\nb\r\nc\r\nd");
+    let ab = [(0, "a".to_string()), (1, "b".to_string())];
+    assert_eq!(line_texts(em.store(), 80), ab);
+    assert_eq!(styles_held(em.store()), 0);
+    let made = em.store().blocks[0].made;
+
+    // Eight colors, none, and the first again: its id is long given up.
+    let shades = (1..=8).map(Some).chain([None, Some(1)]);
+    for (cycle, shade) in shades.enumerate() {
+        em.resize(80, 3);
+        assert_eq!(em.store().lines(), 1, "cycle {cycle}: b is on the screen");
+        let pen = shade.map_or(String::new(), |shade| format!("\x1b[38;2;{shade};20;30m"));
+        feed(&mut em, format!("\x1b7\x1b[H{pen}b\x1b[m\x1b8").as_bytes());
+        em.resize(80, 2);
+
+        let store = em.store();
+        assert_eq!(store.blocks.len(), 1, "cycle {cycle}");
+        assert_eq!(store.blocks[0].made, made, "cycle {cycle}: the same block");
+        // It panics unless the block is open still.
+        let styles = usize::from(shade.is_some());
+        assert_eq!(styles_held(store), styles, "cycle {cycle}");
+        assert_eq!(line_texts(store, 80), ab, "cycle {cycle}");
+        let drawn = em.view().row(1).cells()[0].fg();
+        assert_eq!(
+            drawn,
+            shade.map_or(TermColor::Default, color),
+            "cycle {cycle}"
+        );
+    }
+
+    // The lines after it fill the block, which closes by itself.
+    feed(&mut em, "\r\n".repeat(BLOCK_LINES).as_bytes());
+    let block = &em.store().blocks[0];
+    assert_eq!(block.made, made);
+    let body = BlockView::of(closed_bytes(block).expect("a closed body"));
+    assert_eq!(body.palette().offsets.len() / 4, 1, "the color of b alone");
+    assert_eq!((body.line(0).text, body.line(1).text), ("a", "b"));
+    assert_eq!(em.view().row(1).cells()[0].fg(), color(1));
+}
+
 #[test]
 fn open_split_forgets_the_styles_of_the_tail_alone() {
     let shown = |store: &LineStore| {
@@ -365,7 +419,6 @@ fn open_split_forgets_the_styles_of_the_tail_alone() {
         {}
         rows
     };
-    let styles = |store: &LineStore| palette_snapshot(store).offsets.len / 4;
     let green = printed(b"\x1b[32ma", 4, 20);
     // The head shares the green of the line before and brings red; the blue
     // is the tail's alone.
@@ -374,18 +427,18 @@ fn open_split_forgets_the_styles_of_the_tail_alone() {
     let mut store = LineStore::new(usize::MAX, 4);
     store.push(&green, 0, None);
     store.push(&long, 1, None);
-    assert_eq!(styles(&store), 3);
+    assert_eq!(styles_held(&store), 3);
 
     let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len()), (2, 1));
-    assert_eq!(styles(&store), 2, "the blue went with the tail");
+    assert_eq!(styles_held(&store), 2, "the blue went with the tail");
     let mut want = [&green[..], &long[..2]].concat();
     assert_same_rows(&shown(&store), &want, "the head keeps its colors");
 
     // The blue comes again, as a style of its own.
     let blue = printed(b"\x1b[34mz", 4, 20);
     store.push(&blue, tail.number, None);
-    assert_eq!((store.blocks.len(), styles(&store)), (1, 3));
+    assert_eq!((store.blocks.len(), styles_held(&store)), (1, 3));
     want.extend_from_slice(&blue);
     assert_same_rows(&shown(&store), &want, "the next line has its color");
 

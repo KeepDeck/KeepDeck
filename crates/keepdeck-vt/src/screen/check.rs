@@ -2,11 +2,17 @@
 //! step: what no sequence, resize or reset may break.
 
 use super::Screen;
-use crate::lines::PIECE;
+use crate::lines::{LineStore, PIECE};
 use crate::width::CLUSTER_CAP;
 use crate::Row;
 
 impl Screen {
+    /// The history as it is kept, for a test to look into; none for the
+    /// alternate buffer.
+    pub(crate) fn store(&self) -> Option<&LineStore> {
+        self.store.as_ref()
+    }
+
     /// The first invariant this buffer breaks, or `Ok` when it keeps them
     /// all:
     /// 1. every held row has `cols` cells; `cols ≥ 2`, `rows ≥ 1`;
