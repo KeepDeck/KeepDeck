@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Dropdown } from "@keepdeck/ui-kit";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, tasksDialogView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, tasksDialogView, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -210,20 +210,12 @@ function WorkspaceBoard({
         )}
 
         {view.body.kind === "placeholder" ? (
-          <div className="tasks__placeholder">
-            <span className={view.body.titleClassName} role={view.body.titleRole}>
-              {view.body.title}
-            </span>
-            {view.body.hint && <span>{view.body.hint}</span>}
-          </div>
+          <Placeholder view={view.body} />
         ) : (
           <div className="tasks__stage">
             {view.body.main?.kind === "empty" && (
               <div className="tasks__main">
-                <div className="tasks__placeholder">
-                  <span className="tasks__placeholder-title">{view.body.main.title}</span>
-                  <span>{view.body.main.hint}</span>
-                </div>
+                <Placeholder view={view.body.main} />
               </div>
             )}
             {view.body.main?.kind === "list" && (
@@ -251,5 +243,17 @@ function WorkspaceBoard({
         {view.body.kind === "stage" && panel}
       </div>
     </ModalOverlay>
+  );
+}
+
+/** Words in place of the list: a title, and a line under it. */
+function Placeholder({ view }: { view: PlaceholderView }) {
+  return (
+    <div className="tasks__placeholder">
+      <span className={view.titleClassName} role={view.titleRole}>
+        {view.title}
+      </span>
+      {view.hint && <span>{view.hint}</span>}
+    </div>
   );
 }

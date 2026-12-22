@@ -10,19 +10,21 @@ import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
 
+/** Words in place of the list. The backend's own refusal is read out
+ * (`titleRole`) and selectable (its class). */
+export interface PlaceholderView {
+  title: string;
+  hint: string | null;
+  titleClassName: string;
+  titleRole: "alert" | undefined;
+}
+
 /** What the body shows under the head. */
 export type DialogBody =
-  /** A rung with no board to draw: the words for it. The backend's own
-   * refusal is read out (`role`) and selectable (its class). */
-  | {
-      kind: "placeholder";
-      title: string;
-      hint: string | null;
-      titleClassName: string;
-      titleRole: "alert" | undefined;
-    }
+  /** A rung with no board to draw. */
+  | ({ kind: "placeholder" } & PlaceholderView)
   /** The board's stage. `main` is null while the open task fills it. */
-  | { kind: "stage"; main: { kind: "list" } | { kind: "empty"; title: string; hint: string } | null };
+  | { kind: "stage"; main: { kind: "list" } | ({ kind: "empty" } & PlaceholderView) | null };
 
 export interface TasksDialogView {
   className: string;
@@ -69,7 +71,7 @@ export function tasksDialogView(input: {
     toolbar: staged,
     team: teamControlView(input.teams, input.teamId),
     newTaskDisabled: input.teamId === null,
-    body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : placeholder(ladder),
+    body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : { kind: "placeholder", ...rungWords(ladder) },
     panel,
     headInert: staged && panel !== null,
     ghost: box && row ? { box, row } : null,
@@ -84,28 +86,24 @@ function stageMain(
   // Wide: the open task fills the stage and the view is put away — not
   // hidden under it, gone until the person comes back.
   if (wide) return null;
-  if (ladder.kind === "empty") return { kind: "empty", ...LADDER_WORDS.empty };
-  if (nothingFound) return { kind: "empty", ...QUERY_WORDS.nothing };
+  if (ladder.kind === "empty") return { kind: "empty", ...placeholder(LADDER_WORDS.empty) };
+  if (nothingFound) return { kind: "empty", ...placeholder(QUERY_WORDS.nothing) };
   return { kind: "list" };
 }
 
-
-function placeholder(ladder: Exclude<TasksLadder, { kind: "board" | "empty" }>): DialogBody {
+function rungWords(ladder: Exclude<TasksLadder, { kind: "board" | "empty" }>): PlaceholderView {
   if (ladder.kind === "refusal") {
     return {
-      kind: "placeholder",
       title: ladder.message,
       hint: null,
       titleClassName: "tasks__placeholder-title kd-selectable",
       titleRole: "alert",
     };
   }
-  const words = LADDER_WORDS[ladder.kind];
-  return {
-    kind: "placeholder",
-    title: words.title,
-    hint: words.hint || null,
-    titleClassName: "tasks__placeholder-title",
-    titleRole: undefined,
-  };
+  return placeholder(LADDER_WORDS[ladder.kind]);
+}
+
+/** Our own words, said quietly. */
+function placeholder(words: { title: string; hint: string }): PlaceholderView {
+  return { title: words.title, hint: words.hint || null, titleClassName: "tasks__placeholder-title", titleRole: undefined };
 }

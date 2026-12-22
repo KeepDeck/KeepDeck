@@ -29,6 +29,9 @@ const base = {
 };
 const view = (over: Partial<typeof base> = {}) => tasksDialogView({ ...base, ...over });
 
+/** How our own words stand in the list's place. */
+const QUIET = { titleClassName: "tasks__placeholder-title", titleRole: undefined };
+
 describe("tasksDialogView", () => {
   it("over a board: the toolbar, the team pick, the list, nothing open", () => {
     expect(view()).toEqual({
@@ -44,7 +47,7 @@ describe("tasksDialogView", () => {
   });
 
   it("an empty board keeps the toolbar and says so on the stage; a wide task puts the board away", () => {
-    expect(view({ ladder: { kind: "empty" } }).body).toEqual({ kind: "stage", main: { kind: "empty", ...LADDER_WORDS.empty } });
+    expect(view({ ladder: { kind: "empty" } }).body).toEqual({ kind: "stage", main: { kind: "empty", ...LADDER_WORDS.empty, ...QUIET } });
     expect(view({ ladder: { kind: "empty" } }).toolbar).toBe(true);
     expect(view({ wide: true }).body).toEqual({ kind: "stage", main: null });
   });
@@ -75,7 +78,7 @@ describe("tasksDialogView", () => {
   });
 
   it("says no task matches when the filter lets none through", () => {
-    expect(view({ nothingFound: true }).body).toEqual({ kind: "stage", main: { kind: "empty", ...QUERY_WORDS.nothing } });
+    expect(view({ nothingFound: true }).body).toEqual({ kind: "stage", main: { kind: "empty", ...QUERY_WORDS.nothing, ...QUIET } });
     expect(view({ nothingFound: true }).toolbar).toBe(true);
   });
 
