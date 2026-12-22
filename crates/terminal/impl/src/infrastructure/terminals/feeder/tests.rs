@@ -81,7 +81,7 @@ fn feeder_with(packer: Arc<Packer>, out: Outs) -> (Feeder, Receiver<Inbound>, Re
     let (inbox, inbound) = mpsc::channel();
     let (tell, heard) = mpsc::channel();
     let shown = Arc::new(Shown::default());
-    shown.attach(Arc::new(Recorder(Line::to(tell))));
+    shown.attach(Arc::new(Recorder::on(Line::to(tell))));
     lay(&shown, &listed(A));
     let mut feeder = Feeder::new(
         A,

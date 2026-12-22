@@ -549,6 +549,7 @@ fn nothing_is_drawn_while_an_update_is_held_and_its_show_draws_where_views_stand
     for event in held {
         let effects = on(&mut views, event.clone());
         assert_eq!(drawn(&effects), [], "{event:?} draws nothing while held");
+        assert_eq!(refreshed(&effects), []);
     }
     assert_eq!(on(&mut views, Event::Held(false)), [], "its show draws");
     let effects = on(&mut views, changed());
@@ -570,7 +571,9 @@ fn the_screen_s_change_draws_while_an_update_is_held() {
         by: 1.0,
         at: ms(5),
     };
-    assert_eq!(drawn(&on(&mut views, scrolled)), [], "and still held");
+    let effects = on(&mut views, scrolled);
+    assert_eq!(drawn(&effects), [], "and still held");
+    assert_eq!(refreshed(&effects), []);
 }
 
 #[test]
@@ -2675,6 +2678,7 @@ fn before_each_change_of_the_screen_its_zone_is_read_again() {
     let page = pages(&effects)[0].clone();
     let effects = on(&mut views, paged(&page, &[hit(100, 0, 5), hit(121, 0, 5)]));
     assert_eq!(drawn(&effects), [], "the screen's change draws it");
+    assert_eq!(refreshed(&effects), []);
     let effects = on(&mut views, changed());
     assert_eq!(
         draw_of(&effects, V).found.map(|found| found.count()),

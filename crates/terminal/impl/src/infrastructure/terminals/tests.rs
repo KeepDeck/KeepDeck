@@ -5,6 +5,7 @@
 //! test moves it. Each test waits for what it expects and listens a little
 //! past the machines' timers for what must not come.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +21,7 @@ use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
 use crate::domain::display::{Drawn, FrameSource, ScrollerStyle, TerminalDisplay};
-use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
+use crate::domain::frame::{Caret, CellText, CursorShape, Frame, FrameBar};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
 use crate::domain::layout::{
@@ -142,35 +143,60 @@ impl PtyWriter for Pty {
 }
 
 /// A display that records what it is told of each view, as said by the
-/// session of the view's number, and of the page.
-pub(super) struct Recorder(pub(super) Line);
+/// session of the view's number, and of the page. It draws each Frame as it
+/// is shown one, whole: the time a real display takes until its next
+/// refresh, a glide's cut then, and a hidden view's lack of panes are not
+/// here.
+pub(super) struct Recorder {
+    line: Line,
+    /// The last Frame each view was shown, until it is forgotten.
+    drawn: Mutex<BTreeMap<ViewId, Drawn>>,
+}
+
+impl Recorder {
+    /// One that says what it is told on `line`, no view shown yet.
+    pub(super) fn on(line: Line) -> Recorder {
+        Recorder {
+            line,
+            drawn: Mutex::default(),
+        }
+    }
+}
 
 /// Who a new page life and a layout are heard from.
 const PAGE: SessionId = SessionId(0);
 
 impl TerminalDisplay for Recorder {
     fn connect(&self) {
-        self.0.say(PAGE, Said::Connected);
+        lock(&self.drawn).clear();
+        self.line.say(PAGE, Said::Connected);
     }
 
     fn place(&self, layout: Layout) {
-        self.0.say(PAGE, Said::Placed(layout));
+        self.line.say(PAGE, Said::Placed(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
-        self.0.say(SessionId(view.0), Said::Shown(frame));
+    fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
+        let drawn = Drawn {
+            frame: Arc::clone(&frame),
+            source,
+        };
+        lock(&self.drawn).insert(view, drawn);
+        self.line.say(SessionId(view.0), Said::Shown(frame));
     }
 
     fn release(&self, view: ViewId) {
-        self.0.say(SessionId(view.0), Said::Released);
+        lock(&self.drawn).remove(&view);
+        self.line.say(SessionId(view.0), Said::Released);
     }
 
     fn forget(&self, view: ViewId) {
-        self.0.say(SessionId(view.0), Said::Forgot);
+        lock(&self.drawn).remove(&view);
+        self.line.say(SessionId(view.0), Said::Forgot);
     }
 
-    fn drawn(&self, _: ViewId) -> Option<Drawn> {
-        None
+    fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        lock(&self.drawn).get(&view).cloned()
     }
 }
 
@@ -328,7 +354,7 @@ fn terminals_in(
         path,
     )
     .expect("the packer's thread");
-    terminals.attach(Arc::new(Recorder(line.clone())));
+    terminals.attach(Arc::new(Recorder::on(line.clone())));
     // The display's cell, which every view is counted in, and scrollbars
     // beside the grid, always shown: no fade draws a view anew.
     terminals.metrics(CELL, SCALE);
@@ -623,6 +649,63 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
     lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
     ears.silent(A);
+}
+
+#[test]
+fn the_recorder_tells_each_view_s_last_frame_and_none_of_a_view_let_go_until_its_next() {
+    const V: ViewId = ViewId(1);
+    const W: ViewId = ViewId(2);
+    // Frames all equal, each its own.
+    let of = |session, revision| Drawn {
+        frame: Arc::new(Frame {
+            rows: Vec::new(),
+            offset_px: 0.0,
+            cursor: None,
+            highlights: Vec::new(),
+            background: theme().background,
+            glide: None,
+            bar: FrameBar::default(),
+        }),
+        source: FrameSource {
+            session,
+            revision,
+            buffer: 0,
+            cols: GRID.cols,
+            rows: GRID.rows,
+            metrics: None,
+        },
+    };
+    let (first, last, other) = (of(A, 1), of(A, 2), of(B, 1));
+    let ways: [(&str, fn(&Recorder), bool); 3] = [
+        ("released", |display| display.release(V), true),
+        ("forgotten", |display| display.forget(V), true),
+        ("a new page life", |display| display.connect(), false),
+    ];
+    for (way, let_go, other_stays) in ways {
+        let (tell, _heard) = mpsc::channel();
+        let display = Recorder::on(Line::to(tell));
+        let show = |view, drawn: &Drawn| {
+            display.show(view, Arc::clone(&drawn.frame), drawn.source);
+        };
+        // The very Frame it was shown, not a copy of it.
+        let shows = |view, shown: &Drawn| {
+            display.drawn(view).is_some_and(|drawn| {
+                Arc::ptr_eq(&drawn.frame, &shown.frame) && drawn.source == shown.source
+            })
+        };
+        assert!(display.drawn(V).is_none(), "{way}: nothing shown yet");
+        show(V, &first);
+        show(W, &other);
+        show(V, &last);
+        assert!(shows(V, &last), "{way}: V's last");
+        assert!(shows(W, &other), "{way}: W's own");
+        let_go(&display);
+        assert!(display.drawn(V).is_none(), "{way}: V's is forgotten");
+        assert_eq!(shows(W, &other), other_stays, "{way}: W's");
+        // The view used again, by another terminal.
+        show(V, &other);
+        assert!(shows(V, &other), "{way}: V's new one");
+    }
 }
 
 /// What the display is told, as a test reads its order: a layout placed
