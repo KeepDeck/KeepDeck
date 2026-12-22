@@ -53,6 +53,9 @@ interface CommandPaletteProps {
   several: boolean;
   onPick(item: PaletteItem): void;
   onClose(): void;
+  /** For a window opened from another: the steps that led to it, and the way
+   * back, which Backspace in the empty field takes. */
+  step?: { crumbs: readonly string[]; onBack(): void } | null;
 }
 
 /**
@@ -63,7 +66,7 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onClose }: CommandPaletteProps) {
+export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onClose, step = null }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The row the highlight is on, and in the list of which search: none yet
@@ -126,6 +129,10 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
       event.preventDefault();
       const to = itemAt(listStep(event.key, cursor, count) ?? 0);
       if (to?.kind === "item") moveTo(to.item);
+    } else if (event.key === "Backspace" && step !== null && text === "" && !event.repeat && !composes(event.nativeEvent)) {
+      // Held down to clear the field, it goes no further than that.
+      event.preventDefault();
+      step.onBack();
     } else if (event.key === "Enter") {
       // An IME's Enter confirms what is being composed — it picks nothing.
       if (composes(event.nativeEvent)) return;
@@ -145,21 +152,28 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
         }}
       >
         <div ref={surface} className="palette" role="dialog" aria-modal="true" aria-label={label}>
-          <input
-            {...noAutoCorrect}
-            ref={field}
-            className="palette__field"
-            role="combobox"
-            // A list to point at only while there is one.
-            aria-expanded={count > 0}
-            aria-controls={count > 0 ? listId : undefined}
-            aria-autocomplete="list"
-            aria-label={label}
-            placeholder={placeholder}
-            value={text}
-            onChange={(event) => onText(event.target.value)}
-            onKeyDown={onKeyDown}
-          />
+          <div className="palette__head">
+            {step?.crumbs.map((crumb) => (
+              <span key={crumb} className="palette__crumb">
+                {crumb}
+              </span>
+            ))}
+            <input
+              {...noAutoCorrect}
+              ref={field}
+              className="palette__field"
+              role="combobox"
+              // A list to point at only while there is one.
+              aria-expanded={count > 0}
+              aria-controls={count > 0 ? listId : undefined}
+              aria-autocomplete="list"
+              aria-label={label}
+              placeholder={placeholder}
+              value={text}
+              onChange={(event) => onText(event.target.value)}
+              onKeyDown={onKeyDown}
+            />
+          </div>
           {count === 0 ? (
             <p className="palette__empty">{empty}</p>
           ) : (
@@ -188,7 +202,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
                     ref={row.at === cursor ? nameActive : undefined}
                     aria-selected={row.at === cursor}
                     aria-checked={row.item.chosen ?? false}
-                    aria-disabled={row.item.busy ?? false}
+                    aria-disabled={(row.item.busy ?? false) || row.item.refusal !== undefined}
                     // Where it stands in the whole list, not just the
                     // window of it on the page.
                     aria-setsize={count}
@@ -196,7 +210,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
                     // The field holds the keyboard (a combobox): rows are
                     // reached by the arrows, not by Tab.
                     tabIndex={-1}
-                    className={paletteItemClassName(row.at === cursor, row.item.busy ?? false)}
+                    className={paletteItemClassName(row.at === cursor, row.item)}
                     // Keep the field focused: a click is a pick, not a blur.
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseMove={() => moveTo(row.item)}
@@ -208,6 +222,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
                     <span className="palette__name">
                       {row.item.shown ?? row.item.name}
                       {row.item.under && <span className="palette__under kd-one-line">{row.item.under}</span>}
+                      {row.item.refusal !== undefined && <span className="palette__refusal">{row.item.refusal}</span>}
                     </span>
                     {row.item.aside && <span className="palette__aside">{row.item.aside}</span>}
                   </button>
@@ -220,7 +235,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
               {note}
             </p>
             <p className="palette__keys">
-              {paletteKeys(several, count).map(({ keys, does }) => (
+              {paletteKeys(several, count, step !== null).map(({ keys, does }) => (
                 <span key={does}>
                   {keys.map((key) => (
                     <kbd key={key}>{key}</kbd>

@@ -60,6 +60,8 @@ describe("the palette's cursor", () => {
     expect(firstCursor(found, true, "ui")).toBe(2);
     expect(firstCursor(found.slice(0, 1), true, "ui")).toBe(0);
     expect(firstCursor([{ title: "", items: [row("b"), row("c", true)] }], false, "x")).toBe(0);
+    // What the text surely means, before a task of that very name.
+    expect(firstCursor([{ title: "", items: [row("done"), { ...row("Status: Done"), sure: true }] }], false, "done")).toBe(1);
   });
 });
 
@@ -72,12 +74,15 @@ describe("a palette row's look", () => {
     // One line alone, two beside a number and a slug.
     const name = "Limits contract v2: windows, startsAt, extra usage and what a wallet holds";
     expect(height({ name })).toBe(32);
+    // Its reason under it.
+    expect(height({ name: "Done", refusal: "This epic still has open work" })).toBe(50);
     expect(height({ name, key: "task-1234", aside: "limits-contract-v2" })).toBe(50);
   });
 
   it("marks the highlighted one, and one whose pick is on its way", () => {
-    expect(paletteItemClassName(true, false)).toBe("palette__item palette__item--active");
-    expect(paletteItemClassName(false, true)).toBe("palette__item palette__item--busy");
+    expect(paletteItemClassName(true, {})).toBe("palette__item palette__item--active");
+    expect(paletteItemClassName(false, { busy: true })).toBe("palette__item palette__item--busy");
+    expect(paletteItemClassName(true, { refusal: "why" })).toBe("palette__item palette__item--active palette__item--refused");
   });
 });
 
@@ -92,17 +97,20 @@ describe("a press on a row", () => {
     expect(pressOf({ value: "a", name: "a", chosen: true }, false)).toEqual({ closes: true, picks: false });
   });
 
-  it("does nothing while the row's pick is on its way", () => {
+  it("does nothing on a row refused, or while its pick is on its way", () => {
+    expect(pressOf({ value: "a", name: "a", refusal: "why" }, false)).toEqual({ closes: false, picks: false });
     expect(pressOf({ value: "a", name: "a", busy: true }, true)).toEqual({ closes: false, picks: false });
   });
 });
 
 describe("the palette's keys", () => {
-  const said = (several: boolean, count: number) => paletteKeys(several, count).map(({ keys, does }) => `${keys.join("")} ${does}`);
+  const said = (several: boolean, count: number, back = false) => paletteKeys(several, count, back).map(({ keys, does }) => `${keys.join("")} ${does}`);
 
   it("say what each does for one to choose and for several, and only how to leave with no row", () => {
     expect(said(false, 3)).toEqual(["↑↓ choose", "↵ pick", "esc close"]);
     expect(said(true, 3)).toEqual(["↑↓ choose", "↵ add or remove", "esc done"]);
     expect(said(true, 0)).toEqual(["esc close"]);
+    expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "⌫ back", "esc close"]);
+    expect(said(false, 0, true)).toEqual(["⌫ back", "esc close"]);
   });
 });

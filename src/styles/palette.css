@@ -19,12 +19,31 @@
   border-radius: var(--kd-radius-dialog);
 }
 
-.palette__field {
+.palette__head {
+  display: flex;
   flex: none;
-  height: 44px;
+  align-items: center;
+  gap: 6px;
   padding: 0 16px;
-  border: 0;
   border-bottom: 1px solid var(--kd-seam);
+}
+
+/* The step that led here, before what is typed in this one. */
+.palette__crumb {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-selected);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
+.palette__field {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
   background: transparent;
   color: var(--kd-text);
   font: inherit;
@@ -79,6 +98,21 @@
 .palette__item--busy {
   opacity: 0.55;
   transition: opacity 0s 150ms;
+}
+
+/* In reach of the arrows still: its reason is read there. */
+.palette__item--refused .palette__leading {
+  opacity: 0.55;
+}
+
+.palette__item--refused,
+.palette__refusal {
+  color: var(--kd-text-3);
+}
+
+.palette__refusal {
+  display: block;
+  font-size: var(--kd-font-small);
 }
 
 /* The mark, the ring and the number stand at the name's first line. */

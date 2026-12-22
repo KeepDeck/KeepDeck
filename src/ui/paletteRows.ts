@@ -22,8 +22,11 @@ export interface PaletteItem {
   shown?: ReactNode;
   /** A line under its name: where else it was found. */
   under?: ReactNode;
-  /** It is what the text asks for, whatever rows are still on their way. */
+  /** It is what the text asks for, whatever rows are still on their way:
+   * the highlight starts on it. */
   sure?: boolean;
+  /** Why it cannot be picked now, said under it; a press does nothing. */
+  refusal?: string;
 }
 
 export interface PaletteSection {
@@ -70,19 +73,22 @@ const HEADING = 26;
  * lines as it needs. */
 export function paletteRowHeight(row: PaletteRow): number {
   if (row.kind === "section") return HEADING;
-  const { name, key, aside, leading, under } = row.item;
+  const { name, key, aside, leading, under, refusal } = row.item;
   const room =
     ROW_WIDTH -
     CHECK_COLUMN -
     (leading ? LEADING_COLUMN : 0) -
     (key ? KEY_COLUMN : 0) -
     (aside ? Math.min(aside.length * LETTER, ASIDE_MAX) + GAP : 0);
-  return ROW_PADDING + LINE * (Math.max(1, Math.ceil((name.length * LETTER) / room)) + (under ? 1 : 0));
+  return ROW_PADDING + LINE * (Math.max(1, linesOf(name, room)) + (under ? 1 : 0) + linesOf(refusal ?? "", room));
 }
 
-/** A row's classes: highlighted or not, its pick on its way or not. */
-export function paletteItemClassName(active: boolean, busy: boolean): string {
-  return ["palette__item", active && "palette__item--active", busy && "palette__item--busy"].filter(Boolean).join(" ");
+const linesOf = (text: string, room: number) => Math.ceil((text.length * LETTER) / room);
+
+/** A row's classes: highlighted or not, its pick on its way or not, or
+ * refused. */
+export function paletteItemClassName(active: boolean, { busy, refusal }: Pick<PaletteItem, "busy" | "refusal">): string {
+  return ["palette__item", active && "palette__item--active", busy && "palette__item--busy", refusal !== undefined && "palette__item--refused"].filter(Boolean).join(" ");
 }
 
 /** Where the row the highlight is on, `held`, stands now: rows that come
@@ -104,15 +110,17 @@ export function takesPress(item: PaletteItem, waiting: Waiting, pointed: boolean
   return waiting === null || pointed || (item.sure ?? false);
 }
 
-/** The row the highlight starts on, for the rows found by `search`. One
- * that goes by that very name is it: "ui" finds "build" too, higher up.
- * Else, with several to choose, the first not chosen: Enter there adds, and
- * takes off nothing nobody pointed at. With one to choose it is the first
- * found, or the one chosen while nothing is searched for; spaces alone are
- * nothing. */
+/** The row the highlight starts on, for the rows found by `search`: the one
+ * that is surely it. Else one that goes by that very name: "ui" finds
+ * "build" too, higher up. Else, with several to choose, the first not chosen:
+ * Enter there adds, and takes off nothing nobody pointed at. With one to
+ * choose it is the first found, or the one chosen while nothing is searched
+ * for; spaces alone are nothing. */
 export function firstCursor(sections: readonly PaletteSection[], several: boolean, search: string): number {
   const items = sections.flatMap((section) => section.items);
   const named = search.trim().toLowerCase();
+  const sure = items.findIndex((item) => item.sure);
+  if (sure >= 0) return sure;
   if (named !== "") {
     const exact = items.findIndex((item) => [item.key, item.name, item.also].some((name) => name?.toLowerCase() === named));
     if (exact >= 0) return exact;
@@ -121,18 +129,18 @@ export function firstCursor(sections: readonly PaletteSection[], several: boolea
   return Math.max(items.findIndex((item) => (item.chosen ?? false) !== several), 0);
 }
 
-/** What a press on `item` does: a row whose pick is on its way takes none;
- * with one to choose, the window closes, and the one chosen already asks
- * for nothing. */
+/** What a press on `item` does: a row whose pick is on its way, or that is
+ * refused, takes none; with one to choose, the window closes, and the one
+ * chosen already asks for nothing. */
 export function pressOf(item: PaletteItem, several: boolean): { closes: boolean; picks: boolean } {
-  if (item.busy) return { closes: false, picks: false };
+  if (item.busy || item.refusal !== undefined) return { closes: false, picks: false };
   return several ? { closes: false, picks: true } : { closes: true, picks: !item.chosen };
 }
 
 /** The foot's line: the keys, and what each does here. With no row there
  * is nothing to walk or press. */
-export function paletteKeys(several: boolean, count: number): { keys: string[]; does: string }[] {
-  const leave = { keys: ["esc"], does: several ? "done" : "close" };
-  if (count === 0) return [{ keys: ["esc"], does: "close" }];
-  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, leave];
+export function paletteKeys(several: boolean, count: number, back: boolean): { keys: string[]; does: string }[] {
+  const leave = [...(back ? [{ keys: ["⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
+  if (count === 0) return leave;
+  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...leave];
 }
