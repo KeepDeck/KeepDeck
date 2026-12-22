@@ -257,9 +257,10 @@ function listRow(
   };
 }
 
-/** The row J (down) or K (up) moves to from the open one, and no further
- * than the ends. With no open row in the list (none open, or it is
- * folded or filtered away), J starts at the first row and K at the last.
+/** The row the walk moves to from the open one, down (1) or up (-1), and
+ * no further than the ends. With no open row in the list (none open, or it
+ * is folded or filtered away), down starts at the first row and up at the
+ * last.
  * Headings are passed over: a key moves between tasks. */
 export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1): string | null {
   const rows = items.filter((item): item is ListRow => item.kind === "row");

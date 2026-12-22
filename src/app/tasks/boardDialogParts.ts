@@ -195,8 +195,9 @@ export interface RowDragBoard {
  * The press is the app's drag manager's: its threshold, what ends it — an
  * Escape, the window lost — and the click after it. What a drag's start,
  * its moves and its release DO is the presentation machine's (`rowDrag`);
- * this feeds it the manager's facts. A release drops on the group the list
- * last said the pointer is over — the one the drag shows as under it. The
+ * this feeds it the manager's facts. A release drops on the group the drag
+ * shows as under the pointer: the list says it as the pointer moves, and it
+ * is looked up again as the list scrolls on under a still one. The
  * ref is the state read by handlers — never a React updater, which
  * StrictMode runs twice and which must not perform IO.
  */
@@ -208,8 +209,8 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     dragRef.current = next;
     setDrag(next);
   }, []);
-  // The group the pointer is over, as the list last said it: what the
-  // drag shows under it and drops on, one fact.
+  // The group the pointer is over, as last said by the list or found after
+  // a scroll: what the drag shows under it and drops on, one fact.
   const overRef = useRef<TaskStatus | null>(null);
   // The press this hook handed the manager: how it ends it quietly.
   const endRef = useRef<(() => void) | null>(null);

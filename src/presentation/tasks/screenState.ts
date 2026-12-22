@@ -221,7 +221,7 @@ export function restoreConfirm(state: Pick<ScreenState, "restoring">, offer: Res
   return state.restoring ? offer : null;
 }
 
-/** Whether J / K walk the list: never while the new-task form is up —
+/** Whether J / K and the arrows walk the list: never while the new-task form is up —
  * its controls have the keys, a field or not. */
 export function walksRows(state: Pick<ScreenState, "composing">): boolean {
   return !state.composing;

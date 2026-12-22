@@ -2,6 +2,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { sentence } from "../sentence";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { draftUnder, takesAnEpicOn, type TaskDraft } from "./formDraft";
 import { taskRefusalWords } from "./refusalWords";
@@ -77,11 +78,6 @@ export function formNow(form: {
     canCreate: fits && !sending,
     busy: sending,
   };
-}
-
-/** A refusal's words as a line of their own. */
-function sentence(words: string): string {
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The new-task form over the board as its machine publishes it: the

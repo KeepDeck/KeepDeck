@@ -66,7 +66,8 @@ export function teamControlView(
   return { kind: "none" };
 }
 
-/** The keys that go from task to task. */
+/** The keys that go from task to task, said on the card: the arrows walk
+ * too, but in the card they scroll it. */
 const WALK_HINT = "J / K: next and previous task";
 
 /** The dialog's words: its title, the team pick's name, its two buttons,

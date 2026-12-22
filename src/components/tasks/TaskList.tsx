@@ -38,7 +38,7 @@ interface TaskListProps {
   /** Row `id` pressed by `event`, held at `grip`. */
   onPress(event: PointerEvent, id: string, grip: RowGrip): void;
   onHover(status: TaskStatus | null): void;
-  /** The open task's row, kept in view as J / K move it. */
+  /** The open task's row, kept in view as the walk moves it. */
   openId: string | null;
   onSelect(id: string): void;
   onFold(status: TaskStatus): void;
