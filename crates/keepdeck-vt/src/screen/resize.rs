@@ -21,6 +21,7 @@ impl Screen {
         let (old_cols, old_rows) = (self.cols, self.rows());
         // A reprint settles before the lines move.
         self.close_frame();
+        self.departed.forget_lines();
         if cols != old_cols {
             // The reflow may drop cells of a line: what it counted is given
             // back within the resize alone, by its number.

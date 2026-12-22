@@ -8,20 +8,47 @@
 use std::ops::Range;
 
 use super::Screen;
-use crate::lines::Need;
+use crate::lines::{Need, Uneven};
 use crate::{LineNo, RowId};
 
-/// How many rows have left the ring's start, by whatever way: none once the
-/// count no longer fits, as a place counted from it would be another row's.
-pub(super) struct Departed(Option<u64>);
+/// The rows that have left the ring's start.
+pub(super) struct Departed {
+    /// How many, by whatever way: none once the count no longer fits, as a
+    /// place counted from it would be another row's.
+    rows: Option<u64>,
+    /// The lines that left since the last resize and count other rows in the
+    /// history than they took here, in order. Only lines a taller screen
+    /// took are ever among them, so they are no more than the rows it had.
+    uneven: Vec<Uneven>,
+}
 
 impl Departed {
     pub(super) fn new() -> Self {
-        Self(Some(0))
+        Self {
+            rows: Some(0),
+            uneven: Vec::new(),
+        }
     }
 
     pub(super) fn add(&mut self, rows: usize) {
-        self.0 = self.0.and_then(|count| count.checked_add(rows as u64));
+        self.rows = self.rows.and_then(|count| count.checked_add(rows as u64));
+    }
+
+    /// `line` left and is the newest of the history.
+    pub(super) fn note(&mut self, line: Uneven) {
+        if line.rows != line.counted {
+            self.uneven.push(line);
+        }
+    }
+
+    pub(super) fn uneven(&self) -> &[Uneven] {
+        &self.uneven
+    }
+
+    /// The places take a new start: which lines the history holds, or their
+    /// numbers, are no longer what they were.
+    pub(super) fn forget_lines(&mut self) {
+        self.uneven.clear();
     }
 }
 
@@ -70,7 +97,7 @@ impl Screen {
     /// history, or when their places no longer fit in the count.
     pub(crate) fn live_rows(&self) -> Option<LiveRows> {
         self.store.as_ref()?;
-        let start = self.departed.0?;
+        let start = self.departed.rows?;
         Some(LiveRows {
             until: LineNo(self.base),
             start,
@@ -100,8 +127,9 @@ impl Screen {
             // Every stored line left the ring since, so the rows they took
             // there are the last to have departed.
             self.departed
-                .0
-                .and_then(|departed| departed.checked_sub(store.arrival()))
+                .rows
+                .zip(store.arrived_rows(self.departed.uneven()))
+                .and_then(|(departed, arrived)| departed.checked_sub(arrived))
                 .filter(|&start| start >= live.start)
         };
         match start {
@@ -123,7 +151,7 @@ impl Screen {
         if place < left.start {
             return TargetRow::Lost;
         }
-        let (Some(store), Some(departed)) = (&self.store, self.departed.0) else {
+        let (Some(store), Some(departed)) = (&self.store, self.departed.rows) else {
             return TargetRow::Unknown;
         };
         let row = match place.checked_sub(departed) {
@@ -132,10 +160,13 @@ impl Screen {
                 .and_then(|at| self.ring_ids().nth(at))
                 .map(|(id, _)| id),
             // Lines stored before `live` hold none of them.
-            None => match store.arrived_row(live.until, place - left.start, width) {
-                Ok(row) => row,
-                Err(need) => return TargetRow::Need(need),
-            },
+            None => {
+                let (offset, uneven) = (place - left.start, self.departed.uneven());
+                match store.arrived_row(live.until, offset, width, uneven) {
+                    Ok(row) => row,
+                    Err(need) => return TargetRow::Need(need),
+                }
+            }
         };
         row.map_or(TargetRow::Unknown, TargetRow::Found)
     }

@@ -31,6 +31,7 @@ mod spill;
 mod width;
 mod window;
 mod window_facts;
+pub(crate) use arrived::Uneven;
 pub(crate) use height::{CountedLines, HeightStep, HeightWalk, IndexedRow};
 pub use spill::{
     Finished, ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal,
@@ -386,15 +387,18 @@ impl LineStore {
     }
 
     /// The same for a line taken back off the store with `weight`: it counts
-    /// that again if it is the same line still, and its rows if not.
-    pub(crate) fn push_again(&mut self, rows: &[Row], number: u64, weight: Weight) {
+    /// that again if it is the same line still, and its rows if not. Returns
+    /// what it counts, none when it is not stored.
+    pub(crate) fn push_again(&mut self, rows: &[Row], number: u64, weight: Weight) -> Option<u32> {
         if !self.resolve_clip() {
-            return;
+            return None;
         }
-        self.push_line(Line::Again(rows, weight), number);
+        self.push_line(Line::Again(rows, weight), number)
     }
 
-    fn push_line(&mut self, line: Line<'_>, number: u64) -> bool {
+    /// Encodes `line` as line `number`: what it counts against the limit;
+    /// none, with nothing changed, when its body is not in memory.
+    fn push_line(&mut self, line: Line<'_>, number: u64) -> Option<u32> {
         self.pack_next = None;
         let Self {
             blocks,
@@ -411,7 +415,7 @@ impl LineStore {
             Line::Stored { source, index, end } => {
                 match body::take_block(cache, source) {
                     Ok(read) => (Line::Stored { source, index, end }, Some(read)),
-                    Err(_) => return false,
+                    Err(_) => return None,
                 }
             }
             line => (line, None),
@@ -449,7 +453,7 @@ impl LineStore {
         *rows += line_rows;
         *arrival += u64::from(line_arrival);
         *lines += 1;
-        true
+        Some(line_arrival)
     }
 
     /// Drops `block`, forgetting its cached body when no owner of its record remains.
@@ -1274,6 +1278,7 @@ impl LineStore {
             },
             number,
         )
+        .is_some()
     }
 
     /// Takes `block`, a pending one, back as the newest held block, its

@@ -1,7 +1,6 @@
 //! What the whole lines a taller screen took off the history counted there,
-//! so that one a lower screen gives back unchanged counts the same: a line
-//! that arrived in fewer rows than it is laid out in would push older ones
-//! out.
+//! so that one going back unchanged counts the same: a line that arrived in
+//! fewer rows than it is laid out in would push older ones out.
 
 use std::collections::VecDeque;
 

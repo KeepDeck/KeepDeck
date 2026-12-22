@@ -1381,22 +1381,44 @@ fn a_head_whose_tail_is_no_longer_below_it_is_a_line_of_its_own() {
 }
 
 #[test]
-fn a_whole_line_that_output_sends_back_counts_the_rows_it_took_on_the_screen() {
+fn whole_lines_that_output_sends_back_count_what_they_did_before() {
+    let y = "y".repeat(100);
+    let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
+    let cases: [&[&str]; 3] = [&[], &[&y], &[&red]];
+    for below in cases {
+        let mut em = full_history_of(below);
+        let count = 1 + below.len();
+        let before = newest(&mut em, count as u64);
+        em.resize(80, 24 + 2 * count);
+        for fed in 1..=2 * count {
+            feed(&mut em, b"\r\n");
+            assert_eq!(em.check(0), Ok(0), "{below:?}, {fed} rows: no line left");
+        }
+        assert_eq!(newest(&mut em, count as u64), before, "{below:?}");
+        assert!(scan_counts(&mut em).0, "{below:?}: FIRST is held");
+        // Every row after them takes the place of an old line.
+        for lost in 1..=3 {
+            feed(&mut em, b"\r\n");
+            assert_eq!(em.check(0), Ok(lost), "{below:?}, {lost} rows more");
+        }
+    }
+}
+
+#[test]
+fn a_whole_line_changed_before_output_sends_it_back_counts_its_rows() {
     let mut em = full_history_of(&[]);
     em.resize(80, 26);
-    feed(&mut em, b"\r\n");
+    feed(&mut em, b"\x1b[2;5HY\x1b[26;4H\r\n");
     assert_eq!(
         em.check(0),
         Ok(0),
         "its first row alone is above the screen"
     );
     feed(&mut em, b"\r\n");
-    assert_eq!(
-        em.check(0),
-        Ok(1),
-        "it counts two rows, by which one line left"
-    );
-    assert_eq!(scan_counts(&mut em), (false, 100));
+    assert_eq!(em.check(0), Ok(1), "it counts two rows, and one line left");
+    let mut text = "x".repeat(100);
+    text.replace_range(84..85, "Y");
+    assert_eq!(newest(&mut em, 1), [(9999, text)]);
 }
 
 /// The sequence of VT calls `draw` makes on the Follow/Bottom path, with

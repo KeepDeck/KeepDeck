@@ -131,6 +131,88 @@ fn a_top_row_below_a_line_a_taller_screen_took_is_followed_through_output() {
     assert_eq!(counted(&em, 4, &mut height), (7, Some(3), found));
 }
 
+/// Feeds `feeds` rows to a screen 4 wide, following after each the rows that
+/// hold the cells `tops` now, chosen once and counted anew. Returns the first
+/// line held after each.
+fn followed(em: &mut VtEmulator, tops: &[(LineNo, u32)], feeds: usize) -> Vec<u64> {
+    let mut chosen = Vec::new();
+    for (width, &top) in [4, 8]
+        .into_iter()
+        .flat_map(|w| tops.iter().map(move |t| (w, t)))
+    {
+        let view = em.view_for_step(width);
+        let mut height = view.exact_height(Some(top)).expect("a history");
+        let target = match view.count_exact(&mut height) {
+            ExactStep::Done(rows) => rows.target(rows.top().expect("a top row")),
+            _ => panic!("few rows, all in memory"),
+        };
+        chosen.push((width, top, height, target.expect("a held row")));
+    }
+    let mut first = Vec::new();
+    for fed in 1..=feeds {
+        feed(em, b"\r\n");
+        for (width, top, height, target) in &mut chosen {
+            let what = format!("{top:?} at {width} after {fed} rows");
+            let view = em.view_for_step(*width);
+            let row = view.row_holding(top.0, top.1).expect("in memory");
+            let at = row.map_or(TargetRow::Lost, |row| TargetRow::Found(row.id));
+            assert_eq!(view.target_row(target), at, "{what}");
+            // The screen's rows are counted as they stood: a view as wide
+            // as the screen alone has the same ones once they left it.
+            if *width == 4 {
+                let index = row.map_or(0, |row| view.index_of(row.id) as u64);
+                assert_eq!(counted(em, *width, height).1, Some(index), "{what}");
+            }
+        }
+        first.push(em.view().first().0);
+    }
+    first
+}
+
+#[test]
+fn rows_are_followed_out_of_a_full_history_past_lines_that_count_fewer_rows_than_they_took() {
+    let long = ["abcdefgh", "ijklmnop"];
+    for count in 1..=2 {
+        // Four lines fill the history, the last `count` of them long; "e0"
+        // is line 4.
+        let old = &["o0", "o1", "o2"][..4 - count];
+        let lines = [old, &long[..count], &["e0", "e1", "e2", "e3"]].concat();
+        let mut em = screen(8, 4, 4, lines.join("\r\n").as_bytes());
+        em.resize(4, 4);
+        em.resize(4, 4 + 2 * count);
+        let view = em.view();
+        assert_eq!((view.first().0, view.visible_start()), (0, 4 - count));
+
+        // The second row of each long line, and "e0".
+        let long = (4 - count as u64..4).map(|line| (LineNo(line), 4));
+        let tops: Vec<_> = long.chain([(LineNo(4), 0)]).collect();
+        // The long lines go back at no cost; then each row costs a line,
+        // until "e0" itself left.
+        let feeds = 2 * count + 5;
+        let first: Vec<u64> = (1..=feeds)
+            .map(|fed| fed.saturating_sub(2 * count) as u64)
+            .collect();
+        assert_eq!(followed(&mut em, &tops, feeds), first, "{count} long");
+    }
+}
+
+#[test]
+fn rows_are_followed_past_a_line_that_was_taken_again_and_changed() {
+    let input = b"o0\r\no1\r\no2\r\nabcdefgh\r\ne0\r\ne1\r\ne2\r\ne3";
+    let mut em = screen(8, 4, 4, input);
+    em.resize(4, 4);
+    em.resize(4, 6);
+    // Line 3 goes back unchanged, comes to the screen again and is changed:
+    // it counts its rows now.
+    feed(&mut em, b"\r\n\r\n");
+    em.resize(4, 8);
+    let view = em.view();
+    assert_eq!((view.first().0, view.visible_start()), (0, 3));
+    feed(&mut em, b"\x1b[HX\x1b[8;1H");
+    let tops = [(LineNo(3), 4), (LineNo(4), 0)];
+    assert_eq!(followed(&mut em, &tops, 6), [0, 1, 2, 3, 4, 4]);
+}
+
 #[test]
 fn a_top_row_of_the_screen_is_followed_into_the_history_and_out_of_it() {
     // "one" is in the history; the next line's three rows are on the screen.

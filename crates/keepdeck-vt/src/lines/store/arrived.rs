@@ -6,28 +6,61 @@ use super::super::line::{rearrived, rearrived_simple};
 use super::{body, Block, LineStore, Need};
 use crate::{LineNo, RowId};
 
+/// A line that counts another number of rows against the limit than it was
+/// laid out in when it came: what it had counted before a taller screen took
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Uneven {
+    pub(crate) line: u64,
+    pub(crate) rows: u32,
+    pub(crate) counted: u32,
+}
+
 impl LineStore {
+    /// The rows the held lines came in: what they count, but for the
+    /// `uneven` ones, in the order of their numbers, that are held still.
+    /// None when these are of other lines.
+    pub(crate) fn arrived_rows(&self, uneven: &[Uneven]) -> Option<u64> {
+        let gone = self.first().map_or(uneven.len(), |first| {
+            uneven.partition_point(|line| line.line < first)
+        });
+        let (mut rows, mut counted) = (0, 0);
+        for line in &uneven[gone..] {
+            rows += u64::from(line.rows);
+            counted += u64::from(line.counted);
+        }
+        self.arrival().checked_sub(counted)?.checked_add(rows)
+    }
+
     /// The row at `width` with the first cell of arrival row `offset`,
     /// counted from the first row of the oldest held line not before
-    /// `from`; none when the lines held took fewer. It passes the lines
-    /// between the two, and reads no body but the found line's.
+    /// `from`; none when the lines held took fewer. A line of the `uneven`,
+    /// in the order of their numbers, came in the rows told there. It passes
+    /// the lines between the two, and reads no body but the found line's.
     pub(crate) fn arrived_row(
         &self,
         from: LineNo,
         mut offset: u64,
         width: usize,
+        uneven: &[Uneven],
     ) -> Result<Option<RowId>, Need> {
+        let mut uneven = uneven.iter().peekable();
         let at = self
             .blocks
             .partition_point(|block| block.end_number() <= from.0);
         for block in self.blocks.range(at..) {
             let first = block.number(block.front).max(from.0) - block.base;
             for index in first as usize..block.end {
-                let rows = u64::from(block.arrival(index));
+                let number = block.number(index);
+                while uneven.next_if(|line| line.line < number).is_some() {}
+                let rows = uneven
+                    .next_if(|line| line.line == number)
+                    .map_or_else(|| block.arrival(index), |line| line.rows);
+                let rows = u64::from(rows);
                 if offset < rows {
                     let sub = self.arrived_sub(block, index, offset as u32, width)?;
                     return Ok(sub.map(|sub| RowId {
-                        line: LineNo(block.number(index)),
+                        line: LineNo(number),
                         sub,
                     }));
                 }

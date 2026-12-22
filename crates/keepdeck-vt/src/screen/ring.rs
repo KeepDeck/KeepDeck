@@ -4,7 +4,6 @@
 
 use std::collections::VecDeque;
 
-use super::history::Leaving;
 use super::Screen;
 use crate::{Cell, Row};
 
@@ -73,7 +72,7 @@ impl Screen {
         if self.top == 0 && self.store.is_some() {
             let row = self.ring.blank(self.cols, fill, wrapped);
             self.put_in(history + self.bottom + 1, row);
-            self.settle(Leaving::Output);
+            self.settle(&[]);
         } else {
             self.rotate_up(history + self.top, history + self.bottom, fill, wrapped);
         }

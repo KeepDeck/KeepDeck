@@ -13,8 +13,8 @@ use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, HeldPart, HeldRecords, LineStore, LineText, Need,
     ProtectedTail, Pulled, ReadAvailability, ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt,
-    Refusal, Reserve, Returned, Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary,
-    WindowFacts, WindowOutcome, WindowSignal, WindowWriteState, PIECE,
+    Refusal, Reserve, Returned, Scratch, SpillJob, SpillOutcome, Uneven, WindowAction,
+    WindowBoundary, WindowFacts, WindowOutcome, WindowSignal, WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
@@ -28,18 +28,6 @@ use crate::{
 pub(super) struct Arrival {
     line: u64,
     rows: u32,
-}
-
-/// What sends the lines above the screen to the history.
-#[derive(Clone, Copy)]
-pub(super) enum Leaving<'a> {
-    /// Output: each counts the rows it took in the ring, by which the places
-    /// of the rows that left it are told (`LiveRows`).
-    Output,
-    /// A resize, which gives those places a new start: a line in the arrivals
-    /// counts the rows given there, and one a taller screen took and nothing
-    /// changed since what it counted before.
-    Resize(&'a [Arrival]),
 }
 
 impl Screen {
@@ -71,9 +59,10 @@ impl Screen {
     /// Lines above the screen go to the store, the oldest first: each line
     /// whose rows have all left the screen, and a piece of `PIECE` rows of a
     /// longer one still on it. Then the limit. The alternate buffer keeps no
-    /// row above its screen. `by` tells what a line counts against the
-    /// limit.
-    pub(super) fn settle(&mut self, by: Leaving<'_>) {
+    /// row above its screen. A line in `arrivals` counts the rows given there
+    /// against the limit, and one a taller screen took and nothing changed
+    /// since what it counted before.
+    pub(super) fn settle(&mut self, arrivals: &[Arrival]) {
         let Some(store) = &mut self.store else {
             let history = self.ring.history();
             self.ring.lines.drain(..history);
@@ -103,24 +92,26 @@ impl Screen {
                     record.push(LineNo(self.base));
                 }
             }
+            let arrival = arrivals
+                .binary_search_by_key(&self.base, |arrival| arrival.line)
+                .ok()
+                .map(|at| arrivals[at].rows);
             // Whatever takes the line, what it counted goes with it.
             let weight = self.taken.leave(self.base);
-            let (arrival, weight) = match by {
-                Leaving::Output => (None, None),
-                Leaving::Resize(arrivals) => (
-                    arrivals
-                        .binary_search_by_key(&self.base, |arrival| arrival.line)
-                        .ok()
-                        .map(|at| arrivals[at].rows),
-                    weight,
-                ),
-            };
             // Its hash alone tells which of the two such a line counts: it
             // goes by only when both are over the limit.
             let least = weight.map_or(n as u32, |weight| weight.rows.min(n as u32));
             match (arrival, weight) {
                 _ if arrival.unwrap_or(least) as usize > store.limit() => store.pass(self.base),
-                (None, Some(weight)) => store.push_again(rows, self.base, weight),
+                (None, Some(weight)) => {
+                    if let Some(counted) = store.push_again(rows, self.base, weight) {
+                        self.departed.note(Uneven {
+                            line: self.base,
+                            rows: n as u32,
+                            counted,
+                        });
+                    }
+                }
                 _ => store.push(rows, self.base, arrival),
             }
             self.base += 1;
@@ -193,7 +184,7 @@ impl Screen {
                 self.ring.lines.insert(history, row.clone());
             }
             rows -= take;
-            self.settle(Leaving::Output);
+            self.settle(&[]);
         }
     }
 
@@ -209,6 +200,7 @@ impl Screen {
         self.wipes += 1;
         self.lost = false;
         self.taken.clear();
+        self.departed.forget_lines();
         if self.has_pending() {
             self.close_frame();
         }
@@ -427,7 +419,7 @@ impl Screen {
         let _ = store.set_width(self.cols);
         let before = self.ring.history();
         self.return_tail();
-        self.settle(Leaving::Resize(arrivals));
+        self.settle(arrivals);
         self.taken.cut(self.base + self.ring.line_count() as u64);
         let gone = before - self.ring.history();
         *saved = saved.saturating_sub(gone);
