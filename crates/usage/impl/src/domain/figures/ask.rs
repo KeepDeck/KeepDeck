@@ -1,0 +1,243 @@
+//! What a reader of the figures asks, and what is answered: dates of the
+//! reader's calendar, never instants to be cut into days, and codes, never
+//! sentences.
+
+use keepdeck_calendar::Day;
+use serde::{Deserialize, Serialize, Serializer};
+use ts_rs::TS;
+
+use super::compare::Comparison;
+use super::spans::Period;
+use super::sums::{Measure, Sum};
+use crate::domain::places::Identity;
+
+/// `scope` is the workspace whose usage alone counts; none for all of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageQuestion")]
+pub enum Question {
+    /// What it adds up to; with `compare` also against the time before.
+    Totals { span: Period, scope: Option<Identity>, measure: Measure, compare: bool },
+    /// By what it was spent on or by whom, the largest first.
+    Groups { by: By, span: Period, scope: Option<Identity>, measure: Measure, list: List },
+    /// Step by step, a quiet one too.
+    Timeline { step: Step, span: Period, scope: Option<Identity>, measure: Measure },
+    /// Every workspace to choose from.
+    Menu { span: Period, measure: Measure },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageGrouping")]
+pub enum By {
+    Workspace,
+    Agent,
+    Model,
+}
+
+/// Which of the groups are wanted. The rest is told as one, and only when it
+/// is two or more: a line that says "1 more" takes the place of the one it
+/// hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageList")]
+pub enum List {
+    Every,
+    /// The first `n`, and the rest.
+    Top { n: u16 },
+    /// All of them, and beside them the rest after the first `n`.
+    EveryAndTop { n: u16 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageStepLength")]
+pub enum Step {
+    Hour,
+    Day,
+}
+
+/// A day of the reader's calendar: "2026-12-22".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[ts(export, export_to = "usage/", rename = "CalendarDate", type = "string")]
+pub struct Date(pub Day);
+
+impl Serialize for Date {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(&self.0)
+    }
+}
+
+/// The answers to questions asked together: all from one state of the
+/// ledger, at one moment and in one zone.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageReply")]
+pub struct Reply {
+    /// The state of the ledger, a later one with a higher number.
+    #[ts(type = "number")]
+    pub rev: u64,
+    /// The moment it was asked at, unix ms.
+    #[ts(type = "number")]
+    pub now: i64,
+    /// Until when all of it holds if nothing is booked, later than `now`.
+    #[ts(type = "number")]
+    pub holds_until: i64,
+    /// Of the ledger's first row; none when it is empty.
+    pub ledger_since: Option<Date>,
+    /// Entries set aside, which no figure holds.
+    #[ts(type = "number")]
+    pub held_back: u64,
+    /// In the order of the questions.
+    pub answers: Vec<Answer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageAnswer")]
+pub struct Answer {
+    pub question: Question,
+    /// The first and the last day asked for.
+    pub first: Date,
+    pub last: Date,
+    /// Whether there was any usage then, in the workspace asked for: one that
+    /// counted no tokens is some.
+    pub used: bool,
+    pub found: Found,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageFound")]
+pub enum Found {
+    Totals { sum: Sum, comparison: Option<Comparison> },
+    Groups { groups: Vec<Group>, rest: Option<Rest> },
+    Timeline { steps: Vec<StepSum> },
+    /// `amount` is that of all of them together.
+    Menu { workspaces: Vec<MenuLine>, amount: Option<f64> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageGroup")]
+pub struct Group {
+    pub of: GroupOf,
+    pub sum: Sum,
+    /// Of the span's amount, 0 to 1; none when that is nothing, or when in
+    /// money none of the group has a known price.
+    pub share: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageGroupOf")]
+pub enum GroupOf {
+    Workspace(UsedWorkspace),
+    Agent { agent: String },
+    /// `key` as it was booked, `name` as its maker calls it, and the agent
+    /// that ran it last.
+    Model { key: String, name: Option<String>, agent: String },
+    /// Nobody said on which model.
+    UnknownModel { agent: String },
+}
+
+/// A workspace as the ledger knows it.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
+pub struct UsedWorkspace {
+    pub identity: Identity,
+    /// Name and folder it had last.
+    pub name: String,
+    pub folder: String,
+    /// The first and the last day it was used on, ever.
+    pub first: Date,
+    pub last: Date,
+}
+
+/// The groups after the first ones, as one.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRest")]
+pub struct Rest {
+    /// How many they are, two at least.
+    pub groups: u32,
+    pub sum: Sum,
+    pub share: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageStep")]
+pub struct StepSum {
+    pub day: Date,
+    /// None for a whole day.
+    pub hour: Option<StepHour>,
+    pub sum: Sum,
+    /// The agents used in it, by id.
+    pub agents: Vec<AgentAmount>,
+}
+
+/// An hour as the reader's clock shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageHour")]
+pub struct StepHour {
+    /// 0 to 23.
+    pub hour: i8,
+    /// The clock was set back and shows it for the second time.
+    pub again: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageAgentAmount")]
+pub struct AgentAmount {
+    pub agent: String,
+    /// None in money when none of it has a known price.
+    pub amount: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageMenuLine")]
+pub struct MenuLine {
+    pub workspace: UsedWorkspace,
+    pub amount: Option<f64>,
+    pub share: Option<f64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_question_reads_as_the_page_writes_it() {
+        let read = |question| serde_json::from_value::<Question>(question).expect("the wire the page sends");
+        let folder = Identity::Number { id: "ws-3".into(), folder: "/r".into() };
+        assert_eq!(
+            read(json!({ "kind": "totals", "span": { "kind": "today" }, "scope": { "kind": "number", "id": "ws-3", "folder": "/r" }, "measure": "spend", "compare": true })),
+            Question::Totals { span: Period::Today, scope: Some(folder), measure: Measure::Spend, compare: true }
+        );
+        assert_eq!(
+            read(json!({ "kind": "groups", "by": "workspace", "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 } })),
+            Question::Groups { by: By::Workspace, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 } }
+        );
+        assert_eq!(read(json!({ "kind": "menu", "span": { "kind": "all" }, "measure": "tokens" })), Question::Menu { span: Period::All, measure: Measure::Tokens });
+    }
+
+    #[test]
+    fn an_answer_tells_dates_and_codes() {
+        let day = |day| Date(Day::new(2026, 12, day).unwrap());
+        let workspace = UsedWorkspace { identity: Identity::Token { id: "ws-k3x9".into() }, name: "Deck".into(), folder: "/r".into(), first: day(1), last: day(22) };
+        assert_eq!(
+            serde_json::to_value(GroupOf::Workspace(workspace)).unwrap(),
+            json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" })
+        );
+        assert_eq!(serde_json::to_value(GroupOf::UnknownModel { agent: "claude".into() }).unwrap(), json!({ "kind": "unknownModel", "agent": "claude" }));
+        assert_eq!(serde_json::to_value(Comparison::LedgerTooYoung).unwrap(), json!({ "kind": "ledgerTooYoung" }));
+        let empty = Reply { rev: 1, now: 2, holds_until: 3, ledger_since: None, held_back: 0, answers: Vec::new() };
+        assert_eq!(serde_json::to_value(empty).unwrap(), json!({ "rev": 1, "now": 2, "holdsUntil": 3, "ledgerSince": null, "heldBack": 0, "answers": [] }));
+    }
+}

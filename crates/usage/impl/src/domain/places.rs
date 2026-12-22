@@ -21,6 +21,9 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
 use super::model::Place;
 
 /// 16 November 2026, 00:00 UTC, unix ms: the day 0.33.0 came out. No build
@@ -29,7 +32,9 @@ const TOKENS_CAME: f64 = 1_794_787_200_000.0;
 
 /// What tells one workspace from every other. Its parts stay apart, as a
 /// name may hold whatever would divide them.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "WorkspaceIdentity")]
 pub enum Identity {
     Token { id: String },
     /// The last workspace that had the number, in this folder.

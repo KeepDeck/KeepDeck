@@ -7,6 +7,8 @@
 //! Every answer is for a zone the caller names; the reader's own is one way
 //! to get it (`Zone::reader`). Instants are milliseconds since the epoch.
 
+use std::fmt;
+
 use jiff::civil;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::Timestamp;
@@ -33,6 +35,13 @@ impl Zone {
 /// A date on the calendar, in order of time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Day(civil::Date);
+
+/// "2026-12-22".
+impl fmt::Display for Day {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(to)
+    }
+}
 
 /// The days of a week.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +301,7 @@ mod tests {
         assert_eq!(week, [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]);
         assert!(day(2026, 12, 31) < day(2027, 1, 1), "in order of time");
         assert_eq!((day(2026, 12, 22).year(), day(2026, 12, 22).month(), day(2026, 12, 22).day()), (2026, 12, 22));
+        assert_eq!(day(2026, 3, 5).to_string(), "2026-03-05");
     }
 
     fn clock(hour: i8, minute: i8) -> Clock {
