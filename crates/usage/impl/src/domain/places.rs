@@ -17,7 +17,7 @@
 //! [`since`], in the same folder, is one workspace; so are two of one folder
 //! and name before it; and one renamed before it is two.
 //!
-//! Nothing that is stored depends on this.
+//! Nothing that is stored depends on the identity.
 
 use std::collections::BTreeMap;
 
@@ -59,10 +59,10 @@ pub struct Workspaces {
 }
 
 impl Workspaces {
-    /// Of `rows`, each where it happened and when. `tallies_since` is when
+    /// Of `rows`, each where it happened and when. `totals_since` is when
     /// the store first kept running totals.
-    pub fn of<'a>(rows: impl Iterator<Item = (&'a Place, f64)> + Clone, tallies_since: f64, now: f64) -> Workspaces {
-        let since = since(tallies_since, now);
+    pub fn of<'a>(rows: impl Iterator<Item = (&'a Place, f64)> + Clone, totals_since: f64, now: f64) -> Workspaces {
+        let since = since(totals_since, now);
         let mut last: BTreeMap<(&str, &str), (f64, &str)> = BTreeMap::new();
         for (place, at) in rows.clone().filter(|(place, at)| *at < since && is_number(&place.workspace_id)) {
             let row = (at, place.workspace_name.as_str());
@@ -122,9 +122,9 @@ impl Workspace {
 /// the day this store was first opened by a build that keeps running totals,
 /// if that was later — whoever came from an older build got tokens no sooner.
 /// One that lies ahead of the clock says nothing.
-fn since(tallies_since: f64, now: f64) -> f64 {
-    match tallies_since <= now {
-        true => TOKENS_CAME.max(tallies_since),
+fn since(totals_since: f64, now: f64) -> f64 {
+    match totals_since <= now {
+        true => TOKENS_CAME.max(totals_since),
         false => TOKENS_CAME,
     }
 }
@@ -164,9 +164,9 @@ mod tests {
         }
     }
 
-    fn told(rows: &[Used], tallies_since: f64) -> Workspaces {
+    fn told(rows: &[Used], totals_since: f64) -> Workspaces {
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(*row), row.3)).collect();
-        Workspaces::of(places.iter().map(|(place, at)| (place, *at)), tallies_since, NOW)
+        Workspaces::of(places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
     }
 
     fn count(rows: &[Used]) -> usize {
@@ -278,9 +278,10 @@ mod tests {
             // Two last ones at one instant.
             ("ws-3", "/a", "B", nov(9)),
             ("ws-3", "/a", "C", nov(9)),
-            // And two at one instant under a token.
+            // And three at one instant under a token.
             ("ws-k3x9", "/a", "X", nov(20)),
             ("ws-k3x9", "/b", "W", nov(20)),
+            ("ws-k3x9", "/b", "V", nov(20)),
         ];
         let expected = told(&rows, EARLY);
         assert_eq!(expected.identity(&place(rows[2]), nov(9)), number("ws-3", "/a"));
