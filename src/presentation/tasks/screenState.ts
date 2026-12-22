@@ -293,7 +293,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
       // Put away by its row: the keyboard is the row's.
-      if (focus === null) return step({ ...state, named: null }, { type: "close", open: action.open });
+      if (focus === null) return { ...step({ ...state, named: null }, { type: "close", open: action.open }), focusOn: { at: "row", key: action.id } };
       const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
       return { state: { ...state, composing: false, composeOver: null, layer: null, stepTo: action.step ? action.id : null, named: null }, focus, focusOn };
     }
@@ -331,7 +331,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
         // Forward bring its place.
         state: { ...state, layer: null, links: null, asked: null, wide: false, named: null },
         focus: null,
-        focusOn: action.open === null ? { at: "list" } : listStays(state, action.open) ? { at: "pressed" } : { at: "row", key: action.open },
+        focusOn: action.open === null ? { at: "list" } : listStays(state, action.open) ? { at: "pressed" } : { at: "row", key: action.open, staysPut: true },
       };
     case "compose":
       // The form takes the keyboard to its title.

@@ -4,13 +4,14 @@
  * list, or in the card. What each act answers is the screen's
  * (`ScreenOutcome.focusOn`); the hook carries it out on the page.
  */
-import type { ListItem } from "./listView";
+import type { ListItem, ListRow } from "./listView";
 import { hostIn } from "./openRow";
 
 export type FocusTarget =
   /** The row of the task `key`, or the nearest left (`rowToFocus`): of its
-   * `hosts` in the list first, where they are told. */
-  | { at: "row"; key: string; hosts?: readonly string[] }
+   * `hosts` in the list first, where they are told. `staysPut`: the person is
+   * at its place in the list, not at the task, should the two have parted. */
+  | { at: "row"; key: string; hosts?: readonly string[]; staysPut?: true }
   /** The card of the task `id`: its scrolling body. */
   | { at: "card"; id: string }
   | { at: "list" }
@@ -25,21 +26,54 @@ export type FocusTarget =
   /** The new task's form: its title takes the keyboard as it comes up. */
   | { at: "form" };
 
+const rowIn = (items: readonly ListItem[], key: string) => items.find((item): item is ListRow => item.kind === "row" && item.key === key);
+
+/** Whether the task `key` left its place in the list by itself: its status is
+ * another than it was `before`, and it stands under another heading, or past
+ * a row that kept its own. One that others came or went around only shifted,
+ * and in a tree a new status need not move it. */
+export function leftItsPlace(before: readonly ListItem[], now: readonly ListItem[], key: string): boolean {
+  const [was, is] = [rowIn(before, key), rowIn(now, key)];
+  if (was === undefined || is === undefined || was.line.status === is.line.status) return false;
+  const [above, over] = [before.slice(0, before.indexOf(was)), now.slice(0, now.indexOf(is))];
+  const headingOf = (items: readonly ListItem[]) => items.filter((item) => item.kind !== "row").pop()?.key;
+  if (headingOf(above) !== headingOf(over)) return true;
+  const statuses = new Map(before.flatMap((item) => (item.kind === "row" ? [[item.key, item.line.status] as const] : [])));
+  const kept = new Set(now.flatMap((item) => (item.kind === "row" && statuses.get(item.key) === item.line.status ? [item.key] : [])));
+  const passed = (items: readonly ListItem[]) => items.flatMap((item) => (kept.has(item.key) ? [item.key] : []));
+  const [then, still] = [passed(above), new Set(passed(over))];
+  return then.length !== still.size || then.some((one) => !still.has(one));
+}
+
+/** How many items of a tree right after the one at `at` are under it: they go
+ * where it goes. None in a list by status. */
+function branchAfter(items: readonly ListItem[], at: number): number {
+  const levelOf = (item: ListItem) => (item.kind === "row" ? item.branch?.level : item.kind === "closed" ? item.level : undefined) ?? 0;
+  const under = items.slice(at + 1).findIndex((item) => levelOf(item) <= levelOf(items[at]));
+  return under < 0 ? items.length - at - 1 : under;
+}
+
 /**
- * The row to focus for `key`: its own while it is in the list `now`, in
- * whatever group. Else the first of its `hosts` there; else, by the list it
- * was `before`, the next one after its place that is still there, else the one
- * before it; null when none is.
+ * The row to focus for `target`: its own while it is in the list `now`, in
+ * whatever group — unless the person `staysPut` and it left its place. Else
+ * the first of its `hosts` there; else, by the list it was `before`, the next
+ * one after its place that is still there, else the one before it: of those
+ * not under it and that left no place themselves, when there is one. Null when
+ * none is.
  */
-export function rowToFocus(before: readonly ListItem[], now: readonly ListItem[], key: string, hosts: readonly string[] = []): string | null {
-  const here = new Set(now.flatMap((item) => (item.kind === "row" ? [item.key] : [])));
-  if (here.has(key)) return key;
+export function rowToFocus(before: readonly ListItem[], now: readonly ListItem[], { key, hosts = [], staysPut }: Omit<Extract<FocusTarget, { at: "row" }>, "at">): string | null {
+  const own = rowIn(now, key) !== undefined;
+  if (own && !(staysPut && leftItsPlace(before, now, key))) return key;
   const host = hostIn(now, hosts);
   if (host !== null) return host;
   const at = before.findIndex((item) => item.key === key);
   if (at < 0) return null;
-  const near = [...before.slice(at + 1), ...before.slice(0, at).reverse()];
-  return near.find((item) => here.has(item.key))?.key ?? null;
+  const here = new Set(now.flatMap((item) => (item.kind === "row" ? [item.key] : [])));
+  const past = at + 1 + branchAfter(before, at);
+  const near = [...before.slice(past), ...before.slice(0, at).reverse(), ...before.slice(at + 1, past)].filter((item) => here.has(item.key));
+  const next = near.find((item) => !leftItsPlace(before, now, item.key)) ?? near[0];
+  // Alone in the list, it is its own next.
+  return next?.key ?? (own ? key : null);
 }
 
 /** A place Tab does not leave by the page's own order: the open task's row,

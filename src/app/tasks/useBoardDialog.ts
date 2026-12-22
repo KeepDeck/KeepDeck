@@ -591,7 +591,7 @@ export function useBoardDialog(
     [run, searchable],
   );
   useWindowKeys(surface, onWindowKey);
-  const onTab = useFocusCarried(surface, keyboard, listItems, openId);
+  const onTab = useFocusCarried(surface, keyboard, listItems, listedAs, openId);
   const dropped = useDropEcho(held, shown, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const formTeam = formTeamOf(screen, shown);

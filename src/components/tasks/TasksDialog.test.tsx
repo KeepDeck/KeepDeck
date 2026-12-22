@@ -427,10 +427,10 @@ describe("TasksDialog", () => {
 
   describe("closing a card whose task left its place in the list", () => {
     /** Ten more in To do, every other one labelled "ui". */
-    const board = (version: number, moved?: TaskView["head"]["status"]) =>
+    const board = (version: number, moved?: TaskView["head"]["status"], ...which: number[]) =>
       shownWith(1, version, (tasks) => {
         const [one] = tasks;
-        const more = Array.from({ length: 10 }, (_, n) => ({ ...one, head: { ...one.head, id: `task-${20 + n}`, uid: `uid-${20 + n}`, title: `Part ${n}`, labels: n % 2 === 0 ? [] : ["ui"], ...(n === 4 && moved && { status: moved }) } }));
+        const more = Array.from({ length: 10 }, (_, n) => ({ ...one, head: { ...one.head, id: `task-${20 + n}`, uid: `uid-${20 + n}`, title: `Part ${n}`, labels: n % 2 === 0 ? [] : ["ui"], ...(which.includes(n) && moved && { status: moved }) } }));
         return [...tasks, ...more];
       });
     const keys = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__row-open")).map((row) => present(row.dataset.itemFocus, "its key"));
@@ -446,10 +446,62 @@ describe("TasksDialog", () => {
       act(() => rowOpen("Part 4").click());
       await flush();
       const before = keys();
-      publish(board(11, "cancelled"));
+      publish(board(11, "cancelled", 4));
       await flush();
       expect(document.querySelector('[data-item-focus="task-24"] .tasks__row-now')).not.toBeNull();
       expect(await close()).toBe(before[before.indexOf("task-24") + 1]);
+    });
+
+    it.each([
+      { by: "By status", filtered: true, to: "cancelled" },
+      { by: "By status", filtered: false, to: "in-progress" },
+      { by: "By parent", filtered: true, to: "cancelled" },
+      { by: "By parent", filtered: false, to: "in-progress" },
+    ] as const)("the same when its row went elsewhere in the list: $by, filtered $filtered, to $to; put away by that row, the row has it", async ({ by, filtered, to }) => {
+      const { publish } = await shown(board(9));
+      await press(by);
+      if (filtered) act(() => present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label").click());
+      await flush();
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      const before = keys();
+      publish(board(11, to, 5));
+      await flush();
+      expect(document.querySelector('[data-item-focus="task-25"] .tasks__row-now')).toBeNull();
+      expect(keys().indexOf("task-25")).not.toBe(before.indexOf("task-25"));
+      expect(await close()).toBe(before[before.indexOf("task-25") + 1]);
+      for (let press = 0; press < 2; press++) {
+        act(() => rowOpen("Part 5").click());
+        await flush();
+      }
+      await flush();
+      expect([focus, document.activeElement instanceof HTMLElement && document.activeElement.dataset.itemFocus]).toEqual([null, "task-25"]);
+    });
+
+    it("is on the row of the task walked to since, where the walk found it", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      // The one below left with it, and is walked to there.
+      const below = keys()[keys().indexOf("task-25") + 1];
+      publish(board(11, "in-progress", 5, Number(below.slice("task-".length)) - 20));
+      await flush();
+      const down = keys().indexOf(below) > keys().indexOf("task-25");
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", down ? { code: "KeyJ", key: "j" } : { code: "KeyK", key: "k" })));
+      await flush();
+      expect(focus).toEqual(on(below));
+      expect(await close()).toBe(below);
+    });
+
+    it("is on the task's own row in a view chosen since", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      publish(board(11, "in-progress", 5));
+      await flush();
+      await press("By parent");
+      await flush();
+      expect(await close()).toBe("task-25");
     });
 
     it("the same when a filter leaves the task out", async () => {

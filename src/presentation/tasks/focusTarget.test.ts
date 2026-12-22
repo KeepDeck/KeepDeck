@@ -14,25 +14,61 @@ describe("the row the keyboard goes back to", () => {
   const last = rows[rows.length - 1].key;
 
   it("is its own while it is in the list, whatever group it is in now", () => {
-    expect(rowToFocus(all, all, second)).toBe(second);
-    expect(rowToFocus(all, [...without(1), rows[1]], second)).toBe(second);
+    expect(rowToFocus(all, all, { key: second })).toBe(second);
+    expect(rowToFocus(all, [...without(1), rows[1]], { key: second })).toBe(second);
   });
 
   it("is the next one after its old place, once it is folded, filtered or taken away — and the one before it at the end", () => {
-    expect(rowToFocus(all, without(0), first)).toBe(second);
-    expect(rowToFocus(all, without(0, 1), first)).toBe(third);
-    expect(rowToFocus(all, without(rows.length - 1), last)).toBe(rows[rows.length - 2].key);
+    expect(rowToFocus(all, without(0), { key: first })).toBe(second);
+    expect(rowToFocus(all, without(0, 1), { key: first })).toBe(third);
+    expect(rowToFocus(all, without(rows.length - 1), { key: last })).toBe(rows[rows.length - 2].key);
   });
 
   it("is the first of its hosts in the list, where they are told, before any neighbour", () => {
-    expect(rowToFocus(all, without(0), first, ["task-999", third])).toBe(third);
-    expect(rowToFocus(all, without(0), first, ["task-999"])).toBe(second);
-    expect(rowToFocus(all, all, first, [third])).toBe(first);
+    expect(rowToFocus(all, without(0), { key: first, hosts: ["task-999", third] })).toBe(third);
+    expect(rowToFocus(all, without(0), { key: first, hosts: ["task-999"] })).toBe(second);
+    expect(rowToFocus(all, all, { key: first, hosts: [third] })).toBe(first);
+  });
+
+  describe("for a person who stays where the task was", () => {
+    const restated = (at: number) => ({ ...rows[at], line: { ...rows[at].line, status: rows[at].line.status === "cancelled" ? ("todo" as const) : ("cancelled" as const) } });
+    /** The list once the tasks `moved` have another status, drawn over it all. */
+    const after = (...moved: number[]) => [...moved.map(restated), ...without(...moved)];
+    const to = (now: typeof all, key: string) => rowToFocus(all, now, { key, staysPut: true });
+
+    it("is the row next to its old place once its status took it elsewhere, and its own for any other act", () => {
+      expect(to(after(0), first)).toBe(second);
+      expect(rowToFocus(all, after(0), { key: first })).toBe(first);
+      expect(to(after(rows.length - 1), last)).toBe(rows[rows.length - 2].key);
+    });
+
+    it("is its own while it only shifted", () => {
+      expect(to(without(0), second)).toBe(second);
+      expect(to([...without(1), rows[1]], second)).toBe(second);
+      // Another status, and the place it had: in a tree, an only subtask.
+      expect(to(all.map((item) => (item.key === second ? restated(1) : item)), second)).toBe(second);
+    });
+
+    it("is no row of its own branch, which went with it, while there is another", () => {
+      const tree = ([0, 1, 2, 0] as const).map((level, at) => ({ ...rows[at], branch: { level, lead: null } }));
+      const [parent, child, deep, other] = tree;
+      const moved = { ...restated(0), branch: parent.branch };
+      const near = (before: typeof all, now: typeof all) => rowToFocus(before, now, { key: first, staysPut: true });
+      expect(near(tree, [other, moved, child, deep])).toBe(other.key);
+      expect(near([other, parent, child, deep], [moved, child, deep, other])).toBe(other.key);
+      expect(near([all[0], parent, child], [moved, child])).toBe(child.key);
+    });
+
+    it("is no neighbour that went elsewhere too, while another stayed", () => {
+      expect(to(after(0, 1), first)).toBe(third);
+      expect(to(after(...rows.keys()), first)).toBe(second);
+      expect(rowToFocus([rows[0]], [all[0], restated(0)], { key: first, staysPut: true })).toBe(first);
+    });
   });
 
   it("is none in a list with no rows, or for a task never in it", () => {
-    expect(rowToFocus(all, all.filter((item) => item.kind === "head"), first)).toBeNull();
-    expect(rowToFocus(all, all, "task-999")).toBeNull();
+    expect(rowToFocus(all, all.filter((item) => item.kind === "head"), { key: first })).toBeNull();
+    expect(rowToFocus(all, all, { key: "task-999" })).toBeNull();
   });
 });
 

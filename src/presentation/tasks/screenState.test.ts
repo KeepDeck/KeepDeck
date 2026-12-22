@@ -191,7 +191,7 @@ describe("screenState", () => {
 
   it("a task handed over closes the card it was asked from, or the window of the one found, and nothing the person has gone on to", () => {
     const card = { type: "transferred", id: "task-4", from: "card" } as const;
-    expect(screenReducer(open, { ...card, open: "task-4" }, null)).toMatchObject({ focus: null, focusOn: { at: "row", key: "task-4" } });
+    expect(screenReducer(open, { ...card, open: "task-4" }, null)).toMatchObject({ focus: null, focusOn: { at: "row", key: "task-4", staysPut: true } });
     expect(screenReducer(open, { ...card, open: "task-2" }, null)).toEqual({ state: open });
     const over = (id: string, layer: CardLayer | null): ScreenState => ({ ...open, layer: { task: null, layer: { kind: "found", id, layer }, back: "ship" } });
     const found = { type: "transferred", id: "task-4", from: "found", open: "task-4" } as const;
@@ -226,7 +226,7 @@ describe("screenState", () => {
     const wide = screenReducer(form.state, { type: "escape", open: "task-1", layerOpen: false }, null);
     expect(wide).toEqual({ state: { ...open, composing: false, wide: false } });
     const detail = screenReducer(wide.state, { type: "escape", open: "task-1", layerOpen: false }, null);
-    expect(detail).toEqual({ state: wide.state, focus: null, focusOn: { at: "row", key: "task-1" } });
+    expect(detail).toEqual({ state: wide.state, focus: null, focusOn: { at: "row", key: "task-1", staysPut: true } });
     expect(screenReducer(detail.state, { type: "escape", open: null, layerOpen: false }, null)).toEqual({ state: detail.state, closeDialog: true });
   });
 
@@ -483,7 +483,7 @@ describe("screenState", () => {
       { what: "the open row put away", action: { type: "row", id: "task-1", open: "task-1" }, goes: { at: "row", key: "task-1" } },
       { what: "a walk from inside the card", action: { type: "row", id: "task-2", open: null, from: "card" }, goes: { at: "card", id: "task-2" } },
       { what: "a link in the card", action: { type: "follow", from: "task-1", to: { id: "task-2", uid: "uid-2" } }, goes: { at: "card", id: "task-2" } },
-      { what: "the card closed", action: { type: "close", open: "task-1" }, goes: { at: "row", key: "task-1" } },
+      { what: "the card closed", action: { type: "close", open: "task-1" }, goes: { at: "row", key: "task-1", staysPut: true } },
       { what: "a close with no card", action: { type: "close", open: null }, goes: { at: "list" } },
       { what: "the form left", action: { type: "leaveCompose" }, goes: { at: "list" } },
       { what: "a window closed", action: { type: "closeLayer" }, goes: { at: "opener" } },

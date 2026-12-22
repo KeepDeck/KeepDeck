@@ -38,6 +38,7 @@ export interface TaskRowView {
    * list, and for a task under an epic, whose row says it. */
   team: string | null;
   title: string;
+  status: TaskStatus;
   /** What the search found of it, while the list is narrowed by a text. */
   found: RowFound | null;
   priority: PriorityMarkView | null;
@@ -210,6 +211,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     teamId: task.teamId,
     team: over && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
     title: task.title,
+    status: task.status,
     found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),
     className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
