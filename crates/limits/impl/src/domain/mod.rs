@@ -3,8 +3,14 @@
 //!
 //! - [`reading`] — a limit window, a reading of it, and a day's highest;
 //! - [`peaks`] — the machine that keeps every day's highest for good;
+//! - [`window`] — where a window lies on the calendar;
+//! - [`series`] — its readings over time, and where one run of it ends;
+//! - [`forecast`] — whether it lasts until its reset;
 //! - [`port`] — what the limits need from the world.
 
+pub mod forecast;
 pub mod peaks;
 pub mod port;
 pub mod reading;
+pub mod series;
+pub mod window;
