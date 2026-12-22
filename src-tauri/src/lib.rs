@@ -2,6 +2,7 @@ mod agents;
 mod apps;
 mod arrangement;
 mod asker;
+mod banners;
 mod app_updater;
 mod artifacts;
 mod bridge;
@@ -435,6 +436,7 @@ fn compose<R: tauri::Runtime>(
         .invoke_handler(tauri::generate_handler![
             app_info,
             menu::menu_show_tasks,
+            banners::banner_show,
             pointer::pointer_in_window,
             pointer::pointer_on_window,
             pointer::double_click_interval,
