@@ -28,3 +28,5 @@ members = [
     "crates/usage/impl",
     "crates/keepdeck-voice",
 ]
+# A released build's code, to test against: nobody may change it.
+exclude = ["crates/usage/impl/tests/release-0.38.9/crates/keepdeck-usage"]

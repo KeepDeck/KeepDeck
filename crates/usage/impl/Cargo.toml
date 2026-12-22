@@ -14,4 +14,6 @@ serde_json = "1"
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
+# The build users have, for stores it made and stores it goes on booking into.
+keepdeck-usage-0-38-9 = { path = "tests/release-0.38.9/crates/keepdeck-usage" }
 tempfile = "3"

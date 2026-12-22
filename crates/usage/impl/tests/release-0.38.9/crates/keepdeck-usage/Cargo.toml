@@ -1,0 +1,20 @@
+# The usage ledger as release 0.38.9 shipped it, to test against: what it
+# wrote, and that it still opens and books into what we write. Everything
+# under this folder is unchanged from commit d48a8e7fb, compare with
+#   git show d48a8e7fb:<path>
+# but for this file: the package has a name of its own, and its integration
+# tests stayed behind. Only this manifest may change, never a rule.
+[package]
+name = "keepdeck-usage-0-38-9"
+version = "0.1.0"
+edition = "2021"
+description = "The usage ledger as release 0.38.9 shipped it: a fixture for tests, never shipped."
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

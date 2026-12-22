@@ -3382,10 +3382,20 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
  "keepdeck-purity",
+ "keepdeck-usage-0-38-9",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "keepdeck-usage-0-38-9"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
