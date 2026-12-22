@@ -445,6 +445,20 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(menuOf("task-1"));
   });
 
+  it("leaves the keyboard alone when the title's field is left by a press", async () => {
+    focus = on("task-1");
+    await shown(shownAt(1, 9));
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Rename").click());
+    await flush();
+    // As a press elsewhere does it: the field is left before what was
+    // pressed has the focus.
+    act(() => present(document.querySelector<HTMLElement>("textarea.tasks__detail-title-edit"), "the title's field").blur());
+    await flush();
+    expect(document.querySelector("textarea.tasks__detail-title-edit")).toBeNull();
+    expect(document.activeElement).not.toBe(menuOf("task-1"));
+  });
+
   it("keeps the keys in an open picker: K leaves the open task, Escape the form and its draft", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));

@@ -188,12 +188,10 @@ export function TaskDetail({
     });
   });
   // Its field left by a key goes from the page with the keyboard: back to the
-  // menu Rename is in. Left by a press, the press has said where to.
+  // menu Rename is in.
   useLayoutEffect(() => {
-    if (rename.editing === null && document.activeElement === document.body) {
-      card.current?.querySelector<HTMLElement>(".tasks__detail-menu button")?.focus(BY_KEY);
-    }
-  }, [rename.editing]);
+    if (rename.leftByKey > 0) card.current?.querySelector<HTMLElement>(".tasks__detail-menu button")?.focus(BY_KEY);
+  }, [rename.leftByKey]);
   const actionOf: Record<TaskAction["id"], () => void> = {
     "copy-id": () => onCopyId(view.id),
     rename: () => rename.start(view.id, view.title),

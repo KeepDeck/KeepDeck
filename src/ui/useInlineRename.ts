@@ -19,6 +19,11 @@ export interface InlineRename {
    * and when it is asked for again. 0 for one opened again by a refusal that
    * came after the person went on to type elsewhere. */
   focus: number;
+  /** Another number each time a key ended the edit, Enter or Escape: the
+   * keyboard goes from the page with the field, and the widget gives it a
+   * place. 0 until one has. Left by a press or by Tab, the keyboard is
+   * already on its way to somewhere else. */
+  leftByKey: number;
   /** The editable input's behavior: controlled value, blur/Enter commit,
    * Escape cancels without committing. Blur needs the node so it can tell a
    * user leaving the field from a modal layer taking the keyboard. */
@@ -72,6 +77,7 @@ export function useInlineRename(
   /** The name the field was opened again on, refused; null for a new edit. */
   const [refused, setRefused] = useState<string | null>(null);
   const [focus, setFocus] = useState(0);
+  const [leftByKey, setLeftByKey] = useState(0);
 
   // A surface that may no longer hold the keyboard must not be left with an
   // edit in flight. A modal layer blurs the field itself, but a covering dock
@@ -91,6 +97,7 @@ export function useInlineRename(
   return {
     editing,
     focus,
+    leftByKey,
     start(key, current, from) {
       const takes = from === undefined || !isTypingTarget(document.activeElement);
       setFocus((last) => (takes ? last + 1 : 0));
@@ -113,12 +120,15 @@ export function useInlineRename(
       onKeyDown: (event) => {
         if (event.key === "Enter") {
           // A composing IME's Enter picks its candidate: the name is not done.
-          if (!event.nativeEvent?.isComposing) commitDraft();
+          if (event.nativeEvent?.isComposing) return;
+          commitDraft();
+          setLeftByKey((last) => last + 1);
         } else if (event.key === "Escape") {
           // The field's own Escape — it ends the edit, and goes no further:
           // the dialog around it keeps its own (its layer is not the field's).
           event.stopPropagation?.();
           setEditing(null);
+          setLeftByKey((last) => last + 1);
         }
       },
     },
