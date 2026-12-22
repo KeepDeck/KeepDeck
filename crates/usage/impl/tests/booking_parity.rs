@@ -2,8 +2,10 @@
 //! batches leave the same rows in both files, and the machine's memory is
 //! what a fresh start reads.
 //!
-//! In one thing they differ on purpose, and no batch here has it: of a total
-//! that did not grow 0.38.9 moves the date, and so counts calls twice.
+//! What running totals book differs on purpose: 0.38.9 counts a call twice
+//! that comes later than the total that holds it, or beside a total read
+//! again. Only claude reports totals, so of its sessions only what they are
+//! and their calls are compared here.
 
 mod support;
 
@@ -31,6 +33,9 @@ const DAY: f64 = 24.0 * HOUR;
 /// When the store was made: later than any shipped price history ends, so
 /// that the prices below stay in the journal.
 const MADE: f64 = 4_000_000_000_000.0;
+
+/// The one agent that reports running totals.
+const TOTALS: &str = "claude";
 
 /// Numbers in an order that is the same on every run, and how large the last
 /// total drawn from them was.
@@ -129,6 +134,7 @@ fn prices() -> Vec<PriceRow> {
 /// pools, so that they come again, grow, shrink, and turn up in two sessions.
 fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     let ago = |draw: &mut Draw| draw.of(&[0.0, 1.0, MINUTE, 20.0 * MINUTE, 7.0 * HOUR, 5.0 * DAY, 89.9 * DAY, 91.0 * DAY]) + draw.below(30) as f64 * 1_000.0;
+    let agent = draw.of(&[TOTALS, "codex"]);
     let calls = (0..=draw.below(6))
         .map(|_| {
             let model = draw.of(&["opus", "haiku"]);
@@ -143,7 +149,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
                 reasoning: amount(draw),
             };
             let began = draw.of(&[MADE - HOUR, MADE + MINUTE, MADE + DAY, now - 30_000.0, now - 95.0 * DAY]);
-            let tally = draw.one_in(3).then_some(Tally { began });
+            let tally = (agent == TOTALS && draw.one_in(3)).then_some(Tally { began });
             if tally.is_some() {
                 // A total outgrows single calls, and every one before it.
                 let more = 1.0 + draw.below(12) as f64;
@@ -162,7 +168,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
         })
         .collect();
     let batch = Batch {
-        agent: draw.of(&["claude", "codex"]).into(),
+        agent: agent.into(),
         session: draw.of(&["s1", "s2", "s3"]).into(),
         place: place(&format!("pane-{}", draw.below(3))),
         captured_at: now,
@@ -194,7 +200,7 @@ fn shown(path: &Path, now: f64) -> Vec<older::LedgerRow> {
 /// where every row has a price.
 fn served(rows: &impl Serialize) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
     let mut sums = BTreeMap::new();
-    for row in serde_json::to_value(rows).unwrap().as_array().unwrap() {
+    for row in serde_json::to_value(rows).unwrap().as_array().unwrap().iter().filter(|row| row["agent"] != TOTALS) {
         let quarter = (row["occurredAt"].as_f64().unwrap() / BUCKET_MS).floor();
         let key = format!("{} {} {} {quarter}", row["agent"], row["sessionId"], row["model"]);
         let sum = sums.entry(key).or_insert((TokenCounts::default(), 0, 0, Some(0.0)));
@@ -230,9 +236,14 @@ fn raw_from(now: f64) -> f64 {
 }
 
 /// Of rows that differ it tells how many and where, never what they say: a
-/// store may be somebody's own.
+/// store may be somebody's own. What totals book is left out.
 fn same_rows(older: &Path, ours: &Path, events: f64) {
-    let (older, ours) = (stored(older, events), stored(ours, events));
+    let (mut older, mut ours) = (stored(older, events), stored(ours, events));
+    for (table, rows) in older.iter_mut().chain(&mut ours) {
+        if ["event", "bucket", "tally"].contains(table) {
+            rows.retain(|row| !row.split(' ').take(2).any(|word| word == TOTALS));
+        }
+    }
     for (table, rows) in &older {
         let differ = rows.iter().zip(&ours[table]).filter(|(a, b)| a != b).count();
         println!("{table}: {} rows, {differ} differ", rows.len());
@@ -268,7 +279,8 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
         now += draw.of(&[250.0, 2_000.0, MINUTE, HOUR]);
         let (batch, _) = drawn(&mut draw, now);
         let session = &sessions[draw.below(sessions.len() as u64) as usize];
-        let batch = Batch { agent: session.agent.clone(), session: session.id.clone(), ..batch };
+        let mut batch = Batch { agent: session.agent.clone(), session: session.id.clone(), ..batch };
+        batch.calls.retain(|call| call.tally.is_none() || session.agent == TOTALS);
         store.book(&sent(&batch, now), now).unwrap();
         app.batch(batch).await;
     }

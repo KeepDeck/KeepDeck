@@ -27,8 +27,16 @@
 //!   that its write had landed.
 //! - A FULL DISK IS THE STORE'S TROUBLE, and never counts against a batch.
 //! - THAT ANOTHER BUILD BOOKED IS NOT FORGOTTEN before the recount it asks
-//!   for has landed: until then no write touches the sum that tells it.
+//!   for has landed: until then no write touches the sum that tells it. The
+//!   amounts of the running totals' accounts are no longer true then: they
+//!   are worked out anew as they are asked for, and a batch with a total
+//!   waits for the recount.
+//! - WHERE THE STORE COULD NOT BE BROUGHT TO THIS BUILD, accounts change in
+//!   memory only. Every batch then takes the sum away, so that the next start
+//!   works them out anew.
 
+#[cfg(test)]
+pub(crate) mod disk;
 #[cfg(test)]
 mod tests;
 
@@ -38,9 +46,11 @@ use std::time::Duration;
 
 use keepdeck_fsm::{to, Next, Owed};
 
-use super::booking::{decide, Batch, Changes, Facts, Needs, Since, HORIZON_MS};
+use super::booking::account::{Account, Amounts};
+use super::booking::{decide, Batch, Changes, Facts, Held, Needs, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
+use super::key::Key;
 use super::model::Place;
 use super::pricing::{Journal, PriceRow};
 
@@ -108,6 +118,14 @@ pub struct Spent {
     pub first_seen: f64,
     pub newest_call: Option<f64>,
     pub buckets: BTreeMap<Slot, Bucket>,
+    /// Of its running totals.
+    pub accounts: BTreeMap<Key, Account>,
+}
+
+impl Spent {
+    fn seen(first_seen: f64) -> Spent {
+        Spent { first_seen, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new() }
+    }
 }
 
 /// What the store holds, all of one moment.
@@ -137,6 +155,43 @@ impl Contents {
     fn counted(&self) -> i64 {
         let booked: i64 = self.sessions.values().flat_map(|spent| spent.buckets.values()).map(|bucket| bucket.count).sum();
         booked + self.unreadable.values().sum::<i64>()
+    }
+
+    /// Whether nobody but us booked since our last write.
+    pub fn agrees(&self) -> bool {
+        self.count_sum == Some(self.counted())
+    }
+
+    /// Keep of each account the amounts `which` lets stand.
+    fn keep_amounts(&mut self, which: impl Fn(&Account) -> Option<Amounts>) {
+        for spent in self.sessions.values_mut() {
+            if spent.accounts.values().any(|account| account.amounts != which(account)) {
+                for account in Arc::make_mut(spent).accounts.values_mut() {
+                    account.amounts = which(account);
+                }
+            }
+        }
+    }
+
+    /// Loaded: amounts are true only where nobody else booked, and their
+    /// total is as we left it.
+    pub fn checked(mut self) -> Contents {
+        let agrees = self.agrees();
+        self.keep_amounts(|account| account.checked().filter(|_| agrees));
+        self
+    }
+
+    /// What a batch of `session` is decided on; none of one never seen.
+    pub fn held(&self, session: &Session) -> Option<Held<'_>> {
+        let spent = self.sessions.get(session)?;
+        let others = self.sessions.iter().filter(|(other, _)| *other != session);
+        Some(Held {
+            since: Since { first_seen: spent.first_seen, totals: self.totals_since },
+            buckets: &spent.buckets,
+            unreadable: self.unreadable.keys().filter(|(of, _)| of == session).map(|(_, slot)| slot).collect(),
+            accounts: &spent.accounts,
+            elsewhere: others.flat_map(|(_, spent)| spent.accounts.values()).map(|account| account.began).collect(),
+        })
     }
 
     /// Whether every row reads the same in both, told without reading them:
@@ -197,6 +252,18 @@ pub enum NoBackup {
     /// The copy was made and is not the same.
     Unsound,
     Refused { why: String },
+}
+
+/// What a write does to the sum of all buckets' counts that is kept beside
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountSum {
+    Set(i64),
+    /// It stays, and goes on telling that another build booked.
+    Leave,
+    /// Nothing tells how things stand any more: the next start works out anew
+    /// what it can.
+    Remove,
 }
 
 /// A caller waiting for an answer, by a number of its own.
@@ -306,7 +373,7 @@ struct Flight {
 enum Step {
     Facts { number: u64, session: Session, needs: Arc<Needs> },
     /// A batch's write, or a chore's.
-    Write { of: Origin, write: Arc<Write>, count_sum: Option<i64> },
+    Write { of: Origin, write: Arc<Write>, count_sum: CountSum },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -435,9 +502,8 @@ pub enum Effect {
     Prepare { ticket: u64 },
     Load { ticket: u64 },
     ReadFacts { ticket: u64, session: Session, needs: Arc<Needs> },
-    /// Write it if the store is still at `mark`, with `count_sum` as the sum
-    /// of all buckets' counts; without one, the sum stays as it is.
-    Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: Option<i64> },
+    /// Write it if the store is still at `mark`.
+    Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: CountSum },
     /// The answer to [`Event::ReadAgain`], unix ms.
     ReadFrom { ask: Ask, at: f64 },
 }
@@ -463,7 +529,9 @@ impl State {
         if self.trouble.is_some() {
             return self.queue.len();
         }
-        let failed: BTreeSet<Session> = self.queue.iter().filter(|waiting| waiting.failed()).map(|waiting| Session::of(&waiting.batch)).collect();
+        let recount_failed = matches!(self.turns.get(&Chore::Recount), Some(Turn::Rest(_) | Turn::OnceMore));
+        let failed = |waiting: &&Waiting| waiting.failed() || (recount_failed && self.waits_for_the_recount(&waiting.batch));
+        let failed: BTreeSet<Session> = self.queue.iter().filter(failed).map(|waiting| Session::of(&waiting.batch)).collect();
         self.queue.iter().filter(|waiting| failed.contains(&Session::of(&waiting.batch))).count()
     }
 
@@ -508,10 +576,27 @@ impl State {
         self.sights.iter().filter(missing).map(|(session, at)| (session.clone(), *at)).collect()
     }
 
-    /// The sum of all counts once a write leaves `counted` of them; none
-    /// while a recount is owed.
-    fn sum(&self, counted: i64) -> Option<i64> {
-        (!self.recount).then_some(counted)
+    /// What becomes of the sum of all counts with a write that leaves
+    /// `counted` of them.
+    fn sum(&self, counted: i64) -> CountSum {
+        match self.recount || self.limited.is_some() {
+            true => CountSum::Leave,
+            false => CountSum::Set(counted),
+        }
+    }
+
+    /// The same, for a write of a batch.
+    fn sum_of_a_batch(&self, counted: i64) -> CountSum {
+        match self.limited {
+            Some(_) => CountSum::Remove,
+            None => self.sum(counted),
+        }
+    }
+
+    /// A total is set against what was booked, and that is not sure until
+    /// the recount is done.
+    fn waits_for_the_recount(&self, batch: &Batch) -> bool {
+        self.recount && batch.has_total()
     }
 
     fn chore(&self, chore: Chore, contents: &Contents) -> Option<Write> {
@@ -534,15 +619,15 @@ impl State {
             }
             if let Some(write) = self.chore(chore, contents) {
                 let count_sum = match write {
-                    Write::Recount => Some(contents.counted()),
+                    Write::Recount => CountSum::Set(contents.counted()),
                     Write::SetBucketsAside(_) => self.sum(contents.counted() - contents.unreadable.values().sum::<i64>()),
                     _ => self.sum(contents.counted()),
                 };
                 return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum });
             }
         }
-        // The later batches of a session wait behind one that waits: a total
-        // booked ahead of its calls would count them.
+        // The later batches of a session wait behind one that waits: each is
+        // decided on what the ones before it left.
         let mut behind: BTreeSet<Session> = self.unkept(contents).into_keys().collect();
         for waiting in &self.queue {
             let session = Session::of(&waiting.batch);
@@ -550,13 +635,14 @@ impl State {
                 continue;
             }
             match waiting.turn {
-                Turn::Try(_) | Turn::OnceMore | Turn::LastLook if !waiting.stuck => {
-                    let needs = Arc::new(Needs::of(&waiting.batch));
+                Turn::Try(_) | Turn::OnceMore | Turn::LastLook if !waiting.stuck && !self.waits_for_the_recount(&waiting.batch) => {
+                    let Some(held) = contents.held(&session) else { continue };
+                    let needs = Arc::new(Needs::of(&waiting.batch, &held));
                     return Some(Step::Facts { number: waiting.number, session, needs });
                 }
                 Turn::Aside => {
                     let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
-                    return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: self.sum(contents.counted()) });
+                    return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: self.sum_of_a_batch(contents.counted()) });
                 }
                 Turn::Gathering(_) | Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
                     behind.insert(session);
@@ -616,15 +702,15 @@ impl State {
         let batch = self.queue[at].batch.clone();
         let session = Session::of(&batch);
         let Some(contents) = &self.contents else { return };
-        let Some(spent) = contents.sessions.get(&session) else { return };
-        let since = Since { first_seen: spent.first_seen, totals: contents.totals_since };
-        let changes = decide(&batch, since, facts, &contents.journal);
-        if changes == Changes::default() {
-            self.queue.remove(at);
+        let Some(held) = contents.held(&session) else { return };
+        let changes = decide(&batch, &held, facts, &contents.journal);
+        let last_look = self.queue[at].turn == Turn::LastLook;
+        if last_look && changes.tell_something() {
+            self.queue[at].turn = Turn::Aside;
             return;
         }
-        if self.queue[at].turn == Turn::LastLook {
-            self.queue[at].turn = Turn::Aside;
+        if last_look || changes == Changes::default() {
+            self.queue.remove(at);
             return;
         }
         let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
@@ -634,17 +720,17 @@ impl State {
                 self.queue[at].stuck = true;
                 return;
             }
-            let bucket = Bucket::with(buckets.get(&slot).or_else(|| spent.buckets.get(&slot)), entry, &batch.place);
+            let bucket = Bucket::with(buckets.get(&slot).or_else(|| held.buckets.get(&slot)), entry, &batch.place);
             buckets.insert(slot, bucket);
         }
-        let count_sum = self.sum(contents.counted() + changes.entries.len() as i64);
+        let count_sum = self.sum_of_a_batch(contents.counted() + changes.entries.len() as i64);
         let booking = Booking { session, place: batch.place.clone(), captured_at: batch.captured_at, changes, buckets };
         let step = Step::Write { of: Origin::Batch(number), write: Arc::new(Write::Book(Box::new(booking))), count_sum };
         self.flight = Some(Flight { ticket: self.ticket(), step });
     }
 
     /// The write landed: memory follows the store.
-    fn landed(&mut self, of: Origin, write: &Write, count_sum: Option<i64>) {
+    fn landed(&mut self, of: Origin, write: &Write, count_sum: CountSum) {
         match of {
             Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
             Origin::Chore(chore) => {
@@ -652,12 +738,15 @@ impl State {
             }
         }
         let Some(contents) = &mut self.contents else { return };
-        contents.count_sum = count_sum.or(contents.count_sum);
+        contents.count_sum = match count_sum {
+            CountSum::Set(sum) => Some(sum),
+            CountSum::Leave => contents.count_sum,
+            CountSum::Remove => None,
+        };
         match write {
             Write::Seen(seen) => {
                 for (session, at) in seen {
-                    let new = || Arc::new(Spent { first_seen: *at, newest_call: None, buckets: BTreeMap::new() });
-                    contents.sessions.entry(session.clone()).or_insert_with(new);
+                    contents.sessions.entry(session.clone()).or_insert_with(|| Arc::new(Spent::seen(*at)));
                 }
             }
             Write::Book(booking) => {
@@ -665,6 +754,7 @@ impl State {
                     let newest = booking.changes.calls.iter().filter(|call| call.ours).map(|call| call.at).reduce(f64::max);
                     spent.newest_call = [spent.newest_call, newest].into_iter().flatten().reduce(f64::max);
                     spent.buckets.extend(booking.buckets.clone());
+                    spent.accounts.extend(booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())));
                 }
                 let before = ((booking.captured_at - EVENTS_MS) / BUCKET_MS).floor() * BUCKET_MS;
                 if before > self.pruned {
@@ -679,7 +769,10 @@ impl State {
                     waiting.stuck = false;
                 }
             }
-            Write::Recount => self.recount = false,
+            Write::Recount => {
+                self.recount = false;
+                contents.keep_amounts(|_| None);
+            }
             Write::Prices { rows, looked } => {
                 contents.journal = Arc::new(contents.journal.with(rows));
                 contents.catalogue = looked.clone();
@@ -740,14 +833,14 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             for (session, at) in &mut next.sights {
                 *at = contents.sessions.get(session).map_or(*at, |spent| spent.first_seen);
             }
-            next.recount = contents.count_sum != Some(contents.counted());
+            next.recount = next.limited.is_none() && !contents.agrees();
             for waiting in &mut next.queue {
                 waiting.stuck = false;
             }
             // A write that landed unheard is owed no more.
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
-            next.contents = Some(*contents);
+            next.contents = Some(contents.checked());
         }
         Event::NotLoaded { ticket, trouble } if matches!(state.store, Store::Preparing { ticket: at } | Store::Loading { ticket: at } if at == ticket) => {
             next.unusable(trouble);

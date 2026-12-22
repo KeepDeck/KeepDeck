@@ -1,37 +1,7 @@
+use super::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
 use super::*;
-use crate::domain::booking::{Kept, KnownCall, KnownTotal, SessionCall, TotalFacts};
-use crate::domain::key::Key;
-use crate::domain::model::{CallTokens, Tally, TokenCounts, UsageCall};
+use crate::domain::model::UsageCall;
 use keepdeck_fsm::Work;
-
-const MINUTE: f64 = 60_000.0;
-/// When the store began to keep totals.
-const MADE: f64 = 1_000.0 * 24.0 * 60.0 * MINUTE;
-
-fn session(id: &str) -> Session {
-    Session { agent: "claude".into(), id: id.into() }
-}
-
-fn place() -> Place {
-    Place {
-        workspace_id: "ws".into(),
-        workspace_name: "Workspace".into(),
-        workspace_cwd: "/w".into(),
-        pane_id: "pane-1".into(),
-        pane_name: "claude".into(),
-        worktree: None,
-        team: None,
-    }
-}
-
-fn call(id: &str, at: f64, output: f64) -> UsageCall {
-    let tokens = CallTokens { output, ..CallTokens::default() };
-    UsageCall { id: id.into(), at, provider: "anthropic".into(), model: "opus".into(), mode: None, tokens, tally: None }
-}
-
-fn total(at: f64, began: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began }), ..call("total", at, output) }
-}
 
 fn batch(id: &str, at: f64, calls: Vec<UsageCall>) -> Event {
     Event::Arrived(Box::new(Batch { agent: "claude".into(), session: id.into(), place: place(), captured_at: at, calls }))
@@ -39,136 +9,6 @@ fn batch(id: &str, at: f64, calls: Vec<UsageCall>) -> Event {
 
 fn refused() -> Trouble {
     Trouble { code: TroubleCode::Refused, why: "disk I/O error".into() }
-}
-
-type Remembered = (Session, f64, String, TokenCounts);
-
-/// The store as it lies on disk: it takes a write whole, and only at the
-/// mark it was decided on.
-#[derive(Clone, Debug, Default)]
-struct Disk {
-    revision: i64,
-    version: i64,
-    seen: BTreeMap<Session, f64>,
-    calls: BTreeMap<Key, Remembered>,
-    totals: BTreeMap<Key, (Session, f64, KnownTotal)>,
-    buckets: BTreeMap<(Session, Slot), Bucket>,
-    unreadable: BTreeMap<(Session, Slot), i64>,
-    count_sum: Option<i64>,
-    aside: Vec<Arc<Batch>>,
-    rows_aside: u64,
-    journal: Journal,
-    looked: Looked,
-    pruned: Vec<f64>,
-}
-
-impl Disk {
-    fn mark(&self) -> Mark {
-        Mark { revision: self.revision, version: self.version }
-    }
-
-    fn contents(&self) -> Contents {
-        let spent = |session: &Session, first_seen: f64| Spent {
-            first_seen,
-            newest_call: self.calls.values().filter(|call| call.0 == *session).map(|call| call.1).reduce(f64::max),
-            buckets: self.buckets.iter().filter(|((of, _), _)| of == session).map(|((_, slot), bucket)| (slot.clone(), bucket.clone())).collect(),
-        };
-        Contents {
-            sessions: self.seen.iter().map(|(session, at)| (session.clone(), Arc::new(spent(session, *at)))).collect(),
-            unreadable: self.unreadable.clone(),
-            count_sum: self.count_sum,
-            journal: Arc::new(self.journal.clone()),
-            catalogue: self.looked.clone(),
-            totals_since: MADE,
-            per_model_since: None,
-            complete: true,
-            held_back: self.aside.len() as u64 + self.rows_aside,
-        }
-    }
-
-    fn facts(&self, session: &Session, needs: &Needs) -> Facts {
-        let known = |key: &Key| {
-            let (of, at, model, tokens) = self.calls.get(key)?;
-            Some((*key, Kept::Whole(KnownCall { ours: of == session, at: *at, model: Some(model.clone()), tokens: tokens.clone() })))
-        };
-        let mut facts = Facts { calls: needs.calls.iter().filter_map(known).collect(), ..Facts::default() };
-        for need in &needs.totals {
-            let last = self.totals.get(&need.key).map(|(_, _, last)| last.clone());
-            let from = last.as_ref().map_or(need.from, |last| last.at);
-            for (key, (of, at, model, tokens)) in &self.calls {
-                if of == session && *model == need.model && *at > from {
-                    facts.session_calls.push(SessionCall { key: *key, at: *at, model: model.clone(), tokens: Kept::Whole(tokens.clone()) });
-                }
-            }
-            let inherited = self.totals.values().any(|(of, began, _)| of != session && *began == need.began);
-            facts.totals.insert(need.key, TotalFacts { last: last.map(Kept::Whole), inherited });
-        }
-        facts
-    }
-
-    /// Whether the write landed.
-    fn write(&mut self, mark: Mark, write: &Write, count_sum: Option<i64>) -> bool {
-        if mark != self.mark() {
-            return false;
-        }
-        self.revision += 1;
-        self.count_sum = count_sum.or(self.count_sum);
-        match write {
-            Write::Seen(seen) => {
-                for (session, at) in seen {
-                    self.seen.entry(session.clone()).or_insert(*at);
-                }
-            }
-            Write::Book(booking) => {
-                for call in &booking.changes.calls {
-                    let new = (booking.session.clone(), call.at, call.model.clone(), call.tokens.clone());
-                    self.calls.entry(call.key).and_modify(|held| held.3 = call.tokens.clone()).or_insert(new);
-                }
-                for total in &booking.changes.totals {
-                    self.totals.insert(total.key, (booking.session.clone(), total.began, total.last.clone()));
-                }
-                for (slot, bucket) in &booking.buckets {
-                    self.buckets.insert((booking.session.clone(), slot.clone()), bucket.clone());
-                }
-            }
-            Write::SetBatchAside(batch) => self.aside.push(batch.clone()),
-            Write::SetBucketsAside(slots) => {
-                self.unreadable.retain(|at, _| !slots.contains(at));
-                self.rows_aside += slots.len() as u64;
-            }
-            Write::Recount => {}
-            Write::Prices { rows, looked } => {
-                self.journal = self.journal.with(rows);
-                self.looked = looked.clone();
-            }
-            Write::Prune { before } => self.pruned.push(*before),
-        }
-        true
-    }
-
-    /// A build that knows neither the revision nor the sum books a call.
-    fn older_build_books(&mut self, id: &str, call: &UsageCall) {
-        let session = session(id);
-        let first_seen = *self.seen.entry(session.clone()).or_insert(MADE);
-        let batch = Batch { agent: "claude".into(), session: id.into(), place: place(), captured_at: call.at, calls: vec![call.clone()] };
-        let facts = self.facts(&session, &Needs::of(&batch));
-        let changes = decide(&batch, Since { first_seen, totals: MADE }, &facts, &self.journal);
-        let mut buckets = BTreeMap::new();
-        for entry in &changes.entries {
-            let slot = Slot::of(entry);
-            buckets.insert(slot.clone(), Bucket::with(self.buckets.get(&(session.clone(), slot)), entry, &batch.place));
-        }
-        let revision = self.revision;
-        let booking = Booking { session, place: place(), captured_at: call.at, changes, buckets };
-        assert!(self.write(self.mark(), &Write::Book(Box::new(booking)), None));
-        self.revision = revision;
-        self.version += 1;
-    }
-
-    /// Output tokens booked for the session.
-    fn output(&self, id: &str) -> f64 {
-        self.buckets.iter().filter(|((of, _), _)| of.id == id).filter_map(|(_, bucket)| bucket.tokens.output).sum()
-    }
 }
 
 /// The machine as the runtime runs it: work begins once, when it is first
@@ -290,7 +130,14 @@ impl Run {
     }
 
     fn matches(&self, disk: &Disk) {
-        assert_eq!(self.state.contents.as_ref(), Some(&disk.contents()), "memory is what a fresh load gives");
+        let owed = self.state.recount;
+        let as_loaded = |contents: &Contents| {
+            let mut contents = contents.clone();
+            // What is worked out while a recount is owed goes with it.
+            contents.keep_amounts(|account| account.amounts.filter(|_| !owed));
+            contents
+        };
+        assert_eq!(self.state.contents.as_ref().map(as_loaded), Some(as_loaded(&disk.contents())), "memory is what a fresh load gives");
     }
 }
 
@@ -901,8 +748,6 @@ fn read_from(run: &mut Run, id: &str, now: f64) -> Option<f64> {
     }
 }
 
-const DAY: f64 = 24.0 * 60.0 * MINUTE;
-
 /// A run after a restart, on what `disk` kept.
 fn restarted(disk: &mut Disk) -> Run {
     let mut run = Run::started();
@@ -1063,10 +908,12 @@ impl Draw {
 /// Agents write calls that grow, and totals over them; answers are lost,
 /// writes fail, another build books, the app is killed and starts again and
 /// reads the files from where the ledger says. In the end every call is
-/// booked once, at its last size, and what no call shows once beside them.
+/// booked once, at its last size, and what no call shows once beside them;
+/// less of that only where a recount met a total with the date of a call.
 #[test]
 fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
     let (mut lost, mut failed, mut restarts, mut foreign, mut rested, mut forgotten, mut whole) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut exact, mut waited) = (0, 0);
     for seed in 1..=400_u64 {
         let mut draw = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let (mut run, mut disk) = (Run::started(), Disk::default());
@@ -1203,9 +1050,17 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         for id in ids {
             // Only what a total reported is known of the hidden rest.
             let reported = files[id].iter().rposition(|call| call.tally.is_some()).map_or(0.0, |_| hidden[id]);
-            assert_eq!(disk.output(id), spent(&files[id]) + reported, "seed {seed}, session {id}");
+            let (booked, calls) = (disk.output(id), spent(&files[id]));
+            if disk.waited.contains(&session(id)) {
+                waited += 1;
+                assert!((calls..=calls + reported).contains(&booked), "seed {seed}, session {id}: {booked}, calls {calls}, hidden {reported}");
+            } else {
+                exact += 1;
+                assert_eq!(booked, calls + reported, "seed {seed}, session {id}");
+            }
         }
     }
     assert!(lost > 200 && failed > 200 && restarts > 200 && foreign > 200, "it did go wrong: {lost} {failed} {restarts} {foreign}");
     assert!(rested > 50 && forgotten > 20 && whole > 300, "tries were used up: {rested} {forgotten} {whole}");
+    assert!(exact > 200 && waited > 20, "both were met: {exact} {waited}");
 }

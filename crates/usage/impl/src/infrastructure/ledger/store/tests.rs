@@ -20,17 +20,21 @@ fn a_booking_is_loaded_again_as_it_was_written() {
     let mut store = seen(&path_in(&dir));
     let calls = vec![call("a", AT, 100.0), call("b", AT + 1.0, 10.0), total(AT, 130.0)];
     let (mark, write, sum) = decided(&store, &batch(calls));
-    let landed = store.write(mark, &write, Some(sum)).unwrap().unwrap();
+    let landed = store.write(mark, &write, sum).unwrap().unwrap();
     let Write::Book(booking) = &write else { unreachable!() };
     let (loaded, contents) = store.load().unwrap();
     assert_eq!(loaded, landed, "the mark it landed with is the store's");
     let spent = &contents.sessions[&session()];
     assert_eq!((&spent.buckets, spent.newest_call, contents.count_sum), (&booking.buckets, Some(AT + 1.0), Some(3)));
     assert_eq!(output(&contents), 130.0);
-    let facts = store.facts(&session(), &Needs::of(&batch(vec![call("a", AT, 100.0), total(AT, 130.0)]))).unwrap();
+    let written: BTreeMap<_, _> = booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())).collect();
+    assert_eq!((spent.accounts.len(), &spent.accounts), (1, &written));
+    let account = spent.accounts.values().next().unwrap();
+    let last = account.last.as_ref().unwrap();
+    assert_eq!((last.at, account.own_at, account.base_at), (AT + 1.0, AT, Some(MADE)), "its own date beside the later call's");
+    let again = batch(vec![call("a", AT, 100.0), total(AT, 130.0)]);
+    let facts = store.facts(&session(), &Needs::of(&again, &contents.held(&session()).unwrap())).unwrap();
     assert!(matches!(facts.calls.values().next(), Some(Kept::Whole(KnownCall { ours: true, at: AT, .. }))));
-    let Some(Kept::Whole(last)) = &facts.totals.values().next().unwrap().last else { panic!("{facts:?}") };
-    assert_eq!((last.at, last.own_at, last.base_at), (AT + 1.0, AT, Some(MADE)), "its own date beside the later call's");
 }
 
 #[test]
@@ -38,8 +42,8 @@ fn a_write_sent_twice_lands_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
     let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
-    assert!(store.write(mark, &write, Some(sum)).unwrap().is_some());
-    assert_eq!(store.write(mark, &write, Some(sum)), Ok(None));
+    assert!(store.write(mark, &write, sum).unwrap().is_some());
+    assert_eq!(store.write(mark, &write, sum), Ok(None));
     assert_eq!(output(&store.load().unwrap().1), 100.0);
 }
 
@@ -51,10 +55,10 @@ fn a_write_decided_before_another_connection_wrote_is_refused_whole() {
     let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
     let other = Connection::open(&path).unwrap();
     other.execute("INSERT INTO session (agent, session_id, first_seen) VALUES ('codex', 'x', 1)", []).unwrap();
-    assert_eq!(store.write(mark, &write, Some(sum)), Ok(None));
+    assert_eq!(store.write(mark, &write, sum), Ok(None));
     let (after, contents) = store.load().unwrap();
     assert_eq!((output(&contents), count(&other, "call"), contents.sessions.len()), (0.0, 0, 2));
-    assert!(store.write(after, &write, Some(sum)).unwrap().is_some());
+    assert!(store.write(after, &write, sum).unwrap().is_some());
 }
 
 thread_local! {
@@ -79,13 +83,13 @@ fn what_another_build_books_right_behind_our_commit_is_noticed() {
     let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
     BOOKED_AT_COMMIT.set(Some(path));
     store.conn.wal_hook(Some(another_build_books));
-    let landed = store.write(mark, &write, Some(sum)).unwrap().unwrap();
+    let landed = store.write(mark, &write, sum).unwrap().unwrap();
     store.conn.wal_hook(None);
     assert_eq!(BOOKED_AT_COMMIT.take(), None, "it did book");
-    assert_eq!(store.write(landed, &Write::Recount, None), Ok(None));
+    assert_eq!(store.write(landed, &Write::Recount, CountSum::Leave), Ok(None));
     let (after, contents) = store.load().unwrap();
     assert_eq!((output(&contents), contents.sessions.len()), (100.0, 2));
-    assert!(store.write(after, &Write::Recount, None).unwrap().is_some());
+    assert!(store.write(after, &Write::Recount, CountSum::Leave).unwrap().is_some());
 }
 
 #[test]
@@ -94,7 +98,7 @@ fn a_mark_holds_on_its_own_connection_only() {
     let path = path_in(&dir);
     let (mark, write, sum) = decided(&seen(&path), &batch(vec![call("a", AT, 100.0)]));
     let mut next = Store::open(&path, 2).unwrap();
-    assert_eq!(next.write(mark, &write, Some(sum)), Ok(None));
+    assert_eq!(next.write(mark, &write, sum), Ok(None));
 }
 
 #[test]
@@ -108,12 +112,12 @@ fn a_commit_that_is_refused_leaves_nothing_behind() {
     let (mark, write, sum) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
     let reader = Connection::open(&path).unwrap();
     reader.execute_batch("BEGIN; SELECT * FROM meta;").unwrap();
-    let held = store.write(mark, &write, Some(sum)).unwrap_err();
+    let held = store.write(mark, &write, sum).unwrap_err();
     assert!(matches!(super::super::trouble(held), Trouble { code: TroubleCode::Busy, .. }));
     let (after, contents) = store.load().unwrap();
     assert_eq!((after, output(&contents)), (mark, 0.0));
     reader.execute_batch("COMMIT").unwrap();
-    assert!(store.write(mark, &write, Some(sum)).unwrap().is_some());
+    assert!(store.write(mark, &write, sum).unwrap().is_some());
 }
 
 #[test]
@@ -124,7 +128,7 @@ fn a_full_disk_is_told_as_one_and_nothing_is_written() {
     store.conn.pragma_update(None, "max_page_count", pages).unwrap();
     let calls = (0..2_000).map(|n| call(&format!("call-{n}"), AT, 1.0)).collect();
     let (mark, write, sum) = decided(&store, &batch(calls));
-    let full = store.write(mark, &write, Some(sum)).unwrap_err();
+    let full = store.write(mark, &write, sum).unwrap_err();
     assert!(matches!(super::super::trouble(full), Trouble { code: TroubleCode::Full, .. }));
     assert_eq!(store.takes_writes(), Ok(()), "a small write still has room");
     assert_eq!((store.load().unwrap().0, output(&store.load().unwrap().1)), (mark, 0.0));
@@ -135,7 +139,7 @@ fn a_sum_that_is_not_told_stays_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
     let (mark, write, _) = decided(&store, &batch(vec![call("a", AT, 100.0)]));
-    store.write(mark, &write, None).unwrap().unwrap();
+    store.write(mark, &write, CountSum::Leave).unwrap().unwrap();
     assert_eq!(store.load().unwrap().1.count_sum, Some(0));
 }
 
@@ -150,11 +154,12 @@ fn what_cannot_be_read_hides_nothing_else_and_is_set_aside_as_it_stands() {
     assert_eq!((output(&contents), contents.count_sum), (7.0, Some(2)));
     let slots: Vec<_> = contents.unreadable.iter().map(|((session, slot), count)| (session.id.as_str(), slot.model.as_str(), *count)).collect();
     assert_eq!(slots, [("s", "anthropic/opus", 1)]);
-    let facts = store.facts(&session(), &Needs::of(&batch(vec![call("a", AT, 100.0)]))).unwrap();
+    let needs = Needs::of(&batch(vec![call("a", AT, 100.0)]), &contents.held(&session()).unwrap());
+    let facts = store.facts(&session(), &needs).unwrap();
     assert_eq!(facts.calls.values().collect::<Vec<_>>(), [&Kept::Unreadable]);
 
     let slots = contents.unreadable.into_keys().collect();
-    store.write(mark, &Write::SetBucketsAside(slots), Some(1)).unwrap().unwrap();
+    store.write(mark, &Write::SetBucketsAside(slots), CountSum::Set(1)).unwrap().unwrap();
     let (_, contents) = store.load().unwrap();
     assert_eq!((contents.unreadable.len(), contents.held_back, output(&contents)), (0, 1, 7.0));
     let raw: String = store.conn.query_row("SELECT raw FROM set_aside WHERE reason = 'bucket'", [], |r| r.get(0)).unwrap();
@@ -167,7 +172,7 @@ fn a_batch_set_aside_keeps_all_it_said() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::SetBatchAside(Arc::new(batch(vec![call("a", AT, 100.0), total(AT, 130.0)]))), Some(0)).unwrap().unwrap();
+    store.write(mark, &Write::SetBatchAside(Arc::new(batch(vec![call("a", AT, 100.0), total(AT, 130.0)]))), CountSum::Set(0)).unwrap().unwrap();
     let raw: String = store.conn.query_row("SELECT raw FROM set_aside WHERE reason = 'batch'", [], |r| r.get(0)).unwrap();
     let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!((raw["session"].as_str(), raw["calls"][1]["tally"]["began"].as_f64()), (Some("s"), Some(MADE)));
@@ -179,9 +184,10 @@ fn a_recount_empties_the_amounts_and_keeps_the_dates() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
     book(&mut store, vec![total(AT, 130.0)]);
-    store.conn.execute("UPDATE account SET level = '{}', unexplained = '{}', before_base = '{}'", []).unwrap();
+    let kept = "SELECT COUNT(*) FROM account WHERE level IS NOT NULL AND unexplained IS NOT NULL AND before_base IS NOT NULL";
+    assert_eq!(store.conn.query_row(kept, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::Recount, Some(5)).unwrap().unwrap();
+    store.write(mark, &Write::Recount, CountSum::Set(5)).unwrap().unwrap();
     let account = "SELECT level IS NULL AND unexplained IS NULL AND before_base IS NULL, base_at, own_at, model FROM account";
     let account: (bool, f64, f64, String) =
         store.conn.query_row(account, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
@@ -202,15 +208,15 @@ fn a_store_left_as_it_was_takes_every_write_but_setting_aside() {
     book(&mut store, vec![call("a", AT, 100.0), total(AT, 130.0)]);
     let (mark, contents) = store.load().unwrap();
     assert_eq!((output(&contents), contents.held_back), (130.0, 0));
-    let mark = store.write(mark, &Write::Recount, Some(2)).unwrap().unwrap();
-    let mark = store.write(mark, &Write::Prune { before: AT + 1.0 }, Some(2)).unwrap().unwrap();
+    let mark = store.write(mark, &Write::Recount, CountSum::Set(2)).unwrap().unwrap();
+    let mark = store.write(mark, &Write::Prune { before: AT + 1.0 }, CountSum::Set(2)).unwrap().unwrap();
     assert_eq!(count(&store.conn, "event"), 0);
     let looked = Looked { etag: Some("e".into()), at: Some(AT) };
-    store.write(mark, &Write::Prices { rows: Vec::new(), looked: looked.clone() }, Some(2)).unwrap().unwrap();
+    store.write(mark, &Write::Prices { rows: Vec::new(), looked: looked.clone() }, CountSum::Set(2)).unwrap().unwrap();
     assert_eq!(store.load().unwrap().1.catalogue, looked);
-    let facts = store.facts(&session(), &Needs::of(&batch(vec![total(AT, 130.0)]))).unwrap();
-    let Some(Kept::Whole(last)) = &facts.totals.values().next().unwrap().last else { panic!("{facts:?}") };
-    assert_eq!((last.own_at, last.base_at), (AT, None), "known by one date, its base's not known");
+    let contents = store.load().unwrap().1;
+    let account = contents.sessions[&session()].accounts.values().next().unwrap();
+    assert_eq!((account.own_at, account.base_at, account.amounts), (AT, None, None), "known by one date, its base's not known");
 }
 
 /// What the store holds once these batches were booked, one after another.
@@ -248,24 +254,27 @@ fn a_total_repeated_behind_a_newer_call_does_not_book_that_call_again() {
     assert_eq!(booked_in_turn(store, batches), 1_000.0, "the total that holds the call is set against it");
 }
 
+/// The same figure again says nothing of the calls since, so only a higher
+/// one is a base the ledger can reckon from.
 #[test]
-fn an_old_base_the_same_total_confirms_books_what_grows_from_there() {
-    let batches = vec![vec![old_total(MADE + 200.0, 400.0)], vec![old_total(MADE + 400.0, 450.0)]];
-    assert_eq!(behind_an_old_base(batches), 50.0);
+fn an_old_base_said_again_is_none_until_a_total_rises() {
+    let again = vec![old_total(MADE + 200.0, 400.0)];
+    let batches = vec![again, vec![old_total(MADE + 400.0, 450.0)], vec![old_total(MADE + 600.0, 460.0)]];
+    assert_eq!(behind_an_old_base(batches), 10.0);
 }
 
 #[test]
 fn a_total_that_confirms_an_old_base_is_not_taken_to_hold_the_calls_before_it() {
     let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
     let batches = vec![confirmed, vec![old_total(MADE + 400.0, 750.0)]];
-    assert_eq!(behind_an_old_base(batches), 350.0, "the call's 300, and the 50 no call shows");
+    assert_eq!(behind_an_old_base(batches), 300.0, "the call's");
 }
 
 #[test]
-fn an_old_total_read_once_more_does_not_take_a_confirmed_base_back() {
+fn an_old_total_read_once_more_changes_nothing_of_that() {
     let confirmed = vec![call("a", MADE + 100.0, 300.0), old_total(MADE + 200.0, 400.0)];
     let batches = vec![confirmed, vec![old_total(MADE - 500.0, 400.0)], vec![old_total(MADE + 400.0, 750.0)]];
-    assert_eq!(behind_an_old_base(batches), 350.0);
+    assert_eq!(behind_an_old_base(batches), 300.0);
 }
 
 #[test]

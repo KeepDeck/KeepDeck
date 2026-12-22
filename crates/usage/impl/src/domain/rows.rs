@@ -111,6 +111,7 @@ mod tests {
             first_seen: 0.0,
             newest_call: None,
             buckets: buckets.iter().map(|(quarter, output)| (slot(*quarter), bucket(*output))).collect(),
+            accounts: BTreeMap::new(),
         };
         Contents {
             sessions: sessions.iter().map(|(id, buckets)| (Session { agent: "claude".into(), id: (*id).into() }, Arc::new(spent(buckets)))).collect(),

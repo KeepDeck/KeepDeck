@@ -18,39 +18,27 @@
 //!
 //! A RUNNING TOTAL counts everything a session spent on one model since its
 //! count began: the calls the ledger booked one by one, and what no call
-//! record shows. Its first sighting is its base, since the ledger cannot tell
-//! what it held before the deck watched — unless the count began when the
-//! deck first saw the session. From then on each larger total books its
-//! growth, less what the session's calls of that model booked in between,
-//! class by class and never below nothing. A total from before the deck saw
-//! the session, or before the ledger kept totals at all, only moves the base,
-//! and so does the first total after a base set before then. A count another
-//! session already reported is inherited however young it is.
-//!
-//! A total that did not grow does not move its date: calls dated before it
-//! may not be in it yet, and would be booked again with the total that holds
-//! them. One exception: a base from before the ledger kept totals, met again
-//! at the same value since, moves to exactly the moment it began to keep
-//! them.
-//!
-//! Two limits. A total that grew, but does not yet hold a call dated before
-//! it, can still have that call booked again. And when an agent's process is
-//! killed, none of its calls reach the total: what the session later spends
-//! that no call shows is then booked too low, by up to the sum of them.
+//! record shows. It books only the second, whatever order its file and the
+//! calls' are read in: [`account`] tells the two apart.
 //!
 //! WHAT CANNOT BE READ BACK is taken for booked already: that can miss a
 //! growth, and never counts anything twice.
 
+pub mod account;
+pub mod amount;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::domain::model::{Place, TokenCounts, TokenKind, UsageCall, TOKEN_KINDS};
+use crate::domain::model::{Place, TokenCounts, UsageCall, TOKEN_KINDS};
 use crate::domain::pricing::Journal;
 
+use self::account::{Account, AccountChange, Accounts, CountNeed, Growth, Total};
+use self::amount::Amount;
+use super::bucket::{Bucket, Slot};
 use super::key::Key;
 
 /// How far back a call can still be booked, and so how long a booked one has
@@ -76,22 +64,24 @@ pub struct Batch {
     pub calls: Vec<UsageCall>,
 }
 
-/// What must be known before a batch is decided.
+/// What is held of the batch's session, as last loaded and booked since.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held<'a> {
+    pub since: Since,
+    pub buckets: &'a BTreeMap<Slot, Bucket>,
+    /// The buckets that are there and cannot be read.
+    pub unreadable: Vec<&'a Slot>,
+    pub accounts: &'a BTreeMap<Key, Account>,
+    /// When the counts began that other sessions reported: one of them is
+    /// inherited, however young it is.
+    pub elsewhere: Vec<f64>,
+}
+
+/// What must be read before a batch is decided.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Needs {
     pub calls: Vec<Key>,
-    pub totals: Vec<TotalNeed>,
-}
-
-/// One running total, and the calls it is set against.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TotalNeed {
-    pub key: Key,
-    pub began: f64,
-    pub model: String,
-    /// While no total of this count is remembered: its calls are wanted from
-    /// here on. When one is, they are wanted after its date.
-    pub from: f64,
+    pub counts: Vec<CountNeed>,
 }
 
 /// Something remembered: as it was, or there and past reading.
@@ -112,19 +102,13 @@ pub struct KnownCall {
     pub tokens: TokenCounts,
 }
 
-/// The last total remembered of a count.
+/// The last total remembered of a count, its writes held as one class.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownTotal {
-    /// The calls up to here were set against it: its own date, or that of a
-    /// later call its batch reported before it.
+    /// Its own date, or that of a later call its batch reported before it: an
+    /// older build takes the calls up to here for held by it.
     pub at: f64,
-    /// Its own date.
-    pub own_at: f64,
-    /// The date of its base, the figure nothing up to it was booked from: when
-    /// the count began, for one seen from its start; else the date of the last
-    /// total that only set or moved the base. None where that is not known.
-    pub base_at: Option<f64>,
-    pub tokens: TokenCounts,
+    pub tokens: Kept<TokenCounts>,
 }
 
 /// A call of the session, as a total is set against it.
@@ -132,16 +116,9 @@ pub struct KnownTotal {
 pub struct SessionCall {
     pub key: Key,
     pub at: f64,
-    pub model: String,
+    /// Absent for one booked before calls were filed by model.
+    pub model: Option<String>,
     pub tokens: Kept<TokenCounts>,
-}
-
-/// What is known of a [`TotalNeed`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct TotalFacts {
-    pub last: Option<Kept<KnownTotal>>,
-    /// Another session reported a count that began at the same instant.
-    pub inherited: bool,
 }
 
 /// Since when a session's calls and totals count.
@@ -159,9 +136,9 @@ pub struct Since {
 pub struct Facts {
     /// The calls remembered, of those asked for.
     pub calls: BTreeMap<Key, Kept<KnownCall>>,
-    pub totals: BTreeMap<Key, TotalFacts>,
-    /// The session's calls the totals are set against: of each one's model,
-    /// from as far back as its need says.
+    /// The counts whose total has exactly the date of a remembered call.
+    pub dated: BTreeSet<Key>,
+    /// The session's calls the counts asked for.
     pub session_calls: Vec<SessionCall>,
 }
 
@@ -176,15 +153,6 @@ pub struct CallChange {
     pub at: f64,
     pub model: String,
     pub tokens: TokenCounts,
-}
-
-/// The total to remember of a count.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TotalChange {
-    pub key: Key,
-    pub model: String,
-    pub began: f64,
-    pub last: KnownTotal,
 }
 
 /// What an entry was booked from.
@@ -217,8 +185,16 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     pub calls: Vec<CallChange>,
-    pub totals: Vec<TotalChange>,
+    pub accounts: Vec<AccountChange>,
     pub entries: Vec<Entry>,
+}
+
+impl Changes {
+    /// Whether the batch said anything the ledger did not hold: amounts that
+    /// had to be worked out anew are no news.
+    pub fn tell_something(&self) -> bool {
+        !self.calls.is_empty() || !self.entries.is_empty() || self.accounts.iter().any(|change| change.rose)
+    }
 }
 
 /// Whose the calls of a report are: the session it names, for a late report
@@ -229,97 +205,72 @@ pub fn owner(named: Option<String>, held: Option<String>) -> Option<String> {
     named.or(held)
 }
 
-impl Needs {
-    pub fn of(batch: &Batch) -> Needs {
-        let mut needs = Needs::default();
-        for call in &batch.calls {
-            let Some(count) = call.tally else {
-                let key = Key::of_call(&batch.agent, &call.id);
-                if !needs.calls.contains(&key) {
-                    needs.calls.push(key);
-                }
-                continue;
-            };
-            let key = Key::of_total(&batch.agent, &batch.session, &call.id);
-            let from = count.began.min(call.at);
-            match needs.totals.iter_mut().find(|need| need.key == key && need.model == call.booked_model()) {
-                Some(need) => need.from = need.from.min(from),
-                None => needs.totals.push(TotalNeed { key, began: count.began, model: call.booked_model(), from }),
-            }
-        }
-        needs
+impl Batch {
+    /// Whether a running total is among its calls.
+    pub fn has_total(&self) -> bool {
+        self.calls.iter().any(|call| call.tally.is_some())
     }
 }
 
-/// A running total as its batch reported it.
-struct Total<'a> {
-    call: &'a UsageCall,
-    began: f64,
-    /// The latest instant the total closes: its own date, or a call its
-    /// batch reported before it that is later — the row that dates a total
-    /// can be older than the last call it holds.
-    covers: f64,
-}
-
-/// The session's calls as the batch leaves them.
-struct Booked {
-    at: f64,
-    model: Option<String>,
-    tokens: Kept<TokenCounts>,
+impl Needs {
+    pub fn of(batch: &Batch, held: &Held<'_>) -> Needs {
+        let mut calls = Vec::new();
+        for call in batch.calls.iter().filter(|call| call.tally.is_none()) {
+            let key = Key::of_call(&batch.agent, &call.id);
+            if !calls.contains(&key) {
+                calls.push(key);
+            }
+        }
+        Needs { calls, counts: account::needs(batch, held) }
+    }
 }
 
 /// A batch while it is decided: the facts, and what it changed of them.
 struct Deciding<'a> {
     batch: &'a Batch,
     since: Since,
-    facts: &'a Facts,
     known: BTreeMap<Key, Kept<KnownCall>>,
-    ours: BTreeMap<Key, Booked>,
-    totals: BTreeMap<Key, Option<Kept<KnownTotal>>>,
+    accounts: Accounts<'a>,
     changes: Changes,
 }
 
-/// What `batch` changes, given `facts`; `journal` tells the price tier a
-/// call's prompt falls in.
-pub fn decide(batch: &Batch, since: Since, facts: &Facts, journal: &Journal) -> Changes {
-    let booked = |call: &SessionCall| Booked { at: call.at, model: Some(call.model.clone()), tokens: call.tokens.clone() };
+/// What `batch` changes, given what is `held` and the `facts`; `journal`
+/// tells the price tier a call's prompt falls in.
+pub fn decide(batch: &Batch, held: &Held<'_>, facts: &Facts, journal: &Journal) -> Changes {
     let mut deciding = Deciding {
         batch,
-        since,
-        facts,
+        since: held.since,
         known: facts.calls.clone(),
-        ours: facts.session_calls.iter().map(|call| (call.key, booked(call))).collect(),
-        totals: facts.totals.iter().map(|(key, total)| (*key, total.last.clone())).collect(),
+        accounts: Accounts::new(batch, held, facts),
         changes: Changes::default(),
     };
+    deciding.accounts.begin();
     // Calls first, totals after: a total counts the calls of every file of
     // the session, and a subagent's file read in the same tick may come after
-    // the root's in the batch — set against a total before it was booked, its
-    // calls would count twice.
-    let mut latest = f64::NEG_INFINITY;
+    // the root's in the batch.
+    let mut behind = f64::NEG_INFINITY;
     let mut totals = Vec::new();
     for call in &batch.calls {
         match call.tally {
-            Some(count) => totals.push(Total { call, began: count.began, covers: call.at.max(latest) }),
+            Some(_) => totals.push(Total { call, behind }),
             None => {
-                latest = latest.max(call.at);
                 deciding.call(call, journal);
+                if let Some(Kept::Whole(known)) = deciding.known.get(&Key::of_call(&batch.agent, &call.id)) {
+                    behind = behind.max(known.at);
+                }
             }
         }
     }
     for total in &totals {
         deciding.total(total);
     }
+    deciding.changes.accounts = deciding.accounts.changes();
     deciding.changes
 }
 
 impl Deciding<'_> {
-    fn past_the_horizon(&self, at: f64) -> bool {
-        at < self.batch.captured_at - HORIZON_MS
-    }
-
     fn call(&mut self, call: &UsageCall, journal: &Journal) {
-        if call.at <= self.since.first_seen || self.past_the_horizon(call.at) {
+        if call.at <= self.since.first_seen || call.at < self.batch.captured_at - HORIZON_MS {
             return;
         }
         let key = Key::of_call(&self.batch.agent, &call.id);
@@ -342,93 +293,52 @@ impl Deciding<'_> {
             None => KnownCall { ours: true, at: call.at, model: Some(model.clone()), tokens },
         };
         if remembered.ours {
-            let (at, model) = (remembered.at, remembered.model.clone());
-            self.ours.insert(key, Booked { at, model, tokens: Kept::Whole(remembered.tokens.clone()) });
+            self.accounts.remember(key, remembered.at, remembered.model.clone(), &remembered.tokens);
         }
         self.changes.calls.push(CallChange { key, ours: remembered.ours, at: remembered.at, model: model.clone(), tokens: remembered.tokens.clone() });
-        self.changes.entries.push(Entry {
-            source: Source::Call,
-            key,
-            remembered: remembered.tokens.clone(),
-            at: call.at,
-            tier: journal.tier_of(&model, call.at, reported.prompt()),
-            model,
-            mode: call.mode.clone().unwrap_or_default(),
-            tokens: growth,
-            calls,
-        });
+        let spent = Amount::of(&growth);
+        let covered = self.accounts.call(&model, remembered.at, &spent);
+        let left = match covered == Amount::default() {
+            true => Some(growth),
+            false => Some(spent.less(&covered)).filter(|left| left.billed() > 0.0).map(|left| left.counts()),
+        };
+        if let Some(tokens) = left {
+            self.book(Entry {
+                source: Source::Call,
+                key,
+                remembered: remembered.tokens.clone(),
+                at: call.at,
+                tier: journal.tier_of(&model, call.at, reported.prompt()),
+                model,
+                mode: call.mode.clone().unwrap_or_default(),
+                tokens,
+                calls,
+            });
+        }
         self.known.insert(key, Kept::Whole(remembered));
     }
 
     fn total(&mut self, total: &Total<'_>) {
-        let Total { call, began, covers } = *total;
-        let Since { first_seen, totals: since } = self.since;
+        let call = total.call;
         let key = Key::of_total(&self.batch.agent, &self.batch.session, &call.id);
-        let reported = writes_as_one(&call.tokens.counts());
-        let inherited = self.facts.totals.get(&key).is_some_and(|total| total.inherited);
-        let fresh = !inherited && began >= (first_seen - FRESH_TOTAL_MS).max(since) && !self.past_the_horizon(began);
-        let base = match self.totals.get(&key).cloned().flatten() {
-            Some(Kept::Whole(last)) => last,
-            None if fresh => KnownTotal { at: began, own_at: began, base_at: Some(began), tokens: TokenCounts::default() },
-            None | Some(Kept::Unreadable) => {
-                let base = KnownTotal { at: call.at, own_at: call.at, base_at: Some(call.at), tokens: reported };
-                return self.remember(key, total, base);
-            }
-        };
-        let (growth, tokens) = grown(&base.tokens, &reported);
-        if growth.is_empty() {
-            if base.at < since && call.at >= since {
-                self.remember(key, total, KnownTotal { at: since, base_at: Some(since), ..base });
-            }
-            return;
-        }
-        let own_at = base.own_at.max(call.at);
-        let grown = KnownTotal { at: base.at.max(covers), own_at, base_at: base.base_at, tokens: tokens.clone() };
-        let moved = KnownTotal { base_at: Some(own_at), ..grown.clone() };
-        // A base set before the ledger kept totals spans calls it filed under
-        // no model: what the count grew from there cannot be set against them.
-        if call.at <= first_seen.max(since) || base.at < since || self.past_the_horizon(call.at) {
-            return self.remember(key, total, moved);
-        }
-        let model = call.booked_model();
-        let Some(shown) = self.booked_between(&model, base.at, covers) else {
-            return self.remember(key, total, moved);
-        };
-        self.remember(key, total, grown);
-        let left = beyond(&growth, &shown);
-        if left.billed() <= 0.0 {
-            return;
-        }
-        self.changes.entries.push(Entry {
+        let Some(Growth { tokens, remembered }) = self.accounts.total(key, total) else { return };
+        self.book(Entry {
             source: Source::Total,
             key,
-            remembered: tokens,
+            remembered,
             at: call.at,
-            model,
+            model: call.booked_model(),
             mode: call.mode.clone().unwrap_or_default(),
             // Many requests' sum: no one prompt to cross a tier with.
             tier: 0,
-            tokens: left,
+            tokens,
             calls: 0,
         });
     }
 
-    fn remember(&mut self, key: Key, total: &Total<'_>, last: KnownTotal) {
-        self.totals.insert(key, Some(Kept::Whole(last.clone())));
-        self.changes.totals.push(TotalChange { key, model: total.call.booked_model(), began: total.began, last });
-    }
-
-    /// What the session's calls of `model` dated after `from` and up to `to`
-    /// were booked at; none when one of them cannot be read.
-    fn booked_between(&self, model: &str, from: f64, to: f64) -> Option<TokenCounts> {
-        let mut sum = TokenCounts::default();
-        for call in self.ours.values().filter(|call| call.model.as_deref() == Some(model) && call.at > from && call.at <= to) {
-            match &call.tokens {
-                Kept::Whole(tokens) => sum.add(tokens),
-                Kept::Unreadable => return None,
-            }
-        }
-        Some(sum)
+    fn book(&mut self, entry: Entry) {
+        self.accounts.book(entry.at, &entry.model, &entry.tokens);
+        self.changes.entries.push(entry);
     }
 }
 
@@ -445,39 +355,4 @@ fn grown(was: &TokenCounts, now: &TokenCounts) -> (TokenCounts, TokenCounts) {
         }
     }
     (growth, highest)
-}
-
-/// A running total with its cache writes held as one class: `cache_write`
-/// the sum of both durations, `cache_write_1h` the hour-long share it says it
-/// knows. A total that cannot tell its writes apart (claude before 2.1.311)
-/// counts them all as five-minute ones while its calls file the hour-long
-/// ones apart, and one that learns the split moves its past from one class to
-/// the other.
-fn writes_as_one(counts: &TokenCounts) -> TokenCounts {
-    let mut merged = counts.clone();
-    merged.cache_write = Some(counts.cache_write.unwrap_or(0.0) + counts.cache_write_1h.unwrap_or(0.0));
-    merged
-}
-
-/// What a total's `growth` holds beyond the calls `shown`, class by class and
-/// never below nothing. Its writes are one class (see [`writes_as_one`]): the
-/// ones left are that sum's growth less every write the calls booked, and the
-/// hour-long share of them is what the hour-long count grew past the calls'
-/// own — never more than the whole.
-fn beyond(growth: &TokenCounts, shown: &TokenCounts) -> TokenCounts {
-    let of = |counts: &TokenCounts, kind: TokenKind| counts.get(kind).unwrap_or(0.0);
-    let mut left = TokenCounts::default();
-    for kind in TOKEN_KINDS {
-        let rest = of(growth, kind) - of(shown, kind);
-        if rest > 0.0 {
-            left.set(kind, Some(rest));
-        }
-    }
-    let (all, hour_long) = (TokenKind::CacheWrite, TokenKind::CacheWrite1h);
-    let writes = (of(growth, all) - of(shown, all) - of(shown, hour_long)).max(0.0);
-    let hour = (of(growth, hour_long) - of(shown, hour_long)).clamp(0.0, writes);
-    left.cache_write = (writes - hour > 0.0).then_some(writes - hour);
-    left.cache_write_1h = (hour > 0.0).then_some(hour);
-    left.total = Some(left.billed());
-    left
 }

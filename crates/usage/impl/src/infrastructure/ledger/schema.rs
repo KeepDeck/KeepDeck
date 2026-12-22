@@ -153,8 +153,8 @@ pub(super) fn missing(conn: &Connection) -> Result<Vec<&'static str>> {
 
 /// `account`: a running total's own dates, beside `tally` and under its key.
 /// `base_at` is empty where the base is not known; `own_at` is the total's
-/// date, where `tally.at` may be that of a later call. The three amounts are
-/// for keeping totals and calls apart, and empty until something does.
+/// date, where `tally.at` may be that of a later call. The three amounts keep
+/// totals and calls apart, and are empty where they are to be worked out anew.
 ///
 /// `set_aside`: what could not be read or booked, as it came.
 const TABLES: [(&str, &str); 2] = [

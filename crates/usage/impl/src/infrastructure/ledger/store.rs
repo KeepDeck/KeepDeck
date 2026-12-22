@@ -23,10 +23,12 @@ use serde::Serialize;
 
 use super::prices;
 use super::LOG;
-use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source, TotalFacts, TotalNeed};
+use crate::domain::booking::account::{Account, AccountChange, Amounts};
+use crate::domain::booking::amount::Amount;
+use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
-use crate::domain::ledger::{Booking, Contents, Looked, Mark, Session, Spent, Write};
+use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, Spent, Write};
 use crate::infrastructure::migrations::{PER_MODEL_SINCE, TOTALS_SINCE};
 
 /// How long another opener may hold the store before it counts as busy.
@@ -125,7 +127,7 @@ impl Store {
         let mut rows = tx.prepare("SELECT id, agent, session_id, first_seen FROM session")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
-            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new() };
+            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new() };
             sessions.insert(row.get(0)?, (Session { agent: row.get(1)?, id: row.get(2)? }, spent));
         }
         let mut rows = tx.prepare("SELECT session, MAX(at) FROM call GROUP BY session")?;
@@ -156,7 +158,12 @@ impl Store {
                 }
             }
         }
-        let held_back = match self.migrated {
+        for (session, key, account) in accounts(&tx)? {
+            if let Some((_, spent)) = sessions.get_mut(&session) {
+                spent.accounts.insert(key, account);
+            }
+        }
+        let held_back = match has_table(&tx, "set_aside")? {
             true => tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64,
             false => 0,
         };
@@ -189,45 +196,41 @@ impl Store {
                 facts.calls.insert(*key, known);
             }
         }
-        for need in &needs.totals {
-            let last = self.last_total(&tx, need)?;
-            let from = match &last {
-                Some(Kept::Whole(last)) => last.at,
-                Some(Kept::Unreadable) | None => need.from,
+        // Counts of one model share its calls: read once, from as far back as
+        // the first of them asks.
+        let mut from: BTreeMap<&str, f64> = BTreeMap::new();
+        for need in &needs.counts {
+            let dated = "SELECT EXISTS (SELECT 1 FROM call WHERE at = ?1)";
+            let dated = match need.dated {
+                Some(at) => tx.prepare_cached(dated)?.query_row([at], |r| r.get(0))?,
+                None => false,
             };
-            let calls = "SELECT key, at, tokens FROM call WHERE session = ?1 AND model = ?2 AND at > ?3";
-            let mut calls = tx.prepare_cached(calls)?;
-            let mut rows = calls.query(params![id, need.model, from])?;
-            while let Some(row) = rows.next()? {
-                let key = Key::from(row.get::<_, [u8; 16]>(0)?);
-                let tokens = readable(row, 2).map_or(Kept::Unreadable, Kept::Whole);
-                facts.session_calls.push(SessionCall { key, at: row.get(1)?, model: need.model.clone(), tokens });
+            if dated {
+                facts.dated.insert(need.key);
             }
-            let inherited = "SELECT EXISTS (SELECT 1 FROM tally WHERE began = ?1 AND session IS NOT ?2)";
-            let inherited = tx.prepare_cached(inherited)?.query_row(params![need.began, id], |r| r.get(0))?;
-            facts.totals.insert(need.key, TotalFacts { last, inherited });
+            if !(dated && need.only_undated) {
+                let from = from.entry(&need.model).or_insert(need.from);
+                *from = from.min(need.from);
+            }
+        }
+        for (model, from) in from {
+            for model in [Some(model), None] {
+                let calls = "SELECT key, at, model, tokens FROM call WHERE session = ?1 AND model IS ?2 AND at >= ?3";
+                let mut calls = tx.prepare_cached(calls)?;
+                let mut rows = calls.query(params![id, model, from])?;
+                while let Some(row) = rows.next()? {
+                    let key = Key::from(row.get::<_, [u8; 16]>(0)?);
+                    let tokens = readable(row, 3).map_or(Kept::Unreadable, Kept::Whole);
+                    facts.session_calls.push(SessionCall { key, at: row.get(1)?, model: row.get(2)?, tokens });
+                }
+            }
         }
         Ok(facts)
     }
 
-    /// A total from before the table of accounts is known by one date only.
-    fn last_total(&self, tx: &Transaction<'_>, need: &TotalNeed) -> Result<Option<Kept<KnownTotal>>> {
-        let total = match self.migrated {
-            true => "SELECT t.at, t.tokens, a.own_at, a.base_at FROM tally t LEFT JOIN account a ON a.key = t.key WHERE t.key = ?1",
-            false => "SELECT at, tokens, NULL, NULL FROM tally WHERE key = ?1",
-        };
-        let last = |row: &Row<'_>| {
-            let Some(tokens) = readable(row, 1) else { return Ok(Kept::Unreadable) };
-            let at = row.get(0)?;
-            let own_at = row.get::<_, Option<f64>>(2)?.unwrap_or(at);
-            Ok(Kept::Whole(KnownTotal { at, own_at, base_at: row.get(3)?, tokens }))
-        };
-        Ok(tx.prepare_cached(total)?.query_row([need.key.bytes()], last).optional()?)
-    }
-
     /// Write it whole if the store is still at `mark`, and answer the mark it
     /// has then; none when it is not, and nothing was written.
-    pub fn write(&mut self, mark: Mark, write: &Write, count_sum: Option<i64>) -> Result<Option<Mark>> {
+    pub fn write(&mut self, mark: Mark, write: &Write, count_sum: CountSum) -> Result<Option<Mark>> {
         // Nobody else can write from here on. Dropped on any error, it is
         // rolled back; so is one whose commit failed.
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -267,8 +270,12 @@ impl Store {
                 tx.execute("DELETE FROM event WHERE occurred_at < ?1", [before])?;
             }
         }
-        if let Some(sum) = count_sum {
-            set_meta(&tx, COUNT_SUM, &sum.to_string())?;
+        match count_sum {
+            CountSum::Set(sum) => set_meta(&tx, COUNT_SUM, &sum.to_string())?,
+            CountSum::Leave => {}
+            CountSum::Remove => {
+                tx.execute("DELETE FROM meta WHERE key = ?1", [COUNT_SUM])?;
+            }
         }
         set_meta(&tx, REVISION, &(mark.revision + 1).to_string())?;
         // Read in here: after the commit it would hide what another build
@@ -295,15 +302,19 @@ impl Store {
                             ON CONFLICT (key) DO UPDATE SET tokens = excluded.tokens";
             tx.prepare_cached(remember)?.execute(params![call.key.bytes(), id, call.at, json(&call.tokens)?, call.model])?;
         }
-        for total in &changes.totals {
-            let remember = "INSERT INTO tally (key, session, began, at, tokens) VALUES (?1, ?2, ?3, ?4, ?5)
-                            ON CONFLICT (key) DO UPDATE SET at = excluded.at, tokens = excluded.tokens";
-            let last = &total.last;
-            tx.prepare_cached(remember)?.execute(params![total.key.bytes(), id, total.began, last.at, json(&last.tokens)?])?;
+        for AccountChange { key, account, .. } in &changes.accounts {
+            if let Some(KnownTotal { at, tokens: Kept::Whole(tokens) }) = &account.last {
+                let remember = "INSERT INTO tally (key, session, began, at, tokens) VALUES (?1, ?2, ?3, ?4, ?5)
+                                ON CONFLICT (key) DO UPDATE SET at = excluded.at, tokens = excluded.tokens";
+                tx.prepare_cached(remember)?.execute(params![key.bytes(), id, account.began, at, json(tokens)?])?;
+            }
             if self.migrated {
-                let account = "INSERT INTO account (key, session, model, began, base_at, own_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                               ON CONFLICT (key) DO UPDATE SET base_at = excluded.base_at, own_at = excluded.own_at";
-                tx.prepare_cached(account)?.execute(params![total.key.bytes(), id, total.model, total.began, last.base_at, last.own_at])?;
+                let keep = "INSERT OR REPLACE INTO account (key, session, model, began, base_at, own_at, level, unexplained, before_base)
+                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+                let amount = |of: fn(&Amounts) -> &Amount| account.amounts.as_ref().map(|amounts| json(of(amounts))).transpose();
+                let (level, unexplained, before_base) = (amount(|a| &a.level)?, amount(|a| &a.unexplained)?, amount(|a| &a.before_base)?);
+                let row = params![key.bytes(), id, account.model, account.began, account.base_at, account.own_at, level, unexplained, before_base];
+                tx.prepare_cached(keep)?.execute(row)?;
             }
         }
         let place = json(place)?;
@@ -323,6 +334,38 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Every account, with its session, and every remembered total: one of a
+/// build that kept no accounts has nothing beside it, and an account outlives
+/// a total that build deleted.
+fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
+    let all = match has_table(tx, "account")? {
+        true => {
+            "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base
+               FROM tally t LEFT JOIN account a ON a.key = t.key
+             UNION ALL
+             SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base
+               FROM account WHERE key NOT IN (SELECT key FROM tally)"
+        }
+        false => "SELECT session, key, began, at, tokens, NULL, NULL, at, NULL, NULL, NULL FROM tally",
+    };
+    let mut rows = tx.prepare(all)?;
+    let accounts = rows.query_map([], |row| {
+        let at: Option<f64> = row.get(3)?;
+        let amounts = || Some(Amounts { level: readable(row, 8)?, unexplained: readable(row, 9)?, before_base: readable(row, 10)? });
+        let began = row.get(2)?;
+        let account = Account {
+            model: row.get(5)?,
+            began,
+            last: at.map(|at| KnownTotal { at, tokens: readable(row, 4).map_or(Kept::Unreadable, Kept::Whole) }),
+            base_at: row.get(6)?,
+            own_at: row.get::<_, Option<f64>>(7)?.or(at).unwrap_or(began),
+            amounts: amounts(),
+        };
+        Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))
+    })?;
+    Ok(accounts.collect::<rusqlite::Result<_>>()?)
 }
 
 fn bucket(row: &Row<'_>) -> Option<Bucket> {
