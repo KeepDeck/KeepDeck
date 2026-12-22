@@ -252,7 +252,9 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       expect(applied).toMatchObject({ kind: "decided", notDone: [] });
       expect(await usageBackups()).toContainEqual(expect.objectContaining({ name: known().copy, kind: "beforeRepair" }));
       await until("it left the figures", () => d.usage.spent(session).output === 170);
-      expect(known().repairs).toMatchObject({ checking: false, offered: [], decided: [{ decision: "applied" }] });
+      // The list from before the decision was not checking either.
+      await until("its session was looked through again", () => known().repairs?.decided.length === 1 && known().repairs?.checking === false);
+      expect(known().repairs).toMatchObject({ offered: [], decided: [{ decision: "applied" }] });
 
       await d.runtime.usageRepair.undo((known().repairs?.decided ?? []).map(({ id }) => id));
       await until("it is back in the figures", () => d.usage.spent(session).output === 200);

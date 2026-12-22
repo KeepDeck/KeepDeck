@@ -19,11 +19,10 @@ use crate::domain::booking::{owner, Batch};
 use crate::domain::{activity, awards, digest};
 use crate::domain::figures::ask::{Question, Reply};
 use crate::domain::ledger::repairs::{Answer, Job};
-use crate::domain::ledger::{Event, Session};
+use crate::domain::ledger::{Event, Session, State};
 use crate::domain::places::teams::KnownTeams;
 use crate::domain::port::PriceList;
 use crate::domain::repair::decided::{Offer, Pick};
-use crate::domain::repair::listed::Listed;
 use crate::domain::repair::SessionFile;
 
 pub struct Usage {
@@ -41,16 +40,18 @@ impl Usage {
     /// entered.
     pub fn start_in(home: &Path, list: Option<Arc<dyn PriceList>>) -> Usage {
         let store = home.join(STORE_FILE);
-        let ledger = ledger::start(store.clone());
+        let told = Arc::new(Told::default());
+        let ledger = ledger::start(store.clone(), told.clone());
         if let Some(list) = list {
             prices::start(&ledger, list);
         }
-        let told = Arc::new(Told::default());
         let awards = super::awards::start(home, &told, told.clone());
         let digest = super::digest::start(home, told.clone(), told.clone());
         let activity = super::activity::start(home);
         tell_beside(&told, &awards, &digest, &activity);
         tokio::spawn(publish(ledger.machine().state(), Arc::clone(&told)));
+        let to = Arc::clone(&told);
+        tokio::spawn(follow(ledger.machine().state(), State::repairs, move |repairs| to.tell_repairs(repairs)));
         Usage { store, ledger, awards, digest, activity, told }
     }
 
@@ -122,26 +123,16 @@ impl Usage {
         }
     }
 
-    /// The double counts an older build made, as they are known by now; none
-    /// before anything is loaded.
-    pub fn repairs(&self) -> Option<Listed> {
-        self.ledger.machine().state().borrow().value.repairs()
+    /// The page can read the files of sessions now, for what an older build
+    /// counted twice.
+    pub fn page_reads(&self) {
+        self.ledger.send(Event::PageReads { now: now() });
     }
 
-    /// The sessions that may hold one, by the store as it is now: whoever has
-    /// their files hands them to [`Usage::check`]. None while the store takes
-    /// no change: then it is to be asked again.
-    pub async fn suspects(&self) -> Option<Vec<Session>> {
-        match self.repair(Job::Suspects).await {
-            Response::Replied(Answer::Suspects(sessions)) => Some(sessions),
-            _ => None,
-        }
-    }
-
-    /// Look through a session, by all that its files say. False where the
-    /// store takes no change: then it is to be asked again.
-    pub async fn check(&self, session: Session, files: Vec<SessionFile>) -> bool {
-        matches!(self.repair(Job::Check { session, files }).await, Response::Replied(Answer::Checked))
+    /// All that the files say of the session this attempt asked for; none
+    /// where they cannot be read.
+    pub fn files_read(&self, attempt: u64, files: Vec<SessionFile>) {
+        self.ledger.send(Event::FilesRead { attempt, files, now: now() });
     }
 
     /// Take the lines out of the figures. `files` are those of the sessions of
@@ -161,16 +152,12 @@ impl Usage {
     }
 
     async fn decide(&self, job: Job) -> RepairForm {
-        match self.repair(job).await {
+        match self.ledger.request(|ask| Event::Repair { ask, job: Arc::new(job), now: now() }).await {
             Response::Replied(Answer::Decided(outcome)) => outcome.into(),
             Response::Replied(Answer::NotNow(why)) => why.into(),
             Response::Unanswered => RepairForm::NotNow { why: NotNowForm::Unheard { trouble: TroubleForm::Stopped } },
             Response::Replied(_) | Response::NotSent => RepairForm::NotNow { why: NotNowForm::Stopped },
         }
-    }
-
-    async fn repair(&self, job: Job) -> Response<Answer> {
-        self.ledger.request(|ask| Event::Repair { ask, job: Arc::new(job), now: now() }).await
     }
 }
 
@@ -214,6 +201,8 @@ mod tests {
     use crate::domain::figures::sums::Measure;
     use crate::domain::figures::window::Cut;
     use crate::domain::model::{Place, UsageCall};
+    use crate::domain::repair::listed::Listed;
+    use crate::domain::repair::Why;
     use std::sync::Mutex;
     use tokio::sync::Notify;
 
@@ -221,6 +210,7 @@ mod tests {
     #[derive(Default)]
     struct Reader {
         last: Mutex<Option<LedgerTold>>,
+        repairs: Mutex<Option<Listed>>,
         asked: Mutex<Vec<UsageTold>>,
         heard: Notify,
     }
@@ -229,6 +219,7 @@ mod tests {
         fn send(&self, told: UsageTold) {
             match told {
                 UsageTold::Ledger(told) => *self.last.lock().unwrap() = Some(told),
+                UsageTold::Repairs(told) => *self.repairs.lock().unwrap() = Some(told),
                 ask => self.asked.lock().unwrap().push(ask),
             }
             self.heard.notify_one();
@@ -249,6 +240,11 @@ mod tests {
         fn rests_with(&self, told: &Told, tokens: f64) -> bool {
             let rev = self.last.lock().unwrap().as_ref().map(|told| told.rev);
             self.rests() && booked(told).is_some_and(|(booked, of)| (booked, Some(of)) == (tokens, rev))
+        }
+
+        /// Whether it is told that every session was looked through.
+        fn has_all_looked_through(&self) -> bool {
+            self.repairs.lock().unwrap().as_ref().is_some_and(|told| !told.checking)
         }
 
         fn rests(&self) -> bool {
@@ -368,19 +364,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_session_was_looked_through_only_where_the_store_can_be_used() {
+    async fn a_page_that_reads_the_files_it_is_asked_for_is_told_what_was_found() {
         let dir = tempfile::tempdir().unwrap();
-        let session = || Session { agent: "claude".into(), id: "s".into() };
         let usage = Usage::start_in(dir.path(), None);
-        assert!(usage.check(session(), Vec::new()).await, "that nothing is known of it is an answer");
-        usage.settled(Duration::from_secs(60)).await;
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        usage.bound("claude".into(), "s".into(), MADE);
+        usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0), total(AT + 1.0, 100.0)]));
+        page.until(|page| page.rests_with(&usage.told, 100.0)).await;
         drop(usage);
-        let newer = tempfile::tempdir().unwrap();
-        let store = rusqlite::Connection::open(newer.path().join(STORE_FILE)).unwrap();
-        store.execute_batch("CREATE TABLE of_a_later_build (id INTEGER); PRAGMA user_version = 1000;").unwrap();
+        let store = rusqlite::Connection::open(dir.path().join(STORE_FILE)).unwrap();
+        let more = "UPDATE bucket SET tokens = json_set(tokens, '$.output', 130.0, '$.total', 130.0)";
+        assert_eq!(store.execute(more, []).unwrap(), 1);
         drop(store);
-        let usage = Usage::start_in(newer.path(), None);
-        assert_eq!((usage.suspects().await, usage.check(session(), Vec::new()).await), (None, false));
+
+        let usage = Usage::start_in(dir.path(), None);
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        page.until(|page| page.repairs.lock().unwrap().is_some()).await;
+        assert!(!page.has_all_looked_through());
+        usage.page_reads();
+        page.until(|page| !page.asked.lock().unwrap().is_empty()).await;
+        let UsageTold::ReadFiles { attempt, session } = page.asked.lock().unwrap()[0].clone() else { panic!("nobody listens to notices") };
+        assert_eq!(session.id, "s");
+        usage.files_read(attempt, Vec::new());
+        page.until(Reader::has_all_looked_through).await;
+        let told = page.repairs.lock().unwrap().clone().unwrap();
+        assert_eq!((told.offered.len(), &told.unchecked[0].why[..]), (0, &[Why::NotInFile][..]));
+
+        let late = Arc::new(Reader::default());
+        usage.subscribe(late.clone());
+        assert_eq!(late.repairs.lock().unwrap().as_ref(), Some(&told), "at once");
     }
 
     /// On the real clock, and one thread: nothing else moves the ledger on.

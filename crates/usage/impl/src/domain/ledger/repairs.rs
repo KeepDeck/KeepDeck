@@ -1,11 +1,18 @@
-//! The ledger's part in what an older build counted twice: it is asked to
-//! look through a session, to take lines away, to keep them or to put them
-//! back. What a double count is, and what a decision changes, is
-//! [`super::super::repair`]'s.
+//! The ledger's part in what an older build counted twice: it looks through
+//! the sessions that may hold some, and takes lines away, keeps them or puts
+//! them back as it is asked to. What a double count is, and what a decision
+//! changes, is [`super::super::repair`]'s.
 //!
+//! - THE FILES ARE THE PAGE'S TO READ, AND THE LEDGER ASKS FOR THEM: one
+//!   session at a time, from when a page says that it can read any, and on a
+//!   store that takes changes. The sessions are named once per run. After
+//!   trouble it goes on with those that are left.
 //! - EACH IS ONE OPERATION IN THE QUEUE, on the calls and buckets of one
 //!   moment. Nothing it goes by is older: a line is proven anew before it is
-//!   taken away.
+//!   taken away. What the user decided goes ahead of a look, and does not wait
+//!   for files that are being read.
+//! - A LOOK THAT FAILS holds nothing up: after three tries it rests like a
+//!   batch, and what was read for it stays.
 //! - A COPY OF THE STORE COMES FIRST, checked, and one is enough for all its
 //!   tries. Without one nothing is taken away.
 //! - WHERE ANOTHER BUILD WROTE IN BETWEEN it is worked out anew without
@@ -18,8 +25,8 @@
 //!   is offered there before it was looked through again.
 //! - CALLS AND TOTALS OVER 90 DAYS OLD ARE THE PROOF, so they are kept until
 //!   every session named was looked through and nothing is left to decide. A
-//!   line that is decided can uncover another: its session is looked through
-//!   again first.
+//!   decision can uncover another line: its session is looked through again
+//!   first.
 
 use super::super::repair::decided::{apply, keep, left, undo, Correcting, NotNow, Offer, Outcome, Pick};
 use super::super::repair::listed::{listed, Listed};
@@ -30,13 +37,9 @@ use crate::domain::booking::SessionCall;
 /// How long until calls and totals that grew too old are looked for again.
 const FORGET_EVERY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
-/// What is asked for.
+/// What the user decided.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Which sessions may hold a double count: their files are to be read.
-    Suspects,
-    /// Look through one of them, by what its files say.
-    Check { session: Session, files: Vec<SessionFile> },
     /// Take lines away. `files` are those of the sessions of the offered ones,
     /// read anew.
     Apply { picks: Vec<Pick>, files: BTreeMap<Session, Vec<SessionFile>> },
@@ -50,8 +53,6 @@ pub enum Job {
 pub enum Answer {
     /// From when a file is read again, unix ms.
     ReadFrom(f64),
-    Suspects(Vec<Session>),
-    Checked,
     Decided(Outcome),
     NotNow(NotNow),
 }
@@ -76,6 +77,32 @@ pub(super) struct Asking {
 /// A session that was named: what was found in it, once it was looked through.
 type Look = Option<Arc<Checked>>;
 
+/// A session whose files the page is asked for.
+#[derive(Clone, Debug)]
+struct Reading {
+    attempt: u64,
+    session: Session,
+    /// Kept until the session was looked through.
+    came: Option<Came>,
+}
+
+#[derive(Clone, Debug)]
+struct Came {
+    files: Arc<Vec<SessionFile>>,
+    now: f64,
+}
+
+/// What calls are read for.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CallsFor {
+    /// The first of the jobs.
+    Job,
+    /// Naming the sessions to look through, by what is known at `now`.
+    Naming { now: f64 },
+    /// The session whose files came.
+    Look,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Repairs {
     jobs: VecDeque<Asking>,
@@ -83,6 +110,12 @@ pub(super) struct Repairs {
     looks: Option<BTreeMap<Session, Look>>,
     /// Those a line was decided in since they were looked through.
     once_more: BTreeSet<Session>,
+    /// When a page last said that it can read files.
+    reader: Option<f64>,
+    /// One at a time.
+    reading: Option<Reading>,
+    /// Of the naming and the looks.
+    pub(super) turn: Turn,
     /// The latest the clock is known to have been.
     today: f64,
     /// Calls and totals from before this are to go.
@@ -92,16 +125,38 @@ pub(super) struct Repairs {
 
 impl Default for Repairs {
     fn default() -> Repairs {
-        Repairs { jobs: VecDeque::new(), looks: None, once_more: BTreeSet::new(), today: f64::NEG_INFINITY, forget: None, forgotten: f64::NEG_INFINITY }
+        Repairs {
+            jobs: VecDeque::new(),
+            looks: None,
+            once_more: BTreeSet::new(),
+            reader: None,
+            reading: None,
+            turn: Turn::Try(0),
+            today: f64::NEG_INFINITY,
+            forget: None,
+            forgotten: f64::NEG_INFINITY,
+        }
     }
 }
 
 impl Repairs {
-    /// Every session named was looked through, and no line is undecided. One
-    /// that nothing can be proven of holds nothing up.
+    /// Every session named was looked through, none is about to be, and no
+    /// line is undecided. One that nothing can be proven of holds nothing up.
     fn settled(&self) -> bool {
         let settled = |look: &Look| look.as_ref().is_some_and(|checked| checked.lines.is_empty());
-        self.once_more.is_empty() && self.looks.as_ref().is_some_and(|looks| looks.values().all(settled))
+        self.reading.is_none() && self.once_more.is_empty() && self.looks.as_ref().is_some_and(|looks| looks.values().all(settled))
+    }
+
+    /// The next session that needs a look: one the user just decided in goes
+    /// first.
+    fn unseen(&self) -> Option<&Session> {
+        let looks = self.looks.as_ref()?;
+        self.once_more.first().or_else(|| looks.iter().find(|(_, look)| look.is_none()).map(|(session, _)| session))
+    }
+
+    /// The files the page is to read, and the attempt it answers by.
+    pub(super) fn to_read(&self) -> Option<(u64, &Session)> {
+        self.reading.as_ref().filter(|reading| reading.came.is_none()).map(|reading| (reading.attempt, &reading.session))
     }
 
     pub(super) fn forget(&self) -> Option<f64> {
@@ -135,6 +190,35 @@ impl State {
         self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None, unheard: false, over: None });
     }
 
+    /// A page can read files. Whichever was asked before is gone, and does not
+    /// answer any more.
+    pub(super) fn page_reads(&mut self, now: f64) {
+        self.repairs.reader = Some(now);
+        let attempt = self.ticket();
+        if let Some(reading) = self.repairs.reading.as_mut().filter(|reading| reading.came.is_none()) {
+            reading.attempt = attempt;
+        }
+    }
+
+    pub(super) fn files_read(&mut self, attempt: u64, files: Vec<SessionFile>, now: f64) {
+        let is_out = |reading: &&mut Reading| reading.came.is_none() && reading.attempt == attempt;
+        if let Some(reading) = self.repairs.reading.as_mut().filter(is_out) {
+            reading.came = Some(Came { files: Arc::new(files), now });
+        }
+    }
+
+    /// The page is asked for the files of the next session that needs a look.
+    pub(super) fn ask_for_files(&mut self) {
+        let Repairs { reader, reading, .. } = &self.repairs;
+        let is_usable = matches!(self.store, Store::Ready { .. }) && self.limited.is_none();
+        if reader.is_none() || reading.is_some() || !is_usable {
+            return;
+        }
+        if let Some(session) = self.repairs.unseen().cloned() {
+            self.repairs.reading = Some(Reading { attempt: self.ticket(), session, came: None });
+        }
+    }
+
     /// Nobody is left waiting for a store that takes no change.
     pub(super) fn turn_repairs_away(&mut self) {
         let why = match (&self.store, &self.limited, &self.trouble) {
@@ -151,56 +235,73 @@ impl State {
         }
     }
 
-    /// The first step of the job that is next: the calls it goes by, each
-    /// session's from after an instant.
+    /// The first step of what is next, the calls it goes by: of the job that
+    /// waits first, and without one of the naming or of a look.
     pub(super) fn next_repair(&self, contents: &Contents) -> Option<Step> {
-        let Asking { job, now, .. } = self.repairs.jobs.front()?;
-        let all = |session: &Session| (session.clone(), f64::NEG_INFINITY);
+        let Some(Asking { job, .. }) = self.repairs.jobs.front() else { return self.next_look(contents) };
         let of = match &**job {
-            Job::Suspects => {
-                let from = |suspects: &Vec<sieve::Suspect>| suspects.iter().map(|suspect| suspect.after).fold(f64::INFINITY, f64::min);
-                sieve::suspects(contents, *now).iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect()
-            }
-            Job::Check { session, .. } => BTreeMap::from([all(session)]),
             Job::Apply { picks, .. } => {
                 let offered = picks.iter().filter_map(|pick| match pick {
-                    Pick::Offered(offer) => Some(all(&offer.session)),
+                    Pick::Offered(offer) => Some((offer.session.clone(), f64::NEG_INFINITY)),
                     Pick::Decided { .. } => None,
                 });
                 offered.collect()
             }
             Job::Keep(_) | Job::Undo(_) => BTreeMap::new(),
         };
-        Some(Step::Calls(Arc::new(of)))
+        Some(Step::Calls { of: Arc::new(of), what_for: CallsFor::Job })
     }
 
-    /// The calls are here: the job is decided by them.
-    pub(super) fn heard_calls(&mut self, calls: &BTreeMap<Session, Vec<SessionCall>>) {
+    fn next_look(&self, contents: &Contents) -> Option<Step> {
+        let Repairs { reader, reading, turn, looks, .. } = &self.repairs;
+        let now = reader.filter(|_| self.limited.is_none() && !matches!(turn, Turn::Rest(_)))?;
+        if looks.is_none() {
+            let from = |suspects: &Vec<sieve::Suspect>| suspects.iter().map(|suspect| suspect.after).fold(f64::INFINITY, f64::min);
+            let of = sieve::suspects(contents, now).iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect();
+            return Some(Step::Calls { of: Arc::new(of), what_for: CallsFor::Naming { now } });
+        }
+        let Reading { session, .. } = reading.as_ref().filter(|reading| reading.came.is_some())?;
+        Some(Step::Calls { of: Arc::new(BTreeMap::from([(session.clone(), f64::NEG_INFINITY)])), what_for: CallsFor::Look })
+    }
+
+    /// The calls are here.
+    pub(super) fn heard_calls(&mut self, what_for: CallsFor, calls: &BTreeMap<Session, Vec<SessionCall>>) {
+        match what_for {
+            CallsFor::Job => self.decide_job(calls),
+            CallsFor::Naming { now } => self.name(now, calls),
+            CallsFor::Look => self.look(calls),
+        }
+    }
+
+    fn name(&mut self, now: f64, calls: &BTreeMap<Session, Vec<SessionCall>>) {
+        let Some(contents) = &self.contents else { return };
+        let named = sieve::named(sieve::suspects(contents, now), calls);
+        self.repairs.looks = Some(named.into_iter().map(|session| (session, None)).collect());
+        self.repairs.once_more.clear();
+        self.repairs.turn = Turn::Try(0);
+        self.repairs.it_is(now);
+    }
+
+    fn look(&mut self, calls: &BTreeMap<Session, Vec<SessionCall>>) {
+        let Some(contents) = &self.contents else { return };
+        let Some(Reading { session, came: Some(Came { files, now }), .. }) = self.repairs.reading.take() else { return };
+        let checked = looked(contents, &session, calls, &files, now);
+        self.looked_through(&session, checked);
+        self.repairs.turn = Turn::Try(0);
+        self.repairs.it_is(now);
+    }
+
+    /// The job that waits first is decided by `calls`.
+    fn decide_job(&mut self, calls: &BTreeMap<Session, Vec<SessionCall>>) {
         let Some(contents) = self.contents.clone() else { return };
         let Some(asking) = self.repairs.jobs.pop_front() else { return };
         let now = asking.now;
-        let look = |session: &Session, files: &[SessionFile]| {
-            let Some(held) = contents.held(session) else { return Checked::default() };
-            let calls = calls.get(session).map(Vec::as_slice).unwrap_or_default();
-            check(&Stored { session, held: &held, calls, left: &left(&contents, session) }, files, now)
-        };
         let (correcting, outcome) = match &*asking.job {
-            Job::Suspects => {
-                let named = sieve::named(sieve::suspects(&contents, now), calls);
-                self.repairs.looks = Some(named.iter().map(|session| (session.clone(), None)).collect());
-                self.repairs.once_more.clear();
-                self.repairs.it_is(now);
-                return self.replies.push((asking.ask, Answer::Suspects(named.into_iter().collect())));
-            }
-            Job::Check { session, files } => {
-                self.looked_through(session, look(session, files));
-                self.repairs.it_is(now);
-                return self.replies.push((asking.ask, Answer::Checked));
-            }
             Job::Apply { picks, files } => {
                 let sessions: BTreeSet<&Session> = picks.iter().filter_map(|pick| if let Pick::Offered(offer) = pick { Some(&offer.session) } else { None }).collect();
                 let files = |session: &Session| files.get(session).map(Vec::as_slice).unwrap_or_default();
-                let checked: BTreeMap<Session, Checked> = sessions.into_iter().map(|session| (session.clone(), look(session, files(session)))).collect();
+                let look = |session: &Session| looked(&contents, session, calls, files(session), now);
+                let checked: BTreeMap<Session, Checked> = sessions.into_iter().map(|session| (session.clone(), look(session))).collect();
                 let decided = apply(&contents, picks, &checked);
                 // Shown as they are now, whatever becomes of the change.
                 for (session, checked) in checked {
@@ -310,18 +411,27 @@ impl State {
         }
     }
 
+    /// What was decided holds: its lines are offered no more, and whichever
+    /// session it is in is looked through once more.
     fn repaired(&mut self, Asking { ask, written, copy, now, .. }: Asking) {
         let Some((written, outcome)) = written else { return };
         for correction in written.corrections.values() {
             let look = self.repairs.looks.as_mut().and_then(|looks| looks.get_mut(&correction.session)?.as_mut());
             if let Some(checked) = look.filter(|checked| checked.lines.contains(&correction.line)) {
                 Arc::make_mut(checked).lines.retain(|line| *line != correction.line);
-                self.repairs.once_more.insert(correction.session.clone());
             }
+            self.repairs.once_more.insert(correction.session.clone());
         }
         self.repairs.it_is(now);
         self.replies.push((ask, Answer::Decided(Outcome { copy, ..outcome })));
     }
+}
+
+/// What `files` show in the session, by its calls and what is booked of it.
+fn looked(contents: &Contents, session: &Session, calls: &BTreeMap<Session, Vec<SessionCall>>, files: &[SessionFile], now: f64) -> Checked {
+    let Some(held) = contents.held(session) else { return Checked::default() };
+    let calls = calls.get(session).map(Vec::as_slice).unwrap_or_default();
+    check(&Stored { session, held: &held, calls, left: &left(contents, session) }, files, now)
 }
 
 impl Contents {

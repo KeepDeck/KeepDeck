@@ -2,5 +2,7 @@
 import type { LedgerTold } from "./LedgerTold";
 import type { UsageAward } from "./UsageAward";
 import type { UsageDigest } from "./UsageDigest";
+import type { UsageRepairs } from "./UsageRepairs";
+import type { UsageSession } from "./UsageSession";
 
-export type UsageTold = { "kind": "ledger" } & LedgerTold | { "kind": "won", attempt: number, awards: Array<UsageAward>, } | { "kind": "weekOver", attempt: number, digest: UsageDigest, };
+export type UsageTold = { "kind": "ledger" } & LedgerTold | { "kind": "won", attempt: number, awards: Array<UsageAward>, } | { "kind": "weekOver", attempt: number, digest: UsageDigest, } | { "kind": "repairs" } & UsageRepairs | { "kind": "readFiles", attempt: number, session: UsageSession, };

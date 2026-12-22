@@ -64,20 +64,70 @@ fn answer(run: &Run) -> Option<Answer> {
     })
 }
 
+/// A page is there that can read files.
+fn page_reads(run: &mut Run, disk: &mut Disk) {
+    run.send(Event::PageReads { now: NOW });
+    run.settle(disk);
+}
+
+/// What the page is asked to read: the attempt, and whose files.
+fn out(run: &Run) -> Option<(u64, String)> {
+    let mut asks = run.owed.iter().filter_map(|work| match work {
+        Work::Run(Effect::ReadFiles { attempt, session }) => Some((*attempt, session.id.clone())),
+        _ => None,
+    });
+    let ask = asks.next();
+    assert_eq!(asks.next(), None, "one at a time");
+    ask
+}
+
+/// The page answers what it is asked, with these files.
+fn read(run: &mut Run, files: Vec<SessionFile>) {
+    let (attempt, _) = out(run).expect("it is asked");
+    run.send(Event::FilesRead { attempt, files, now: NOW });
+}
+
+/// It answers until it is asked no more. Whose files that were.
+fn read_all(run: &mut Run, disk: &mut Disk) -> Vec<String> {
+    let mut whose = Vec::new();
+    while let Some((_, id)) = out(run) {
+        read(run, vec![file(&id)]);
+        run.settle(disk);
+        whose.push(id);
+    }
+    whose
+}
+
+fn checking(run: &Run) -> bool {
+    run.state.repairs().unwrap().checking
+}
+
 /// A start on the store, and every session it names looked through.
 fn looked_through(disk: &mut Disk) -> Run {
     let mut run = restarted(disk);
-    let Answer::Suspects(named) = asked(&mut run, disk, Job::Suspects) else { panic!("{:?}", run.told) };
-    for session in named {
-        let files = vec![file(&session.id)];
-        assert_eq!(asked(&mut run, disk, Job::Check { session, files }), Answer::Checked);
-    }
+    page_reads(&mut run, disk);
+    read_all(&mut run, disk);
+    assert!(!checking(&run));
     run
 }
 
-fn one() -> (Run, Disk) {
+fn with_sessions(ids: &[&str]) -> Disk {
     let mut disk = Disk::default();
-    counted_twice(&mut disk, "s");
+    for id in ids {
+        counted_twice(&mut disk, id);
+    }
+    disk
+}
+
+/// The next thing asked of the store shows that it cannot be used.
+fn trouble(run: &mut Run) {
+    run.send(batch("t", NOW, vec![call("t", NOW, 1.0)]));
+    run.todo.clear();
+    run.send(Event::Failed { ticket: run.ticket(), store: Some(refused()) });
+}
+
+fn one() -> (Run, Disk) {
+    let mut disk = with_sessions(&["s"]);
     let run = looked_through(&mut disk);
     (run, disk)
 }
@@ -131,7 +181,8 @@ fn a_line_is_taken_out_put_back_and_never_offered_again() {
         assert_eq!((disk.output("s"), decisions(&run)), (200.0, vec![(1, Decision::Undone)]));
     }
     let mut run = restarted(&mut disk);
-    assert_eq!(asked(&mut run, &mut disk, Job::Suspects), Answer::Suspects(Vec::new()), "nor is its session named");
+    page_reads(&mut run, &mut disk);
+    assert_eq!((out(&run), checking(&run)), (None, false), "nor is its session named");
     for copy in [Some("a copy"), None] {
         assert_eq!(asked(&mut run, &mut disk, again(1)), done(&[1], copy), "twice is once");
         assert_eq!(disk.output("s"), 170.0);
@@ -159,10 +210,7 @@ fn bookings_since_the_list_was_made_do_not_stand_in_the_way() {
 
 #[test]
 fn of_the_chosen_lines_only_those_that_are_the_same_are_taken_out() {
-    let mut disk = Disk::default();
-    for id in ["s", "tt", "uuu"] {
-        counted_twice(&mut disk, id);
-    }
+    let mut disk = with_sessions(&["s", "tt", "uuu"]);
     let mut run = looked_through(&mut disk);
     let Job::Apply { mut picks, mut files } = apply_all(&run) else { unreachable!() };
     let Pick::Offered(changed) = &mut picks[1] else { unreachable!() };
@@ -319,7 +367,7 @@ fn what_landed_unheard_is_not_offered_once_the_store_can_be_loaded_again() {
     let listed = run.state.repairs().unwrap();
     assert_eq!((listed.checking, listed.offered.len(), decisions(&run)), (true, 0, vec![(1, Decision::Applied)]));
     assert_eq!(asked(&mut run, &mut disk, Job::Keep(offered.clone())), not_done(Pick::Offered(offered[0].clone()), NotDone::Changed));
-    asked(&mut run, &mut disk, Job::Check { session: session("s"), files: vec![file("s")] });
+    assert_eq!(read_all(&mut run, &mut disk), ["s"]);
     let listed = run.state.repairs().unwrap();
     assert_eq!((listed.checking, listed.offered.len(), disk.output("s")), (false, 0, 170.0));
 }
@@ -335,6 +383,8 @@ fn what_another_keepdeck_decided_is_not_offered_here() {
     assert_eq!(asked(&mut run, &mut disk, Job::Keep(offered.clone())), not_done(Pick::Offered(offered[0].clone()), NotDone::Changed));
     run.matches(&disk);
     assert_eq!((disk.output("s"), decisions(&run)), (170.0, vec![(1, Decision::Applied)]));
+    assert!(checking(&run), "what the other decided can uncover a line here too");
+    assert_eq!((read_all(&mut run, &mut disk), checking(&run), offers(&run)), (vec!["s".to_owned()], false, vec![]));
 }
 
 #[test]
@@ -348,9 +398,7 @@ fn a_decision_gets_no_number_of_one_that_cannot_be_read() {
 
 #[test]
 fn a_line_without_a_tick_stays_undecided() {
-    let mut disk = Disk::default();
-    counted_twice(&mut disk, "s");
-    counted_twice(&mut disk, "tt");
+    let mut disk = with_sessions(&["s", "tt"]);
     let mut run = looked_through(&mut disk);
     let Job::Apply { mut picks, files } = apply_all(&run) else { unreachable!() };
     picks.truncate(1);
@@ -397,7 +445,7 @@ fn without_a_good_copy_nothing_is_changed() {
     assert_eq!(asked(&mut run, &mut disk, job.clone()), Answer::NotNow(NotNow::NoCopy(NoBackup::Unsound)));
     assert_eq!((disk.output("s"), offers(&run).len()), (200.0, 1));
     let mut run = limited(&mut disk);
-    for job in [Job::Suspects, job, Job::Undo(vec![1])] {
+    for job in [job, Job::Undo(vec![1])] {
         assert_eq!(asked(&mut run, &mut disk, job), Answer::NotNow(NotNow::Limited));
     }
 }
@@ -479,16 +527,16 @@ fn old_calls_and_totals_go_once_nothing_is_left_to_decide() {
     };
     book(&mut run, &mut disk, "before anybody asked");
     assert_eq!(old_rows(&disk), (1, 1));
-    asked(&mut run, &mut disk, Job::Suspects);
+    page_reads(&mut run, &mut disk);
     book(&mut run, &mut disk, "before it was looked through");
     assert_eq!(old_rows(&disk), (1, 1));
-    asked(&mut run, &mut disk, Job::Check { session: session("s"), files: vec![file("s")] });
+    assert_eq!(read_all(&mut run, &mut disk), ["s"]);
     book(&mut run, &mut disk, "before it was decided");
     assert_eq!(old_rows(&disk), (1, 1));
     let kept = offers(&run);
     asked(&mut run, &mut disk, Job::Keep(kept));
-    assert_eq!((old_rows(&disk), run.state.repairs().unwrap().checking), ((1, 1), true), "the decision may uncover another line");
-    asked(&mut run, &mut disk, Job::Check { session: session("s"), files: vec![file("s")] });
+    assert_eq!((old_rows(&disk), checking(&run)), ((1, 1), true), "the decision may uncover another line");
+    assert_eq!(read_all(&mut run, &mut disk), ["s"]);
     run.matches(&disk);
     assert_eq!((old_rows(&disk), disk.calls.len()), ((0, 0), 5), "all younger ones stay");
 }
@@ -499,9 +547,10 @@ fn a_session_that_cannot_be_checked_holds_up_nothing() {
     counted_twice(&mut disk, "s");
     with_old_rows(&mut disk);
     let mut run = restarted(&mut disk);
-    asked(&mut run, &mut disk, Job::Suspects);
-    assert!(run.state.repairs().unwrap().checking);
-    asked(&mut run, &mut disk, Job::Check { session: session("s"), files: vec![] });
+    page_reads(&mut run, &mut disk);
+    assert!(checking(&run));
+    read(&mut run, Vec::new());
+    run.settle(&mut disk);
     run.matches(&disk);
     let listed = run.state.repairs().unwrap();
     assert_eq!((listed.checking, listed.offered.len(), &listed.unchecked[0].why[..]), (false, 0, &[Why::NotInFile][..]));
@@ -513,10 +562,8 @@ fn a_session_that_cannot_be_checked_holds_up_nothing() {
 fn only_sessions_with_more_than_their_totals_explain_are_named() {
     let named = |disk: &mut Disk| {
         let mut run = restarted(disk);
-        match asked(&mut run, disk, Job::Suspects) {
-            Answer::Suspects(named) => named.into_iter().map(|session| session.id).collect::<Vec<_>>(),
-            other => panic!("{other:?}"),
-        }
+        page_reads(&mut run, disk);
+        read_all(&mut run, disk)
     };
     let mut disk = Disk::default();
     counted_twice(&mut disk, "s");
@@ -529,4 +576,163 @@ fn only_sessions_with_more_than_their_totals_explain_are_named() {
         (account.model, account.amounts, account.base_at) = (None, None, None);
     }
     assert_eq!(named(&mut disk), ["s"]);
+}
+
+#[test]
+fn each_session_named_is_asked_for_once_and_only_of_a_page_that_reads() {
+    let mut disk = with_sessions(&["s", "tt"]);
+    let mut run = restarted(&mut disk);
+    let mut later = 0.0;
+    let mut book = |run: &mut Run, disk: &mut Disk| {
+        later += 1.0;
+        run.send(batch("t", NOW, vec![call(&format!("t {later}"), NOW + later, 1.0)]));
+        run.settle(disk);
+    };
+    book(&mut run, &mut disk);
+    assert_eq!((out(&run), checking(&run)), (None, true), "nobody is there to read");
+    page_reads(&mut run, &mut disk);
+    let first = out(&run);
+    assert_eq!(first.as_ref().map(|(_, id)| &id[..]), Some("s"));
+    book(&mut run, &mut disk);
+    assert_eq!(out(&run), first, "no other one, and not anew");
+    assert_eq!(read_all(&mut run, &mut disk), ["s", "tt"]);
+    assert_eq!((checking(&run), offers(&run).len()), (false, 2));
+    book(&mut run, &mut disk);
+    page_reads(&mut run, &mut disk);
+    assert_eq!((out(&run), checking(&run)), (None, false), "nor by the next page");
+}
+
+#[test]
+fn a_store_that_takes_no_change_asks_for_nothing_and_goes_on_with_what_is_left() {
+    let mut disk = with_sessions(&["s", "tt", "uuu"]);
+    let mut run = limited(&mut disk);
+    page_reads(&mut run, &mut disk);
+    assert_eq!((out(&run), checking(&run)), (None, true));
+
+    let mut run = restarted(&mut disk);
+    trouble(&mut run);
+    page_reads(&mut run, &mut disk);
+    assert_eq!(out(&run), None);
+    assert!(run.timer());
+    run.settle(&mut disk);
+    read(&mut run, vec![file("s")]);
+    run.settle(&mut disk);
+    let second = out(&run);
+    trouble(&mut run);
+    assert_eq!(out(&run), second, "it is being read, and not asked for anew");
+    assert!(run.timer());
+    run.settle(&mut disk);
+    assert_eq!(out(&run), second);
+    assert_eq!(read_all(&mut run, &mut disk), ["tt", "uuu"]);
+    assert_eq!((checking(&run), offers(&run).len()), (false, 3));
+}
+
+#[test]
+fn files_that_come_while_the_store_cannot_be_used_are_looked_through_once_it_can() {
+    let mut disk = with_sessions(&["s"]);
+    let mut run = restarted(&mut disk);
+    page_reads(&mut run, &mut disk);
+    trouble(&mut run);
+    read(&mut run, vec![file("s")]);
+    assert_eq!((out(&run), checking(&run)), (None, true));
+    assert!(run.timer());
+    run.settle(&mut disk);
+    assert_eq!((out(&run), checking(&run), offers(&run).len()), (None, false, 1));
+}
+
+#[test]
+fn a_page_that_comes_anew_is_asked_for_the_same_session_and_the_one_before_no_more() {
+    let mut disk = with_sessions(&["s"]);
+    let mut run = restarted(&mut disk);
+    page_reads(&mut run, &mut disk);
+    let (before, _) = out(&run).unwrap();
+    page_reads(&mut run, &mut disk);
+    let (now, id) = out(&run).unwrap();
+    assert_eq!((id.as_str(), before == now), ("s", false));
+    let files_read = |run: &mut Run, disk: &mut Disk, attempt: u64, files: Vec<SessionFile>| {
+        run.send(Event::FilesRead { attempt, files, now: NOW });
+        run.settle(disk);
+    };
+    files_read(&mut run, &mut disk, before, Vec::new());
+    assert_eq!((out(&run), checking(&run)), (Some((now, id)), true));
+    files_read(&mut run, &mut disk, now, vec![file("s")]);
+    files_read(&mut run, &mut disk, now, Vec::new());
+    assert_eq!((out(&run), checking(&run), offers(&run).len()), (None, false, 1));
+}
+
+#[test]
+fn the_session_of_every_decision_is_looked_through_once_more() {
+    let (mut run, mut disk) = one();
+    let kept = Job::Keep(offers(&run));
+    let of_its_own = |run: &mut Run, disk: &mut Disk, job: Job| {
+        let answer = asked(run, disk, job);
+        assert!(matches!(&answer, Answer::Decided(outcome) if outcome.done == [1]), "{answer:?}");
+        assert!(checking(run));
+        assert_eq!((read_all(run, disk), checking(run)), (vec!["s".to_owned()], false));
+    };
+    of_its_own(&mut run, &mut disk, kept);
+    of_its_own(&mut run, &mut disk, again(1));
+    of_its_own(&mut run, &mut disk, Job::Undo(vec![1]));
+    // Of a run before this one, which does not name the session.
+    let mut run = looked_through(&mut disk);
+    of_its_own(&mut run, &mut disk, again(1));
+    of_its_own(&mut run, &mut disk, Job::Undo(vec![1]));
+
+    let (mut run, mut disk) = one();
+    let offered = apply_all(&run);
+    of_its_own(&mut run, &mut disk, offered);
+}
+
+#[test]
+fn calls_that_cannot_be_read_rest_and_hold_up_no_booking() {
+    let unread = |effect: &Effect| matches!(effect, Effect::ReadCalls { .. });
+    let mut disk = with_sessions(&["s"]);
+    let mut run = restarted(&mut disk);
+    let book = |run: &mut Run, disk: &mut Disk, id: &str| {
+        run.send(batch("t", NOW, vec![call(id, NOW, 1.0)]));
+        run.settle_but(disk, None, unread)
+    };
+    run.send(Event::PageReads { now: NOW });
+    assert_eq!(run.settle_but(&mut disk, None, unread), 3);
+    assert_eq!((out(&run), book(&mut run, &mut disk, "beside the naming"), disk.output("t")), (None, 0, 1.0));
+    assert_eq!((run.rest_over(), run.settle_but(&mut disk, None, unread)), (1, 1), "once more, and it rests again");
+    assert_eq!(run.rest_over(), 1);
+    run.settle(&mut disk);
+
+    read(&mut run, vec![file("s")]);
+    assert_eq!(run.settle_but(&mut disk, None, unread), 3, "what went before does not count");
+    assert_eq!((out(&run), book(&mut run, &mut disk, "beside the look"), disk.output("t")), (None, 0, 2.0));
+    assert_eq!(run.rest_over(), 1);
+    run.settle(&mut disk);
+    assert_eq!((out(&run), checking(&run), offers(&run).len()), (None, false, 1), "by the files that came");
+}
+
+#[test]
+fn a_decision_is_carried_out_while_files_are_being_read() {
+    let mut disk = with_sessions(&["s", "tt"]);
+    let mut run = restarted(&mut disk);
+    page_reads(&mut run, &mut disk);
+    read(&mut run, vec![file("s")]);
+    run.settle(&mut disk);
+    let being_read = out(&run);
+    let job = apply_all(&run);
+    assert_eq!(asked(&mut run, &mut disk, job), done(&[1], Some("a copy")));
+    assert_eq!((disk.output("s"), out(&run)), (170.0, being_read));
+    assert_eq!(read_all(&mut run, &mut disk), ["tt", "s"]);
+}
+
+/// The look goes by what the store still holds then.
+#[test]
+fn nothing_old_goes_while_a_session_is_being_read() {
+    let mut disk = with_sessions(&["s"]);
+    with_old_rows(&mut disk);
+    let mut run = looked_through(&mut disk);
+    let (kept, late) = (Job::Keep(offers(&run)), apply_all(&run));
+    asked(&mut run, &mut disk, kept);
+    // It looks through the session by itself, and finds nothing left.
+    let answer = asked(&mut run, &mut disk, late);
+    assert!(matches!(&answer, Answer::Decided(outcome) if outcome.done.is_empty()), "{answer:?}");
+    assert_eq!((old_rows(&disk), out(&run).is_some()), ((1, 1), true));
+    read_all(&mut run, &mut disk);
+    assert_eq!(old_rows(&disk), (0, 0));
 }

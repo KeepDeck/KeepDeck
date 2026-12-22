@@ -79,6 +79,7 @@ mod tests {
     use crate::domain::model::{CallTokens, Place, UsageCall};
     use crate::domain::pricing::{Price, Rates};
     use crate::infrastructure::ledger::fixtures;
+    use crate::infrastructure::publisher::Told;
     use std::collections::BTreeMap;
     use std::time::Duration;
     use tokio::time::timeout;
@@ -98,7 +99,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_booked_model_without_a_price_gets_the_one_the_list_has() {
         let dir = tempfile::tempdir().unwrap();
-        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"));
+        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"), Arc::new(Told::default()));
         start(&machine, Arc::new(Lists));
         let at = now() + 1.0;
         let session = Session { agent: "claude".into(), id: "s".into() };
@@ -138,7 +139,7 @@ mod tests {
     async fn the_list_is_asked_for_while_a_batch_waits_for_the_store() {
         let day = Duration::from_secs(24 * 60 * 60);
         let dir = tempfile::tempdir().unwrap();
-        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"));
+        let machine = super::super::ledger::start(dir.path().join("usage.sqlite"), Arc::new(Told::default()));
         let mut states = machine.machine().state();
         timeout(day, states.wait_for(|at| at.value.contents().is_some())).await.unwrap().unwrap();
         // No room to write, as far as the ledger can tell.

@@ -11,6 +11,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 vi.mock("../ipc/log", () => ({ log: { warn: vi.fn(), error: vi.fn() } }));
 import { createUsageFeed, createUsageLedger } from "./usageFeed";
 import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
+import { repairRow, repairsOf } from "../presentation/stats/repairView.testSupport";
 import { answerOf, replyOf, sumOf } from "../presentation/stats/usageReply.testSupport";
 
 const NOW = Date.UTC(2026, 11, 22, 12);
@@ -361,7 +362,7 @@ describe("how the ledger stands", () => {
     const changed = vi.fn(() => ledger.rev());
     ledger.subscribe(changed);
     const tell = (status = statusOf(), rev = 1) => say({ kind: "ledger", status, rev });
-    return { ledger, subscribe, changed, tell, ask: (ask: UsageAsk) => say(ask) };
+    return { ledger, subscribe, changed, tell, say: (told: UsageTold) => say(told) };
   }
 
   it("is heard once, however often it is asked to listen", () => {
@@ -404,14 +405,25 @@ describe("how the ledger stands", () => {
     expect(changed.mock.results.map(({ value }) => value), "which it has by then").toEqual([4, 5]);
   });
 
-  it("hands on what the user is to be told, which is nothing new of the ledger", () => {
-    const { ledger, changed, ask } = heardLedger();
+  it("keeps what was counted twice as it was told last, and says that it changed", () => {
+    const { ledger, changed, say } = heardLedger();
+    const asked = vi.fn();
+    ledger.onAsk(asked);
+    expect(ledger.repairs()).toBeNull();
+    say({ kind: "repairs", ...repairsOf({ checking: true }) });
+    say({ kind: "repairs", ...repairsOf({ offered: [repairRow()] }) });
+    expect(ledger.repairs()).toMatchObject(repairsOf({ offered: [repairRow()] }));
+    expect([changed.mock.calls.length, asked.mock.calls]).toEqual([2, []]);
+  });
+
+  it("hands on what the page is asked for, which is nothing new of the ledger", () => {
+    const { ledger, changed, say } = heardLedger();
     const asked = vi.fn();
     const stop = ledger.onAsk(asked);
     const won: UsageAsk = { kind: "won", attempt: 1, awards: [] };
-    ask(won);
+    say(won);
     stop();
-    ask(won);
+    say(won);
     expect([asked.mock.calls, changed.mock.calls]).toEqual([[[won]], []]);
   });
 

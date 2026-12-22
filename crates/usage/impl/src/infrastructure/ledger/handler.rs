@@ -21,6 +21,7 @@ use super::{schema, trouble, LOG};
 use crate::domain::catalogue;
 use crate::domain::ledger::repairs::Answer;
 use crate::domain::ledger::{Ask, CopyFor, Effect, Event, NoBackup, Trouble, TroubleCode};
+use crate::domain::port::SessionFiles;
 use crate::infrastructure::now;
 
 /// How long preparing or loading may go unmentioned. A large store may take
@@ -29,6 +30,7 @@ const NOTICED: Duration = Duration::from_secs(60);
 
 pub struct Handler {
     held: Arc<Mutex<Held>>,
+    files: Arc<dyn SessionFiles>,
     replies: PendingReplies<Ask, Answer>,
 }
 
@@ -85,8 +87,8 @@ impl Held {
 }
 
 impl Handler {
-    pub fn new(path: PathBuf, replies: PendingReplies<Ask, Answer>) -> Handler {
-        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), replies }
+    pub fn new(path: PathBuf, files: Arc<dyn SessionFiles>, replies: PendingReplies<Ask, Answer>) -> Handler {
+        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), files, replies }
     }
 
     /// `work` on the store, off the machine's task; what it tells the machine
@@ -171,6 +173,7 @@ impl Effects<Effect, Event> for Handler {
                     Event::Copied { ticket, kept }
                 });
             }
+            Effect::ReadFiles { attempt, session } => self.files.read(attempt, &session),
             Effect::Reply { ask, reply } => {
                 self.replies.complete(ask, reply);
             }

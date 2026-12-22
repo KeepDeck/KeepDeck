@@ -2,27 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UsageRepairOffer } from "./generated/usage/UsageRepairOffer";
 import type { UsageRepairOutcome } from "./generated/usage/UsageRepairOutcome";
 import type { UsageRepairPick } from "./generated/usage/UsageRepairPick";
-import type { UsageRepairs } from "./generated/usage/UsageRepairs";
-import type { UsageSession } from "./generated/usage/UsageSession";
 import type { UsageSessionFile } from "./generated/usage/UsageSessionFile";
 import type { UsageSessionFiles } from "./generated/usage/UsageSessionFiles";
 
-/** What an older build counted twice, as far as it is known, and what was
- * decided of it; null while the ledger is not loaded. */
-export function usageRepairs(): Promise<UsageRepairs | null> {
-  return invoke<UsageRepairs | null>("usage_repairs");
+/** The page can read the files of sessions now, and answers whenever it is
+ * asked for some. */
+export async function usagePageReads(): Promise<void> {
+  await invoke("usage_page_reads");
 }
 
-/** The sessions whose files are to be looked through for it; null while the
- * ledger cannot tell. */
-export function repairSuspects(): Promise<UsageSession[] | null> {
-  return invoke<UsageSession[] | null>("usage_repair_suspects");
-}
-
-/** What the files of one of them say; answers once it was looked through, with
- * false where the ledger could not do that now. */
-export function repairCheck(session: UsageSession, files: readonly UsageSessionFile[]): Promise<boolean> {
-  return invoke<boolean>("usage_repair_check", { session, files });
+/** What the files say of the session that `attempt` asked for; none where they
+ * cannot be read. */
+export async function usageFilesRead(attempt: number, files: readonly UsageSessionFile[]): Promise<void> {
+  await invoke("usage_files_read", { attempt, files });
 }
 
 /** Take the lines out of the figures, a copy of the history first. `files`:

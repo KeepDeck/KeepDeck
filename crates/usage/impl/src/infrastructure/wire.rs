@@ -12,6 +12,7 @@ use crate::domain::files;
 use crate::domain::ledger::{NoBackup, Session, Status, Trouble, TroubleCode};
 use crate::domain::model::{Place, UsageCall};
 use crate::domain::repair::decided::{NotDone, NotNow, Outcome, Pick};
+use crate::domain::repair::listed::Listed;
 use crate::domain::repair::SessionFile;
 use crate::infrastructure::ledger::restore::BackupKind;
 use crate::infrastructure::LOG;
@@ -94,6 +95,16 @@ pub enum UsageTold {
         #[ts(type = "number")]
         attempt: u64,
         digest: Box<DigestForm>,
+    },
+    /// What an older build counted twice, as it is known by now, and what was
+    /// decided of it.
+    Repairs(Listed),
+    /// Read the files of this session, and answer by this attempt what they
+    /// say; with none where they cannot be read.
+    ReadFiles {
+        #[ts(type = "number")]
+        attempt: u64,
+        session: Session,
     },
 }
 

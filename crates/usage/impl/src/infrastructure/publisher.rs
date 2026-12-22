@@ -2,8 +2,9 @@
 //! of, to a page that subscribes and at every change. One page at a time, and
 //! its messages in the order they were told: the channel keeps it. The
 //! figures, asked of the state told last; what was won and the days with a
-//! report belong to that state. And what the user is to be told, asked of the
-//! page.
+//! report belong to that state. What an older build counted twice, as it is
+//! known by now. And what the page is asked for: to tell the user something,
+//! and to read the files of a session.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -23,8 +24,9 @@ use crate::domain::figures::answer::{answer, Beside};
 use crate::domain::figures::ask::{Question, Reply};
 use crate::domain::figures::state::Figures;
 use crate::domain::figures::window::{cuts, Cut, Overcounted};
-use crate::domain::ledger::{self, Contents};
-use crate::domain::port::{AwardNotices, DigestNotices};
+use crate::domain::ledger::{self, Contents, Session};
+use crate::domain::port::{AwardNotices, DigestNotices, SessionFiles};
+use crate::domain::repair::listed::Listed;
 use crate::domain::snapshot::Snapshot;
 use crate::infrastructure::ledger::earlier::Earlier;
 
@@ -41,6 +43,8 @@ pub struct Told(Mutex<Held>);
 struct Held {
     status: Option<StatusForm>,
     files: FilesForm,
+    /// None before anything is loaded.
+    repairs: Option<Listed>,
     /// Of the figures, higher in every later state of them; 0 before there
     /// are any.
     rev: u64,
@@ -108,6 +112,11 @@ impl Held {
         page.send(UsageTold::Ledger(LedgerTold { status: status.clone(), rev: self.rev }));
     }
 
+    fn send_repairs(&self) {
+        let (Some(page), Some(repairs)) = (&self.page, &self.repairs) else { return };
+        page.send(UsageTold::Repairs(repairs.clone()));
+    }
+
     /// The figures may read otherwise, by something beside the ledger.
     fn figures_changed(&mut self) {
         if self.published.is_some() {
@@ -124,6 +133,7 @@ impl Told {
         let mut held = self.lock();
         held.page = Some(page);
         held.send();
+        held.send_repairs();
     }
 
     /// What is asked, answered from the state told last; none before there is
@@ -209,6 +219,16 @@ impl Told {
         }
     }
 
+    /// A look finds what it finds without a change of any figure, so the page
+    /// is told of it apart from them.
+    pub(super) fn tell_repairs(&self, repairs: Option<Listed>) {
+        let mut held = self.lock();
+        if held.repairs != repairs {
+            held.repairs = repairs;
+            held.send_repairs();
+        }
+    }
+
     pub(super) fn tell_won(&self, won: Option<BTreeSet<String>>) {
         let mut held = self.lock();
         if held.won != won {
@@ -279,6 +299,12 @@ impl AwardNotices for Told {
 impl DigestNotices for Told {
     fn week_over(&self, attempt: u64, digest: &Digest) -> bool {
         self.ask_page(UsageTold::WeekOver { attempt, digest: Box::new(digest.clone().into()) })
+    }
+}
+
+impl SessionFiles for Told {
+    fn read(&self, attempt: u64, session: &Session) {
+        self.ask_page(UsageTold::ReadFiles { attempt, session: session.clone() });
     }
 }
 

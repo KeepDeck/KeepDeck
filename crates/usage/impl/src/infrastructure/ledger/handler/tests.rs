@@ -4,6 +4,7 @@
 use super::super::fixtures::*;
 use super::*;
 use crate::domain::ledger::{update, work, State, Write};
+use crate::infrastructure::publisher::Told;
 use keepdeck_fsm_runtime::Runtime;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -60,7 +61,7 @@ struct Deck {
 impl Deck {
     fn on(dir: &tempfile::TempDir, fate: Fate, times: u32) -> Deck {
         let left = Arc::new(AtomicU32::new(times));
-        let handler = Handler::new(path_in(dir), PendingReplies::default());
+        let handler = Handler::new(path_in(dir), Arc::new(Told::default()), PendingReplies::default());
         let ill = Ill { handler, fate, left: Arc::clone(&left) };
         Deck { machine: Runtime::start(State::default(), update, work, ill), left }
     }
@@ -132,7 +133,7 @@ async fn a_store_that_cannot_be_read_is_tried_once_per_pause_however_much_comes_
         later.execute_batch("CREATE TABLE of_a_later_build (id INTEGER); PRAGMA user_version = 1000;").unwrap();
         drop(later);
         let tries = Arc::new(AtomicU32::new(0));
-        let handler = Handler::new(path_in(&dir), PendingReplies::default());
+        let handler = Handler::new(path_in(&dir), Arc::new(Told::default()), PendingReplies::default());
         let machine = Runtime::start(State::default(), update, work, Counted { handler, tries: Arc::clone(&tries) });
         let over = tokio::time::Instant::now() + Duration::from_secs(60);
         machine.send(Event::Bound { session: session(), at: MADE });

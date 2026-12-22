@@ -64,7 +64,8 @@ use super::model::Place;
 use super::places::teams::{filling, Filling, KnownTeams};
 use super::pricing::{Journal, PriceRow};
 use super::repair::decided::{Correcting, Correction};
-use self::repairs::{Answer, Job, Repairs};
+use super::repair::SessionFile;
+use self::repairs::{Answer, CallsFor, Job, Repairs};
 
 /// How long a read of facts or a write may take before its answer is given up
 /// on.
@@ -396,7 +397,7 @@ enum Step {
     /// A copy of the store is seen to, before it is changed.
     Copy(CopyFor),
     /// The calls of these sessions, each one's from after an instant.
-    Calls(Arc<BTreeMap<Session, f64>>),
+    Calls { of: Arc<BTreeMap<Session, f64>>, what_for: CallsFor },
 }
 
 /// What a copy of the store is made before.
@@ -544,8 +545,13 @@ pub enum Event {
     TeamsKnown(Box<KnownTeams>),
     /// There is a good copy of the store, of this name, or none can be made.
     Copied { ticket: u64, kept: Result<String, NoBackup> },
-    /// Something about double counts is asked for, at `now`.
+    /// The user decided something about double counts, at `now`.
     Repair { ask: Ask, job: Arc<Job>, now: f64 },
+    /// A page is there that can read the files of sessions.
+    PageReads { now: f64 },
+    /// What the files say of the session that was asked for by this attempt;
+    /// none where they cannot be read.
+    FilesRead { attempt: u64, files: Vec<SessionFile>, now: f64 },
     /// The calls that were asked for.
     Calls { ticket: u64, calls: BTreeMap<Session, Vec<SessionCall>> },
 }
@@ -568,6 +574,10 @@ pub enum Effect {
     KeepCopy { ticket: u64, before: CopyFor },
     /// Read each session's calls from after its instant.
     ReadCalls { ticket: u64, of: Arc<BTreeMap<Session, f64>> },
+    /// Have the page read the files of the session. There is no deadline: it
+    /// always answers, and one that is gone is followed by another, which says
+    /// that it can read.
+    ReadFiles { attempt: u64, session: Session },
     /// The answer to [`Event::ReadAgain`], or to [`Event::Repair`].
     Reply { ask: Ask, reply: Answer },
 }
@@ -758,6 +768,7 @@ impl State {
         let mut effects = Vec::new();
         self.see_what_is_late();
         self.turn_repairs_away();
+        self.ask_for_files();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
                 self.flight = Some(Flight { ticket: self.ticket(), step });
@@ -937,7 +948,11 @@ impl State {
                 return;
             }
             Step::Write { of: Origin::Batch(number), .. } | Step::Facts { number, .. } => number,
-            Step::Write { of: Origin::Repair, .. } | Step::Calls(_) => return self.repair_failed(TroubleCode::Refused),
+            Step::Write { of: Origin::Repair, .. } | Step::Calls { what_for: CallsFor::Job, .. } => return self.repair_failed(TroubleCode::Refused),
+            Step::Calls { what_for: CallsFor::Naming { .. } | CallsFor::Look, .. } => {
+                self.repairs.turn = self.repairs.turn.after_failure(wrote, false, ticket);
+                return;
+            }
             // It says itself how it ended.
             Step::Copy(_) => return,
         };
@@ -1018,7 +1033,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::RestOver(ticket) => {
-            let turns = next.queue.iter_mut().map(|waiting| &mut waiting.turn).chain(next.turns.values_mut());
+            let turns = next.queue.iter_mut().map(|waiting| &mut waiting.turn).chain(next.turns.values_mut()).chain([&mut next.repairs.turn]);
             for turn in turns.filter(|turn| **turn == Turn::Rest(ticket)) {
                 *turn = Turn::OnceMore;
             }
@@ -1063,10 +1078,12 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Repair { ask, job, now } => next.ask_repair(ask, job, now),
         Event::Calls { ticket, calls } => {
-            if let Some(Step::Calls(_)) = next.ended(ticket) {
-                next.heard_calls(&calls);
+            if let Some(Step::Calls { what_for, .. }) = next.ended(ticket) {
+                next.heard_calls(what_for, &calls);
             }
         }
+        Event::PageReads { now } => next.page_reads(now),
+        Event::FilesRead { attempt, files, now } => next.files_read(attempt, files, now),
         // Answers and timers of a ticket that is over.
         Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
     }
@@ -1074,9 +1091,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
-    let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values());
-    // Whatever else goes on, or a reload would begin the wait anew.
-    turns.fold(at_the_store(state), |owed, turn| match turn {
+    let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values()).chain([&state.repairs.turn]);
+    let read = state.repairs.to_read().map(|(attempt, session)| Effect::ReadFiles { attempt, session: session.clone() });
+    // Whatever else goes on, or a reload would begin the wait, or the reading,
+    // anew.
+    turns.fold(read.into_iter().fold(at_the_store(state), Owed::run), |owed, turn| match turn {
         Turn::Gathering(ticket) => owed.after(GATHERING, Event::Gathered(*ticket)),
         Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
         Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,
@@ -1092,7 +1111,7 @@ fn at_the_store(state: &State) -> Owed<Effect, Event> {
             let Some(Flight { ticket, step }) = &state.flight else { return Owed::nothing() };
             let effect = match step {
                 Step::Copy(before) => return Owed::nothing().run(Effect::KeepCopy { ticket: *ticket, before: *before }),
-                Step::Calls(of) => Effect::ReadCalls { ticket: *ticket, of: of.clone() },
+                Step::Calls { of, .. } => Effect::ReadCalls { ticket: *ticket, of: of.clone() },
                 Step::Facts { session, needs, .. } => Effect::ReadFacts { ticket: *ticket, session: session.clone(), needs: needs.clone() },
                 Step::Write { write, count_sum, .. } => Effect::Write { ticket: *ticket, mark: *mark, write: write.clone(), count_sum: *count_sum },
             };

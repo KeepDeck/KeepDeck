@@ -8,11 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_usage::domain::figures::ask::{Question, Reply};
-use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::domain::repair::decided::{Offer, Pick};
-use keepdeck_usage::domain::repair::listed::Listed;
 use keepdeck_usage::domain::repair::SessionFile;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{backups, Backup};
@@ -59,9 +57,9 @@ impl Page for PageChannel {
     }
 }
 
-/// The page's channel for the ledger: how it stands, now and with every
-/// change, and what the user is to be told. Off the main thread, for it waits
-/// while a change is being told.
+/// The page's channel for the ledger: how it stands and what was counted
+/// twice, now and with every change, and what the page is asked for. Off the
+/// main thread, for it waits while a change is being told.
 #[tauri::command(async)]
 pub fn usage_subscribe(state: State<'_, UsageState>, on_usage: Channel<UsageTold>) {
     if let Some(usage) = &state.usage {
@@ -150,30 +148,22 @@ pub async fn usage_since(state: State<'_, UsageState>, agent: String, session_id
     })
 }
 
-/// What an older build counted twice, as far as it is known, and what was
-/// decided of it; none while the ledger is not loaded.
+/// The page can read the files of sessions now, and answers whenever it is
+/// asked for some.
 #[tauri::command]
-pub fn usage_repairs(state: State<UsageState>) -> Option<Listed> {
-    state.usage.as_ref()?.repairs()
+pub fn usage_page_reads(state: State<UsageState>) {
+    if let Some(usage) = &state.usage {
+        usage.page_reads();
+    }
 }
 
-/// The sessions whose files are to be looked through for it; none while that
-/// cannot be told.
-#[tauri::command]
-pub async fn usage_repair_suspects(state: State<'_, UsageState>) -> Result<Option<Vec<Session>>, ()> {
-    Ok(match &state.usage {
-        Some(usage) => usage.suspects().await,
-        None => None,
-    })
-}
-
-/// What the files of one of them say; answered once it was looked through, or
-/// with false where that cannot be done now.
-#[tauri::command]
-pub async fn usage_repair_check(state: State<'_, UsageState>, session: Session, files: Vec<SessionFile>) -> Result<bool, ()> {
-    match &state.usage {
-        Some(usage) => Ok(usage.check(session, files).await),
-        None => Ok(false),
+/// What the files say of the session this attempt asked for; none where they
+/// cannot be read. Off the main thread, for they can be tens of thousands of
+/// rows.
+#[tauri::command(async)]
+pub fn usage_files_read(state: State<'_, UsageState>, attempt: u64, files: Vec<SessionFile>) {
+    if let Some(usage) = &state.usage {
+        usage.files_read(attempt, files);
     }
 }
 

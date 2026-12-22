@@ -1,6 +1,7 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
+import type { UsageRepairs } from "../ipc/generated/usage/UsageRepairs";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
 import { log } from "../ipc/log";
 import { usageSubscribe, type UsageAsk } from "../ipc/usageStatus";
@@ -17,19 +18,25 @@ const CLOCK_READ_EVERY_MS = 60_000;
 /** The ledger as it stands for a page that cannot hear it. */
 const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, limited: null, delayed: 0, heldBack: 0, files: { awards: null, digest: null, activity: null } };
 
-/** What the page knows of the ledger without asking: how it stands, and which
- * state its figures are answered from. Heard for as long as the page runs,
- * whether or not a view shows figures. The channel is injected. */
+/** What the page knows of the ledger without asking: how it stands, which
+ * state its figures are answered from, and what was counted twice. Heard for as
+ * long as the page runs, whether or not a view shows any of it. The channel is
+ * injected. */
 export function createUsageLedger(subscribeLedger: typeof usageSubscribe) {
   let status: LedgerStatus | null = null;
   let rev = 0;
+  let repairs: UsageRepairs | null = null;
   let subscribed: Promise<void> | null = null;
   const listeners = new Set<() => void>();
   const askListeners = new Set<(ask: UsageAsk) => void>();
 
+  function changed(): void {
+    for (const listener of [...listeners]) listener();
+  }
+
   function publish(told: LedgerStatus): void {
     if (JSON.stringify(told) !== JSON.stringify(status)) status = told;
-    for (const listener of [...listeners]) listener();
+    changed();
   }
 
   return {
@@ -39,6 +46,11 @@ export function createUsageLedger(subscribeLedger: typeof usageSubscribe) {
         if (told.kind === "ledger") {
           rev = told.rev;
           publish(told.status);
+          return;
+        }
+        if (told.kind === "repairs") {
+          repairs = told;
+          changed();
           return;
         }
         for (const listener of [...askListeners]) listener(told);
@@ -54,12 +66,15 @@ export function createUsageLedger(subscribeLedger: typeof usageSubscribe) {
     /** The state of the ledger its figures are answered from now, a later one
      * with a higher number; 0 before there is any. */
     rev: () => rev,
-    /** Called when either may have changed. */
+    /** What an older build counted twice, as it was told last; null until it
+     * was. */
+    repairs: () => repairs,
+    /** Called when any of them may have changed. */
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** Called with each word to tell the user something. */
+    /** Called with each thing the page is asked for. */
     onAsk(listener: (ask: UsageAsk) => void) {
       askListeners.add(listener);
       return () => askListeners.delete(listener);

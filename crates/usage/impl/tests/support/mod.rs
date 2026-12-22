@@ -13,11 +13,15 @@ use std::time::Duration;
 
 use keepdeck_usage::domain::booking::Batch;
 use keepdeck_usage::domain::ledger::repairs::{Answer, Job};
-use keepdeck_usage::domain::ledger::{work, Event, Session, State};
+use keepdeck_usage::domain::ledger::{work, Effect, Event, Session, State};
+use keepdeck_usage::domain::port::SessionFiles;
+use keepdeck_usage::domain::repair::SessionFile;
 use keepdeck_usage::infrastructure::ledger::{start, LedgerMachine};
 use keepdeck_usage::model::{CallTokens, Place, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
+use keepdeck_fsm::Work;
 use keepdeck_fsm_runtime::request::Response;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 pub fn session(id: &str) -> Session {
@@ -44,13 +48,24 @@ pub fn total(at: f64, began: f64, tokens: CallTokens) -> UsageCall {
     UsageCall { tally: Some(Tally { began }), ..call("total", at, tokens) }
 }
 
-/// The app's ledger, from one start to its end.
-pub struct App(LedgerMachine);
+/// The page: what it was asked to read and did not answer yet.
+#[derive(Default)]
+struct Page(watch::Sender<Option<(u64, Session)>>);
+
+impl SessionFiles for Page {
+    fn read(&self, attempt: u64, session: &Session) {
+        self.0.send_replace(Some((attempt, session.clone())));
+    }
+}
+
+/// The app's ledger, from one start to its end, and its page.
+pub struct App(LedgerMachine, Arc<Page>);
 
 impl App {
     /// It starts, whatever becomes of its store.
     pub fn begins(path: &Path) -> App {
-        App(start(path.to_path_buf()))
+        let page = Arc::new(Page::default());
+        App(start(path.to_path_buf(), page.clone()), page)
     }
 
     pub async fn start(path: &Path) -> App {
@@ -71,10 +86,10 @@ impl App {
         self.0.send(event);
     }
 
-    /// The app ends once nothing is left to do: what comes next opens the
-    /// store as it was left.
+    /// The app ends once nothing is left to do but what the page has to: what
+    /// comes next opens the store as it was left.
     pub async fn ends(self) {
-        self.until(|state| work(state).into_iter().next().is_none()).await;
+        self.until(|state| work(state).into_iter().all(|work| matches!(work, Work::Run(Effect::ReadFiles { .. })))).await;
     }
 
     pub fn state(&self) -> State {
@@ -99,7 +114,38 @@ impl App {
         self.until(|state| state.status().waiting == 0).await;
     }
 
-    /// Something about double counts, answered as the page hears it.
+    /// The page can read files, at `now`: whose it is asked for, and none
+    /// where nothing is to be looked through.
+    pub async fn page_reads(&self, now: f64) -> Option<Session> {
+        self.0.send(Event::PageReads { now });
+        tokio::select! {
+            (_, session) = self.is_asked() => Some(session),
+            () = self.until(|state| state.repairs().is_some_and(|listed| !listed.checking)) => None,
+        }
+    }
+
+    /// What the page is to answer now.
+    async fn is_asked(&self) -> (u64, Session) {
+        let mut asked = self.1 .0.subscribe();
+        let ask = asked.wait_for(Option::is_some).await.expect("the page is there");
+        ask.clone().expect("it was waited for")
+    }
+
+    /// Whether the page has something to answer.
+    pub fn asks_the_page(&self) -> bool {
+        self.1 .0.borrow().is_some()
+    }
+
+    /// The page answers with these files, and they are looked through.
+    pub async fn files_read(&self, files: Vec<SessionFile>, now: f64) {
+        let asked = timeout(Duration::from_secs(24 * 60 * 60), self.is_asked()).await;
+        let (attempt, _) = asked.expect("the page is asked");
+        self.1 .0.send_replace(None);
+        self.0.send(Event::FilesRead { attempt, files, now });
+        self.until(|state| state.repairs().is_some_and(|listed| !listed.checking)).await;
+    }
+
+    /// Something about double counts is decided, answered as the page hears it.
     pub async fn asked(&self, job: Job, now: f64) -> Answer {
         match self.0.request(|ask| Event::Repair { ask, job: Arc::new(job), now }).await {
             Response::Replied(answer) => answer,

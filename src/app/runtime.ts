@@ -32,7 +32,7 @@ import { handOverTeams } from "./teamsHandover";
 import { usageTeamsKnown } from "../ipc/usageBooking";
 import { usageAsk } from "../ipc/usageFigures";
 import { usageAwardsShown, usageDigestShown, usagePageListens } from "../ipc/usageNotices";
-import { repairApply, repairCheck, repairKeep, repairSuspects, repairUndo, usageRepairs } from "../ipc/usageRepair";
+import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } from "../ipc/usageRepair";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
@@ -437,7 +437,14 @@ export function createAppRuntime(
       const proof = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent)?.entry.usage?.proof;
       return proof ? await sessionFiles(proof, id) : [];
     },
-    doors: { list: usageRepairs, suspects: repairSuspects, check: repairCheck, apply: repairApply, keep: repairKeep, undo: repairUndo },
+    doors: {
+      // Not before there is a channel for what is asked then.
+      pageReads: () => usageLedger.init().then(usagePageReads),
+      filesRead: usageFilesRead,
+      apply: repairApply,
+      keep: repairKeep,
+      undo: repairUndo,
+    },
   });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes

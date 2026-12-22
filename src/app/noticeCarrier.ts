@@ -85,6 +85,7 @@ export function createNoticeCarrier({ limits, usage, settings, notify }: NoticeC
         const shown = ask.awards.filter((award) => showOnce({ ...awardNoticeWords(award), source: { type: "stats", tab: "achievements" } }));
         return sent("web:usage", "which awards were shown", usage.awardsShown(ask.attempt, shown.map(({ id }) => id)));
       }
+      if (ask.kind !== "weekOver") return;
       const words = digestNoticeWords(ask.digest);
       const shown = words !== null && showOnce({ title: words.title, body: words.body, tag: words.tag, source: { type: "stats", tab: "weekly", week: words.week } });
       sent("web:usage", "whether the weekly report was shown", usage.digestShown(ask.attempt, shown));

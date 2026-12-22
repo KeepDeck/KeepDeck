@@ -41,8 +41,14 @@ impl Run {
     fn owe(&mut self) {
         let owed: Vec<_> = work(&self.state).into_iter().collect();
         for work in &owed {
-            if let (Work::Run(effect), false) = (work, self.owed.contains(work)) {
-                self.todo.push_back(effect.clone());
+            match work {
+                // The page's to do, not the store's.
+                Work::Run(Effect::ReadFiles { .. }) | Work::After(..) => {}
+                Work::Run(effect) => {
+                    if !self.owed.contains(work) {
+                        self.todo.push_back(effect.clone());
+                    }
+                }
             }
         }
         self.owed = owed;
@@ -82,7 +88,7 @@ impl Run {
                 self.copies += 1;
                 Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok("a copy".into()), Err) }
             }
-            told @ Effect::Reply { .. } => unreachable!("not work: {told:?}"),
+            other @ (Effect::Reply { .. } | Effect::ReadFiles { .. }) => unreachable!("not the store's: {other:?}"),
         })
     }
 

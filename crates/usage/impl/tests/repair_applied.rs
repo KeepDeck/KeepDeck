@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
 use keepdeck_usage::domain::ledger::repairs::{Answer, Job};
+use keepdeck_usage::domain::ledger::{Event, Session};
 use keepdeck_usage::domain::repair::decided::{Decision, Offer, Outcome, Pick};
 use keepdeck_usage::domain::repair::Why;
 use keepdeck_usage::infrastructure::ledger::restore::restore;
@@ -18,9 +19,8 @@ use support::{session, App};
 /// The session looked through by this file: the minute each line's quarter
 /// hour begins, and its output.
 async fn offered(app: &App, told: &[Line]) -> Vec<(i64, f64)> {
-    assert_eq!(app.asked(Job::Check { session: session("s"), files: vec![file(told)] }, EVENING).await, Answer::Checked);
+    app.files_read(vec![file(told)], EVENING).await;
     let listed = app.state().repairs().unwrap();
-    assert!(!listed.checking);
     listed.offered.iter().map(|row| ((row.quarter - quarter(0)) * 15, row.tokens.output.unwrap())).collect()
 }
 
@@ -45,16 +45,16 @@ async fn apply(app: &App, told: &[Line]) -> String {
     decided(app, job).await.copy.expect("a copy is made first")
 }
 
-/// Today's build, asked which sessions may hold a double count.
-async fn asked(files: &Files) -> (App, Answer) {
+/// Today's build, and whose files it asks for.
+async fn asked(files: &Files) -> (App, Option<Session>) {
     let app = files.ours().await;
-    let suspects = app.asked(Job::Suspects, EVENING).await;
-    (app, suspects)
+    let suspect = app.page_reads(EVENING).await;
+    (app, suspect)
 }
 
 async fn suspected(files: &Files) -> App {
-    let (app, suspects) = asked(files).await;
-    assert_eq!(suspects, Answer::Suspects(vec![session("s")]));
+    let (app, suspect) = asked(files).await;
+    assert_eq!(suspect, Some(session("s")));
     app
 }
 
@@ -108,8 +108,8 @@ async fn undo_brings_everything_back_without_the_file_and_the_calls() {
     assert_eq!(decided(&app, Job::Undo(vec![1])).await.done, [1]);
     assert_eq!((buckets(&app), files.booked("s")), (before, 210.0));
     app.ends().await;
-    let (_, suspects) = asked(&files).await;
-    assert_eq!(suspects, Answer::Suspects(Vec::new()), "it is not offered as if it were new");
+    let (_, suspect) = asked(&files).await;
+    assert_eq!(suspect, None, "it is not offered as if it were new");
 }
 
 #[tokio::test(start_paused = true)]
@@ -193,9 +193,11 @@ async fn a_store_left_as_it_was_is_not_repaired() {
     let app = files.limited_without("correction").await;
     let before = files.rows();
     let picks = vec![Pick::Decided { id: 1 }];
-    for job in [Job::Suspects, Job::Apply { picks, files: BTreeMap::new() }, Job::Keep(Vec::new()), Job::Undo(vec![1])] {
+    app.send(Event::PageReads { now: EVENING });
+    for job in [Job::Apply { picks, files: BTreeMap::new() }, Job::Keep(Vec::new()), Job::Undo(vec![1])] {
         assert!(matches!(app.asked(job, EVENING).await, Answer::NotNow(_)));
     }
+    assert!(!app.asks_the_page());
     assert_eq!(files.rows(), before);
     assert!(!files.0.path().join("usage.sqlite.before-repair.bak").exists());
 }
