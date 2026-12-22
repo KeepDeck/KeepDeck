@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { FloatingListbox } from "./FloatingListbox";
 import { ChevronDownIcon } from "./icons";
 import { noAutoCorrect } from "./inputProps";
+import { listStep } from "./listCursor";
 
 /** How well `query` matches `candidate`: prefix beats substring beats sparse
  * subsequence (characters in order, gaps allowed — "fuzzy"). Null = no match.
@@ -144,10 +145,8 @@ export function Combobox({
         openMenu();
         return;
       }
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      const count = filtered.length;
-      // From no highlight, down lands on the first and up on the last.
-      if (count) setHighlight(cursor < 0 ? (step === 1 ? 0 : count - 1) : (cursor + step + count) % count);
+      const to = listStep(e.key, cursor, filtered.length);
+      if (to !== null) setHighlight(to);
       return;
     }
     if (e.key === "Enter" && open && filtered.length && cursor >= 0) {

@@ -32,6 +32,7 @@
     "./useRootSelection": "./src/useRootSelection.ts",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
+    "./listCursor": "./src/listCursor.ts",
     "./useRowWindow": "./src/useRowWindow.ts",
     "./useRowAnchoring": "./src/useRowAnchoring.ts",
     "./useFocusHandoff": "./src/useFocusHandoff.ts",

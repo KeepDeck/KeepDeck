@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MenuButton, menuStep, type MenuButtonProps } from "./MenuButton";
+import { MenuButton, type MenuButtonProps } from "./MenuButton";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("MenuButton", () => {
@@ -272,18 +272,5 @@ describe("MenuButton", () => {
     expect(document.activeElement).toBe(items()[0]);
     press("ArrowUp");
     expect(document.activeElement).toBe(items()[items().length - 1]);
-  });
-});
-
-describe("menuStep", () => {
-  it("steps and wraps, from none to an end, and ignores other keys", () => {
-    expect(menuStep("ArrowDown", -1, 3)).toBe(0);
-    expect(menuStep("ArrowUp", -1, 3)).toBe(2);
-    expect(menuStep("ArrowDown", 2, 3)).toBe(0);
-    expect(menuStep("ArrowUp", 0, 3)).toBe(2);
-    expect(menuStep("Home", 2, 3)).toBe(0);
-    expect(menuStep("End", 0, 3)).toBe(2);
-    expect(menuStep("Enter", 0, 3)).toBeNull();
-    expect(menuStep("ArrowDown", -1, 0)).toBeNull();
   });
 });

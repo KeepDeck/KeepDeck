@@ -50,11 +50,6 @@ export function paletteItemClassName(active: boolean): string {
   return active ? "palette__item palette__item--active" : "palette__item";
 }
 
-/** The highlighted row after an arrow: one step, round the ends. */
-export function stepCursor(cursor: number, count: number, step: 1 | -1): number {
-  return count === 0 ? 0 : (cursor + step + count) % count;
-}
-
 /** The highlight kept on a row that is there — the list narrows under it
  * as the person types. */
 export function clampCursor(cursor: number, count: number): number {

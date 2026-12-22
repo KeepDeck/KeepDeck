@@ -19,6 +19,7 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
 import { FloatingListbox } from "./FloatingListbox";
+import { listStep } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
 
 export interface MenuAction {
@@ -175,7 +176,7 @@ export function MenuList({
           return;
         }
         const items = itemsOf(listRef.current);
-        const to = menuStep(event.key, document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1, items.length);
+        const to = listStep(event.key, document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1, items.length);
         if (to === null) return;
         event.preventDefault();
         event.stopPropagation();
@@ -225,24 +226,4 @@ function MenuItem({ action, separated, onClose }: { action: MenuAction; separate
 /** A menu's items, in order. */
 function itemsOf(menu: HTMLElement | null): HTMLButtonElement[] {
   return menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) : [];
-}
-
-/** Where a key moves the focus in a menu of `count` items from `at` (-1:
- * none yet): Down and Up step, wrapping; Home and End go to the ends. Null
- * for any other key. A refused item is still reached — its reason is read
- * there. */
-export function menuStep(key: string, at: number, count: number): number | null {
-  if (count === 0) return null;
-  switch (key) {
-    case "ArrowDown":
-      return at < 0 ? 0 : (at + 1) % count;
-    case "ArrowUp":
-      return at < 0 ? count - 1 : (at - 1 + count) % count;
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    default:
-      return null;
-  }
 }

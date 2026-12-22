@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { listStep } from "@keepdeck/ui-kit/listCursor";
 import { noAutoCorrect } from "./inputProps";
 import { ModalOverlay } from "./ModalOverlay";
 import {
@@ -7,7 +8,6 @@ import {
   paletteItemClassName,
   paletteRowHeight,
   paletteRows,
-  stepCursor,
   type PaletteItem,
   type PaletteRow,
   type PaletteSection,
@@ -85,7 +85,7 @@ export function CommandPalette({ label, placeholder, sections, empty, onPick, on
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setHighlight(stepCursor(cursor, count, event.key === "ArrowDown" ? 1 : -1));
+      setHighlight(listStep(event.key, cursor, count) ?? 0);
     } else if (event.key === "Enter") {
       // An IME's Enter confirms what is being composed — it picks nothing.
       if (event.nativeEvent.isComposing) return;

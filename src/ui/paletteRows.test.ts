@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampCursor, paletteItemClassName, paletteRowHeight, paletteRows, stepCursor } from "./paletteRows";
+import { clampCursor, paletteItemClassName, paletteRowHeight, paletteRows } from "./paletteRows";
 
 const SECTIONS = [
   { title: "Tasks", items: [{ value: "a", label: "Draft the skill", hint: "To do" }, { value: "b", label: "Ship", hint: "In progress" }] },
@@ -21,10 +21,7 @@ describe("paletteRows", () => {
 });
 
 describe("the palette's cursor", () => {
-  it("steps round the ends, and stays on a row that is there", () => {
-    expect(stepCursor(2, 3, 1)).toBe(0);
-    expect(stepCursor(0, 3, -1)).toBe(2);
-    expect(stepCursor(0, 0, 1)).toBe(0);
+  it("stays on a row that is there", () => {
     expect(clampCursor(5, 2)).toBe(1);
     expect(clampCursor(0, 0)).toBe(0);
   });
