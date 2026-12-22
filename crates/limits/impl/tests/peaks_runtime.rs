@@ -2,8 +2,9 @@
 //! a journal that forgets.
 
 use std::fs;
+use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_calendar::Zone;
@@ -127,6 +128,67 @@ async fn a_refused_write_is_tried_again_after_its_pause() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!((peaks.owes(), store.writes.load(Ordering::SeqCst)), (false, 2));
     assert_eq!(lines(&home), 2, "since when, Monday");
+}
+
+/// The real file, on a disk that takes a write and does not answer until let
+/// go.
+struct Silent {
+    file: PeaksFile,
+    writes: AtomicU32,
+    let_go: Mutex<mpsc::Receiver<()>>,
+}
+
+impl PeakStore for Silent {
+    fn load(&self) -> Result<Contents, StoreError> {
+        self.file.load()
+    }
+    fn append(&self, _: &[Line]) -> Result<(), StoreError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        let _ = self.let_go.lock().unwrap().recv();
+        Err(StoreError { why: "let go".into() })
+    }
+    fn rewrite(&self, _: &Contents) -> Result<(), StoreError> {
+        self.append(&[])
+    }
+}
+
+/// `work`, with the clock moved on by hand once a write is under way: it
+/// stands by itself while blocking work runs.
+async fn unless_held_up(store: &Silent, work: impl Future<Output = ()>) {
+    let began = std::time::Instant::now();
+    let clock = async {
+        while began.elapsed() < Duration::from_secs(5) {
+            match store.writes.load(Ordering::SeqCst) {
+                0 => tokio::task::yield_now().await,
+                _ => tokio::time::advance(Duration::from_millis(100)).await,
+            }
+        }
+    };
+    tokio::select! {
+        () = work => {}
+        () = clock => panic!("held up by the write"),
+    }
+}
+
+/// No deadline ends such a write: given up on, it could land after a later
+/// one and take that one's lines away. So it must hold up nothing but the
+/// file itself.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_never_answers_holds_up_nobody_and_loses_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (let_go, silent) = mpsc::channel();
+    let file = PeaksFile::new(home.path().join(PEAKS_FILE));
+    let store = Arc::new(Silent { file, writes: AtomicU32::new(0), let_go: Mutex::new(silent) });
+    let peaks = LimitPeaks::start(store.clone(), Arc::new(Zone::named("UTC").unwrap()));
+    unless_held_up(&store, peaks.keep(&journal(&[(MONDAY, 30.0)]))).await;
+    tokio::time::advance(Duration::from_secs(3_600)).await;
+    // Asked while the silent write holds all there is: nothing else is owed.
+    assert!(peaks.owes(), "the write may never land");
+    unless_held_up(&store, peaks.keep(&journal(&[(MONDAY, 30.0), (MONDAY + HOUR, 60.0)]))).await;
+    assert_eq!(tops(&peaks, "2026-12-14", "2026-12-14"), [(60.0, MONDAY)], "told from memory");
+    assert!(peaks.owes(), "so the journal drops none of its readings");
+    assert_eq!(store.writes.load(Ordering::SeqCst), 1, "no second write beside it");
+    drop(let_go);
 }
 
 #[tokio::test]
