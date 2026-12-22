@@ -19,9 +19,10 @@ export function repairSuspects(): Promise<UsageSession[] | null> {
   return invoke<UsageSession[] | null>("usage_repair_suspects");
 }
 
-/** What the files of one of them say; answers once it was looked through. */
-export async function repairCheck(session: UsageSession, files: readonly UsageSessionFile[]): Promise<void> {
-  await invoke("usage_repair_check", { session, files });
+/** What the files of one of them say; answers once it was looked through, with
+ * false where the ledger could not do that now. */
+export function repairCheck(session: UsageSession, files: readonly UsageSessionFile[]): Promise<boolean> {
+  return invoke<boolean>("usage_repair_check", { session, files });
 }
 
 /** Take the lines out of the figures, a copy of the history first. `files`:

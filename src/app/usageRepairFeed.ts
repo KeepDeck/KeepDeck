@@ -1,5 +1,6 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
+import type { UsageRepairNotNow } from "../ipc/generated/usage/UsageRepairNotNow";
 import type { UsageRepairOffer } from "../ipc/generated/usage/UsageRepairOffer";
 import type { UsageRepairOutcome } from "../ipc/generated/usage/UsageRepairOutcome";
 import type { UsageRepairPick } from "../ipc/generated/usage/UsageRepairPick";
@@ -35,7 +36,8 @@ export interface UsageRepairFeed {
 export interface UsageRepairDoors {
   list(): Promise<UsageRepairs | null>;
   suspects(): Promise<UsageSession[] | null>;
-  check(session: UsageSession, files: readonly UsageSessionFile[]): Promise<void>;
+  /** False where the ledger turned the session away. */
+  check(session: UsageSession, files: readonly UsageSessionFile[]): Promise<boolean>;
   apply(picks: readonly UsageRepairPick[], files: readonly UsageSessionFiles[]): Promise<UsageRepairOutcome>;
   keep(offers: readonly UsageRepairOffer[]): Promise<UsageRepairOutcome>;
   undo(ids: readonly number[]): Promise<UsageRepairOutcome>;
@@ -94,16 +96,30 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     }
   }
 
+  /** A check that breaks stops none of the others. */
+  async function check(session: UsageSession): Promise<boolean> {
+    const found = await read(session);
+    try {
+      return await doors.check(session, found);
+    } catch (error) {
+      log.warn("web:usage", `a session was not looked through for double counts: ${errorMessage(error)}`);
+      return true;
+    }
+  }
+
   async function lookThrough(sessions: readonly UsageSession[]): Promise<void> {
     for (const session of sessions) {
       if (disposed) return;
-      await doors.check(session, await read(session));
+      if (await check(session)) continue;
+      // The ledger takes nothing now: its next news asks for all of them again.
+      lookedThrough = false;
+      break;
     }
     publish({ repairs: await doors.list() });
   }
 
   /** Once per start, as soon as the ledger takes changes; and once more after
-   * a decision nobody knows the end of. */
+   * it turned a session away or was in trouble over a decision. */
   function lookIfDue(): void {
     const status = ledger.status();
     const usable = status !== null && !status.loading && status.trouble === null && status.limited === null;
@@ -149,6 +165,7 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
       const repairs = await doors.list().catch(() => snapshot.repairs);
       publish({ repairs, busy: false, last: { did, outcome }, ...(copy !== null && { copy }) });
       if (outcome?.kind === "decided") return lookThrough(sessions);
+      if (outcome !== null && AS_BEFORE.has(outcome.why.code)) return;
       lookedThrough = false;
       lookIfDue();
     });
@@ -191,6 +208,10 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     },
   };
 }
+
+/** What keeps a decision from being carried out and leaves all that was found
+ * as it was. */
+const AS_BEFORE: ReadonlySet<UsageRepairNotNow["code"]> = new Set(["noCopy", "limited"]);
 
 function distinct(sessions: readonly UsageSession[]): UsageSession[] {
   return [...new Map(sessions.map((session) => [JSON.stringify([session.agent, session.id]), session])).values()];

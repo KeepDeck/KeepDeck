@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
+import type { UsageRepairNotNow } from "../ipc/generated/usage/UsageRepairNotNow";
 import type { UsageRepairOutcome } from "../ipc/generated/usage/UsageRepairOutcome";
 import type { UsageRepairPick } from "../ipc/generated/usage/UsageRepairPick";
 import type { UsageRepairs } from "../ipc/generated/usage/UsageRepairs";
@@ -29,6 +30,8 @@ function harness() {
     suspects: ["a", "b"] as string[] | null,
     repairs: repairsOf() as UsageRepairs,
     outcome: () => Promise.resolve(DONE),
+    /** What the ledger answers to a check, by the session. */
+    checks: new Map<string, () => Promise<boolean>>(),
     /** Whose files cannot be read. */
     broken: null as string | null,
   };
@@ -59,7 +62,7 @@ function harness() {
       check({ id }, files) {
         expect(files).toEqual(id === core.broken ? [] : [file(id)]);
         steps.push(`check ${id}`);
-        return Promise.resolve();
+        return core.checks.get(id)?.() ?? Promise.resolve(true);
       },
       apply(_picks, files) {
         steps.push(`apply with ${files.map(({ session: { id } }) => id).join()}`);
@@ -150,6 +153,35 @@ describe("looking for what was counted twice", () => {
     expect(h.feed.getSnapshot().last?.outcome).toBe(DONE);
   });
 
+  it("asks for all of them again with the next news where the ledger turned one away", async () => {
+    const h = harness();
+    h.core.checks.set("a", () => Promise.resolve(false));
+    await h.started();
+    expect(h.steps()).toEqual(["suspects", "check a"]);
+    h.core.checks.clear();
+    await h.news();
+    expect(h.steps()).toEqual(["suspects", "check a", "check b"]);
+    // The same after a decision that went well.
+    h.core.checks.set("a", () => Promise.resolve(false));
+    await h.feed.apply([pick("a")]);
+    expect(h.steps()).toEqual(["apply with a", "check a"]);
+    h.core.checks.clear();
+    await h.news();
+    expect(h.steps()).toEqual(["suspects", "check a", "check b"]);
+    await h.news();
+    expect(h.steps()).toEqual([]);
+  });
+
+  it("goes on with the others where a check breaks, and tells what is known", async () => {
+    const h = harness();
+    h.core.checks.set("a", () => Promise.reject(new Error("no door")));
+    await h.started();
+    expect(h.steps()).toEqual(["suspects", "check a", "check b"]);
+    expect(h.feed.getSnapshot().repairs).toBe(h.core.repairs);
+    await h.news();
+    expect(h.steps()).toEqual([]);
+  });
+
   it("does not look without end where the core goes on asking for it", async () => {
     const h = harness();
     h.core.repairs = repairsOf({ checking: true });
@@ -226,6 +258,16 @@ describe("deciding", () => {
     h.core.status = statusOf();
     await h.news();
     expect(h.steps()).toEqual(["suspects", "check a", "check b"]);
+  });
+
+  it.each<UsageRepairNotNow>([{ code: "noCopy", copy: { code: "unsound" } }, { code: "limited" }])("keeps what it found after a decision stopped by $code", async (why) => {
+    const h = harness();
+    await h.started();
+    h.steps();
+    h.core.outcome = () => Promise.resolve({ kind: "notNow", why });
+    await h.feed.apply([pick("a")]);
+    await h.news();
+    expect(h.steps()).toEqual(["apply with a"]);
   });
 
   it("does nothing more once it is disposed", async () => {

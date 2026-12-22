@@ -131,13 +131,14 @@ pub async fn usage_repair_suspects(state: State<'_, UsageState>) -> Result<Optio
     })
 }
 
-/// What the files of one of them say; answered once it was looked through.
+/// What the files of one of them say; answered once it was looked through, or
+/// with false where that cannot be done now.
 #[tauri::command]
-pub async fn usage_repair_check(state: State<'_, UsageState>, session: Session, files: Vec<SessionFile>) -> Result<(), ()> {
-    if let Some(usage) = &state.usage {
-        usage.check(session, files).await;
+pub async fn usage_repair_check(state: State<'_, UsageState>, session: Session, files: Vec<SessionFile>) -> Result<bool, ()> {
+    match &state.usage {
+        Some(usage) => Ok(usage.check(session, files).await),
+        None => Ok(false),
     }
-    Ok(())
 }
 
 /// Take the chosen lines out of the figures, a copy of the history first.

@@ -109,9 +109,10 @@ impl Usage {
         }
     }
 
-    /// Look through a session, by all that its files say.
-    pub async fn check(&self, session: Session, files: Vec<SessionFile>) {
-        self.repair(Job::Check { session, files }).await;
+    /// Look through a session, by all that its files say. False where the
+    /// store takes no change: then it is to be asked again.
+    pub async fn check(&self, session: Session, files: Vec<SessionFile>) -> bool {
+        matches!(self.repair(Job::Check { session, files }).await, Response::Replied(Answer::Checked))
     }
 
     /// Take the lines out of the figures. `files` are those of the sessions of
@@ -257,6 +258,22 @@ mod tests {
         let stopped = |told: &LedgerTold| told.status.trouble == Some(TroubleForm::Stopped);
         late.until(|page| page.last.lock().unwrap().as_ref().is_some_and(stopped)).await;
         assert_eq!(late.output(), 150.0, "what is shown stays");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_was_looked_through_only_where_the_store_can_be_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = || Session { agent: "claude".into(), id: "s".into() };
+        let usage = Usage::start_in(dir.path(), None);
+        assert!(usage.check(session(), Vec::new()).await, "that nothing is known of it is an answer");
+        usage.settled(Duration::from_secs(60)).await;
+        drop(usage);
+        let newer = tempfile::tempdir().unwrap();
+        let store = rusqlite::Connection::open(newer.path().join(STORE_FILE)).unwrap();
+        store.execute_batch("CREATE TABLE of_a_later_build (id INTEGER); PRAGMA user_version = 1000;").unwrap();
+        drop(store);
+        let usage = Usage::start_in(newer.path(), None);
+        assert_eq!((usage.suspects().await, usage.check(session(), Vec::new()).await), (None, false));
     }
 
     /// On the real clock, and one thread: nothing else moves the ledger on.
