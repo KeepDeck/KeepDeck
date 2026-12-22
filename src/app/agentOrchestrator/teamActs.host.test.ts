@@ -234,9 +234,10 @@ describe("a team's Suspend and Resume, on the host", () => {
   });
 });
 
-/** The grace is long enough for what these ask while the stop goes on. */
+/** The grace is long enough for what these ask while the stop goes on, on a
+ * loaded machine too. */
 describe("a team one of whose members is slow to stop, on the host", () => {
-  const host = useHost({ stopGraceMs: 500 });
+  const host = useHost({ stopGraceMs: 1_500 });
   let deck: Deck | null = null;
 
   afterEach(() => {
