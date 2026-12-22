@@ -1818,6 +1818,27 @@
   margin-left: auto;
 }
 
+/* What to do next with a task just made, and the ways to: over the field,
+   the buttons on a line of their own when the words need theirs. */
+.tasks__hand-over {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__hand-over > p {
+  margin: 0 auto 0 0;
+}
+
+.tasks__hand-over-ways {
+  display: flex;
+  gap: 8px;
+}
+
 /* Beside a button, on the line of its word. */
 .tasks__detail-composer .tasks__count {
   align-self: baseline;

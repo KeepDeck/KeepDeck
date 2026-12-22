@@ -33,6 +33,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
   epicFoldsAfterOn,
   foundByKey,
+  justMade,
   narrows,
   nothingFoundOf,
   searchNotes,
@@ -537,6 +538,17 @@ export function useBoardDialog(
     const asked = pickedChange(taskId, palette, value, chosen);
     return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
   };
+  /** Whether the search finds the task `id` for `text`; null when there is
+   * no text, or no answer. */
+  const searchFinds = async (text: string, id: string): Promise<boolean | null> => {
+    if (workspaceId === null || text.trim() === "") return null;
+    try {
+      return foundByKey((await doors.search(workspaceId, text.trim())).answer).has(id);
+    } catch (error: unknown) {
+      access.warn(`tasks: whether a search finds ${id} was not answered — ${errorMessage(error)}`);
+      return null;
+    }
+  };
   const opensOn = spotlightText(screen);
   /** `layer` of the found task, still a step from the spotlight. */
   const openOnFound = (id: string, layer: CardLayer | null) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer }, back: screen.layer?.back });
@@ -641,6 +653,8 @@ export function useBoardDialog(
       ),
     telling,
     detail,
+    /** The open task was just made here: its card says what to do next. */
+    justMade: justMade(screen, openId),
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
@@ -812,7 +826,13 @@ export function useBoardDialog(
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;
-          if (made) run({ type: "created", id: made.id, epic: epicOn(shown, underEpic), typedOn: newTask.read() !== null });
+          if (!made) return;
+          const epic = epicOn(shown, underEpic);
+          run({ type: "created", id: made.id, epic, typedOn: newTask.read() !== null });
+          void searchFinds(query.text, made.id).then((found) => {
+            run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });
+            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });
+          });
         }),
       );
     },

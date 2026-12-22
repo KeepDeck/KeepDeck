@@ -262,6 +262,8 @@ export const TASK_DETAIL_WORDS = {
   panel: (id: string) => `Task ${id}`,
   /** The key itself onto the clipboard, to be named to an agent. */
   copyId: (id: string) => `Copy ${id}`,
+  /** What to do next with a task just made. */
+  handOver: (id: string) => `The board tells no one: ask the lead to hand ${id} over`,
   close: "Close",
   updated: "updated",
   /** Null for a task that was made closed: nobody closed it. */

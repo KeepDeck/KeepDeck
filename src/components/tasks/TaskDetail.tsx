@@ -83,6 +83,8 @@ interface TaskDetailProps {
   seats: readonly TeamSeat[];
   onTell(taskId: string, role: string, paneId: string): void;
   telling: boolean;
+  /** The task was just made: the card says what to do next. */
+  justMade: boolean;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -151,6 +153,7 @@ export function TaskDetail({
   seats,
   onTell,
   telling,
+  justMade,
   wide,
   onToggleWide,
   layer,
@@ -193,6 +196,7 @@ export function TaskDetail({
   /** Why the last act in one of these fields was refused, under them. */
   const refusedIn = (...fields: CardField[]) =>
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
+  const tell = <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />;
   const card = useRef<HTMLElement>(null);
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
@@ -704,6 +708,19 @@ export function TaskDetail({
             </Button>
           )}
         </div>
+        {justMade && (
+          <div className="tasks__hand-over">
+            <p className="kd-selectable" role="status">
+              {TASK_DETAIL_WORDS.handOver(view.id)}
+            </p>
+            <div className="tasks__hand-over-ways">
+              {tell}
+              <Button variant="ghost" size="sm" onClick={() => onCopyId(view.id)}>
+                {TASK_DETAIL_WORDS.copyId(view.id)}
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="tasks__composer-row">
           <div className="tasks__field tasks__field--grow">
             <textarea
@@ -717,7 +734,7 @@ export function TaskDetail({
               onChange={(e) => composer.type(e.target.value)}
             />
             <div className="tasks__field-foot">
-              <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />
+              {!justMade && tell}
               <span id={`${activityId}-count`} className={composer.count?.className}>
                 {composer.count?.text}
               </span>

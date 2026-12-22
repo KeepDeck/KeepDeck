@@ -3,7 +3,7 @@ import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, foundOn, formPickOn, initialScreen, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, foundOn, formPickOn, initialScreen, justMade, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -51,11 +51,30 @@ describe("screenState", () => {
     const form = { ...open, composing: true, composeOver: "task-6" };
     const opens = (epic: string | null, over: string | null = "task-6") =>
       screenReducer({ ...form, composeOver: over }, { type: "created", id: "task-4", epic, typedOn: false }, null);
-    expect(opens(null)).toEqual({ state: { ...open, composing: false, wide: false }, focus: "task-4", focusOn: { at: "card", id: "task-4" } });
+    expect(opens(null)).toEqual({ state: { ...open, composing: false, wide: false, made: "task-4" }, focus: "task-4", focusOn: { at: "card", id: "task-4" } });
     expect(opens("task-6").focus).toBe("task-6");
+    expect(opens("task-6").state.made).toBeNull();
     // Under another epic than the card's, or opened over none.
     expect(opens("task-7").focus).toBe("task-4");
     expect(opens("task-6", null).focus).toBe("task-4");
+  });
+
+  it("the card of a task just made says so until another opens: put away and opened again it still does", () => {
+    const made = { ...open, made: "task-4" };
+    const shown = (task: { id: string; uid: string } | null) => screenReducer(made, { type: "shown", task, teams: 2 }, null).state;
+    expect(justMade(shown({ id: "task-4", uid: "uid-4" }), "task-4")).toBe(true);
+    expect(justMade(shown(null), "task-4")).toBe(true);
+    expect(justMade(shown(null), null)).toBe(false);
+    expect(shown({ id: "task-2", uid: "uid-2" }).made).toBeNull();
+  });
+
+  it("a task made takes what hides it off its own team's list, the groups open, and leaves another's as it is", () => {
+    const narrowed = { ...open, query: { label: "docs", assignee: null, text: "ship" }, queryTeam: "team-1", queryFolds: new Set(["todo"]) };
+    const show = (team: string, labels: string[]) =>
+      screenReducer(narrowed, { type: "show", team, task: { head: { id: "task-4", assignee: null, labels }, facts: { epicTasks: null } }, searched: { text: "ship", found: true } }, "team-1").state;
+    expect(show("team-1", [])).toMatchObject({ query: { label: null, assignee: null, text: "ship" }, queryFolds: new Set() });
+    expect(show("team-1", ["docs"])).toMatchObject({ query: narrowed.query, queryFolds: narrowed.queryFolds });
+    expect(show("team-2", [])).toMatchObject({ query: narrowed.query });
   });
 
   it("a created task moves nobody who left the form, or types on in it", () => {

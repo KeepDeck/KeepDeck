@@ -10,7 +10,7 @@ import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
-import { NO_QUERY, isQuery, withLabel, type FilterChange, type TaskQuery } from "./queryView";
+import { NO_QUERY, isQuery, queryShowing, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
@@ -57,6 +57,9 @@ export interface ScreenState {
   /** The task the form was opened over, given back when it is left; null
    * for none, or once another came on screen by itself. */
   composeOver: string | null;
+  /** The task just made, whose card says what to do next, until another
+   * opens — read through [`justMade`]. */
+  made: string | null;
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
@@ -96,6 +99,7 @@ export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
   composing: false,
   composeOver: null,
+  made: null,
   wide: false,
   layer: null,
   hover: null,
@@ -167,6 +171,9 @@ export type ScreenAction =
   /** The task sent from the form was made, under `epic` or none;
    * `typedOn`: the form holds more, typed since. */
   | { type: "created"; id: string; epic: string | null; typedOn: boolean }
+  /** A task made on the board of `team` is to be seen in its list: whatever
+   * of the query hides it goes (`queryShowing`). */
+  | { type: "show"; team: string; task: Filtered; searched: { text: string; found: boolean | null } }
   /** The restore's button: its confirm comes up. */
   | { type: "askRestore" }
   | { type: "cancelRestore" }
@@ -251,8 +258,9 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
       const overGoes = state.composeOver !== null && action.task !== null;
-      if (!layerGoes && !trailGoes && !overGoes) return { state };
-      return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
+      const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made;
+      if (!layerGoes && !trailGoes && !overGoes && !madeGoes) return { state };
+      return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, state.chosenTeam)) })) {
@@ -283,7 +291,15 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // Made in the epic whose card the form was opened over, they are still
       // in it; any other task opens.
       const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
-      return { state: { ...state, composing: false, composeOver: null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+      // The epic's card has its own to say; the task's says what comes next.
+      return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? action.id : null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+    }
+    case "show": {
+      // Another team's list hides nothing of this one's.
+      if (state.queryTeam !== action.team) return { state };
+      const query = queryShowing(state.query, action.task, action.searched);
+      const same = query.label === state.query.label && query.assignee === state.query.assignee && query.text === state.query.text;
+      return { state: same ? state : { ...state, query, queryFolds: NOTHING_SHUT } };
     }
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
@@ -341,6 +357,11 @@ function backFrom(state: ScreenState): OpenLayer | null {
 /** The board on screen narrowed by `query`, with nothing shut in it. */
 function asking(state: ScreenState, query: TaskQuery): ScreenState {
   return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
+}
+
+/** Whether the card of `openId` is the one of the task just made. */
+export function justMade(state: Pick<ScreenState, "made">, openId: string | null): boolean {
+  return openId !== null && state.made === openId;
 }
 
 /** The query the board of `teamId` shows: the one set on it, or none — a

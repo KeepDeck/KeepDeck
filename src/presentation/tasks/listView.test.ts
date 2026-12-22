@@ -396,6 +396,12 @@ describe("what a heading says of its group", () => {
       expect(echoOf("task-2", "review", {}, moved({ "task-1": "review", "task-2": "review" }))).toBeNull();
     });
 
+    it("says a task made in an epic is here though its row is seen, and under its epic in another group", () => {
+      const said = (id: string, to: TaskStatus, on = moved({ [id]: to })) => dropEchoOf({ id, to, rev: on.board.rev, always: true }, on.board, "team-1", listOf(on));
+      expect(said("task-2", "review", moved({ "task-1": "review", "task-2": "review" }))).toEqual({ status: "review", words: "task-2 is here" });
+      expect(said("task-2", "review")).toEqual({ status: "review", words: "task-2 is under task-1" });
+    });
+
     it("waits for the board the answer names, and says nothing of a task that moved on or left the team", () => {
       const folded = { folded: new Set(["review"]) };
       const on = moved({ "task-5": "review" });

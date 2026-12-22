@@ -39,7 +39,7 @@ export interface Narrowing extends Omit<TaskQuery, "text"> {
 export const NOT_NARROWED: Narrowing = { label: null, assignee: null, found: null };
 
 /** What of a task the filters ask about. */
-interface Filtered {
+export interface Filtered {
   head: Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
   facts: Pick<TaskFacts, "epicTasks">;
 }
@@ -86,6 +86,18 @@ function newestFirst(a: { updated: number; id: string }, b: { updated: number; i
 export function labelsUnder(labels: readonly string[], query: Narrowing): readonly string[] {
   const { label } = query;
   return label === null || !labels.includes(label) ? labels : [label, ...labels.filter((other) => other !== label)];
+}
+
+/** The query without each filter that hides `task`, just made; `found`:
+ * whether the search finds it for `text`, null for no answer. A text typed
+ * since is not the one answered, and stays. */
+export function queryShowing(query: TaskQuery, task: Filtered, { text, found }: { text: string; found: boolean | null }): TaskQuery {
+  const passes = (narrowing: Partial<Narrowing>) => matchesQuery(task, { ...NOT_NARROWED, ...narrowing });
+  return {
+    label: passes({ label: query.label }) ? query.label : null,
+    assignee: passes({ assignee: query.assignee }) ? query.assignee : null,
+    text: found === false && query.text === text ? "" : query.text,
+  };
 }
 
 /** Whether the list leaves anything out. */

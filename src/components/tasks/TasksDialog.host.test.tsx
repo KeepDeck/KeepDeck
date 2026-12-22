@@ -474,4 +474,36 @@ describe("the Tasks dialog, on the host", () => {
     await d.type(lead, "is this still wanted");
     await host().until("the line is the number and what was written after it", () => d.output(lead).includes(`${task.id} is this still wanted`));
   });
+
+  it("makes a task and tells the lead of it: the new card says the board tells no one, over the list it is seen in", async () => {
+    const { d, wsId, make } = await board();
+    await make("Settle the format");
+    const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length === 1);
+    const button = (text: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === text), `button "${text}"`);
+    const type = (selector: string, text: string) =>
+      act(() => {
+        const into = present(document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector), selector);
+        const { set } = present(Object.getOwnPropertyDescriptor(into instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value"), "the value's descriptor");
+        present(set, "the value's setter").call(into, text);
+        into.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    // A search the new task is not found by.
+    type(".tasks__search", "format");
+    act(() => button("+ Task").click());
+    await flush();
+    type('textarea[aria-label="Title"]', "Ship it");
+    act(() => button("Create task").click());
+    const line = () => document.querySelector(".tasks__hand-over");
+    await answered("what to do next said", () => line() !== null);
+    const id = present(/task-\d+/.exec(line()?.textContent ?? ""), "the new task's number")[0];
+    expect(line()?.querySelector("p")?.textContent).toBe(`The board tells no one: ask the lead to hand ${id} over`);
+    await answered("it is seen in the list", () => rowTitles().includes("Ship it"));
+    await answered("the lead can be told", () => !button("Tell lead").disabled);
+    act(() => button("Tell lead").click());
+    await answered("Tasks closed", () => document.querySelector(".tasks__detail") === null);
+    await d.type(lead, "please");
+    await host().until("the new number is in the lead's line", () => d.output(lead).includes(`${id} please`));
+  });
 });

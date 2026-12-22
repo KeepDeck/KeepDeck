@@ -177,16 +177,19 @@ function groupNote(own: readonly TaskView[], epicHere: (task: TaskView) => TaskV
   return notes.length === 0 ? null : notes.map((note) => `· ${note}`).join(" ");
 }
 
-/** A drop the board took: row `id` moved to `to`, as of the board's
- * revision `rev`. */
+/** What of the person's the board took: row `id` dropped on `to`, or a task
+ * made there, as of the board's revision `rev`. */
 export interface Moved {
   id: string;
   to: TaskStatus;
   rev: number;
+  /** Said though its row is seen there: made in an epic, whose card is what
+   * the person looks at. */
+  always?: boolean;
 }
 
-/** Where a task dropped on group `status` went, said in that group's
- * heading: its row does not stand there. */
+/** Where a task dropped on group `status`, or made in it, went, said in that
+ * group's heading. */
 export interface DropEcho {
   status: TaskStatus;
   words: string;
@@ -195,10 +198,11 @@ export interface DropEcho {
 /** How long a heading says so. */
 export const DROP_ECHO_MS = 6_000;
 
-/** What the list says after a drop, asked of the `items` drawn from `board`
+/** What the list says after a drop or a Create, asked of the `items` drawn from `board`
  * once that board has the move (`later` until then): the group is folded,
  * or the task stands under an epic in another. Null when its row is where
- * it was dropped, and for a task that has moved on meanwhile. */
+ * it was put — but for one said `always` — and for a task that has moved on
+ * meanwhile. */
 export function dropEchoOf(moved: Moved, board: HeldBoard, teamId: string, items: readonly ListItem[]): DropEcho | "later" | null {
   if (board.rev < moved.rev) return "later";
   const task = viewOnScreen(board, moved.id, teamId);
@@ -206,7 +210,7 @@ export function dropEchoOf(moved: Moved, board: HeldBoard, teamId: string, items
   const epic = viewOnScreen(board, task.facts.epic, teamId);
   if (epic && epic.head.status !== moved.to) return { status: moved.to, words: DROP_ECHO_WORDS.under(moved.id, epic.head.id) };
   const folded = items.some((item) => item.kind === "head" && item.status === moved.to && item.folded);
-  return folded ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
+  return folded || moved.always ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
 }
 
 /** What a heading says beside its number: where a task just dropped on it

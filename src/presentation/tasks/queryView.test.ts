@@ -11,6 +11,7 @@ import {
   isOf,
   matchesQuery,
   nothingFoundOf,
+  queryShowing,
   queryToolbarView,
   withLabel,
   type Narrowing,
@@ -67,6 +68,19 @@ describe("the tracker's one set", () => {
     expect(shown({ label: null, assignee: { role: "gone-1" }, found: null })).toEqual(["task-3"]);
     expect(shown({ label: "docs", assignee: { role: "impl-1" }, found: null })).toEqual([]);
     expect(shown({ label: null, assignee: { role: "impl-1" }, found: found("task-2", "task-3") })).toEqual([]);
+  });
+
+  it("takes off each filter that hides a task just made, and leaves the rest", () => {
+    const made = { head: { id: "task-9", labels: ["docs"], assignee: null }, facts: { epicTasks: null } };
+    const query: TaskQuery = { label: "docs", assignee: { role: null }, text: "ship" };
+    const showing = (over: Partial<TaskQuery>, found: boolean | null = true) => queryShowing({ ...query, ...over }, made, { text: "ship", found });
+    expect(showing({})).toEqual(query);
+    expect(showing({ label: "ui" })).toEqual({ ...query, label: null });
+    expect(showing({ assignee: { role: "impl-1" } })).toEqual({ ...query, assignee: null });
+    expect(showing({}, false)).toEqual({ ...query, text: "" });
+    // Not answered, or another text by now: nobody knows that it hides it.
+    expect(showing({}, null)).toEqual(query);
+    expect(showing({ text: "ship it" }, false)).toEqual({ ...query, text: "ship it" });
   });
 
   it("counts an epic nobody holds as free work only while it has no tasks", () => {

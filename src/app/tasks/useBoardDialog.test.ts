@@ -643,6 +643,26 @@ describe("the board dialog over the feed", () => {
     expect(dialog().refusal).toBeNull();
   });
 
+  it("a task made is seen in the list: the label and the text that hide it go", async () => {
+    const asked: string[] = [];
+    const search: BoardDoors["search"] = async (_ws, text) => {
+      asked.push(text);
+      return { life: 1, version: 9, rev: null, answer: { hits: [], more: false } };
+    };
+    const { feed, send } = mounted(async () => applied("task-10"), { search });
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().filterBy({ label: "nowhere" }));
+    act(() => void dialog().search("brief"));
+    act(() => dialog().compose());
+    act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+    act(() => dialog().create());
+    await settle();
+    expect(asked).toContain("brief");
+    expect(dialog().searchText).toBe("");
+    expect(dialog().filters.chips).toEqual([]);
+  });
+
   describe("the place left for an agent's pane", () => {
     /** The board at 1@9, left from task-1 wide with a search typed. */
     function left() {

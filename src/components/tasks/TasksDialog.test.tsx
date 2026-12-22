@@ -939,6 +939,13 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector('aside[aria-label="Task task-2"]')).not.toBeNull();
     expect(text()).toContain("by you");
+    // What comes next, until another task opens.
+    const next = () => document.querySelector(".tasks__hand-over");
+    expect(next()?.textContent).toContain("The board tells no one: ask the lead to hand task-2 over");
+    expect(next()?.querySelector("button:last-child")?.textContent).toBe("Copy task-2");
+    act(() => rowOpen(viewAt(1, 7, "task-1").head.title).click());
+    await flush();
+    expect(next()).toBeNull();
   });
 
   it("two presses of Create make one task, and a refusal frees the button for another", async () => {

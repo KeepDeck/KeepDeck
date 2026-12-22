@@ -160,6 +160,7 @@ function WorkspaceBoard({
       seats={board.seats}
       onTell={board.tell}
       telling={board.telling}
+      justMade={board.justMade}
       wide={board.wide}
       onToggleWide={board.toggleWide}
       layer={board.layer}
