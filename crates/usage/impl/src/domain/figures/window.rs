@@ -333,6 +333,7 @@ mod tests {
         let codex = Session { agent: "codex".into(), ..session("other") };
         disk.buckets = std::mem::take(&mut disk.buckets).into_iter().map(|((of, slot), bucket)| ((if of == session("other") { codex.clone() } else { of }, slot), bucket)).collect();
         disk.calls.values_mut().filter(|call| call.session == session("other")).for_each(|call| call.session = codex.clone());
+        disk.seen.insert(codex, MADE);
         assert_eq!(from(&disk, at(13, 7)), 10.0);
         let of_codex = Window { agent: "codex".into(), ..window(at(13, 7), at(18, 0)) };
         assert_eq!(told(&disk, of_codex, at(13, 30), &utc())[0].tokens, 2.0);
