@@ -55,7 +55,7 @@ export function PickWindow({ view, onText, onPick, onClose }: PickWindowProps) {
         onText?.(next);
       }}
       search={view.search ?? text}
-      waiting={view.of !== undefined && view.of !== text}
+      waiting={view.of !== undefined && view.of !== text ? "all" : null}
       read={view.read}
       sections={shownRows(rows, view, text).map((section) => ({
         title: section.title,

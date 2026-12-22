@@ -18,6 +18,12 @@ export interface PaletteItem {
   chosen?: boolean;
   /** Its pick is on its way: it takes no second press. */
   busy?: boolean;
+  /** Its name as it is drawn, with what was found in it marked. */
+  shown?: ReactNode;
+  /** A line under its name: where else it was found. */
+  under?: ReactNode;
+  /** It is what the text asks for, whatever rows are still on their way. */
+  sure?: boolean;
 }
 
 export interface PaletteSection {
@@ -64,14 +70,14 @@ const HEADING = 26;
  * lines as it needs. */
 export function paletteRowHeight(row: PaletteRow): number {
   if (row.kind === "section") return HEADING;
-  const { name, key, aside, leading } = row.item;
+  const { name, key, aside, leading, under } = row.item;
   const room =
     ROW_WIDTH -
     CHECK_COLUMN -
     (leading ? LEADING_COLUMN : 0) -
     (key ? KEY_COLUMN : 0) -
     (aside ? Math.min(aside.length * LETTER, ASIDE_MAX) + GAP : 0);
-  return ROW_PADDING + LINE * Math.max(1, Math.ceil((name.length * LETTER) / room));
+  return ROW_PADDING + LINE * (Math.max(1, Math.ceil((name.length * LETTER) / room)) + (under ? 1 : 0));
 }
 
 /** A row's classes: highlighted or not, its pick on its way or not. */
@@ -79,10 +85,23 @@ export function paletteItemClassName(active: boolean, busy: boolean): string {
   return ["palette__item", active && "palette__item--active", busy && "palette__item--busy"].filter(Boolean).join(" ");
 }
 
-/** The highlight kept on a row that is there — the list narrows under it
- * as the person types. */
-export function clampCursor(cursor: number, count: number): number {
-  return Math.min(cursor, Math.max(count - 1, 0));
+/** Where the row the highlight is on, `held`, stands now: rows that come
+ * over it do not take it off. Null once it is gone, and for none. */
+export function heldAt(rows: readonly PaletteRow[], held: string | null): number | null {
+  const row = held === null ? undefined : rows.find((one) => one.kind === "item" && one.item.value === held);
+  return row?.kind === "item" ? row.at : null;
+}
+
+/** What is on its way of the text's rows: all of them, those shown being an
+ * older text's; or some, which may come over the first. */
+export type Waiting = "all" | "first" | null;
+
+/** Whether a press on `item` counts now. With rows still to come over it,
+ * the first one is not what Enter was meant for, unless it is surely that; a
+ * row the person `pointed` at is. */
+export function takesPress(item: PaletteItem, waiting: Waiting, pointed: boolean): boolean {
+  if (waiting === "all") return false;
+  return waiting === null || pointed || (item.sure ?? false);
 }
 
 /** The row the highlight starts on, for the rows found by `search`. One

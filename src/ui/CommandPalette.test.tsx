@@ -32,7 +32,7 @@ describe("CommandPalette", () => {
           text: "",
           onText,
           search: over.text ?? "",
-          waiting: false,
+          waiting: null,
           read: true,
           sections: SECTIONS,
           empty: "No task matches",
@@ -241,7 +241,7 @@ describe("CommandPalette", () => {
     });
 
     it("does nothing for a press while the rows are an older text's, and starts anew on those of the new one", () => {
-      draw({ sections: chosen(), several: true, text: "skills", search: "skill", waiting: true });
+      draw({ sections: chosen(), several: true, text: "skills", search: "skill", waiting: "all" });
       key("Enter");
       act(() => present(document.querySelector<HTMLButtonElement>(".palette__item"), "a row").click());
       expect(onPick).not.toHaveBeenCalled();
@@ -255,6 +255,43 @@ describe("CommandPalette", () => {
       key("Enter");
       expect(onPick).not.toHaveBeenCalled();
       expect(document.querySelector(".palette__item--active")?.getAttribute("aria-disabled")).toBe("true");
+    });
+  });
+
+  describe("with rows that arrive later", () => {
+    const active = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+    const late: PaletteSection = { title: "Found", items: Array.from({ length: 5 }, (_, i) => ({ value: `late-${i}`, name: `Late ${i}` })) };
+
+    it("keeps a highlight that was moved on its row, whatever comes over it", () => {
+      draw({ text: "skill", waiting: "first", read: false });
+      key("ArrowDown");
+      expect(active()).toBe("Ship the release");
+      draw({ text: "skill", sections: [late, ...SECTIONS] });
+      expect(active()).toBe("Ship the release");
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[1]);
+    });
+
+    it("goes back to the first once its row is gone, and for another text", () => {
+      draw({ text: "skill" });
+      key("ArrowDown");
+      draw({ text: "skill", sections: [late] });
+      expect(active()).toBe("Late 0");
+      key("ArrowDown");
+      draw({ text: "skills", sections: [late] });
+      expect(active()).toBe("Late 0");
+    });
+
+    it("takes no Enter on the first row before they came, unless it is surely that, and a click at once", () => {
+      draw({ text: "skill", waiting: "first", read: false });
+      key("Enter");
+      expect(onPick).not.toHaveBeenCalled();
+      act(() => present(document.querySelector<HTMLButtonElement>(".palette__item"), "a row").click());
+      expect(onPick).toHaveBeenCalledTimes(1);
+      const exact = { value: "task-9", name: "Exact", sure: true };
+      draw({ text: "9", waiting: "first", read: false, sections: [{ title: "Exact match", items: [exact] }] });
+      key("Enter");
+      expect(onPick).toHaveBeenLastCalledWith(exact);
     });
   });
 

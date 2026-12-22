@@ -6,16 +6,18 @@ import { noAutoCorrect } from "./inputProps";
 import { CheckIcon } from "./icons";
 import { ModalOverlay } from "./ModalOverlay";
 import {
-  clampCursor,
   firstCursor,
+  heldAt,
   paletteItemClassName,
   paletteKeys,
   paletteRowHeight,
   paletteRows,
   pressOf,
+  takesPress,
   type PaletteItem,
   type PaletteRow,
   type PaletteSection,
+  type Waiting,
 } from "./paletteRows";
 import { useEscape } from "./useEscape";
 
@@ -36,9 +38,8 @@ interface CommandPaletteProps {
   /** What the rows were searched by: the text, or as the caller reads it.
    * Another search is another list, and the highlight starts anew. */
   search: string;
-  /** The rows of `text` are on their way: those shown are an older text's,
-   * and a press on them does nothing. */
-  waiting: boolean;
+  /** What of the rows of `text` is on its way (`takesPress`). */
+  waiting: Waiting;
   /** Every row there is to offer was read. Until then the highlight has no
    * place of its own: it starts anew on the rows that come. */
   read: boolean;
@@ -65,10 +66,10 @@ interface CommandPaletteProps {
 export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onClose }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  /** Where the highlight stands, and in the list of which search: none yet
+  /** The row the highlight is on, and in the list of which search: none yet
    * for another, until there is a row to start on. */
-  const [highlight, setHighlight] = useState<{ search: string; at: number } | null>(null);
-  const moveTo = (at: number) => setHighlight({ search, at });
+  const [highlight, setHighlight] = useState<{ search: string; value: string } | null>(null);
+  const moveTo = (item: PaletteItem) => setHighlight({ search, value: item.value });
   /** The field names the highlighted row only while the window has it on
    * the page — a row scrolled out by hand is gone, and the field must not
    * name an element that is not there. Written by the row itself as it
@@ -100,17 +101,19 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
   // What is shown, and where the highlight stands, are paletteRows' and
   // the cursor rules' to say.
   const { rows, count } = paletteRows(sections);
-  const held = highlight?.search === search ? highlight.at : null;
+  const held = heldAt(rows, highlight?.search === search ? highlight.value : null);
+  const itemAt = (at: number) => rows.find((row) => row.kind === "item" && row.at === at);
   const first = firstCursor(sections, several, search);
   // Held from the first rows read on: a mark that comes later moves no
   // highlight.
-  if (held === null && read && count > 0) moveTo(first);
-  const cursor = clampCursor(held ?? first, count);
+  const start = held === null && read ? itemAt(first) : undefined;
+  if (start?.kind === "item") moveTo(start.item);
+  const cursor = held ?? first;
   const optionId = (index: number) => `${listId}-option-${index}`;
-  const highlighted = rows.find((row) => row.kind === "item" && row.at === cursor);
+  const highlighted = itemAt(cursor);
 
-  const press = (item: PaletteItem) => {
-    if (waiting) return;
+  const press = (item: PaletteItem, pointed: boolean) => {
+    if (!takesPress(item, waiting, pointed)) return;
     const { closes, picks } = pressOf(item, several);
     // Closed first: what the pick opens in its place must stay open.
     if (closes) onClose();
@@ -121,13 +124,14 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      moveTo(listStep(event.key, cursor, count) ?? 0);
+      const to = itemAt(listStep(event.key, cursor, count) ?? 0);
+      if (to?.kind === "item") moveTo(to.item);
     } else if (event.key === "Enter") {
       // An IME's Enter confirms what is being composed — it picks nothing.
       if (composes(event.nativeEvent)) return;
       event.preventDefault();
       // Held down, it would add and take off by turns.
-      if (!event.repeat && highlighted?.kind === "item") press(highlighted.item);
+      if (!event.repeat && highlighted?.kind === "item") press(highlighted.item, held !== null);
     }
   };
 
@@ -195,13 +199,16 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
                     className={paletteItemClassName(row.at === cursor, row.item.busy ?? false)}
                     // Keep the field focused: a click is a pick, not a blur.
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => moveTo(row.at)}
-                    onClick={() => press(row.item)}
+                    onMouseMove={() => moveTo(row.item)}
+                    onClick={() => press(row.item, true)}
                   >
                     <span className="palette__check">{row.item.chosen && <CheckIcon />}</span>
                     {row.item.leading && <span className="palette__leading">{row.item.leading}</span>}
                     {row.item.key && <span className="palette__key">{row.item.key}</span>}
-                    <span className="palette__name">{row.item.name}</span>
+                    <span className="palette__name">
+                      {row.item.shown ?? row.item.name}
+                      {row.item.under && <span className="palette__under kd-one-line">{row.item.under}</span>}
+                    </span>
                     {row.item.aside && <span className="palette__aside">{row.item.aside}</span>}
                   </button>
                 )

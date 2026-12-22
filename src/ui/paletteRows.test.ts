@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampCursor, firstCursor, paletteItemClassName, paletteKeys, paletteRowHeight, paletteRows, pressOf, type PaletteItem } from "./paletteRows";
+import { firstCursor, heldAt, paletteItemClassName, paletteKeys, paletteRowHeight, paletteRows, pressOf, takesPress, type PaletteItem } from "./paletteRows";
 
 const SECTIONS = [
   { title: "Tasks", items: [{ value: "a", name: "Draft the skill" }, { value: "b", name: "Ship" }] },
@@ -17,9 +17,17 @@ describe("paletteRows", () => {
 });
 
 describe("the palette's cursor", () => {
-  it("stays on a row that is there", () => {
-    expect(clampCursor(5, 2)).toBe(1);
-    expect(clampCursor(0, 0)).toBe(0);
+  it("is on its row wherever that stands now, and on none once it is gone", () => {
+    const { rows } = paletteRows(SECTIONS);
+    expect([heldAt(rows, "c"), heldAt(rows, "gone"), heldAt(rows, null)]).toEqual([2, null, null]);
+    expect(heldAt(paletteRows([{ title: "First", items: [{ value: "z", name: "Z" }] }, ...SECTIONS]).rows, "c")).toBe(3);
+  });
+
+  it("takes no press while the rows are an older text's, and with some still to come only a sure one or one pointed at", () => {
+    const plain = { value: "a", name: "A" };
+    const sure = { ...plain, sure: true };
+    expect([takesPress(plain, null, false), takesPress(sure, "all", true)]).toEqual([true, false]);
+    expect([takesPress(plain, "first", false), takesPress(plain, "first", true), takesPress(sure, "first", false)]).toEqual([false, true, true]);
   });
 
   it("starts on the first not chosen of several, on the chosen one of one, and on what a text found", () => {

@@ -111,6 +111,13 @@
   overflow-wrap: anywhere;
 }
 
+/* Where else it was found: a line, whatever it is cut from. */
+.palette__under {
+  display: block;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
 .palette__aside {
   flex: none;
   max-width: 260px;
