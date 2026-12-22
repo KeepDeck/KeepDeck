@@ -9,6 +9,8 @@ import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
+import type { UsageRepairSnapshot } from "../../app/usageRepairFeed";
+import { repairRow, repairsOf } from "../../presentation/stats/repairView.testSupport";
 import { breakdownReply, overviewReply, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
@@ -74,6 +76,11 @@ vi.mock("../../app/useStreakDays", () => ({
 
 const kept = vi.hoisted(() => ({ backups: [] as UsageBackup[] }));
 vi.mock("../../app/useUsageBackups", () => ({ useUsageBackups: () => kept.backups }));
+const repair = vi.hoisted(() => ({
+  snapshot: { repairs: null, busy: false, last: null, copy: null } as UsageRepairSnapshot,
+  feed: { apply: vi.fn(), keep: vi.fn(), undo: vi.fn(), forget: vi.fn() },
+}));
+vi.mock("../../app/useUsageRepair", () => ({ useUsageRepair: () => repair }));
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()) }));
 vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => clipboard }));
 
@@ -196,6 +203,7 @@ describe("UsageStats", () => {
     figures.snapshot = { reply: overviewReply(), current: true, failedAt: null };
     limits.standing = null;
     kept.backups = [];
+    repair.snapshot = { repairs: null, busy: false, last: null, copy: null };
     vi.clearAllMocks();
     document.body.innerHTML = "<div id='host'></div>";
     host = present(document.getElementById("host"), "the #host element");
@@ -233,6 +241,28 @@ describe("UsageStats", () => {
     expect(backups.textContent).toContain("usage.sqlite.v4.bakbefore an updateJul 20, 2026, 09:301.0 MB");
     act(() => present(backups.querySelector("button"), "the copy button").click());
     expect(clipboard.writeText).toHaveBeenCalledWith("/KeepDeck --restore-usage usage.sqlite.v4.bak");
+  });
+
+  it("leads from Overview to what was counted twice, and back by any tab or its own button", () => {
+    const buttonOf = (label: string) => [...host.querySelectorAll("button")].find(({ textContent }) => textContent === label);
+    const open = (label: string) => act(() => present(buttonOf(label), label).click());
+    const isOpen = () => host.querySelector("#stats-tabpanel")?.textContent?.startsWith("Usage counted twice") ?? false;
+    act(() => root.render(createElement(Host)));
+    expect([buttonOf("Review"), buttonOf("Usage counted twice (1)")]).toEqual([undefined, undefined]);
+
+    repair.snapshot = { ...repair.snapshot, repairs: repairsOf({ offered: [repairRow()] }) };
+    act(() => root.render(createElement(Host)));
+    open("Review");
+    expect(isOpen()).toBe(true);
+    clickTab("Breakdown");
+    expect([isOpen(), buttonOf("Review")]).toEqual([false, undefined]);
+
+    repair.snapshot = { ...repair.snapshot, repairs: repairsOf({ decided: [{ id: 1, decision: "applied", row: repairRow() }] }) };
+    act(() => root.render(createElement(Host)));
+    open("Usage counted twice (1)");
+    expect(isOpen()).toBe(true);
+    open("Close");
+    expect(isOpen()).toBe(false);
   });
 
   it("renders as its own global dialog, not a settings section", () => {

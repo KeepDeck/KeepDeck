@@ -22,7 +22,8 @@ export function ledgerTroubleWords(trouble: LedgerTrouble, backups: boolean): st
   }
 }
 
-function limitedWords(limited: LedgerLimited): string {
+/** Why no copy of the history could be made, after a colon. */
+export function limitedWords(limited: LedgerLimited): string {
   switch (limited.code) {
     case "space":
       return `it needs ${gigabytes(limited.needed)} and ${gigabytes(limited.free)} is free.`;

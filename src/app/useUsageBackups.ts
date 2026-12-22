@@ -8,8 +8,9 @@ import { usageBackups } from "../ipc/usageLedger";
 const NONE: readonly UsageBackup[] = [];
 
 /** The copies the usage history can go back to: read once a view of it opens,
- * and again when the ledger comes to stand another way. */
-export function useUsageBackups(status: LedgerStatus | null): readonly UsageBackup[] {
+ * and again when the ledger comes to stand another way or `made`, the copy
+ * made last, is another. */
+export function useUsageBackups(status: LedgerStatus | null, made: string | null): readonly UsageBackup[] {
   const [backups, setBackups] = useState(NONE);
   const loading = status?.loading;
   const trouble = status?.trouble?.code;
@@ -24,6 +25,6 @@ export function useUsageBackups(status: LedgerStatus | null): readonly UsageBack
     return () => {
       current = false;
     };
-  }, [loading, trouble]);
+  }, [loading, trouble, made]);
   return backups;
 }

@@ -39,6 +39,7 @@ import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
 import { usageAsk, usageTeamsKnown } from "../ipc/usageLedger";
+import { repairApply, repairCheck, repairKeep, repairSuspects, repairUndo, usageRepairs } from "../ipc/usageRepair";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -147,6 +148,8 @@ import { createNoticeCarrier } from "./noticeCarrier";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
 import { createUsageFeed } from "./usageFeed";
+import { sessionFiles } from "./usageProof";
+import { createUsageRepairFeed } from "./usageRepairFeed";
 import {
   getUsageHistorySnapshot,
   getUsageRev,
@@ -438,6 +441,15 @@ export function createAppRuntime(
   const usageFeed = createUsageFeed({
     ask: usageAsk,
     ledger: { rev: getUsageRev, subscribe: subscribeUsageHistory },
+  });
+  const usageRepair = createUsageRepairFeed({
+    ledger: { status: () => getUsageHistorySnapshot().status, subscribe: subscribeUsageHistory },
+    agentsLoaded: plugins.bootstrapPlugins,
+    async files({ agent, id }) {
+      const proof = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent)?.entry.usage?.proof;
+      return proof ? await sessionFiles(proof, id) : [];
+    },
+    doors: { list: usageRepairs, suspects: repairSuspects, check: repairCheck, apply: repairApply, keep: repairKeep, undo: repairUndo },
   });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes
@@ -799,6 +811,7 @@ export function createAppRuntime(
     sessionIndex,
     limits,
     usageFeed,
+    usageRepair,
     logger,
     clipboard,
     shell,
@@ -910,6 +923,7 @@ export function createAppRuntime(
         uptimeSeconds: () => performance.now() / 1000,
         info: (message) => log.info("web:ipc", message),
       });
+      usageRepair.start();
       application.start();
     },
     dispose() {
@@ -931,6 +945,7 @@ export function createAppRuntime(
       achievementNotifier?.dispose();
       digestNotifier?.dispose();
       usageChannel?.dispose();
+      usageRepair.dispose();
       statusChannel?.dispose();
       companionHellos?.dispose();
       companionDeclines?.dispose();

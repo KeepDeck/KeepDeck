@@ -1,13 +1,15 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAgents } from "../../app/useAgents";
 import { useLedgerStatus } from "../../app/useLedgerStatus";
 import { useLimits } from "../../app/useLimits";
 import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import { useUsageBackups } from "../../app/useUsageBackups";
 import { useUsageFigures } from "../../app/useUsageFigures";
+import { useUsageRepair } from "../../app/useUsageRepair";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
+import { repairLink, repairNotice } from "../../presentation/stats/repairView";
 import { figuresPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
@@ -20,6 +22,8 @@ import { useEscape } from "../../ui/useEscape";
 import { Breakdown } from "./Breakdown";
 import { LedgerTab } from "./LedgerTab";
 import { Overview } from "./Overview";
+import { RepairNotice } from "./RepairNotice";
+import { RepairPanel } from "./RepairPanel";
 import { StatsPanel } from "./StatsPanel";
 import { StatsScope } from "./StatsScope";
 import { StreakBadge } from "./StreakBadge";
@@ -107,7 +111,15 @@ export function UsageStats({
 }) {
   const status = useLedgerStatus();
   const { agents } = useAgents();
-  const backups = backupsView(useUsageBackups(status));
+  const { snapshot: repair, feed: repairFeed } = useUsageRepair();
+  const backups = backupsView(useUsageBackups(status, repair.copy));
+  /** The double counts, in the place of the tab. */
+  const [repairing, setRepairing] = useState(false);
+  const select = (next: StatsTab) => {
+    setRepairing(false);
+    onSelectTab(next);
+  };
+  const pastRepairs = repairLink(repair.repairs);
   // One map for every tab, so the chart, the weeks and the provider cards
   // can never disagree on a hue.
   const colors = useMemo(() => catalogSeriesColors(agents), [agents]);
@@ -154,7 +166,7 @@ export function UsageStats({
             const next = statsTabStep(tab, keyEvent.key);
             if (next === null) return;
             keyEvent.preventDefault();
-            onSelectTab(next);
+            select(next);
             document.getElementById(`stats-tab-${next}`)?.focus();
           }}
         >
@@ -168,31 +180,36 @@ export function UsageStats({
               aria-controls="stats-tabpanel"
               tabIndex={candidate.active ? 0 : -1}
               className={`stats__tab${candidate.active ? " stats__tab--active" : ""}`}
-              onClick={() => onSelectTab(candidate.id)}
+              onClick={() => select(candidate.id)}
             >
               {candidate.label}
             </button>
           ))}
         </div>
       </div>
-      {tab === "overview" || tab === "breakdown" ? (
+      {repairing ? (
+        <RepairPanel snapshot={repair} feed={repairFeed} backups={backups !== null} onClose={() => setRepairing(false)} />
+      ) : tab === "overview" || tab === "breakdown" ? (
         <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
           {figures.reply && tab === "breakdown" && (
             <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
           )}
           {figures.reply && tab === "overview" && (
-            <Overview
-              reply={figures.reply}
-              deck={workspaces}
-              colors={colors}
-              agentIcons={agentIcons}
-              limits={limits}
-              onOpenLimits={() => onSelectTab("limits")}
-              onOpenBreakdown={(dimension) => {
-                view.selectDimension(dimension);
-                onSelectTab("breakdown");
-              }}
-            />
+            <>
+              <RepairNotice text={repairNotice(repair.repairs)} onOpen={() => setRepairing(true)} />
+              <Overview
+                reply={figures.reply}
+                deck={workspaces}
+                colors={colors}
+                agentIcons={agentIcons}
+                limits={limits}
+                onOpenLimits={() => onSelectTab("limits")}
+                onOpenBreakdown={(dimension) => {
+                  view.selectDimension(dimension);
+                  onSelectTab("breakdown");
+                }}
+              />
+            </>
           )}
         </StatsPanel>
       ) : (
@@ -208,6 +225,11 @@ export function UsageStats({
         />
       )}
       {backups && <UsageBackups view={backups} />}
+      {pastRepairs !== null && !repairing && (
+        <button type="button" className="stats__link stats__repairs" onClick={() => setRepairing(true)}>
+          {pastRepairs}
+        </button>
+      )}
     </div>
   );
 }
