@@ -49,6 +49,7 @@ describe("tasksDialogView", () => {
       className: "form tasks",
       toolbar: true,
       team: { kind: "pick", name: "api" },
+      listLabel: "The team's tasks",
       newTaskDisabled: false,
       body: { kind: "stage", main: { kind: "list" } },
       panel: null,
@@ -60,6 +61,10 @@ describe("tasksDialogView", () => {
       refusal: null,
       saving: null,
     });
+  });
+
+  it("over all teams the choice and the list are called so", () => {
+    expect(view({ choice: { kind: "all" } })).toMatchObject({ team: { kind: "pick", name: "All teams" }, listLabel: "The tasks of all teams" });
   });
 
   it("an empty board keeps the toolbar and says so on the stage; a wide task puts the board away", () => {
