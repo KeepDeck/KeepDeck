@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_calendar::Zone;
 use keepdeck_fsm_runtime::request::Response;
 
 use super::ledger::{self, LedgerMachine, STORE_FILE};
@@ -13,6 +14,7 @@ use super::publisher::{publish, Page, Told};
 use super::wire::CallReport;
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
+use crate::domain::figures::ask::{Question, Reply};
 use crate::domain::ledger::{Event, Session};
 use crate::domain::places::teams::KnownTeams;
 use crate::domain::port::PriceList;
@@ -38,6 +40,12 @@ impl Usage {
 
     pub fn subscribe(&self, page: Arc<dyn Page>) {
         self.told.subscribe(page);
+    }
+
+    /// The figures asked for, all from one state of the ledger; none while
+    /// nothing is loaded. It takes as long as it takes to count them.
+    pub fn ask(&self, questions: &[Question]) -> Option<Reply> {
+        self.told.ask(questions, now() as i64, &Zone::reader())
     }
 
     /// The deck accepted the session for a pane, at `at` by its clock.
@@ -84,6 +92,9 @@ mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
     use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm};
     use super::*;
+    use crate::domain::figures::ask::Found;
+    use crate::domain::figures::spans::Period;
+    use crate::domain::figures::sums::Measure;
     use crate::domain::model::{LedgerRow, Place, UsageCall};
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -156,6 +167,10 @@ mod tests {
         usage.bound("claude".into(), "s".into(), MADE);
         usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
         early.until(|page| page.output() == 100.0 && page.rests()).await;
+        let everything = [Question::Totals { span: Period::All, scope: None, measure: Measure::Tokens, compare: false }];
+        let reply = usage.told.ask(&everything, AT as i64, &Zone::named("UTC").unwrap()).expect("it is loaded");
+        let Found::Totals { sum, .. } = &reply.answers[0].found else { panic!("{reply:?}") };
+        assert_eq!((sum.tokens, Some(reply.rev)), (100.0, early.last.lock().unwrap().as_ref().map(|told| told.rev)), "of the state it was told");
         assert_eq!(usage.since("claude".into(), "s".into(), AT).await, Some(MADE), "a little before the newest call, and not before the first sight");
         usage.book(report(Some("s"), Some("next"), AT + 1.0, vec![call("a", AT, 130.0), total(AT + 1.0, 150.0)]));
         usage.book(report(None, None, AT, vec![call("nobody's", AT, 1_000.0)]));

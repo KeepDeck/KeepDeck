@@ -9,21 +9,10 @@ use super::ask::{Answer, By, Date, Found, Question, Reply, Step, UsedWorkspace};
 use super::compare::compare;
 use super::groups::Grouping;
 use super::spans::{holds_until, spans, Period, Span, Spans};
+use super::state::Figures;
 use super::sums::{Entry, Tally};
 use super::timeline::timeline;
-use crate::domain::places::{Identity, Workspaces};
-
-/// One state of the ledger, as the figures are worked out from it.
-#[derive(Clone, Debug)]
-pub struct Figures {
-    /// The one used last at the end.
-    pub rows: Vec<Entry>,
-    /// Of all these rows.
-    pub workspaces: Workspaces,
-    /// Higher in every later state.
-    pub rev: u64,
-    pub held_back: u64,
-}
+use crate::domain::places::Identity;
 
 /// Groupings asked for twice are worked out once: the menu is one by
 /// workspace.
@@ -144,6 +133,7 @@ mod tests {
     use super::super::sums::Measure;
     use super::*;
     use crate::domain::model::Place;
+    use crate::domain::places::Workspaces;
     use keepdeck_calendar::Clock;
 
     const MINUTE: i64 = 60_000;

@@ -16,7 +16,8 @@
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at;
 //! - [`restore`] — how a restore that was cut short is ended;
-//! - [`rows`] — the ledger as the page reads it.
+//! - [`rows`] — the ledger as the page reads it;
+//! - [`snapshot`] — one state of it, as all its readers have it.
 
 pub mod booking;
 pub mod bucket;
@@ -31,3 +32,4 @@ pub mod prices;
 pub mod pricing;
 pub mod restore;
 pub mod rows;
+pub mod snapshot;

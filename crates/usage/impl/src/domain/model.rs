@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::domain::places::Identity;
 use crate::domain::pricing::CostBasis;
 
 /// Token counters, by kind. Each one is optional: a row reports the kinds it
@@ -340,6 +341,8 @@ pub struct LedgerRow {
     pub workspace_id: String,
     pub workspace_name: String,
     pub workspace_cwd: String,
+    /// What tells its workspace from every other.
+    pub workspace_identity: Identity,
     pub pane_id: String,
     pub pane_name: String,
     pub session_id: String,

@@ -2,6 +2,7 @@
 import type { CostBasis } from "./CostBasis";
 import type { TeamPlace } from "./TeamPlace";
 import type { TokenCounts } from "./TokenCounts";
+import type { WorkspaceIdentity } from "./WorkspaceIdentity";
 import type { Worktree } from "./Worktree";
 
 /**
@@ -17,7 +18,11 @@ model?: string,
 /**
  * The catalogue's name for the model, when it knows the model.
  */
-modelName?: string, workspaceId: string, workspaceName: string, workspaceCwd: string, paneId: string, paneName: string, sessionId: string, rootSessionId: string, worktree?: Worktree, team?: TeamPlace, tokens: TokenCounts, 
+modelName?: string, workspaceId: string, workspaceName: string, workspaceCwd: string, 
+/**
+ * What tells its workspace from every other.
+ */
+workspaceIdentity: WorkspaceIdentity, paneId: string, paneName: string, sessionId: string, rootSessionId: string, worktree?: Worktree, team?: TeamPlace, tokens: TokenCounts, 
 /**
  * Priced from the journal as the row is served; absent when unpriced.
  */

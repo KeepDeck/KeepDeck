@@ -10,9 +10,10 @@ import { createUsageHistoryManager } from "./usageHistoryManager";
 const NOW = 1_800_000_000_000;
 
 function harness() {
-  let tell: (told: UsageLedgerTold) => void = () => {};
+  // The rows go by what is told, never by the state's number.
+  let tell: (told: Omit<UsageLedgerTold, "rev">) => void = () => {};
   const subscribe = vi.fn((onTold: (told: UsageLedgerTold) => void) => {
-    tell = onTold;
+    tell = (told) => onTold({ ...told, rev: 0 });
     return Promise.resolve();
   });
   const manager = createUsageHistoryManager(subscribe);
@@ -20,7 +21,7 @@ function harness() {
   const all = (rows: UsageRow[], over: { complete?: boolean; perModelSince?: number | null } = {}) =>
     tell({ status: statusOf(), change: { kind: "all", rows, complete: true, perModelSince: null, ...over } });
   const changed = (...rows: UsageRow[]) => tell({ status: statusOf(), change: { kind: "rows", rows } });
-  return { manager, subscribe, all, changed, tell: (told: UsageLedgerTold) => tell(told) };
+  return { manager, subscribe, all, changed, tell: (told: Omit<UsageLedgerTold, "rev">) => tell(told) };
 }
 
 describe("usageHistoryManager", () => {

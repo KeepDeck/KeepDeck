@@ -71,6 +71,10 @@ pub struct BackupForm {
 #[ts(export, export_to = "usage/")]
 pub struct LedgerTold {
     pub status: StatusForm,
+    /// The state the figures are answered from as of now; higher whenever a
+    /// figure may read otherwise, and 0 before there is any.
+    #[ts(type = "number")]
+    pub rev: u64,
     pub change: Option<Change>,
 }
 

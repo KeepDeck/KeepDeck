@@ -18,6 +18,7 @@ use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::rows::rows;
+use keepdeck_usage::domain::snapshot::Snapshot;
 use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
 use keepdeck_usage::{LedgerRow, UsageCall};
 use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
@@ -289,7 +290,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     store.adopt_seed(&older::catalogue::seed().unwrap(), started).unwrap();
     assert_eq!(app.state().status().limited, None);
     same_rows(&theirs, &ours, 0.0, &BTreeSet::new());
-    same_figures(&shown(&theirs, started), &rows(app.state().contents().unwrap()), &BTreeSet::new());
+    same_figures(&shown(&theirs, started), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), started)), &BTreeSet::new());
     let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
     let mut draw = Draw(0x9e37_79b9_7f4a_7c15, 0.0);
     let mut now = started;
@@ -304,7 +305,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     }
     let but = with_totals(&theirs);
     same_rows(&theirs, &ours, raw_from(now), &but);
-    same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()), &but);
+    same_figures(&shown(&theirs, now), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), now)), &but);
 }
 
 #[tokio::test(start_paused = true)]
@@ -331,7 +332,7 @@ async fn the_same_batches_leave_the_same_rows_as_release_0_38_9() {
         let but = with_totals(&theirs);
         assert!(!but.iter().any(|session| session.ends_with(CALLS_ONLY)), "{but:?}");
         same_rows(&theirs, &ours, raw_from(now), &but);
-        same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()), &but);
+        same_figures(&shown(&theirs, now), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), now)), &but);
         let held = app.state().contents().unwrap().clone();
         drop(app);
         assert_eq!(Some(&held), App::start(&ours).await.state().contents(), "draw {seed_of_draw}: memory is what a start reads");

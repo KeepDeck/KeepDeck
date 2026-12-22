@@ -518,6 +518,7 @@ fn compose<R: tauri::Runtime>(
             state::digest_load,
             state::digest_save,
             usage::usage_subscribe,
+            usage::usage_ask,
             usage::usage_bound,
             usage::usage_teams_known,
             usage::usage_book_calls,

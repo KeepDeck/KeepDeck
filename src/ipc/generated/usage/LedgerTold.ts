@@ -5,4 +5,9 @@ import type { LedgerStatus } from "./LedgerStatus";
 /**
  * How the ledger stands, and what of it changed since the last message.
  */
-export type LedgerTold = { status: LedgerStatus, change: LedgerChange | null, };
+export type LedgerTold = { status: LedgerStatus, 
+/**
+ * The state the figures are answered from as of now; higher whenever a
+ * figure may read otherwise, and 0 before there is any.
+ */
+rev: number, change: LedgerChange | null, };

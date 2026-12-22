@@ -9,12 +9,14 @@
 //! - [`compare`] — whether two sums can be compared, and how they do;
 //! - [`groups`] — by what it was spent on or by whom;
 //! - [`timeline`] — step by step;
-//! - [`answer`] — the questions answered from one state of the ledger.
+//! - [`answer`] — the questions answered;
+//! - [`state`] — the one state of the ledger all of it is worked out from.
 
 pub mod answer;
 pub mod ask;
 pub mod compare;
 pub mod groups;
 pub mod spans;
+pub mod state;
 pub mod sums;
 pub mod timeline;

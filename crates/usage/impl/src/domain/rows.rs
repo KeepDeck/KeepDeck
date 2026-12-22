@@ -4,26 +4,31 @@
 use std::sync::Arc;
 
 use super::bucket::{Bucket, Slot};
-use super::ledger::{Contents, Session, Spent};
+use super::ledger::{Session, Spent};
 use super::model::LedgerRow;
-use super::pricing::{Journal, Usage};
+use super::pricing::Usage;
+use super::snapshot::Snapshot;
 
 /// Every bucket, the one used last at the end.
-pub fn rows(contents: &Contents) -> Vec<LedgerRow> {
-    let buckets = contents.sessions.iter().flat_map(|(session, spent)| spent.buckets.iter().map(move |bucket| (session, bucket)));
-    let mut rows: Vec<LedgerRow> = buckets.map(|(session, (slot, bucket))| row(session, slot, bucket, &contents.journal)).collect();
+pub fn rows(snapshot: &Snapshot) -> Vec<LedgerRow> {
+    let mut rows: Vec<LedgerRow> = snapshot.buckets().map(|(session, slot, bucket)| row(session, slot, bucket, snapshot)).collect();
     rows.sort_by(|a, b| a.occurred_at.total_cmp(&b.occurred_at));
     rows
 }
 
 /// The rows a reader of `before` puts in the place of its own, by their ids,
 /// to have those of `now`; none when it has to read them all anew: a price
-/// changed, or a row is gone.
-pub fn changed(before: &Contents, now: &Contents) -> Option<Vec<LedgerRow>> {
+/// changed, a row is gone, or an old number's workspaces are told apart
+/// otherwise.
+pub fn changed(earlier: &Snapshot, later: &Snapshot) -> Option<Vec<LedgerRow>> {
+    let (before, now) = (&earlier.contents, &later.contents);
     if before.same_rows(now) {
         return Some(Vec::new());
     }
     if !Arc::ptr_eq(&before.journal, &now.journal) && before.journal != now.journal {
+        return None;
+    }
+    if !earlier.workspaces.tell_apart_as(&later.workspaces) {
         return None;
     }
     let mut rows = Vec::new();
@@ -43,15 +48,16 @@ pub fn changed(before: &Contents, now: &Contents) -> Option<Vec<LedgerRow>> {
         }
         let same = |slot: &Slot, bucket: &Bucket| held.is_some_and(|held| held.buckets.get(slot) == Some(bucket));
         let new = spent.buckets.iter().filter(|(slot, bucket)| !same(slot, bucket));
-        rows.extend(new.map(|(slot, bucket)| row(session, slot, bucket, &now.journal)));
+        rows.extend(new.map(|(slot, bucket)| row(session, slot, bucket, later)));
     }
     Some(rows)
 }
 
 /// Its id is the bucket's own: a row of the same id replaces the one before.
-fn row(session: &Session, slot: &Slot, bucket: &Bucket, journal: &Journal) -> LedgerRow {
+fn row(session: &Session, slot: &Slot, bucket: &Bucket, snapshot: &Snapshot) -> LedgerRow {
     let usage = Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens };
-    let priced = journal.price(usage);
+    let priced = snapshot.contents.journal.price(usage);
+    let workspace_identity = snapshot.workspaces.identity(&bucket.place, bucket.last_at);
     let place = bucket.place.clone();
     LedgerRow {
         event_id: format!("{} {} {} {} {} {}", session.agent, session.id, slot.quarter, slot.model, slot.mode, slot.tier),
@@ -65,6 +71,7 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, journal: &Journal) -> Le
         workspace_id: place.workspace_id,
         workspace_name: place.workspace_name,
         workspace_cwd: place.workspace_cwd,
+        workspace_identity,
         pane_id: place.pane_id,
         pane_name: place.pane_name,
         root_session_id: session.id.clone(),
@@ -83,9 +90,10 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, journal: &Journal) -> Le
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ledger::Looked;
+    use crate::domain::ledger::{Contents, Looked};
     use crate::domain::model::{Place, TeamPlace, TokenCounts};
-    use crate::domain::pricing::{Price, PriceRow, Rates};
+    use crate::domain::places::Identity;
+    use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
     use std::collections::BTreeMap;
 
     fn slot(quarter: i64) -> Slot {
@@ -106,14 +114,14 @@ mod tests {
         Bucket { tokens, count: 1, calls: 1, first_at: 1.0, last_at: 1.0, place }
     }
 
-    fn contents(sessions: &[(&str, &[(i64, f64)])]) -> Contents {
+    fn snapshot(sessions: &[(&str, &[(i64, f64)])]) -> Snapshot {
         let spent = |buckets: &[(i64, f64)]| Spent {
             first_seen: 0.0,
             newest_call: None,
             buckets: buckets.iter().map(|(quarter, output)| (slot(*quarter), bucket(*output))).collect(),
             accounts: BTreeMap::new(),
         };
-        Contents {
+        let contents = Contents {
             sessions: sessions.iter().map(|(id, buckets)| (Session { agent: "claude".into(), id: (*id).into() }, Arc::new(spent(buckets)))).collect(),
             unreadable: BTreeMap::new(),
             count_sum: None,
@@ -124,11 +132,12 @@ mod tests {
             teams_filled: false,
             complete: true,
             held_back: 0,
-        }
+        };
+        Snapshot::of(contents, 0.0)
     }
 
     /// What a reader that has `before` holds once told of `now`.
-    fn after(before: &Contents, now: &Contents) -> BTreeMap<String, LedgerRow> {
+    fn after(before: &Snapshot, now: &Snapshot) -> BTreeMap<String, LedgerRow> {
         let by_id = |rows: Vec<LedgerRow>| rows.into_iter().map(|row| (row.event_id.clone(), row)).collect::<BTreeMap<_, _>>();
         let mut held = by_id(rows(before));
         held.extend(by_id(changed(before, now).expect("no need to read it all")));
@@ -145,7 +154,7 @@ mod tests {
             let read: Place = serde_json::from_value(stored.clone()).unwrap();
             assert_eq!(read, bucket.place);
             let session = Session { agent: "claude".into(), id: "s".into() };
-            let told = serde_json::to_value(row(&session, &slot(1), &bucket, &Journal::default())).unwrap();
+            let told = serde_json::to_value(row(&session, &slot(1), &bucket, &snapshot(&[]))).unwrap();
             assert_eq!(told.get("team"), stored.get("team"));
             stored.get("team").cloned()
         };
@@ -157,8 +166,8 @@ mod tests {
 
     #[test]
     fn a_booking_changes_only_the_rows_it_touched() {
-        let before = contents(&[("s", &[(1, 5.0), (2, 7.0)]), ("t", &[(1, 1.0)])]);
-        let now = contents(&[("s", &[(1, 5.0), (2, 9.0), (3, 1.0)]), ("t", &[(1, 1.0)]), ("u", &[(3, 2.0)]), ("v", &[])]);
+        let before = snapshot(&[("s", &[(1, 5.0), (2, 7.0)]), ("t", &[(1, 1.0)])]);
+        let now = snapshot(&[("s", &[(1, 5.0), (2, 9.0), (3, 1.0)]), ("t", &[(1, 1.0)]), ("u", &[(3, 2.0)]), ("v", &[])]);
         assert_eq!(changed(&before, &now).unwrap().len(), 3);
         assert_eq!(after(&before, &now).len(), 5);
         assert_eq!(changed(&now, &now), Some(vec![]));
@@ -166,12 +175,38 @@ mod tests {
 
     #[test]
     fn a_reader_reads_all_of_it_again_when_a_row_is_gone_or_a_price_changed() {
-        let before = contents(&[("s", &[(1, 5.0), (2, 7.0)]), ("t", &[(1, 1.0)])]);
-        assert_eq!(changed(&before, &contents(&[("s", &[(1, 5.0)]), ("t", &[(1, 1.0)])])), None, "a bucket set aside");
-        assert_eq!(changed(&before, &contents(&[("s", &[(1, 5.0), (2, 7.0)])])), None, "another store in its place");
+        let before = snapshot(&[("s", &[(1, 5.0), (2, 7.0)]), ("t", &[(1, 1.0)])]);
+        assert_eq!(changed(&before, &snapshot(&[("s", &[(1, 5.0)]), ("t", &[(1, 1.0)])])), None, "a bucket set aside");
+        assert_eq!(changed(&before, &snapshot(&[("s", &[(1, 5.0), (2, 7.0)])])), None, "another store in its place");
         let rates = Rates { input: 1.0, output: 2.0, cache_read: None, cache_write: None, cache_write_1h: None };
         let price = PriceRow { model: "anthropic/opus".into(), from: 0.0, name: None, price: Price { rates, tiers: Vec::new(), modes: BTreeMap::new() } };
-        let now = Contents { journal: Arc::new(before.journal.with(&[price])), ..before.clone() };
+        let journal = Arc::new(before.contents.journal.with(&[price]));
+        let now = Snapshot::of(Contents { journal, ..before.contents.clone() }, 0.0);
         assert_eq!(changed(&before, &now), None);
+    }
+
+    /// A row booked late, from while numbers were used again, can say that
+    /// what was the workspace's own is an earlier one's.
+    #[test]
+    fn a_row_says_whose_workspace_it_was_and_all_do_again_when_that_changes() {
+        let named = |name: &str, last_at: f64| {
+            let bucket = bucket(1.0);
+            Bucket { last_at, place: Place { workspace_id: "ws-3".into(), workspace_name: name.into(), ..bucket.place.clone() }, ..bucket }
+        };
+        let with = |buckets: &[Bucket]| {
+            let mut contents = snapshot(&[("s", &[])]).contents;
+            let spent = contents.sessions.values_mut().next().map(Arc::make_mut).unwrap();
+            spent.buckets = buckets.iter().enumerate().map(|(at, bucket)| (slot(at as i64), bucket.clone())).collect();
+            Snapshot::of(contents, 0.0)
+        };
+        let number = Identity::Number { id: "ws-3".into(), folder: "/w".into() };
+        let before = with(&[named("A", 1.0)]);
+        assert_eq!(rows(&before)[0].workspace_identity, number);
+        let again = with(&[named("A", 1.0), named("A", 2.0)]);
+        assert_eq!(changed(&before, &again).unwrap().len(), 1);
+        let renamed = with(&[named("A", 1.0), named("B", 2.0)]);
+        assert_eq!(changed(&before, &renamed), None);
+        let earlier = Identity::Earlier { id: "ws-3".into(), folder: "/w".into(), name: "A".into() };
+        assert_eq!(rows(&renamed).into_iter().map(|row| row.workspace_identity).collect::<Vec<_>>(), [earlier, number]);
     }
 }

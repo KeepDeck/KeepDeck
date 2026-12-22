@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_usage::domain::figures::ask::{Question, Reply};
 use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
@@ -59,6 +60,14 @@ pub fn usage_subscribe(state: State<'_, UsageState>, on_ledger: Channel<LedgerTo
     if let Some(usage) = &state.usage {
         usage.subscribe(Arc::new(PageChannel(on_ledger)));
     }
+}
+
+/// The figures of Statistics, as many questions as a screen has in one: all
+/// answered from one state of the ledger. None while it is not loaded. Off
+/// the main thread, for every row of the ledger is counted.
+#[tauri::command(async)]
+pub fn usage_ask(state: State<'_, UsageState>, questions: Vec<Question>) -> Option<Reply> {
+    state.usage.as_ref()?.ask(&questions)
 }
 
 /// The deck accepted a session for a pane, at `at` (unix ms).
