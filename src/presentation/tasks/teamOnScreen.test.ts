@@ -52,8 +52,8 @@ describe("teamOnScreen", () => {
   it("puts the teams' labels together, one two of them use counted once for both", () => {
     const { board } = heldAt(4, 27);
     const [facts] = Object.values(board.teams);
-    const teams = { "team-1": { ...facts, labels: [{ label: "ui", count: 3 }, { label: "bell", count: 2 }] }, "team-2": { ...facts, labels: [{ label: "bell", count: 2 }] } };
-    expect(labelsOf({ ...board, teams }, TEAMS)).toEqual([{ label: "bell", count: 4 }, { label: "ui", count: 3 }]);
-    expect(labelsOf({ ...board, teams }, TEAMS.slice(1))).toEqual([{ label: "bell", count: 2 }]);
+    const teams = { "team-1": { ...facts, labels: [{ label: "ui", count: 3 }, { label: "bell", count: 2 }] }, "team-2": { ...facts, labels: [{ label: "bell", count: 2 }, { label: "ads", count: 3 }] } };
+    expect(labelsOf({ ...board, teams }, TEAMS)).toEqual([{ label: "bell", count: 4 }, { label: "ads", count: 3 }, { label: "ui", count: 3 }]);
+    expect(labelsOf({ ...board, teams }, TEAMS.slice(1))).toEqual([{ label: "bell", count: 2 }, { label: "ads", count: 3 }]);
   });
 });

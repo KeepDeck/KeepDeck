@@ -88,12 +88,12 @@ export function countsOf(board: HeldBoard | null, teams: readonly Pick<ShownTeam
   return sum;
 }
 
-/** The labels tasks of `teams` carry, most used first: each team's own
- * vocabulary, a label two of them use counted once for both. */
+/** The labels tasks of `teams` carry, most used first, then by name, as the
+ * board lists one team's: a label two of them use is one, counted for both. */
 export function labelsOf(board: HeldBoard | null, teams: readonly Pick<ShownTeam, "id">[]): readonly LabelCount[] {
   const each = teams.map(({ id }) => board?.teams[id]?.labels ?? []);
   if (each.length === 1) return each[0];
   const sum = new Map<string, number>();
   for (const { label, count } of each.flat()) sum.set(label, (sum.get(label) ?? 0) + count);
-  return [...sum].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+  return [...sum].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : 1));
 }
