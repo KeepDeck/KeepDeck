@@ -3122,17 +3122,17 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-6"));
   });
 
-  it("the open task's tags give their words way: a label on one line, a task or an artifact on two", async () => {
+  it("the open task's tags say a task and an artifact whole: a label alone keeps to one line", async () => {
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     focus = on("task-2");
     await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, unblocks: ["task-1"] } }))));
     await flush();
     const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips > .kd-tag')).map((tag) => {
-      const clamped = tag.querySelector<HTMLElement>(".kd-one-line, .kd-two-lines");
-      return [clamped?.textContent, clamped?.classList.contains("kd-one-line") ? 1 : 2];
+      const words = tag.querySelector<HTMLElement>(".tasks__link") ?? tag;
+      return [words.textContent, tag.querySelector(".kd-one-line, .kd-two-lines") !== null];
     });
-    expect(words).toEqual([["docs", 1], ["task-1 · Write the whole brief", 2], ["task-1 · Write the whole brief", 2], ["KeepDeck Tasks", 2]]);
+    expect(words).toEqual([["docs×", true], ["task-1 · Write the whole brief", false], ["task-1 · Write the whole brief", false], ["KeepDeck Tasks", false]]);
     // A label cut short says itself whole under the pointer.
     expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
   });

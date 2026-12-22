@@ -201,14 +201,27 @@ describe("Tasks text never widens its box", () => {
     expect(css).toMatch(/@container tasks-row \(max-width: 1100px\) \{\s*\.tasks__row-label--more \{\s*display: none;\s*\}\s*\.tasks__row-more,\s*\.kd-tag\.tasks__row-more \{\s*display: inline-flex;/);
   });
 
-  it("a tag of the open task is never wider than its row, and its words wrap to the two lines they are given", () => {
+  it("a row too narrow for the team's column has the name under the title, in the title's own", () => {
+    const css = readStyles("tasks.css");
+    const narrow = css.slice(css.indexOf("@container tasks-row (max-width: 900px)"));
+    expect(narrow).toMatch(/^@container tasks-row \(max-width: 900px\) \{\s*\.tasks__row-open:has\(> \.tasks__row-team\) \{\s*display: grid;/);
+    expect(narrow).toMatch(/\.tasks__row-team \{\s*grid-area: 2 \/ -2 \/ 3 \/ -1;/);
+  });
+
+  it("what is picked in the card and the form is read whole, the arrow and an epic's × at its first line", () => {
+    const css = readStyles("tasks.css");
+    const words = ruleBody(css, ".tasks__detail .dropdown__label");
+    expect([words["white-space"], words.overflow, words["overflow-wrap"]]).toEqual(["normal", "visible", "anywhere"]);
+    for (const line of [".tasks__detail .dropdown__button", ".tasks__epic-pick", ".tasks__chips > .kd-tag"]) expect(ruleBody(css, line)["align-items"], line).toBe("flex-start");
+  });
+
+  it("a tag of the open task is never wider than its row, and its words wrap", () => {
     const row = mount("tasks__chips");
     const tag = document.createElement("span");
     tag.className = "kd-tag kd-tag--outline tasks__tag--artifact";
     const link = document.createElement("button");
     link.className = "tasks__link";
     const words = document.createElement("span");
-    words.className = "kd-two-lines";
     link.append(words);
     tag.append(link);
     row.append(tag);

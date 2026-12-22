@@ -345,9 +345,7 @@ export function TaskDetail({
                       {view.parent.picks ? (
                         <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
                       ) : (
-                        <span className="dropdown-text kd-one-line" title={view.parent.words}>
-                          {view.parent.words}
-                        </span>
+                        <span className="dropdown-text">{view.parent.words}</span>
                       )}
                       {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
                       {epicDoor && (
@@ -438,7 +436,7 @@ export function TaskDetail({
                         title={artifact.openTitle}
                         onClick={artifact.known ? () => onOpenArtifact(view.id, artifact.slug) : undefined}
                       >
-                        <span className="kd-two-lines">{artifact.title}</span>
+                        {artifact.title}
                       </button>
                       {artifact.version !== null && <span className="tasks__artifact-version">{artifact.version}</span>}
                       <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => takeOff("artifact", artifact.slug)} />
@@ -647,9 +645,7 @@ export function TaskDetail({
               <ForwardIcon />
             </TipButton>
             {trail.from !== null && (
-              <span className="kd-one-line" title={trail.from}>
-                {trail.from}
-              </span>
+              <span className="tasks__trail-from">{trail.from}</span>
             )}
           </div>
         )}
@@ -862,10 +858,10 @@ function FeedRunLine({ run, open, onToggle }: { run: FeedRun; open: boolean; onT
 }
 
 /** A task this one is linked to, as its field names it: the key, then the
- * title, which is cut after the second line. */
+ * title, whole. */
 function LinkedTaskWords({ task }: { task: { id: string; title: string } }) {
   return (
-    <span className="kd-two-lines">
+    <span>
       <span className="tasks__link-key">{task.id}</span> · {task.title}
     </span>
   );

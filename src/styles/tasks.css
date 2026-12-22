@@ -1030,8 +1030,11 @@
   font-size: var(--kd-font-small);
 }
 
-.tasks__trail > .kd-one-line {
+/* The task come from, whole, beside the two arrows at its first line. */
+.tasks__trail-from {
+  min-width: 0;
   margin-left: 4px;
+  overflow-wrap: anywhere;
 }
 
 .tasks__detail-tools {
@@ -1570,17 +1573,19 @@
   min-height: 24px;
 }
 
-/* A tag there is never wider than the row. Its words give way, not its ×:
-   a label's on one line (.kd-one-line), a task's or an artifact's on two
-   (.kd-two-lines), which the tag's own nowrap would hold to one. */
+/* A tag there is never wider than the row. Its words give way, not its ×,
+   which stays at their first line: a task's or an artifact's take the lines
+   they need, whole; a label, 24 characters at most, has one. */
 .tasks__chips > .kd-tag,
 .tasks__chips > .kd-tag > .tasks__link {
   min-width: 0;
   max-width: 100%;
 }
 
-.tasks__chips .kd-two-lines {
+.tasks__chips > .kd-tag {
+  align-items: flex-start;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: left;
 }
 
@@ -1634,6 +1639,7 @@
   flex: none;
   margin-left: 6px;
   color: var(--kd-text-3);
+  white-space: nowrap;
 }
 
 /* What the text names and the task does not hold: under the attached, one
@@ -1690,18 +1696,45 @@
   color: var(--status-failed);
 }
 
-/* Work's epic, on one line: the picker — or, with nowhere else to go, the
-   same words in its box (.dropdown-text) — which gives way; the word of a
-   closed one, the way to its card and the ×, which do not. */
+/* What is picked, in the card and in the form, is read whole, on the lines
+   it takes; the arrow stays at the first. The toolbar's team keeps to one. */
+.tasks__detail .dropdown__label {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.tasks__detail .dropdown__button {
+  align-items: flex-start;
+}
+
+.tasks__detail .dropdown__button svg {
+  height: 1lh;
+}
+
+/* Work's epic: the picker — or, with nowhere else to go, the same words in
+   its box (.dropdown-text) — which wraps; the word of a closed one, the way
+   to its card and the ×, which stand at its first line, 24px high. */
 .tasks__epic-pick {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 2px;
+}
+
+.tasks__epic-pick > .dropdown-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks__epic-pick > .ui-remove {
+  margin-top: 2px;
 }
 
 .tasks__epic-door {
   display: flex;
   flex: none;
+  align-items: center;
+  height: 24px;
 }
 
 .tasks__epic-closed {
@@ -1709,6 +1742,7 @@
   margin-right: 4px;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
+  line-height: 24px;
 }
 
 /* A field's name, on the card and in the form. The spaced capitals are a
