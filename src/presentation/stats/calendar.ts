@@ -66,8 +66,8 @@ export function localDayName(day: LocalDayNumber): string {
 
 /** The day of a calendar date the core tells: {@link localDayName} back. */
 export function localDayNamed(date: string): LocalDayNumber {
-  const day = Date.parse(date) / DAY_MS;
-  if (!isLocalDayNumber(day)) throw new Error(`${date} is not a date`);
+  const day = localDayFromOrdinal(Date.parse(date) / DAY_MS);
+  if (day === null) throw new Error(`${date} is not a date`);
   return day;
 }
 
