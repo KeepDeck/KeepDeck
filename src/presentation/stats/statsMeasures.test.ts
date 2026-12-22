@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import { sumOf } from "./usageReply.testSupport";
 import { changeView, DEFAULT_STATS_MEASURE, formatAmount, measureNote, sumAmount, usedAmount } from "./statsMeasures";
@@ -29,7 +29,7 @@ describe("an amount in a measure", () => {
   });
 
   it("names what was written to the cache where it is told, by the words of every other cost", () => {
-    const note = (measure: StatsMeasure, cacheWrites: UsagePart) => measureNote(sumOf({ input: 1 }, { costs: { input: 1 } }), measure, { cacheWrites });
+    const note = (measure: UsageMeasure, cacheWrites: UsagePart) => measureNote(sumOf({ input: 1 }, { costs: { input: 1 } }), measure, { cacheWrites });
     const part = (tokens: number, costUsd: number | null, unpriced = 0) => ({ tokens, costUsd, unpriced });
     expect(note("tokens", part(64_900_000, null))).toBe("Tokens count input, output and cache writes (64.9M).");
     expect(note("spend", part(64_900_000, 260))).toMatch(/ Cache writes are ≈\$260\.00 of the total\.$/);

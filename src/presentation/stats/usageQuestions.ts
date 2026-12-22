@@ -1,16 +1,16 @@
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import type { StatsPeriod } from "../../domain/usage/stats/period";
 import type { StatsTab } from "../../domain/usage/statsTabs";
-import { localDayFromOrdinal, localDayName } from "../../domain/usage/time";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import { localDayFromOrdinal, localDayName } from "./calendar";
+import type { StatsPeriod } from "./statsPeriods";
 import { TAB_SPECS } from "./statsTabs";
 import { groupingOf } from "./usageGroups";
 
@@ -32,7 +32,7 @@ export const CALENDAR_WEEKS = 18;
 export interface Picked {
   period: StatsPeriod;
   workspace: WorkspaceIdentity | null;
-  measure: StatsMeasure;
+  measure: UsageMeasure;
   /** How Breakdown groups. */
   dimension: UsageGrouping;
   /** The group opened there. It stays the pick while another grouping is on

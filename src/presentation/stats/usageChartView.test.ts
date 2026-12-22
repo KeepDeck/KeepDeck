@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import type { StatsPeriod } from "../../domain/usage/stats/period";
 import type { UsageHour } from "../../ipc/generated/usage/UsageHour";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import type { StatsPeriod } from "./statsPeriods";
 import { stepValue, usageChartView, usageTipView } from "./usageChartView";
 import { timelineOf } from "./usageQuestions";
 import { overviewReply, sumOf } from "./usageReply.testSupport";

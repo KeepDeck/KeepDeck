@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
+import { localDayNamed } from "../presentation/stats/calendar";
 import { windowQuestions } from "../presentation/stats/limitRows";
 import { accountLimitsView } from "../presentation/stats/providersView";
+import type { StatsPeriod } from "../presentation/stats/statsPeriods";
 import { groupKey } from "../presentation/stats/usageGroups";
 import { openedOf, rhythmOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import type { StatsTab } from "../domain/usage/statsTabs";
-import { localDayNamed } from "../domain/usage/time";
 import { weeklyView } from "../presentation/stats/weeklyView";
-import type { StatsPeriod } from "../domain/usage/stats/period";
 import { agentLimits, limitsStanding } from "../presentation/usage/limits.testSupport";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";

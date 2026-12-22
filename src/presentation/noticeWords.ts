@@ -1,9 +1,9 @@
-import { localDayNamed } from "../domain/usage/time";
 import type { LimitNotice } from "../ipc/generated/limits/LimitNotice";
 import type { UsageAward } from "../ipc/generated/usage/UsageAward";
 import type { UsageDigest } from "../ipc/generated/usage/UsageDigest";
 import { achievementRequirement } from "./stats/achievementCaptions";
 import { awardIcon, awardTitle } from "./stats/awardNames";
+import { localDayNamed } from "./stats/calendar";
 import { groupsOf, totalsOf } from "./stats/usageQuestions";
 import { leadingSentences, sessionsSentence, spentSentence, weekDays } from "./stats/weekWords";
 import { windowKey, windowLabel } from "./usage/limitWindows";

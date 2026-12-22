@@ -1,10 +1,10 @@
 import { errorMessage, type UsageCall } from "@keepdeck/plugin-api";
 import { findWorkspaceOfPane } from "../domain/deck";
-import { usagePlace } from "../domain/usage/history/capture";
 import { log } from "../ipc/log";
 import type { CallReport } from "../ipc/generated/usage/CallReport";
 import type { usageBookCalls, usageBound } from "../ipc/usageBooking";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
+import { usagePlace } from "./usagePlace";
 
 /**
  * What the usage ledger is told of the panes: the sessions the deck accepts

@@ -1,4 +1,3 @@
-import { localDayNamed, localDayNumber, localWeekStart, shiftDay, type LocalDayNumber } from "../../domain/usage/time";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { UsageAwards } from "../../ipc/generated/usage/UsageAwards";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
@@ -10,6 +9,7 @@ import { formatLocalDay, formatToldStep } from "../format";
 import { formatPct, formatShare, formatTokens, formatUsd } from "../usage/format";
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
 import { awardName } from "./awardNames";
+import { localDayNamed, localDayNumber, localWeekStart, shiftDay, type LocalDayNumber } from "./calendar";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { inZone } from "../../domain/usage/time.testSupport";
+import { inZone } from "./calendar.testSupport";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import type { WindowPeak } from "../../ipc/generated/limits/WindowPeak";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";

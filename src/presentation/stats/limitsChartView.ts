@@ -1,14 +1,14 @@
 import { formatMoment, formatStep } from "../format";
 import { formatPct, formatTokens } from "../usage/format";
-import { nextStep, stepStart } from "../../domain/usage/stats/fold";
-import type { Span } from "../../domain/usage/stats/period";
 import type { BurnValue } from "../../ipc/generated/limits/BurnValue";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import { burnTooltipView, type BurnInspectionGeometry, type BurnInspectionSample, type BurnTooltipView } from "../usage/burnInspection";
 import type { BurnPoint } from "../usage/burnPlot";
 import { urgencyLevel } from "../usage/limitWindows";
 import { toned } from "../usage/limitWords";
-import { windowSteps, type LimitRow } from "./limitRows";
+import { nextStep, stepStart } from "./calendar";
+import { windowSteps, type LimitRow, type Span } from "./limitRows";
 
 /**
  * The Limits card's chart, settled: one window on its own clock — x runs
@@ -133,7 +133,7 @@ export function limitsTooltipView(view: LimitsChartView, sample: BurnInspectionS
 }
 
 /** The day (or hour) boundaries strictly inside the span. */
-function cuts(span: Span, steps: "day" | "hour"): number[] {
+function cuts(span: Span, steps: UsageStepLength): number[] {
   const out: number[] = [];
   for (let at = nextStep(stepStart(span.from, steps), steps); at < span.to; at = nextStep(at, steps)) out.push(at);
   return out;
@@ -146,7 +146,7 @@ const MAX_TICKS = 10;
 /** A label per day (or hour), at the middle of its stretch inside the span —
  * a sliver of a day (a window that starts at 17:00) carries none, and a long
  * window names every n-th one so the names fit. */
-function ticks(span: Span, steps: "day" | "hour"): { at: number; label: string }[] {
+function ticks(span: Span, steps: UsageStepLength): { at: number; label: string }[] {
   const edges = [span.from, ...cuts(span, steps), span.to];
   const stretches = edges.slice(0, -1).map((from, index) => ({ from, to: edges[index + 1] ?? span.to }));
   // Half a day (half an hour) is room for a name; less is a sliver.

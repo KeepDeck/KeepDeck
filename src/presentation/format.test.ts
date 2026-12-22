@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inZone } from "../domain/usage/time.testSupport";
+import { inZone } from "./stats/calendar.testSupport";
 import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep, formatDays, formatToldStep } from "./format";
 
 describe("formatCountdown", () => {

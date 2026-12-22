@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { inZone } from "../../domain/usage/time.testSupport";
+import { inZone } from "./calendar.testSupport";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import { agentLimits, DAY, HOUR, limitsStanding, MINUTE } from "../usage/limits.testSupport";
 import { limitGroups } from "./limitRows";

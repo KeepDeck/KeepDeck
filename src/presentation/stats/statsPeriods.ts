@@ -1,5 +1,12 @@
-import type { StatsPeriod } from "../../domain/usage/stats/period";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
+
+/**
+ * The Statistics period, on the READER'S calendar: today, the last 7, 30
+ * or 90 calendar days with today among them, or the whole ledger. Calendar
+ * days rather than a rolling window, so "7 days" starts at a midnight the
+ * reader can name and the chart's first bar is a whole day.
+ */
+export type StatsPeriod = 1 | 7 | 30 | 90 | "all";
 
 /** The period switcher's order and labels — exhaustive by construction: a
  * new StatsPeriod member fails to compile until it names itself, so a

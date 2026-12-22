@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "../../deck";
-import { createWorkspaceInstance } from "../../workspaceInstance";
-import { usagePlace } from "./capture";
+import type { Workspace } from "../domain/deck";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { usagePlace } from "./usagePlace";
 
 const ws: Workspace = {
   id: "ws-1",

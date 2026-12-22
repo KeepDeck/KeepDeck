@@ -1,14 +1,12 @@
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
+
 /**
- * Shared time units and the day rules — THE one home for them. Modules
- * once kept private copies of DAY_MS and the `floor(t / DAY) * DAY`
- * bucketing; a drift between them would silently desynchronize one
- * surface's days from another's.
- *
- * The READER'S calendar is the rule: Statistics cuts its periods, steps and
- * weeks on `localDayNumber` and its siblings.
+ * The days, weeks and hours of the READER'S calendar: where each begins and
+ * what it is called. It places and names them, for a chart's axis or a
+ * question; it cuts no figure. What falls in which day is the core's to say.
  */
 
-export const HOUR_MS = 60 * 60 * 1_000;
+const HOUR_MS = 60 * 60 * 1_000;
 export const DAY_MS = 24 * HOUR_MS;
 
 /**
@@ -98,4 +96,18 @@ export function localDayFromOrdinal(value: unknown): LocalDayNumber | null {
 /** Whether `value` is a day ordinal: a whole number. Non-finite passes. */
 function isLocalDayNumber(value: number): value is LocalDayNumber {
   return Number.isInteger(value) || !Number.isFinite(value);
+}
+
+/** The step an instant falls in: its local hour, or its local calendar day. */
+export function stepStart(at: number, length: UsageStepLength): number {
+  return length === "hour" ? localHourStart(at) : localDayStart(localDayNumber(at));
+}
+
+/** The step after one. */
+export function nextStep(start: number, length: UsageStepLength): number {
+  if (length === "day") return localDayStart(shiftDay(localDayNumber(start), 1));
+  // Hours step through instants, so a repeated clock hour is two steps and a
+  // skipped one none; the guard keeps a half-hour shift from standing still.
+  const next = localHourStart(start + HOUR_MS);
+  return next > start ? next : start + HOUR_MS;
 }

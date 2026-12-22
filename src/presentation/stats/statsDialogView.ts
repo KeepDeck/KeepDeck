@@ -1,13 +1,12 @@
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { ledgerNotice, ledgerTroubleWords, noAwardsWords, NO_FIGURES, oldFiguresWords, waitingWords } from "./ledgerWords";
 import { formatDays } from "../format";
-import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { STATS_MEASURES, type StatsMeasure } from "../../domain/usage/stats/measure";
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
-import { MEASURE_LABELS } from "./statsMeasures";
-import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
+import { MEASURE_LABELS, STATS_MEASURES } from "./statsMeasures";
+import { PERIOD_LABELS, USAGE_PERIODS, type StatsPeriod } from "./statsPeriods";
 import { panelSpec, periodless, TAB_SPECS } from "./statsTabs";
 import { awardsOf, totalsOf, type FiguresTab } from "./usageQuestions";
 
@@ -39,7 +38,7 @@ export interface LensView<T> {
 
 export interface StatsHeaderView {
   /** What the numbers count — the first lens. */
-  measure: LensView<StatsMeasure>;
+  measure: LensView<UsageMeasure>;
   /** Over which days — the last. */
   period: LensView<StatsPeriod>;
   tabs: { id: StatsTab; label: string; active: boolean }[];
@@ -66,7 +65,7 @@ function answeredRange(reply: UsageReply | null, withSessions: boolean): string 
   return `${days} · ${sessions.toLocaleString("en-US")} ${sessions === 1 ? "session" : "sessions"}`;
 }
 
-export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: StatsMeasure, repairing = false): StatsHeaderView {
+export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: UsageMeasure, repairing = false): StatsHeaderView {
   return {
     measure: {
       label: STATS_DIALOG.measureGroup,

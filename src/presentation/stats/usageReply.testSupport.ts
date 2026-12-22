@@ -17,8 +17,8 @@ import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsageWindow } from "../../ipc/generated/usage/UsageWindow";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
-import { localDayFromOrdinal, localDayName } from "../../domain/usage/time";
 import { awardsTold } from "./awards.testSupport";
+import { localDayFromOrdinal, localDayName } from "./calendar";
 import { CALENDAR_WEEKS, tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
 
 /**

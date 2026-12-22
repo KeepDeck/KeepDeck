@@ -1,11 +1,10 @@
-import type { TimelineGranularity } from "../../domain/usage/stats/fold";
-import type { Span } from "../../domain/usage/stats/period";
-import { DAY_MS } from "../../domain/usage/time";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import type { UsageWindow } from "../../ipc/generated/usage/UsageWindow";
 import { panelWindows, reportedAgents, windowNames, type ReportedAgent } from "../usage/limitWindows";
+import { DAY_MS } from "./calendar";
 import { windowsOf, type Answered } from "./usageQuestions";
 
 /**
@@ -22,6 +21,12 @@ const ASK_ANEW_MS = 60_000;
 /** Within this the bounds are still those of the same window: what was
  * answered for it stands until it is answered anew. */
 const SAME_WINDOW_MS = 10 * 60_000;
+
+/** A half-open stretch of time, `[from, to)`. */
+export interface Span {
+  from: number;
+  to: number;
+}
 
 export interface LimitRow {
   window: WindowStanding;
@@ -44,7 +49,7 @@ export interface LimitGroup {
 
 /** A window of two days or more is told by the reader's calendar days, a
  * shorter one by the hour. */
-export function windowSteps(span: Span): TimelineGranularity {
+export function windowSteps(span: Span): UsageStepLength {
   return span.to - span.from >= 2 * DAY_MS ? "day" : "hour";
 }
 

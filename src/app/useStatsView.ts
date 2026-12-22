@@ -1,19 +1,18 @@
 import { useState } from "react";
 import type { SessionClaimKey } from "../domain/deck";
-import type { StatsMeasure } from "../domain/usage/stats/measure";
-import type { StatsPeriod } from "../domain/usage/stats/period";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../ipc/generated/usage/UsageGrouping";
+import type { UsageMeasure } from "../ipc/generated/usage/UsageMeasure";
 import type { UsedWorkspace } from "../ipc/generated/usage/UsedWorkspace";
 import { DEFAULT_BREAKDOWN_DIMENSION, DEFAULT_BREAKDOWN_ORDER, type BreakdownOrder } from "../presentation/stats/breakdownView";
 import { DEFAULT_STATS_MEASURE } from "../presentation/stats/statsMeasures";
-import { DEFAULT_STATS_PERIOD } from "../presentation/stats/statsPeriods";
+import { DEFAULT_STATS_PERIOD, type StatsPeriod } from "../presentation/stats/statsPeriods";
 
 /** The Statistics view the reader set up: what the numbers count, the
  * period, the workspace they are narrowed to (null: every one), and how
  * Breakdown groups and orders them. */
 export interface StatsView {
-  measure: StatsMeasure;
+  measure: UsageMeasure;
   period: StatsPeriod;
   workspace: UsedWorkspace | null;
   /** The week Weekly reports, by its Monday's day ordinal; null follows the
@@ -24,7 +23,7 @@ export interface StatsView {
   /** The group opened in Breakdown; its key says of which grouping, so that
    * no other one opens a group by it. */
   opened: UsageGroupKey | null;
-  selectMeasure(measure: StatsMeasure): void;
+  selectMeasure(measure: UsageMeasure): void;
   selectPeriod(period: StatsPeriod): void;
   selectWorkspace(workspace: UsedWorkspace | null): void;
   selectWeek(week: number | null): void;
@@ -48,7 +47,7 @@ export interface StatsSessions {
  * what the statistics show.
  */
 export function useStatsView(): StatsView {
-  const [measure, selectMeasure] = useState<StatsMeasure>(DEFAULT_STATS_MEASURE);
+  const [measure, selectMeasure] = useState<UsageMeasure>(DEFAULT_STATS_MEASURE);
   const [period, selectPeriod] = useState<StatsPeriod>(DEFAULT_STATS_PERIOD);
   const [workspace, selectWorkspace] = useState<UsedWorkspace | null>(null);
   const [week, selectWeek] = useState<number | null>(null);
