@@ -670,6 +670,12 @@ fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
         apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
         assert_eq!(statuses(&b), [Backlog, InProgress, Todo, to], "no work begun");
     }
+    // A parent held up, or handed in, says so still.
+    for parent in [Blocked, Review] {
+        let mut b = board(vec![in_status("task-1", parent), task("task-2")], vec![under("task-2", "task-1")]);
+        apply(&mut b, "task-2", status(InProgress), &impl1()).unwrap();
+        assert_eq!(statuses(&b), [parent, InProgress]);
+    }
     // Nor does any other change of work under way right a parent out of step.
     let mut b = line(Review);
     apply(&mut b, "task-4", TaskChange::Title { to: "Renamed".into() }, &lead()).unwrap();

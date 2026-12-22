@@ -71,8 +71,12 @@ pub fn kind_at(task: &Task, index: usize) -> Option<MoveKind> {
 /// `index` of its log; none when somebody moved it themselves. Read and not
 /// stored: the call that raised a parent signed the move under it as it signed
 /// the raise, and of the tasks it touched the lowest is the one that was moved,
-/// those between having been raised too. One since taken out from under `task`
-/// is not found.
+/// those between having been raised too.
+///
+/// It is read by where the tasks stand now, so a later move of the links can
+/// make it name another: one between, when the task moved has left, or stands
+/// higher now than that one; and a task put over the one it was under is told
+/// of as raised by it, though somebody began it.
 pub fn raised_by<'a>(board: &'a Board, task: &Task, index: usize) -> Option<&'a Arc<Task>> {
     let raise = task.log.get(index)?;
     let Change::Status { was, now: TaskStatus::InProgress } = LogChange::of(raise).change else { return None };
