@@ -16,6 +16,28 @@ pub enum Read<T> {
     Refused,
 }
 
+/// What is known to lie in the place of a file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OnDisk<T> {
+    Unread,
+    /// Nothing, or nothing worth keeping.
+    Nothing,
+    /// What was not understood, and has no copy yet.
+    Damaged,
+    Holds(T),
+}
+
+impl<T> From<Read<T>> for OnDisk<T> {
+    fn from(read: Read<T>) -> OnDisk<T> {
+        match read {
+            Read::Refused => OnDisk::Unread,
+            Read::Missing => OnDisk::Nothing,
+            Read::NotUnderstood => OnDisk::Damaged,
+            Read::Held(held) => OnDisk::Holds(held),
+        }
+    }
+}
+
 /// Why a file is not as it should be, for the reader to know.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trouble {

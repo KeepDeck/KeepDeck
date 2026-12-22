@@ -2,6 +2,7 @@
 //! what they decide is handed back — `tests/domain_is_pure.rs` holds them to
 //! it.
 //!
+//! - [`activity`] — on which days an agent reported;
 //! - [`model`] — the words of it all: calls, tokens, places, rows;
 //! - [`awards`] — what can be won, and how far the ledger has come;
 //! - [`pricing`] — what usage cost, from a journal of the makers' prices;
@@ -24,6 +25,7 @@
 //! - [`rows`] — the ledger as the page reads it;
 //! - [`snapshot`] — one state of it, as all its readers have it.
 
+pub mod activity;
 pub mod awards;
 pub mod booking;
 pub mod bucket;

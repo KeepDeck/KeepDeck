@@ -13,6 +13,7 @@
 //! - [`timeline`] — step by step;
 //! - [`window`] — inside the window of a limit;
 //! - [`rhythm`] — by weekday and by hour of the day;
+//! - [`streak`] — how many days in a row, up to now;
 //! - [`answer`] — the questions answered;
 //! - [`state`] — the one state of the ledger all of it is worked out from.
 
@@ -24,6 +25,7 @@ pub mod known;
 pub mod rhythm;
 pub mod spans;
 pub mod state;
+pub mod streak;
 pub mod sums;
 pub mod teams;
 pub mod timeline;

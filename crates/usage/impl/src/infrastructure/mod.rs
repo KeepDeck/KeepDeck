@@ -1,7 +1,8 @@
 //! The machines at work: their handlers and what lies between them, the store
 //! and the way old stores are brought to its schema, the price list, and the
-//! small files of the awards and the digest.
+//! small files of the awards, the digest and the days of activity.
 
+pub mod activity;
 pub mod awards;
 pub mod digest;
 pub mod doors;

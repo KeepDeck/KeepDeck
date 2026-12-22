@@ -35,7 +35,7 @@ use serde_json::{Map, Value};
 use super::figures::ask::{Answer, By, List, Question, Reply};
 use super::figures::spans::{Date, Period};
 use super::figures::sums::Measure;
-use super::files::{Read, Trouble, Turns};
+use super::files::{OnDisk, Read, Trouble, Turns};
 
 const HOUR_MS: i64 = 60 * 60 * 1_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -165,16 +165,6 @@ enum Op {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum OnDisk {
-    Unread,
-    /// Nothing, or nothing worth keeping.
-    Nothing,
-    /// What was not understood, and has no copy yet.
-    Damaged,
-    Holds(Filed),
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct Clock {
     look: u64,
     /// The hands are being read, for the first time or again.
@@ -208,7 +198,7 @@ struct Asked {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
-    lies: OnDisk,
+    lies: OnDisk<Filed>,
     file: Turns<Op>,
     /// The file is from before this run, and no copy of it is known.
     way_back: bool,
@@ -273,17 +263,12 @@ impl State {
                 if self.file.over(ticket, file != Read::Refused).is_none() {
                     return;
                 }
-                self.lies = match file {
-                    Read::Refused => return,
-                    Read::Missing => OnDisk::Nothing,
-                    Read::NotUnderstood => OnDisk::Damaged,
-                    Read::Held(filed) => {
-                        self.told = Some(filed.week);
-                        self.beside.clone_from(&filed.beside);
-                        self.way_back = true;
-                        OnDisk::Holds(filed)
-                    }
-                };
+                if let Read::Held(filed) = &file {
+                    self.told = Some(filed.week);
+                    self.beside.clone_from(&filed.beside);
+                    self.way_back = true;
+                }
+                self.lies = file.into();
             }
             Event::DamagedKept { ticket, kept_as } => {
                 if self.file.over(ticket, kept_as.is_some()).is_some() && kept_as.is_some() {
