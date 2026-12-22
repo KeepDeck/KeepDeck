@@ -60,11 +60,22 @@ describe("Tasks text never widens its box", () => {
 
   it("lays the open task out in two columns by its own width, not by the Expand class", () => {
     // The class flips at once while the width eases; the layout must turn
-    // with the width, or a 260px column stands in a 440px card mid-ease.
+    // with the width, or the column stands in a 440px card mid-ease.
     const css = readStyles("tasks.css");
     expect(css).toMatch(/\.tasks__detail \{\s*container-type: inline-size;\s*\}/);
-    expect(css).toMatch(/@container \(min-width: 720px\)\s*\{\s*\.tasks__card-story \{[^}]*display: grid/);
+    const wide = css.slice(css.indexOf("@container (min-width: 720px)"));
+    expect(wide).toMatch(/^@container \(min-width: 720px\)\s*\{\s*\.tasks__card-story \{[^}]*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 300px;/);
+    // The text on the left, the properties on the right.
+    expect(wide).toMatch(/\.tasks__card-text \{\s*grid-area: 1 \/ 1;/);
+    expect(wide).toMatch(/\.tasks__card-props \{\s*grid-area: 1 \/ 2;/);
     expect(css).not.toMatch(/\.tasks__detail--wide \.tasks__card-story/);
+  });
+
+  it("draws the narrow card's parts in one column: the key line, the brief, the other properties, an epic's tasks", () => {
+    const css = readStyles("tasks.css");
+    expect(css).toMatch(/\.tasks__card-props,\s*\.tasks__card-text \{\s*display: contents;/);
+    const order = (part: string) => Number(ruleBody(css, part).order);
+    expect([".tasks__card-text > .tasks__detail-main", ".tasks__card-props > .tasks__props", ".tasks__card-text > .tasks__epic"].map(order)).toEqual([1, 2, 3]);
   });
 
   it("leaves a fold's motion to the list — no CSS transition or entrance on a row", () => {

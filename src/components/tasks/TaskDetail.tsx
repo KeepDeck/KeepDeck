@@ -180,207 +180,214 @@ export function TaskDetail({
       case "story":
         return (
           <div className="tasks__card-story">
-            {/* What a person changes most, on one line: what may be picked is
-                the transition table's answer, carried in the view. */}
-            <dl className="tasks__keys">
-              <div className="tasks__key">
-                <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
-                <dd>
-                  <Dropdown
-                    ariaLabel={FIELD_WORDS.status}
-                    options={view.statusOptions.map((option) => ({
-                      value: option.value,
-                      disabled: option.disabled,
-                      label: (
-                        <span className="tasks__status-choice">
-                          <StatusRing {...option.ring} />
-                          {option.label}
-                        </span>
-                      ),
-                    }))}
-                    note={view.statusNote}
-                    value={view.status}
-                    onChange={(value) => {
-                      const to = pickedStatus(view.status, value, view.statusOptions);
-                      if (to !== null) onMove(view.id, to);
-                    }}
-                    variant="inline"
-                  />
-                </dd>
-              </div>
-              <div className="tasks__key">
-                <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
-                <dd>
-                  <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
-                </dd>
-              </div>
-              <div className="tasks__key">
-                <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
-                <dd>
-                  <Dropdown
-                    ariaLabel={FIELD_WORDS.priority}
-                    options={view.priorityOptions}
-                    value={view.priority}
-                    onChange={(value) => {
-                      const to = pickedPriority(view.priority, value, view.priorityOptions);
-                      if (to !== null) onPriority(view.id, to);
-                    }}
-                    variant="inline"
-                  />
-                </dd>
-              </div>
-            </dl>
-            <div className="tasks__detail-main">
-              {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
-              {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
-            </div>
-            {/* The other properties: label on the left, the value — with its
-                picker and its adds — on the right. */}
-            <dl className="tasks__props">
-              {view.parent && (
-                <>
-                  <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
-                  <dd className="tasks__epic-pick">
-                    {view.parent.picks ? (
-                      <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
-                    ) : (
-                      <span className="dropdown-text kd-one-line" title={view.parent.words}>
-                        {view.parent.words}
-                      </span>
-                    )}
-                    {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
-                    {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
+            {/* Two boxes, for the wide card's two columns. On the narrow one
+                they are no boxes at all, and the brief is drawn between the
+                key line and the other properties (tasks.css). */}
+            <div className="tasks__card-props">
+              {/* What a person changes most, on one line: what may be picked is
+                  the transition table's answer, carried in the view. */}
+              <dl className="tasks__keys">
+                <div className="tasks__key">
+                  <dt className="tasks__prop-label">{FIELD_WORDS.status}</dt>
+                  <dd>
+                    <Dropdown
+                      ariaLabel={FIELD_WORDS.status}
+                      options={view.statusOptions.map((option) => ({
+                        value: option.value,
+                        disabled: option.disabled,
+                        label: (
+                          <span className="tasks__status-choice">
+                            <StatusRing {...option.ring} />
+                            {option.label}
+                          </span>
+                        ),
+                      }))}
+                      note={view.statusNote}
+                      value={view.status}
+                      onChange={(value) => {
+                        const to = pickedStatus(view.status, value, view.statusOptions);
+                        if (to !== null) onMove(view.id, to);
+                      }}
+                      variant="inline"
+                    />
                   </dd>
-                </>
-              )}
-
-              <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.labels}</dt>
-              <dd className="tasks__chips">
-                {view.labels.map((item) => (
-                  <span key={item.label} className="kd-tag tasks__label--edit">
-                    <span className="kd-one-line" title={item.label}>
-                      {item.label}
-                    </span>
-                    <RemoveButton size="sm" label={item.removeLabel} onClick={() => void onUnlabel(view.id, item.label)} />
-                  </span>
-                ))}
-                <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
-              </dd>
-
-              <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.blockers}</dt>
-              <dd className="tasks__chips">
-                {view.blockersEmpty ? (
-                  <span className="tasks__muted">{view.blockersEmpty}</span>
-                ) : (
-                  view.blockers.map((blocker) => (
-                    <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
-                      {/* The chip opens the blocker; the cross lets it go. */}
-                      <button type="button" className="tasks__link" onClick={() => onSelect(blocker.id)}>
-                        <span className="kd-two-lines">{blocker.text}</span>
-                      </button>
-                      <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => void onUnblock(view.id, blocker.id)} />
-                    </span>
-                  ))
-                )}
-                {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => openPalette("blocked-by")} />}
-              </dd>
-
-              {view.unblocksShown && (
-                <>
-                  <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.unblocks}</dt>
-                  <dd className="tasks__chips">
-                    {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
-                    {view.unblocks.map((other) => (
-                      <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                        <span className="kd-two-lines">{other.id}</span>
-                      </button>
-                    ))}
-                    {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
-                  </dd>
-                </>
-              )}
-
-              {view.copies.map((row) => (
-                <Fragment key={row.label}>
-                  <dt className="tasks__prop-label">{row.label}</dt>
-                  <dd className="tasks__chips">
-                    {row.tasks.map((other) => (
-                      <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                        <span className="kd-two-lines">{other.id}</span>
-                      </button>
-                    ))}
-                    {row.gone && <span className="tasks__muted">{row.gone}</span>}
-                  </dd>
-                </Fragment>
-              ))}
-
-              <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.artifacts}</dt>
-              <dd className="tasks__chips">
-                {view.artifacts.map((artifact) => (
-                  <span key={artifact.slug} className="kd-tag kd-tag--outline tasks__tag--artifact">
-                    {/* The title opens it; the slug is the durable half a
-                        teammate is given. A row the registry no longer holds
-                        still reads, but has nothing to open. */}
-                    <button
-                      type="button"
-                      className={artifact.className}
-                      disabled={!artifact.known}
-                      title={artifact.openTitle}
-                      onClick={() => onOpenArtifact(artifact.slug)}
-                    >
-                      <span className="kd-two-lines">{artifact.title}</span>
-                    </button>
-                    <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => void onDetach(view.id, artifact.slug)} />
-                  </span>
-                ))}
-                {view.canAttach ? (
-                  <AddButton label={TASK_DETAIL_WORDS.addArtifact} onClick={() => openPalette("artifact")} />
-                ) : (
-                  view.attachEmpty && (
-                    <span className="tasks__muted" title={view.attachEmpty.title}>
-                      {view.attachEmpty.text}
-                    </span>
-                  )
-                )}
-              </dd>
-            </dl>
-            {view.epic && (
-              <section className="tasks__epic" aria-label={view.epic.heading}>
-                <h4 className="tasks__section tasks__epic-head">
-                  {view.epic.heading}
-                  <span className="tasks__epic-summary">{view.epic.progress.summary}</span>
-                </h4>
-                <StatusBar parts={view.epic.progress.parts} label={view.epic.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
-                <div className="tasks__epic-tasks">
-                  {view.epic.empty && <p className="tasks__muted">{view.epic.empty}</p>}
-                  {view.epic.tasks.map((task) => (
-                    <button key={task.id} type="button" className={task.className} onClick={() => onSelect(task.id)}>
-                      <StatusRing {...task.ring} />
-                      <code className="tasks__row-id">{task.id}</code>
-                      <span className="tasks__row-title" dir="auto">
-                        {task.title}
-                      </span>
-                      <span className="tasks__row-who kd-one-line" title={task.assignee}>
-                        {task.assignee}
-                      </span>
-                    </button>
-                  ))}
-                  <div className="tasks__epic-add">
-                    {view.epic.addNew && (
-                      <Button size="sm" onClick={() => onNewInEpic(view.id)}>
-                        <PlusIcon /> {view.epic.addNew}
-                      </Button>
-                    )}
-                    {view.epic.addExisting && (
-                      <Button size="sm" onClick={() => openPalette("epic-task")}>
-                        <PlusIcon /> {view.epic.addExisting}
-                      </Button>
-                    )}
-                  </div>
                 </div>
-              </section>
-            )}
+                <div className="tasks__key">
+                  <dt className="tasks__prop-label">{FIELD_WORDS.assignee}</dt>
+                  <dd>
+                    <PickField name={FIELD_WORDS.assignee} value={view.assignee} look="inline" onOpen={() => openPalette("assignee")} />
+                  </dd>
+                </div>
+                <div className="tasks__key">
+                  <dt className="tasks__prop-label">{FIELD_WORDS.priority}</dt>
+                  <dd>
+                    <Dropdown
+                      ariaLabel={FIELD_WORDS.priority}
+                      options={view.priorityOptions}
+                      value={view.priority}
+                      onChange={(value) => {
+                        const to = pickedPriority(view.priority, value, view.priorityOptions);
+                        if (to !== null) onPriority(view.id, to);
+                      }}
+                      variant="inline"
+                    />
+                  </dd>
+                </div>
+              </dl>
+              {/* The other properties: label on the left, the value — with its
+                  picker and its adds — on the right. */}
+              <dl className="tasks__props">
+                {view.parent && (
+                  <>
+                    <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
+                    <dd className="tasks__epic-pick">
+                      {view.parent.picks ? (
+                        <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
+                      ) : (
+                        <span className="dropdown-text kd-one-line" title={view.parent.words}>
+                          {view.parent.words}
+                        </span>
+                      )}
+                      {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
+                      {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
+                    </dd>
+                  </>
+                )}
+
+                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.labels}</dt>
+                <dd className="tasks__chips">
+                  {view.labels.map((item) => (
+                    <span key={item.label} className="kd-tag tasks__label--edit">
+                      <span className="kd-one-line" title={item.label}>
+                        {item.label}
+                      </span>
+                      <RemoveButton size="sm" label={item.removeLabel} onClick={() => void onUnlabel(view.id, item.label)} />
+                    </span>
+                  ))}
+                  <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
+                </dd>
+
+                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.blockers}</dt>
+                <dd className="tasks__chips">
+                  {view.blockersEmpty ? (
+                    <span className="tasks__muted">{view.blockersEmpty}</span>
+                  ) : (
+                    view.blockers.map((blocker) => (
+                      <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
+                        {/* The chip opens the blocker; the cross lets it go. */}
+                        <button type="button" className="tasks__link" onClick={() => onSelect(blocker.id)}>
+                          <span className="kd-two-lines">{blocker.text}</span>
+                        </button>
+                        <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => void onUnblock(view.id, blocker.id)} />
+                      </span>
+                    ))
+                  )}
+                  {view.canAddBlocker && <AddButton label={TASK_DETAIL_WORDS.addBlocker} onClick={() => openPalette("blocked-by")} />}
+                </dd>
+
+                {view.unblocksShown && (
+                  <>
+                    <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.unblocks}</dt>
+                    <dd className="tasks__chips">
+                      {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
+                      {view.unblocks.map((other) => (
+                        <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
+                          <span className="kd-two-lines">{other.id}</span>
+                        </button>
+                      ))}
+                      {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
+                    </dd>
+                  </>
+                )}
+
+                {view.copies.map((row) => (
+                  <Fragment key={row.label}>
+                    <dt className="tasks__prop-label">{row.label}</dt>
+                    <dd className="tasks__chips">
+                      {row.tasks.map((other) => (
+                        <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
+                          <span className="kd-two-lines">{other.id}</span>
+                        </button>
+                      ))}
+                      {row.gone && <span className="tasks__muted">{row.gone}</span>}
+                    </dd>
+                  </Fragment>
+                ))}
+
+                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.artifacts}</dt>
+                <dd className="tasks__chips">
+                  {view.artifacts.map((artifact) => (
+                    <span key={artifact.slug} className="kd-tag kd-tag--outline tasks__tag--artifact">
+                      {/* The title opens it; the slug is the durable half a
+                          teammate is given. A row the registry no longer holds
+                          still reads, but has nothing to open. */}
+                      <button
+                        type="button"
+                        className={artifact.className}
+                        disabled={!artifact.known}
+                        title={artifact.openTitle}
+                        onClick={() => onOpenArtifact(artifact.slug)}
+                      >
+                        <span className="kd-two-lines">{artifact.title}</span>
+                      </button>
+                      <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => void onDetach(view.id, artifact.slug)} />
+                    </span>
+                  ))}
+                  {view.canAttach ? (
+                    <AddButton label={TASK_DETAIL_WORDS.addArtifact} onClick={() => openPalette("artifact")} />
+                  ) : (
+                    view.attachEmpty && (
+                      <span className="tasks__muted" title={view.attachEmpty.title}>
+                        {view.attachEmpty.text}
+                      </span>
+                    )
+                  )}
+                </dd>
+              </dl>
+            </div>
+            <div className="tasks__card-text">
+              <div className="tasks__detail-main">
+                {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
+                {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
+                {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
+              </div>
+              {view.epic && (
+                <section className="tasks__epic" aria-label={view.epic.heading}>
+                  <h4 className="tasks__section tasks__epic-head">
+                    {view.epic.heading}
+                    <span className="tasks__epic-summary">{view.epic.progress.summary}</span>
+                  </h4>
+                  <StatusBar parts={view.epic.progress.parts} label={view.epic.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
+                  <div className="tasks__epic-tasks">
+                    {view.epic.empty && <p className="tasks__muted">{view.epic.empty}</p>}
+                    {view.epic.tasks.map((task) => (
+                      <button key={task.id} type="button" className={task.className} onClick={() => onSelect(task.id)}>
+                        <StatusRing {...task.ring} />
+                        <code className="tasks__row-id">{task.id}</code>
+                        <span className="tasks__row-title" dir="auto">
+                          {task.title}
+                        </span>
+                        <span className="tasks__row-who kd-one-line" title={task.assignee}>
+                          {task.assignee}
+                        </span>
+                      </button>
+                    ))}
+                    <div className="tasks__epic-add">
+                      {view.epic.addNew && (
+                        <Button size="sm" onClick={() => onNewInEpic(view.id)}>
+                          <PlusIcon /> {view.epic.addNew}
+                        </Button>
+                      )}
+                      {view.epic.addExisting && (
+                        <Button size="sm" onClick={() => openPalette("epic-task")}>
+                          <PlusIcon /> {view.epic.addExisting}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
           </div>
         );
       case "comments":

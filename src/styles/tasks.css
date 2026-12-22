@@ -747,11 +747,32 @@
   min-width: 0;
 }
 
-/* Room enough, the properties stand beside the story and the story gets
-   the room. Asked of the card's own width, not of the Expand class: the
-   class flips at once while the width eases, and a 260px column stood in
-   a still-440px card for the whole turn. Now the layout turns when the
-   card is wide enough, mid-ease, both ways. */
+/* Narrow, the story's two boxes are not there for the layout, and its parts
+   stand in one column: the key line, the brief, the other properties, an
+   epic's tasks. */
+.tasks__card-props,
+.tasks__card-text {
+  display: contents;
+}
+
+.tasks__card-text > .tasks__detail-main {
+  order: 1;
+}
+
+.tasks__card-props > .tasks__props {
+  order: 2;
+}
+
+.tasks__card-text > .tasks__epic {
+  order: 3;
+}
+
+/* Room enough, each box is a column: the properties beside the text, and an
+   epic's tasks right under its brief, however long the other column is.
+   Asked of the card's own width, not of the Expand class: the class flips at
+   once while the width eases, and the column stood in a still-440px card for
+   the whole turn. Now the layout turns when the card is wide enough,
+   mid-ease, both ways. */
 .tasks__detail {
   container-type: inline-size;
 }
@@ -759,40 +780,46 @@
 @container (min-width: 720px) {
   .tasks__card-story {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 260px;
-    grid-template-rows: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr) 300px;
     align-items: start;
-    gap: 12px 24px;
+    gap: 24px;
   }
 
-  .tasks__card-story > .tasks__keys {
+  .tasks__card-text,
+  .tasks__card-props {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .tasks__card-text {
+    grid-area: 1 / 1;
+    gap: 14px;
+  }
+
+  .tasks__card-props {
     grid-area: 1 / 2;
+    gap: 12px;
+  }
+
+  .tasks__card-props > .tasks__keys {
     flex-direction: column;
     gap: 12px;
   }
 
-  .tasks__card-story > .tasks__props {
-    grid-area: 2 / 2;
+  .tasks__card-props > .tasks__props {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     padding-top: 0;
     border-top: 0;
   }
 
-  .tasks__card-story > .tasks__props > .tasks__prop-label {
+  .tasks__card-props > .tasks__props > .tasks__prop-label {
     padding-top: 0;
   }
 
-  .tasks__card-story > .tasks__props > .tasks__prop-label:not(:first-child) {
+  .tasks__card-props > .tasks__props > .tasks__prop-label:not(:first-child) {
     margin-top: 8px;
-  }
-
-  .tasks__card-story > .tasks__detail-main {
-    grid-area: 1 / 1 / span 2;
-  }
-
-  .tasks__card-story > .tasks__epic {
-    grid-area: 3 / 1;
   }
 }
 
@@ -984,6 +1011,19 @@
   margin: 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
+}
+
+/* What is read as text keeps to a line the eye can follow, however wide the
+   card. */
+.tasks__body,
+.tasks__comment,
+.tasks__log {
+  max-width: 72ch;
+}
+
+/* The tile counts its characters in its own text's size. */
+.tasks__comment {
+  font-size: var(--kd-font-normal);
 }
 
 /* The key line: status, assignee, priority, each its name over its value.

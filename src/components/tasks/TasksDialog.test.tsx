@@ -1068,7 +1068,7 @@ describe("TasksDialog", () => {
     expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
   });
 
-  it("reads as a document: what is changed most, the brief, then the other properties and an epic's tasks", async () => {
+  it("keeps what is changed most apart from the other properties, and an epic's tasks with its brief", async () => {
     // The last life: the epic task-1, with tasks under it.
     focus = on("task-1");
     await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
@@ -1076,12 +1076,11 @@ describe("TasksDialog", () => {
     expect(names(".tasks__keys")).toEqual(["Status", "Assignee", "Priority"]);
     expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Blocked by", "Artifacts"]));
     expect(names(".tasks__props")).not.toEqual(expect.arrayContaining(["Status"]));
-    expect([...present(document.querySelector(".tasks__card-story"), "the story").children].map((part) => part.className)).toEqual([
-      "tasks__keys",
-      "tasks__detail-main",
-      "tasks__props",
-      "tasks__epic",
-    ]);
+    // Where each part is drawn, narrow and wide, is the stylesheet's.
+    const parts = (box: string) => [...present(document.querySelector(box), box).children].map((part) => part.className);
+    expect(parts(".tasks__card-story")).toEqual(["tasks__card-props", "tasks__card-text"]);
+    expect(parts(".tasks__card-props")).toEqual(["tasks__keys", "tasks__props"]);
+    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main", "tasks__epic"]);
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {
