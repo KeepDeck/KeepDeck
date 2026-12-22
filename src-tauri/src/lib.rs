@@ -213,7 +213,7 @@ pub fn run() {
         // the catalogue once a day, off the main thread.
         price_catalogue::start(app.handle());
         Ok(())
-    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of)
+    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, keepdeck_pty_sessions::domain::sessions::STOP_GRACE)
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -268,9 +268,7 @@ const HELPER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1)
 /// seen alive after the app. Each stop is final and empties what it stops:
 /// asked again, it finds nothing to do.
 fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    app.state::<session_machine::SessionMachine>()
-        .table
-        .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+    app.state::<session_machine::SessionMachine>().shutdown();
     app.state::<rpc_child::RpcChildPool>().shutdown();
     keepdeck_proc::stop_all(HELPER_STOP_GRACE);
 }
@@ -289,7 +287,8 @@ fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// app; on the test runtime, which has none, the harness's own list.
 /// `page` measures the part of the window's web view its page is laid out
 /// in: AppKit's content layout rect in the windowed app; the whole view on
-/// the test runtime, whose window has no title bar.
+/// the test runtime, whose window has no title bar. `stop_grace` is what an
+/// agent asked to stop is given before it is made to.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
@@ -306,6 +305,7 @@ fn compose<R: tauri::Runtime>(
         + Send
         + Sync
         + 'static,
+    stop_grace: std::time::Duration,
 ) -> tauri::Builder<R> {
     builder
         .manage(history::HistoryIndex::default())
@@ -349,7 +349,7 @@ fn compose<R: tauri::Runtime>(
             // The sessions machine first: the lifecycle's doors stop its
             // sessions and cancel at its start boundary. Its git doors take
             // the same repository locks as the rest of the app.
-            let sessions = tauri::async_runtime::block_on(async { session_machine::SessionMachine::start() });
+            let sessions = tauri::async_runtime::block_on(async move { session_machine::SessionMachine::start(stop_grace) });
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
@@ -675,6 +675,7 @@ mod tests {
             window,
             screens,
             page,
+            keepdeck_pty_sessions::domain::sessions::STOP_GRACE,
         )
         .build(test_app::context())
         .expect("the app builds on the test runtime")
@@ -990,7 +991,7 @@ mod tests {
         "GateRegistry",
         // `let lifecycle = … Lifecycle::start(doors, home) …; app.manage(lifecycle);`
         "Lifecycle",
-        // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
+        // `let sessions = … SessionMachine::start(stop_grace) …; app.manage(sessions);`
         "SessionMachine",
         // `let core = terminal_core::TerminalCore::new(sessions.clone(), …); … app.manage(core);`
         "TerminalCore",

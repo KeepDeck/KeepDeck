@@ -8,6 +8,7 @@ use keepdeck_pty_sessions::domain::{
     screens::{NoScreen, Screens},
     wire::{Readiness, SpawnSecrets, SpawnSpec, Stopped, WebSocketProbe},
 };
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -156,7 +157,7 @@ async fn last_pane(end: End) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let plan = plan(root);
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pane = pane(&sessions, &plan, root).await;
     let pid: libc::pid_t = fs::read_to_string(root.join("pid"))
         .unwrap()

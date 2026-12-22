@@ -6,6 +6,13 @@ import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
+const lastArgs = (d: Deck, paneId: string) => {
+  const launches = d.launches(paneId);
+  return launches[launches.length - 1]?.args ?? [];
+};
+const backUp = (d: Deck, paneId: string, launches: number) => () =>
+  d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
+
 /**
  * Each of an agent's operations end to end, on the app itself: the page's
  * doors, the lifecycle machine, the sessions machine, the bridge and a real
@@ -22,12 +29,6 @@ describe("an agent's operations on the host", () => {
   });
 
   const open = async () => (deck = await startDeck(host()));
-  const lastArgs = (d: Deck, paneId: string) => {
-    const launches = d.launches(paneId);
-    return launches[launches.length - 1]?.args ?? [];
-  };
-  const backUp = (d: Deck, paneId: string, launches: number) => () =>
-    d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
   /** The pane's terminal mount generation: what a remount moves on. */
   const epoch = (d: Deck, paneId: string) => d.runtime.orchestrator.getView().epochs[paneId] ?? 0;
   const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
@@ -395,6 +396,20 @@ describe("an agent's operations on the host", () => {
     await d.runtime.orchestrator.resume(ws.id, paneId);
     await host().until("it is up", () => d.slot(paneId) === "live" && d.pane(paneId).session !== undefined);
   });
+});
+
+/** An agent that never stops by itself: only the kill ends it, once the
+ * grace is over. */
+describe("an agent that ignores the polite stop, on the host", () => {
+  const host = useHost({ stopGraceMs: 500 });
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const open = async () => (deck = await startDeck(host()));
 
   it("restarts an agent that ignores the polite stop: the new process starts once the old one is killed", async () => {
     const d = await open();

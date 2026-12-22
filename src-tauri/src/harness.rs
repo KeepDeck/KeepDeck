@@ -137,8 +137,27 @@ fn displayed(told: Told) {
     });
 }
 
+/// The grace an agent asked to stop is given: the app's own, or what
+/// `--stop-grace-ms` says. An argument, not the environment, which the
+/// agents would inherit.
+fn stop_grace(mut args: impl Iterator<Item = String>) -> Result<std::time::Duration, String> {
+    let mut grace = keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
+    while let Some(arg) = args.next() {
+        if arg != "--stop-grace-ms" {
+            return Err(format!("unknown argument {arg}"));
+        }
+        let said = args.next().and_then(|ms| ms.parse().ok()).ok_or("--stop-grace-ms takes milliseconds")?;
+        grace = std::time::Duration::from_millis(said);
+    }
+    Ok(grace)
+}
+
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
+    let stop_grace = stop_grace(std::env::args().skip(1)).unwrap_or_else(|error| {
+        eprintln!("kd-host: {error}");
+        std::process::exit(2);
+    });
     // The app's home must be the test's: a host on a real one would read and
     // write the person's own deck, journal and stores.
     let Some(home) = std::env::var_os("KEEPDECK_HOME") else {
@@ -165,7 +184,7 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page)
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, stop_grace)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),

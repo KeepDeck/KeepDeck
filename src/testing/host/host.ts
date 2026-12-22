@@ -222,8 +222,16 @@ function leftIn(folder: string): string {
   }
 }
 
+/** What a test's app is started with, where it is not as shipped. */
+export interface HostOptions {
+  /** How long an agent asked to stop is given before it is killed: for a
+   * test of one that never stops by itself, which waits it out. Too short
+   * for the others — on a loaded machine a polite stop would become a kill. */
+  stopGraceMs?: number;
+}
+
 /** Start the host on a fresh home and wait until the app's setup has run. */
-export async function startHost(): Promise<Host> {
+export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host> {
   if (typeof Reflect.get(globalThis, "window") === "undefined") Reflect.set(globalThis, "window", globalThis);
   const home = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-home-")));
   const work = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-work-")));
@@ -262,7 +270,7 @@ export async function startHost(): Promise<Host> {
   /** Launch the app on the test's home, and wait until its setup has run. */
   async function launch(): Promise<Launch> {
     launchedAt = tape.length;
-    const child = spawn(inject("hostBinary"), [], { env: { ...process.env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(inject("hostBinary"), stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)], { env: { ...process.env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     // A pipe to a process killed under it breaks: said on the tape, not
     // thrown into the test.
@@ -459,10 +467,10 @@ export function tapeText(tape: TapeLine[]): string {
 
 /** A fresh host for each test of the calling file, stopped after it; a
  * failed test prints the host's tape. */
-export function useHost(): () => Host {
+export function useHost(options?: HostOptions): () => Host {
   let host: Host | null = null;
   beforeEach(async () => {
-    host = await startHost();
+    host = await startHost(options);
   });
   afterEach(async (context) => {
     const ended = host;
