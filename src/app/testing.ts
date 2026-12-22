@@ -26,6 +26,7 @@ export { createNotificationCenter, type NotificationCenter, type NotifyInput } f
 export { createHintChannel, type HintChannel } from "./hintChannel";
 export { createStageGesture, type StageGesture } from "./stageGesture";
 export { createStageMeasure } from "./stageMeasure";
+export { createBoardMemory, type BoardMemory } from "./tasks/boardMemory";
 export {
   createSessionIndexManager,
   type SessionIndexManager,

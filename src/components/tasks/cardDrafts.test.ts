@@ -3,7 +3,7 @@ import { act, createElement, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import { createBoardMemory, type BoardMemory } from "../../app/tasks/boardMemory";
+import { createBoardMemory, type BoardMemory } from "../../app/testing";
 import { useComposer } from "./useComposer";
 
 // The comment field of the open task's card, driven bare. Its rules are
@@ -73,21 +73,22 @@ describe("the comment field", () => {
     expect(written).toHaveBeenCalledTimes(2);
   });
 
-  it("finishes the draft that was sent, though the card is on another task when the answer comes", async () => {
-    for (const { accepted, left } of [{ accepted: false, left: "for one" }, { accepted: true, left: "" }]) {
-      await opens("task-1");
-      await doing(() => composer.type("for one"));
-      await doing(() => composer.send());
-      await opens("task-2");
-      expect(composer.draft).toBe("");
-      // The very same words: another task's, not the ones that were sent.
-      await doing(() => composer.type("for one"));
-      await answer(accepted);
-      expect(composer.draft).toBe("for one");
-      await opens("task-1");
-      expect(composer.draft).toBe(left);
-    }
-    expect(written.mock.calls).toEqual([["task-1", "for one"], ["task-1", "for one"]]);
+  it.each([
+    { accepted: false, left: "for one" },
+    { accepted: true, left: "" },
+  ])("finishes the draft that was sent, though the card is on another task when the answer comes (accepted: $accepted)", async ({ accepted, left }) => {
+    await opens("task-1");
+    await doing(() => composer.type("for one"));
+    await doing(() => composer.send());
+    await opens("task-2");
+    expect(composer.draft).toBe("");
+    // The very same words: another task's, not the ones that were sent.
+    await doing(() => composer.type("for one"));
+    await answer(accepted);
+    expect(composer.draft).toBe("for one");
+    await opens("task-1");
+    expect(composer.draft).toBe(left);
+    expect(written.mock.calls).toEqual([["task-1", "for one"]]);
   });
 });
 

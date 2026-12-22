@@ -213,6 +213,13 @@ const landed = () =>
     for (let frame = 0; frame < 6; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
   });
 
+/** Presses the button named so and waits its fold out: the rows it opens are
+ * drawn as it runs. */
+const press = async (name: string) => {
+  act(() => button(name).click());
+  await flush();
+};
+
 /** The last of what was asked. */
 const lastOf = <T,>(asked: readonly T[]): T | undefined => asked[asked.length - 1];
 
@@ -1123,11 +1130,11 @@ describe("TasksDialog", () => {
     const edit = (at: number): LogChange => ({ at, by: { kind: "role", address: "lead" }, change: { kind: "title", was: `t${at}`, now: "x" } });
     let log = [edit(2_000), edit(3_000), edit(4_000)];
     const { publish } = await shownSaying("Brief", "Said", () => log);
-    act(() => button("Activity").click());
+    await press("Activity");
     const run = () => present(document.querySelector<HTMLButtonElement>(".tasks__log-open"), "the run's line");
     const held = () => document.querySelectorAll(".tasks__log--held").length;
     expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 3 changes", "false", 0]);
-    act(() => run().click());
+    await press("made 3 changes");
     expect([run().getAttribute("aria-expanded"), held()]).toEqual(["true", 3]);
 
     log = [...log, edit(5_000)];
@@ -1136,25 +1143,31 @@ describe("TasksDialog", () => {
     await flush();
     await flush();
     expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 4 changes", "true", 4]);
-    act(() => run().click());
+    await press("made 4 changes");
     expect(held()).toBe(0);
   });
 
   it("opens what an edit did to the brief under its line, the version it replaced beside it, and folds it again", async () => {
-    focus = on("task-1");
-    // Life 1 at 9: the brief of task-1 was empty in v1.
-    await shown(shownAt(1, 9));
-    act(() => button("Activity").click());
-    const line = () => button("edited the brief (v1 → v2)");
-    const under = () => document.querySelector(".tasks__log-brief .tasks__brief-was")?.innerHTML;
-    expect([line().getAttribute("aria-expanded"), under()]).toEqual(["false", undefined]);
-    act(() => line().click());
-    expect(line().getAttribute("aria-expanded")).toBe("true");
-    expect(under()).toContain("<ins>Two pages.</ins>");
-    act(() => button("v1").click());
-    expect(document.querySelector(".tasks__brief-was")?.textContent).toBe("v1 had no brief");
-    act(() => line().click());
-    expect(under()).toBeUndefined();
+    const compared = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    onTestFinished(() => compared.mockRestore());
+    await shownSaying("Two pages.", "Said", () => [{ at: 2_000, by: { kind: "role", address: "lead" }, change: { kind: "body", versions: { was: 1, now: 2 } } }]);
+    await press("Activity");
+    const open = () => button("edited the brief (v1 → v2)").getAttribute("aria-expanded");
+    const under = () => document.querySelector(".tasks__log-brief .tasks__brief-was");
+    expect([open(), under(), compared.mock.calls.length]).toEqual(["false", null, 0]);
+    await press("edited the brief (v1 → v2)");
+    expect([open(), under()?.querySelector("ins")?.textContent]).toEqual(["true", "Two pages."]);
+    // Its two texts, once: neither a comment typed nor the other face asks again.
+    expect(compared).toHaveBeenCalledTimes(2);
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field"), "On it");
+    await flush();
+    await press("v1");
+    expect(under()?.textContent).toBe("v1 had no brief");
+    await press("Changes");
+    expect(under()?.querySelector("ins")?.textContent).toBe("Two pages.");
+    expect(compared).toHaveBeenCalledTimes(2);
+    await press("edited the brief (v1 → v2)");
+    expect(under()).toBeNull();
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {
@@ -1176,6 +1189,15 @@ describe("TasksDialog", () => {
         card().scrollTop = top;
         card().dispatchEvent(new Event("scroll"));
       });
+    /** What a browser does after a jump, and happy-dom does not: says the
+     * list was scrolled, and again as the rows it draws there move it. */
+    const jumped = () => {
+      let from: number;
+      do {
+        from = card().scrollTop;
+        scrollCard(from);
+      } while (card().scrollTop !== from);
+    };
     const atFoot = () => card().scrollHeight - FOOT;
     /** Down to the foot as a person gets there: rows are measured as they
      * are drawn, and the foot moves until the last of them are. */
@@ -1276,6 +1298,7 @@ describe("TasksDialog", () => {
       expect(button.textContent).toBe("1 new comment");
       button.focus();
       act(() => button.click());
+      jumped();
       await flush();
       expect(news()).toBeNull();
       expect(card().textContent).toContain("note 61");
@@ -1309,6 +1332,7 @@ describe("TasksDialog", () => {
         scrollCard(0);
         expect(card().textContent).not.toContain("note 40");
         act(() => door().click());
+        jumped();
         await flush();
         expect(card().textContent).toContain("comment 40");
         expect(card().textContent).toContain("note 40");
@@ -1949,8 +1973,8 @@ describe("TasksDialog", () => {
       edit(3_000, { kind: "blockedBy", was: [], now: ["task-2"] }),
       edit(4_000, { kind: "title", was: "x", now: "y" }),
     ]);
-    act(() => button("Activity").click());
-    act(() => button("made 3 changes").click());
+    await press("Activity");
+    await press("made 3 changes");
     const link = () => document.querySelector<HTMLButtonElement>(".tasks__log--held .tasks__ref");
     act(() => present(link(), "the key in the run").click());
     await flush();
@@ -2036,7 +2060,7 @@ describe("TasksDialog", () => {
     // The panel is where the whole title is read: never clamped.
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__detail-title')?.classList.contains("kd-two-lines")).toBe(false);
     // Its words open the blocker; the cross beside them lets it go.
-    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · Write the brief");
+    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · Write the whole brief");
   });
 
   it.each([
@@ -2067,7 +2091,7 @@ describe("TasksDialog", () => {
       const clamped = tag.querySelector<HTMLElement>(".kd-one-line, .kd-two-lines");
       return [clamped?.textContent, clamped?.classList.contains("kd-one-line") ? 1 : 2];
     });
-    expect(words).toEqual([["docs", 1], ["task-1 · Write the brief", 2], ["task-1 · Write the brief", 2], ["KeepDeck Tasks", 2]]);
+    expect(words).toEqual([["docs", 1], ["task-1 · Write the whole brief", 2], ["task-1 · Write the whole brief", 2], ["KeepDeck Tasks", 2]]);
     // A label cut short says itself whole under the pointer.
     expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
   });

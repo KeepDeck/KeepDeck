@@ -311,7 +311,7 @@ describe("the panel's status, its words and its people", () => {
     // No word stands beside it in the head: it says the status itself.
     expect(panel.statusRing).toEqual(statusRing("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
-    expect(panel.blockers).toEqual([{ id: "task-1", title: "Write the brief", ring: statusRing("todo"), resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
+    expect(panel.blockers).toEqual([{ id: "task-1", title: "Write the whole brief", ring: statusRing("todo"), resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
     const worded = read({
       briefs: [{ v: 1, body: "One page." }],
       comments: [{ n: 1, at: NOW - 60_000, from: "user", body: "go" }],
@@ -489,10 +489,10 @@ describe("what was said, and what was changed, apart", () => {
 
   it("says a copy's two ends in the activity, the copy's own as its making", () => {
     // Life 2 at 16: task-4 was copied from task-1.
-    expect(lines(opened(2, 16, "task-1").panel)).toContain("copied to task-4");
+    expect(lines(opened(2, 16, "task-1").panel)).toContain("copied it to task-4");
     const copy = lines(opened(2, 16, "task-4").panel);
     expect(copy[0]).toBe("created it as a copy of task-1");
-    expect(copy).not.toContain("copied from task-1");
+    expect(copy).not.toContain("copied it from task-1");
   });
 
   it("shows every comment and every change, however many — nothing is cut", () => {
