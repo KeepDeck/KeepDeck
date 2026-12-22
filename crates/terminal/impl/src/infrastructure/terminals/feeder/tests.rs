@@ -550,6 +550,9 @@ struct WriteWaiting {
     /// The other terminal's wakes.
     woken: Receiver<Kind>,
     _heard: Receiver<Heard>,
+    /// Outlives the packer, whose worker writes in it until its last owner,
+    /// the feeder or `packer`, is gone. Taken apart, it is bound first, as
+    /// bindings are dropped from the last to the first.
     _dir: TemporaryDir,
 }
 
@@ -698,13 +701,13 @@ fn the_turn_that_releases_a_written_body_asks_for_the_next_write_behind_others()
     // terminal gives up its request and lets every slot go: the budget is
     // empty, and nothing waits on it.
     let WriteWaiting {
+        _dir,
         mut feeder,
         inbound,
         packer,
         held,
         woken,
         _heard,
-        _dir,
     } = history_packed();
     packer.withdraw(PACKER_OF_ALL, Kind::Packing);
     drop(held);
@@ -789,12 +792,12 @@ fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
     // A's history packed with no slot of A's own; the other terminal lets
     // every slot go and asks for none: the budget is empty.
     let WriteWaiting {
+        _dir,
         mut feeder,
         inbound,
         packer,
         held,
         _heard,
-        _dir,
         ..
     } = history_packed();
     packer.withdraw(PACKER_OF_ALL, Kind::Packing);
@@ -1275,13 +1278,13 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     let mut waiting = write_waiting();
     a_write_at_the_head(&mut waiting);
     let WriteWaiting {
+        _dir,
         mut feeder,
         inbound,
         packer,
         mut held,
         woken,
         _heard,
-        _dir,
     } = waiting;
     past_the_allowance(&mut feeder);
     // The policy looks: the write keeps its place at the head, with no
@@ -1463,12 +1466,12 @@ fn held_output_stays_in_flight_until_the_holds_time_passes() {
 #[test]
 fn a_late_answer_holds_the_output_anew_and_the_writing_lets_it_in() {
     let WriteWaiting {
+        _dir,
         mut feeder,
         inbound,
         packer,
         held,
         _heard,
-        _dir,
         ..
     } = output_held();
     sent(&mut feeder, b"held\r\n".to_vec());
