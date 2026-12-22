@@ -1,3 +1,4 @@
+import { composes } from "@keepdeck/ui-kit/composing";
 import { useEffect, useState } from "react";
 import { isBehindModalLayer } from "./inertBackground";
 import { isTypingTarget } from "./typingTarget";
@@ -61,7 +62,7 @@ export interface InlineRename {
 export interface RenameKey {
   key: string;
   /** Mid-composition (IME): Enter picks the candidate, it does not commit. */
-  nativeEvent?: { isComposing?: boolean };
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
   stopPropagation?(): void;
 }
 
@@ -120,7 +121,7 @@ export function useInlineRename(
       onKeyDown: (event) => {
         if (event.key === "Enter") {
           // A composing IME's Enter picks its candidate: the name is not done.
-          if (event.nativeEvent?.isComposing) return;
+          if (composes({ ...event.nativeEvent, key: event.key })) return;
           commitDraft();
           setLeftByKey((last) => last + 1);
         } else if (event.key === "Escape") {

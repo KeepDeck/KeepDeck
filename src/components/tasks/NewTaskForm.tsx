@@ -17,6 +17,7 @@ import { PickField } from "../../ui/PickField";
 import { TipButton } from "../../ui/TipButton";
 import { useCaretAtEnd } from "../../ui/useCaretAtEnd";
 import { useGrowingField } from "../../ui/useGrowingField";
+import { composes } from "@keepdeck/ui-kit/composing";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { BoardLine } from "./BoardLine";
 import { BlockersPickWindow } from "./BlockersPickWindow";
@@ -114,7 +115,7 @@ export function NewTaskForm({
    * the form is drawn elsewhere, but React hands its keys here too; and an
    * input method's own Enter picks its candidate. */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Enter" || !event.metaKey || event.nativeEvent.isComposing || pick !== null) return;
+    if (event.key !== "Enter" || !event.metaKey || composes(event.nativeEvent) || pick !== null) return;
     event.preventDefault();
     if (now.canCreate) onCreate();
   };
@@ -149,7 +150,7 @@ export function NewTaskForm({
           }}
           onKeyDown={(event) => {
             // A title is one line, however many it wraps to.
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+            if (event.key === "Enter" && !composes(event.nativeEvent)) event.preventDefault();
           }}
         />
         <div className="tasks__field-foot">

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { composes } from "@keepdeck/ui-kit/composing";
 import { listStep } from "@keepdeck/ui-kit/listCursor";
 import { noAutoCorrect } from "./inputProps";
 import { CheckIcon } from "./icons";
@@ -123,7 +124,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
       moveTo(listStep(event.key, cursor, count) ?? 0);
     } else if (event.key === "Enter") {
       // An IME's Enter confirms what is being composed — it picks nothing.
-      if (event.nativeEvent.isComposing) return;
+      if (composes(event.nativeEvent)) return;
       event.preventDefault();
       // Held down, it would add and take off by turns.
       if (!event.repeat && highlighted?.kind === "item") press(highlighted.item);

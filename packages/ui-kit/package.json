@@ -33,6 +33,7 @@
     "./Markdown": "./src/Markdown.tsx",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
+    "./composing": "./src/composing.ts",
     "./listCursor": "./src/listCursor.ts",
     "./useRowWindow": "./src/useRowWindow.ts",
     "./useRowAnchoring": "./src/useRowAnchoring.ts",

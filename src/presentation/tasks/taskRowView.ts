@@ -12,6 +12,17 @@ import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
+/** Where a search found the task. A title renamed since the search answered is shown as it is now. */
+function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
+  if (hit === undefined) return null;
+  const inTitle = hit.title.length > 0;
+  const marked = hit.title.map((piece) => piece.text).join("") === title;
+  return {
+    title: inTitle && marked ? hit.title : null,
+    text: inTitle || hit.snippet === null ? null : { place: placeWords(hit.snippet.from), pieces: hit.snippet.pieces },
+  };
+}
+
 /** One task as a list row says it, in columns: priority, status, id,
  * title, labels, what holds it, who has it, how long it has stood there. */
 export interface TaskRowView {
@@ -221,17 +232,6 @@ const ROW_SPARE = "tasks__row-spare";
  * blockers named by its facts, each found on `board` (one that is not is
  * neither named nor counted), and an epic's mark
  * from how its tasks stand. */
-/** A title renamed since the search answered is shown as it is now. */
-function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
-  if (hit === undefined) return null;
-  const inTitle = hit.title.length > 0;
-  const marked = hit.title.map((piece) => piece.text).join("") === title;
-  return {
-    title: inTitle && marked ? hit.title : null,
-    text: inTitle || hit.snippet === null ? null : { place: placeWords(hit.snippet.from), pieces: hit.snippet.pieces },
-  };
-}
-
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves }: RowContext): TaskRowView {
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;

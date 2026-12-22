@@ -101,6 +101,26 @@ describe("useTaskSearch", () => {
     expect(asked.map(({ text }) => text)).toEqual(["li", "li"]);
   });
 
+  it("on a board that keeps changing takes what lands, and nothing older over it", async () => {
+    const { asked, type, pause, found, ask } = searching();
+    type("li");
+    // Changes closer together than the pause put no ask off.
+    for (let at = 0; at < 4; at++) {
+      await pause(SEARCH_DELAY_MS / 2);
+      type("li", { at });
+    }
+    expect(asked).toHaveLength(2);
+    ask(0).answer("task-1");
+    await pause(0);
+    expect(found()).toEqual(["li", ["task-1"]]);
+    await pause();
+    ask(2).answer("task-3");
+    await pause(0);
+    ask(1).answer("task-2");
+    await pause(0);
+    expect(found()).toEqual(["li", ["task-3"]]);
+  });
+
   it("says a search that was not answered, and logs why", async () => {
     const { warned, type, pause, found, ask } = searching();
     type("li");

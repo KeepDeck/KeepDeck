@@ -43,8 +43,10 @@ describe("SearchField", () => {
   it("leaves an input method its Escape, and the window every other key", () => {
     const { onChange, heard, press } = mount("limits");
     press({ key: "Escape", isComposing: true });
+    // As WebKit says it: the composition is over by then.
+    press({ key: "Escape", keyCode: 229 });
     press({ key: "f", metaKey: true });
     expect(onChange).not.toHaveBeenCalled();
-    expect(heard).toHaveBeenCalledTimes(2);
+    expect(heard).toHaveBeenCalledTimes(3);
   });
 });

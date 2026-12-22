@@ -281,6 +281,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // The form has the head under it. A wide card has too, and narrows.
       return state.composing ? { state } : { state: { ...state, wide: false }, focusOn: { at: "search" } };
     case "leaveSearch":
+      // Another object, though nothing in it changed: the keyboard is given
+      // as the dialog is drawn again.
       return { state: { ...state }, focusOn: { at: "list" } };
     case "askRestore":
       return { state: { ...state, restoring: true } };

@@ -1,3 +1,4 @@
+import { composes } from "@keepdeck/ui-kit/composing";
 import type { CharCode } from "../../ipc/generated/terminal/CharCode";
 import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PressKey } from "../../ipc/generated/terminal/PressKey";
@@ -103,11 +104,6 @@ const MODIFIERS: ReadonlySet<string> = new Set(["Shift", "Control", "Alt", "AltG
 /** xterm's classes of a character key's `keyCode` beyond letters and
  * digits. */
 const CODES: Readonly<Record<number, CharCode>> = { 32: "Space", 219: "BracketLeft", 220: "Backslash", 221: "BracketRight" };
-
-/** The keydown that composes: an input method's, or a dead key's. */
-export function composes(event: Pick<KeyEventFields, "isComposing" | "keyCode" | "key">): boolean {
-  return event.isComposing || event.keyCode === 229 || event.key === "Dead";
-}
 
 /** A character key's press off its keydown: the class of its `keyCode`,
  * its DOM `key` when that is one character, and the modifiers held. What it

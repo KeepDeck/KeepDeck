@@ -15,8 +15,9 @@ use super::board::Board;
 use super::model::Task;
 use super::read::Matched;
 
-/// How much of a snippet stands before its first found word, in characters.
-const SNIPPET_LEAD: usize = 40;
+/// How much of a snippet stands before its first found word, in characters:
+/// little, so that the word is in sight in a narrow row.
+const SNIPPET_LEAD: usize = 15;
 /// How long a snippet is, in characters.
 const SNIPPET_LENGTH: usize = 160;
 

@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import { composes } from "@keepdeck/ui-kit/composing";
 import { noAutoCorrect } from "./inputProps";
 
 interface SearchFieldProps {
@@ -17,7 +18,7 @@ interface SearchFieldProps {
 export function SearchField({ value, onChange, onLeave, label, title, className }: SearchFieldProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // An input method's Escape drops what is being composed.
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (event.key !== "Escape" || composes(event.nativeEvent)) return;
     event.preventDefault();
     event.stopPropagation();
     if (value !== "") return onChange("");

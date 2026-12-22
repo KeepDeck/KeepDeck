@@ -3,7 +3,8 @@ import type { Refusal } from "../../ipc/generated/terminal/Refusal";
 import type { Search } from "../../ipc/generated/terminal/Search";
 import type { SearchOptions } from "../../ipc/generated/terminal/SearchOptions";
 import { isCmdChord, isFindChord } from "../chords";
-import { composes, type KeyEventFields } from "./keyClassifier";
+import { composes } from "@keepdeck/ui-kit/composing";
+import type { KeyEventFields } from "./keyClassifier";
 
 /**
  * A terminal hole's find bar, the one owner of its decisions and its words:
