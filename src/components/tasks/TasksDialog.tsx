@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Dropdown } from "@keepdeck/ui-kit";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, tasksDialogView, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, startingTeam, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -25,6 +25,9 @@ interface TasksDialogProps {
    * starts on. Read once: the stage moving under the dialog (an agent
    * focusing a pane) does not move the board. */
   stageTeam: string | null;
+  /** The team whose board the dialog was opened on, when its door named
+   * one: it comes before the stage's, in its own workspace. */
+  target: BoardTarget | null;
   /** The task the dialog is on, with its workspace — the modal router's, so
    * a notification and a click select through one seam. */
   focus: TaskFocus | null;
@@ -66,6 +69,7 @@ function WorkspaceBoard({
   tasks,
   workspace,
   stageTeam,
+  target,
   focus,
   onFocus,
   onClose,
@@ -78,7 +82,7 @@ function WorkspaceBoard({
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, stageTeam, focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
+  const board = useBoardDialog(tasks, workspace, startingTeam(target, workspace?.id ?? null, stageTeam), focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,

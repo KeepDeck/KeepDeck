@@ -97,6 +97,7 @@ describe("the Tasks dialog, on the host", () => {
         tasks: d.runtime.tasks,
         workspace,
         stageTeam: null,
+        target: null,
         focus: open === null ? null : { workspaceId: wsId, taskId: open },
         onFocus: (_: string, id: string | null) => setOpen(id),
         onClose: () => {},

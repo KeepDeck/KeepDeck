@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
-import { cameFromAfter, focusAfter, type TaskFocus } from "../presentation/tasks/dialogState";
+import { cameFromAfter, focusAfter, type BoardTarget, type TaskFocus } from "../presentation/tasks/dialogState";
 
 /** A door that brings a workspace on screen with its dialog: the workspace on
  * screen `from` which it does, and the one it brings. */
@@ -40,6 +40,8 @@ export function useModalRouter({
   /** The task the dialog should land on, when a door named one — with its
    * workspace, as the one on screen can change under the dialog. */
   const [tasksFocus, setTasksFocus] = useState<TaskFocus | null>(null);
+  /** The team whose board a door opened, when it named one. */
+  const [tasksTarget, setTasksTarget] = useState<BoardTarget | null>(null);
   /** The workspace on screen before a notification brought another one with
    * the dialog: where its Back leads. */
   const [tasksCameFrom, setTasksCameFrom] = useState<string | null>(null);
@@ -109,9 +111,18 @@ export function useModalRouter({
     setTasksOpen(true);
     return true;
   };
+  /** Tasks on a team's board. A door of its own, not a form of `openTasks`:
+   * the card that asks lies under every dialog, so it never finds one open. */
+  const openTeamBoard = (target: BoardTarget): boolean => {
+    if (!canOpenDialog) return false;
+    setTasksTarget(target);
+    setTasksOpen(true);
+    return true;
+  };
   const closeTasks = () => {
     if (transactionOpen) return;
     setTasksOpen(false);
+    setTasksTarget(null);
     setTasksFocus(null);
     setTasksCameFrom(null);
   };
@@ -183,8 +194,10 @@ export function useModalRouter({
     closeArtifacts,
     tasksOpen,
     tasksFocus,
+    tasksTarget,
     tasksCameFrom,
     openTasks,
+    openTeamBoard,
     closeTasks,
     focusTask,
     workspacesOpen,

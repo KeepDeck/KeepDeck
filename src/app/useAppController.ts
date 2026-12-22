@@ -36,8 +36,7 @@ import { useUpdate } from "./useUpdate";
 import { buildDockTabs } from "../components/dock/useDockTabs";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
-import { tasksDoorOpen } from "./tasks/door";
-import { backTo } from "../presentation/tasks/dialogState";
+import { tasksDoorsOf } from "./tasks/tasksDoors";
 import {
   closeHotkeyTarget,
   findWorkspace,
@@ -192,13 +191,14 @@ export function useAppController(runtime: AppRuntime) {
    * flags, gate and open/close/retarget verbs all live in the router. */
   const modal = useModalRouter({ transactionOpen: dialogOpen });
   const statsView = useStatsView();
+  const tasksDoors = tasksDoorsOf(settings, modal, deck, runtime.application.selectWorkspace);
   const canOpenDialog = modal.canOpenDialog;
   useApplicationUiBinding(runtime.application, {
     agents,
     openSettings: modal.openSettings,
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
-    tasksOffered: tasksDoorOpen(settings),
+    tasksOffered: tasksDoors.offered,
     openTasks: modal.openTasks,
     pushAlert,
     requestCloseAgent: closeFlow.requestCloseAgent,
@@ -216,7 +216,6 @@ export function useAppController(runtime: AppRuntime) {
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
-  const tasksBack = backTo(modal.tasksCameFrom, deck.workspaces, deck.activeId);
   const activeView = deck.viewOf(deck.activeId);
   // The active workspace's dock, read as whoever asks of a workspace's
   // dock reads it (`dockFactsOf`): its tabs are the ones plugins
@@ -612,19 +611,16 @@ export function useAppController(runtime: AppRuntime) {
     closeArtifacts: modal.closeArtifacts,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
-    openTasks: tasksDoorOpen(settings)
-      ? () => modal.openTasks()
-      : null,
+    openTasks: tasksDoors.open,
+    /** A team's board, from its card's line; null with no door, as above. */
+    openTeamBoard: tasksDoors.openTeam,
+    tasksTarget: modal.tasksTarget,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,
     tasksFocus: modal.tasksFocus,
     /** Where the Tasks dialog leads back to, and the way there. */
-    tasksBack,
-    goBackFromTasks: () => {
-      if (tasksBack === null || !modal.canCloseDialog) return;
-      modal.closeTasks();
-      runtime.application.selectWorkspace(tasksBack.id);
-    },
+    tasksBack: tasksDoors.back,
+    goBackFromTasks: tasksDoors.goBack,
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,

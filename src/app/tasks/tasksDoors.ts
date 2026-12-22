@@ -1,0 +1,40 @@
+import type { Settings } from "../../domain/settings";
+import type { Workspace } from "../../domain/deck";
+import { backTo } from "../../presentation/tasks/dialogState";
+import type { useModalRouter } from "../useModalRouter";
+import { tasksDoorOpen } from "./door";
+
+type TasksRouter = Pick<
+  ReturnType<typeof useModalRouter>,
+  "openTasks" | "openTeamBoard" | "closeTasks" | "canCloseDialog" | "tasksCameFrom"
+>;
+
+/**
+ * The ways into the Tasks dialog and the way back out of it, over the modal
+ * router. While the app offers no board they are null, so what would show
+ * one shows none.
+ */
+export function tasksDoorsOf(
+  settings: Settings | null,
+  router: TasksRouter,
+  deck: { workspaces: readonly Workspace[]; activeId: string | null },
+  selectWorkspace: (id: string) => void,
+) {
+  const offered = tasksDoorOpen(settings);
+  const back = backTo(router.tasksCameFrom, deck.workspaces, deck.activeId);
+  return {
+    offered,
+    /** The bar's and the menu's. */
+    open: offered ? () => void router.openTasks() : null,
+    /** A team card's line. */
+    openTeam: offered ? (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }) : null,
+    /** The workspace a notification took the person from, by name. */
+    back: back?.name ?? null,
+    /** Tasks closed, that workspace on screen. */
+    goBack() {
+      if (back === null || !router.canCloseDialog) return;
+      router.closeTasks();
+      selectWorkspace(back.id);
+    },
+  };
+}

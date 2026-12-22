@@ -54,6 +54,20 @@ export function focusAfter(focus: TaskFocus | null, workspaceId: string, taskId:
   return focusOn(focus, workspaceId) === null ? focus : null;
 }
 
+/** A team's board a door opens, with no task on it. It carries its
+ * workspace, as the focus does: the dialog outlives a switch of workspaces,
+ * and the team is of this one alone. */
+export interface BoardTarget {
+  workspaceId: string;
+  teamId: string;
+}
+
+/** The team the board of `workspaceId` starts on: the one its door named,
+ * when it is of this workspace, else the one the stage has open. */
+export function startingTeam(target: BoardTarget | null, workspaceId: string | null, stageTeam: string | null): string | null {
+  return target !== null && target.workspaceId === workspaceId ? target.teamId : stageTeam;
+}
+
 /** The workspace a door took the person from, once one took them to `target`
  * from `activeId`. The first is kept while the dialog is open (`kept`): it is
  * where the person was, whatever they were shown since. */

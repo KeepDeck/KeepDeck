@@ -123,6 +123,8 @@ interface DeckStageProps {
   onRenamePane(wsId: string, paneId: string, name: string): void;
   /** Drill into a team from its card — the stage's level moves. */
   onEnterTeam(wsId: string, teamId: string): void;
+  /** Open a team's board, from its card's line; null while Tasks is off. */
+  onOpenTeamBoard: ((wsId: string, teamId: string) => void) | null;
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
@@ -258,6 +260,7 @@ export function DeckStage({
   onCloseAgent,
   onRenamePane,
   onEnterTeam,
+  onOpenTeamBoard,
   onAddTeamMember,
   onRenameTeam,
   onDisbandTeam,
@@ -619,6 +622,7 @@ export function DeckStage({
                   arrangement={arrangement}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
+                  onOpenBoard={onOpenTeamBoard && ((teamId) => onOpenTeamBoard(ws.id, teamId))}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
                   onRename={(teamId, name) => onRenameTeam(ws.id, teamId, name)}
                   onDisband={(teamId) => onDisbandTeam(ws.id, teamId)}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDLE, dragOutlived, liftRow } from "./rowDrag";
-import { DIALOG_WORDS, backTo, cameFromAfter, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
+import { DIALOG_WORDS, backTo, cameFromAfter, escapeTarget, focusAfter, focusOn, selectionAfterClick, startingTeam, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
   it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the dialog", () => {
@@ -10,6 +10,14 @@ describe("dialogState", () => {
     expect(escapeTarget({ composing: false, layerOpen: false, wide: true, detailOpen: true })).toBe("wide");
     expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: true })).toBe("detail");
     expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false })).toBe("dialog");
+  });
+
+  it("starts a board on the team its door named, in that team's workspace only; else on the stage's", () => {
+    const target = { workspaceId: "ws-1", teamId: "team-2" };
+    expect(startingTeam(target, "ws-1", "team-1")).toBe("team-2");
+    expect(startingTeam(target, "ws-2", "team-1")).toBe("team-1");
+    expect(startingTeam(target, null, null)).toBeNull();
+    expect(startingTeam(null, "ws-1", "team-1")).toBe("team-1");
   });
 
   it("remembers the workspace a notification took the person from: the first one, and none when nothing was switched", () => {

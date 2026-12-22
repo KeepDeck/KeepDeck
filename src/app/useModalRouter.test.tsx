@@ -133,6 +133,18 @@ describe("the Tasks dialog's focus", () => {
     expect(router().tasksFocus).toBeNull();
   });
 
+  it("opens on a team's board only when no dialog is up, and forgets the team on close", () => {
+    const { router } = mount();
+    const target = { workspaceId: "ws-1", teamId: "team-2" };
+    act(() => void router().openTeamBoard(target));
+    expect(router().tasksOpen).toBe(true);
+    expect(router().tasksTarget).toEqual(target);
+    act(() => expect(router().openTeamBoard({ workspaceId: "ws-1", teamId: "team-1" })).toBe(false));
+    expect(router().tasksTarget).toEqual(target);
+    act(() => router().closeTasks());
+    expect(router().tasksTarget).toBeNull();
+  });
+
   it("keeps the workspace a notification took the person from, the first one, until the dialog closes", () => {
     const { router } = mount();
     act(() => void router().openTasks(null, { from: "ws-1", to: "ws-2" }));

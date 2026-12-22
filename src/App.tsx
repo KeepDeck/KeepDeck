@@ -129,6 +129,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     closeTasks,
     tasksOpen,
     tasksFocus,
+    tasksTarget,
+    openTeamBoard,
     tasksBack,
     goBackFromTasks,
     stageTeamId,
@@ -239,6 +241,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onCloseAgent={closeFlow.requestCloseAgent}
               onRenamePane={deck.renamePane}
               onEnterTeam={runtime.stageActions.enterFromCard}
+              onOpenTeamBoard={openTeamBoard}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}
@@ -450,6 +453,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           {tasksOpen && (
             <TasksDialog
               stageTeam={stageTeamId}
+              target={tasksTarget}
               epicFolds={epicFolds}
               tasks={tasks}
               artifactReads={registryReads}
@@ -458,7 +462,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               focus={tasksFocus}
               onFocus={focusTask}
               onClose={closeTasks}
-              backTo={tasksBack?.name ?? null}
+              backTo={tasksBack}
               onBack={goBackFromTasks}
               canClose={canCloseDialog}
             />

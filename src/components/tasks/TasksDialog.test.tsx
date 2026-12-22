@@ -16,7 +16,7 @@ import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
-import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
 import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
@@ -79,6 +79,8 @@ let focus: TaskFocus | null;
 const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** The team the stage has open, as App hands it to the dialog. */
 let stageTeam: string | null;
+/** The team whose board a card's line opened. */
+let target: BoardTarget | null = null;
 /** The workspace a notification took the person from, as App names it. */
 let backTo: string | null = null;
 const onBack = vi.fn();
@@ -91,6 +93,7 @@ let restoreCard: () => void;
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
+  target = null;
   backTo = null;
   onBack.mockClear();
   deckView.foldedEpics = [];
@@ -186,6 +189,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       onOpenUrl,
       workspace,
       stageTeam,
+      target,
       focus,
       // As the modal router keeps it.
       onFocus: (workspaceId: string, taskId: string | null) => {
@@ -1781,6 +1785,24 @@ describe("TasksDialog", () => {
     if (empty.kind !== "board") throw new Error("a Board at 1@1");
     publish({ ...empty, ws: twin.id });
     stageTeam = "team-1";
+    render(twin);
+    await flush();
+    expect(teamPicked()).toBe("api");
+  });
+
+  it("a board opened by a team's line starts on that team, and another workspace under it on ITS stage's", async () => {
+    const rig = boardRig();
+    const [ws] = teamedWorkspaces();
+    // The same teams under another id: a target without its workspace
+    // would keep the new board on web.
+    const twin = { ...ws, id: "ws-3" };
+    stageTeam = "team-1";
+    target = { workspaceId: "ws-1", teamId: "team-2" };
+    const { render, publish } = await shown(shownAt(1, 1), rig, ws);
+    expect(teamPicked()).toBe("web");
+    const empty = shownAt(1, 1);
+    if (empty.kind !== "board") throw new Error("a Board at 1@1");
+    publish({ ...empty, ws: twin.id });
     render(twin);
     await flush();
     expect(teamPicked()).toBe("api");
