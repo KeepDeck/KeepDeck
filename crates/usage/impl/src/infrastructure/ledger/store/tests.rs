@@ -273,3 +273,16 @@ fn an_old_total_read_again_does_not_confirm_its_base() {
     let batches = vec![vec![old_total(MADE - 300.0, 400.0)], vec![old_total(MADE + 200.0, 450.0)]];
     assert_eq!(behind_an_old_base(batches), 0.0, "the 50 may have been spent before the ledger kept totals");
 }
+
+/// Closing the store would prove nothing: that deletes the log.
+#[test]
+fn the_log_gives_its_room_back_after_a_large_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&path_in(&dir));
+    let log = || std::fs::metadata(dir.path().join("usage.sqlite-wal")).unwrap().len();
+    store.conn.execute_batch("CREATE TABLE large (it BLOB); INSERT INTO large VALUES (zeroblob(20000000));").unwrap();
+    assert!(log() > LOG_BYTES as u64, "{} is too small a write", log());
+    store.conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())).unwrap();
+    store.conn.execute("INSERT INTO large VALUES (1)", []).unwrap();
+    assert!(log() <= LOG_BYTES as u64, "{}", log());
+}

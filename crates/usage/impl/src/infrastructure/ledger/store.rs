@@ -38,6 +38,10 @@ const WITHHELD: &str = "withheld";
 const CATALOGUE_ETAG: &str = "catalogue.etag";
 const CATALOGUE_AT: &str = "catalogue.checked_at";
 
+/// What the store's log keeps of the disk once it is written into the store:
+/// a large write leaves a large one behind.
+const LOG_BYTES: i64 = 16 * 1024 * 1024;
+
 /// Why something was set aside, as it stands in the store.
 const BATCH: &str = "batch";
 const BUCKET: &str = "bucket";
@@ -59,6 +63,7 @@ pub(super) fn connect(path: &Path, make: bool) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(BUSY)?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "journal_size_limit", LOG_BYTES)?;
     Ok(conn)
 }
 
