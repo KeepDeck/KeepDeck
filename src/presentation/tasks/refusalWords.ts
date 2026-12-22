@@ -151,7 +151,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
         : `${said} — from ${named(refusal.from)} it can go to ${refusal.reachable.map(named).join(", ")}`;
     }
     case "blocked-by-open":
-      return `still blocked by ${refusal.blockers.join(", ")} — they must be done or cancelled first`;
+      return `still blocked by ${refusal.blockers.join(", ")} — ${refusal.blockers.length === 1 ? "it" : "they"} must be done or cancelled first`;
     case "already-claimed":
       return `that task is already ${refusal.assignee}'s`;
     case "claim-needs-an-agent":

@@ -407,7 +407,7 @@ refused: body is set by whoever runs this team's board — you may create a task
 }
 
 ## impl-1: task.update {"id":"task-2","status":"in-progress"}
-refused: still blocked by task-1 — they must be done or cancelled first
+refused: still blocked by task-1 — it must be done or cancelled first
 
 ## lead: task.brief {}
 {
