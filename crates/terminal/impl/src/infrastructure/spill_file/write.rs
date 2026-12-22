@@ -54,13 +54,13 @@ pub(crate) enum WriteError {
     Closed,
 }
 
-struct CountedWriter<'a> {
-    file: &'a mut File,
+struct CountedWriter<'a, W> {
+    file: &'a mut W,
     written: u64,
 }
 
-impl<'a> CountedWriter<'a> {
-    fn new(file: &'a mut File) -> Self {
+impl<'a, W: Write> CountedWriter<'a, W> {
+    fn new(file: &'a mut W) -> Self {
         Self { file, written: 0 }
     }
 
@@ -69,7 +69,7 @@ impl<'a> CountedWriter<'a> {
     }
 }
 
-impl Write for CountedWriter<'_> {
+impl<W: Write> Write for CountedWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let written = self.file.write(buf)?;
         self.written += written as u64;
@@ -95,6 +95,16 @@ pub(super) fn measure(prepared: &PreparedSpill<'_>) -> Result<(Descriptor, usize
 }
 
 pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
+    attempt_through(dir, prepared, |file| file)
+}
+
+/// The attempt with its new file written through what `through` makes of it,
+/// which owns the file: dropping it closes the file.
+pub(super) fn attempt_through<W: Write>(
+    dir: &SpillDir,
+    prepared: &PreparedSpill<'_>,
+    through: impl FnOnce(File) -> W,
+) -> Attempt {
     let reserve = prepared.reserve();
     if !dir.accepts(reserve) {
         return Attempt::Refused(Error::WrongReserve);
@@ -114,12 +124,13 @@ pub(super) fn attempt(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Attempt {
     }
     #[cfg(feature = "bench-window")]
     let creating = cost::begin(cost::FileOp::Create);
-    let mut file = match options.open(&path) {
+    let file = match options.open(&path) {
         Ok(file) => file,
         Err(error) => return Attempt::Refused(Error::Io(error)),
     };
     #[cfg(feature = "bench-window")]
     drop(creating);
+    let mut file = through(file);
     let (written, bytes) = {
         #[cfg(feature = "bench-window")]
         let _writing = cost::begin(cost::FileOp::Data);

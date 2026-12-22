@@ -1,5 +1,5 @@
-use std::fs;
-use std::io::{self, ErrorKind};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill};
 use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
-use super::write::Attempt;
+use super::write::{attempt_through, Attempt};
 use super::{
     block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
     SpillFile, Usage, WriteError,
@@ -615,14 +615,123 @@ pub(crate) fn out_of_reach<T>(
     reserve: Reserve,
     work: impl FnOnce() -> T,
 ) -> T {
-    let path = root.0.join(session_dir_name(reserve.session, reserve.generation));
-    let aside = root.0.join("aside");
-    fs::rename(&path, &aside).expect("move the directory aside");
-    fs::write(&path, b"").expect("a file in its place");
+    put_aside(root, reserve);
     let done = work();
-    fs::remove_file(&path).expect("take the file away");
-    fs::rename(&aside, &path).expect("put the directory back");
+    put_back(root, reserve);
     done
+}
+
+/// The first half of [`out_of_reach`]: the directory moved, a file in its
+/// place.
+fn put_aside(root: &TemporaryDir, reserve: Reserve) {
+    let path = root.0.join(session_dir_name(reserve.session, reserve.generation));
+    fs::rename(&path, root.0.join("aside")).expect("move the directory aside");
+    fs::write(&path, b"").expect("a file in its place");
+}
+
+/// The other half: the directory where it was, as [`put_aside`] found it.
+fn put_back(root: &TemporaryDir, reserve: Reserve) {
+    let path = root.0.join(session_dir_name(reserve.session, reserve.generation));
+    fs::remove_file(&path).expect("take the file away");
+    fs::rename(root.0.join("aside"), &path).expect("put the directory back");
+}
+
+/// A record's file with `room` for that many bytes more: it takes what fits
+/// of a write, and fails the first one nothing fits of, `failing` done before.
+struct Short<F> {
+    file: File,
+    room: usize,
+    failing: F,
+}
+
+impl<F: FnMut()> Write for Short<F> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let fits = buf.len().min(self.room);
+        if fits == 0 {
+            (self.failing)();
+            return Err(io::Error::from(ErrorKind::StorageFull));
+        }
+        let written = self.file.write(&buf[..fits])?;
+        self.room -= written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// The write failing at the first byte of each section and in its middle, so
+/// before anything is written too: its file is removed, or counted with the
+/// bytes that reached it where it cannot be.
+#[test]
+fn a_write_cut_short_anywhere_leaves_no_file_or_counts_what_reached_it() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(94);
+    let (mut dir, quota) = under_quota(&root, reserve);
+    let path = dir.path.join(block_file_name(reserve.id));
+    with_prepared(emulator_with_packed_block(0), reserve, |prepared| {
+        let parts = prepared.parts();
+        let (mut whole, mut cuts) = (Vec::new(), Vec::new());
+        for section in [&parts.prefix()[..], parts.geometry(), parts.body()] {
+            assert!(section.len() > 1, "a section to cut in its middle");
+            cuts.extend([whole.len(), whole.len() + section.len() / 2]);
+            whole.extend_from_slice(section);
+        }
+        let record_len = parts.descriptor().record_len;
+        for cut in cuts {
+            for removable in [true, false] {
+                let reservation = quota.reserve(record_len, &dir.path).expect("room for it");
+                let attempt = attempt_through(&dir, prepared, |file| Short {
+                    file,
+                    room: cut,
+                    // The file is open by now: only its removal is refused.
+                    failing: || {
+                        if !removable {
+                            put_aside(&root, reserve);
+                        }
+                    },
+                });
+                if !removable {
+                    put_back(&root, reserve);
+                }
+                match &attempt {
+                    Attempt::Cleaned(write) if removable => {
+                        assert_eq!(write.kind(), ErrorKind::StorageFull);
+                        assert!(!path.exists(), "the file is gone, cut at {cut}");
+                    }
+                    Attempt::Leftover {
+                        write,
+                        cleanup,
+                        path: left,
+                        bytes,
+                    } if !removable => {
+                        assert_eq!(write.kind(), ErrorKind::StorageFull);
+                        assert_eq!(cleanup.kind(), ErrorKind::NotADirectory);
+                        assert_eq!(left, &path);
+                        assert_eq!(*bytes, cut as u64);
+                        let reached = fs::read(&path).expect("the file left over");
+                        assert!(reached == whole[..cut], "the record's start, cut at {cut}");
+                    }
+                    _ => panic!("another outcome, cut at {cut}, removable: {removable}"),
+                }
+
+                let told = dir.settle(FileKey::from(reserve), Some(reservation), attempt);
+                if removable {
+                    assert!(matches!(told, Err(WriteError::Cleaned(_))));
+                } else {
+                    match told {
+                        Err(WriteError::Leftover { bytes, .. }) => assert_eq!(bytes, cut as u64),
+                        other => panic!("not told as left over: {other:?}"),
+                    }
+                    assert_left(&dir, &quota, 1, cut as u64);
+                    let removal = dir.remove(reserve).expect("the leftover removed");
+                    assert_eq!(removal, Removal::Removed);
+                }
+                assert_left(&dir, &quota, 0, 0);
+            }
+        }
+    });
 }
 
 #[test]
