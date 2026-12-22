@@ -296,7 +296,7 @@ export function useBoardDialog(
     access.memory.leftPlace(workspaceId).forget();
     if (start.place !== null && start.place.taskId !== null) focusHere(start.place.taskId);
   }, [access, workspaceId, start, focusHere]);
-  const keyboard = useBoardFocus(surface, focus);
+  const keyboard = useBoardFocus(surface, focus ?? start.place?.taskId ?? null);
   const { note, owe } = keyboard;
   const run = useCallback(
     (action: ScreenAction): ScreenOutcome => {

@@ -72,7 +72,8 @@ interface TaskDetailProps {
   /** A label as it is typed, as the board would keep it. */
   measureLabel(text: string): Promise<LabelMeasure>;
   /** Where a role of the team works, and the way there: Tasks closed, that
-   * pane in front of the person. Not while a write holds Tasks open. */
+   * pane in front of the person. Not while a question or a notice of the
+   * app stands over Tasks. */
   agentAt(role: string): AgentAt;
   onGoToPane(paneId: string): void;
   canGo: boolean;

@@ -17,6 +17,7 @@ import { TasksDialog } from "./TasksDialog";
 import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
+import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
@@ -97,6 +98,8 @@ let target: BoardTarget | null = null;
 let backTo: string | null = null;
 const onBack = vi.fn();
 const onGoToPane = vi.fn();
+/** No question of the app stands over the dialog. */
+let canClose = true;
 /** What the agents say of themselves: nothing, until a case has one speak. */
 let statusTracker = createAgentStatusTracker();
 
@@ -112,6 +115,7 @@ beforeEach(() => {
   backTo = null;
   onBack.mockClear();
   onGoToPane.mockClear();
+  canClose = true;
   statusTracker = createAgentStatusTracker();
   deckView.foldedEpics = [];
   deckView.foldedGroups = {};
@@ -215,6 +219,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
         render();
       },
       onClose,
+      canClose,
       backTo,
       onBack,
       onGoToPane,
@@ -3020,6 +3025,21 @@ describe("TasksDialog", () => {
     expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(1);
     act(() => button("Go to impl-1's pane").click());
     expect(onGoToPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+  });
+
+  it("leads to no pane while a question of the app stands over it", async () => {
+    canClose = false;
+    focus = on("task-4");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
+    expect(button("Go to impl-1's pane").disabled).toBe(true);
+  });
+
+  it("comes back to a card left wide with the keyboard in it", async () => {
+    const rig = boardRig();
+    rig.access.memory.leftPlace("ws-1").keep({ teamId: "team-1", taskId: "task-4", wide: true, query: NO_QUERY });
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), rig);
+    expect(document.querySelector(".tasks__list")).toBeNull();
+    expect(document.activeElement?.className).toBe("tasks__detail-body");
   });
 
   it("walks the ladder: no workspace, the boards off, an empty board", async () => {
