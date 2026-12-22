@@ -18,6 +18,7 @@ export * from "./taskActs";
 export * from "./recentTasks";
 export * from "./keys";
 export * from "./listView";
+export * from "./openRow";
 export * from "./boardSettings";
 export * from "./palette";
 export * from "./picks";

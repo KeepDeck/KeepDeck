@@ -69,13 +69,17 @@ export interface ListWork {
 export interface ListRow {
   kind: "row";
   key: string;
-  /** The group it is in — where a drop on it lands. */
-  status: TaskStatus;
+  /** The group it is in — where a drop on it lands. Null for one that stands
+   * in none (`openRow`): it takes no drop and is not dragged. */
+  status: TaskStatus | null;
   line: TaskRowView;
   /** The task open over the list right now. */
   open: boolean;
+  /** Why it stands here, when that is not its place. */
+  mark: string | null;
   className: string;
-  edge: GroupEdge;
+  /** Null in no group. */
+  edge: GroupEdge | null;
 }
 
 /** The task in flight, drawn as its row. */
@@ -110,7 +114,7 @@ export function listViewOf(
     const all = counts?.[status] ?? 0;
     const heading: ListHeading = {
       kind: "head",
-      key: `head:${status}`,
+      key: groupKey(status),
       status,
       label: STATUS_LABEL[status],
       count: narrows(query) ? `${matching.length} / ${all}` : `${all}`,
@@ -135,6 +139,14 @@ export function listViewOf(
     ];
   });
 }
+
+/** What the row of `task` goes under when its own place is not drawn: the
+ * heading of its group, while that is folded. */
+export function groupHostsOf({ head }: TaskView, folded: ReadonlySet<string>): string[] {
+  return folded.has(head.status) ? [groupKey(head.status)] : [];
+}
+
+const groupKey = (status: TaskStatus) => `head:${status}`;
 
 /** Tasks of one whole piece of work, and its topmost parent; one under nothing
  * is a piece of its own, with none. */
@@ -297,6 +309,7 @@ function listRow(line: TaskRowView, status: TaskStatus, open: boolean, edge: Gro
     status,
     line,
     open,
+    mark: null,
     edge,
     className: open ? `${line.className} tasks__row--open` : line.className,
   };
@@ -372,8 +385,9 @@ export function rowStepOf(key: WalkKey): 1 | -1 | null {
  * on its own), or dimmed where the task may not go. A group it may go to
  * but is not over wears nothing: only the landing place stands out. The
  * heading and the group's rows wear it alike, so a drop anywhere in a
- * group lands in it. */
+ * group lands in it. What stands in no group wears nothing. */
 export function groupDropClassName(item: Pick<ListItem, "status" | "edge">, drag: DragState, hover: TaskStatus | null): string | null {
+  if (item.status === null) return null;
   const drop = dropStateOf(item.status, drag, hover);
   if (drop === "over") return `tasks__drop--over tasks__drop-edge--${item.edge}`;
   return drop === "no" ? "tasks__drop--no" : null;

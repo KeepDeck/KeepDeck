@@ -392,6 +392,22 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-2"));
   });
 
+  it("keeps the open task's row under its folded group, and the walk goes on from it", async () => {
+    await shown(shownAt(4, 27));
+    act(() => rowOpen(viewAt(4, 27, "task-2").head.title).click());
+    await flush();
+    act(() => groupHeading("To do").click());
+    await flush();
+    const row = present(document.querySelector<HTMLElement>('.tasks__row-open[data-item-focus="task-2"]'), "the open row").closest(".tasks__row");
+    expect(row?.querySelector(".tasks__row-now")?.textContent).toBe("open now");
+    // Up from where it stands, not from an end of the list.
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k" })));
+    await flush();
+    expect(focus).toEqual(on("task-4"));
+    // Open no more, it is folded with its group.
+    expect(document.querySelector('[data-item-focus="task-2"]')).toBeNull();
+  });
+
   it("keeps the keyboard on the side where the person is: the list, a row, its card, and back", async () => {
     const rig = boardRig();
     const { render } = await shown(shownAt(1, 9), rig);

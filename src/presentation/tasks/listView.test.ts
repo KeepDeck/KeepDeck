@@ -62,7 +62,7 @@ const workIn = (items: readonly ListItem[], key: string): ListWork => {
   if (item?.kind !== "work") throw new Error(`expected the heading ${key}`);
   return item;
 };
-const edgeIn = (items: readonly ListItem[], key: string): GroupEdge => present(items.find((i) => i.key === key), `the ${key} item`).edge;
+const edgeIn = (items: readonly ListItem[], key: string): GroupEdge | null => present(items.find((i) => i.key === key), `the ${key} item`).edge;
 
 describe("the list over what the board publishes", () => {
   const rows = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [`${item.status}:${item.key}`] : []));

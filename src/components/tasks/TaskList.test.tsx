@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { IDLE, NOT_NARROWED, agentAmong, listViewOf } from "../../presentation/tasks";
+import { IDLE, NOT_NARROWED, agentAmong, listViewOf, openRowOf, withOpenRow } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
 import { taskRowViewOf } from "../../presentation/tasks/taskRowView";
@@ -102,6 +102,22 @@ describe("TaskList", () => {
     expect(new Set(names.map((name) => name.textContent))).toEqual(new Set(teams.map((team) => team.name)));
     drawnBy(teams.slice(0, 1));
     expect(host.querySelector(".tasks__row-team")).toBeNull();
+  });
+
+  it("draws the open row out of its place with its word, for a press but not for a drag or a drop", () => {
+    const { board, tasks } = waiting();
+    const teams = [{ id: "team-1", name: "api" }];
+    const items = withOpenRow([], openRowOf(tasks[0], board, teams, 0, NOT_NARROWED), []);
+    const [onPress, onHover, onSelect] = [vi.fn(), vi.fn(), vi.fn()];
+    drawn({ tasks: [], board }, { items, onPress, onHover, onSelect });
+    const row = present(host.querySelector<HTMLElement>(".tasks__row"), "the row");
+    expect(row.querySelector(".tasks__row-labels > :first-child")?.textContent).toBe("open now");
+    expect(row.dataset.dropGroup).toBeUndefined();
+    const open = present(row.querySelector<HTMLButtonElement>(".tasks__row-open"), "its control");
+    act(() => void open.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+    act(() => void open.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    act(() => open.click());
+    expect([onPress, onHover, onSelect].map((one) => one.mock.calls.length)).toEqual([0, 0, 1]);
   });
 
   it("emits a row's id on a click, a label to filter by, and a heading's status on a fold", () => {

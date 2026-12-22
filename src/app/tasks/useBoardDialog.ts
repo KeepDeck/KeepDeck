@@ -44,7 +44,10 @@ import {
   placeToOpen,
   focusOn,
   groupFoldsAfterOn,
+  groupHostsOf,
   listViewOf,
+  openRowOf,
+  withOpenRow,
   newTaskFormViewOf,
   queryOn,
   queryToolbarView,
@@ -531,8 +534,11 @@ export function useBoardDialog(
   // drawn beside: one told late lands under its own task still.
   const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
   const listItems = useMemo(
-    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId) : []),
-    [held, listed, shown, now, narrowing, folded, openId],
+    () =>
+      held && shown.length > 0
+        ? withOpenRow(listViewOf(listed, held, shown, now, narrowing, folded, openId), open && openRowOf(open, held, shown, now, narrowing), open ? groupHostsOf(open, folded) : [])
+        : [],
+    [held, listed, shown, now, narrowing, folded, open, openId],
   );
   useRowWalk(surface, screen, listItems, openId, run);
   useCountOpened(recentTasks, openUid, held);

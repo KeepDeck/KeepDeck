@@ -737,8 +737,10 @@ button.tasks__row-open::before {
   min-width: var(--tasks-row-key);
 }
 
-/* Whose the task is, where the list has several teams: a word before its
-   labels, none of them. */
+/* What stands before a row's labels and is none of them: that it is the open
+   one, out of its place, and whose the task is, where the list has several
+   teams. */
+.tasks__row-now,
 .tasks__row-team {
   min-width: 0;
   overflow-wrap: anywhere;

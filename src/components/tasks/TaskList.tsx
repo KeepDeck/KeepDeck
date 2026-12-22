@@ -168,13 +168,14 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
           // never a button inside a button.
           <div
             className={listRowClassName(item, drag, hover)}
-            {...dropTarget(item.status)}
+            {...(item.status !== null && dropTarget(item.status))}
           >
             <TaskRowLine
               line={item.line}
+              mark={item.mark}
               open={{
                 pressed: item.open,
-                onPointerDown: (event) => {
+                onPointerDown: item.status === null ? undefined : (event) => {
                   // The ghost is the row whole: measured from the row, not
                   // from its open control.
                   const row = event.currentTarget.closest(".tasks__row") ?? event.currentTarget;
@@ -297,6 +298,7 @@ function WorkHeading({
  */
 export function TaskRowLine({
   line,
+  mark = null,
   open,
   onLabel,
   onOpen,
@@ -304,10 +306,13 @@ export function TaskRowLine({
   covered = false,
 }: {
   line: TaskRowView;
+  /** Why it stands where it does, when that is not its place. */
+  mark?: string | null;
   /** The row's own control — absent on the ghost, a picture. */
   open?: {
     pressed: boolean;
-    onPointerDown(event: ReactPointerEvent<HTMLButtonElement>): void;
+    /** Absent on one that is not dragged. */
+    onPointerDown?(event: ReactPointerEvent<HTMLButtonElement>): void;
     onClick(): void;
   };
   onLabel?(label: string): void;
@@ -353,8 +358,9 @@ export function TaskRowLine({
         ) : (
           <span className="tasks__row-open">{head}</span>
         )}
-        {(line.team !== null || line.labels.length > 0) && (
+        {(mark !== null || line.team !== null || line.labels.length > 0) && (
           <span className="tasks__row-labels">
+            {mark !== null && <span className="tasks__row-now">{mark}</span>}
             {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
             {line.labels.map((name) =>
               onLabel ? (

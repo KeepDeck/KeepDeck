@@ -225,6 +225,9 @@ export const DROP_ECHO_WORDS = {
   here: (task: string) => `${task} is here`,
 } as const;
 
+/** What the open task's row says where it stands out of its place. */
+export const OPEN_NOW = "open now";
+
 /** What the list says over tasks that are under no other. */
 export const NO_PARENT = "No parent";
 
