@@ -34,6 +34,7 @@ use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
 use crate::domain::window::overload::HOLD_WAIT;
 use crate::domain::window::MOST_BEYOND_WINDOW_BYTES;
+use crate::infrastructure::packer::Reserved;
 use crate::infrastructure::render_loop::lock;
 use crate::infrastructure::spill_file::tests::TemporaryDir;
 
@@ -1936,17 +1937,30 @@ fn a_release_answers_whether_a_terminal_was_open() {
 /// passes): A's feeder reads nothing meanwhile. The gate, the terminals,
 /// and what they hand out.
 fn terminals_with_a_gate(at: fn(&Said) -> bool) -> (Sender<()>, Terminals, Ears) {
+    let (open, first) = gate_at(at);
+    let (terminals, ears) = terminals_with(first);
+    (open, terminals, ears)
+}
+
+/// The gate of [`terminals_with_a_gate`], and what holds A at it, to run on
+/// each thing said.
+fn gate_at(
+    at: fn(&Said) -> bool,
+) -> (
+    Sender<()>,
+    impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) {
     let (open, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(Some(gate));
-    let (terminals, ears) = terminals_with(move |session, said| {
+    let first = move |session: SessionId, said: &Said| {
         if session == A && at(said) {
             let first = lock(&gate).take();
             if let Some(gate) = first {
                 let _ = gate.recv_timeout(WAIT);
             }
         }
-    });
-    (open, terminals, ears)
+    };
+    (open, first)
 }
 
 /// A copy's turn is the one it was asked at, however late its terminal comes
@@ -2108,24 +2122,34 @@ fn unread(credit: &Credit) -> usize {
     lock(&credit.flight).unread
 }
 
+/// A whose output the history's window holds back ([`held_by_the_window`]).
+struct HeldByTheWindow {
+    terminals: Terminals,
+    ears: Ears,
+    /// A's own.
+    credit: Arc<Credit>,
+    /// Every slot of the budget, another terminal's.
+    _held: Vec<Reserved>,
+    /// Outlives the terminals. Taken apart, it is bound first, as bindings
+    /// are dropped from the last to the first.
+    _dir: TemporaryDir,
+}
+
 /// The history's window holds A's output back: all of it is read, and it
-/// stays counted in flight. An output that waits for that goes on once the
-/// hold's time passes on A's own feeder, which hears nothing meanwhile: no
-/// output, no input, and no body packed or written, as another terminal has
-/// every slot of the budget.
-#[test]
-fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
+/// stays counted in flight, as much as may be. No body of A's is packed or
+/// written, as another terminal has every slot of the budget. `first` runs on
+/// each thing handed out, as in [`terminals_with`].
+fn held_by_the_window(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> HeldByTheWindow {
     let dir = TemporaryDir::new();
-    let (terminals, mut ears) = terminals_in(2_000_000, Some(dir.0.clone()), |_, _| ());
+    let (terminals, mut ears) = terminals_in(2_000_000, Some(dir.0.clone()), first);
     let packer = &terminals.common.packer;
     let other = PackingSender {
         session: B,
         generation: 0,
     };
     packer.register(other, |_| true);
-    let _held: Vec<_> =
-        std::iter::from_fn(|| packer.reserve(other, Kind::Packing, 1, Priority::Background))
-            .collect();
+    let held = std::iter::from_fn(|| packer.reserve(other, Kind::Packing, 1, Priority::Background))
+        .collect();
     packer.withdraw(other, Kind::Packing);
 
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
@@ -2149,26 +2173,55 @@ fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
         unread(&credit) >= OUTPUT_IN_FLIGHT
     });
     assert!(holds, "all is read, and the window keeps it in flight");
+    HeldByTheWindow {
+        terminals,
+        ears,
+        credit,
+        _held: held,
+        _dir: dir,
+    }
+}
 
+/// A query sent to A on a thread of `scope`, waiting for room in `credit` by
+/// now: the word it sends when it returns.
+fn query_waiting<'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
+    terminals: &'scope Terminals,
+    credit: &Arc<Credit>,
+) -> Receiver<()> {
+    let (done, returned) = mpsc::channel();
+    let outside = Arc::strong_count(credit);
+    scope.spawn(move || {
+        terminals.output(A, bytes("\x1b[c"));
+        let _ = done.send(());
+    });
+    // An output has the credit of its own from when it comes for room until
+    // it returns.
+    let end = Instant::now() + WAIT;
+    while Arc::strong_count(credit) == outside {
+        assert!(Instant::now() < end, "the output comes for room");
+        thread::yield_now();
+    }
+    assert!(unread(credit) >= OUTPUT_IN_FLIGHT, "there is none yet");
+    assert_eq!(returned.try_recv(), Err(TryRecvError::Empty), "it waits");
+    returned
+}
+
+/// An output that waits for the room the window keeps goes on once the hold's
+/// time passes on A's own feeder, which hears nothing meanwhile: no output,
+/// no input, and no body packed or written.
+#[test]
+fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
+    let HeldByTheWindow {
+        _dir,
+        terminals,
+        mut ears,
+        credit,
+        _held,
+    } = held_by_the_window(|_, _| ());
     thread::scope(|scope| {
         let _releases = ReleasesA(&terminals);
-        let (done, returned) = mpsc::channel();
-        let outside = Arc::strong_count(&credit);
-        let sender = &terminals;
-        scope.spawn(move || {
-            sender.output(A, bytes("\x1b[c"));
-            let _ = done.send(());
-        });
-        // An output has the credit of its own from when it comes for room
-        // until it returns.
-        let end = Instant::now() + WAIT;
-        while Arc::strong_count(&credit) == outside {
-            assert!(Instant::now() < end, "the output comes for room");
-            thread::yield_now();
-        }
-        assert!(unread(&credit) >= OUTPUT_IN_FLIGHT, "there is none yet");
-        assert_eq!(returned.try_recv(), Err(TryRecvError::Empty), "it waits");
-
+        let returned = query_waiting(scope, &terminals, &credit);
         assert_eq!(
             returned.recv_timeout(HOLD_WAIT + WAIT),
             Ok(()),
@@ -2177,6 +2230,48 @@ fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
         // Its query is answered; the page may hear of history cut before.
         while ears.expect(A).said != wrote(DA1) {}
     });
+}
+
+/// An output that waits for the room the window keeps returns at A's release,
+/// its bytes dropped. The release alone lets it go: A's feeder is held
+/// writing a key from before it to after the output is back, so no timer of
+/// its passes and no write of its is heard of.
+#[test]
+fn a_release_lets_an_output_the_window_holds_back_go_with_its_bytes_dropped() {
+    const UP: &[u8] = b"\x1b[A";
+    let (open, first) = gate_at(|said| *said == wrote(UP));
+    let HeldByTheWindow {
+        _dir,
+        terminals,
+        mut ears,
+        credit,
+        _held,
+    } = held_by_the_window(first);
+    terminals.input(A, key(A, PressKey::Up));
+    thread::scope(|scope| {
+        let _releases = ReleasesA(&terminals);
+        let returned = query_waiting(scope, &terminals, &credit);
+        assert!(terminals.release(A));
+        assert_eq!(
+            returned.recv_timeout(QUIET),
+            Ok(()),
+            "the release lets it go"
+        );
+    });
+    let back = Instant::now();
+    assert!(unread(&credit) >= OUTPUT_IN_FLIGHT, "no room made");
+    open.send(()).expect("the gate");
+    let up = ears.expect(A);
+    assert_eq!(up.said, wrote(UP));
+    assert!(up.at >= back, "the feeder was held until it was back");
+    // The feeder ends, and answers no query on the way.
+    loop {
+        let said = ears.expect(A).said;
+        assert_ne!(said, wrote(DA1), "its bytes are dropped");
+        if said == Said::Out(Out::Freed) {
+            break;
+        }
+    }
 }
 
 #[test]
