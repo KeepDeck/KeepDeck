@@ -132,3 +132,35 @@ fn a_whole_read_serves_a_late_need_of_geometry_and_not_the_other_way_round() {
     assert_eq!(tell(&mut reads, finished(second)), [], "told once");
     assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
 }
+
+/// The window needs a record's geometry and the frames of two views the whole
+/// of it, all before a read is issued: the one read is whole and visible,
+/// whoever came first, and each of the three is told of it once.
+#[test]
+fn needs_of_one_record_that_wait_together_are_served_by_one_whole_read() {
+    let window = Source::Window;
+    let [one, other] = [1, 2].map(|view| Source::Frame(ViewId(view)));
+    let geometry = need(window, ReadKind::Geometry, Priority::Background);
+    let [whole, whole_other] =
+        [one, other].map(|frame| need(frame, ReadKind::Full, Priority::Visible));
+    for (first, needs) in [
+        ("the window", [geometry, whole, whole_other]),
+        ("a frame", [whole, whole_other, geometry]),
+    ] {
+        let mut reads = Reads::new();
+        for need in needs {
+            assert_eq!(tell(&mut reads, need), [], "{first} first");
+        }
+        let attempt = issued(&mut reads, ReadKind::Full, Priority::Visible);
+        assert_eq!(tell(&mut reads, Event::Started { attempt }), []);
+        assert_eq!(reads.choice(), None, "{first} first: no one waits on");
+        let served = tell(&mut reads, finished(attempt));
+        assert_eq!(served.len(), 3, "{first} first: {served:?}");
+        for source in [window, one, other] {
+            assert!(served.contains(&loaded(source)), "{first}: {served:?}");
+        }
+        assert_eq!(reads.needs().next(), None, "{first} first");
+        assert_eq!(tell(&mut reads, finished(attempt)), [], "told once");
+        assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
+    }
+}
