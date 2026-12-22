@@ -5,11 +5,14 @@
  * pick.
  */
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { LabelCount } from "../../ipc/generated/tasks/LabelCount";
+import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
-import type { PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
+import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
+import { taskRefusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
@@ -18,8 +21,8 @@ import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LAB
 export type FormPick = "epic" | "assignee";
 
 /** What a task's pickers pick: those, a task it waits on, a task that waits
- * on it, an artifact to attach, a task to put under it. */
-export type PaletteKind = FormPick | BlockerSide | "artifact" | "epic-task";
+ * on it, an artifact to attach, a task to put under it, a label. */
+export type PaletteKind = FormPick | BlockerSide | "artifact" | "epic-task" | "label";
 
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";
@@ -59,6 +62,18 @@ const WORDS = {
   noOne: (text: string) => `No one matches “${text}”`,
   /** How many open tasks of the team somebody has. */
   holds: (count: number) => (count === 0 ? "nothing open" : count === 1 ? "1 open task" : `${count} open tasks`),
+  label: "Labels",
+  labelPrompt: (who: string) => `Label ${who}…`,
+  labelsOn: (count: number, max: number) => `On the task · ${count} of ${max}`,
+  teamLabels: "The team's labels",
+  newLabel: "New",
+  createLabel: (kept: string) => `Create label “${kept}”`,
+  closeLabels: "Close to it",
+  labelsFull: (max: number) => `A task holds ${max} labels. Take one off to add another`,
+  noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
+  filter: "Filter",
+  filterPrompt: "Show only the label…",
+  carriedBy: (count: number) => (count === 1 ? "1 task" : `${count} tasks`),
   /** Nothing is left under `text` — what was looked for, and in what. */
   noTask: (text: string, offered: string) => (text === "" ? `No task to choose — ${offered}` : `No task matches “${text}” — ${offered}`),
   noArtifact: (text: string) => (text === "" ? "No artifact to choose" : `No artifact matches “${text}”`),
@@ -239,6 +254,78 @@ export function assigneePick(
       },
       { title: WORDS.nobody, items: [{ value: POOL_PICK, name: WORDS.unassigned, aside: WORDS.wholeTeam, chosen: current === null }] },
     ]),
+    several: false,
+  };
+}
+
+/** The text in the label pick's field, and the board's last answer about a
+ * label: `of` is the text it was asked about, which may be an older one. */
+export interface TypedLabel {
+  text: string;
+  measured: (LabelMeasure & { of: string }) | null;
+}
+
+export const NO_LABEL_TYPED: TypedLabel = { text: "", measured: null };
+
+/** The labels made of whole words of `kept`: "usage" is close to
+ * "usage-lane", "us" is not. */
+export function closeLabels(kept: string, labels: readonly string[]): string[] {
+  return labels.filter((label) => `-${kept}-`.includes(`-${label}-`));
+}
+
+/**
+ * The labels `who` carries, `on`, and the team's others, most used first as
+ * the board counts them. They are searched in the form the board would keep
+ * the text in, and a text that is no label yet may be made one — by the
+ * board's answer for the very text in the field: one for an older text
+ * would name the wrong label. At `max` the rows stay, and the board refuses
+ * one more.
+ */
+export function labelPick(who: string, on: readonly string[], team: readonly LabelCount[], max: number, { text, measured }: TypedLabel): PaletteView {
+  const counts = new Map(team.map(({ label, count }) => [label, count]));
+  const row = (chosen: boolean) => (label: string): PaletteRowView => ({ value: label, name: label, aside: counts.get(label)?.toString(), chosen });
+  const others = team.map(({ label }) => label).filter((label) => !on.includes(label));
+  const said = text.trim() !== "" && measured?.of === text ? measured : null;
+  const made: MadeView | null =
+    said === null || said.problem !== null
+      ? null
+      : {
+          title: WORDS.newLabel,
+          // The text goes as it was typed: how it is kept is the board's.
+          row: { value: text, name: WORDS.createLabel(said.kept), makes: true },
+          as: said.kept,
+          near: { title: WORDS.closeLabels, values: closeLabels(said.kept, [...on, ...others]) },
+        };
+  return {
+    label: WORDS.label,
+    placeholder: WORDS.labelPrompt(who),
+    empty: WORDS.noLabel,
+    read: true,
+    sections: [
+      { id: "on", title: WORDS.labelsOn(on.length, max), items: on.map(row(true)) },
+      { title: WORDS.teamLabels, items: others.map(row(false)) },
+    ],
+    several: true,
+    search: said?.kept || text,
+    made,
+    note: said !== null && said.problem !== null ? taskRefusalWords(said.problem) : on.length >= max ? WORDS.labelsFull(max) : null,
+  };
+}
+
+/** What the list is narrowed to: a label of the team, `current` first. */
+export function filterPick(current: string | null, team: readonly LabelCount[]): PaletteView {
+  const ordered = [...team].sort((a, b) => Number(b.label === current) - Number(a.label === current));
+  return {
+    label: WORDS.filter,
+    placeholder: WORDS.filterPrompt,
+    empty: WORDS.noLabel,
+    read: true,
+    sections: [
+      {
+        title: WORDS.label,
+        items: ordered.map(({ label, count }) => ({ value: label, name: label, aside: WORDS.carriedBy(count), chosen: label === current })),
+      },
+    ],
     several: false,
   };
 }

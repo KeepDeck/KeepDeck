@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { PlusIcon } from "@keepdeck/ui-kit";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { CommandPalette } from "../../ui/CommandPalette";
-import { heldRows, matching, rowCount, type PaletteView } from "../../presentation/tasks";
+import { heldRows, rowCount, shownRows, type PaletteView } from "../../presentation/tasks";
 
-interface PickWindowProps {
+export interface PickWindowProps {
   view: PaletteView;
+  /** Hears the text as it is typed, for a view that depends on it. */
+  onText?(text: string): void;
   /** Why the last write was refused, or null. */
   refusal: string | null;
   /** A row was pressed, `chosen` as it stood; resolves to whether the
@@ -18,7 +21,7 @@ interface PickWindowProps {
  * (`heldRows`), and the presses still on their way. The marks are the
  * view's — what the board holds, never what was pressed.
  */
-export function PickWindow({ view, refusal, onPick, onClose }: PickWindowProps) {
+export function PickWindow({ view, onText, refusal, onPick, onClose }: PickWindowProps) {
   const [text, setText] = useState("");
   const [held, setHeld] = useState<PaletteView["sections"] | null>(null);
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
@@ -47,13 +50,20 @@ export function PickWindow({ view, refusal, onPick, onClose }: PickWindowProps) 
       label={view.label}
       placeholder={view.placeholder}
       text={text}
-      onText={setText}
-      sections={matching(rows, text).map((section) => ({
+      onText={(next) => {
+        setText(next);
+        onText?.(next);
+      }}
+      sections={shownRows(rows, view, text).map((section) => ({
         title: section.title,
-        items: section.items.map(({ ring, ...row }) => ({ ...row, busy: sent.has(row.value), leading: ring && <StatusRing {...ring} /> })),
+        items: section.items.map(({ ring, makes, ...row }) => ({
+          ...row,
+          busy: sent.has(row.value),
+          leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
+        })),
       }))}
       empty={view.empty(text.trim())}
-      note={note}
+      note={note ?? view.note ?? null}
       several={view.several}
       onPick={(row) => pick(row.value, row.chosen ?? false)}
       onClose={onClose}

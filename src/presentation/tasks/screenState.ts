@@ -23,8 +23,8 @@ export type CardLayer =
   | { kind: "transfer"; team: string | null };
 
 /** What opens over the dialog with no task of its own: a pick of the
- * new-task form. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick };
+ * new-task form, or the pick of what the list is narrowed to. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter" };
 
 /** What is open, and over which task: null for one that is over none. */
 export type OpenLayer = { task: string; layer: CardLayer } | { task: null; layer: BoardLayer };
@@ -46,8 +46,8 @@ export interface ScreenState {
    * read it through [`wideView`]. */
   wide: boolean;
   /** The one thing open over the dialog, and the task it was opened over —
-   * read through [`layerOn`], over another task it is not open, and
-   * [`formPickOn`]. */
+   * read through [`layerOn`], over another task it is not open,
+   * [`formPickOn`] and [`filterOpen`]. */
   layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
@@ -227,7 +227,13 @@ export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDeta
 
 /** The pick open over the new-task form, while the form is up. */
 export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {
-  return state.composing && state.layer?.task === null ? state.layer.layer.pick : null;
+  const open = state.layer?.task === null ? state.layer.layer : null;
+  return state.composing && open?.kind === "form-pick" ? open.pick : null;
+}
+
+/** Whether the pick of a filter is open. */
+export function filterOpen(state: Pick<ScreenState, "layer">): boolean {
+  return state.layer?.task === null && state.layer.layer.kind === "filter";
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

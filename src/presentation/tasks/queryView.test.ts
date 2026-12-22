@@ -45,11 +45,17 @@ describe("the tracker's one set", () => {
 
 describe("queryToolbarView — the filters as the toolbar draws them", () => {
   it("shows the narrowing label as a chip that clears it — nothing while none narrows", () => {
-    expect(queryToolbarView(NO_QUERY).label).toBeNull();
-    expect(queryToolbarView({ label: "ui" }).label).toEqual({
+    expect(queryToolbarView(NO_QUERY, ["ui"]).label).toBeNull();
+    expect(queryToolbarView({ label: "ui" }, ["ui"]).label).toEqual({
       text: "label: ui ✕",
       clear: "label: ui, show every label",
     });
+  });
+
+  it("offers a filter while none narrows, on a team with a label to narrow to", () => {
+    expect(queryToolbarView(NO_QUERY, ["ui"]).add).toBe("+ filter");
+    expect(queryToolbarView({ label: "ui" }, ["ui"]).add).toBeNull();
+    expect(queryToolbarView(NO_QUERY, []).add).toBeNull();
   });
 
   it("narrows to a clicked label, and widens again on the same one or a clear", () => {

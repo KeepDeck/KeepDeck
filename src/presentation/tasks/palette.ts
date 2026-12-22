@@ -22,11 +22,26 @@ export interface PaletteRowView {
   chosen?: boolean;
   /** The status ring before it. */
   ring?: StatusRingProps;
+  /** It makes what it names: a plus before it. */
+  makes?: true;
 }
 
 export interface PaletteSectionView {
   title: string;
+  /** What it is known by while its title changes: one that counts. */
+  id?: string;
   items: readonly PaletteRowView[];
+}
+
+/** What a typed text would make, for a pick that can make one. */
+export interface MadeView {
+  /** The heading over the row that makes it. */
+  title: string;
+  row: PaletteRowView;
+  /** What the board would keep it as: a row of this value is it already. */
+  as: string;
+  /** The rows that come near it, by value, and their heading. */
+  near: { title: string; values: readonly string[] };
 }
 
 /** One palette, as the component maps it. */
@@ -42,6 +57,12 @@ export interface PaletteView {
   sections: readonly PaletteSectionView[];
   /** Several at once: a press adds or takes off, and the window stays. */
   several: boolean;
+  /** What the rows are searched by, when not the text as typed. */
+  search?: string;
+  /** What the text would make; null while it makes nothing. */
+  made?: MadeView | null;
+  /** What the foot says while no press was refused. */
+  note?: string | null;
 }
 
 /** The rows `text` leaves: every typed word is in the row's number, its
@@ -57,12 +78,28 @@ export function matching(sections: readonly PaletteSectionView[], text: string):
 }
 
 /**
+ * What the window shows of its `rows` under `text`: those it leaves, and
+ * the row that makes what was typed, unless it is there already. That row
+ * is the last. With none left it is the FIRST, over the rows that come near
+ * it: the cursor starts on the first, and Enter must not press a row that
+ * is only near what was typed.
+ */
+export function shownRows(rows: readonly PaletteSectionView[], { search, made }: Pick<PaletteView, "search" | "made">, text: string): readonly PaletteSectionView[] {
+  const found = matching(rows, search ?? text);
+  const all = rows.flatMap((section) => section.items);
+  if (!made || all.some((row) => row.value === made.as)) return found;
+  const make: PaletteSectionView = { title: made.title, items: [made.row] };
+  if (rowCount(found) > 0) return [...found, make];
+  return [make, { title: made.near.title, items: all.filter((row) => made.near.values.includes(row.value)) }];
+}
+
+/**
  * The rows of an open window: in the places they stood in, `held`, each as
  * it is `now`. A pick moves its row to another section on the board; here
  * only its mark changes, so no row jumps from under the cursor. A row the
  * board offers no longer is one not chosen. One chosen meanwhile that was
  * not there — made in the window, or by somebody else — joins at the end,
- * where it moves none.
+ * where it moves none. A heading that counts says the number of now.
  */
 export function heldRows(held: readonly PaletteSectionView[], now: readonly PaletteSectionView[]): readonly PaletteSectionView[] {
   const current = new Map(now.flatMap((section) => section.items.map((row) => [row.value, { row, title: section.title }] as const)));
@@ -70,6 +107,7 @@ export function heldRows(held: readonly PaletteSectionView[], now: readonly Pale
   const joined = [...current.values()].filter(({ row }) => row.chosen && !known.has(row.value));
   const kept = held.map((section) => ({
     ...section,
+    title: now.find((other) => other.id !== undefined && other.id === section.id)?.title ?? section.title,
     items: section.items.map((row) => current.get(row.value)?.row ?? { ...row, chosen: false }),
   }));
   if (joined.length === 0) return kept;

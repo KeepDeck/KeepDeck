@@ -10,7 +10,7 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
-import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
+import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
 import { FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
@@ -336,36 +336,76 @@ describe("TasksDialog", () => {
     expect([document.querySelector(".palette"), title().value]).toEqual([null, "Kept"]);
   });
 
-  it("labels the open task from its card and takes a label off — the field keeps a refused one", async () => {
-    const refusal = { kind: "bad-label", label: "a/b", max: 24 } as const;
-    const rig = boardRig({ intent: (_s, _a, _r, op) => Promise.resolve(op.kind === "change" && JSON.stringify(op.changes).includes("a/b") ? { kind: "refused", refusal } : appliedAs(null)) });
-    focus = on("task-1");
-    const { publish } = await shown(shownAt(1, 9), rig);
-    const field = () => present(document.querySelector<HTMLInputElement>('input[aria-label="Add a label"]'), "the label field");
-    const submit = async () => {
-      await act(async () => void present(field().form, "the label's form").requestSubmit());
+  describe("the labels of the open task", () => {
+    const chips = () => [...document.querySelectorAll(".tasks__label--edit")].map((chip) => chip.textContent);
+    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+    const enter = () => act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const names = () => [...document.querySelectorAll(".palette__name")].map((name) => name.textContent);
+    const openLabels = async () => {
+      act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Add a label"]'), "the labels' +").click());
       await flush();
     };
+    /** Life 1 at 11 with the labels `on` its task-1: a team of its words. */
+    const labelled = (on: string[]) =>
+      shownWith(1, 11, (tasks) => tasks.map((task) => (task.head.id === "task-1" ? { ...task, head: { ...task.head, labels: on } } : task)));
+    const change = (one: unknown) => ({ kind: "change", id: "task-1", changes: [one] });
 
-    typeInto(field(), "Docs");
-    // Sent once the board has measured it.
-    await flush();
-    await submit();
-    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [addLabel("Docs")] });
-    expect(field().value).toBe("");
-    publish(heardDelta(10, 1, 9));
-    await flush();
-    expect(document.querySelector('button[aria-label="Remove docs"]')).not.toBeNull();
+    it("are added and taken off in one window, a new one made of what was typed, the one close to it left alone", async () => {
+      onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+      focus = on("task-1");
+      const { rig, publish } = await shown(labelled(["docs"]));
+      expect(chips()).toEqual(["docs"]);
+      await openLabels();
+      typeInto(field(), "docs-lane");
+      // Nothing to press before the board has said how it would keep it.
+      expect(names()).toEqual([]);
+      await flush();
+      expect(names()).toEqual(["Create label “docs-lane”", "docs"]);
+      enter();
+      await flush();
+      expect(rig.intents).toEqual([change(addLabel("docs-lane"))]);
+      publish(labelled(["docs", "docs-lane"]));
+      await flush();
+      // It joined, chosen, and the text finds it: nothing to make any more.
+      expect(names()).toEqual(["docs-lane"]);
+      expect(paletteOption("docs-lane").getAttribute("aria-checked")).toBe("true");
+      typeInto(field(), "");
+      await flush();
+      act(() => paletteOption("docs").click());
+      await flush();
+      expect(lastOf(rig.intents)).toEqual(change(removeLabel("docs")));
+      // The chip's own × does the same.
+      act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Remove docs"]'), "docs's remove").click());
+      await flush();
+      expect(rig.intents).toHaveLength(3);
+      expect(lastOf(rig.intents)).toEqual(change(removeLabel("docs")));
+    });
 
-    typeInto(field(), "a/b");
-    await flush();
-    await submit();
-    expect(field().value).toBe("a/b");
-    expect(text()).toContain("is not a label");
+    it("land both when two are pressed before the first answer", async () => {
+      onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+      const rig = boardRig({ intent: () => new Promise<Asked>(() => {}) });
+      // The last life: team-1 has docs and site.
+      focus = on("task-9");
+      await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), rig);
+      await openLabels();
+      act(() => paletteOption("docs").click());
+      act(() => paletteOption("site").click());
+      await flush();
+      expect(rig.intents).toEqual(["docs", "site"].map((label) => ({ kind: "change", id: "task-9", changes: [addLabel(label)] })));
+    });
+  });
 
-    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Remove docs"]'), "docs's remove").click());
+  it("narrows the list from the header's + filter: a label of closed work too, and the chip in its place", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    // Life 1 at 11 with its task-1, the one labelled, done.
+    await shown(shownWith(1, 11, (tasks) => tasks.map((task) => (task.head.id === "task-1" ? { ...task, head: { ...task.head, status: "done" } } : task))));
+    act(() => button("+ filter").click());
     await flush();
-    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [removeLabel("docs")] });
+    act(() => paletteOption("docs").click());
+    await flush();
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(buttons().map((one) => one.textContent)).toContain("label: docs ✕");
+    expect(buttons().some((one) => one.textContent === "+ filter")).toBe(false);
   });
 
   it("keeps the list's folds across closing and opening the dialog — they are settings too", async () => {

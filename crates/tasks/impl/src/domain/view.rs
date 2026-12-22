@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, StatusCounts};
+use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, LabelCount, StatusCounts};
 use super::create::{copy_lands, CREATE_STATUSES};
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
@@ -162,8 +162,8 @@ pub struct TeamFacts {
     pub queue: Vec<String>,
     /// What waits on whoever hands out its work, most urgent first.
     pub awaiting: Vec<String>,
-    /// The labels its tasks carry, most used first.
-    pub labels: Vec<String>,
+    /// The labels its tasks carry, closed ones too, most used first.
+    pub labels: Vec<LabelCount>,
     /// The epics a task it makes now could go under, in board order.
     pub new_task_epics: Vec<String>,
 }
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(facts.counts, StatusCounts { todo: 1, blocked: 1, review: 1, ..StatusCounts::default() });
         assert_eq!(facts.queue, ["task-2", "task-4", "task-1"]);
         assert_eq!(facts.awaiting, ["task-4", "task-1"]);
-        assert_eq!(facts.labels, ["ui", "bell"]);
+        assert_eq!(facts.labels, [LabelCount { label: "ui".into(), count: 2 }, LabelCount { label: "bell".into(), count: 1 }]);
         assert_eq!(
             b.team_facts("team-9"),
             TeamFacts { counts: StatusCounts::default(), queue: vec![], awaiting: vec![], labels: vec![], new_task_epics: vec![] }

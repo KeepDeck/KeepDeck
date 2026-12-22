@@ -44,6 +44,11 @@ describe("the rows of an open window", () => {
     expect(held.flatMap((section) => section.items.map((one) => one.chosen))).toEqual([false, true, false]);
   });
 
+  it("stand under a heading that counts with the number of now", () => {
+    const counted = (title: string, chosen: boolean) => [{ id: "on", title, items: [row("a", chosen)] }, { title: "Rest", items: [row("b", !chosen)] }];
+    expect(heldRows(counted("1 of 5", true), counted("2 of 5", false)).map((section) => section.title)).toEqual(["2 of 5", "Rest"]);
+  });
+
   it("stay when the board offers them no longer, not chosen", () => {
     const held = heldRows(opened, [{ title: "Rest", items: [row("c")] }]);
     expect(values(held)).toEqual([["a"], ["b", "c"]]);

@@ -15,7 +15,17 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { byQueue, headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
-import { artifactPick, assigneePick, blockerPick, epicPick, epicTaskPick, type PaletteKind } from "./picks";
+import {
+  NO_LABEL_TYPED,
+  artifactPick,
+  assigneePick,
+  blockerPick,
+  epicPick,
+  epicTaskPick,
+  labelPick,
+  type PaletteKind,
+  type TypedLabel,
+} from "./picks";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -121,8 +131,9 @@ export interface TaskDetailView {
   blockersEmpty: string | null;
   unblocks: { id: string; title: string }[];
   /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
-   * when one is open — not on every render of the panel. */
-  palette(kind: PaletteKind): PaletteView;
+   * when one is open — not on every render of the panel. The labels' depends
+   * on what is `typed` in it. */
+  palette(kind: PaletteKind, typed?: TypedLabel): PaletteView;
   /** Whether a task could be added on each side — its row's + is offered
    * then, and the menu's item is not refused. */
   canAddBlocker: boolean;
@@ -141,11 +152,6 @@ export interface TaskDetailView {
   artifacts: { slug: string; title: string; known: boolean; className: string; openTitle: string; detachLabel: string }[];
   /** The task's labels, each with the name of its × . */
   labels: { label: string; removeLabel: string }[];
-  /** The team's other labels — what the add field offers first. Free text
-   * is a label too: the vocabulary is whatever tasks carry. */
-  labelOptions: string[];
-  /** Null while another label fits; the words for why not when full. */
-  labelsFull: string | null;
   /** Whether any artifact is left to attach — the + is offered then. */
   canAttach: boolean;
   /** Said where nothing can be attached: artifacts are off or cannot be
@@ -224,8 +230,6 @@ export const TASK_DETAIL_WORDS = {
   artifacts: "Artifacts",
   labels: "Labels",
   addLabel: "Add a label",
-  labelPrompt: "+ label",
-  labelsFull: (max: number) => `${max} labels — take one off to add another`,
   comments: "Comments",
   commentsEmpty: "Nothing said yet",
   activity: "Activity",
@@ -375,7 +379,6 @@ export function taskDetailViewOf(
   /** Whether the task `id` is under the open task's own epic. */
   const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
-  const labelsMax = board.facts.caps.labels;
   const body = read.details?.body ?? null;
   const noBrief = body !== null && body.trim() === "";
   const comments = read.details?.comments ?? null;
@@ -414,8 +417,10 @@ export function taskDetailViewOf(
     blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
-    palette: (kind) => {
+    palette: (kind, typed = NO_LABEL_TYPED) => {
       switch (kind) {
+        case "label":
+          return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
         case "epic":
           return epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId);
         case "assignee":
@@ -438,8 +443,6 @@ export function taskDetailViewOf(
     unblocksShown: unblocks.length > 0 || canAddDependant,
     unblocksEmpty: unblocks.length === 0 ? TASK_DETAIL_WORDS.none : null,
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),
-    labelOptions: (board.teams[task.teamId]?.labels ?? []).filter((label) => !task.labels.includes(label)),
-    labelsFull: task.labels.length >= labelsMax ? TASK_DETAIL_WORDS.labelsFull(labelsMax) : null,
     artifacts: task.artifacts.map((slug) => {
       const known = artifacts.find((artifact) => artifact.id === slug);
       return {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 
 describe("screenState", () => {
@@ -125,6 +125,13 @@ describe("screenState", () => {
       // Escape takes it first, the form with what is typed in it stays.
       expect(screenReducer(picking, { type: "escape", detailOpen: false, layerOpen: true }, null)).toEqual({ state: form });
       expect(screenReducer(picking, { type: "cancelCompose" }, null).state).toEqual(INITIAL_SCREEN);
+    });
+
+    it("is the pick of a filter, over no task: it is no pick of the form's, and Escape takes it before the dialog", () => {
+      const open = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "filter" } }, null).state;
+      expect([filterOpen(open), formPickOn(open), layerOn(open, card), filterOpen(INITIAL_SCREEN)]).toEqual([true, null, null, false]);
+      expect(formPickOn({ ...open, composing: true })).toBeNull();
+      expect(screenReducer(open, { type: "escape", detailOpen: false, layerOpen: true }, null)).toEqual({ state: INITIAL_SCREEN });
     });
 
     it("is Escape's first over a wide task; the task and its width wait for the next presses", () => {

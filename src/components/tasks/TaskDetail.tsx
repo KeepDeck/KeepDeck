@@ -1,5 +1,5 @@
 import { Fragment, useId, useMemo, useRef } from "react";
-import { Combobox, DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
@@ -32,6 +32,7 @@ import { TipButton } from "../../ui/TipButton";
 import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
+import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
 import { PickWindow } from "./PickWindow";
 import { PickField } from "../../ui/PickField";
@@ -41,7 +42,6 @@ import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
 import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
-import { useLabelAdd } from "./useLabelAdd";
 
 interface TaskDetailProps {
   view: TaskDetailView;
@@ -85,9 +85,8 @@ interface TaskDetailProps {
   onUnblock(taskId: string, blockerId: string): Promise<boolean>;
   onDetach(taskId: string, slug: string): Promise<boolean>;
   onOpenArtifact(slug: string): void;
-  /** Resolves to whether the label landed — the field keeps a refused one. */
   onLabel(taskId: string, label: string): Promise<boolean>;
-  onUnlabel(taskId: string, label: string): void;
+  onUnlabel(taskId: string, label: string): Promise<boolean>;
   /** Put a task under the epic a pick names — its id, or the empty pick
    * for none. */
   onParent(taskId: string, picked: string): Promise<boolean>;
@@ -130,15 +129,14 @@ export function TaskDetail({
   onNewInEpic,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, measure, onComment);
-  const label = useLabelAdd(view.id, measureLabel, onLabel);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
-  const palette = layer?.kind === "palette" ? view.palette(layer.palette) : null;
   // What a press on a row of each picker asks for: the one picked, or a row
   // on or off again.
   const pickOf: Record<PaletteKind, (value: string, chosen: boolean) => Promise<boolean>> = {
     epic: (id) => onParent(view.id, id),
     assignee: (role) => onAssign(view.id, role),
+    label: (label, chosen) => (chosen ? onUnlabel(view.id, label) : onLabel(view.id, label)),
     artifact: (slug, chosen) => (chosen ? onDetach(view.id, slug) : onAttach(view.id, slug)),
     "blocked-by": (id, chosen) => (chosen ? onUnblock(view.id, id) : onLink(view.id, id, "blocked-by")),
     blocks: (id, chosen) => (chosen ? onUnblock(id, view.id) : onLink(view.id, id, "blocks")),
@@ -241,29 +239,10 @@ export function TaskDetail({
                     <span className="kd-one-line" title={item.label}>
                       {item.label}
                     </span>
-                    <RemoveButton size="sm" label={item.removeLabel} onClick={() => onUnlabel(view.id, item.label)} />
+                    <RemoveButton size="sm" label={item.removeLabel} onClick={() => void onUnlabel(view.id, item.label)} />
                   </span>
                 ))}
-                {view.labelsFull ? (
-                  <span className="tasks__muted">{view.labelsFull}</span>
-                ) : (
-                  <form
-                    className="tasks__label-add"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      label.submit();
-                    }}
-                  >
-                    <Combobox
-                      variant="slot"
-                      ariaLabel={TASK_DETAIL_WORDS.addLabel}
-                      placeholder={TASK_DETAIL_WORDS.labelPrompt}
-                      options={view.labelOptions}
-                      value={label.draft}
-                      onChange={label.type}
-                    />
-                  </form>
-                )}
+                <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
               </dd>
 
               <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.blockers}</dt>
@@ -489,8 +468,17 @@ export function TaskDetail({
             {view.readRefusal}
           </p>
         )}
-        {layer?.kind === "palette" && palette && (
-          <PickWindow key={layer.palette} view={palette} refusal={refusal} onPick={pickOf[layer.palette]} onClose={onCloseLayer} />
+        {layer?.kind === "palette" && layer.palette !== "label" && (
+          <PickWindow key={layer.palette} view={view.palette(layer.palette)} refusal={refusal} onPick={pickOf[layer.palette]} onClose={onCloseLayer} />
+        )}
+        {layer?.kind === "palette" && layer.palette === "label" && (
+          <LabelPickWindow
+            viewOf={(typed) => view.palette("label", typed)}
+            measure={measureLabel}
+            refusal={refusal}
+            onPick={pickOf.label}
+            onClose={onCloseLayer}
+          />
         )}
         {layer?.kind === "duplicate" && (
           <ConfirmDialog

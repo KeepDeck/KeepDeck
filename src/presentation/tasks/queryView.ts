@@ -43,6 +43,7 @@ export function findsNothing(tasks: readonly { labels: readonly string[] }[], qu
 
 export const QUERY_WORDS = {
   nothing: { title: "No task matches", hint: "Clear the filter in the toolbar to see every task" },
+  add: "+ filter",
   /** The chip that narrows the view to a label, and clears it. */
   chip: (label: string) => `label: ${label} ✕`,
   /** The chip's name: what it shows first, then what a press does. */
@@ -53,13 +54,17 @@ export const QUERY_WORDS = {
 
 export interface QueryToolbarView {
   /** The label narrowing the view, as a chip that clears it — null while
-   * none does. A label is picked by clicking it on a row. */
+   * none does. A label is picked by clicking it on a row, or by `add`. */
   label: { text: string; clear: string } | null;
+  /** The button that opens the pick of a filter: while none narrows the
+   * view, and the team has a label to narrow it to. */
+  add: string | null;
 }
 
-/** The filters as the toolbar draws them. */
-export function queryToolbarView(query: TaskQuery): QueryToolbarView {
+/** The filters as the toolbar draws them, on a team with `labels`. */
+export function queryToolbarView(query: TaskQuery, labels: readonly unknown[]): QueryToolbarView {
   return {
+    add: query.label === null && labels.length > 0 ? QUERY_WORDS.add : null,
     label: query.label === null ? null : { text: QUERY_WORDS.chip(query.label), clear: QUERY_WORDS.clearLabel(query.label) },
   };
 }

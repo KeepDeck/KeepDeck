@@ -10,6 +10,7 @@ import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
 import { useWallClock } from "../../ui/useWallClock";
 import { NewTaskForm } from "./NewTaskForm";
+import { PickWindow } from "./PickWindow";
 import { TaskDetail } from "./TaskDetail";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
 import type { EpicFolds } from "../../app/tasks/boardDialogParts";
@@ -171,6 +172,11 @@ function WorkspaceBoard({
                   {board.filters.label.text}
                 </Button>
               )}
+              {board.filters.add && (
+                <Button size="sm" onClick={board.openFilter}>
+                  {board.filters.add}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="primary"
@@ -245,6 +251,17 @@ function WorkspaceBoard({
             its head included — under the dialog's own toolbar it showed a
             second close and a second row of controls beneath the first. */}
         {view.body.kind === "stage" && panel}
+        {board.filterPick !== null && (
+          <PickWindow
+            view={board.filterPick}
+            refusal={null}
+            onPick={(label) => {
+              board.pickLabel(label);
+              return Promise.resolve(true);
+            }}
+            onClose={board.closeLayer}
+          />
+        )}
       </div>
     </ModalOverlay>
   );

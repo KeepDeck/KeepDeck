@@ -4,7 +4,6 @@
  * accepted. Typing while a send is out is kept: a person who added to the
  * draft has not sent that yet.
  */
-import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import { canSendMeasured } from "./composerView";
 
@@ -36,17 +35,4 @@ export function beginSendAs(state: ComposerState, sendable: boolean): { state: C
 export function finishSend(state: ComposerState, accepted: boolean): ComposerState {
   const cleared = accepted && state.draft === state.sending;
   return { draft: cleared ? "" : state.draft, sending: null };
-}
-
-/** Whether the label field holds something to add, as the board measured
- * it: a word once kept the board's way — Enter on an empty or all-dash
- * field sends nothing. Nothing, before it is measured. */
-export function labelSendableAs(label: LabelMeasure | null): boolean {
-  return label !== null && label.kept !== "";
-}
-
-/** The label field after an add settles: cleared when it landed — but only
- * of what was sent, never of what was typed since (the composer's rule). */
-export function labelDraftAfter(current: string, sent: string, landed: boolean): string {
-  return landed && current === sent ? "" : current;
 }

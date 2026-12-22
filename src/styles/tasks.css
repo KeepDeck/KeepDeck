@@ -181,10 +181,6 @@
   padding-right: 0;
 }
 
-.tasks__label-add {
-  display: inline-flex;
-}
-
 /* ── The list: one windowed list, a heading per status ─────────────── */
 
 /* A group in a drag: the one under the pointer — where the task will
@@ -1014,8 +1010,8 @@
   text-decoration: line-through;
 }
 
-/* A row's + in the open task: opens the palette that adds to the row. As
-   high as the "+ label" slot, 24px to press. */
+/* A row's + in the open task: opens the palette that adds to the row. 24px
+   to press. */
 .tasks__add {
   display: inline-flex;
   align-items: center;

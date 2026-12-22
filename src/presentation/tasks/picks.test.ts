@@ -3,8 +3,9 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
-import { matching, type PaletteView } from "./palette";
-import { artifactPick, assigneePick, blockerPick, epicPick, epicTaskPick } from "./picks";
+import { matching, shownRows, type PaletteView } from "./palette";
+import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, type TypedLabel } from "./picks";
+import { taskRefusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
@@ -164,5 +165,75 @@ describe("who a task is given to", () => {
   it("is nobody: the last row is the one chosen", () => {
     expect(rows(null)[1]).toEqual(["Nobody", [["Unassigned", "whoever takes it", true]]]);
     expect(assigneePick("task-1", null, [], board, team).sections.map((section) => section.title)).toEqual(["Nobody"]);
+  });
+});
+
+const TEAM_LABELS = [
+  { label: "tasks", count: 88 },
+  { label: "usage", count: 31 },
+  { label: "copy-edit", count: 2 },
+  { label: "lane", count: 1 },
+];
+
+describe("the labels of a task", () => {
+  /** The text typed, answered by the board: `kept`, or refused. */
+  const typed = (text: string, kept: string, over: Partial<NonNullable<TypedLabel["measured"]>> = {}): TypedLabel => ({ text, measured: { of: text, kept, problem: null, ...over } });
+  const NOTHING = typed("", "", { problem: { kind: "bad-label", label: "", max: 24 } });
+  const pick = (on: string[], text: TypedLabel = NOTHING) => labelPick("task-1", on, TEAM_LABELS, 3, text);
+  /** What the window shows: each heading with its rows, a chosen one starred. */
+  const window = (on: string[], text: TypedLabel) => {
+    const view = pick(on, text);
+    return shownRows(view.sections, view, text.text)
+      .filter((section) => section.items.length > 0)
+      .map((section) => [section.title, ...section.items.map((row) => `${row.name}${row.chosen ? "*" : ""}`)]);
+  };
+
+  it("are its own, counted against the most it may hold, then the team's others as the board orders them", () => {
+    const view = pick(["usage"]);
+    expect(shape(view)).toEqual([["On the task · 1 of 3", ["usage"]], ["The team's labels", ["tasks", "copy-edit", "lane"]]]);
+    expect(view.sections[0].items[0]).toMatchObject({ aside: "31", chosen: true });
+    // Nothing typed is no text to refuse, though the board would.
+    expect([view.several, view.note, view.made]).toEqual([true, null, null]);
+  });
+
+  it("say at the most what to do about it, the rows as they stand, and first what is wrong with the text", () => {
+    const full = ["tasks", "usage", "lane"];
+    expect(pick(full).note).toBe("A task holds 3 labels. Take one off to add another");
+    expect(shape(pick(full))[1]).toEqual(["The team's labels", ["copy-edit"]]);
+    const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
+    expect(pick(full, typed("a/b", "a/b", { problem })).note).toBe(taskRefusalWords(problem));
+    expect(window(full, typed("a/b", "a/b", { problem }))).toEqual([]);
+  });
+
+  it("are found in the form the board would keep, and a label once kept is not made again", () => {
+    expect(window(["usage"], typed("Copy Edit", "copy-edit"))).toEqual([["The team's labels", "copy-edit"]]);
+    expect(window(["usage"], typed("Usage", "usage"))).toEqual([["On the task · 1 of 3", "usage*"]]);
+  });
+
+  it("may be a new one: last under those the text finds, first over those only close to it", () => {
+    expect(window(["usage"], typed("Usa", "usa"))).toEqual([["On the task · 1 of 3", "usage*"], ["New", "Create label “usa”"]]);
+    expect(window(["usage"], typed("Usage lane", "usage-lane"))).toEqual([["New", "Create label “usage-lane”"], ["Close to it", "usage*", "lane"]]);
+    // The text goes as typed.
+    expect(pick([], typed("Usage lane", "usage-lane")).made?.row.value).toBe("Usage lane");
+  });
+
+  it("make none of an answer for an older text, nor without one", () => {
+    expect(window([], { text: "usage-lane", measured: { of: "usage-la", kept: "usage-la", problem: null } })).toEqual([]);
+    expect(window([], { text: "usage-lane", measured: null })).toEqual([]);
+    expect(pick([], { text: "ok", measured: { of: "a/b", kept: "a/b", problem: { kind: "bad-label", label: "a/b", max: 24 } } }).note).toBeNull();
+  });
+
+  it("are close by whole words alone", () => {
+    expect(closeLabels("usage-lane-ui", ["usage", "us", "lane-ui", "usage-ui", "ui"])).toEqual(["usage", "lane-ui", "ui"]);
+  });
+});
+
+describe("the label the list is narrowed to", () => {
+  it("is one of all the team's, how many tasks each has, the one in use first and chosen", () => {
+    const view = filterPick("copy-edit", TEAM_LABELS);
+    expect(shape(view)).toEqual([["Labels", ["copy-edit", "tasks", "usage", "lane"]]]);
+    expect(view.sections[0].items.map((row) => [row.aside, row.chosen])).toEqual([["2 tasks", true], ["88 tasks", false], ["31 tasks", false], ["1 task", false]]);
+    expect(view.several).toBe(false);
+    expect(shape(filterPick(null, TEAM_LABELS))[0][1]).toEqual(["tasks", "usage", "copy-edit", "lane"]);
   });
 });

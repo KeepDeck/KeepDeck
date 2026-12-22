@@ -405,20 +405,17 @@ describe("the panel's artifacts and labels", () => {
     });
   });
 
-  it("lists the task's labels, offers the team's others, and says when no more fit", () => {
+  it("lists the task's labels, and picks among the team's with what is typed", () => {
     // Life 1 at 11: task-1 labelled docs, the team's one label.
     const labelled = opened(1, 11, "task-1").panel;
     expect(labelled.labels).toEqual([{ label: "docs", removeLabel: "Remove docs" }]);
-    expect(labelled.labelOptions).toEqual([]);
-    expect(labelled.labelsFull).toBeNull();
-    expect(opened(1, 11, "task-2").panel.labelOptions).toEqual(["docs"]);
-    // The last life: team-1 has docs and site; team-2's task-6 carries five
-    // labels — as many as a task may — none of them team-1's to offer.
-    expect(lastOpened("task-2").panel.labelOptions).toEqual(["site"]);
+    const rows = (view: PaletteView) => view.sections.map((section) => section.items.map((row) => row.value));
+    expect(rows(labelled.palette("label"))).toEqual([["docs"], []]);
+    expect(rows(opened(1, 11, "task-2").panel.palette("label"))).toEqual([[], ["docs"]]);
+    expect(labelled.palette("label", { text: "Row", measured: { of: "Row", kept: "row", problem: null } }).made?.row.name).toBe("Create label “row”");
+    // The last life: team-2's task-6 carries as many as a task may.
     const cap = heldAt(LAST_LIFE.life, LAST_LIFE.version).board.facts.caps.labels;
-    const full = lastOpened("task-6").panel;
-    expect(full.labels).toHaveLength(cap);
-    expect(full.labelsFull).toBe(TASK_DETAIL_WORDS.labelsFull(cap));
+    expect(lastOpened("task-6").panel.palette("label").note).toBe(`A task holds ${cap} labels. Take one off to add another`);
   });
 });
 

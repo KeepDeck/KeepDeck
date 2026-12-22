@@ -38,6 +38,8 @@ import {
   queryOn,
   queryToolbarView,
   layerOn,
+  filterOpen,
+  filterPick,
   formPickOn,
   restoreConfirm,
   restoreView,
@@ -307,6 +309,8 @@ export function useBoardDialog(
   const openId = detail?.id ?? null;
   const layer = layerOn(screen, detail);
   const formPick = formPickOn(screen);
+  const narrowing = filterOpen(screen);
+  const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
   // A link, or the board, may change the task on screen by itself.
   useEffect(() => void run({ type: "shown", task: openId }), [run, openId]);
   const listItems = useMemo(
@@ -331,7 +335,7 @@ export function useBoardDialog(
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     close: () => run({ type: "close" }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null }),
+    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null || narrowing }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -349,7 +353,7 @@ export function useBoardDialog(
       if (held) epicFolds.onChange(epicFoldsAfterOn(epicFolds.folded, uid, held));
     },
     folds,
-    filters: queryToolbarView(query),
+    filters: queryToolbarView(query, teamLabels),
     nothingFound: findsNothing(
       teamTasks.map((task) => task.head),
       query,
@@ -373,6 +377,9 @@ export function useBoardDialog(
     /** The pick open over the new-task form, or null. */
     formPick,
     openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
+    /** The pick of what the list is narrowed to, while it is open. */
+    filterPick: narrowing ? filterPick(query.label, teamLabels) : null,
+    openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
     closeLayer: () => run({ type: "closeLayer" }),
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
@@ -418,9 +425,8 @@ export function useBoardDialog(
       return change(waiting, [link]);
     },
     unblock: (taskId: string, blockerId: string): Promise<boolean> => change(taskId, [removeBlocker(blockerId)]),
-    /** Resolves to whether the label landed; the field clears only then. */
     addLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [addLabel(label)]),
-    removeLabel: (taskId: string, label: string) => void change(taskId, [removeLabel(label)]),
+    removeLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [removeLabel(label)]),
     detachArtifact: (taskId: string, slug: string): Promise<boolean> => change(taskId, [detachArtifact(slug)]),
     /** Open an attached artifact in the browser — the registry's own
      * ladder resolves the live address at the click. */

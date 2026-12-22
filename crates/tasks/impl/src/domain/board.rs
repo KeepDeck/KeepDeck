@@ -256,10 +256,19 @@ pub fn queue_order(a: &Task, b: &Task) -> Ordering {
     a.priority.cmp(&b.priority).then(a.created.cmp(&b.created)).then_with(|| a.id.cmp(&b.id))
 }
 
+/// A label of a team's vocabulary, and how many of its tasks carry it,
+/// closed ones too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct LabelCount {
+    pub label: String,
+    pub count: u32,
+}
+
 /// The labels `tasks` carry, most used first, then by name — a vocabulary
 /// derived and never stored: a label exists while a task carries it, and is
 /// gone when the last one drops it.
-pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<String> {
+pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<LabelCount> {
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     for task in tasks {
         for label in &task.labels {
@@ -268,7 +277,7 @@ pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<Stri
     }
     let mut labels: Vec<(&str, u32)> = counts.into_iter().collect();
     labels.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| label_order(a, b)));
-    labels.into_iter().map(|(label, _)| label.to_string()).collect()
+    labels.into_iter().map(|(label, count)| LabelCount { label: label.to_string(), count }).collect()
 }
 
 /// How many tasks stand in each status.
@@ -535,16 +544,17 @@ mod tests {
         let b = board(
             vec![
                 Task { labels: vec!["ui".into(), "design".into()], ..task("task-1") },
-                Task { labels: vec!["ui".into()], ..task("task-2") },
+                Task { labels: vec!["ui".into()], ..in_status("task-2", TaskStatus::Done) },
                 Task { labels: vec!["bell".into()], ..task("task-3") },
                 task("task-4"),
             ],
             vec![],
         );
-        assert_eq!(labels_of(b.tasks()), ["ui", "bell", "design"]);
+        let counted = |b: &Board| labels_of(b.tasks()).into_iter().map(|LabelCount { label, count }| (label, count)).collect::<Vec<_>>();
+        assert_eq!(counted(&b), [("ui".to_string(), 2), ("bell".to_string(), 1), ("design".to_string(), 1)], "a closed task's label counts");
         assert!(labels_of(board(vec![task("task-1")], vec![]).tasks()).is_empty(), "a label no task carries is gone");
         // Ties read as the page sorts text: by UTF-16 units.
         let b = board(vec![Task { labels: vec!["\u{fa0e}".into(), "\u{20000}".into()], ..task("task-1") }], vec![]);
-        assert_eq!(labels_of(b.tasks()), ["\u{20000}", "\u{fa0e}"]);
+        assert_eq!(counted(&b), [("\u{20000}".to_string(), 1), ("\u{fa0e}".to_string(), 1)]);
     }
 }
