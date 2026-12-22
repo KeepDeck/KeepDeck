@@ -806,10 +806,16 @@ fn a_scrollbar_over_the_grid_shows_while_its_thumb_is_dragged_off_it_and_fades_a
 }
 
 fn bar_press(action: Action, y: f64) -> Event {
+    left_over(action, (325.0, y), false)
+}
+
+/// The left button at `x`, `y` points, over text, the program hearing the
+/// mouse or not.
+fn left_over(action: Action, (x, y): (f64, f64), tracking: bool) -> Event {
     over(
-        press(action, Button::Left, 1, NONE, 325.0, y),
+        press(action, Button::Left, 1, NONE, x, y),
         Some(text(3, 2, 0)),
-        false,
+        tracking,
     )
 }
 
@@ -1355,17 +1361,41 @@ fn the_strip_over_the_grid_is_the_program_s_while_it_hears_the_mouse() {
     let effects = on(&mut views, left_at(Action::Move, 310.0, true));
     assert!(reported(&effects), "{effects:?}");
     assert!(views.rows[&V].jump.is_none(), "no thumb dragged");
-    // Beside the grid the track is the scrollbar's all the same.
-    let mut views = legacy();
-    let effects = on(
-        &mut views,
-        over(
-            press(Action::Down, Button::Left, 1, NONE, 325.0, 70.0),
-            Some(text(3, 2, 0)),
-            true,
-        ),
-    );
-    assert!(!reported(&effects), "{effects:?}");
+    // Beside the grid the track is the scrollbar's all the same, to the
+    // release: pressed on the thumb, which drags, or above it.
+    for (y, jump) in [(70.0, Some(0.5)), (10.0, None)] {
+        let mut views = legacy();
+        for (action, y) in [(Action::Down, y), (Action::Move, 40.0), (Action::Up, 40.0)] {
+            let effects = on(&mut views, left_over(action, (325.0, y), true));
+            assert!(!reported(&effects), "{action:?}: {effects:?}");
+            if action == Action::Move {
+                let to = views.rows[&V].jump.map(|intent| intent.down());
+                assert_eq!(to, jump, "pressed at {y}");
+            }
+        }
+        assert_eq!(views.rows[&V].press, None, "let go");
+    }
+}
+
+#[test]
+fn a_thumb_grabbed_before_the_program_hears_the_mouse_is_the_view_s_to_its_release() {
+    for (style, x) in [
+        (ScrollerStyle::Legacy, 325.0),
+        (ScrollerStyle::Overlay, 310.0),
+    ] {
+        let mut views = shown(style);
+        on(&mut views, left_over(Action::Down, (x, 70.0), false));
+        // The program starts to track the mouse with the thumb held.
+        let effects = on(&mut views, left_over(Action::Move, (x, 40.0), true));
+        assert!(!reported(&effects), "{style:?}: {effects:?}");
+        assert_eq!(draw_of(&effects).jump, Some(0.5), "{style:?}: dragged");
+        // Its release, and one more that comes late.
+        for _ in 0..2 {
+            let effects = on(&mut views, left_over(Action::Up, (x, 40.0), true));
+            assert!(!reported(&effects), "{style:?}: {effects:?}");
+            assert_eq!(views.rows[&V].press, None, "{style:?}: let go");
+        }
+    }
 }
 
 // ---- a press the program heard ----
@@ -1543,6 +1573,25 @@ fn a_move_with_no_button_lets_go_of_a_press_whose_release_was_lost() {
     on(&mut views, at(Action::Move, Button::None, 100.0));
     assert_eq!(views.rows[&V].press, None);
     assert!(timer(&views, faded).is_some(), "a fade owed");
+}
+
+#[test]
+fn a_thumb_grabbed_after_a_heard_press_lost_its_release_is_the_view_s() {
+    let mut views = legacy();
+    // Heard over the text; its release never comes.
+    let effects = on(&mut views, left_over(Action::Down, (10.0, 10.0), true));
+    assert!(reported(&effects), "{effects:?}");
+    written(&mut views, &effects);
+    // The same button on the thumb: the drag moves the view, and neither it
+    // nor the release is the program's.
+    let effects = on(&mut views, left_over(Action::Down, (325.0, 70.0), true));
+    assert!(!reported(&effects), "{effects:?}");
+    let effects = on(&mut views, left_over(Action::Move, (325.0, 40.0), true));
+    assert!(!reported(&effects), "{effects:?}");
+    assert_eq!(draw_of(&effects).jump, Some(0.5), "dragged");
+    let effects = on(&mut views, left_over(Action::Up, (325.0, 40.0), true));
+    assert!(!reported(&effects), "{effects:?}");
+    assert_eq!(views.rows[&V].press, None, "let go");
 }
 
 #[test]
