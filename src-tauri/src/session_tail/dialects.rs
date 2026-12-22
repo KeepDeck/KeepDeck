@@ -3,7 +3,7 @@
 //! files, no threads, no Tauri.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 // A `TailFormat` enum stood here — Claude, Codex, KimiWire — and each
@@ -73,6 +73,11 @@ pub struct TailWatch {
     /// time of its own gets the first of them as its `next`.
     #[serde(default)]
     pub context: bool,
+    /// Of a context record: held apart from every other and attached under
+    /// this name, inside the `context`. Its row stays there for the watches
+    /// that follow, and nothing gets it as its `next`.
+    #[serde(default)]
+    pub name: Option<String>,
     /// A `calls` record naming another store of the same session: carried
     /// whole on a re-read, not from `since`.
     #[serde(default)]
@@ -108,6 +113,19 @@ pub(super) struct Context {
     pub(super) latest: Option<Value>,
     /// The line just read was one.
     pub(super) just_read: bool,
+    /// The fields of the latest one of each name.
+    named: Map<String, Value>,
+}
+
+impl Context {
+    /// What a call read now travels with.
+    fn attached(&self) -> Option<Value> {
+        if self.named.is_empty() {
+            return self.latest.clone();
+        }
+        let latest = self.latest.as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
+        Some(Value::Object(latest.into_iter().chain(self.named.clone()).collect()))
+    }
 }
 
 /// The payload type a carried record travels under. One name for every
@@ -141,18 +159,23 @@ pub(super) fn watched_events(
     let mut lanes = Vec::new();
     let mut events = Vec::new();
     for (slot, watch) in watches.iter().enumerate() {
-        if lanes.contains(&watch.lane) {
+        let name = watch.name.as_ref().filter(|_| watch.lane == TailLane::Calls && watch.context);
+        if name.is_none() && lanes.contains(&watch.lane) {
             continue;
         }
         let Some(kept) = kept_fields(&value, watch) else {
             continue;
         };
-        lanes.push(watch.lane);
-        if watch.lane == TailLane::Calls && watch.context {
-            *context = Context { latest: Some(Value::Object(kept)), just_read: true };
+        if let Some(name) = name {
+            context.named.insert(name.clone(), Value::Object(kept));
             continue;
         }
-        events.push(carry(&value, watch, slot, kept, context.latest.as_ref()));
+        lanes.push(watch.lane);
+        if watch.lane == TailLane::Calls && watch.context {
+            (context.latest, context.just_read) = (Some(Value::Object(kept)), true);
+            continue;
+        }
+        events.push(carry(&value, watch, slot, kept, context.attached()));
     }
     events
 }
@@ -193,7 +216,7 @@ fn carry(
     watch: &TailWatch,
     slot: usize,
     kept: serde_json::Map<String, Value>,
-    context: Option<&Value>,
+    context: Option<Value>,
 ) -> TailedEvent {
     let mut payload = json!({
         "type": CARRIED_RECORD,
@@ -203,7 +226,7 @@ fn carry(
     });
     if watch.lane == TailLane::Calls {
         if let Some(context) = context {
-            payload["context"] = context.clone();
+            payload["context"] = context;
         }
     }
     TailedEvent {
@@ -496,6 +519,7 @@ mod tests {
             lane,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }
     }

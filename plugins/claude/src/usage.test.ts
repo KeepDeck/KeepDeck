@@ -193,7 +193,7 @@ describe("normalizeClaudeStatusline", () => {
           output: 155_400,
           reasoning: 4_000,
         },
-        tally: { began: 1_793_222_062_165, until: AT },
+        tally: { began: 1_793_222_062_165, until: AT, latest: AT },
       },
       {
         id: "1793222062165:claude-haiku-5-5",
@@ -201,14 +201,14 @@ describe("normalizeClaudeStatusline", () => {
         provider: "anthropic",
         model: "claude-haiku-5-5",
         tokens: { input: 74_878, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 7_011, reasoning: 100 },
-        tally: { began: 1_793_222_062_165, until: AT },
+        tally: { began: 1_793_222_062_165, until: AT, latest: AT },
       },
     ]);
   });
 
   it("tells by when a total was written", () => {
     const at = Date.parse("2026-11-08T20:41:17.000Z");
-    const until = (fields: Record<string, unknown>, event: Record<string, unknown>) =>
+    const written = (fields: Record<string, unknown>, event: Record<string, unknown>) =>
       normalizeClaudeStatusline(
         {
           agent: "claude",
@@ -223,14 +223,38 @@ describe("normalizeClaudeStatusline", () => {
           },
         },
         at + 60_000,
-      )?.calls?.map((call) => call.tally?.until);
+      )?.calls?.map(({ tally }) => [tally?.until, tally?.latest]);
     const next = { next: { timestamp: new Date(at + 2_000).toISOString() } };
-    expect(until({ totalDuration: 6_000 }, next), "when its processes had run so long").toEqual([at + 1_000]);
-    expect(until({ totalDuration: 5_000 }, next), "that is the row before it").toEqual([at]);
-    expect(until({ totalDuration: 4_999 }, next), "they paused: the row after it").toEqual([at + 2_000]);
-    expect(until({}, next), "it does not say how long").toEqual([at + 2_000]);
-    expect(until({}, {}), "nothing after it: the time the host reads it with").toEqual([at + 60_000]);
-    expect(until({}, { next: { timestamp: "not a time" } }), "a row after it without a time").toEqual([undefined]);
+    expect(written({ totalDuration: 6_000 }, next), "when its processes had run so long").toEqual([[at + 1_000, at + 2_000]]);
+    expect(written({ totalDuration: 5_000 }, next), "that is the row before it").toEqual([[at, at + 2_000]]);
+    expect(written({ totalDuration: 6_000 }, {}), "and nothing after it yet").toEqual([[at + 1_000, at + 60_000]]);
+    expect(written({ totalDuration: 4_999 }, next), "they paused: the row after it").toEqual([[at + 2_000, at + 2_000]]);
+    expect(written({}, next), "it does not say how long").toEqual([[at + 2_000, at + 2_000]]);
+    expect(written({}, {}), "nothing after it: the time the host reads it with").toEqual([[at + 60_000, at + 60_000]]);
+    expect(written({}, { next: { timestamp: "not a time" } }), "a row after it without a time").toEqual([[undefined, undefined]]);
+  });
+
+  it("tells how long the processes of a total ran, and when the last one started", () => {
+    const at = "2026-11-08T20:41:17.000Z";
+    const told = (fields: Record<string, unknown>, started: unknown) =>
+      costState({ startTime: 1, modelUsage: { "claude-opus-5-5": OPUS_COUNTS }, ...fields }, { timestamp: at, started })?.calls?.[0]?.tally;
+    const start = { timestamp: "2026-11-08T20:00:00.000Z" };
+    expect(told({ totalDuration: 6_000 }, start)).toMatchObject({ running: 6_000, started: Date.parse(start.timestamp) });
+    expect(told({}, undefined)).toEqual({ began: 1, until: AT, latest: AT });
+    expect(told({ totalDuration: "long" }, { timestamp: "not a time" })).toEqual({ began: 1, until: AT, latest: AT });
+  });
+
+  it("holds the rows that say a process started, and no compaction", () => {
+    const starts = claudeUsageWatches.filter((watch) => watch.name === "started");
+    const held = (hookName: string) => {
+      const row = { type: "attachment", timestamp: "2026-11-08T20:00:00.000Z", attachment: { hookName, stdout: "text" } };
+      return starts.filter((watch) => watchMatches(watch, row)).map((watch) => watchProject(watch, row));
+    };
+    for (const how of ["startup", "resume", "clear", "fork"]) {
+      expect(held(`SessionStart:${how}`), how).toEqual([{ timestamp: "2026-11-08T20:00:00.000Z" }]);
+    }
+    for (const other of ["SessionStart:compact", "SessionStart", "PostToolUse:resume"]) expect(held(other), other).toEqual([]);
+    expect(starts.every((watch) => watch.context && watch.lane === "calls")).toBe(true);
   });
 
   it("splits a cost-state write it does not split itself as all five-minute", () => {

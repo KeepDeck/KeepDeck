@@ -50,6 +50,62 @@
       ],
       "lane": "calls",
       "context": true
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:startup"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:resume"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:clear"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:fork"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
     }
   ]
 }

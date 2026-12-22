@@ -290,8 +290,15 @@ export interface UsageCall {
    * total: an agent that ends writes its last calls and its total in no
    * order. The host counts such a call as held if the total has room for it.
    * Absent, no call dated after the total is in it.
+   *
+   * `running` is how long the processes of the count ran by then, in ms,
+   * `started` the date of the last record before the total that says one of
+   * them started, and `latest` the latest the total can have been written:
+   * `until` can be hours before that. A process that is killed leaves no
+   * total, and by these three the host tells the calls no total will ever
+   * hold. Without `running` it takes them for held.
    */
-  tally?: { began: number; until?: number };
+  tally?: { began: number; until?: number; latest?: number; running?: number; started?: number };
 }
 
 /** What one bridge report normalizes into. `account: null` means the report

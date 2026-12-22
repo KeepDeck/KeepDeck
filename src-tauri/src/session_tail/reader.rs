@@ -254,6 +254,7 @@ mod tests {
             lane: TailLane::Usage,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }]
     }
@@ -320,6 +321,46 @@ mod tests {
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
         write!(file, "{}{}{}", dated("t5"), call("c"), dated("t6")).unwrap();
         assert_eq!(told(drain_file(&path, &mut cursor, &watches, true).0), [row("c", "t5", Some("t6"))]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A row that says how the session was started is one with a date as well.
+    #[test]
+    fn a_named_context_is_attached_beside_the_other_one() {
+        let dir = temp_dir();
+        let path = dir.join("session.jsonl");
+        let started = serde_json::json!({
+            "match": [{ "key": "started" }], "keep": ["timestamp", "started"], "lane": "calls", "context": true, "name": "start"
+        });
+        // Told behind the watch that takes the same row, and before it.
+        for position in [2, 0] {
+            let mut watches = dated_rows_and_calls();
+            watches.insert(position, serde_json::from_value(started.clone()).unwrap());
+            let rows = [
+                "{\"type\":\"call\",\"id\":\"a\"}",
+                "{\"started\":\"new\",\"timestamp\":\"t1\"}",
+                "{\"timestamp\":\"t2\"}",
+                "{\"type\":\"call\",\"id\":\"b\"}",
+                "{\"started\":\"again\",\"timestamp\":\"t3\"}",
+                "{\"type\":\"call\",\"id\":\"c\"}",
+                "",
+            ];
+            fs::write(&path, rows.join("\n")).unwrap();
+            let mut cursor = TailCursor::default();
+            let events = drain_file(&path, &mut cursor, &watches, true).0;
+            let sides: Vec<_> = events.iter().map(|event| (event.payload.get("context"), event.payload.get("next"))).collect();
+            let row = |at: &str, start: &str, on: &str| serde_json::json!({ "timestamp": at, "start": { "timestamp": on, "started": start } });
+            let dated = |at: &str| serde_json::json!({ "timestamp": at });
+            assert_eq!(sides, [(None, Some(&dated("t1"))), (Some(&row("t2", "new", "t1")), Some(&dated("t3"))), (Some(&row("t3", "again", "t3")), None)]);
+            // Read on from there it is still held, and read again it is found
+            // in the file.
+            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(file, "{{\"type\":\"call\",\"id\":\"d\"}}").unwrap();
+            let next = drain_file(&path, &mut cursor, &watches, true).0;
+            let again = drain_file(&path, &mut TailCursor::default(), &watches, true).0;
+            assert_eq!((next.len(), &next[0].payload["context"]), (1, &row("t3", "again", "t3")));
+            assert_eq!(again.last().unwrap().payload["context"], next[0].payload["context"]);
+        }
         fs::remove_dir_all(&dir).ok();
     }
 

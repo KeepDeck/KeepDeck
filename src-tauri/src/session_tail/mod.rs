@@ -690,6 +690,7 @@ mod tests {
             lane: TailLane::Usage,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }]
     }
@@ -701,6 +702,7 @@ mod tests {
             lane,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }
     }

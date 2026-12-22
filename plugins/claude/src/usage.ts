@@ -98,8 +98,21 @@ export const CLAUDE_DATES: TailWatch = {
   context: true,
 };
 
+/**
+ * The latest row that says a process of the session started, held for the count
+ * after it: the hook that ran then names how. Not `compact`: the same process
+ * goes on.
+ */
+const CLAUDE_STARTS: readonly TailWatch[] = ["startup", "resume", "clear", "fork"].map((how) => ({
+  match: [{ key: "attachment.hookName", equals: `SessionStart:${how}` }],
+  keep: ["timestamp"],
+  lane: "calls",
+  context: true,
+  name: "started",
+}));
+
 /** What a pane's tail carries of a transcript, the first match first. */
-export const claudeUsageWatches: readonly TailWatch[] = [CLAUDE_CALLS, CLAUDE_TOTALS, CLAUDE_DATES];
+export const claudeUsageWatches: readonly TailWatch[] = [CLAUDE_CALLS, CLAUDE_TOTALS, CLAUDE_DATES, ...CLAUDE_STARTS];
 
 /** The model claude names on a message it wrote itself — an API error, an
  * interruption — rather than one a model answered: no call was made. */
@@ -212,11 +225,15 @@ function costStateTokens(usage: Record<string, unknown>): CallTokens {
  * claude's running totals out of one `cost-state` row: one per model, the
  * count that began at the row's `startTime` (a session's line of processes —
  * resumed ones continue it, `/clear` starts a new one), dated by the latest
- * row before it. `until` is by when it was written ([`writtenBy`]). The
+ * row before it. `process` is what is told of the one that wrote it. The
  * main loop counts under `claude-opus-5-5[1m]`, a side job
  * under the bare id: one model, so one total.
  */
-export function claudeTotals(record: Record<string, unknown>, dated: Record<string, unknown> | null, until?: number): UsageCall[] {
+export function claudeTotals(
+  record: Record<string, unknown>,
+  dated: Record<string, unknown> | null,
+  process: Omit<NonNullable<UsageCall["tally"]>, "began"> = {},
+): UsageCall[] {
   const began = asFiniteNumber(record.startTime);
   const models = record.modelUsage;
   const at = dated ? dateOf(dated) : undefined;
@@ -235,21 +252,36 @@ export function claudeTotals(record: Record<string, unknown>, dated: Record<stri
     provider: "anthropic",
     model,
     tokens,
-    tally: { began, ...(until !== undefined ? { until } : {}) },
+    tally: { began, ...process },
   }));
 }
 
+/** What a `cost-state` row tells of the process that wrote it, read then. */
+function processOf(carried: CarriedRecord, read: number): Omit<NonNullable<UsageCall["tally"]>, "began"> {
+  const latest = carried.next ? dateOf(carried.next) : read;
+  const until = ranUntil(carried) ?? latest;
+  const running = asFiniteNumber(carried.record.totalDuration);
+  const row = carried.context?.started;
+  const started = isJsonRecord(row) ? dateOf(row) : undefined;
+  return {
+    ...(until !== undefined ? { until } : {}),
+    ...(latest !== undefined ? { latest } : {}),
+    ...(running !== undefined ? { running } : {}),
+    ...(started !== undefined ? { started } : {}),
+  };
+}
+
 /**
- * By when a `cost-state` row was written: an answer dated after the row before
- * it and up to then may be in its counts. claude's processes ran for
- * `totalDuration` since `startTime`; after a pause between two of them that
- * lies too early, mostly before the row before it. Then the dated row after it
- * tells, or, when the file ended there, the time it was `read` with.
+ * The earliest a `cost-state` row can have been written: an answer dated after
+ * the row before it and up to then may be in its counts. claude's processes
+ * ran for `totalDuration` since `startTime`; every pause between two of them
+ * makes that too early. None where it lies before the row before it: then only
+ * the latest is known, the dated row after it or, when the file ended there,
+ * the time it was read with.
  */
-function writtenBy({ record, context, next }: CarriedRecord, read: number): number | undefined {
+function ranUntil({ record, context }: CarriedRecord): number | undefined {
   const written = (asFiniteNumber(record.startTime) ?? Number.NaN) + (asFiniteNumber(record.totalDuration) ?? Number.NaN);
-  if (context && written >= (dateOf(context) ?? Number.NaN)) return written;
-  return next ? dateOf(next) : read;
+  return context && written >= (dateOf(context) ?? Number.NaN) ? written : undefined;
 }
 
 /** The date a row held by [`CLAUDE_DATES`] states, unix ms. */
@@ -314,7 +346,7 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
   if (carried) {
     const calls =
       "modelUsage" in carried.record
-        ? claudeTotals(carried.record, carried.context, writtenBy(carried, at))
+        ? claudeTotals(carried.record, carried.context, processOf(carried, at))
         : claudeCalls(carried);
     return { account: null, pane: null, calls };
   }
