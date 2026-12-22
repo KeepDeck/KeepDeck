@@ -16,9 +16,7 @@ use keepdeck_terminal::infrastructure::{is_block_file_name, is_session_dir_name}
 
 use crate::fs_beneath::{self as fsb, Kind};
 
-use super::{
-    euid, validate_dir, validate_lock, INSTANCE_FORMAT, LOCK_FILE, RUN_PREFIX, STAGING_PREFIX,
-};
+use super::{validate_dir, validate_file, INSTANCE_FORMAT, LOCK_FILE, RUN_PREFIX, STAGING_PREFIX};
 
 /// The outcome of closing one already-owned run while its lock is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,12 +124,12 @@ fn open_private_dir(root_dir: &File, name: &OsStr) -> Option<File> {
 }
 
 fn lock_marker_matches(file: &File, id: &str) -> bool {
-    if validate_lock(file).is_err() {
-        return false;
-    }
     let Ok(meta) = file.metadata() else {
         return false;
     };
+    if validate_file(&meta).is_err() {
+        return false;
+    }
     let mut expected = Vec::with_capacity(INSTANCE_FORMAT.len() + id.len() + 1);
     expected.extend_from_slice(INSTANCE_FORMAT);
     expected.extend_from_slice(id.as_bytes());
@@ -170,11 +168,8 @@ fn verify_block_file(session: &File, name: &OsStr) -> Option<File> {
     }
     let file = fsb::open_at(session, name, libc::O_NONBLOCK).ok()?;
     let meta = file.metadata().ok()?;
-    (meta.file_type().is_file()
-        && meta.uid() == euid()
-        && meta.dev() == stat.dev
-        && meta.ino() == stat.ino)
-        .then_some(file)
+    validate_file(&meta).ok()?;
+    (meta.dev() == stat.dev && meta.ino() == stat.ino).then_some(file)
 }
 
 /// Removes the confirmed blocks of `session`, and nothing else in it.

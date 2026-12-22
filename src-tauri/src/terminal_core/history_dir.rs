@@ -14,7 +14,7 @@
 //! distinguish our leftovers from foreign objects.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -188,9 +188,10 @@ fn validate_dir(dir: &File) -> Result<(), Error> {
     Ok(())
 }
 
-/// The one check of a lock file being ours alone.
-fn validate_lock(file: &File) -> Result<(), Error> {
-    let meta = file.metadata().map_err(Error::Io)?;
+/// The one check of a file here being ours alone, by what it says of itself
+/// open: a lock file, by the codes it is refused with, and each block that
+/// cleanup removes.
+fn validate_file(meta: &Metadata) -> Result<(), Error> {
     if !meta.file_type().is_file() {
         return Err(Error::Refused(Refusal::LockKind));
     }
@@ -218,7 +219,7 @@ fn open_startup_lock(root_dir: &File) -> Result<File, Error> {
     let flags = libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK;
     let mut file = fsb::open_with(root_dir, OsStr::new(STARTUP_LOCK), flags, fsb::FILE_MODE)
         .map_err(map_lock_open)?;
-    validate_lock(&file)?;
+    validate_file(&file.metadata()?)?;
     file.lock().map_err(Error::Io)?;
     let mut contents = Vec::new();
     file.read_to_end(&mut contents).map_err(Error::Io)?;
@@ -235,7 +236,7 @@ fn create_lock_file(dir: &File, id: &str) -> Result<File, Error> {
     let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
     let mut file = fsb::open_with(dir, OsStr::new(LOCK_FILE), flags, fsb::FILE_MODE)
         .map_err(map_lock_open)?;
-    validate_lock(&file)?;
+    validate_file(&file.metadata()?)?;
     match file.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => {
