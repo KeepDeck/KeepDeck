@@ -30,6 +30,7 @@ pub struct Change {
 impl Change {
     fn to(mut finding: Finding, reveal: Option<Hit>, pages: Vec<Page>) -> Change {
         finding.unshown &= reveal.is_none();
+        finding.recounting &= finding.awaiting_pages();
         Change {
             finding,
             reveal,
@@ -55,6 +56,9 @@ pub struct Finding {
     missed: Option<LineNo>,
     /// The zone as last read lacks a line too.
     zone_missed: bool,
+    /// Text it counted took other numbers, and not all the pages asked since
+    /// are answered: its parts may count the same text twice, or not at all.
+    recounting: bool,
     /// The history lost lines ([`History::lost`]).
     lost: bool,
     live: LineNo,
@@ -378,6 +382,7 @@ impl Finding {
             pass,
             missed: None,
             zone_missed: false,
+            recounting: false,
             lost: history.lost,
             live: history.live,
             first: history.first,
@@ -580,7 +585,7 @@ impl Finding {
                 query: self.query.to_string(),
                 count: wire_u32(self.found.count()),
                 current: self.found.place(),
-                scanning: self.pass.as_ref().is_some_and(|pass| pass.first),
+                scanning: self.recounting || self.pass.as_ref().is_some_and(|pass| pass.first),
                 incomplete: self.missed.is_some() || self.zone_missed || self.lost,
             },
         }
@@ -1531,6 +1536,7 @@ impl Finding {
         next.found.current = next.found.current.map(|hit| hit.carried(shifts));
         next.found.window = next.found.window.filter(|window| !stale(window.band));
         next.failed = next.failed.map(|failed| failed.carried(shifts));
+        next.recounting |= shifted.is_some();
         let old_edge = next.found.edge;
         let new_edge = bucket_base(history.live);
         let old_first = next.first;

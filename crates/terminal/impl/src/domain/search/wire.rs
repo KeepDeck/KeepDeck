@@ -43,7 +43,8 @@ pub enum Findings {
         query: String,
         count: u32,
         current: Option<u32>,
-        /// The history is still read: the count grows.
+        /// The history is still read, and the count grows; or a part of it is
+        /// read again after a resize, and the count is not settled.
         scanning: bool,
         /// The count lacks lines that could not be read, or that the history
         /// lost for want of room, whether it still grows or not.
