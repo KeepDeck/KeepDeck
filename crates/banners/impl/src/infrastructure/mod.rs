@@ -5,6 +5,7 @@
 
 mod first_call;
 mod listener;
+mod logged;
 mod question;
 mod registration;
 
@@ -22,9 +23,10 @@ use objc2_user_notifications::{
     UNNotificationSettings, UNUserNotificationCenter,
 };
 
-use crate::domain::{send, Added, Answer, Banner, Center, Permission, QUESTION_LIMIT, READ_LIMIT};
+use crate::domain::{send, Added, Answer, Banner, Center, NotShown, Permission, QUESTION_LIMIT, READ_LIMIT};
 use listener::Listener;
 pub use listener::OnOpen;
+use logged::Logged;
 use question::Question;
 pub use registration::register;
 
@@ -33,19 +35,20 @@ pub use registration::register;
 /// first call would wait for ever.
 static CENTER: OnceLock<Option<SystemCenter>> = OnceLock::new();
 
+/// Beside the center, not in it: that there is none is a reason too.
+static LOGGED: Logged = Logged::new();
+
 // Each of these waits for macOS, and may wait for the person: never call one
 // on the main thread. `on_open` hears the id of each banner opened, and the
 // first caller's, whichever it calls, is kept for the life of the process.
 
 /// Show `banner`, and whether the person was told by it.
 pub fn show(banner: &Banner, on_open: OnOpen) -> bool {
-    match center(on_open) {
-        Some(center) => send(center, banner),
-        None => {
-            log::info!("banners: not shown: this run has no notification center");
-            false
-        }
+    let sent = center(on_open).map_or(Err(NotShown::Unavailable), |center| send(center, banner));
+    if let Some(why) = LOGGED.news(&sent) {
+        log::info!("banners: not shown: {why:?}");
     }
+    sent.is_ok()
 }
 
 /// What macOS allows. The person is asked nothing.
@@ -107,11 +110,7 @@ impl SystemCenter {
 
 impl Center for SystemCenter {
     fn ask(&self, banner: &Banner, limit: Duration) -> Answer {
-        let answer = self.question.ask(banner, limit, request_permission);
-        if answer != Answer::Allowed {
-            log::info!("banners: not shown: {answer:?}");
-        }
-        answer
+        self.question.ask(banner, limit, request_permission)
     }
 
     fn add(&self, banner: &Banner, limit: Duration) -> Added {
@@ -126,10 +125,7 @@ impl Center for SystemCenter {
             .addNotificationRequest_withCompletionHandler(&request(banner), Some(&taken));
         match heard.recv_timeout(limit) {
             Ok(None) => Added::Taken,
-            Ok(Some(error)) => {
-                log::warn!("banners: macOS refused a banner: {error}");
-                Added::Refused
-            }
+            Ok(Some(error)) => Added::Refused { error },
             Err(_) => {
                 log::warn!("banners: macOS has not said whether it took a banner");
                 Added::Silent
@@ -143,10 +139,7 @@ impl Center for SystemCenter {
 fn request_permission(question: Question) {
     let answered = RcBlock::new(move |granted: Bool, error: *mut NSError| {
         never_panicking(|| {
-            question.answered(if granted.as_bool() { Answer::Allowed } else { Answer::Denied });
-            if let Some(error) = said(error) {
-                log::warn!("banners: macOS on the permission: {error}");
-            }
+            question.answered(if granted.as_bool() { Answer::Allowed } else { Answer::Denied { error: said(error) } });
         });
     });
     UNUserNotificationCenter::currentNotificationCenter()
@@ -173,11 +166,11 @@ fn request(banner: &Banner) -> Retained<UNNotificationRequest> {
     UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&banner.id), &content, None)
 }
 
-/// What the error macOS hands a completion handler says; none, if it hands
-/// none.
+/// What the error macOS hands a completion handler says, the same for the
+/// same error; none, if it hands none.
 fn said(error: *mut NSError) -> Option<String> {
     // SAFETY: a completion handler's error: null, or alive while it runs.
-    unsafe { error.as_ref() }.map(|error| format!("{error:?}"))
+    unsafe { error.as_ref() }.map(|error| format!("{} {}: {}", error.domain(), error.code(), error.localizedDescription()))
 }
 
 /// Run what macOS called us for: a panic must not unwind into it.

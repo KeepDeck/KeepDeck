@@ -48,10 +48,11 @@ impl Banner {
 }
 
 /// Whether the app may show banners.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Allowed,
-    Denied,
+    /// No, and what macOS says of it, if anything.
+    Denied { error: Option<String> },
     /// Nobody has answered within the limit.
     Unanswered,
     /// The same banner waits for the answer already, and is the one to show.
@@ -70,7 +71,7 @@ pub enum Request {
 }
 
 /// What a banner that comes to the question does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrival {
     /// Makes the request, and waits for its answer.
     Asks,
@@ -95,12 +96,25 @@ pub fn arrival<'a>(request: Request, waiting: impl IntoIterator<Item = &'a Banne
 }
 
 /// What became of a banner handed over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Added {
     Taken,
-    Refused,
+    /// And what macOS says of it.
+    Refused { error: String },
     /// Handed over, and nothing was heard of it within the limit.
     Silent,
+}
+
+/// Why the person was not told by a banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotShown {
+    /// This run shows none.
+    Unavailable,
+    Denied { error: Option<String> },
+    Unanswered,
+    /// The same banner waits already.
+    Copy,
+    Refused { error: String },
 }
 
 /// Where banners go. Both calls wait for their answer, no longer than `limit`.
@@ -113,16 +127,18 @@ pub trait Center {
     fn add(&self, banner: &Banner, limit: Duration) -> Added;
 }
 
-/// Tell the person by `banner`, and whether they were told. Without a
+/// Tell the person by `banner`, or why they were not told. Without a
 /// permission nothing is handed over. One handed over and not refused counts
 /// as told: told again, it could show twice.
-pub fn send(center: &impl Center, banner: &Banner) -> bool {
+pub fn send(center: &impl Center, banner: &Banner) -> Result<(), NotShown> {
     match center.ask(banner, QUESTION_LIMIT) {
         Answer::Allowed => match center.add(banner, ADD_LIMIT) {
-            Added::Taken | Added::Silent => true,
-            Added::Refused => false,
+            Added::Taken | Added::Silent => Ok(()),
+            Added::Refused { error } => Err(NotShown::Refused { error }),
         },
-        Answer::Denied | Answer::Unanswered | Answer::Copy => false,
+        Answer::Denied { error } => Err(NotShown::Denied { error }),
+        Answer::Unanswered => Err(NotShown::Unanswered),
+        Answer::Copy => Err(NotShown::Copy),
     }
 }
 

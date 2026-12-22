@@ -12,13 +12,13 @@ struct Fake {
 impl Center for Fake {
     fn ask(&self, _banner: &Banner, limit: Duration) -> Answer {
         assert_eq!(limit, QUESTION_LIMIT);
-        self.answer
+        self.answer.clone()
     }
 
     fn add(&self, banner: &Banner, limit: Duration) -> Added {
         assert_eq!(limit, ADD_LIMIT);
         self.handed.borrow_mut().push(banner.clone());
-        self.added
+        self.added.clone()
     }
 }
 
@@ -26,8 +26,8 @@ fn banner(id: &str, tag: Option<&str>, body: &str) -> Banner {
     Banner { id: id.into(), title: "Review".into(), body: Some(body.into()), tag: tag.map(Into::into) }
 }
 
-/// Whether the person was told, and how many banners were handed over.
-fn sent(answer: Answer, added: Added) -> (bool, usize) {
+/// Whether the person was told or why not, and how many banners were handed over.
+fn sent(answer: Answer, added: Added) -> (Result<(), NotShown>, usize) {
     let banner = banner("b-1", Some("task-7"), "task-7 waits");
     let center = Fake { answer, added, handed: RefCell::default() };
     let told = send(&center, &banner);
@@ -38,16 +38,18 @@ fn sent(answer: Answer, added: Added) -> (bool, usize) {
 
 #[test]
 fn a_banner_allowed_is_handed_over_once_and_told_unless_refused() {
-    assert_eq!(sent(Answer::Allowed, Added::Taken), (true, 1));
-    assert_eq!(sent(Answer::Allowed, Added::Silent), (true, 1), "no answer is no refusal");
-    assert_eq!(sent(Answer::Allowed, Added::Refused), (false, 1));
+    assert_eq!(sent(Answer::Allowed, Added::Taken), (Ok(()), 1));
+    assert_eq!(sent(Answer::Allowed, Added::Silent), (Ok(()), 1), "no answer is no refusal");
+    let error = "no room".to_string();
+    assert_eq!(sent(Answer::Allowed, Added::Refused { error: error.clone() }), (Err(NotShown::Refused { error }), 1));
 }
 
 #[test]
 fn a_banner_not_allowed_is_never_handed_over() {
-    assert_eq!(sent(Answer::Denied, Added::Taken), (false, 0));
-    assert_eq!(sent(Answer::Unanswered, Added::Taken), (false, 0));
-    assert_eq!(sent(Answer::Copy, Added::Taken), (false, 0));
+    let error = Some("not allowed".to_string());
+    assert_eq!(sent(Answer::Denied { error: error.clone() }, Added::Taken), (Err(NotShown::Denied { error }), 0));
+    assert_eq!(sent(Answer::Unanswered, Added::Taken), (Err(NotShown::Unanswered), 0));
+    assert_eq!(sent(Answer::Copy, Added::Taken), (Err(NotShown::Copy), 0));
 }
 
 #[test]

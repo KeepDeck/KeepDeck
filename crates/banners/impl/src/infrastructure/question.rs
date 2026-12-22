@@ -85,7 +85,7 @@ impl Question {
         asked.open_until = None;
         for waiting in asked.waiting.drain(..) {
             // One whose limit has just passed hears nothing any more.
-            let _ = waiting.tell.send(answer);
+            let _ = waiting.tell.send(answer.clone());
         }
     }
 

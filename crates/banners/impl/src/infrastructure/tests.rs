@@ -59,6 +59,19 @@ fn what_macos_allows_is_told_by_its_status() {
 }
 
 #[test]
+fn what_an_error_says_is_the_same_for_the_same_error() {
+    let error = || {
+        // SAFETY: no values are handed over with it.
+        unsafe { NSError::errorWithDomain_code_userInfo(&NSString::from_str("UNErrorDomain"), 1, None) }
+    };
+    let says = |error: &NSError| said(std::ptr::from_ref(error).cast_mut());
+    let first = says(&error()).expect("an error says something");
+    assert!(first.starts_with("UNErrorDomain 1: "), "{first}");
+    assert_eq!(says(&error()), Some(first));
+    assert_eq!(said(std::ptr::null_mut()), None);
+}
+
+#[test]
 fn a_center_macos_refuses_is_none_and_the_process_lives() {
     if is_copy() {
         assert_eq!(first_call::call(), Err(NoCenter::Refused));

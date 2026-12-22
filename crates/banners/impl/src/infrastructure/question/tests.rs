@@ -27,7 +27,7 @@ fn until_waiting(question: &Question, count: usize) {
 
 #[test]
 fn whoever_asks_while_a_request_is_open_joins_it_and_all_hear_its_answer() {
-    for answer in [Answer::Allowed, Answer::Denied] {
+    for answer in [Answer::Allowed, Answer::Denied { error: None }] {
         let question = Question::default();
         let (made, requests) = mpsc::channel();
         thread::scope(|scope| {
@@ -38,7 +38,7 @@ fn whoever_asks_while_a_request_is_open_joins_it_and_all_hear_its_answer() {
                 scope.spawn(move || question.ask(&banner(id), LONG, no_request))
             });
             until_waiting(&question, 3);
-            open.answered(answer);
+            open.answered(answer.clone());
             assert_eq!(first.join().expect("the first"), answer);
             for one in joined {
                 assert_eq!(one.join().expect("one that joined"), answer);
