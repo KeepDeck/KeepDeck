@@ -1229,6 +1229,59 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
     assert!(looks_again(inbound), "the release's look");
 }
 
+/// A write started once the overload is overdue, as it alone brings what waits
+/// back within the allowance, asks for a look at once, as a cut may be left to
+/// make: not at its answer, at output to come or at the interval's end.
+#[test]
+fn a_write_started_once_overdue_asks_for_a_look_at_once() {
+    let mut waiting = history_closed(0);
+    let WriteWaiting {
+        feeder, inbound, ..
+    } = &mut waiting;
+    past_the_allowance_by_less_than_the_oldest(feeder);
+    assert!(!look(feeder, inbound), "no slot for the write");
+    a_write_at_the_head(&mut waiting);
+    let WriteWaiting {
+        feeder,
+        inbound,
+        held,
+        woken,
+        ..
+    } = &mut waiting;
+    // The overload is overdue, and the look that asks for is had: the write
+    // waits on where it did, and no look is left to come.
+    every_wait_passes(feeder);
+    assert!(!look(feeder, inbound), "still no slot");
+    assert!(inbound.try_recv().is_err(), "no look posted");
+    assert!(feeder.window_output_deadline().is_none(), "nor put off");
+
+    // A slot let go wakes A's write, which goes out in the wake's own turn.
+    drop(held.remove(0));
+    assert!(
+        woken.try_recv().is_err(),
+        "the other's request waits behind"
+    );
+    woken_alone(feeder, inbound);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "the write out, its answer not taken, not {:?}",
+        feeder.spilling.phase()
+    );
+    // An overload that had ended would have begun anew, with a wait to pass.
+    assert!(feeder.window.timers.next().is_none(), "overdue all along");
+    let screen = feeder.screen.as_ref().expect("the screen");
+    assert_eq!(screen.view().first(), LineNo(0), "nothing cut");
+    assert!(
+        body_holding(&screen.window_facts(WINDOW_ROWS), LineNo(0)).is_some(),
+        "nothing released"
+    );
+    assert!(
+        feeder.window_output_deadline().is_none(),
+        "no interval to wait"
+    );
+    assert!(looks_again(inbound), "the look the start asks for");
+}
+
 /// An overload begun behind the policy's back, on a history within its
 /// allowance: the next look at the facts ends it, so its timer tells whether
 /// there was one.
@@ -1562,6 +1615,39 @@ fn noise_held(feeder: &mut Feeder, pieces: usize) {
         feeder.handle(printed(noise(6_000 + piece * 128, 128, &mut seed)));
     }
     packed_here(feeder);
+}
+
+/// [`noise`] in A's history, empty before, each block [`packed_here`], until
+/// what waits outside the window is over the allowance, and by no more than
+/// the oldest body takes: its write alone brings the rest back within it.
+fn past_the_allowance_by_less_than_the_oldest(feeder: &mut Feeder) {
+    // The lines of one block.
+    const BLOCK: usize = 32;
+    feeder.handle(Inbound::HistoryLimit(2_000_000));
+    let mut seed = NOISE_SEED;
+    // The first line is longer than any other, and so the oldest body larger:
+    // the one that crosses the allowance takes less, however each packs.
+    let mut longer = noise(0, 1, &mut seed);
+    longer.truncate(1_000);
+    feeder.handle(printed(longer));
+    for block in 0..400 {
+        feeder.handle(printed(noise(block * BLOCK, BLOCK, &mut seed)));
+        packed_here(feeder);
+        let screen = feeder.screen.as_ref().expect("the screen");
+        let facts = screen.window_facts(WINDOW_ROWS);
+        let oldest = body_holding(&facts, LineNo(0));
+        let bytes = facts.bodies.iter().find(|body| Some(body.id) == oldest);
+        let bytes = bytes.map_or(0, |body| body.bytes);
+        let memory = Facts::from_vt(facts).memory().expect("the tail is known");
+        if memory.over_limit() {
+            assert!(
+                memory.waiting() - bytes <= memory.limit,
+                "the oldest body, of {bytes} bytes, is enough: {memory:?}"
+            );
+            return;
+        }
+    }
+    panic!("the allowance is never crossed");
 }
 
 /// A write the budget woke whose turn cuts the history instead — the
