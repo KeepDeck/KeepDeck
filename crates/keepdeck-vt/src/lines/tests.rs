@@ -15,7 +15,7 @@ use super::{
 };
 use crate::record::prepare_spill;
 use crate::record::GeometryLine;
-use crate::{Cell, Palette, Row, Setup, TermColor, VtEmulator};
+use crate::{Cell, CellFlags, Palette, Row, Setup, TermColor, VtEmulator};
 
 mod restore;
 pub(crate) use restore::{assert_restored, with_background};
@@ -857,12 +857,18 @@ fn the_open_line_is_split_at_256_rows() {
 const LAST_BLOCK: (u64, usize) = (9728, 256);
 
 fn v_lines(short_lines: usize, x_count: usize) -> Vec<u8> {
-    let mut lines = Vec::with_capacity(short_lines + 1 + 24);
+    v_lines_after(short_lines, x_count, &[])
+}
+
+/// The same with the lines `between` the long one and `v00`.
+fn v_lines_after(short_lines: usize, x_count: usize, between: &[&str]) -> Vec<u8> {
+    let mut lines = Vec::with_capacity(short_lines + 1 + between.len() + 24);
     lines.push("FIRST".to_string());
     for number in 1..short_lines {
         lines.push(format!("line {number}"));
     }
     lines.push("x".repeat(x_count));
+    lines.extend(between.iter().map(|line| line.to_string()));
     for v in 0..24 {
         lines.push(format!("v{v:02}"));
     }
@@ -1027,6 +1033,188 @@ fn the_last_block_grows_cold_without_prior_reads() {
         em.resize(80, 25);
         assert_last_block_after_growth(&mut em, &format!("{state:?} cold"), 2720, 10_016);
     }
+}
+
+/// How the block that holds the long line is kept.
+#[derive(Clone, Copy, Debug)]
+enum Kept {
+    Closed,
+    Packed,
+    Recorded,
+}
+
+/// 160×24 over a full history that ends in `x` 2720 times, 17 rows, then
+/// the lines `between` it and `v00`; the saved cursor is on `v05`.
+fn full_history(kept: Kept, between: &[&str]) -> VtEmulator {
+    let bytes = v_lines_after(9983 - between.len(), 2720, between);
+    let mut em = emulator(160, 24, 10_000, &bytes);
+    feed(&mut em, b"\x1b[6;3H\x1b7\x1b[24;4H");
+    match kept {
+        Kept::Closed => {}
+        Kept::Packed => {
+            let spill = packed_last_block(&mut em, spill_reserve(70));
+            assert_eq!(em.cancel_spill(spill), Finished::Cancelled);
+        }
+        Kept::Recorded => {
+            let spill = packed_last_block(&mut em, spill_reserve(71));
+            let receipt = prepare_spill(&spill).expect("prepared spill").confirm();
+            assert_eq!(em.finish_spill(receipt), Finished::Accepted);
+        }
+    }
+    em.resize(80, 24);
+    em
+}
+
+/// Each line with an `x` in it: its number and its text.
+fn x_lines(em: &mut VtEmulator) -> Vec<(u64, String)> {
+    lines(em)
+        .into_iter()
+        .filter(|(_, text)| text.contains('x'))
+        .collect()
+}
+
+/// The number of the line `v00` is on.
+fn v00(em: &VtEmulator) -> u64 {
+    let view = em.view();
+    let start = view.visible_start();
+    let mut rows = view.rows(start..view.held());
+    rows.find(|shown| texts(&[shown.row.clone().into_owned()]) == ["v00"])
+        .map(|shown| shown.id.line.0)
+        .expect("v00 is on the screen")
+}
+
+#[test]
+fn a_height_that_comes_back_gives_the_long_line_its_tail_and_the_numbers_theirs() {
+    const CYCLES: [&[usize]; 3] = [&[25, 24], &[26, 24], &[25, 26, 25, 24]];
+    for kept in [Kept::Closed, Kept::Packed, Kept::Recorded] {
+        let betweens: [&[&str]; 2] = [&[], &["short"]];
+        for between in betweens {
+            let mut em = full_history(kept, between);
+            // Rows the screen gains come from below the long line first.
+            let long = 9983 - between.len() as u64;
+            let whole = (long, "x".repeat(2720));
+            assert_eq!(v00(&em), 9984);
+            assert_eq!(em.view().visible_start(), 10_017);
+
+            for height in CYCLES.concat() {
+                let what = format!("{kept:?}, {between:?} between, {height} rows");
+                em.resize(80, height);
+                assert_eq!(em.check(0), Ok(0), "{what}: no line left");
+                let gained = height - 24;
+                let below = gained.min(between.len());
+                let tail = gained - below;
+                let view = em.view();
+                assert_eq!(view.first(), LineNo(0), "{what}");
+                assert_eq!(view.visible_start(), 10_017 - gained, "{what}");
+                assert_eq!((view.cursor().row, view.cursor().col), (height - 1, 3));
+                let screen: Vec<Row> = view
+                    .rows(view.visible_start()..view.held())
+                    .map(|shown| shown.row.into_owned())
+                    .collect();
+                let mut expected = vec!["x".repeat(80); tail];
+                let short = &between[between.len() - below..];
+                expected.extend(short.iter().map(|line| line.to_string()));
+                expected.extend((0..24).map(|v| format!("v{v:02}")));
+                assert_eq!(texts(&screen), expected, "{what}");
+                assert_eq!(scan_counts(&mut em), (true, 2720), "{what}");
+                // The tail on the screen is a line of its own, numbered past
+                // every line the history held.
+                let after_tail = 9985 + between.len() as u64;
+                assert_eq!(
+                    v00(&em),
+                    if tail == 0 { 9984 } else { after_tail },
+                    "{what}"
+                );
+                if tail == 0 {
+                    assert_eq!(x_lines(&mut em), [whole.clone()], "{what}: one line");
+                }
+            }
+
+            feed(&mut em, b"\x1b8");
+            let cursor = em.view().cursor();
+            assert_eq!((cursor.row, cursor.col), (5, 2), "saved on v05");
+            feed(&mut em, b"\x1b[24;4H");
+            em.resize(160, 24);
+            assert_eq!(em.check(0), Ok(0), "no line left at the first width");
+            assert_eq!(em.view().visible_start(), 10_000);
+            assert_eq!(x_lines(&mut em), [whole]);
+        }
+    }
+}
+
+#[test]
+fn a_long_line_whole_again_counts_the_rows_it_arrived_in_through_the_next_resize() {
+    let mut em = full_history(Kept::Closed, &[]);
+    em.resize(80, 26);
+    em.resize(80, 24);
+    // Taken off the store whole and laid out again, it takes 28 rows.
+    feed(&mut em, b"\x1b[H");
+    em.resize(100, 30);
+    assert_eq!(em.check(0), Ok(0), "no line left");
+    assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
+}
+
+#[test]
+fn a_changed_tail_of_the_long_line_keeps_its_change_beside_it() {
+    let bold = |cell: &Cell| cell.flags().contains(CellFlags::BOLD);
+    // The changed row of the two on the screen, and what is written there.
+    for (row, written, letter) in [(2, "Y", 'Y'), (1, "Y", 'Y'), (2, "\x1b[1mx\x1b[m", 'x')] {
+        let what = format!("{written:?} on row {row}");
+        let mut em = full_history(Kept::Closed, &[]);
+        em.resize(80, 26);
+        feed(
+            &mut em,
+            format!("\x1b[{row};10H{written}\x1b[26;4H").as_bytes(),
+        );
+
+        em.resize(80, 25);
+        assert_eq!(em.check(0), Ok(0), "{what}: no line left yet");
+        em.resize(80, 24);
+        // The changed tail is a line of its own, and its row more is paid.
+        assert_eq!(em.check(0), Ok(1), "{what}: one old line left");
+        assert_eq!(em.view().visible_start(), 10_016, "{what}");
+        assert_eq!(v00(&em), 9985, "{what}");
+        let kept = if row == 2 { 2640 } else { 2560 };
+        let mut tail = "x".repeat(2720 - kept);
+        tail.replace_range(9..10, &letter.to_string());
+        assert_eq!(
+            x_lines(&mut em),
+            [(9983, "x".repeat(kept)), (9984, tail)],
+            "{what}"
+        );
+        let view = em.view();
+        let at = 10_016 - (2720 - kept) / 80;
+        let changed = view.rows(at..at + 1).next().expect("the changed row").row;
+        let cell = &changed.cells()[9];
+        assert_eq!((cell.base(), bold(cell)), (letter, letter == 'x'), "{what}");
+    }
+
+    // The same letter written again changes nothing.
+    let mut em = full_history(Kept::Closed, &[]);
+    em.resize(80, 26);
+    feed(&mut em, b"\x1b[2;10Hx\x1b[26;4H");
+    em.resize(80, 25);
+    em.resize(80, 24);
+    assert_eq!(em.check(0), Ok(0), "no line left");
+    assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
+}
+
+#[test]
+fn output_that_moves_the_tail_above_the_screen_drops_no_old_line_for_it() {
+    let mut em = full_history(Kept::Closed, &[]);
+    em.resize(80, 26);
+    // One row of the tail leaves the screen: it takes the place in the limit
+    // that the long line's part in the history does not.
+    feed(&mut em, b"\r\n");
+    assert_eq!(em.check(0), Ok(0), "no line left");
+    assert_eq!(scan_counts(&mut em), (true, 2720));
+
+    // The other leaves by the height: both come back at once.
+    em.resize(80, 25);
+    assert_eq!(em.check(0), Ok(0), "no line left");
+    assert_eq!(em.view().visible_start(), 10_017);
+    assert_eq!(v00(&em), 9984);
+    assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
 }
 
 /// The sequence of VT calls `draw` makes on the Follow/Bottom path, with

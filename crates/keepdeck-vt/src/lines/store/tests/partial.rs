@@ -3,9 +3,19 @@ use super::{assert_same_rows, cached, line_texts, pair_store, scanned, SPILL};
 use crate::lines::block::tests::{closed_bytes, packed_bytes, plain_headers, recorded_of};
 use crate::lines::pack::{Source, Unpacked};
 use crate::lines::tests::{pack_all, printed};
-use crate::lines::{pack, LineStore};
+use crate::lines::{pack, LineStore, Pulled};
 use crate::record::prepare_spill;
 use crate::{Finished, Row};
+
+/// Takes the newest line's last row and writes its prefix at once, as the
+/// next change of the store would: what the limit counts does not change.
+pub(super) fn split_and_seal(store: &mut LineStore) -> Pulled {
+    let tail = store.split_last(1).expect("a valid item boundary");
+    let counted = store.arrival();
+    assert!(store.resolve_clip(), "the prefix is written");
+    assert_eq!(store.arrival(), counted, "the limit counts the same rows");
+    tail
+}
 
 #[test]
 fn split_last_keeps_head_and_returns_tail_in_each_state() {
@@ -20,7 +30,7 @@ fn split_last_keeps_head_and_returns_tail_in_each_state() {
             _ => confirm_record(&mut store),
         }
         assert_eq!(store.blocks[0].rows(0), 3);
-        let tail = store.split_last(1).expect("a valid item boundary");
+        let tail = split_and_seal(&mut store);
         assert_eq!(tail.number, 1);
         assert_eq!(tail.rows.len(), 1);
         assert!(tail.arrival.is_none());
@@ -52,7 +62,7 @@ fn split_last_keeps_the_remainder_before_the_new_prefix() {
             1 => pack_all(&mut store),
             _ => confirm_record(&mut store),
         }
-        let tail = store.split_last(1).expect("a valid item boundary");
+        let tail = split_and_seal(&mut store);
         assert_eq!(tail.number, 2);
         assert_eq!(tail.rows.len(), 1);
         assert!(tail.arrival.is_none());
@@ -75,7 +85,7 @@ fn split_last_splits_open_blocks_and_leaves_invalid_boundaries_to_pull() {
     let rows = printed(b"abcdefghij", 4, 20);
     let mut open = LineStore::new(usize::MAX, 4);
     open.push(&rows, 0, Some(5));
-    let tail = open.split_last(1).expect("a valid open item boundary");
+    let tail = split_and_seal(&mut open);
     assert_eq!(tail.number, 1);
     assert_eq!(tail.rows.len(), 1);
     assert!(tail.arrival.is_none());
@@ -161,7 +171,7 @@ fn pending_pack_job_on_live_remainder_keeps_head_and_neighbor_lines() {
     let mut store = two_line_store();
     let old_made = store.blocks[0].made;
     let job = store.take_pack_job().expect("the closed source is offered");
-    let tail = store.split_last(1).expect("a valid item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
     assert_live_remainder(&store, old_made);
     assert!(closed_bytes(&store.blocks[0]).is_some());
@@ -187,7 +197,7 @@ fn pending_spill_job_on_live_remainder_is_accepted_without_expanding_the_source(
         .take_spill_job(SPILL, 0)
         .expect("the packed source is offered");
     let receipt = prepare_spill(&job).expect("prepared spill").confirm();
-    let tail = store.split_last(1).expect("a valid item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
     assert_live_remainder(&store, old_made);
     assert!(
@@ -218,7 +228,7 @@ fn pack_job_after_last_held_source_line_leaves_the_new_head_unchanged() {
     let old_made = store.blocks[0].made;
     let job = store.take_pack_job().expect("the closed source is offered");
     let packed = pack(&job);
-    let tail = store.split_last(1).expect("a valid item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
     let made = store.blocks[0].made;
     assert_ne!(made, old_made);
@@ -260,7 +270,7 @@ fn late_spill_after_last_held_source_line_is_stale_and_leaves_the_new_head() {
             .take_spill_job(SPILL, 0)
             .expect("the packed source is offered");
         let receipt = prepare_spill(&job).expect("prepared spill").confirm();
-        let tail = store.split_last(1).expect("a valid item boundary");
+        let tail = split_and_seal(&mut store);
         assert_eq!(
             (tail.number, tail.rows.len(), tail.arrival),
             (front as u64 + 1, 1, None)

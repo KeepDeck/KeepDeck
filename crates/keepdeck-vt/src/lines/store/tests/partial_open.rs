@@ -1,3 +1,4 @@
+use super::partial::split_and_seal;
 use super::{line_bytes, line_texts, scanned};
 use crate::lines::pack::Source;
 use crate::lines::tests::{printed, texts};
@@ -65,7 +66,7 @@ fn open_split_after_eviction_keeps_one_line_and_next_push_stays_in_the_block() {
         _ => panic!("an open block"),
     };
 
-    let tail = store.split_last(1).expect("a valid open item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];
@@ -149,7 +150,7 @@ fn open_split_preserves_the_remaining_neighbor_before_the_tail() {
     let before_hash = store.blocks[0].hash(1);
     let before_bytes = line_bytes(&store.blocks[0], 1);
 
-    let tail = store.split_last(1).expect("a valid open item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (3, 1, None));
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];
@@ -208,7 +209,7 @@ fn open_split_keeps_a_link_style_crossing_the_cut_without_new_palette_entries() 
     assert_eq!(before.0, "abcdefghij");
     assert_eq!(before.1, [0, 10, 0], "the link style crosses k = 8");
 
-    let tail = store.split_last(1).expect("a valid open item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
     assert_eq!(store.blocks.len(), 1);
     let block = &store.blocks[0];
@@ -302,7 +303,7 @@ fn open_split_preserves_both_cell_colors_in_the_head() {
 
     let mut store = LineStore::new(usize::MAX, 4);
     store.push(&rows, 0, Some(5));
-    let tail = store.split_last(1).expect("a valid open item boundary");
+    let tail = split_and_seal(&mut store);
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (1, 1, None));
     let tail_text: String = tail.rows[0]
         .cells()

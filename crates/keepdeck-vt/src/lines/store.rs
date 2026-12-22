@@ -161,10 +161,10 @@ pub(crate) struct LineStore {
     cut: bool,
     /// The lines ED3 or RIS set aside until the frame closes.
     pending: Option<Pending>,
-    /// The deferred prefix boundary and its trailing empty cells of the
-    /// newest held line while its tail has been returned and its original
-    /// shape, arrival, bytes and serial stand; reading sees its prefix, and
-    /// a change seals it first.
+    /// The deferred prefix boundary of the newest held line while its tail
+    /// is on the screen and its original shape, arrival, bytes and serial
+    /// stand: reading and the limit see its prefix, a resize moves the
+    /// boundary, and any other change seals it first.
     clip: Option<Clip>,
     /// The head Simple record's rows trimmed while laid out narrower than its
     /// `max_cells`, deferred until its forms are loaded.
@@ -218,8 +218,7 @@ fn count_shapes(shapes: &[Shape], indices: Range<usize>, width: usize) -> u64 {
         .sum()
 }
 
-/// The history ED3 or RIS set aside: matched to the reprint when the frame
-/// closes.
+/// Where the newest held line is divided between the history and the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Clip {
     /// The physical cell boundary `k` of the newest held line.
@@ -227,8 +226,13 @@ struct Clip {
     /// The empty cells immediately before `k` at the end of its last row,
     /// capped by the width its block is laid out at, where it was cut.
     free: u32,
+    /// The rows the line arrived in that its part before `k` does not take:
+    /// the limit counts them with the tail on the screen, if at all.
+    owed: u32,
 }
 
+/// The history ED3 or RIS set aside: matched to the reprint when the frame
+/// closes.
 struct Pending {
     blocks: VecDeque<Block>,
     /// Every pending number is below it: the ring's first line's number
@@ -246,6 +250,15 @@ pub(crate) struct Pulled {
     pub(crate) rows: Vec<Row>,
     /// Its arrival rows when it is a whole line; a split tail has none.
     pub(crate) arrival: Option<u32>,
+}
+
+/// How much of the newest held line's tail came back to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Returned {
+    /// Its first rows: the rest is on the screen still.
+    Part,
+    /// All of it: line `number` is whole again.
+    Whole { number: u64 },
 }
 
 /// What closing a frame did.
@@ -323,9 +336,10 @@ impl LineStore {
         self.limit = limit;
     }
 
-    /// The held lines' rows at the widths they arrived at.
+    /// The held lines' rows at the widths they arrived at, which the limit
+    /// counts: of a line divided at a boundary, those before it.
     pub(crate) fn arrival(&self) -> u64 {
-        self.arrival
+        self.arrival - self.clip.map_or(0, |clip| u64::from(clip.owed))
     }
 
     pub(crate) fn lines(&self) -> usize {
@@ -435,10 +449,10 @@ impl LineStore {
     /// no stored line is left.
     pub(crate) fn fit(&mut self, open: usize) -> usize {
         let limit = self.limit as u64;
-        while self.arrival + open as u64 > limit && self.lines > 0 {
+        while self.arrival() + open as u64 > limit && self.lines > 0 {
             self.evict();
         }
-        let over = (self.arrival + open as u64).saturating_sub(limit) as usize;
+        let over = (self.arrival() + open as u64).saturating_sub(limit) as usize;
         if over > 0 {
             self.cut = true;
         }
@@ -1515,7 +1529,7 @@ impl LineStore {
             }
         }
         if let Some(clip) = self.clip {
-            let Clip { k, free } = clip;
+            let Clip { k, free, owed } = clip;
             let last = self
                 .blocks
                 .back()
@@ -1559,6 +1573,13 @@ impl LineStore {
                 return Err(format!(
                     "the deferred prefix {k} is not on a row at width {}",
                     last.laid
+                ));
+            }
+            let arrival = last.arrival(index);
+            let head = arrival.min(k.div_ceil(u32::from(shape.width())));
+            if owed != arrival - head {
+                return Err(format!(
+                    "the deferred prefix {k} owes {owed} of {arrival} rows and counts {head}"
                 ));
             }
             let rows = count_line(shape, k, None, index, last.laid);

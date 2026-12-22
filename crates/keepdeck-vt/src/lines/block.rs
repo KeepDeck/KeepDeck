@@ -541,12 +541,12 @@ impl Block {
         }
     }
 
-    /// Sets the newest held line's displayed rows after its tail has left,
-    /// adjusting the block's row sum and dropping its other-width count.
+    /// Sets the newest held line's displayed rows after a part of its tail
+    /// has left or come back, adjusting the block's row sum and dropping its
+    /// other-width count.
     pub(super) fn set_last_rows(&mut self, rows: u32) {
         let index = self.end - 1;
         let before = self.rows(index);
-        debug_assert!(rows <= before);
         match &mut self.content {
             Content::Plain { headers, .. } => headers[index].rows = rows,
             Content::Recorded { held, .. } => held.lay(index, self.laid, &[rows]),

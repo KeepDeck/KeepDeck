@@ -13,8 +13,8 @@ use super::{exact_store, Screen};
 use crate::lines::{
     given_len, Closed, Finished, HeldPart, HeldRecords, LineStore, LineText, Need,
     ProtectedTail, Pulled, ReadAvailability, ReadJob, ReadKind, ReadFinish, ReadOutcome, Receipt,
-    Refusal, Reserve, Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary, WindowFacts,
-    WindowOutcome, WindowSignal, WindowWriteState, PIECE,
+    Refusal, Reserve, Returned, Scratch, SpillJob, SpillOutcome, WindowAction, WindowBoundary,
+    WindowFacts, WindowOutcome, WindowSignal, WindowWriteState, PIECE,
 };
 use crate::record::{GeometryDone, ReadDone};
 use crate::{
@@ -69,7 +69,7 @@ impl Screen {
         };
         loop {
             let history = self.ring.history();
-            let end = (1..=history.min(PIECE)).find(|&row| !self.ring.lines[row].wrapped());
+            let end = self.ring.first_line_end(history.min(PIECE));
             let n = match end {
                 Some(n) => n,
                 None if history >= PIECE => PIECE,
@@ -352,19 +352,43 @@ impl Screen {
         (arrivals, count)
     }
 
-    /// After a resize: the store lays its lines out at the new width and the
-    /// lines above the screen go back to it; `saved`, a ring index, moves up
-    /// with the ring. Lines whose record that takes are laid out when it is
-    /// read.
+    /// After a resize: the store lays its lines out at the new width, the
+    /// tail it gave comes back to its line, and the lines above the screen go
+    /// back to it; `saved`, a ring index, moves up with the ring. Lines whose
+    /// record that takes are laid out when it is read.
     pub(super) fn push_back(&mut self, arrivals: &[Arrival], saved: &mut usize) {
         let Some(store) = &mut self.store else {
             return;
         };
         let _ = store.set_width(self.cols);
         let before = self.ring.history();
+        self.return_tail();
         self.settle(arrivals);
         let gone = before - self.ring.history();
         *saved = saved.saturating_sub(gone);
+    }
+
+    /// The first ring line's rows above the screen go back into the stored
+    /// line a taller screen took them from, if they are still what it gave
+    /// (`LineStore::return_tail`). Once that line is whole again, the lines
+    /// after it take the numbers that follow it.
+    fn return_tail(&mut self) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let history = self.ring.history();
+        let end = self.ring.first_line_end(history);
+        let n = end.unwrap_or(history);
+        let rows = &self.ring.lines.make_contiguous()[..n];
+        let Some(returned) = store.return_tail(rows, end.is_some()) else {
+            return;
+        };
+        self.ring.lines.drain(..n);
+        self.departed.add(n);
+        if let Returned::Whole { number } = returned {
+            self.base = number + 1;
+        }
+        self.renumbered = true;
     }
 
     // --- Numbers --------------------------------------------------------------

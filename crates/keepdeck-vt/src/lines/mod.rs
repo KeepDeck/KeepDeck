@@ -37,7 +37,7 @@ pub use line::{Cluster, GeometryLine, LineText};
 pub use pack::{pack, PackJob, PackOutcome, Packed};
 pub use snapshot::{HeldPart, RecordedPart, Snapshot, SnapshotLine, SnapshotPart};
 pub(crate) use store::{
-    Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled,
+    Closed, CountedLines, HeightStep, HeightWalk, IndexedRow, LineStore, Pulled, Returned,
 };
 pub use store::{
     Finished, HeldRecord, HeldRecords, ProtectedTail, ReadAvailability, ReadFinish, ReadJob,

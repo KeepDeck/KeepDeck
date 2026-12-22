@@ -333,11 +333,12 @@ fn split_last_unpacks_a_cold_packed_source_once() {
     let tail = store
         .split_last(1)
         .expect("a cold packed source splits at an item boundary");
+    assert!(store.resolve_clip(), "the prefix is written");
     let after = unpack_count();
     assert_eq!(
         after - before,
         1,
-        "the whole split_last including the immediate write unpacks once"
+        "the split and the write of its prefix unpack once together"
     );
     assert_eq!((tail.number, tail.rows.len(), tail.arrival), (2, 1, None));
     let text: String = tail.rows[0]

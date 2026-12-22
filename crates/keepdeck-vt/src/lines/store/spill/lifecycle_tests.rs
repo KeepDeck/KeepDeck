@@ -563,7 +563,11 @@ fn close_frame_without_same_drops_the_record_and_keeps_the_plain_block() {
 #[test]
 fn close_frame_reprint_splits_the_record_into_fragments() {
     let (store, _saved) = close_reprinted_run(Some(15));
-    let clip = Clip { k: 2, free: 0 };
+    let clip = Clip {
+        k: 2,
+        free: 0,
+        owed: 0,
+    };
     assert_eq!(
         clipped_end(Some(clip), &store.blocks, &store.blocks[0], 14),
         None,

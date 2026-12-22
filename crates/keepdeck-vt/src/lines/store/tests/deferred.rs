@@ -1,7 +1,7 @@
 use super::{line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
 use crate::lines::tests::{printed, texts};
-use crate::lines::{pack, Closed, LineStore, Scratch, Toward};
+use crate::lines::{pack, Closed, LineStore, Returned, Scratch, Toward};
 use crate::record::prepare_spill;
 use crate::{Cell, Finished, Row};
 
@@ -660,10 +660,11 @@ fn boundary_rejects_the_inside_of_a_wide_sign_and_accepts_its_end() {
 }
 
 #[test]
-fn a_second_split_resolves_the_deferred_prefix_first() {
+fn a_second_split_moves_the_boundary_and_keeps_the_line_whole() {
     let long = printed(b"abcdefghij", 4, 20);
     let mut store = LineStore::new(usize::MAX, 4);
     store.push(&long, 0, Some(2));
+    let source = line_bytes(&store.blocks[0], 0);
 
     let first = store.split_last(1).expect("the first split is deferrable");
     assert_eq!(
@@ -702,9 +703,15 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
     let block = &store.blocks[0];
     assert_eq!(block.made, 0, "same source block serial");
     assert_eq!((block.front, block.end), (0, 1), "one held line");
-    assert_eq!(block.shape(0).cells(), 4, "the prefix is physical");
-    assert_eq!((block.rows(0), block.arrival(0)), (1, 1), "L contribution");
-    assert_eq!(line_bytes(block, 0).0, "abcd", "only the head remains");
+    assert_eq!(block.shape(0).cells(), 10, "the line is still whole");
+    assert_eq!((block.rows(0), block.arrival(0)), (1, 2), "L contribution");
+    assert_eq!(line_bytes(block, 0), source, "the body is untouched");
+    let clip = store.clip.expect("the second boundary is deferred");
+    assert_eq!(
+        (clip.k, clip.free, clip.owed),
+        (4, 0, 1),
+        "one boundary, moved"
+    );
     assert_eq!(
         store.rows_at(4).expect("the body is available"),
         1,
@@ -729,6 +736,147 @@ fn a_second_split_resolves_the_deferred_prefix_first() {
         "older scan has no issued part"
     );
     store.check().expect("the twice-split store is valid");
+
+    assert!(store.resolve_clip(), "the prefix is written");
+    let block = &store.blocks[0];
+    assert_eq!((block.rows(0), block.arrival(0)), (1, 1), "written once");
+    assert_eq!(line_bytes(block, 0).0, "abcd", "only the head remains");
+    assert_eq!(store.arrival(), 1, "the limit counts the same rows");
+    store.check().expect("the sealed store is valid");
+}
+
+/// Line 1, `abcdefghij` in 3 rows, with its last two rows taken one by one:
+/// the store and those rows, upper first.
+fn twice_split(state: usize) -> (LineStore, Row, Row) {
+    let mut store = pair_store(3, state);
+    let mut take = || {
+        let mut tail = store.split_last(1).expect("a deferrable boundary");
+        tail.rows.pop().expect("the tail's row")
+    };
+    let (lower, upper) = (take(), take());
+    assert_eq!(texts(&[upper.clone(), lower.clone()]), ["efgh", "ij"]);
+    (store, upper, lower)
+}
+
+#[test]
+fn a_tail_that_comes_back_unchanged_makes_its_line_whole_in_each_state() {
+    for state in 0..4 {
+        let untouched = pair_store(3, state);
+        let (mut store, upper, lower) = twice_split(state);
+        let clip = store.clip.expect("a boundary stands");
+        assert_eq!((clip.k, clip.owed), (4, 2), "state {state}: both taken");
+        assert_eq!(store.arrival(), 2, "state {state}: both taken");
+
+        assert_eq!(
+            store.return_tail(std::slice::from_ref(&upper), false),
+            Some(Returned::Part),
+            "state {state}"
+        );
+        let clip = store.clip.expect("a boundary stands");
+        assert_eq!((clip.k, clip.owed), (8, 1), "state {state}: one back");
+        assert_eq!(store.arrival(), 3, "state {state}: one back");
+        assert_eq!(store.rows_at(4), Ok(3), "state {state}: one back");
+        assert_eq!(
+            line_texts(&store, 4),
+            [(0, "ab".to_string()), (1, "abcdefgh".to_string())],
+            "state {state}: one back"
+        );
+        store.check().expect("the store is valid with one row back");
+
+        assert_eq!(
+            store.return_tail(std::slice::from_ref(&lower), true),
+            Some(Returned::Whole { number: 1 }),
+            "state {state}"
+        );
+        assert_eq!(store.clip, None, "state {state}: whole");
+        assert_eq!(store.arrival(), untouched.arrival(), "state {state}: whole");
+        assert_eq!(
+            store.rows_at(4),
+            untouched.rows_at(4),
+            "state {state}: whole"
+        );
+        assert_eq!(store.blocks[0].made, untouched.blocks[0].made);
+        assert_eq!(
+            line_bytes(&store.blocks[0], 1),
+            line_bytes(&untouched.blocks[0], 1),
+            "state {state}: the body was never written anew"
+        );
+        assert_eq!(line_texts(&store, 4), line_texts(&untouched, 4));
+        store.check().expect("the whole store is valid");
+
+        let (mut store, upper, lower) = twice_split(state);
+        assert_eq!(
+            store.return_tail(&[upper, lower], true),
+            Some(Returned::Whole { number: 1 }),
+            "state {state}: both at once"
+        );
+        assert_eq!(store.arrival(), untouched.arrival(), "state {state}");
+        assert_eq!(line_texts(&store, 4), line_texts(&untouched, 4));
+        store.check().expect("the store is valid with both back");
+    }
+}
+
+#[test]
+fn a_changed_tail_does_not_come_back_and_changes_nothing() {
+    let wrapped = |bytes: &[u8]| {
+        let row = printed(bytes, 4, 20).remove(0);
+        Row::of(row.cells().to_vec(), true)
+    };
+    let (_, upper, lower) = twice_split(0);
+    let both = |upper: &Row, lower: &Row| vec![upper.clone(), lower.clone()];
+    let cases = [
+        ("a letter", both(&upper, &wrapped(b"iJ")), true),
+        ("an attribute", both(&upper, &wrapped(b"i\x1b[1mj")), true),
+        (
+            "a broken wrap",
+            both(&upper, &Row::of(lower.cells().to_vec(), false)),
+            true,
+        ),
+        ("a line cut short", vec![upper.clone()], true),
+        ("a line grown longer", both(&upper, &lower), false),
+        ("the upper row deleted", vec![lower.clone()], true),
+        ("no row", Vec::new(), false),
+    ];
+    for (what, rows, ended) in cases {
+        let (mut store, ..) = twice_split(0);
+        let clip = store.clip;
+        assert_eq!(store.return_tail(&rows, ended), None, "{what}");
+        assert_eq!(store.clip, clip, "{what}: the boundary stands");
+        assert_eq!(store.arrival(), 2, "{what}");
+        assert_eq!(
+            line_texts(&store, 4),
+            [(0, "ab".to_string()), (1, "abcd".to_string())],
+            "{what}"
+        );
+        store.check().expect("the store is valid after a refusal");
+    }
+
+    // The same text and attributes written again are the row as it was.
+    let (mut store, ..) = twice_split(0);
+    assert_eq!(
+        store.return_tail(&both(&wrapped(b"efgh"), &wrapped(b"ij")), true),
+        Some(Returned::Whole { number: 1 })
+    );
+
+    // A line with styles keeps the way a changed tail goes.
+    let mut store = LineStore::new(usize::MAX, 4);
+    store.push(&printed(b"\x1b[31mabcdefghij", 4, 20), 0, Some(3));
+    let tail = store.split_last(1).expect("a deferrable boundary");
+    assert_eq!(store.return_tail(&tail.rows, true), None, "a styled line");
+    store.check().expect("the styled store is valid");
+}
+
+#[test]
+fn a_boundary_on_a_line_wider_when_it_arrived_counts_the_rows_of_its_head() {
+    // 20 cells in 2 rows of 10, 5 rows of 4: heads of 16, 12, 8 and 4 cells.
+    let mut store = LineStore::new(usize::MAX, 10);
+    store.push(&printed(b"abcdefghijklmnopqrst", 10, 40), 0, None);
+    store.set_width(4).expect("the body is available");
+    for counted in [2, 2, 1, 1] {
+        store.split_last(1).expect("a deferrable boundary");
+        assert_eq!(store.arrival(), counted);
+        store.check().expect("the divided store is valid");
+    }
 }
 
 #[test]

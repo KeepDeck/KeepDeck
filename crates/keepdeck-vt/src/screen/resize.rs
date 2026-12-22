@@ -8,7 +8,8 @@
 //! resize keeps the old ring path, taking up to `rows` newest stored lines
 //! before reflow and handling a wider reflow's shortage after it. When only
 //! the height shrinks at the same width, no stored lines come back. The
-//! lines above the screen go back to the store after.
+//! lines above the screen go back to the store after: the tail of a stored
+//! line that a taller screen took, unchanged since, into that line.
 
 use super::Screen;
 use crate::{Cell, Row};
