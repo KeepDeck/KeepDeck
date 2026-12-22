@@ -1,6 +1,5 @@
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { Combobox, DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
-import { useMeasure } from "../../app/tasks/useMeasure";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
@@ -9,20 +8,12 @@ import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   DIALOG_WORDS,
-  EMPTY_COMPOSER,
   FIELD_WORDS,
   TASK_DETAIL_WORDS,
-  beginSendAs,
-  composerSendable,
-  labelDraftAfter,
-  labelSendableAs,
-  finishSend,
-  measuredCount,
   pickedPriority,
   pickedStatus,
   taskDetailClassName,
   renamedTitle,
-  typeDraft,
   cardRowEstimate,
   menuActionDisabled,
   cardRowKey,
@@ -44,6 +35,8 @@ import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
+import { useComposer } from "./useComposer";
+import { useLabelAdd } from "./useLabelAdd";
 
 interface TaskDetailProps {
   view: TaskDetailView;
@@ -117,7 +110,8 @@ export function TaskDetail({
   onParent,
   onNewInEpic,
 }: TaskDetailProps) {
-  const [composer, setComposer] = useState(EMPTY_COMPOSER);
+  const composer = useComposer(view.id, measure, onComment);
+  const label = useLabelAdd(view.id, measureLabel, onLabel);
   // The transfer's inline confirm: the team picked, or null while closed.
   const [transferTo, setTransferTo] = useState<string | null>(null);
   // The copy's confirm, open or not: a stray click must not make a task.
@@ -154,26 +148,6 @@ export function TaskDetail({
   const commentField = useRef<HTMLTextAreaElement>(null);
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
-  const [labelDraft, setLabelDraft] = useState("");
-  const label = useMeasure(labelDraft, measureLabel);
-  const submitLabel = () => {
-    const typed = labelDraft;
-    if (!labelSendableAs(label)) return;
-    void onLabel(view.id, typed).then((landed) => setLabelDraft((current) => labelDraftAfter(current, typed, landed)));
-  };
-  const comment = useMeasure(composer.draft, (text) => measure("comment", text));
-  const sendable = composerSendable(composer, comment);
-  const commentCount = measuredCount(comment);
-  const send = () => {
-    const begun = beginSendAs(composer, sendable);
-    if (!begun) return;
-    setComposer(begun.state);
-    void onComment(view.id, begun.body).then((accepted) => {
-      // What a finished send may clear is the composer's own rule: the
-      // text it sent, when accepted — never what was typed since.
-      setComposer((current) => finishSend(current, accepted));
-    });
-  };
   const detach = view.parent?.detach ?? null;
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
@@ -271,7 +245,7 @@ export function TaskDetail({
                     className="tasks__label-add"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      submitLabel();
+                      label.submit();
                     }}
                   >
                     <Combobox
@@ -279,8 +253,8 @@ export function TaskDetail({
                       ariaLabel={TASK_DETAIL_WORDS.addLabel}
                       placeholder={TASK_DETAIL_WORDS.labelPrompt}
                       options={view.labelOptions}
-                      value={labelDraft}
-                      onChange={setLabelDraft}
+                      value={label.draft}
+                      onChange={label.type}
                     />
                   </form>
                 )}
@@ -590,13 +564,13 @@ export function TaskDetail({
               aria-label={TASK_DETAIL_WORDS.comment}
               aria-describedby={`${activityId}-count`}
               value={composer.draft}
-              onChange={(e) => setComposer((current) => typeDraft(current, e.target.value))}
+              onChange={(e) => composer.type(e.target.value)}
             />
-            <span id={`${activityId}-count`} className={commentCount?.className}>
-              {commentCount?.text}
+            <span id={`${activityId}-count`} className={composer.count?.className}>
+              {composer.count?.text}
             </span>
           </div>
-          <Button onClick={send} disabled={!sendable}>
+          <Button onClick={composer.send} disabled={!composer.sendable}>
             {TASK_DETAIL_WORDS.comment}
           </Button>
         </div>
