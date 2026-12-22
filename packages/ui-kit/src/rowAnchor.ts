@@ -4,9 +4,10 @@
  *
  * The library corrects SIZE changes above the viewport by itself;
  * INSERTIONS above are our half, and the choosing of the anchor is a
- * decision, not a side effect: the anchor is the first FULLY VISIBLE
- * row BY KEY (its start ≥ the scroll offset — never the overscan rows
- * above the viewport). A landed WORKSPACE page above a watched
+ * decision, not a side effect: the anchor is the row that is READ, BY
+ * KEY: the first that starts in view, or the one that fills the view when
+ * none does — never an overscan row outside it, which rows landing between
+ * it and the view leave where it was. A landed WORKSPACE page above a watched
  * other-row shifts the row's INDEX by the page size while its KEY
  * stays — anchoring by index would hold a DIFFERENT row, the exact
  * jump this corrects.
@@ -35,6 +36,13 @@
 export interface AnchorRow {
   key: string;
   start: number;
+  end: number;
+}
+
+/** What of the list is in view: from where, and how much. */
+export interface View {
+  top: number;
+  height: number;
 }
 
 /** The held row as last seen: where it started, and where the list stood. */
@@ -74,14 +82,20 @@ export function anchoredScroll(
   return pulledUp ? anchor.scrollTop + moved : now.scrollTop + moved - corrected;
 }
 
-/** The first fully visible row: its top is at or below the scroll
- * offset. `rows` may arrive in any order; the overscan rows above the
- * viewport are never the anchor. */
-export function pickAnchor(
-  rows: readonly AnchorRow[],
-  scrollTop: number,
-): AnchorRow | undefined {
-  return [...rows].sort((a, b) => a.start - b.start).find((r) => r.start >= scrollTop);
+const starts = ({ start }: Pick<AnchorRow, "start">, { top, height }: View) => start >= top && start < top + height;
+const covers = ({ start, end }: Pick<AnchorRow, "start" | "end">, { top }: View) => start <= top && end > top;
+
+/** Some of the row is in view. */
+export function inView(row: Pick<AnchorRow, "start" | "end">, view: View): boolean {
+  return starts(row, view) || covers(row, view);
+}
+
+/** The first row whose top is in view; with none, the one that stands over
+ * all of it, as a long text does. `rows` may arrive in any order; those
+ * outside the view are never the anchor. */
+export function pickAnchor(rows: readonly AnchorRow[], view: View): AnchorRow | undefined {
+  const sorted = [...rows].sort((a, b) => a.start - b.start);
+  return sorted.find((row) => starts(row, view)) ?? sorted.find((row) => covers(row, view));
 }
 
 /**

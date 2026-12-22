@@ -4,7 +4,7 @@ import type {
   ReactVirtualizer,
   VirtualItem,
 } from "@tanstack/react-virtual";
-import { anchoredScroll, heldScroll, pickAnchor, type AnchorState } from "./rowAnchor";
+import { anchoredScroll, heldScroll, inView, pickAnchor, type AnchorState, type View } from "./rowAnchor";
 
 interface UseRowAnchoringInput<Row> {
   /** The SCROLL container — a list element in one caller, the panel
@@ -120,15 +120,16 @@ export function useRowAnchoring<Row>({
     return rowVirtualizer.measurementsCache[index]?.start ?? null;
   };
   const windowRowsOf = () =>
-    virtualItems.map((v) => ({ key: String(v.key), start: v.start }));
+    virtualItems.map((v) => ({ key: String(v.key), start: v.start, end: v.end }));
+  const viewOf = (list: HTMLElement): View => ({ top: list.scrollTop, height: list.clientHeight });
   const heardOf = (list: HTMLElement) => rowVirtualizer.scrollOffset ?? list.scrollTop;
   /** Hold this row, as it stands now. */
   const arm = (list: HTMLElement, key: string, start: number) => {
     anchorRef.current = { key, start, scrollTop: list.scrollTop, heard: heardOf(list) };
   };
-  // The full re-pick: the first fully visible row of this render's window.
+  // The full re-pick: the row read in this render's window.
   const armFirstVisible = (list: HTMLElement) => {
-    const first = pickAnchor(windowRowsOf(), list.scrollTop);
+    const first = pickAnchor(windowRowsOf(), viewOf(list));
     if (first) arm(list, first.key, first.start);
     else anchorRef.current = null;
   };
@@ -159,6 +160,7 @@ export function useRowAnchoring<Row>({
     rowVirtualizer,
     startOf,
     windowRowsOf,
+    viewOf,
     heardOf,
     arm,
     armFirstVisible,
@@ -174,6 +176,7 @@ export function useRowAnchoring<Row>({
     rowVirtualizer,
     startOf,
     windowRowsOf,
+    viewOf,
     heardOf,
     arm,
     armFirstVisible,
@@ -267,15 +270,17 @@ export function useRowAnchoring<Row>({
   // its offset) instead of re-picking the first visible — a
   // re-pick right after a compensation shift would latch a neighbor
   // and drift. A full re-pick happens only when the anchor left the
-  // window (real scroll) or none is armed.
+  // VIEW (real scroll) or none is armed: the window reaches past the view,
+  // and a row held above it stays where it is while rows landing under it
+  // push down the text being read.
   useLayoutEffect(() => {
-    const { listRef, windowRowsOf, arm, armFirstVisible } = latest.current;
+    const { listRef, windowRowsOf, viewOf, arm, armFirstVisible } = latest.current;
     const list = listRef.current;
     if (!list) return;
     const prev = anchorRef.current;
     if (prev !== null) {
       const still = windowRowsOf().find((r) => r.key === prev.key);
-      if (still) {
+      if (still && inView(still, viewOf(list))) {
         arm(list, prev.key, still.start);
         return;
       }

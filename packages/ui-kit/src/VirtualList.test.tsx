@@ -717,6 +717,18 @@ describe("VirtualList's measured heights", () => {
     expect(present(tops().get("row 0"), "the entry for \"row 0\"") - list().scrollTop).toBe(anchor);
   });
 
+  it("holds a row taller than the view, read in its middle, when a row lands above it under one still drawn", async () => {
+    restore();
+    restore = pinListViewport("list", 200, 300, 500);
+    render(items);
+    await scrollTo(2 * 500 + 150);
+    // Drawn past the view, and it stays where it is.
+    expect(tops().get("row 0")).toBe(0);
+    render(["row 0", "new row", ...items.slice(1)]);
+    await act(async () => {});
+    expect(list().scrollTop - present(tops().get("row 2"), "the entry for \"row 2\"")).toBe(150);
+  });
+
   /** A scroll, as a browser makes it: the offset moves and a scroll
    * event fires. */
   const scrollTo = async (top: number) => {
