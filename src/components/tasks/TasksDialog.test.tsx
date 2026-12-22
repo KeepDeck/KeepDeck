@@ -12,6 +12,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { TasksDialog } from "./TasksDialog";
 import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
+import { notAppliedWords } from "../../presentation/tasks/refusalWords";
 import { FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
@@ -135,7 +136,7 @@ const escapeOn = (target: EventTarget = document.body) =>
 /** A palette row by its words. */
 function paletteOption(label: string): HTMLButtonElement {
   return present(Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find(
-    (row) => row.querySelector(".palette__label")?.textContent === label,
+    (row) => row.querySelector(".palette__name")?.textContent === label,
   ), "palette item matching label");
 }
 
@@ -1084,6 +1085,41 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-tasks" }] });
   });
 
+  it("attaches several from one window: two before the first answer, each row marked by the board alone", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    registry.rows = [{ id: "kd-a", title: "First" }, { id: "kd-b", title: "Second" }];
+    const answers: ((asked: Asked) => void)[] = [];
+    const rig = boardRig({ intent: () => new Promise<Asked>((resolve) => void answers.push(resolve)) });
+    focus = on("task-1");
+    const { publish } = await shown(shownAt(1, 5), rig);
+    await flush();
+    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Attach an artifact"]'), "the artifact picker").click());
+    await flush();
+    const marks = () => ["First", "Second"].map((name) => paletteOption(name).getAttribute("aria-checked"));
+    const attach = (id: string) => ({ kind: "change", id: "task-1", changes: [{ kind: "addArtifact", id }] });
+    act(() => paletteOption("First").click());
+    act(() => paletteOption("First").click());
+    act(() => paletteOption("Second").click());
+    await flush();
+    // Each asked for once, alone; nothing is marked before the board has it.
+    expect(rig.intents).toEqual([attach("kd-a"), attach("kd-b")]);
+    expect(marks()).toEqual(["false", "false"]);
+    await act(async () => {
+      answers[0]?.(appliedAs(null));
+      answers[1]?.({ kind: "refused", refusal: { kind: "not-on-team" } });
+    });
+    publish(shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-a"] } }))));
+    await flush();
+    // The one refused is not marked, and the foot says why.
+    expect(marks()).toEqual(["true", "false"]);
+    expect(document.querySelector(".palette__note")?.textContent).toBe(notAppliedWords({ kind: "refused", refusal: { kind: "not-on-team" } }));
+    // Neither has moved, and a press on the marked one takes it off.
+    expect([...document.querySelectorAll(".palette__name")].map((name) => name.textContent)).toEqual(["First", "Second"]);
+    act(() => paletteOption("First").click());
+    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-a" }] });
+  });
+
   it("strikes an attached artifact out as gone only once the registry says so", async () => {
     const withOne = shownWith(1, 5, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, artifacts: ["kd-tasks"] } })));
     const chip = () => present(buttons().find((b) => b.textContent === "kd-tasks"), "the artifact's chip");
@@ -1122,7 +1158,7 @@ describe("TasksDialog", () => {
     await flush();
     // A palette over the panel, naming what is picked.
     expect(document.querySelector<HTMLInputElement>(".palette__field")?.placeholder).toBe("Find a task task-5 waits on…");
-    act(() => paletteOption("task-4  Another's task").click());
+    act(() => paletteOption("Another's task").click());
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-5", changes: [{ kind: "addBlocker", id: "task-4" }] }]);
 
@@ -1162,7 +1198,7 @@ describe("TasksDialog", () => {
     act(() => menuItem("Blocks…").click());
     await flush();
     expect(document.querySelector<HTMLInputElement>(".palette__field")?.placeholder).toBe("Find a task that waits on task-5…");
-    act(() => paletteOption("task-4  Another's task").click());
+    act(() => paletteOption("Another's task").click());
     await flush();
     // The link is made on the waiting task: task-4 now waits on task-5.
     expect(rig.intents).toEqual([{ kind: "change", id: "task-4", changes: [{ kind: "addBlocker", id: "task-5" }] }]);

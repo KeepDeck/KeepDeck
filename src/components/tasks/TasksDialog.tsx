@@ -115,6 +115,7 @@ function WorkspaceBoard({
       onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
+      refusal={board.error}
       onClose={board.close}
       onMove={board.move}
       onAssign={board.assign}

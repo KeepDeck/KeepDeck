@@ -17,6 +17,7 @@ import {
   cardRowEstimate,
   menuActionDisabled,
   cardRowKey,
+  NO_EPIC_CHOICE,
   cardRows,
   type CardLayer,
   type CardRow,
@@ -32,8 +33,8 @@ import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
+import { PickWindow } from "./PickWindow";
 import { RemoveButton } from "../../ui/RemoveButton";
-import { CommandPalette } from "../../ui/CommandPalette";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
@@ -66,6 +67,8 @@ interface TaskDetailProps {
   onRename(taskId: string, title: string): Promise<boolean>;
   /** The activity's heading: shut ⇄ open. */
   onToggleActivity(): void;
+  /** Why the last write was refused, or null: an open picker says it. */
+  refusal: string | null;
   onClose(): void;
   onMove(taskId: string, to: TaskStatus): void;
   onAssign(taskId: string, assignee: string): void;
@@ -74,18 +77,19 @@ interface TaskDetailProps {
    * only then — a refused comment must not vanish with its refusal. */
   onComment(taskId: string, body: string): Promise<boolean>;
   onSelect(taskId: string): void;
-  onAttach(taskId: string, slug: string): void;
+  /** Each of these resolves to whether the change was accepted. */
+  onAttach(taskId: string, slug: string): Promise<boolean>;
   /** Link the open task to `otherId` on `side` of a blocker link. */
-  onLink(taskId: string, otherId: string, side: BlockerSide): void;
-  onUnblock(taskId: string, blockerId: string): void;
-  onDetach(taskId: string, slug: string): void;
+  onLink(taskId: string, otherId: string, side: BlockerSide): Promise<boolean>;
+  onUnblock(taskId: string, blockerId: string): Promise<boolean>;
+  onDetach(taskId: string, slug: string): Promise<boolean>;
   onOpenArtifact(slug: string): void;
   /** Resolves to whether the label landed — the field keeps a refused one. */
   onLabel(taskId: string, label: string): Promise<boolean>;
   onUnlabel(taskId: string, label: string): void;
   /** Put a task under the epic a pick names — its id, or the empty pick
    * for none. */
-  onParent(taskId: string, picked: string): void;
+  onParent(taskId: string, picked: string): Promise<boolean>;
   /** Open the new-task form with this epic picked. */
   onNewInEpic(epicId: string): void;
 }
@@ -107,6 +111,7 @@ export function TaskDetail({
   onCopyId,
   onRename,
   onToggleActivity,
+  refusal,
   onClose,
   onMove,
   onAssign,
@@ -128,12 +133,12 @@ export function TaskDetail({
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   const palette = layer?.kind === "palette" ? view.palette(layer.palette) : null;
-  // What a pick in each picker asks for.
-  const pickOf: Record<PaletteKind, (value: string) => void> = {
-    artifact: (value) => onAttach(view.id, value),
-    "blocked-by": (value) => onLink(view.id, value, "blocked-by"),
-    blocks: (value) => onLink(view.id, value, "blocks"),
-    "epic-task": (value) => onParent(value, view.id),
+  // What a press on a row of each picker asks for: on, or off again.
+  const pickOf: Record<PaletteKind, (value: string, chosen: boolean) => Promise<boolean>> = {
+    artifact: (slug, chosen) => (chosen ? onDetach(view.id, slug) : onAttach(view.id, slug)),
+    "blocked-by": (id, chosen) => (chosen ? onUnblock(view.id, id) : onLink(view.id, id, "blocked-by")),
+    blocks: (id, chosen) => (chosen ? onUnblock(id, view.id) : onLink(view.id, id, "blocks")),
+    "epic-task": (id, chosen) => onParent(id, chosen ? NO_EPIC_CHOICE.value : view.id),
   };
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
@@ -228,11 +233,11 @@ export function TaskDetail({
                         ariaLabel={FIELD_WORDS.epic}
                         options={view.parent.options}
                         value={view.parent.value}
-                        onChange={(value) => onParent(view.id, value)}
+                        onChange={(value) => void onParent(view.id, value)}
                         variant="inline"
                       />
                     )}
-                    {detach && <RemoveButton label={detach.label} onClick={() => onParent(view.id, detach.to)} />}
+                    {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
                   </dd>
                 </>
               )}
@@ -280,7 +285,7 @@ export function TaskDetail({
                       <button type="button" className="tasks__link" onClick={() => onSelect(blocker.id)}>
                         <span className="kd-two-lines">{blocker.text}</span>
                       </button>
-                      <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => onUnblock(view.id, blocker.id)} />
+                      <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => void onUnblock(view.id, blocker.id)} />
                     </span>
                   ))
                 )}
@@ -332,7 +337,7 @@ export function TaskDetail({
                     >
                       <span className="kd-two-lines">{artifact.title}</span>
                     </button>
-                    <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => onDetach(view.id, artifact.slug)} />
+                    <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => void onDetach(view.id, artifact.slug)} />
                   </span>
                 ))}
                 {view.canAttach ? (
@@ -493,22 +498,7 @@ export function TaskDetail({
           </p>
         )}
         {layer?.kind === "palette" && palette && (
-          <CommandPalette
-            label={palette.label}
-            placeholder={palette.placeholder}
-            empty={palette.empty}
-            sections={palette.sections.map((section) => ({
-              title: section.title,
-              items: section.items.map((item) => ({
-                value: item.value,
-                label: item.label,
-                hint: item.hint,
-                leading: item.ring && <StatusRing {...item.ring} />,
-              })),
-            }))}
-            onPick={(value) => pickOf[layer.palette](value)}
-            onClose={onCloseLayer}
-          />
+          <PickWindow key={layer.palette} view={palette} refusal={refusal} onPick={pickOf[layer.palette]} onClose={onCloseLayer} />
         )}
         {layer?.kind === "duplicate" && (
           <ConfirmDialog

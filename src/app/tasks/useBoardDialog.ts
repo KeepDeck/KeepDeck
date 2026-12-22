@@ -359,7 +359,7 @@ export function useBoardDialog(
     /** The form, opened in an epic: the epic picked for the new task. */
     composeIn: (epicId: string) => run({ type: "compose", epic: epicId }),
     /** Put a task under the epic a pick names, or under none. */
-    setParent: (taskId: string, picked: string) => void change(taskId, [{ kind: "parent", to: pickedOrNone(picked) }]),
+    setParent: (taskId: string, picked: string): Promise<boolean> => change(taskId, [{ kind: "parent", to: pickedOrNone(picked) }]),
     cancelCompose: () => run({ type: "cancelCompose" }),
     toggleCompose: () => run({ type: "toggleCompose" }),
     wide: wideView(screen, detail !== null),
@@ -401,21 +401,21 @@ export function useBoardDialog(
      * the typed one when not. */
     rename: (taskId: string, title: string): Promise<boolean> => change(taskId, [{ kind: "title", to: title }]),
     comment: (taskId: string, body: string) => change(taskId, [{ kind: "comment", body }]),
-    attachArtifact: (taskId: string, slug: string) => void change(taskId, [attachArtifact(slug)]),
+    attachArtifact: (taskId: string, slug: string): Promise<boolean> => change(taskId, [attachArtifact(slug)]),
     /** Link two tasks by a blocker link, `side` as the first stands on it:
      * the change goes to whichever of them waits (`blockerLink`). */
-    link: (taskId: string, otherId: string, side: BlockerSide) => {
+    link: (taskId: string, otherId: string, side: BlockerSide): Promise<boolean> => {
       const task = onBoard(taskId);
       const other = onBoard(otherId);
-      if (!task || !other) return;
+      if (!task || !other) return Promise.resolve(false);
       const { taskId: waiting, change: link } = blockerLink(task.head, other.head, side);
-      void change(waiting, [link]);
+      return change(waiting, [link]);
     },
-    unblock: (taskId: string, blockerId: string) => void change(taskId, [removeBlocker(blockerId)]),
+    unblock: (taskId: string, blockerId: string): Promise<boolean> => change(taskId, [removeBlocker(blockerId)]),
     /** Resolves to whether the label landed; the field clears only then. */
     addLabel: (taskId: string, label: string): Promise<boolean> => change(taskId, [addLabel(label)]),
     removeLabel: (taskId: string, label: string) => void change(taskId, [removeLabel(label)]),
-    detachArtifact: (taskId: string, slug: string) => void change(taskId, [detachArtifact(slug)]),
+    detachArtifact: (taskId: string, slug: string): Promise<boolean> => change(taskId, [detachArtifact(slug)]),
     /** Open an attached artifact in the browser — the registry's own
      * ladder resolves the live address at the click. */
     openArtifact: (slug: string) => {

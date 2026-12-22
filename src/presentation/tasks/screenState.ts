@@ -9,7 +9,8 @@
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
-import type { PaletteKind, TaskDetailView } from "./taskDetailView";
+import type { PaletteKind } from "./picks";
+import type { TaskDetailView } from "./taskDetailView";
 import type { RestoreView } from "./words";
 
 /** What opens over the open task, one at a time: a palette to pick from,

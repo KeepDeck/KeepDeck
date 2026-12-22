@@ -235,6 +235,15 @@ export function KeyboardIcon() {
   );
 }
 
+/** Chosen: the check mark before a row of a list several are picked from. */
+export function CheckIcon() {
+  return (
+    <svg {...iconProps}>
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
 /** Two curved arrows chasing each other — the universal refresh/rescan glyph
  * (Feather `refresh-cw`, MIT). */
 export function RefreshIcon() {

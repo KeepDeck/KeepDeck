@@ -4,6 +4,8 @@ export * from "./taskRowView";
 export * from "./queryView";
 export * from "./listView";
 export * from "./boardSettings";
+export * from "./palette";
+export * from "./picks";
 export * from "./taskDetailView";
 export * from "./cardRows";
 export * from "./newTaskFormView";

@@ -130,7 +130,7 @@ describe("the open task over what the board publishes", () => {
     expect(panel.statusOptions.map((option) => option.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect([panel.canAddBlocker, panel.canAddDependant, panel.unblocksShown]).toEqual([true, false, false]);
     expect(panel.palette("blocked-by").sections[0]?.items.map((item) => item.value)).toEqual(["task-1"]);
-    expect(panel.palette("blocks").sections[0]?.items).toEqual([]);
+    expect(panel.palette("blocks").sections).toEqual([]);
   });
 
   it("shows an epic's tasks and progress, greys the closes its open work refuses, and offers its own pickers", () => {
@@ -373,8 +373,9 @@ describe("the panel's artifacts and labels", () => {
       { slug: "gone", title: "gone", known: false, className: "tasks__link tasks__link--gone", openTitle: "No longer published — gone", detachLabel: "Detach gone" },
     ]);
     expect(panel.canAttach).toBe(true);
-    expect(panel.palette("artifact").sections).toEqual([
-      { title: TASK_DETAIL_WORDS.artifactsSection, items: [{ value: "kd-tasks-ui", label: "UI prototypes", hint: "kd-tasks-ui" }] },
+    expect(panel.palette("artifact").sections.map((section) => section.items.map((row) => [row.name, row.chosen]))).toEqual([
+      [["KeepDeck Tasks", true], ["gone", true]],
+      [["UI prototypes", false]],
     ]);
     expect(panel.attachEmpty).toBeNull();
     // Nothing published: said where the task has none, not beside its chips.
@@ -522,16 +523,18 @@ describe("the open task's menu", () => {
 });
 
 describe("linking tasks from the open one", () => {
-  it("offers, in a palette that names what is picked, the tasks it could wait on — key, title, ring, status", () => {
+  it("offers, in a palette that names what is picked, the tasks it could wait on", () => {
     // Life 3 at 6: task-1 in progress, which task-4 could wait on.
-    expect(opened(3, 6, "task-4", { candidates: { "blocked-by": ["task-1"] } }).panel.palette("blocked-by")).toEqual({
-      label: "Blocked by",
-      placeholder: "Find a task task-4 waits on…",
-      empty: TASK_DETAIL_WORDS.noTaskMatches,
-      sections: [
-        { title: "Tasks", items: [{ value: "task-1", label: "task-1  Write the whole brief", hint: "In progress", ring: statusMark("in-progress") }] },
-      ],
-    });
+    const palette = opened(3, 6, "task-4", { candidates: { "blocked-by": ["task-1"] } }).panel.palette("blocked-by");
+    expect([palette.label, palette.placeholder]).toEqual(["Blocked by", "Find a task task-4 waits on…"]);
+    expect(palette.sections.map((section) => [section.title, section.items.map((row) => [row.key, row.name])])).toEqual([
+      ["The team's tasks", [["task-1", "Write the whole brief"]]],
+    ]);
+  });
+
+  it("offers nothing as read until the board answered", () => {
+    expect(opened(3, 6, "task-4").panel.palette("blocked-by").read).toBe(false);
+    expect(opened(3, 6, "task-4", { candidates: { "blocked-by": [] } }).panel.palette("blocked-by").read).toBe(true);
   });
 
   it("offers the other side too: what could wait on it", () => {

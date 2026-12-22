@@ -12,8 +12,10 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { headsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
+import type { PaletteView } from "./palette";
+import { artifactPick, blockerPick, epicTaskPick, type PaletteKind } from "./picks";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -123,8 +125,7 @@ export interface TaskDetailView {
   blockers: (BlockerChip & { removeLabel: string })[];
   blockersEmpty: string | null;
   unblocks: { id: string; title: string }[];
-  /** The picker the task opens, of each kind (`PaletteView`): what it may
-   * wait on, what may wait on it, what may be attached. Built when asked —
+  /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
    * when one is open — not on every render of the panel. */
   palette(kind: PaletteKind): PaletteView;
   /** Whether a task could be added on each side — its row's + is offered
@@ -206,19 +207,6 @@ export interface TaskAction {
   refusal: string | null;
 }
 
-/** What a task's pickers pick: a task it waits on, a task that waits on
- * it, an artifact to attach. */
-export type PaletteKind = BlockerSide | "artifact" | "epic-task";
-
-/** One palette, as the component maps it: its name, the prompt that says
- * what is picked, its sections of rows, and what it says when none match. */
-export interface PaletteView {
-  label: string;
-  placeholder: string;
-  empty: string;
-  sections: { title: string; items: { value: string; label: string; hint: string; ring?: StatusRingProps }[] }[];
-}
-
 export interface CommentItem {
   key: string;
   who: string;
@@ -279,20 +267,10 @@ export const TASK_DETAIL_WORDS = {
   addDependant: "Add a task that waits on this one",
   blockedByAction: "Blocked by…",
   blocksAction: "Blocks…",
-  blockedByTitle: "Blocked by",
-  blocksTitle: "Blocks",
-  blockedByPrompt: (id: string) => `Find a task ${id} waits on…`,
-  blocksPrompt: (id: string) => `Find a task that waits on ${id}…`,
-  tasksSection: "Tasks",
-  artifactsSection: "Artifacts",
-  noTaskMatches: "No task matches — only the team's open tasks that keep the links free of cycles",
-  noArtifactMatches: "No artifact matches",
   nothingToWaitOn: "No task on its team it could wait on",
   nothingWaitsOn: "No task on its team could wait on it",
   removeBlocker: (id: string) => `Stop waiting on ${id}`,
   detachEpic: (id: string) => `Take out of the epic ${id}`,
-  attach: "Attach artifact",
-  attachPrompt: "Find an artifact…",
   addArtifact: "Attach an artifact",
   openArtifact: "Open in the browser",
   artifactGone: "No longer published",
@@ -307,9 +285,6 @@ export const TASK_DETAIL_WORDS = {
   epicEmpty: "No tasks under it yet",
   epicAddNew: "New task in the epic",
   epicAddExisting: "Add an existing task",
-  epicTaskTitle: "Add to the epic",
-  epicTaskPrompt: (id: string) => `Find a task to put under ${id}…`,
-  noEpicTaskMatches: "No task matches — only the team's work under no epic, open while the epic is",
   epicWaits: (open: string) => `Done and Cancelled wait for the epic's tasks: ${open}`,
   epicClosed: (id: string) => `The epic ${id} is closed — reopen it first`,
   putUnder: (id: string) => `put under the epic ${id}`,
@@ -398,7 +373,12 @@ export function taskDetailViewOf(
   const canAddDependant = read.links?.canAddDependant ?? false;
   const blockers = heads(facts.blockedBy).map((blocker) => blockerChipOf(blocker, board.facts.open));
   const unblocks = heads(facts.unblocks);
-  const candidates = (kind: BlockerSide | "epic-task") => heads(read.candidates[kind] ?? []);
+  const offered = (kind: BlockerSide | "epic-task") => {
+    const keys = read.candidates[kind];
+    return keys === undefined ? null : heads(keys);
+  };
+  /** Whether the task `id` is under the open task's own epic. */
+  const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
   const labelsMax = board.facts.caps.labels;
   const body = read.details?.body ?? null;
@@ -443,12 +423,18 @@ export function taskDetailViewOf(
     blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
-    palette: (kind) =>
-      kind === "artifact"
-        ? artifactPalette(attachable)
-        : kind === "epic-task"
-          ? epicTaskPalette(task, candidates(kind))
-          : taskPalette(task, candidates(kind), kind),
+    palette: (kind) => {
+      switch (kind) {
+        case "artifact":
+          return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
+        case "epic-task":
+          return epicTaskPick(task.id, { chosen: epicTasksOf(board, task), offered: offered(kind) }, person);
+        case "blocked-by":
+          return blockerPick(task.id, kind, { chosen: heads(facts.blockedBy), offered: offered(kind) }, inEpic, person);
+        case "blocks":
+          return blockerPick(task.id, kind, { chosen: unblocks, offered: offered(kind) }, inEpic, person);
+      }
+    },
     canAddBlocker,
     canAddDependant,
     unblocksShown: unblocks.length > 0 || canAddDependant,
@@ -543,28 +529,6 @@ export function renamedTitle(from: string, typed: string): string | null {
   return title === "" || title === from ? null : title;
 }
 
-/** A palette of tasks to link to `task` as `side` says: each by its key
- * and title, its status ring before it and its status after. */
-function taskPalette(task: Pick<TaskHead, "id">, candidates: readonly Pick<TaskHead, "id" | "title" | "status">[], side: BlockerSide): PaletteView {
-  const blockedBy = side === "blocked-by";
-  return {
-    label: blockedBy ? TASK_DETAIL_WORDS.blockedByTitle : TASK_DETAIL_WORDS.blocksTitle,
-    placeholder: blockedBy ? TASK_DETAIL_WORDS.blockedByPrompt(task.id) : TASK_DETAIL_WORDS.blocksPrompt(task.id),
-    empty: TASK_DETAIL_WORDS.noTaskMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.tasksSection,
-        items: candidates.map((other) => ({
-          value: other.id,
-          label: `${other.id}  ${other.title}`,
-          hint: STATUS_LABEL[other.status],
-          ring: statusMark(other.status),
-        })),
-      },
-    ],
-  };
-}
-
 /** The words for a move the family rule refused. */
 function familyNote(problem: TaskRefusal): string | null {
   if (problem.kind === "epic-has-open-work") return TASK_DETAIL_WORDS.epicWaits(openWorkWords(problem.open));
@@ -611,27 +575,6 @@ function epicSection(
   };
 }
 
-/** The palette of tasks to put under an epic: each by its key and title,
- * its status ring before it and its status after. */
-function epicTaskPalette(epic: Pick<TaskHead, "id">, candidates: readonly Pick<TaskHead, "id" | "title" | "status">[]): PaletteView {
-  return {
-    label: TASK_DETAIL_WORDS.epicTaskTitle,
-    placeholder: TASK_DETAIL_WORDS.epicTaskPrompt(epic.id),
-    empty: TASK_DETAIL_WORDS.noEpicTaskMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.tasksSection,
-        items: candidates.map((other) => ({
-          value: other.id,
-          label: `${other.id}  ${other.title}`,
-          hint: STATUS_LABEL[other.status],
-          ring: statusMark(other.status),
-        })),
-      },
-    ],
-  };
-}
-
 /** An attached artifact's tooltip: what a press does or why there is none,
  * the whole title — the chip cuts it — and the slug, the durable half a
  * teammate is given. */
@@ -662,21 +605,6 @@ function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly string[])
       if (registry.artifacts.length > 0 || attached.length > 0) return null;
       return { text: TASK_DETAIL_WORDS.none, title: TASK_DETAIL_WORDS.noArtifacts };
   }
-}
-
-/** The palette of artifacts to attach: each by its title, its slug after. */
-function artifactPalette(attachable: readonly ArtifactRef[]): PaletteView {
-  return {
-    label: TASK_DETAIL_WORDS.attach,
-    placeholder: TASK_DETAIL_WORDS.attachPrompt,
-    empty: TASK_DETAIL_WORDS.noArtifactMatches,
-    sections: [
-      {
-        title: TASK_DETAIL_WORDS.artifactsSection,
-        items: attachable.map((artifact) => ({ value: artifact.id, label: artifact.title, hint: artifact.id })),
-      },
-    ],
-  };
 }
 
 /** Why the person may not hand this task to another team now, in words —
