@@ -14,14 +14,16 @@ use crate::copy::{check, Depth};
 use crate::error::{refused, Error, Result, Step};
 
 /// The files of a database: the main file, its write-ahead log and the
-/// log's index.
-fn files_of(path: &Path) -> [PathBuf; 3] {
+/// log's index, and the journal of a change cut short. Any of them left
+/// beside another database would be played into that one, and every check
+/// would call it sound.
+fn files_of(path: &Path) -> [PathBuf; 4] {
     let with = |suffix: &str| {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
         PathBuf::from(name)
     };
-    [path.to_path_buf(), with("-wal"), with("-shm")]
+    [path.to_path_buf(), with("-wal"), with("-shm"), with("-journal")]
 }
 
 /// Move a database aside, with its log. It is the evidence, and what a
@@ -37,8 +39,9 @@ pub struct Held(#[allow(dead_code)] Connection);
 const HOLD_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Have the database at `path` alone. `Busy` says that somebody has it open,
-/// also without using it; any other error is the file's own. Nothing in it
-/// is changed, and its log is left as it is when it is let go.
+/// also without using it; any other error is the file's own. A change that
+/// was cut short in it is undone, as by whoever opens it next. Nothing else
+/// in it is changed, and its log is left as it is when it is let go.
 pub fn hold(path: &Path) -> Result<Held> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(HOLD_TIMEOUT)?;
@@ -131,7 +134,7 @@ pub fn place_restored(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
 }
 
 /// Move a database's files from one name to another. Nothing moves unless
-/// all three names are free: over another file it would be lost, and a log
+/// all the names are free: over another file it would be lost, and a log
 /// left under the new name would be read as this database's own. A failure
 /// halfway moves back what had moved.
 fn move_files(from: &Path, to: &Path) -> io::Result<()> {

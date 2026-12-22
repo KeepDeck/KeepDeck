@@ -10,15 +10,18 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{suffix}", path.display()))
 }
 
-/// A database's three files at `path`, each saying whose it is.
+/// What a database's files are called behind its name.
+const FILES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+
+/// A database's files at `path`, each saying whose it is.
 fn files_at(path: &Path, whose: &str) {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in FILES {
         std::fs::write(beside(path, suffix), format!("{whose}{suffix}")).unwrap();
     }
 }
 
 fn holds(path: &Path, whose: &str) -> bool {
-    ["", "-wal", "-shm"].iter().all(|suffix| std::fs::read_to_string(beside(path, suffix)).is_ok_and(|text| text == format!("{whose}{suffix}")))
+    FILES.iter().all(|suffix| std::fs::read_to_string(beside(path, suffix)).is_ok_and(|text| text == format!("{whose}{suffix}")))
 }
 
 fn step_of(outcome: Result<(), Error>) -> (Step, PathBuf) {
@@ -61,8 +64,8 @@ fn a_candidate_that_fails_its_check_or_is_not_built_is_removed() {
 }
 
 #[test]
-fn a_file_in_the_way_of_any_of_the_three_keeps_the_database_where_it_was() {
-    for suffix in ["", "-wal", "-shm"] {
+fn a_file_in_the_way_of_any_of_them_keeps_the_database_where_it_was() {
+    for suffix in FILES {
         let dir = tempfile::tempdir().unwrap();
         let (path, aside) = (dir.path().join("a.db"), dir.path().join("a.db.old"));
         files_at(&path, "ours");
@@ -70,7 +73,7 @@ fn a_file_in_the_way_of_any_of_the_three_keeps_the_database_where_it_was() {
         assert_eq!(step_of(set_aside(&path, &aside)), (Step::MoveAside, path.clone()));
         assert!(holds(&path, "ours"), "in the way: {suffix:?}");
         assert_eq!(std::fs::read_to_string(beside(&aside, suffix)).unwrap(), "an earlier one", "never written over");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), FILES.len() + 1);
     }
     // Nothing there is nothing to move, and no refusal.
     let dir = tempfile::tempdir().unwrap();
@@ -134,20 +137,19 @@ fn what_is_no_database_is_not_taken_for_one_in_use() {
     assert!(matches!(hold(&path), Err(Error::NotADatabase { .. })));
 }
 
-/// Cut short after each of the three moves, one way and the other.
+/// Cut short after each of the moves, one way and the other.
 #[test]
 fn moves_that_were_cut_short_are_gone_on_with_and_no_file_is_moved_over_another() {
-    let suffixes = ["", "-wal", "-shm"];
-    for moved in 0..=3 {
+    for moved in 0..=FILES.len() {
         let dir = tempfile::tempdir().unwrap();
         let (path, aside) = (dir.path().join("a.db"), dir.path().join("a.db.old"));
         files_at(&path, "ours");
-        for suffix in &suffixes[..moved] {
+        for suffix in &FILES[..moved] {
             std::fs::rename(beside(&path, suffix), beside(&aside, suffix)).unwrap();
         }
         set_aside_rest(&path, &aside).unwrap();
         assert!(holds(&aside, "ours"), "{moved} had moved");
-        for suffix in suffixes.iter().rev().take(moved) {
+        for suffix in FILES.iter().rev().take(moved) {
             std::fs::rename(beside(&aside, suffix), beside(&path, suffix)).unwrap();
         }
         put_back(&path, &aside).unwrap();
@@ -156,4 +158,22 @@ fn moves_that_were_cut_short_are_gone_on_with_and_no_file_is_moved_over_another(
         assert_eq!(step_of(set_aside_rest(&path, &aside)), (Step::MoveAside, path.clone()));
         assert!(holds(&path, "ours") && std::fs::read_to_string(&aside).unwrap() == "an earlier one");
     }
+}
+
+/// Cut short anywhere, a database at its own name has all of its log there.
+#[test]
+fn a_database_goes_aside_ahead_of_its_log_and_comes_back_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, aside) = (dir.path().join("a.db"), dir.path().join("a.db.old"));
+    files_at(&path, "ours");
+    std::fs::write(beside(&aside, "-wal"), "in the way").unwrap();
+    assert_eq!(step_of(set_aside_rest(&path, &aside)).0, Step::MoveAside);
+    assert!(aside.exists() && !path.exists() && beside(&path, "-wal").exists());
+
+    let dir = tempfile::tempdir().unwrap();
+    let (path, aside) = (dir.path().join("a.db"), dir.path().join("a.db.old"));
+    files_at(&aside, "ours");
+    std::fs::write(&path, "in the way").unwrap();
+    assert_eq!(step_of(put_back(&path, &aside)).0, Step::PlaceRestored);
+    assert!(aside.exists() && !beside(&aside, "-wal").exists() && beside(&path, "-wal").exists());
 }
