@@ -52,12 +52,20 @@ export function useReturn(card: RefObject<HTMLElement | null>, place: ReturnPlac
     owed.current = null;
     const link = linkAt(card.current, back);
     if (link) intoView(link);
-    else show(back.row);
+    let asked = false;
     let frames = LANDING_FRAMES;
     let still = 0;
     let stood: number | null = null;
+    const ask = () => {
+      asked = true;
+      show(back.row);
+    };
+    if (!link) ask();
     let frame = requestAnimationFrame(function look() {
       const drawn = linkAt(card.current, back);
+      // Drawn at first or not: a brief just read may have pushed its row out
+      // of the window since.
+      if (!drawn && !asked) ask();
       const top = drawn?.getBoundingClientRect().top ?? null;
       still = drawn && top === stood ? still + 1 : 0;
       if (drawn && still === STILL_FRAMES) return land(drawn);
