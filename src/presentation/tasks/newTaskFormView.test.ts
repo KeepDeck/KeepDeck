@@ -63,7 +63,7 @@ describe("the new-task form over what the board publishes", () => {
     expect(view.kindOptions.map((option) => option.value)).toEqual(board.facts.kinds);
     expect(view.priorityOptions.map((option) => option.value)).toEqual(board.facts.priorities);
     expect(view.statusOptions.map((option) => option.value)).toEqual(board.facts.createStatuses);
-    expect(view.picksEpic).toBe(true);
+    expect(view.picksEpic({ parent: "" })).toBe(true);
     expect(view.picked(view.draft)).toEqual({ epic: "task-6 · Ship the docs", assignee: "unassigned" });
     expect(view.picked({ parent: "", assignee: "impl-1" })).toEqual({ epic: "No epic", assignee: "impl-1" });
     expect(view.draft).toMatchObject({ parent: "task-6", priority: board.facts.defaultPriority });
@@ -74,7 +74,12 @@ describe("the new-task form over what the board publishes", () => {
     const { board } = heldAt(3, 4);
     expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-4").draft.parent).toBe("");
     expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, "task-9").draft.parent).toBe("");
-    expect(newTaskFormViewOf(ROSTER, board, { id: "team-9", name: "Docs" }, null).picksEpic).toBe(false);
+    // The team has none to offer: words, until the draft holds one picked
+    // before — then it can still be put back to none.
+    const none = newTaskFormViewOf(ROSTER, board, { id: "team-9", name: "Docs" }, null);
+    expect(none.picksEpic({ parent: "" })).toBe(false);
+    expect(none.picksEpic({ parent: "task-6" })).toBe(true);
+    expect(none.palette("epic", { parent: "task-6", assignee: "" }).sections.flatMap((section) => section.items.map((row) => row.value))).toEqual(["task-6", ""]);
   });
 
   it("says which addresses teammates use, and names the start statuses", () => {

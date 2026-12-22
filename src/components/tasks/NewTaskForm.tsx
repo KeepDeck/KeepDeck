@@ -112,7 +112,7 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel, pick,
       {now.epicShown && (
         <>
           <span className="tasks__prop-label">{FIELD_WORDS.epic}</span>
-          {view.picksEpic ? (
+          {view.picksEpic(draft) ? (
             <PickField name={FIELD_WORDS.epic} value={picked.epic} look="field" onOpen={() => onOpenPick("epic")} />
           ) : (
             <span className="dropdown-text">{picked.epic}</span>

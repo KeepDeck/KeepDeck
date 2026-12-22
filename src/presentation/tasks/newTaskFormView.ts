@@ -25,9 +25,11 @@ export interface NewTaskFormView {
   bodyPlaceholder: string;
   /** Work or an epic. */
   kindOptions: (ChoiceView & { value: TaskKind })[];
-  /** Whether the team has an epic new work may go under (the family rule's
-   * own answer for a task made now); else the field is plain words. */
-  picksEpic: boolean;
+  /** Whether there is another answer than the draft's: an epic new work of
+   * the team may go under (the family rule's own answer for a task made
+   * now), or none, for a draft that holds an epic — one closed since it was
+   * picked too. Else the field is plain words. */
+  picksEpic(draft: Pick<TaskDraft, "parent">): boolean;
   /** The kinds that go under an epic: the epic picker shows for those. */
   underEpic: readonly TaskKind[];
   /** What the form holds as it opens. */
@@ -107,7 +109,7 @@ export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, t
           return assigneePick(NEW_TASK_NAME, assigneeOf(draft.assignee), roster, board, team);
       }
     },
-    picksEpic: epics.length > 0,
+    picksEpic: (draft) => epics.length > 0 || pickedOrNone(draft.parent) !== null,
     underEpic: facts.underEpic,
     // Opened in an epic new work cannot go under (closed meanwhile): the
     // form starts under none rather than on a pick it would refuse.
