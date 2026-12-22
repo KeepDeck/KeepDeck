@@ -180,7 +180,7 @@ const askThem = (reader: Reader, ask: string) => (reader.kind === "agent" && rea
 /** What an agent does that set a field which is not its to set. */
 function notYoursToAssign(reader: AgentReader): string {
   return reader.creating
-    ? `you may create a task for yourself or the pool; ${askThem(reader, "for anything else ask them")}`
+    ? `you may create a task for yourself or the pool, at normal priority; ${askThem(reader, "for anything else ask them")}`
     : askThem(reader, "ask them with mail.send, or say it in task.comment");
 }
 

@@ -122,7 +122,7 @@ describe("a refusal, said to its reader", () => {
   it("sends whoever may not set a field on: from an edit to those who may, from a new task to one it may make", () => {
     const refusal = { kind: "not-yours-to-assign", field: "priority" } as const;
     expect(refusalWords(refusal, AGENT)).toBe("priority is set by lead — ask them with mail.send, or say it in task.comment");
-    expect(refusalWords(refusal, { ...AGENT, creating: true })).toBe("priority is set by lead — you may create a task for yourself or the pool; for anything else ask them");
+    expect(refusalWords(refusal, { ...AGENT, creating: true })).toBe("priority is set by lead — you may create a task for yourself or the pool, at normal priority; for anything else ask them");
     expect(refusalWords(refusal, PERSON)).toBe("Priority is set by whoever runs this team's board");
   });
 

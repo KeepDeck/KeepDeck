@@ -69,7 +69,7 @@
 }
 
 ## impl-1: task.create {"title":"Mine","assignee":"lead"}
-refused: assignee is set by lead — you may create a task for yourself or the pool; for anything else ask them
+refused: assignee is set by lead — you may create a task for yourself or the pool, at normal priority; for anything else ask them
 
 ## lead: task.create {"title":""}
 refused: title must not be blank
