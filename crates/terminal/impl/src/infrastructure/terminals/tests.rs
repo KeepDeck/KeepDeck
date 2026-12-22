@@ -1867,12 +1867,18 @@ fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
     ears.silent(A);
 }
 
-/// What a copy of `session`'s buffer answers.
-fn copy(terminals: &Terminals, session: SessionId) -> Copied {
+/// A copy of `session`'s buffer asked for: where its answer comes.
+fn ask_copy(terminals: &Terminals, session: SessionId) -> Receiver<Copied> {
     let (done, copied) = mpsc::channel();
     terminals.copy(session, move |answer| {
         let _ = done.send(answer);
     });
+    copied
+}
+
+/// What a copy of `session`'s buffer answers.
+fn copy(terminals: &Terminals, session: SessionId) -> Copied {
+    let copied = ask_copy(terminals, session);
     copied.recv_timeout(WAIT).expect("the copy answers")
 }
 
@@ -1933,6 +1939,46 @@ fn terminals_with_a_gate(at: fn(&Said) -> bool) -> (Sender<()>, Terminals, Ears)
         }
     });
     (open, terminals, ears)
+}
+
+/// A copy's turn is the one it was asked at, however late its terminal comes
+/// to it: B's, asked for after A's and done before it, stays.
+#[test]
+fn a_copy_its_terminal_comes_to_late_takes_no_place_of_a_later_one_of_another() {
+    let (open, terminals, ears) = terminals_with_a_gate(|said| matches!(said, Said::Wrote(_)));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    // A is held writing its answer to a query, its copy behind that.
+    terminals.output(A, bytes("a\x1b[c"));
+    let late = ask_copy(&terminals, A);
+    terminals.output(B, bytes("b"));
+    assert_eq!(
+        copy(&terminals, B),
+        Copied::Text { lines: 1, bytes: 1 },
+        "asked for last"
+    );
+    open.send(()).expect("the gate");
+    assert_eq!(late.recv_timeout(WAIT), Ok(Copied::Nothing), "asked for before");
+    assert_eq!(ears.pasteboard.texts(), ["b"]);
+}
+
+/// The texts one piece of output writes share its turn and all land, in
+/// order; one split between two pieces has the second's, so it is later than
+/// a copy asked for between them. An open update holds that copy until the
+/// text is written.
+#[test]
+fn a_program_s_texts_land_in_order_and_one_split_around_a_copy_is_the_later() {
+    let (open, terminals, ears) = terminals_with_a_gate(|said| matches!(said, Said::Wrote(_)));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // "x", "y" and "z" in base64. A is held at its answer to the query until
+    // all of it is queued.
+    let texts = "\x1b]52;c;eA==\x07\x1b]52;c;eQ==\x07";
+    terminals.output(A, bytes(&format!("a{texts}\x1b[c{OPEN}\x1b]52;c;e")));
+    let between = ask_copy(&terminals, A);
+    terminals.output(A, bytes(&format!("g==\x07{CLOSE}")));
+    open.send(()).expect("the gate");
+    assert_eq!(between.recv_timeout(WAIT), Ok(Copied::Nothing), "z is later");
+    assert_eq!(ears.pasteboard.texts(), ["x", "y", "z"]);
 }
 
 /// A's output in flight brought to the bound while its feeder is held at

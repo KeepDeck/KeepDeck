@@ -18,6 +18,7 @@ use keepdeck_vt::{
 };
 
 use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
+use crate::domain::clipboard::Turns;
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
@@ -133,6 +134,12 @@ fn feeder_of(
     (feeder, inbound, heard)
 }
 
+/// A piece of the program's output. None of these tests has it write to the
+/// clipboard, so each may have the same turn.
+fn printed(bytes: Vec<u8>) -> Inbound {
+    Inbound::Output(Turns::default().next(), bytes)
+}
+
 /// Every message waiting in A's inbox handed to it in order, as its run
 /// loop hands them — the continuations it posts itself among them — until
 /// none waits: whether a nudge for replies came.
@@ -204,22 +211,22 @@ fn replies_are_handled_before_the_output_that_waited_ahead_of_them() {
     for piece in [600..601, 601..602] {
         feeder
             .inbox
-            .send(Inbound::Output(lines(piece)))
+            .send(printed(lines(piece)))
             .expect("the inbox is open");
     }
-    feeder.handle(Inbound::Output(lines(0..600)));
+    feeder.handle(printed(lines(0..600)));
     worker_done(&packer);
     // The first piece is read: both replies are handled before it, their
     // slots given back.
     let first = inbound.recv_timeout(WAIT).expect("the first piece");
-    assert!(matches!(first, Inbound::Output(_)));
+    assert!(matches!(first, Inbound::Output(..)));
     assert!(feeder.receive(first) == Flow::On);
     assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "no reply waits");
     // The output keeps its order. The nudge comes after it, with nothing
     // left for it, and so does a continuation the replies may have the
     // feeder post.
     let second = inbound.recv_timeout(WAIT).expect("the second piece");
-    assert!(matches!(second, Inbound::Output(_)), "the output's order");
+    assert!(matches!(second, Inbound::Output(..)), "the output's order");
     assert!(feeder.receive(second) == Flow::On);
     assert!(receive_all(&mut feeder, &inbound), "the nudge, after the output");
     let screen = feeder.screen.as_mut().expect("the screen");
@@ -240,7 +247,7 @@ fn a_feeders_end_gives_back_the_slots_of_its_replies_waiting_and_late() {
     let packer = Arc::new(Packer::start().expect("the packer's thread"));
     let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
     let ahead = Arc::clone(&feeder.ahead);
-    feeder.handle(Inbound::Output(lines(0..600)));
+    feeder.handle(printed(lines(0..600)));
     worker_done(&packer);
     drop(feeder);
     assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "the replies dropped");
@@ -250,7 +257,7 @@ fn a_feeders_end_gives_back_the_slots_of_its_replies_waiting_and_late() {
     let packer = Arc::new(Packer::start().expect("the packer's thread"));
     let (mut feeder, _inbound, _) = feeder_over(Arc::clone(&packer));
     let ahead = Arc::clone(&feeder.ahead);
-    feeder.handle(Inbound::Output(lines(0..600)));
+    feeder.handle(printed(lines(0..600)));
     drop(feeder);
     worker_done(&packer);
     assert_eq!(free_slots(&packer), MAX_RESERVATIONS, "the late replies dropped");
@@ -261,7 +268,7 @@ fn a_feeders_end_gives_back_the_slots_of_its_replies_waiting_and_late() {
 #[test]
 fn a_failed_write_keeps_its_place_behind_room_freed_and_a_written_one_goes_ahead() {
     let (mut feeder, inbound, _) = feeder();
-    feeder.handle(Inbound::Output(lines(0..600)));
+    feeder.handle(printed(lines(0..600)));
     replies(&mut feeder, &inbound);
     let reserve = Reserve {
         session: A.0,
@@ -312,7 +319,7 @@ fn a_failed_write_keeps_its_place_behind_room_freed_and_a_written_one_goes_ahead
 fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
     let (mut feeder, inbound, _) = feeder();
     // 596 lines leave the screen: two closed blocks of 256, both sent.
-    feeder.handle(Inbound::Output(lines(0..600)));
+    feeder.handle(printed(lines(0..600)));
     // The view moves onto the oldest block while both are out.
     let screen = feeder.screen.as_mut().expect("the screen");
     let oldest = RowId {
@@ -328,7 +335,7 @@ fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
     replies(&mut feeder, &inbound);
     // Back at the bottom with the next piece: the history offers again the
     // block whose reply came while it was shown — only a reply it took.
-    feeder.handle(Inbound::Output(lines(600..601)));
+    feeder.handle(printed(lines(600..601)));
     replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(
@@ -347,15 +354,15 @@ fn every_closed_block_goes_to_the_packer_and_every_reply_to_the_history() {
 #[test]
 fn an_update_ends_once_the_bytes_read_inside_it_reach_the_limit() {
     let (mut feeder, _inbound, heard) = feeder();
-    feeder.handle(Inbound::Output(OPEN.as_bytes().to_vec()));
+    feeder.handle(printed(OPEN.as_bytes().to_vec()));
     assert!(
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "what stood before the opening"
     );
     // No timer runs here: only the count can end the update.
-    feeder.handle(Inbound::Output(vec![0; HOLD_BYTES - 1]));
+    feeder.handle(printed(vec![0; HOLD_BYTES - 1]));
     assert!(said(&heard).is_empty(), "one byte short: still held");
-    feeder.handle(Inbound::Output(vec![0]));
+    feeder.handle(printed(vec![0]));
     assert!(
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "the limit ends it"
@@ -365,13 +372,13 @@ fn an_update_ends_once_the_bytes_read_inside_it_reach_the_limit() {
 #[test]
 fn a_second_opening_counts_the_timeout_anew_and_the_timeout_ends_the_update() {
     let (mut feeder, _inbound, heard) = feeder();
-    feeder.handle(Inbound::Output(OPEN.as_bytes().to_vec()));
+    feeder.handle(printed(OPEN.as_bytes().to_vec()));
     assert!(
         matches!(said(&heard)[..], [Said::Shown(_)]),
         "what stood before the opening"
     );
     let first = feeder.timers.next().expect("the update's timeout");
-    feeder.handle(Inbound::Output(format!("A{OPEN}").into_bytes()));
+    feeder.handle(printed(format!("A{OPEN}").into_bytes()));
     assert!(said(&heard).is_empty(), "still held");
     let last = feeder.timers.next().expect("the update's timeout");
     assert!(last > first, "counted from the last opening");
@@ -404,7 +411,7 @@ fn a_view_routed_away_is_shown_nothing_more_and_not_let_go() {
     // The layout moves the view to another terminal before A's views hear
     // of it.
     lay(&feeder.shown, &listed(SessionId(2)));
-    feeder.handle(Inbound::Output(b"late".to_vec()));
+    feeder.handle(printed(b"late".to_vec()));
     feeder.handle(Inbound::Event(terminal::Event::Release));
     assert!(said(&heard).is_empty(), "the view is the other's");
 }
@@ -424,7 +431,7 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     const SECOND: ViewId = ViewId(2);
     let second = Grid { cols, rows: 5 };
     let (mut feeder, inbound, _) = feeder();
-    feeder.handle(Inbound::Output(lines(0..100)));
+    feeder.handle(printed(lines(0..100)));
     // The first view, at A's 20 columns, scrolled up to line 0.
     scrolled_up(&mut feeder);
     // The second view, drawn after it, at the bottom.
@@ -435,7 +442,7 @@ fn a_second_view_keeps_the_first_s_window_from_packing(cols: u16) {
     )));
     // Blocks 0 and 1 close: the first view shows block 0, so the packer
     // gets block 1 alone.
-    feeder.handle(Inbound::Output(lines(100..600)));
+    feeder.handle(printed(lines(100..600)));
     replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(screen.take_pack_job().is_none(), "block 0 is shown");
@@ -464,11 +471,11 @@ fn scrolled_up(feeder: &mut Feeder) {
 #[test]
 fn a_view_let_go_keeps_no_block_from_packing_while_its_screen_is_silent() {
     let (mut feeder, inbound, _) = feeder();
-    feeder.handle(Inbound::Output(lines(0..100)));
+    feeder.handle(printed(lines(0..100)));
     scrolled_up(&mut feeder);
     // Blocks 0 and 1 close while the view shows block 0: the packer gets
     // block 1 alone.
-    feeder.handle(Inbound::Output(lines(100..600)));
+    feeder.handle(printed(lines(100..600)));
     replies(&mut feeder, &inbound);
     let screen = feeder.screen.as_mut().expect("the screen");
     assert!(screen.take_pack_job().is_none(), "block 0 is shown");
@@ -566,7 +573,7 @@ fn history_closed(count: usize) -> WriteWaiting {
     {
         held.push(reserved);
     }
-    feeder.handle(Inbound::Output(lines(0..count)));
+    feeder.handle(printed(lines(0..count)));
     WriteWaiting {
         feeder,
         inbound,
@@ -646,7 +653,7 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
     // 4. Up to line 6_025 it holds 6_022, and the window's 5_000 rows begin
     // inside the block of lines 768 to 1_023; the lines come within A's
     // open block, which ends at 6_144, so A packs nothing.
-    waiting.feeder.handle(Inbound::Output(lines(6_000..6_026)));
+    waiting.feeder.handle(printed(lines(6_000..6_026)));
     assert!(!look(&mut waiting.feeder, &waiting.inbound), "no slot yet");
     let crossing_768 = ProtectedTail::Crossing {
         first: LineNo(768),
@@ -663,7 +670,7 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
     } = &mut waiting;
     // Four lines more, 6_026 held: the window begins in the next block,
     // and the write is asked again by that tail while it waits.
-    feeder.handle(Inbound::Output(lines(6_026..6_030)));
+    feeder.handle(printed(lines(6_026..6_030)));
     assert!(!look(feeder, inbound), "still no slot");
     let crossing_1024 = ProtectedTail::Crossing {
         first: LineNo(1_024),
@@ -812,7 +819,7 @@ fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
         screen.protected_tail(WINDOW_ROWS).expect("the tail")
     };
     let before = protected(&feeder);
-    assert!(feeder.receive(Inbound::Output(lines(6_000..6_030))) == Flow::On);
+    assert!(feeder.receive(printed(lines(6_000..6_030))) == Flow::On);
     let after = protected(&feeder);
     assert_ne!(before, after, "the output moves the protected tail");
     let screen = feeder.screen.as_ref().expect("the screen");
@@ -865,7 +872,7 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     // admits the write.
     feeder
         .inbox
-        .send(Inbound::Output(format!("A{OPEN}").into_bytes()))
+        .send(printed(format!("A{OPEN}").into_bytes()))
         .expect("the inbox is open");
     // A slot let go wakes A's write, the head: the wake waits ahead.
     drop(held.remove(0));
@@ -875,7 +882,7 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
         "not admitted before the wake is handled"
     );
     let output = inbound.try_recv().expect("the output first");
-    assert!(matches!(output, Inbound::Output(_)));
+    assert!(matches!(output, Inbound::Output(..)));
     assert!(feeder.receive(output) == Flow::On);
     assert!(feeder.machine.holds(), "the output opened its frame");
     assert!(
@@ -1025,7 +1032,7 @@ fn a_change_ahead_of_a_continuation_left_nothing_to_do_is_looked_at_in_the_end()
                 packed: pack(&job),
                 reservation: held.remove(0),
             }),
-            None => Inbound::Output(lines(5_100..5_400)),
+            None => printed(lines(5_100..5_400)),
         };
         assert!(feeder.handle(change) == Flow::On);
         assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
@@ -1053,7 +1060,7 @@ fn a_continuation_that_looks_leaves_no_look_to_the_interval() {
     let WriteWaiting { feeder, inbound, .. } = &mut waiting;
     packed_here(feeder);
     looked_ahead(feeder, inbound);
-    assert!(feeder.handle(Inbound::Output(lines(5_100..5_101))) == Flow::On);
+    assert!(feeder.handle(printed(lines(5_100..5_101))) == Flow::On);
     assert!(feeder.window_output_deadline().is_some(), "the interval begun");
     // The history's limit told anew asks for a look at once.
     assert!(feeder.handle(Inbound::HistoryLimit(10_000)) == Flow::On);
@@ -1079,7 +1086,7 @@ fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
             ..
         } = &mut waiting;
         // One more block closes and is taken to be packed.
-        feeder.handle(Inbound::Output(lines(6_000..6_200)));
+        feeder.handle(printed(lines(6_000..6_200)));
         let screen = feeder.screen.as_mut().expect("the screen");
         let job = screen.take_pack_job().expect("the block closed");
         feeder.pack();
@@ -1096,7 +1103,7 @@ fn a_write_woken_after_output_or_a_packing_is_decided_on_anew() {
                 reservation: slot,
             }));
         } else {
-            feeder.handle(Inbound::Output(lines(6_200..6_201)));
+            feeder.handle(printed(lines(6_200..6_201)));
             drop(slot);
         }
         assert!(feeder.window.timers.next().is_some(), "no look yet");
@@ -1204,7 +1211,7 @@ fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_c
         woken,
         ..
     } = &mut waiting;
-    feeder.handle(Inbound::Output(format!("A{OPEN}").into_bytes()));
+    feeder.handle(printed(format!("A{OPEN}").into_bytes()));
     pump(feeder, inbound);
     // A's write is woken while the frame is open: the other terminal's
     // request behind it waits until A gives the head up.
@@ -1218,7 +1225,7 @@ fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_c
     );
     assert!(take_each_slot(packer, woken, held), "the next head is served");
     // The frame closes: the write is asked for anew, behind the other.
-    feeder.handle(Inbound::Output(CLOSE.as_bytes().to_vec()));
+    feeder.handle(printed(CLOSE.as_bytes().to_vec()));
     pump(feeder, inbound);
     assert!(
         packer.is_waiting(feeder.sender, Kind::Write),
@@ -1253,7 +1260,7 @@ fn past_the_allowance(feeder: &mut Feeder) {
     feeder.handle(Inbound::HistoryLimit(2_000_000));
     let mut seed = 0x9E37_79B9_7F4A_7C15;
     for from in (6_000..16_240).step_by(128) {
-        feeder.handle(Inbound::Output(noise(from, 128, &mut seed)));
+        feeder.handle(printed(noise(from, 128, &mut seed)));
     }
     packed_here(feeder);
 }
@@ -1351,7 +1358,7 @@ fn a_cut_vt_makes_tells_the_page_once_that_the_history_lost_lines() {
                 let _ = told.send(out);
             }),
         );
-        feeder.handle(Inbound::Output(lines(0..600)));
+        feeder.handle(printed(lines(0..600)));
         replies(&mut feeder, &inbound);
         assert!(history_lost(&outs).is_empty(), "{cut:?}: nothing lost before");
         let screen = feeder.screen.as_mut().expect("the screen");
@@ -1361,13 +1368,13 @@ fn a_cut_vt_makes_tells_the_page_once_that_the_history_lost_lines() {
             matches!(outcome, WindowOutcome::Applied | WindowOutcome::AppliedNeed(_)),
             "{cut:?} applied: {outcome:?}"
         );
-        feeder.handle(Inbound::Output(lines(600..601)));
+        feeder.handle(printed(lines(600..601)));
         assert_eq!(
             history_lost(&outs),
             [Out::HistoryLost { lost: true }],
             "{cut:?} told"
         );
-        feeder.handle(Inbound::Output(lines(601..602)));
+        feeder.handle(printed(lines(601..602)));
         assert!(history_lost(&outs).is_empty(), "{cut:?} told once");
     }
 }
@@ -1410,7 +1417,7 @@ fn output_held() -> WriteWaiting {
 /// [`Terminals::output`]: crate::infrastructure::terminals::Terminals::output
 fn sent(feeder: &mut Feeder, bytes: Vec<u8>) {
     assert!(feeder.credit.take(bytes.len()), "let in");
-    assert!(feeder.receive(Inbound::Output(bytes)) == Flow::On);
+    assert!(feeder.receive(printed(bytes)) == Flow::On);
 }
 
 /// The bytes counted in flight.
@@ -1488,7 +1495,7 @@ fn a_late_answer_holds_the_output_anew_and_the_writing_lets_it_in() {
     sent(&mut feeder, b"held anew\r\n".to_vec());
     assert!(in_flight(&feeder.credit) > NOT_HANDED, "kept by the new hold");
     settled(&mut feeder, &inbound, |message| {
-        assert!(!matches!(message, Inbound::Output(_)), "no output comes");
+        assert!(!matches!(message, Inbound::Output(..)), "no output comes");
     });
     assert!(!feeder.window.holds_output(), "let in by the writing");
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back once");
@@ -1586,7 +1593,7 @@ fn an_old_block_written_and_let_go_of_is_read_back_for_its_view() {
     let first = LineNo(0);
     let mut output = b"old marker\r\n".to_vec();
     output.extend(lines(1..WINDOW_ROWS + 1_000));
-    feeder.handle(Inbound::Output(output));
+    feeder.handle(printed(output));
     let screen = feeder.screen.as_mut().expect("the screen");
     let old = body_holding(&screen.window_facts(WINDOW_ROWS), first)
         .expect("the oldest block's body in memory");
@@ -1707,7 +1714,7 @@ fn on_disk_after(session: SessionId, packer: &Arc<Packer>, oldest: Vec<u8>) -> O
     let (mut feeder, inbound, heard) = feeder_of(session, Arc::clone(packer), out);
     packer.register(feeder.sender, feeder.waker());
     let output = [oldest, lines(256..6_000)].concat();
-    feeder.handle(Inbound::Output(output));
+    feeder.handle(printed(output));
     settled(&mut feeder, &inbound, |_| ());
     feeder.window_facts_changed();
     feeder.handle(Inbound::WindowContinue);
@@ -1742,7 +1749,7 @@ impl OnDisk {
         let OnDisk {
             feeder, inbound, ..
         } = self;
-        feeder.handle(Inbound::Output(lines(6_000..6_256)));
+        feeder.handle(printed(lines(6_000..6_256)));
         feeder.window_facts_changed();
         feeder.handle(Inbound::WindowContinue);
         for _ in 0..1_000 {
@@ -1825,7 +1832,7 @@ fn room_another_freed_is_found_by_a_look_ahead_of_its_word_and_no_line_is_lost()
         .expect("the rest of the quota");
     let (needed, kept) = terminal.refused();
     // The other terminal's history is wiped, its files with it.
-    other.feeder.handle(Inbound::Output(b"\x1b[3J".to_vec()));
+    other.feeder.handle(printed(b"\x1b[3J".to_vec()));
     worker_done(&packer);
     assert_eq!(quota.missing(needed), 0, "room enough");
     let word = terminal.inbound.try_recv().expect("the word of it");
@@ -1916,7 +1923,7 @@ fn a_hidden_terminal_narrowed_and_back_moves_its_window_on_and_shows_its_cut_old
     assert_eq!(terminal.records(), [cut, LineNo(256), LineNo(512)]);
 
     // The block from line 768 on leaves the window.
-    terminal.feeder.handle(Inbound::Output(lines(6_000..6_100)));
+    terminal.feeder.handle(printed(lines(6_000..6_100)));
     terminal.window_holds();
     let first = terminal.first();
     assert!(cut < first && first < LineNo(256), "cut further in it: {first:?}");

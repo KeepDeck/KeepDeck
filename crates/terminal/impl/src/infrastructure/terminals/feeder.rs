@@ -122,8 +122,8 @@ type Shows = fn(&Feeder, ViewId) -> Option<Drawn>;
 
 /// What reaches a feeder, in order.
 pub(super) enum Inbound {
-    /// The program's bytes.
-    Output(Vec<u8>),
+    /// The program's bytes, and the turn of what they put on the clipboard.
+    Output(Turn, Vec<u8>),
     /// An event for the terminal's machine from the world: a size, what
     /// freezes it, the exit, the release.
     Event(Event),
@@ -163,9 +163,9 @@ pub(super) enum Inbound {
     /// Internal coalesced window-policy continuation, posted to this
     /// feeder's own inbox at most once while one is pending.
     WindowContinue,
-    /// Copy the shown buffer, or a view's selection, to the clipboard, and
-    /// tell what was handed to it.
-    Copy(Copying, Answer),
+    /// Copy the shown buffer, or a view's selection, to the clipboard, asked
+    /// for at this turn, and tell what was handed to it.
+    Copy(Turn, Copying, Answer),
     /// The packer's thread read a portion of the copy asked for at this turn.
     CopyRead(Turn, CopyOutcome),
     /// Clean the history up as the person asked, and tell what came of it.
@@ -510,7 +510,7 @@ impl Feeder {
             return Flow::End;
         }
         let output = match &message {
-            Inbound::Output(bytes) => Some(bytes.len()),
+            Inbound::Output(_, bytes) => Some(bytes.len()),
             _ => None,
         };
         let flow = self.guarded(|feeder| feeder.handle(message));
@@ -650,8 +650,8 @@ impl Feeder {
 
     fn dispatch(&mut self, message: Inbound) -> Flow {
         match message {
-            Inbound::Output(bytes) => {
-                let flow = self.output(&bytes);
+            Inbound::Output(turn, bytes) => {
+                let flow = self.output(turn, &bytes);
                 if flow == Flow::On {
                     self.spill_output();
                 }
@@ -708,7 +708,7 @@ impl Feeder {
                 self.window.continuation_started();
                 self.window_turn()
             }
-            Inbound::Copy(reads, answer) => self.ask_copy(reads, answer),
+            Inbound::Copy(turn, reads, answer) => self.ask_copy(turn, reads, answer),
             Inbound::CopyRead(turn, outcome) => self.copy_read(turn, outcome),
             Inbound::Clear(answer) => self.clear(answer),
             Inbound::RetryRemovals(answer) => {
@@ -857,11 +857,11 @@ impl Feeder {
     /// after a sequence that opens or closes a synchronized update. After
     /// each piece its answers go to the PTY at once — an open update holds
     /// only the Frames — and what the program reported is handed out, or
-    /// put on the clipboard, as the domain's reports say (a title only
-    /// when it changed); then the piece goes to the machine with its length
-    /// and the emulator's two facts as they are. A fallen screen drops the
-    /// bytes, so the program never waits on it.
-    fn output(&mut self, bytes: &[u8]) -> Flow {
+    /// put on the clipboard at the bytes' `turn`, as the domain's reports
+    /// say (a title only when it changed); then the piece goes to the machine
+    /// with its length and the emulator's two facts as they are. A fallen
+    /// screen drops the bytes, so the program never waits on it.
+    fn output(&mut self, turn: Turn, bytes: &[u8]) -> Flow {
         let mut rest = bytes;
         while !rest.is_empty() {
             let Some(screen) = &mut self.screen else {
@@ -879,7 +879,7 @@ impl Feeder {
                 match report {
                     Report::Out(fact) => (self.out)(self.session, Out::Fact(fact)),
                     Report::Clipboard(text) => {
-                        self.clipboard.write(self.clipboard.turn(), text);
+                        self.clipboard.write(turn, text);
                     }
                 }
             }

@@ -4,6 +4,7 @@
 use std::sync::mpsc::{self, Receiver};
 
 use super::Ahead;
+use crate::domain::clipboard::Turns;
 use crate::domain::packing::Kind;
 use crate::infrastructure::terminals::feeder::Inbound;
 
@@ -80,7 +81,8 @@ fn under_steady_output_one_nudge_waits_at_most_and_no_reply_is_lost() {
     // reply is taken before the next piece, and the one nudge sent waits in
     // the inbox until it is read.
     for _ in 0..100 {
-        inbox.send(Inbound::Output(Vec::new())).expect("the inbox is open");
+        let output = Inbound::Output(Turns::default().next(), Vec::new());
+        inbox.send(output).expect("the inbox is open");
     }
     let (mut sent, mut taken_all, mut read, mut taken) = (0, 0, 0, Vec::new());
     while let Ok(message) = inbound.try_recv() {

@@ -54,7 +54,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SendError, Sender};
 use std::sync::{Arc, Condvar, Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -69,7 +69,7 @@ use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
 use super::packer::{HistoryUsage, Packer};
 use super::render_loop::lock;
-use crate::domain::clipboard::{Clipboard, Copied};
+use crate::domain::clipboard::{Clipboard, Copied, Turn, Turns};
 use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
@@ -232,8 +232,9 @@ struct Common {
 
 /// The feeders by session, those released and still reading what came
 /// before, the history limit a new screen starts with, the display's cell
-/// a new terminal's views start with and what freezes a new terminal's
-/// size — under one lock, so a feeder opened while any changes misses none.
+/// a new terminal's views start with, what freezes a new terminal's size and
+/// the clipboard's turns — under one lock, so a feeder opened while any
+/// changes misses none, and turns go in the order of every inbox.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
     released: Vec<Entry>,
@@ -243,9 +244,29 @@ struct Table {
     frozen: Frozen,
     /// The generation the next terminal opening gets.
     generation: u64,
+    /// The turns of the texts for the clipboard, given here alone.
+    turns: Turns,
 }
 
 impl Table {
+    /// The `message` made of `what` and the next turn, into `session`'s
+    /// inbox: the turn given and the message queued with the table held, so
+    /// no other comes between the two. The inbox has no bound, so nothing is
+    /// waited for. For a session not open, `what` back; a message its feeder,
+    /// ended, takes no more comes back as well, to be dropped with the table
+    /// let go.
+    fn queue<T>(
+        &mut self,
+        session: SessionId,
+        what: T,
+        message: impl FnOnce(Turn, T) -> Inbound,
+    ) -> Result<Result<(), SendError<Inbound>>, T> {
+        let Some(entry) = self.feeders.get(&session) else {
+            return Err(what);
+        };
+        Ok(entry.inbox.send(message(self.turns.next(), what)))
+    }
+
     /// `entry`, out of the table already, let go and told so by `event`:
     /// an output waiting to be let in returns, and its feeder — kept until
     /// it ends — reads what came before, then hears `event`.
@@ -350,6 +371,7 @@ impl Terminals {
             style: None,
             frozen: Frozen::default(),
             generation: 1,
+            turns: Turns::default(),
         }));
         let shown: Arc<Shown> = Arc::default();
         let gesture = Runner::start({
@@ -477,7 +499,8 @@ impl Terminals {
             return;
         };
         if credit.take(bytes.len()) {
-            self.send(session, Inbound::Output(bytes));
+            // The table is taken anew: the wait held nothing.
+            let _ = lock(&self.table).queue(session, bytes, Inbound::Output);
         }
     }
 
@@ -654,11 +677,10 @@ impl Terminals {
     }
 
     fn copying(&self, session: SessionId, copying: Copying, done: Answer) {
-        match self.inbox(session) {
-            Some(inbox) => {
-                let _ = inbox.send(Inbound::Copy(copying, done));
-            }
-            None => done(Copied::Nothing),
+        let message = |turn, done| Inbound::Copy(turn, copying, done);
+        let queued = lock(&self.table).queue(session, done, message);
+        if let Err(done) = queued {
+            done(Copied::Nothing);
         }
     }
 

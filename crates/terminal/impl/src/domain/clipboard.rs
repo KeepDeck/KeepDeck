@@ -17,8 +17,12 @@
 //!   handed to the clipboard ([`Copied`]) — not whether it landed there.
 //! - **The order.** A copy's text may be ready long after it was asked for,
 //!   and the clipboard is one for every terminal: each text has the turn it
-//!   was asked at — a program's, when it is read — and one whose turn is
-//!   before that of a text already there goes nowhere ([`Turns`]).
+//!   was asked at ([`Turns`]), and one whose turn is before that of a text
+//!   already there goes nowhere ([`Written`]). A turn is given as a copy or a
+//!   piece of a program's output is queued for its terminal, not when the
+//!   terminal comes to it: one that lags behind changes no order. The texts
+//!   one piece writes share its turn and go in the piece's order; a write
+//!   split between pieces has the turn of the one that ends it.
 //! - **A paste of the pasteboard.** Its text, when it holds some; else the
 //!   path of a file its image is saved to — a PTY is a byte stream, and a
 //!   path is how a pasted image reaches a program; else nothing. Pasted as
@@ -55,33 +59,34 @@ pub trait Clipboard: Send + Sync {
     fn image_file(&self, reply: Reply);
 }
 
-/// When a text for the clipboard was asked for, among all of them. No two
-/// have the same one.
+/// When a text for the clipboard was asked for, among all of them. A copy has
+/// one of its own; the texts one piece of output writes have the piece's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Turn(u64);
 
-/// The turns of the texts for one clipboard.
+/// The turns given: how many.
 #[derive(Debug, Default)]
-pub struct Turns {
-    /// How many were given.
-    given: u64,
-    /// The turn of the text written last.
-    written: Option<Turn>,
-}
+pub struct Turns(u64);
 
 impl Turns {
-    /// The turn of a text asked for now: after every one given before.
+    /// The turn of what is asked for now: after every one given before.
     pub fn next(&mut self) -> Turn {
-        self.given += 1;
-        Turn(self.given)
+        self.0 += 1;
+        Turn(self.0)
     }
+}
 
+/// The turn of the text written last to one clipboard, if any was.
+#[derive(Debug, Default)]
+pub struct Written(Option<Turn>);
+
+impl Written {
     /// Whether the text asked for at `turn` is to be written now: none asked
     /// for after it was. It counts as written from here on.
     pub fn write(&mut self, turn: Turn) -> bool {
-        let newest = self.written.is_none_or(|written| written < turn);
+        let newest = self.0.is_none_or(|written| written <= turn);
         if newest {
-            self.written = Some(turn);
+            self.0 = Some(turn);
         }
         newest
     }

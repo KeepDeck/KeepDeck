@@ -35,9 +35,9 @@ pub(super) struct Pending {
 }
 
 impl Feeder {
-    /// A copy of what `reads` says is asked for, and `answer` waits for it.
-    pub(super) fn ask_copy(&mut self, reads: Copying, answer: Answer) -> Flow {
-        let turn = self.clipboard.turn();
+    /// A copy of what `reads` says was asked for at `turn`, and `answer` waits
+    /// for it.
+    pub(super) fn ask_copy(&mut self, turn: Turn, reads: Copying, answer: Answer) -> Flow {
         let copy = Pending {
             reads,
             answer,
