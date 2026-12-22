@@ -1,5 +1,5 @@
-import { formatTokens, formatUsd } from "../format";
-import type { AchievementMetric } from "./catalog";
+import { formatTokens, formatUsd } from "../../domain/usage";
+import type { AchievementMetric } from "../../domain/usage/achievements/catalog";
 
 /**
  * Captions: one spec per metric, exhaustive by construction. The Record

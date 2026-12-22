@@ -4,7 +4,7 @@ import {
   achievementPercent,
   achievementProgress,
   achievementRequirement,
-} from "../../domain/usage/achievements/captions";
+} from "./achievementCaptions";
 import {
   earnedAchievements,
   lockedAchievements,

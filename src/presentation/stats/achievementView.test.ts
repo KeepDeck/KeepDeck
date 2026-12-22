@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  achievementExact,
-  achievementProgress,
-} from "../../domain/usage/achievements/captions";
+import { achievementExact, achievementProgress } from "./achievementCaptions";
 import type { UsageAchievement, UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
 import {
   achievementCardView,

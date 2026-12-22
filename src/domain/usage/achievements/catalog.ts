@@ -5,7 +5,7 @@
  * run, so nothing needs persisting: the ledger IS the trophy cabinet.
  *
  * Metric math lives in `./engine`, the dated batch views in `./ladders`,
- * per-metric phrasing in `./captions`, and how rare a tier is in `./rarity`.
+ * and how rare a tier is in `./rarity`; the words are presentation's.
  */
 import { achievementRarity, type AchievementRarity } from "./rarity";
 

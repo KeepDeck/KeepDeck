@@ -1,7 +1,4 @@
-import {
-  achievementDisplayTitle,
-  achievementRequirement,
-} from "../domain/usage/achievements/captions";
+import { achievementDisplayTitle, achievementRequirement } from "../presentation/stats/achievementCaptions";
 import {
   achievementCatalog,
   RECALIBRATED_IDS_V2,

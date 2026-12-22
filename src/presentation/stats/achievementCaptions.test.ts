@@ -4,8 +4,8 @@ import {
   achievementPercent,
   achievementProgress,
   achievementRequirement,
-} from "./captions";
-import type { UsageAchievement } from "./ladders";
+} from "./achievementCaptions";
+import type { UsageAchievement } from "../../domain/usage/achievements/ladders";
 
 /** Captions are pure phrasing over (metric, threshold, progress) — tiers
  * are built literally here, no ladder computation involved. */
