@@ -66,7 +66,7 @@ pub(super) fn theme() -> TerminalTheme {
 }
 
 /// The answer to a primary device attributes query (`ESC [ c`).
-const DA1: &[u8] = b"\x1b[?1;2c";
+pub(super) const DA1: &[u8] = b"\x1b[?1;2c";
 
 /// What a terminal said: through the outlet, to its PTY, or to the display.
 #[derive(Debug, PartialEq)]
@@ -115,7 +115,7 @@ impl Line {
         }
     }
 
-    fn say(&self, session: SessionId, said: Said) {
+    pub(super) fn say(&self, session: SessionId, said: Said) {
         (self.first)(session, &said);
         let _ = self.tell.send(Heard {
             session,
@@ -127,9 +127,16 @@ impl Line {
 
 /// A terminal's PTY, heard with what the terminals hand out, in the order
 /// the feeder says it.
-struct Pty {
+pub(super) struct Pty {
     session: SessionId,
     line: Line,
+}
+
+impl Pty {
+    /// `session`'s, heard on `line`.
+    pub(super) fn on(session: SessionId, line: Line) -> Pty {
+        Pty { session, line }
+    }
 }
 
 impl PtyWriter for Pty {
@@ -233,7 +240,7 @@ impl Clipboard for Pasteboard {
 
 impl Pasteboard {
     /// The texts written so far.
-    fn texts(&self) -> Vec<String> {
+    pub(super) fn texts(&self) -> Vec<String> {
         lock(&self.written).clone()
     }
 
@@ -266,10 +273,7 @@ struct Ears {
 impl Ears {
     /// `session`'s PTY, heard here.
     fn pty(&self, session: SessionId) -> Box<dyn PtyWriter> {
-        Box::new(Pty {
-            session,
-            line: self.line.clone(),
-        })
+        Box::new(Pty::on(session, self.line.clone()))
     }
 
     /// The next thing `session` hands out within `within`.
