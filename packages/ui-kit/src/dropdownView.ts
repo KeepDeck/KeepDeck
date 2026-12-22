@@ -76,8 +76,31 @@ export function dropdownView(input: {
   };
 }
 
-/** Whether a key closes the menu: Escape, while it is open — the
- * dropdown's own, so a modal under it keeps its own Escape. */
-export function closesMenu(key: string, open: boolean): boolean {
-  return key === "Escape" && open;
+/** What a key press does to the control: nothing of its own (`pass`: it is
+ * the page's), let the menu go (`close`), press what has the focus
+ * (`press`), look for an option (`seek`), or nothing at all (`drop`). */
+export type PickerKey = "pass" | "close" | "press" | "seek" | "drop";
+
+/** What a key does. Open, every plain key is the menu's, used or not: a
+ * letter must not reach a shortcut of the page under it, nor Escape a
+ * modal. A chord is always the page's. The repeat of a held Enter picks
+ * nothing and opens nothing: the press that opened the menu is not the one
+ * that picks in it, nor the one that picked the one to open it again. */
+export function pickerKeyOf(
+  key: { key: string; repeat: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean },
+  menuOpen: boolean,
+): PickerKey {
+  if (key.metaKey || key.ctrlKey || key.altKey) return "pass";
+  if (key.key === "Enter" && key.repeat) return "drop";
+  if (!menuOpen) return "pass";
+  switch (key.key) {
+    case "Escape":
+    case "Tab":
+      return "close";
+    case "Enter":
+    case " ":
+      return "press";
+    default:
+      return "seek";
+  }
 }

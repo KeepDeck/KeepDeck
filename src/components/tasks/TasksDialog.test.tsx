@@ -12,7 +12,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { TasksDialog } from "./TasksDialog";
 import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
-import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
+import { FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -307,6 +307,31 @@ describe("TasksDialog", () => {
     act(() => void composer.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k", bubbles: true })));
     await flush();
     expect(focus).toEqual(on("task-2"));
+  });
+
+  it("keeps the keys in an open picker: K leaves the open task, Escape the form and its draft", async () => {
+    focus = on("task-2");
+    await shown(shownAt(1, 9));
+    const press = async (key: string, code: string) => {
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true })));
+      await flush();
+    };
+    const list = () => document.querySelector('[role="listbox"]');
+    act(() => present(pickerNamed("Status"), "the status picker").click());
+    await press("k", "KeyK");
+    expect([list() !== null, focus]).toEqual([true, on("task-2")]);
+    await press("Escape", "Escape");
+    expect([list(), focus]).toEqual([null, on("task-2")]);
+
+    act(() => present(buttons().find((b) => b.textContent === NEW_TASK_LABEL), "the new-task button").click());
+    await flush();
+    const title = () => present(document.querySelector<HTMLInputElement>(`.tasks__compose input[aria-label="${FIELD_WORDS.title}"]`), "the title");
+    typeInto(title(), "Kept");
+    await flush();
+    act(() => present(pickerNamed(FIELD_WORDS.assignee, present(document.querySelector(".tasks__compose"), "the form")), "the assignee").click());
+    expect(list()).not.toBeNull();
+    await press("Escape", "Escape");
+    expect([list(), title().value]).toEqual([null, "Kept"]);
   });
 
   it("labels the open task from its card and takes a label off — the field keeps a refused one", async () => {
