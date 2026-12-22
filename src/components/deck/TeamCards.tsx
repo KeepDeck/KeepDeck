@@ -206,9 +206,7 @@ function TeamCard({
             size="sm"
             actions={actions}
             ariaLabel={TEAM_MENU_WORDS.ariaLabel(card.name)}
-          >
-            ⋯
-          </MenuButton>
+          />
         </span>
       </div>
       <div className="team-card__meta">

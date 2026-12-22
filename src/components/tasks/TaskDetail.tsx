@@ -455,9 +455,7 @@ export function TaskDetail({
               refusal: action.refusal ?? undefined,
               onSelect: actionOf[action.id],
             }))}
-          >
-            ⋯
-          </MenuButton>
+          />
           <span className="tasks__detail-tools">
             {/* An icon, explained by its tip — beside the close, its kin. */}
             <TipButton

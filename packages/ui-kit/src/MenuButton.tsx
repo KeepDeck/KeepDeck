@@ -7,10 +7,8 @@
  * every item is a thing that happens when pressed. Reusing the listbox for
  * actions would tell a screen-reader user they are choosing among states.
  *
- * It exists because a bar needs two of these and they are the same control:
- * one create button whose menu holds the ways to create, and one overflow
- * button whose menu holds what did not fit. Writing that twice is how a
- * "temporary" second menu becomes permanent.
+ * It shows three dots wherever it stands: what more can be done with the
+ * thing beside it, or what did not fit in a bar. Its name says which.
  *
  * Positioning, portalling and clipping are `FloatingListbox`'s, and going-away
  * is `useAwayClose`'s — the same one `Dropdown` uses, so a menu and a select
@@ -49,8 +47,6 @@ export interface MenuButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
-  /** What the closed button shows. */
-  children: ReactNode;
 }
 
 export function MenuButton({
@@ -60,7 +56,6 @@ export function MenuButton({
   variant,
   size,
   className,
-  children,
 }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -111,7 +106,7 @@ export function MenuButton({
         controls={menuOpen ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
-        {children}
+        ⋯
       </Button>
       {menuOpen && (
         <MenuList

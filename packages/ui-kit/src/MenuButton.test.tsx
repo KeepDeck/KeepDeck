@@ -22,7 +22,6 @@ describe("MenuButton", () => {
         createElement(MenuButton, {
           actions: [],
           ariaLabel: "Create",
-          children: "+",
           ...props,
         }),
       ),

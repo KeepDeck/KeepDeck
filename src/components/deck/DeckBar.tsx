@@ -284,9 +284,7 @@ export function DeckBar({
                     label: contribution.entry.title,
                     onSelect: () => contribution.entry.run(),
                   }))}
-                >
-                  ⋯
-                </MenuButton>
+                />
               </Tooltip>
             )}
           </div>
