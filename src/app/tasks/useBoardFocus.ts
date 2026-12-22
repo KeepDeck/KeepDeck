@@ -32,9 +32,10 @@ const OPEN_ROW = '.tasks__row-open[aria-pressed="true"]';
 
 /** What the person used last: the keyboard — then a ring shows where the
  * focus went — or the pointer, and the button it pressed: WebKit gives that
- * one no focus. */
-function useLastUsed(): { byKey: RefObject<boolean>; pressed: RefObject<HTMLElement | null> } {
-  const byKey = useRef(false);
+ * one no focus. Nothing yet in a dialog just opened: whether by a key,
+ * WebKit knows. */
+function useLastUsed(): { byKey: RefObject<boolean | undefined>; pressed: RefObject<HTMLElement | null> } {
+  const byKey = useRef<boolean | undefined>(undefined);
   const pressed = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onKey = () => {
@@ -58,12 +59,7 @@ function useLastUsed(): { byKey: RefObject<boolean>; pressed: RefObject<HTMLElem
 /** `opensOn` is the task the dialog is opened on, or null: the keyboard
  * starts on its card, else on the list. */
 export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: string | null) {
-  const owed = useRef<Owed | null>(null);
-  const started = useRef(false);
-  if (!started.current) {
-    started.current = true;
-    owed.current = { target: opensOn === null ? { at: "list" } : { at: "card", id: opensOn }, waits: false };
-  }
+  const owed = useRef<Owed | null>({ target: opensOn === null ? { at: "list" } : { at: "card", id: opensOn }, waits: false });
   const opener = useRef<HTMLElement | null>(null);
   const { byKey, pressed } = useLastUsed();
   const [rowFocus, setRowFocus] = useState<RowFocus | null>(null);
@@ -101,7 +97,7 @@ export function useFocusCarried(
   // The list as the open task's row was last in it: where to look for the
   // nearest once it is gone.
   const seen = useRef(listItems);
-  const how = (): FocusHow => ({ preventScroll: true, focusVisible: byKey.current });
+  const how = (): FocusHow => ({ preventScroll: true, ...(byKey.current !== undefined && { focusVisible: byKey.current }) });
   const focusRow = (key: string) => setRowFocus({ key, how: how() });
 
   useLayoutEffect(() => {

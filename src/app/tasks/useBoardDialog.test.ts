@@ -271,6 +271,7 @@ describe("the board dialog over the feed", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the server is gone"));
     disband("team-1");
     disband("team-2");
+    disband("team-r");
     await act(async () => void (await dialog().comment("task-1", "hi")));
     expect(dialog().refusal?.why).toEqual({ kind: "not-sent" });
   });

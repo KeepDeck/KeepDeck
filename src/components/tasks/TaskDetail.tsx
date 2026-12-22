@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -41,6 +41,7 @@ import {
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
+import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
@@ -173,6 +174,7 @@ export function TaskDetail({
   /** Why the last act in one of these fields was refused, under them. */
   const refusedIn = (...fields: CardField[]) =>
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
+  const card = useRef<HTMLElement>(null);
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {
@@ -185,6 +187,13 @@ export function TaskDetail({
       if (!written.ok) rename.start(taskId, typed, from);
     });
   });
+  // Its field left by a key goes from the page with the keyboard: back to the
+  // menu Rename is in. Left by a press, the press has said where to.
+  useLayoutEffect(() => {
+    if (rename.editing === null && document.activeElement === document.body) {
+      card.current?.querySelector<HTMLElement>(".tasks__detail-menu button")?.focus(BY_KEY);
+    }
+  }, [rename.editing]);
   const actionOf: Record<TaskAction["id"], () => void> = {
     "copy-id": () => onCopyId(view.id),
     rename: () => rename.start(view.id, view.title),
@@ -220,7 +229,6 @@ export function TaskDetail({
   const rows = useMemo(() => cardRows(view, openLines), [view, openLines]);
   // The rows a person's press moves are eased: the activity's, a run's and a brief's.
   const folds = useMemo(() => ({ activity: view.activity.open, openLines }), [view.activity.open, openLines]);
-  const card = useRef<HTMLElement>(null);
   useReturn(card, returnTo, view.detailsRead, show);
   const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openLines }), [onFollow, openLines]);
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);

@@ -390,6 +390,58 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it("gives the keyboard back to the button a window was opened by, pressed with the mouse too, and to the chip of the filter picked", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-1");
+    await shown(shownAt(1, 11));
+    /** WebKit gives a pressed button no focus: it goes to the box around. */
+    const pressed = async (button: HTMLElement) => {
+      act(() => {
+        button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        button.closest<HTMLElement>('[tabindex="-1"]')?.focus();
+        button.click();
+      });
+      await flush();
+    };
+    const add = present(document.querySelector<HTMLElement>('.tasks__add[aria-label="Add a label"]'), "the + of the labels");
+    await pressed(add);
+    act(() => void present(document.activeElement, "the window's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(document.activeElement).toBe(add);
+    // What opened it is no more: its place is what took it.
+    await pressed(present(document.querySelector<HTMLElement>(".tasks__add-filter"), "+ filter"));
+    act(() => present(document.querySelector<HTMLElement>(".palette__item"), "a label").click());
+    await flush();
+    expect(document.activeElement?.className).toContain("tasks__filter");
+    await pressed(present(document.querySelector<HTMLElement>(".tasks__filter"), "the chip"));
+    expect(document.activeElement?.className).toContain("tasks__add-filter");
+  });
+
+  it("a card that comes late leaves the keyboard where the person went meanwhile", async () => {
+    // Asked to open on a task the board does not show yet.
+    focus = on("task-2");
+    const { publish } = await shown(shownAt(1, 5));
+    expect(document.querySelector(".tasks__detail")).toBeNull();
+    const heading = present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__group"), "a heading");
+    act(() => heading.focus());
+    publish(shownAt(1, 9));
+    await flush();
+    expect(document.querySelector('aside[aria-label="Task task-2"]')).not.toBeNull();
+    expect(document.activeElement?.className).toContain("tasks__group");
+  });
+
+  it("gives the keyboard back to the task's menu when its title's field is left by a key", async () => {
+    focus = on("task-1");
+    await shown(shownAt(1, 9));
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Rename").click());
+    await flush();
+    act(() => void present(document.querySelector("textarea.tasks__detail-title-edit"), "the title's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
+    expect(document.activeElement).toBe(menuOf("task-1"));
+  });
+
   it("keeps the keys in an open picker: K leaves the open task, Escape the form and its draft", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));

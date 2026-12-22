@@ -16,7 +16,7 @@ describe("screenState", () => {
     expect(restoreConfirm(INITIAL_SCREEN, offer)).toBeNull();
     expect(screenReducer(asked.state, { type: "cancelRestore" }, null)).toEqual({ state: INITIAL_SCREEN, focusOn: { at: "opener" } });
     const yes = screenReducer(asked.state, { type: "confirmRestore" }, null);
-    expect(yes).toEqual({ state: INITIAL_SCREEN, restore: true });
+    expect(yes).toEqual({ state: INITIAL_SCREEN, restore: true, focusOn: { at: "list" } });
     // A second yes — or one with no confirm up — runs nothing.
     expect(screenReducer(yes.state, { type: "confirmRestore" }, null).restore).toBeUndefined();
   });

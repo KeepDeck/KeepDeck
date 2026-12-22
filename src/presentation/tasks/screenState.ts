@@ -242,7 +242,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, restoring: false }, focusOn: { at: "opener" } };
     case "confirmRestore":
       // Only a confirm that is up says yes.
-      return state.restoring ? { state: { ...state, restoring: false }, restore: true } : { state };
+      // The button that asked goes with the need for it.
+      return state.restoring ? { state: { ...state, restoring: false }, restore: true, focusOn: { at: "list" } } : { state };
   }
   return { state };
 }
