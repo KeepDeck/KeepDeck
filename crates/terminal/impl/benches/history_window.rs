@@ -26,7 +26,8 @@
 //! `--search-secs` (120), how long a search or one move of it is waited
 //! for, `--nav` (20) moves to the older hit and as many to the newer, and
 //! `--ed3` (5) ED3s one every `--ed3-ms` (100) during a search;
-//! `--reference` for the reference alone, below.
+//! `--reference` for the reference alone, below, and `--latency` for the
+//! latencies alone, under output in large pieces.
 //!
 //! The reference (`--reference`) is a run of its own: the same terminals,
 //! streams and options, filled through the real feeder and settled as
@@ -70,6 +71,24 @@
 //! when every planned probe was sent, taken by its terminal and shown in
 //! time; else what it has is printed as an incomplete sample, with why, and
 //! the run fails.
+//!
+//! A `kd-latency` line follows each series: the least a piece of the load
+//! holds (`piece_bytes`), whether records were accepted within a piece as well
+//! (`between`, of `KEEPDECK_BENCH_REPLIES`), the probes sent and shown in
+//! time, and, from the first probe's hand-over to one `--probe-ms` after the
+//! last one's, how long that was, what the load handed over in it
+//! (`fed_bytes`), and how many records were in fact accepted in the middle of
+//! a piece (`accepted_between`).
+//!
+//! The latencies alone (`--latency`) are a run of its own, of one terminal:
+//! the fill, settled as always, then both series, and nothing else — no
+//! search, copy or ED3. The load is the same stream, handed over in pieces of
+//! 64 KiB, as the fill is, where the whole bench's is in 4 KiB: a piece that
+//! small is never cut, so only this run tells what `KEEPDECK_BENCH_REPLIES=1`
+//! costs an input. Such a run whose input series accepted no record in the
+//! middle of a piece compares nothing, and fails: its `--rate` leaves the
+//! writes done before the next piece comes. The same `--rate` goes to both
+//! values, and is one that `fed_bytes` shows was kept in both.
 //!
 //! Searches go through the real feeder, as the page asks them, each view's
 //! answers told apart from another view's and from an earlier Find's. Each
@@ -286,7 +305,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -305,7 +324,7 @@ use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::Trial;
 use keepdeck_terminal::infrastructure::terminals::{
-    take_written_between, Out, Terminals, Took, HISTORY_WINDOW_ROWS,
+    accepted_between, take_written_between, Out, Terminals, Took, HISTORY_WINDOW_ROWS,
 };
 use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
 
@@ -652,6 +671,9 @@ mod memory {
 const SEED: u64 = 0x6b65_6570_6465_636b;
 /// How much each piece handed to a terminal holds, at least.
 const PIECE: usize = 64 << 10;
+/// How much each piece of the load beside a measure holds, at least, but for
+/// the latencies measured alone.
+const SMALL_PIECE: usize = 4 << 10;
 /// The title that closes each terminal's stream; no line carries one.
 const END: &str = "keepdeck-history-window-end";
 /// The title that closes the ED3 each terminal is handed.
@@ -699,6 +721,8 @@ struct Options {
     /// Only the reference: the fill, through the real feeder and through a
     /// VT alone, compared.
     reference: bool,
+    /// Only the latencies after the fill, the load in pieces of [`PIECE`].
+    latency: bool,
     /// Whether the records go to segments, when the two ways to keep them
     /// are compared; none when they are not.
     segments: Option<bool>,
@@ -729,6 +753,7 @@ impl Options {
         let mut ed3: u64 = 5;
         let mut ed3_every: u64 = 100;
         let mut reference = false;
+        let mut latency = false;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = |name: &str| -> Result<u64, String> {
@@ -753,6 +778,7 @@ impl Options {
                 "--ed3" => ed3 = value("--ed3")?,
                 "--ed3-ms" => ed3_every = value("--ed3-ms")?,
                 "--reference" => reference = true,
+                "--latency" => latency = true,
                 "--bench" => {}
                 other => return Err(format!("unknown option {other:?}")),
             }
@@ -761,6 +787,9 @@ impl Options {
         let rows = u16::try_from(rows).map_err(|_| "--rows is too large".to_string())?;
         if cols < 20 || rows < 2 || terminals == 0 || history == 0 || every == 0 {
             return Err("--cols ≥ 20, --rows ≥ 2, --terminals ≥ 1, --history ≥ 1, --probe-ms ≥ 1".into());
+        }
+        if latency && (reference || terminals != 1) {
+            return Err("--latency is a run of its own, of one terminal".into());
         }
         let probes = u32::try_from(probes)
             .ok()
@@ -781,6 +810,7 @@ impl Options {
             ed3: u32::try_from(ed3).map_err(|_| "--ed3 is too large".to_string())?,
             ed3_every: Duration::from_millis(ed3_every),
             reference,
+            latency,
             segments: switch("KEEPDECK_BENCH_SEGMENTS")?,
             replies: switch("KEEPDECK_BENCH_REPLIES")?.unwrap_or(false),
         })
@@ -1385,6 +1415,13 @@ impl Series {
             Series::Output => "output to its Frame",
         }
     }
+
+    fn key(self) -> &'static str {
+        match self {
+            Series::Input => "input",
+            Series::Output => "output",
+        }
+    }
 }
 
 /// A probe's text: `@`, the series' letter, its number in six digits, `@`.
@@ -1587,20 +1624,46 @@ fn scan(probes: Receiver<Probe>) -> BTreeMap<Series, Tally> {
     tallies
 }
 
-/// Each terminal fed its own stream at `rate` bytes a second in 4 KiB
-/// pieces until `stop`: the same load whatever the window.
-fn background(terminals: &Terminals, session: SessionId, grid: Grid, rate: u64, stop: &AtomicBool) {
-    if rate == 0 {
+/// The output every terminal is fed while something is measured, each its own
+/// stream: the same whatever the window.
+struct Load {
+    grid: Grid,
+    /// Bytes a second, for each terminal.
+    rate: u64,
+    /// How much each piece holds, at least.
+    piece: usize,
+    /// The bytes handed over so far, to all of them.
+    fed: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl Load {
+    fn new(options: &Options, piece: usize) -> Self {
+        Self {
+            grid: options.grid,
+            rate: options.rate,
+            piece,
+            fed: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+        }
+    }
+}
+
+/// `session` fed its stream as `load` says, until it stops.
+fn background(terminals: &Terminals, session: SessionId, load: &Load) {
+    if load.rate == 0 {
         return;
     }
-    let mut output = Output::new(SEED + 1_000 + session.0, grid, true);
+    let mut output = Output::new(SEED + 1_000 + session.0, load.grid, true);
     let start = Instant::now();
     let mut sent = 0u64;
-    while !stop.load(Relaxed) {
-        let (piece, _) = output.take(4 << 10);
-        sent += piece.len() as u64;
+    while !load.stop.load(Relaxed) {
+        let (piece, _) = output.take(load.piece);
+        let len = piece.len() as u64;
+        sent += len;
         terminals.output(session, piece);
-        let due = start + Duration::from_secs_f64(sent as f64 / rate as f64);
+        load.fed.fetch_add(len, Relaxed);
+        let due = start + Duration::from_secs_f64(sent as f64 / load.rate as f64);
         thread::sleep(due.saturating_duration_since(Instant::now()));
     }
 }
@@ -1642,10 +1705,22 @@ fn probe(
     refused
 }
 
+/// What went on while one series' probes were handed over.
+struct Stretch {
+    /// The typed probes no terminal took.
+    refused: usize,
+    lasted: Duration,
+    /// The load's bytes handed over.
+    fed: u64,
+    /// The records accepted in the middle of a piece of output.
+    accepted: u64,
+}
+
 /// Both latency series under the background load: input first, then
 /// output, each awaited [`PROBE_TIMEOUT`] after its last probe. Why they
 /// are no full sample — every planned probe sent, taken and shown in time
-/// — if they are not.
+/// — if they are not, or, measured alone for records accepted within a piece,
+/// why they tell nothing of it.
 fn latencies(
     terminals: &Terminals,
     sessions: &[SessionId],
@@ -1654,32 +1729,39 @@ fn latencies(
     options: &Options,
 ) -> Vec<String> {
     let (tell, probes) = mpsc::channel();
-    let stop = AtomicBool::new(false);
+    let load = Load::new(options, if options.latency { PIECE } else { SMALL_PIECE });
     *shown.tell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tell.clone();
     shown.probing.store(true, Relaxed);
-    let (tallies, refused) = thread::scope(|scope| {
+    let (tallies, stretches) = thread::scope(|scope| {
         let scanner = scope.spawn(move || scan(probes));
-        let stop = &stop;
+        let load = &load;
         // The receiver moves to the echo's thread: it is not shared.
         scope.spawn(move || {
-            while !stop.load(Relaxed) {
+            while !load.stop.load(Relaxed) {
                 if let Ok((session, bytes)) = echoes.recv_timeout(Duration::from_millis(50)) {
                     terminals.output(session, bytes);
                 }
             }
         });
         for &session in sessions {
-            scope.spawn(move || background(terminals, session, options.grid, options.rate, stop));
+            scope.spawn(move || background(terminals, session, load));
         }
-        let mut refused = BTreeMap::new();
-        for series in [Series::Input, Series::Output] {
-            let count = probe(terminals, sessions, series, options.probes, options.every, &tell);
-            refused.insert(series, count);
+        let stretches = [Series::Input, Series::Output].map(|series| {
+            let (start, fed, accepted) =
+                (Instant::now(), load.fed.load(Relaxed), accepted_between());
+            let refused = probe(terminals, sessions, series, options.probes, options.every, &tell);
+            let stretch = Stretch {
+                refused,
+                lasted: start.elapsed(),
+                fed: load.fed.load(Relaxed) - fed,
+                accepted: accepted_between() - accepted,
+            };
             thread::sleep(PROBE_TIMEOUT);
-        }
-        stop.store(true, Relaxed);
+            (series, stretch)
+        });
+        load.stop.store(true, Relaxed);
         let _ = tell.send(Probe::Over);
-        (scanner.join(), refused)
+        (scanner.join(), stretches)
     });
     shown.probing.store(false, Relaxed);
     println!(
@@ -1693,10 +1775,28 @@ fn latencies(
         why.push("the scanner failed: no probe was matched".to_string());
         BTreeMap::new()
     });
-    for series in [Series::Input, Series::Output] {
-        let refused = refused.get(&series).copied().unwrap_or(0);
-        for reason in tallies.entry(series).or_default().report(series, options.probes, refused) {
+    for (series, stretch) in stretches {
+        let tally = tallies.entry(series).or_default();
+        for reason in tally.report(series, options.probes, stretch.refused) {
             why.push(format!("{}: {reason}", series.name()));
+        }
+        println!(
+            "kd-latency series={} piece_bytes={} between={} probes={} shown={} lasted_ms={:.1} fed_bytes={} accepted_between={}",
+            series.key(),
+            load.piece,
+            u8::from(options.replies),
+            tally.sent,
+            tally.seen.len(),
+            stretch.lasted.as_secs_f64() * 1e3,
+            stretch.fed,
+            stretch.accepted,
+        );
+        let compared = options.latency && options.replies && series == Series::Input;
+        if compared && stretch.accepted == 0 {
+            why.push(format!(
+                "{}: no record accepted in the middle of a piece, nothing to compare",
+                series.name()
+            ));
         }
     }
     why
@@ -2085,12 +2185,12 @@ fn loaded_searches(
     options: &Options,
 ) -> Vec<String> {
     let mut faults = Vec::new();
-    let stop = AtomicBool::new(false);
+    let load = Load::new(options, SMALL_PIECE);
     let mut searcher = Searcher { terminals, watch, heard, limit: options.search };
     thread::scope(|scope| {
-        let stop = &stop;
+        let load = &load;
         for &session in sessions {
-            scope.spawn(move || background(terminals, session, options.grid, options.rate, stop));
+            scope.spawn(move || background(terminals, session, load));
         }
         for &session in sessions {
             *asked += 1;
@@ -2102,7 +2202,7 @@ fn loaded_searches(
             }
             let _ = terminals.search(session, ViewId(session.0), Search::End);
         }
-        stop.store(true, Relaxed);
+        load.stop.store(true, Relaxed);
     });
     faults
 }
@@ -2387,13 +2487,23 @@ fn run(options: &Options) -> Result<Run, String> {
         drop(terminals);
         drop(dir);
         let fell = sessions.iter().any(|&session| watch.fell(session));
-        return Ok(if !alike || fell {
-            Run::Faulty
-        } else if still {
-            Run::Clean
-        } else {
-            Run::Unsettled
-        });
+        return Ok(Run::of(alike && !fell, still));
+    }
+
+    // The latencies alone stop here too: nothing searched, copied or wiped.
+    if options.latency {
+        let latency = latencies(&terminals, &sessions, &shown, echoes, options);
+        let (last, _, settled_latency) =
+            settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
+        watch.drain(&heard);
+        let mut clean = said_clean("latency", &latency);
+        for &session in &sessions {
+            let reasons = reasons(&filled, &last, &watch, session, expected);
+            clean &= said_clean(&format!("terminal {}", session.0), &reasons);
+        }
+        drop(terminals);
+        drop(dir);
+        return Ok(Run::of(clean, still && settled_latency));
     }
 
     // The searches, the history full and quiet, the rare mark on the disk:
@@ -2470,19 +2580,11 @@ fn run(options: &Options) -> Result<Run, String> {
     still &= settled_series;
     phase.end(settled_series, &sessions);
 
-    let mut clean = latency.is_empty() && searching.is_empty();
-    if !latency.is_empty() {
-        println!("latency: NOT CLEAN — {}", latency.join("; "));
-    }
-    if !searching.is_empty() {
-        println!("search: NOT CLEAN — {}", searching.join("; "));
-    }
+    let mut clean = said_clean("latency", &latency);
+    clean &= said_clean("search", &searching);
     for &session in &sessions {
         let reasons = reasons(&filled, &wiped, &watch, session, expected);
-        if !reasons.is_empty() {
-            clean = false;
-            println!("terminal {}: NOT CLEAN — {}", session.0, reasons.join("; "));
-        }
+        clean &= said_clean(&format!("terminal {}", session.0), &reasons);
     }
 
     for session in sessions {
@@ -2490,13 +2592,15 @@ fn run(options: &Options) -> Result<Run, String> {
     }
     drop(terminals);
     drop(dir);
-    Ok(if !clean {
-        Run::Faulty
-    } else if still {
-        Run::Clean
-    } else {
-        Run::Unsettled
-    })
+    Ok(Run::of(clean, still))
+}
+
+/// Whether nothing went wrong with `what`; what did, `why`, is printed.
+fn said_clean(what: &str, why: &[String]) -> bool {
+    if !why.is_empty() {
+        println!("{what}: NOT CLEAN — {}", why.join("; "));
+    }
+    why.is_empty()
 }
 
 /// What a run came to, apart from an error.
@@ -2507,6 +2611,18 @@ enum Run {
     Faulty,
     /// Nothing went wrong, but the writes did not settle in time.
     Unsettled,
+}
+
+impl Run {
+    /// A run where nothing went wrong if it was `clean`, and every phase
+    /// settled if all held `still`.
+    fn of(clean: bool, still: bool) -> Self {
+        match (clean, still) {
+            (false, _) => Run::Faulty,
+            (true, true) => Run::Clean,
+            (true, false) => Run::Unsettled,
+        }
+    }
 }
 
 fn main() -> ExitCode {

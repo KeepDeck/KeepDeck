@@ -8,7 +8,7 @@
 //! screen is told it was fed.
 
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use super::{Feeder, Step};
@@ -28,6 +28,15 @@ pub fn take_written_between(on: bool) {
 /// Whether a terminal opened now does.
 pub(super) fn asked() -> bool {
     BETWEEN.get().is_some_and(|on| *on)
+}
+
+/// The records accepted between two slices, in every terminal.
+static ACCEPTED: AtomicU64 = AtomicU64::new(0);
+
+/// How many records the process accepted between two slices so far: a bench
+/// that read none more over a time measured nothing of the trial in it.
+pub fn accepted_between() -> u64 {
+    ACCEPTED.load(Ordering::Relaxed)
 }
 
 /// What one output's reading has of the answers taken in the middle of it.
@@ -77,7 +86,9 @@ impl Feeder {
             return;
         }
         if let Some(result) = self.ahead.take_written() {
+            let before = self.window_written();
             self.spill_answered(result, &mut between.owed);
+            ACCEPTED.fetch_add(self.window_written() - before, Ordering::Relaxed);
             between.open = between.owed.is_empty();
         }
     }
