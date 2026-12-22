@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use keepdeck_sqlite::{check, compare, copy, hold, last_written, place_copy, place_restored, put_back, set_aside_rest, stage, Depth, Error, Held, Result, Step};
+use keepdeck_sqlite::{check, compare, copy, hold, last_written, place_copy, place_restored, put_back, remove, set_aside_rest, stage, Depth, Error, Held, Result, Step};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use ts_rs::TS;
@@ -138,12 +138,11 @@ fn disk(error: Error) -> NotRestored {
 /// opening it. The last one ended with the copy in its place, if any was;
 /// `Busy` while somebody has the store open.
 pub fn finish(store: &Path) -> Result<Option<Ended>> {
+    // Not finished, so the store was not touched.
+    let half = beside(store, HALF);
+    remove(&half).map_err(|error| refused(Step::CopyFile, &half, error))?;
     let mut finished = None;
-    for left in left_beside(store)? {
-        let Left::Copy(number) = left else {
-            fs::remove_file(beside(store, HALF)).map_err(|error| refused(Step::CopyFile, store, error))?;
-            continue;
-        };
+    for number in copies_beside(store)? {
         let (copy, aside) = (staged(store, number), aside(store, number));
         let way = way(is_usable(&copy)?, is_there(store)?, is_there(&aside)?);
         log::warn!(target: LOG, "a restore of the store was cut short: {} is there, {way:?}", copy.display());
@@ -223,19 +222,10 @@ fn next_number(store: &Path) -> Result<u32> {
     Ok(names_beside(store)?.filter_map(|name| number(&name)).max().unwrap_or(0).saturating_add(1))
 }
 
-/// What a restore cut short left.
-enum Left {
-    /// The copy, not finished: the store was not touched.
-    Half,
-    Copy(u32),
-}
-
-fn left_beside(store: &Path) -> Result<Vec<Left>> {
-    let left = names_beside(store)?.filter_map(|name| match name.as_str() {
-        HALF => Some(Left::Half),
-        name => name.strip_prefix(COPY)?.strip_prefix('.')?.parse().ok().map(Left::Copy),
-    });
-    Ok(left.collect())
+/// The numbers of the copies whose restore was cut short.
+fn copies_beside(store: &Path) -> Result<Vec<u32>> {
+    let number = |name: String| name.strip_prefix(COPY)?.strip_prefix('.')?.parse().ok();
+    Ok(names_beside(store)?.filter_map(number).collect())
 }
 
 /// What follows the store's own name and a dot, of every file beside it.

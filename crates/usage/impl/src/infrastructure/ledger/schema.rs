@@ -13,7 +13,7 @@ mod tests;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use keepdeck_sqlite::{keep_copy, Error, NotKept, Result};
+use keepdeck_sqlite::{keep_copy, remove_half_copies, Error, NotKept, Result};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::store::{connect, data_version, has_table, Store};
@@ -35,6 +35,9 @@ pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::r
         fs::create_dir_all(dir).map_err(|error| refused(error.to_string()))?;
     }
     restore::finish(path).map_err(trouble)?;
+    // Any other copy is made again where it was cut short; whether a repair is
+    // asked for again is the user's to say.
+    remove_half_copies(path, BEFORE_REPAIR);
     if fs::metadata(path).map_or(0, |file| file.len()) == 0 {
         let kept = kept_beside(path).map_err(|error| refused(error.to_string()))?;
         if !kept.is_empty() {

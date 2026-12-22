@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::copy::{check, compare, copy, free_space, place_copy, Depth, Difference};
 use crate::error::{refused, Error, Result, Step};
+use crate::files::{files_of, remove};
 
 /// How often a copy is taken when the database is written to meanwhile.
 const TRIES: u32 = 3;
@@ -44,13 +45,26 @@ pub fn keep_copy(path: &Path, label: &str) -> std::result::Result<PathBuf, NotKe
         let built = keepdeck_fs::building(&name);
         let taken = take(path, &built, copy);
         if taken.is_err() {
-            let _ = std::fs::remove_file(&built);
+            let _ = remove(&built);
         }
         taken?;
         place_copy(&built, &name)?;
         return Ok(name);
     }
     unreachable!("the names never end")
+}
+
+/// Remove what every [`keep_copy`] of that label that was killed left half
+/// made, for one that may never be asked for again. Not while one is at work.
+/// What cannot be removed stays.
+pub fn remove_half_copies(path: &Path, label: &str) {
+    for name in keepdeck_fs::kept_names(path, label) {
+        let _ = remove(&keepdeck_fs::building(&name));
+        // None is built beside a later name than the first free one.
+        if std::fs::symlink_metadata(&name).is_err() {
+            return;
+        }
+    }
 }
 
 /// One that cannot be read is none: another is made.
@@ -61,10 +75,9 @@ fn is_copy_of(path: &Path, kept: &Path) -> bool {
 /// Twice the database with its log: once for the copy, once for what the
 /// database may grow by when it is changed after it.
 fn room_for(path: &Path) -> std::result::Result<(), NotKept> {
-    let mut log = path.as_os_str().to_os_string();
-    log.push("-wal");
+    let [file, log, ..] = files_of(path);
     let size = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
-    let needed = 2 * (size(path) + size(Path::new(&log)));
+    let needed = 2 * (size(&file) + size(&log));
     let free = free_space(path)?;
     if free < needed {
         return Err(NotKept::NoRoom { needed, free });

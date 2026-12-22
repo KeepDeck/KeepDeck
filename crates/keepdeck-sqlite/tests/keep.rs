@@ -78,3 +78,17 @@ fn a_database_that_cannot_be_copied_leaves_nothing_behind() {
     assert!(matches!(keep_copy(&path, "v4"), Err(NotKept::Failed(Error::NotADatabase { .. }))));
     assert_eq!(kept_in(dir.path()), [""; 0]);
 }
+
+/// Killed while it is written: SQLite's own files of it are left with it.
+#[test]
+fn a_half_made_copy_is_made_anew_and_nothing_of_it_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, path) = database(dir.path());
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        fs::write(dir.path().join(format!("usage.sqlite.v4.bak.tmp{suffix}")), "half").unwrap();
+    }
+    let kept = keep_copy(&path, "v4").unwrap();
+    let left = fs::read_dir(dir.path()).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).filter(|name| name.contains(".tmp"));
+    assert_eq!(left.collect::<Vec<_>>(), Vec::<String>::new());
+    assert_eq!(compare(&path, &kept), Ok(None));
+}

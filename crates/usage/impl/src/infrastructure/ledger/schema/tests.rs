@@ -212,3 +212,31 @@ fn a_copy_that_cannot_be_made_says_why() {
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(see_to_a_copy(&path_in(&dir)), Err(NoBackup::Refused { .. })), "there is no store");
 }
+
+/// The repair may never be asked for again, and the copy is as large as the
+/// store.
+#[test]
+fn a_copy_before_a_repair_that_was_killed_half_made_goes_with_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    drop(seen(&path));
+    for kept in [None, Some("usage.sqlite.before-repair.bak")] {
+        let next = match kept {
+            None => "usage.sqlite.before-repair.bak.tmp",
+            Some(name) => {
+                assert_eq!(copy_before_a_repair(&path), Ok(name.into()));
+                // Killed between its name and the end, and once more later.
+                std::fs::write(dir.path().join(format!("{name}.tmp")), "its second name").unwrap();
+                "usage.sqlite.before-repair.2.bak.tmp"
+            }
+        };
+        for suffix in ["", "-journal"] {
+            std::fs::write(dir.path().join(format!("{next}{suffix}")), "half").unwrap();
+        }
+        drop(open(&path));
+        assert_eq!(sessions(&path), 1);
+        let left = std::fs::read_dir(dir.path()).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
+        assert_eq!(left.filter(|name| name.contains(".tmp")).collect::<Vec<_>>(), Vec::<String>::new());
+        assert_eq!(copies(&dir), Vec::from_iter(kept));
+    }
+}

@@ -12,19 +12,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::copy::{check, Depth};
 use crate::error::{refused, Error, Result, Step};
-
-/// The files of a database: the main file, its write-ahead log and the
-/// log's index, and the journal of a change cut short. Any of them left
-/// beside another database would be played into that one, and every check
-/// would call it sound.
-fn files_of(path: &Path) -> [PathBuf; 4] {
-    let with = |suffix: &str| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    [path.to_path_buf(), with("-wal"), with("-shm"), with("-journal")]
-}
+use crate::files::{files_of, remove};
 
 /// When the database was last written to: what is newest may be in its log
 /// alone. An empty log says nothing, whoever only holds the database leaves
@@ -116,10 +104,10 @@ fn flush_folder_of(path: &Path) {
 /// Build a restore's candidate at `staged` and check it there, `depth` deep.
 /// One that fails is removed.
 pub fn stage<E: From<Error>>(staged: &Path, depth: Depth, build: impl FnOnce(&Path) -> std::result::Result<(), E>) -> std::result::Result<(), E> {
-    remove_files(staged);
+    let _ = remove(staged);
     let built = build(staged).and_then(|()| check(staged, depth).map_err(E::from));
     if built.is_err() {
-        remove_files(staged);
+        let _ = remove(staged);
     }
     built
 }
@@ -138,7 +126,7 @@ pub fn place_restored(path: &Path, staged: &Path, aside: &Path) -> Result<()> {
         if let Err(back) = move_files(aside, path) {
             log::error!("sqlite: the database stays at {} — moving it back failed: {back}", aside.display());
         }
-        remove_files(staged);
+        let _ = remove(staged);
         return Err(refused(Step::PlaceRestored, path, e));
     }
     flush_folder_of(path);
@@ -170,10 +158,4 @@ fn move_files(from: &Path, to: &Path) -> io::Result<()> {
         moved.push((source, target));
     }
     Ok(())
-}
-
-fn remove_files(path: &Path) {
-    for file in files_of(path) {
-        let _ = std::fs::remove_file(file);
-    }
 }

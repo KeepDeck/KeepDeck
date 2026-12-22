@@ -6,6 +6,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{refused, Error, Result, Step};
+use crate::files::remove;
 
 /// How long a call waits for another opener to let go before `Busy`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -47,7 +48,7 @@ fn open_to_read(path: &Path) -> Result<Connection> {
 /// write-ahead log is in the copy, and the database's writers never wait.
 /// Neither checked nor flushed yet: see [`check`] and [`place_copy`].
 pub fn copy(path: &Path, to: &Path) -> Result<()> {
-    let _ = std::fs::remove_file(to);
+    let _ = remove(to);
     open_to_read(path)?.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
     Ok(())
 }
@@ -156,7 +157,7 @@ fn quoted(name: &str) -> String {
 /// anything stands under that name. A copy refused is removed.
 pub fn place_copy(built: &Path, name: &Path) -> Result<()> {
     keepdeck_fs::place_new(built, name).map_err(|e| {
-        let _ = std::fs::remove_file(built);
+        let _ = remove(built);
         refused(Step::PlaceCopy, name, e)
     })
 }

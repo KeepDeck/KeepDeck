@@ -141,10 +141,19 @@ fn a_store_damaged_at_its_head_or_gone_is_what_a_restore_is_for() {
 
 #[test]
 fn killed_in_the_middle_of_the_copy_the_store_is_the_old_one() {
-    let dir = home();
-    fs::write(beside(&path_in(&dir), HALF), "half a copy").unwrap();
-    assert_eq!(started(&dir), Ok(None));
-    assert_eq!((holds(&dir, "usage.sqlite"), names(&dir).iter().any(|name| name.contains("restoring"))), (130.0, false));
+    // SQLite's own files of the copy are left with it, or alone where the
+    // start that removes them was killed as well.
+    for left in [&["", "-journal"][..], &["", "-wal", "-shm"], &["-journal"]] {
+        let dir = home();
+        let store = fs::read(path_in(&dir)).unwrap();
+        for suffix in left {
+            fs::write(format!("{}{suffix}", beside(&path_in(&dir), HALF).display()), "half a copy").unwrap();
+        }
+        assert_eq!(finish(&path_in(&dir)), Ok(None));
+        assert!(!names(&dir).iter().any(|name| name.contains("restoring")), "{left:?}: {:?}", names(&dir));
+        assert_eq!(fs::read(path_in(&dir)).unwrap(), store, "not a byte of the store is changed");
+        assert_eq!((started(&dir), holds(&dir, "usage.sqlite")), (Ok(None), 130.0));
+    }
 }
 
 #[test]
