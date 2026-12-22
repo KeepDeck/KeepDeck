@@ -1088,7 +1088,8 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
         "0.65 point into its row, in px: {}",
         stopped.offset_px
     );
-    ears.nothing_more(&terminals, A);
+    // The gesture's own timer for the glide's end is still to fire.
+    ears.silent(A);
 }
 
 #[test]
