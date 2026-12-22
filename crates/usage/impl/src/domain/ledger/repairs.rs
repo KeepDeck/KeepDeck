@@ -208,10 +208,10 @@ impl State {
     }
 
     /// The page is asked for the files of the next session that needs a look.
+    /// Only a store that was ready, and a page that reads, had any named: see
+    /// [`State::next_look`].
     pub(super) fn ask_for_files(&mut self) {
-        let Repairs { reader, reading, .. } = &self.repairs;
-        let is_usable = matches!(self.store, Store::Ready { .. }) && self.limited.is_none();
-        if reader.is_none() || reading.is_some() || !is_usable {
+        if self.repairs.reading.is_some() {
             return;
         }
         if let Some(session) = self.repairs.unseen().cloned() {

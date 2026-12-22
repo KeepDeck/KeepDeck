@@ -649,14 +649,14 @@ fn a_page_that_comes_anew_is_asked_for_the_same_session_and_the_one_before_no_mo
     page_reads(&mut run, &mut disk);
     let (now, id) = out(&run).unwrap();
     assert_eq!((id.as_str(), before == now), ("s", false));
-    let files_read = |run: &mut Run, disk: &mut Disk, attempt: u64, files: Vec<SessionFile>| {
-        run.send(Event::FilesRead { attempt, files, now: NOW });
-        run.settle(disk);
-    };
-    files_read(&mut run, &mut disk, before, Vec::new());
+    let files_read = |attempt: u64, files: Vec<SessionFile>| Event::FilesRead { attempt, files, now: NOW };
+    run.send(files_read(before, Vec::new()));
+    run.settle(&mut disk);
     assert_eq!((out(&run), checking(&run)), (Some((now, id)), true));
-    files_read(&mut run, &mut disk, now, vec![file("s")]);
-    files_read(&mut run, &mut disk, now, Vec::new());
+    run.send(files_read(now, vec![file("s")]));
+    // Before the first answer was looked through.
+    run.send(files_read(now, Vec::new()));
+    run.settle(&mut disk);
     assert_eq!((out(&run), checking(&run), offers(&run).len()), (None, false, 1));
 }
 
