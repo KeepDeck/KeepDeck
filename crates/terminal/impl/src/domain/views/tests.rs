@@ -1145,7 +1145,7 @@ fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::W
         rows: 2,
     });
     let row = views.rows.get_mut(&V).expect("shown");
-    row.jump = Some(jump::Intent::to(down));
+    row.jump = Some(jump::Intent::to(down, em.wipes()));
     row.owed = 2.0;
     row.reveal = reveal;
     let wanted = views.wanted(V).expect("a height to wait for");
@@ -3792,7 +3792,7 @@ fn of_quick_steps_only_the_last_is_told_not_to_have_shown_its_hit() {
 fn thumb_dragged(views: &mut Views) {
     let row = views.rows.get_mut(&V).expect("shown");
     row.leave_hit();
-    row.jump = Some(jump::Intent::to(0.5));
+    row.jump = Some(jump::Intent::to(0.5, 0));
 }
 
 /// The height `V`'s thumb waits for cannot be read: how many times it is told.

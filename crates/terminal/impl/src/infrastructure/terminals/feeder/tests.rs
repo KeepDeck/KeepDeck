@@ -659,6 +659,85 @@ fn a_refused_jump_shows_what_was_printed_while_it_waited_with_no_other_event() {
     assert!(frames(&said(&heard)).is_empty(), "shown once");
 }
 
+/// An update that wipes the history and the screen, and prints 6 000 lines
+/// from line `from` on.
+fn reprinted(from: usize) -> Inbound {
+    let mut bytes = format!("{OPEN}\x1b[2J\x1b[H\x1b[3J").into_bytes();
+    bytes.extend(lines(from..from + 6_000));
+    bytes.extend(CLOSE.as_bytes());
+    printed(bytes)
+}
+
+/// [`VIEW`]'s thumb dragged halfway, and the history wiped and printed again
+/// three times, each before its height was counted to the end: the view shows
+/// nothing new and waits on.
+fn wiped_under_a_jump(feeder: &mut Feeder, heard: &Receiver<Heard>) {
+    counting(feeder);
+    let _ = said(heard);
+    for time in 1..=3 {
+        feeder.handle(reprinted(time * 6_000));
+        let wipes = feeder.screen.as_ref().expect("the screen").wipes();
+        assert_eq!(wipes, u64::try_from(time).expect("a few"));
+        assert!(feeder.views.wanted(VIEW).is_some(), "it waits on");
+        assert!(feeder.counted.is_some(), "counted anew, more left");
+        assert!(
+            frames(&said(heard)).is_empty(),
+            "the frame from before stays"
+        );
+    }
+}
+
+#[test]
+fn a_jump_is_shown_once_counted_after_three_wipes_of_the_history() {
+    let (mut feeder, inbound, heard) = feeder();
+    wiped_under_a_jump(&mut feeder, &heard);
+    receive_all(&mut feeder, &inbound);
+    assert!(feeder.counted.is_none(), "all is counted");
+    assert_eq!(feeder.views.wanted(VIEW), None, "shown");
+    // Halfway down the 5 996 rows above the bottom's.
+    let shown = "line 20998\nline 20999\nline 21000\nline 21001\nline 21002";
+    assert_eq!(
+        frames(&said(&heard)).last().map(String::as_str),
+        Some(shown)
+    );
+}
+
+#[test]
+fn a_fourth_wipe_ends_a_jump_not_shown_yet_and_shows_the_view_where_it_stood() {
+    let (mut feeder, inbound, heard) = feeder();
+    wiped_under_a_jump(&mut feeder, &heard);
+    feeder.handle(reprinted(24_000));
+    let shown = frames(&said(&heard));
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let bottom = "line 29996\nline 29997\nline 29998\nline 29999";
+    assert!(shown[0].starts_with(bottom), "{shown:?}");
+    assert_eq!(feeder.views.wanted(VIEW), None);
+    assert!(feeder.counted.is_none(), "its count is dropped");
+    // The portions that waited count for no one now.
+    receive_all(&mut feeder, &inbound);
+    assert!(feeder.counted.is_none(), "and not begun again");
+    assert!(frames(&said(&heard)).is_empty(), "it stays there");
+}
+
+#[test]
+fn updates_that_wipe_nothing_end_no_jump_however_many_come() {
+    let (mut feeder, inbound, heard) = feeder();
+    counting(&mut feeder);
+    for _ in 0..6 {
+        feeder.handle(printed(format!("{OPEN}more\r\n{CLOSE}").into_bytes()));
+    }
+    assert!(feeder.views.wanted(VIEW).is_some(), "it waits on");
+    let _ = said(&heard);
+    receive_all(&mut feeder, &inbound);
+    assert!(feeder.counted.is_none(), "all is counted");
+    // Halfway down the 6 002 rows above the bottom's.
+    let shown = "line 3001\nline 3002\nline 3003\nline 3004\nline 3005";
+    assert_eq!(
+        frames(&said(&heard)).last().map(String::as_str),
+        Some(shown)
+    );
+}
+
 #[test]
 fn a_screen_fallen_while_a_jump_is_counted_leaves_no_count_and_no_wait() {
     let (mut feeder, _inbound, _) = feeder();

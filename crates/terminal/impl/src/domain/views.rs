@@ -618,7 +618,8 @@ pub enum Event {
     Metrics(Metrics),
     /// The terminal's screen changed at `at` — shown whole, an update held
     /// open included: what its views show is drawn anew, a gliding one
-    /// from where its glide stands then.
+    /// from where its glide stands then, and one whose history was wiped too
+    /// often under a jump not shown yet where it stands.
     Changed { at: Duration },
     /// The terminal holds an update open, or holds none any more — the
     /// [`Event::Changed`] that shows it comes next.
@@ -2313,8 +2314,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         Event::Changed { at } => {
             let mut next = state.clone();
             next.changing = false;
+            let wipes = next.geometry.wipes();
             for row in next.rows.values_mut() {
                 row.rebase(at);
+                if row.jump.is_some_and(|intent| intent.wiped_out(wipes)) {
+                    row.give_up_jump();
+                }
             }
             let mut going = taking::closed(&mut next);
             going.extend(opening::closed(&mut next));

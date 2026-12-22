@@ -1305,6 +1305,142 @@ fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
     }
 }
 
+/// `views` told that the screen changed, its history wiped `wipes` times by
+/// then.
+fn wiped(views: &mut Views, wipes: u64) -> Vec<Effect> {
+    observed(views, 80, wipes);
+    on(views, Event::Changed { at: ms(1) })
+}
+
+/// [`dragged`] by one more move of the thumb, the history wiped `wipes` times
+/// by then.
+fn dragged_after(wipes: u64) -> Views {
+    let (mut views, before) = dragged(SIZE, pinned(100));
+    observed(&mut views, 80, wipes);
+    on(&mut views, bar_press(Action::Move, 50.0));
+    let wanted = views.wanted(V).expect("a height to wait for");
+    assert_ne!(wanted.down, before.down, "moved");
+    views
+}
+
+#[test]
+fn a_jump_waits_three_wipes_out_and_ends_at_the_fourth_where_its_view_stood() {
+    // Its place told after so many wipes, or never; never shown.
+    for told in [None, Some(0), Some(2), Some(3)] {
+        let mut views = dragged_after(7);
+        views.rows.get_mut(&V).expect("shown").owed = 3.0;
+        let mut late = None;
+        for wipes in 0..=3 {
+            let draw = draw_of(&wiped(&mut views, 7 + wipes));
+            let wanted = views.wanted(V).expect("it waits on");
+            assert_eq!(draw.jump, Some(wanted.down), "{wipes} wipes, told {told:?}");
+            let placed = Event::Jumped {
+                wanted,
+                answer: jump::Answer::Placed(jump::Place::Oldest),
+            };
+            if told == Some(wipes) {
+                let draw = draw_of(&on(&mut views, placed.clone()));
+                assert_eq!(draw.jump, Some(wanted.down));
+                assert!(views.placed(V), "told, and not shown yet");
+            }
+            late = Some((placed, draw));
+        }
+
+        let before = views.clone();
+        let effects = wiped(&mut views, 7 + 4);
+        assert_eq!(draws(&effects), 1, "{effects:?}");
+        assert!(
+            !effects.contains(&Effect::Unreached { view: V }),
+            "said nothing"
+        );
+        let draw = draw_of(&effects);
+        let stands = (None, pinned(100), 3.0);
+        assert_eq!((draw.jump, draw.position, draw.by), stands);
+        assert_eq!(views.wanted(V), None);
+        let told = jump::told(&before, &views);
+        assert_eq!(told, [jumps::Event::Unwanted(V)], "its count is dropped");
+        // The height counted before, and the jump's frame, come late.
+        let (placed, jumping) = late.expect("it waited");
+        assert!(on(&mut views, placed).is_empty());
+        assert!(stand(&mut views, &jumping, pinned(0)).is_empty());
+    }
+}
+
+#[test]
+fn wipes_between_two_changes_of_the_screen_are_all_counted() {
+    for (wipes, waits) in [(3, true), (4, false)] {
+        let mut views = dragged_after(7);
+        wiped(&mut views, 7 + wipes);
+        assert_eq!(views.wanted(V).is_some(), waits, "{wipes} at once");
+    }
+}
+
+#[test]
+fn only_another_move_of_the_thumb_gives_a_jump_its_wipes_anew() {
+    let mut views = dragged_after(7);
+    wiped(&mut views, 7 + 3);
+    // Output, frames opened and closed, another height, and the thumb let go
+    // take none of them, and give none back.
+    for pending in [true, false].repeat(3) {
+        views.observe(seating::Screen {
+            alt: false,
+            wipes: 7 + 3,
+            pending,
+            cols: 80,
+            rows: 24,
+        });
+        on(&mut views, Event::Changed { at: ms(1) });
+    }
+    let tall = Grid { rows: 48, ..SIZE };
+    on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, tall)]));
+    on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, SIZE)]));
+    let mut moved = views.clone();
+    on(&mut views, bar_press(Action::Up, 50.0));
+    assert!(views.wanted(V).is_some(), "it waits on");
+    wiped(&mut views, 7 + 4);
+    assert_eq!(views.wanted(V), None, "the fourth since the move");
+
+    on(&mut moved, bar_press(Action::Move, 55.0));
+    wiped(&mut moved, 7 + 6);
+    assert!(moved.wanted(V).is_some(), "the third since the last move");
+    wiped(&mut moved, 7 + 7);
+    assert_eq!(moved.wanted(V), None);
+}
+
+#[test]
+fn a_jump_to_an_end_of_the_track_is_ended_by_no_wipe() {
+    for (y, down) in [(-500.0, 0.0), (500.0, 1.0)] {
+        let mut views = dragged_after(7);
+        on(&mut views, bar_press(Action::Move, y));
+        let draw = draw_of(&wiped(&mut views, 7 + 4));
+        assert_eq!(draw.jump, Some(down));
+    }
+}
+
+/// A record its place took could not be read: ended by the wipes, the jump
+/// leaves its view free to read what it shows where it stands.
+#[test]
+fn a_jump_ended_by_wipes_leaves_no_failed_read_to_its_view() {
+    let mut views = dragged_after(7);
+    let need = Need {
+        reserve: Reserve {
+            session: 0,
+            generation: 0,
+            id: 0,
+        },
+        kind: keepdeck_vt::ReadKind::Full,
+    };
+    let failed = FrameRead::Failed {
+        need,
+        dropped: false,
+    };
+    views.rows.get_mut(&V).expect("shown").read = failed;
+    wiped(&mut views, 7 + 3);
+    assert!(views.refused_frame(V), "output asks for it no more");
+    wiped(&mut views, 7 + 4);
+    assert!(!views.refused_frame(V));
+}
+
 /// The program goes to the alternate screen in an update still open, which
 /// the views are told only as it ends.
 #[test]

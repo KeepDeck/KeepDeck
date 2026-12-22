@@ -9,6 +9,9 @@
 //!
 //! The share stays with the view as its [`Intent`] until the view stands
 //! there, and with it what the exact height said of it, once it is counted.
+//! Each wipe of the history has it counted anew, or the row found looked for
+//! again, and the view shows no new frame meanwhile: only so many of them
+//! are waited out ([`RECOUNTS`]).
 //! Whether a view waits for a height follows from its state alone
 //! ([`Views::wanted`]); what changed of that from one state to the next is
 //! told to the queue of counts ([`told`]).
@@ -19,12 +22,18 @@ use keepdeck_vt::{
 };
 
 use super::relative::{self, Progress, Walked};
-use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
+use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, Row, ViewId, Views};
 use crate::domain::frame::TextPoint;
 use crate::domain::jumps::{self, Refusal};
 
 #[cfg(test)]
 mod tests;
+
+/// How many wipes of the history a jump not shown yet waits out, from the move
+/// of the thumb that asked for it. One more ends it, and the view is shown
+/// where it stands: a program that wipes and prints its history faster than
+/// it is counted would hold the view's frame back for good.
+const RECOUNTS: u64 = 3;
 
 /// How much of the history's height the share takes to be placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +155,8 @@ pub(super) struct Intent {
     down: f64,
     /// What it is dragged from, if that is known.
     grabbed: Option<Grabbed>,
+    /// How many times the history had been wiped as the thumb was moved there.
+    wipes: u64,
     /// What the exact height said of it.
     found: Option<Found>,
 }
@@ -171,25 +182,34 @@ pub(super) enum Landed {
 }
 
 impl Intent {
-    /// To the row `down` of all of them.
-    pub(super) fn to(down: f64) -> Self {
+    /// To the row `down` of all of them, the history wiped `wipes` times by
+    /// now.
+    pub(super) fn to(down: f64, wipes: u64) -> Self {
         Self {
             down,
             grabbed: None,
+            wipes,
             found: None,
         }
     }
 
-    /// To where a thumb `grabbed` so is at `down` of its way.
-    pub(super) fn led(down: f64, grabbed: Grabbed) -> Self {
+    /// The same, to where a thumb `grabbed` so is at `down` of its way.
+    pub(super) fn led(down: f64, grabbed: Grabbed, wipes: u64) -> Self {
         Self {
             grabbed: Some(grabbed),
-            ..Self::to(down)
+            ..Self::to(down, wipes)
         }
     }
 
     pub(super) fn down(&self) -> f64 {
         self.down
+    }
+
+    /// Whether the history, wiped `wipes` times by now, was wiped more often
+    /// since the thumb was moved than it waits out. The ends of the track take
+    /// no count, so no wipe ends a jump there.
+    pub(super) fn wiped_out(&self, wipes: u64) -> bool {
+        Jump::to(self.down) == Jump::Counted && wipes.saturating_sub(self.wipes) > RECOUNTS
     }
 
     /// Drops the place found for another attempt, or at another revision
@@ -324,6 +344,20 @@ impl Wanted {
     }
 }
 
+impl Row {
+    /// Its jump ends with no place told: it is to be drawn where it stands,
+    /// owing what it did, and what could not be read for the jump may be
+    /// asked for again.
+    pub(super) fn give_up_jump(&mut self) {
+        self.jump = None;
+        if matches!(self.read, FrameRead::Failed { .. }) {
+            self.read = FrameRead::Idle;
+        }
+        self.corners.forgive();
+        self.tinting.forgive();
+    }
+}
+
 impl Views {
     /// What `view` waits for the exact height with, answered already or not:
     /// while it is shown, its thumb is between the ends of its track, and
@@ -382,7 +416,7 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     let place = match answer {
         Answer::Placed(place) => place,
         Answer::Refused(refusal) => {
-            row.jump = None;
+            row.give_up_jump();
             let unreached = match refusal {
                 Refusal::Unread => row.unreached(wanted.view),
                 Refusal::Untold => None,
@@ -391,14 +425,16 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
             return unreached.into_iter().fold(next, Next::run);
         }
     };
-    row.jump = Some(Intent {
-        down: wanted.down,
+    // The wipes it waits out go on from the same move: a place is not shown
+    // yet, and may be lost again.
+    row.jump = row.jump.map(|intent| Intent {
         grabbed: wanted.grabbed,
         found: Some(Found {
             revision: wanted.revision,
             place,
             top: None,
         }),
+        ..intent
     });
     // What was read, or could not be, for a place found before it on another
     // screen says nothing of this one. The draw may take over that read, so

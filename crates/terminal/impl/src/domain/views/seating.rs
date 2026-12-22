@@ -203,6 +203,12 @@ impl From<ShowError> for Miss {
 }
 
 impl Geometry {
+    /// How many times the history had been wiped as the screen was last
+    /// observed.
+    pub(super) fn wipes(&self) -> u64 {
+        self.screen.map_or(0, |screen| screen.wipes)
+    }
+
     pub(super) fn walk(&self, progress: Progress) -> Walk {
         Walk {
             revision: self.revision,

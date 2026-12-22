@@ -84,6 +84,8 @@ struct Context {
     input: bool,
     /// The screen's revision.
     revision: u64,
+    /// How many times its history was wiped.
+    wipes: u64,
 }
 
 /// A thumb as it was grabbed. A drag goes by it alone, whatever thumb the
@@ -113,10 +115,11 @@ impl Hold {
         y == self.y || self.span <= 0.0
     }
 
-    /// Where the thumb goes with the pointer at `y`, not at rest.
-    fn intent(&self, y: f64) -> Intent {
+    /// Where the thumb goes with the pointer at `y`, not at rest, the history
+    /// wiped `wipes` times by now.
+    fn intent(&self, y: f64, wipes: u64) -> Intent {
         let down = self.grabbed.share() + (y - self.y) / self.span;
-        Intent::led(down.clamp(0.0, 1.0), self.grabbed)
+        Intent::led(down.clamp(0.0, 1.0), self.grabbed, wipes)
     }
 }
 
@@ -174,6 +177,7 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
         tracking: tracking && input,
         input,
         revision: state.geometry.revision,
+        wipes: state.geometry.wipes(),
     })
 }
 
@@ -452,8 +456,8 @@ fn handle(
                 done.redraw = true;
             } else {
                 let intent = match hold {
-                    Some(hold) => hold.intent(y),
-                    None => Intent::to(share(row, height, y - grab)),
+                    Some(hold) => hold.intent(y, cx.wipes),
+                    None => Intent::to(share(row, height, y - grab), cx.wipes),
                 };
                 if row.jump.map(|intent| intent.down()) != Some(intent.down()) {
                     row.leave_hit();
