@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Dropdown } from "@keepdeck/ui-kit";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, tasksDialogView } from "../../presentation/tasks";
+import { DIALOG_WORDS, tasksDialogView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -24,10 +24,10 @@ interface TasksDialogProps {
    * starts on. Read once: the stage moving under the dialog (an agent
    * focusing a pane) does not move the board. */
   stageTeam: string | null;
-  /** The task the dialog is on — the modal router's, so a notification and
-   * a click select through one seam. */
-  focus: string | null;
-  onFocus(taskId: string | null): void;
+  /** The task the dialog is on, with its workspace — the modal router's, so
+   * a notification and a click select through one seam. */
+  focus: TaskFocus | null;
+  onFocus(workspaceId: string, taskId: string | null): void;
   onClose(): void;
   /** False while a transaction is stacked over this dialog. */
   canClose?: boolean;
@@ -43,7 +43,8 @@ interface TasksDialogProps {
  * workspace changes under it (an agent can switch it while the dialog is
  * up), the board opens anew from that workspace's stage instead of
  * keeping a choice that names a team the new one does not have. The open
- * task is the modal router's and survives the remount.
+ * task is the modal router's, and its workspace's: the new board does not
+ * open it, and it is open again once its own workspace is back.
  */
 export function TasksDialog(props: TasksDialogProps) {
   return <WorkspaceBoard key={props.workspace?.id ?? ""} {...props} />;

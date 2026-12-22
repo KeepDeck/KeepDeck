@@ -118,3 +118,29 @@ describe("the MCP servers dialog", () => {
     expect(router().mcpOpen).toBe(false);
   });
 });
+
+describe("the Tasks dialog's focus", () => {
+  it("is a task with its workspace: a door names both, one naming a task refocuses an open dialog, and closing forgets it", () => {
+    const { router } = mount();
+    act(() => void router().openTasks({ workspaceId: "ws-1", taskId: "task-7" }));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-1", taskId: "task-7" });
+    act(() => void router().openTasks({ workspaceId: "ws-2", taskId: "task-7" }));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    // The bar's door names none: what is open stays.
+    act(() => void router().openTasks());
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    act(() => router().closeTasks());
+    expect(router().tasksFocus).toBeNull();
+  });
+
+  it("a board putting its task away leaves another workspace's open", () => {
+    const { router } = mount();
+    act(() => void router().openTasks());
+    act(() => router().focusTask("ws-2", "task-7"));
+    // An answer still on its way as the workspace was switched: ws-1's.
+    act(() => router().focusTask("ws-1", null));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    act(() => router().focusTask("ws-2", null));
+    expect(router().tasksFocus).toBeNull();
+  });
+});

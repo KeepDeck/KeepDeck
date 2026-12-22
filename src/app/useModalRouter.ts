@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
+import { focusAfter, type TaskFocus } from "../presentation/tasks/dialogState";
 
 /**
  * THE owner of the app-surface dialog layer: which of the seven exclusive
@@ -29,8 +30,9 @@ export function useModalRouter({
   const [mcpOpen, setMcpOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  /** The task the dialog should land on, when a door named one. */
-  const [tasksFocus, setTasksFocus] = useState<string | null>(null);
+  /** The task the dialog should land on, when a door named one — with its
+   * workspace, as the one on screen can change under the dialog. */
+  const [tasksFocus, setTasksFocus] = useState<TaskFocus | null>(null);
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
   /** The workspace the window shows, when a door named one. */
   const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
@@ -86,13 +88,13 @@ export function useModalRouter({
   /** Tasks, the Stats shape: a deep link naming a task while the dialog is
    * already open refocuses it instead of being swallowed; closing forgets
    * the focus. */
-  const openTasks = (taskId?: string | null): boolean => {
+  const openTasks = (focus?: TaskFocus | null): boolean => {
     if (tasksOpen) {
-      if (taskId) setTasksFocus(taskId);
+      if (focus) setTasksFocus(focus);
       return true;
     }
     if (!canOpenDialog) return false;
-    setTasksFocus(taskId ?? null);
+    setTasksFocus(focus ?? null);
     setTasksOpen(true);
     return true;
   };
@@ -102,8 +104,10 @@ export function useModalRouter({
     setTasksFocus(null);
   };
   /** The dialog's own selection moves through the same seam the deep link
-   * uses, so one owner holds which task is open. */
-  const focusTask = (taskId: string | null) => setTasksFocus(taskId);
+   * uses, so one owner holds which task is open. It names the workspace of
+   * the board that asked: an answer can land after another took its place. */
+  const focusTask = (workspaceId: string, taskId: string | null) =>
+    setTasksFocus((now) => focusAfter(now, workspaceId, taskId));
 
   /** The Workspaces window, the Tasks shape: a door naming a workspace while
    * the window is open refocuses it; closing forgets the focus. */

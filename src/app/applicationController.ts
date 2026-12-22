@@ -24,6 +24,7 @@ import type { PaneInputFocusPort } from "../presentation/paneInputFocusControlle
 import { createPaneActivation } from "../presentation/paneViewActions";
 import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import type { TaskFocus } from "../presentation/tasks/dialogState";
 import { askForTeamBack } from "./resumeOutcome";
 import type { StageActions } from "./stageActions";
 
@@ -57,8 +58,8 @@ export interface ApplicationUi {
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
-  /** Open the Tasks dialog, on `taskId` when one is named. */
-  openTasks(taskId: string | null): boolean;
+  /** Open the Tasks dialog, on a task when one is named. */
+  openTasks(focus: TaskFocus | null): boolean;
   setCreating(creating: boolean): void;
   pushAlert(title: string, message: string): void;
 }
@@ -329,7 +330,7 @@ export function createApplicationController({
           );
           if (!target) return;
           selectWorkspace(target.id);
-          ui?.openTasks(taskId);
+          ui?.openTasks(taskId === null ? null : { workspaceId: target.id, taskId });
           return;
         }
         default: {

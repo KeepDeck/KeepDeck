@@ -31,6 +31,7 @@ import {
   boardWithFoldIn,
   epicFoldsAfterOn,
   findsNothing,
+  focusOn,
   listViewOf,
   newTaskFormViewOf,
   queryOn,
@@ -43,6 +44,7 @@ import {
   teamOnScreen,
   viewOnScreen,
   wideView,
+  type TaskFocus,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
@@ -170,8 +172,10 @@ export function useBoardDialog(
   /** The stage's open team as the dialog mounts — the screen's first
    * choice; later values are not read. */
   stageTeam: string | null,
-  focus: string | null,
-  onFocus: (taskId: string | null) => void,
+  /** The task the dialog is on, of whichever workspace it was opened in. */
+  dialogFocus: TaskFocus | null,
+  /** The board of `workspaceId` opened a task, or put its own away. */
+  onFocus: (workspaceId: string, taskId: string | null) => void,
   /** The dialog's own close — what an Escape with nothing left to peel does. */
   onClose: () => void,
   now: number,
@@ -182,6 +186,13 @@ export function useBoardDialog(
 ) {
   const { feed, doors } = access;
   const workspaceId = workspace?.id ?? null;
+  const focus = focusOn(dialogFocus, workspaceId);
+  const focusHere = useCallback(
+    (taskId: string | null) => {
+      if (workspaceId !== null) onFocus(workspaceId, taskId);
+    },
+    [onFocus, workspaceId],
+  );
   const view = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.view(workspaceId)));
   const refused = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.refused(workspaceId)));
   const on = useSyncExternalStore(feed.subscribe, feed.on);
@@ -193,7 +204,7 @@ export function useBoardDialog(
   const offer = restoreView(useStoreRecovery(access), now);
 
   const teams = workspace ? teamsOf(workspace) : [];
-  const { screen, run, onScreen } = useBoardScreen(stageTeam, onFocus, onClose);
+  const { screen, run, onScreen } = useBoardScreen(stageTeam, focusHere, onClose);
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus);
   const { error, setError, write } = useBoardError();

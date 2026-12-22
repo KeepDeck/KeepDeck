@@ -9,6 +9,7 @@ import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
+import { focusAfter, type TaskFocus } from "../../presentation/tasks/dialogState";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
@@ -58,7 +59,9 @@ const applied = (made?: string): Asked => ({
 let host: HTMLDivElement;
 let root: Root;
 let shown: BoardDialog | null;
-let focus: string | null;
+let focus: TaskFocus | null;
+/** Task `taskId` of the workspace the dialog is shown first. */
+const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** Every frame the hook rendered: its open task and that task's brief. */
 let frames: { id: string | null; body: string | null }[];
 
@@ -126,8 +129,8 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       workspace,
       null,
       focus,
-      (id) => {
-        focus = id;
+      (workspaceId, taskId) => {
+        focus = focusAfter(focus, workspaceId, taskId);
         render();
       },
       onClose,
@@ -214,7 +217,7 @@ describe("the board dialog over the feed", () => {
     act(() => dialog().duplicate("task-1"));
     await settle();
     expect(intents[0]?.op).toMatchObject({ kind: "duplicate", id: "task-1" });
-    expect(focus).toBe("task-9");
+    expect(focus).toEqual(on("task-9"));
     await act(async () => {
       await dialog().create({ ...emptyDraft("normal"), title: "Ship it" });
     });
@@ -222,7 +225,7 @@ describe("the board dialog over the feed", () => {
       kind: "create",
       task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
     });
-    expect(focus).toBe("task-10");
+    expect(focus).toEqual(on("task-10"));
     act(() => dialog().transfer("task-1", "team-2"));
     await settle();
     expect(intents[2]?.op).toEqual({
@@ -247,7 +250,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("reads the open task's details through the board's door", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, reads, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
@@ -260,14 +263,14 @@ describe("the board dialog over the feed", () => {
   });
 
   it("never shows one task's details on another's panel, not for a frame", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     render();
     await settle();
     expect(dialog().detail?.body).toBe("Two pages.");
-    focus = "task-2";
+    focus = on("task-2");
     render();
     await settle();
     expect(frames.filter((frame) => frame.id === "task-2" && frame.body === "Two pages.")).toEqual([]);
@@ -275,7 +278,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("offers each picker what the board answered it", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
@@ -335,7 +338,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("shows the team of the task it is on, and offers that team's people", () => {
-    focus = "task-3";
+    focus = on("task-3");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     // Life 2 at 14: task-3 was handed to web.
@@ -353,7 +356,7 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
     act(() => dialog().select("task-1"));
     expect(focus).toBeNull();
     act(() => dialog().select("task-1"));

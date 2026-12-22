@@ -508,7 +508,7 @@ describe("application controller", () => {
       },
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(view.openTasks).toHaveBeenCalledWith("task-7");
+    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" });
 
     // The same id, another lifetime: the workspace this spoke of is gone.
     controller.openNotification({

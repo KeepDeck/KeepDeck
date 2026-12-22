@@ -11,7 +11,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { TasksDialog } from "./TasksDialog";
 import { heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
-import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL } from "../../presentation/tasks";
+import { FIELD_WORDS, LADDER_WORDS, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -57,7 +57,9 @@ const flush = () => act(async () => {});
 
 let host: HTMLDivElement;
 let root: Root;
-let focus: string | null;
+let focus: TaskFocus | null;
+/** Task `taskId` of the workspace the dialog is shown first. */
+const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** The team the stage has open, as App hands it to the dialog. */
 let stageTeam: string | null;
 
@@ -161,8 +163,9 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       workspace,
       stageTeam,
       focus,
-      onFocus: (id: string | null) => {
-        focus = id;
+      // As the modal router keeps it.
+      onFocus: (workspaceId: string, taskId: string | null) => {
+        focus = focusAfter(focus, workspaceId, taskId);
         render();
       },
       onClose,
@@ -225,7 +228,7 @@ describe("TasksDialog", () => {
 
     act(() => rowOpens()[0].click());
     await flush();
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
     expect(text()).toContain("by you");
 
     // The board in a later life, where task-1 is moved: a newer life takes
@@ -283,24 +286,24 @@ describe("TasksDialog", () => {
     await flush();
     render();
     await flush();
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
     expect(open(rows()[0]).getAttribute("aria-pressed")).toBe("true");
     // J walks to the next task, the card following; not while typing.
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "j" })));
     await flush();
     render();
     await flush();
-    expect(focus).toBe("task-2");
+    expect(focus).toEqual(on("task-2"));
     const composer = present(document.querySelector<HTMLTextAreaElement>("textarea"), "the comment field");
     act(() => void composer.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
     await flush();
-    expect(focus).toBe("task-2");
+    expect(focus).toEqual(on("task-2"));
   });
 
   it("labels the open task from its card and takes a label off — the field keeps a refused one", async () => {
     const refusal = { kind: "bad-label", label: "a/b", max: 24 } as const;
     const rig = boardRig({ intent: (_s, _a, _r, op) => Promise.resolve(op.kind === "change" && JSON.stringify(op.changes).includes("a/b") ? { kind: "refused", refusal } : appliedAs(null)) });
-    focus = "task-1";
+    focus = on("task-1");
     const { publish } = await shown(shownAt(1, 9), rig);
     const field = () => present(document.querySelector<HTMLInputElement>('input[aria-label="Add a label"]'), "the label field");
     const submit = async () => {
@@ -349,7 +352,7 @@ describe("TasksDialog", () => {
   it("duplicates the open task as a fresh one and opens the copy", async () => {
     const copy = heldIntent(appliedAs("task-4", viewAt(2, 15, "task-1")));
     const rig = boardRig({ intent: copy.intent });
-    focus = "task-1";
+    focus = on("task-1");
     const { publish } = await shown(shownAt(2, 15), rig);
     // The task's menu stands with its id and state, not among the window's controls.
     expect(menuOf("task-1").closest(".tasks__detail-tools")).toBeNull();
@@ -372,7 +375,7 @@ describe("TasksDialog", () => {
     copy.release();
     await flush();
     // The copy opens; once the board shows it, the link says which it is.
-    expect(focus).toBe("task-4");
+    expect(focus).toEqual(on("task-4"));
     publish(heardDelta(24, 2, 15));
     await flush();
     const copyCard = present(document.querySelector('aside[aria-label="Task task-4"]'), "the copy's card");
@@ -385,7 +388,7 @@ describe("TasksDialog", () => {
   it("transfers the open task to another team from its menu: confirmed in a dialog, then the panel closes", async () => {
     const rig = boardRig();
     stageTeam = "team-2";
-    focus = "task-3";
+    focus = on("task-3");
     const { publish } = await shown(shownAt(2, 14), rig);
     act(() => menuOf("task-3").click());
     act(() => menuItem("Transfer").click());
@@ -407,7 +410,7 @@ describe("TasksDialog", () => {
 
   it("renames the open task in place — a double click on its title, or Rename in its menu", async () => {
     const rig = boardRig();
-    focus = "task-2";
+    focus = on("task-2");
     const { publish } = await shown(shownAt(2, 3), rig);
     const panel = () => present(document.querySelector('aside[aria-label="Task task-2"]'), "task-2's panel");
     const typeAndEnter = (value: string) => {
@@ -431,7 +434,7 @@ describe("TasksDialog", () => {
   });
 
   it("peels one layer per Escape: a confirm over the task, then the field inside it, each its own", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     await shown(shownAt(1, 5));
     act(() => menuOf("task-1").click());
     act(() => menuItem("Duplicate").click());
@@ -440,13 +443,13 @@ describe("TasksDialog", () => {
     await flush();
     // The confirm went; the task stayed open.
     expect(document.querySelector('.confirm[role="dialog"]')).toBeNull();
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
     // The title's field: its Escape ends the edit, and only that.
     act(() => void present(document.querySelector('aside[aria-label="Task task-1"] .tasks__detail-title'), "the title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     escapeOn(present(document.querySelector("textarea.tasks__detail-title-edit"), "the title's field"));
     await flush();
     expect(document.querySelector("textarea.tasks__detail-title-edit")).toBeNull();
-    expect(focus).toBe("task-1");
+    expect(focus).toEqual(on("task-1"));
   });
 
   it("creates a task from the form as the person and opens it", async () => {
@@ -468,7 +471,7 @@ describe("TasksDialog", () => {
         uid: expect.any(String),
       },
     ]);
-    expect(focus).toBe("task-2");
+    expect(focus).toEqual(on("task-2"));
     publish(heardDelta(8, 1, 7));
     await flush();
     expect(document.querySelector('aside[aria-label="Task task-2"]')).not.toBeNull();
@@ -477,7 +480,7 @@ describe("TasksDialog", () => {
 
   it("an epic's card lists its tasks, refuses Done in words while one is open, and makes a new task in it", async () => {
     const rig = boardRig();
-    focus = "task-6";
+    focus = on("task-6");
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
     expect(card().querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
@@ -515,7 +518,7 @@ describe("TasksDialog", () => {
         return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "links", links } });
       },
     });
-    focus = "task-1";
+    focus = on("task-1");
     const { publish } = await shown(shownAt(3, 3), rig);
     const pick = (label: string) => {
       act(() => present(document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Epic"]'), "the Epic picker").click());
@@ -606,7 +609,7 @@ describe("TasksDialog", () => {
         return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
       },
     });
-    focus = "task-1";
+    focus = on("task-1");
     await shown(shownAt(1, 9), rig);
     const drawn = document.querySelectorAll(".tasks__detail-body .tasks__comment").length;
     expect(drawn).toBeGreaterThan(0);
@@ -620,7 +623,7 @@ describe("TasksDialog", () => {
   });
 
   it("the history rests compact and opens whole from its heading, its chevron turning", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     await shown(shownAt(1, 9));
     const heading = () => present(document.querySelector<HTMLButtonElement>(".tasks__section--toggle"), "the history's heading");
     expect(heading().getAttribute("aria-expanded")).toBe("false");
@@ -634,7 +637,7 @@ describe("TasksDialog", () => {
   });
 
   it("the open task floats over the whole dialog, its toolbar included — not under it in the stage", async () => {
-    focus = "task-1";
+    focus = on("task-1");
     await shown(shownAt(1, 5));
     const card = present(document.querySelector(".tasks__detail"), "the card");
     expect(card.parentElement?.getAttribute("role")).toBe("dialog");
@@ -720,7 +723,7 @@ describe("TasksDialog", () => {
       rowOpen("Review the brief").click();
     });
     await flush();
-    expect(focus).toBe("task-2");
+    expect(focus).toEqual(on("task-2"));
   });
 
   it("a press not yet a drag leaves Escape to the dialog: it peels the dialog's layer, and nothing flies", async () => {
@@ -780,7 +783,7 @@ describe("TasksDialog", () => {
     onTestFinished(restorePalette);
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     const rig = boardRig();
-    focus = "task-1";
+    focus = on("task-1");
     const { publish } = await shown(shownAt(1, 5), rig);
     await flush();
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Attach an artifact"]'), "the artifact picker").click());
@@ -815,7 +818,7 @@ describe("TasksDialog", () => {
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
             : exampleDetails(rig.feed, ws, id),
     });
-    focus = "task-5";
+    focus = on("task-5");
     await shown(shownAt(3, 3), rig);
     await flush();
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Add a blocker"]'), "the blocker picker").click());
@@ -829,7 +832,7 @@ describe("TasksDialog", () => {
     // A task that waits: its blocker is let go by its cross.
     act(() => root.unmount());
     root = createRoot(host);
-    focus = "task-2";
+    focus = on("task-2");
     const waiting = await shown(shownAt(1, 9));
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Stop waiting on task-1"]'), "task-1's cross").click());
     await flush();
@@ -847,7 +850,7 @@ describe("TasksDialog", () => {
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
             : exampleDetails(rig.feed, ws, id),
     });
-    focus = "task-5";
+    focus = on("task-5");
     await shown(shownAt(3, 3), rig);
     await flush();
     // Escape closes the palette, not the open task under it.
@@ -869,7 +872,7 @@ describe("TasksDialog", () => {
   });
 
   it("opens on a task of another team when a link names it — the board switches to that team", async () => {
-    focus = "task-3";
+    focus = on("task-3");
     await shown(shownAt(2, 14));
     expect(document.querySelector('aside[aria-label="Task task-3"]')).not.toBeNull();
     expect(text()).toContain("Ship the site");
@@ -918,8 +921,67 @@ describe("TasksDialog", () => {
     expect(teamPicked()).toBe("api");
   });
 
+  describe("a workspace switched under an open card", () => {
+    /** The first workspace's board shown with task-1 open on it, and a second
+     * workspace whose board holds a task-1 of its own. */
+    async function twoBoards(rig = boardRig()) {
+      const [ws] = teamedWorkspaces();
+      const other = { ...ws, id: "ws-3" };
+      const { render, publish } = await shown(shownAt(2, 15), rig, ws);
+      const theirs = shownWith(2, 15, (tasks) =>
+        tasks.map((task) => ({ ...task, head: { ...task.head, uid: `other-${task.head.uid}`, title: `Other: ${task.head.title}` } })),
+      );
+      if (theirs.kind !== "board") throw new Error("a Board at 2@15");
+      publish({ ...theirs, ws: other.id });
+      const show = async (next: Workspace) => {
+        render(next);
+        await flush();
+      };
+      return { ws, other, show };
+    }
+    const card = () => document.querySelector("aside.tasks__detail");
+    const cardTitle = () => card()?.querySelector(".tasks__detail-title")?.textContent;
+
+    it("closes the card instead of opening the other project's task of the same number, and opens it again on the way back", async () => {
+      focus = on("task-1");
+      const { ws, other, show } = await twoBoards();
+      expect(cardTitle()).toBe("Write the whole brief");
+      await show(other);
+      expect(rowTitles()).toContain("Other: Write the whole brief");
+      expect(card()).toBeNull();
+      await show(ws);
+      expect(cardTitle()).toBe("Write the whole brief");
+    });
+
+    it("a click on the task of the same number there opens it, for that workspace", async () => {
+      focus = on("task-1");
+      const { other, show } = await twoBoards();
+      await show(other);
+      act(() => rowOpen("Other: Write the whole brief").click());
+      await flush();
+      expect(focus).toEqual({ workspaceId: "ws-3", taskId: "task-1" });
+      expect(cardTitle()).toBe("Other: Write the whole brief");
+    });
+
+    it("a copy answered after the switch is the old board's: nothing opens on the new one", async () => {
+      const copy = heldIntent(appliedAs("task-1", viewAt(2, 15, "task-1")));
+      focus = on("task-1");
+      const { other, show } = await twoBoards(boardRig({ intent: copy.intent }));
+      act(() => menuOf("task-1").click());
+      act(() => menuItem("Duplicate").click());
+      const dialog = present(document.querySelector('.confirm[role="dialog"]'), "the confirm");
+      act(() => present(Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Duplicate"), "button \"Duplicate\"").click());
+      focus = null;
+      await show(other);
+      copy.release();
+      await flush();
+      expect(focus).toEqual(on("task-1"));
+      expect(card()).toBeNull();
+    });
+  });
+
   it("a board a link opened on another team stays there when the task is put away", async () => {
-    focus = "task-3";
+    focus = on("task-3");
     await shown(shownAt(2, 14));
     act(() => button("Close").click());
     await flush();
@@ -928,7 +990,7 @@ describe("TasksDialog", () => {
   });
 
   it("a second link while the dialog is up moves the board to ITS task's team, pinned choice or not", async () => {
-    focus = "task-3";
+    focus = on("task-3");
     const { render } = await shown(shownAt(2, 14));
     // Putting the task away pins web as the choice…
     act(() => button("Close").click());
@@ -936,7 +998,7 @@ describe("TasksDialog", () => {
     expect(teamPicked()).toBe("web");
     // …and a link to api's task still outranks it: the modal router only
     // refocuses an open dialog, it does not remount it.
-    focus = "task-1";
+    focus = on("task-1");
     render();
     await flush();
     expect(teamPicked()).toBe("api");
@@ -945,7 +1007,7 @@ describe("TasksDialog", () => {
 
   it("+ Task on a board a link opened creates into THAT team, not the first", async () => {
     const rig = boardRig();
-    focus = "task-3";
+    focus = on("task-3");
     await shown(shownAt(2, 13), rig);
     act(() => button("+ Task").click());
     await flush();
@@ -1030,7 +1092,7 @@ describe("TasksDialog", () => {
   });
 
   it("a row's title and the panel's title stand whole; a blocker is a chip saying where it stands", async () => {
-    focus = "task-2";
+    focus = on("task-2");
     await shown(shownAt(1, 9));
     // A row grows a line for each line its title wraps to: never clamped.
     const titles = Array.from(document.querySelectorAll(".tasks__list .tasks__row-title"));

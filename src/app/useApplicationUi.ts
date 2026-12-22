@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import type { AgentInfo } from "../domain/agents";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import { previewIntent } from "../ipc/lifecycle";
+import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { ApplicationController } from "./applicationController";
 import { askBackgroundCarriers } from "./liveSessions";
 import type { AppRuntime } from "./runtime";
@@ -44,7 +45,7 @@ export interface ApplicationUiParts {
   openSettings(sectionId?: string): boolean;
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
-  openTasks(taskId?: string | null): boolean;
+  openTasks(focus?: TaskFocus | null): boolean;
   pushAlert(title: string, message: string): void;
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   requestDisbandTeam(wsId: string, teamId: string): void;
@@ -68,7 +69,7 @@ export function useApplicationUiBinding(application: ApplicationController, part
         if (week !== undefined) current().selectWeek(week);
         return current().openStats(tab);
       },
-      openTasks: (taskId) => current().openTasks(taskId),
+      openTasks: (focus) => current().openTasks(focus),
       setCreating: (next) => current().setCreating(next),
       pushAlert: (title, message) => current().pushAlert(title, message),
     });

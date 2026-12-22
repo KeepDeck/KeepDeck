@@ -27,6 +27,28 @@ export function selectionAfterClick(open: string | null, clicked: string): strin
   return open === clicked ? null : clicked;
 }
 
+/** The task the dialog is on, with the workspace whose board holds it: a
+ * task's id is a number on ITS board, and every workspace has a board of
+ * its own. */
+export interface TaskFocus {
+  workspaceId: string;
+  taskId: string;
+}
+
+/** The task open on the board of `workspaceId`: the focus, when it is of
+ * this workspace. One of another workspace opens nothing here — the task
+ * of the same number is not the one meant. */
+export function focusOn(focus: TaskFocus | null, workspaceId: string | null): string | null {
+  return focus !== null && focus.workspaceId === workspaceId ? focus.taskId : null;
+}
+
+/** The focus once the board of `workspaceId` opens `taskId`, or puts its
+ * open task away (null). A board puts away its own task only: one open in
+ * another workspace is there when the person comes back to it. */
+export function focusAfter(focus: TaskFocus | null, workspaceId: string, taskId: string | null): TaskFocus | null {
+  if (taskId !== null) return { workspaceId, taskId };
+  return focusOn(focus, workspaceId) === null ? focus : null;
+}
 
 /** What the bar shows for the team: a pick among several, the one
  * team's name as a word, or nothing on a workspace with none. */

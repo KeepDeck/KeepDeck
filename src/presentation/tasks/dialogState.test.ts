@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IDLE, dragOutlived, liftRow } from "./rowDrag";
-import { DIALOG_WORDS, escapeTarget, selectionAfterClick, teamControlView } from "./dialogState";
+import { DIALOG_WORDS, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
   it("Escape peels the form, then the wide view, then the task, then the dialog", () => {
@@ -21,6 +21,22 @@ describe("dialogState", () => {
     expect(selectionAfterClick(null, "task-1")).toBe("task-1");
     expect(selectionAfterClick("task-1", "task-1")).toBeNull();
     expect(selectionAfterClick("task-1", "task-2")).toBe("task-2");
+  });
+
+  it("the focus opens its task on its own workspace's board only", () => {
+    const focus = { workspaceId: "ws-1", taskId: "task-7" };
+    expect(focusOn(focus, "ws-1")).toBe("task-7");
+    expect(focusOn(focus, "ws-2")).toBeNull();
+    expect(focusOn(focus, null)).toBeNull();
+    expect(focusOn(null, "ws-1")).toBeNull();
+  });
+
+  it("a board opens a task under its own workspace, and puts away only its own", () => {
+    const focus = { workspaceId: "ws-1", taskId: "task-7" };
+    expect(focusAfter(focus, "ws-2", "task-7")).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    expect(focusAfter(focus, "ws-1", null)).toBeNull();
+    expect(focusAfter(focus, "ws-2", null)).toBe(focus);
+    expect(focusAfter(null, "ws-1", null)).toBeNull();
   });
 
   it("the team control is a pick among several, the one team's name as a word, or nothing", () => {

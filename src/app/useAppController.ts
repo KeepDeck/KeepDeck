@@ -610,7 +610,7 @@ export function useAppController(runtime: AppRuntime) {
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
     openTasks: tasksDoorOpen(settings)
-      ? (taskId?: string | null) => modal.openTasks(taskId)
+      ? () => modal.openTasks()
       : null,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,
