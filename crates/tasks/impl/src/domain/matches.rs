@@ -4,7 +4,7 @@
 //! A number names its task, first. Codes and data only; the page orders the
 //! sections.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -82,7 +82,7 @@ pub struct FoundText {
 /// on the board is passed over, and so is a title renamed since.
 pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
     let mut hits: Vec<Match> = Vec::new();
-    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
     if let Some(task) = numbered(board, query) {
         places.insert(&task.uid, 0);
         hits.push(Match { id: task.id.clone(), number: true, title: Vec::new(), snippet: None });

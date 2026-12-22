@@ -6,7 +6,7 @@
 //! an agent, its thread in a task whole only while it is open. Codes and data
 //! only: the commands word them.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -516,7 +516,7 @@ pub struct Hit {
 /// passed over: the search reads what was saved.
 pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
     let held = matching(board, actor, team, filters)?;
-    let mut kept = HashSet::new();
+    let mut kept = BTreeSet::new();
     Ok(found
         .iter()
         .filter_map(|found| {
