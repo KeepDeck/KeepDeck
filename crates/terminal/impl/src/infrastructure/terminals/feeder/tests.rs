@@ -35,7 +35,7 @@ use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
 use crate::domain::reads;
 use crate::domain::search::{Search, SearchOptions};
 use crate::domain::selection::Unit;
-use crate::domain::spilling::{AttemptId, Phase, Stop};
+use crate::domain::spilling::{self, AttemptId, Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
 use crate::domain::views;
@@ -1646,6 +1646,54 @@ fn a_screen_fallen_as_its_write_was_woken_lets_the_other_terminal_s_request_go()
     );
     assert_eq!(woken.try_recv(), Ok(Kind::Packing), "the other is woken");
     assert!(large().is_some(), "and granted what it asked for");
+}
+
+/// A write that waits is asked again by a new attempt, which is active before
+/// its body is taken: a screen that falls as it is taken leaves the request of
+/// before in the budget's queue, and gives it up all the same.
+#[test]
+fn a_screen_fallen_as_its_waiting_write_was_asked_again_gives_the_request_up() {
+    let mut waiting = write_waiting();
+    let WriteWaiting {
+        feeder,
+        inbound,
+        packer,
+        ..
+    } = &mut waiting;
+    // The same body chosen again, up to its take, which is where VT falls.
+    let (_, tail) = tails(feeder);
+    let chosen = spilling::update(
+        &feeder.spilling,
+        spilling::Event::WindowChoice {
+            target: feeder.spilling.target(),
+            first: LineNo(0),
+            tail,
+            ready: true,
+        },
+    );
+    assert!(
+        matches!(chosen.effects[..], [spilling::Effect::Take { .. }]),
+        "the body to be taken, and nothing withdrawn: {:?}",
+        chosen.effects
+    );
+    feeder.spilling = chosen.state.expect("a new attempt");
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "active, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(
+        packer.is_waiting(feeder.sender, Kind::Write),
+        "the request of before still waits"
+    );
+    assert!(inbound.try_recv().is_err(), "and is not woken");
+
+    assert!(feeder.guarded(|_| panic!("the screen falls, as this test asks")) == Flow::On);
+    assert!(feeder.screen.is_none(), "fallen");
+    assert!(
+        !packer.is_waiting(feeder.sender, Kind::Write),
+        "the request is given up in the fall"
+    );
 }
 
 #[test]
