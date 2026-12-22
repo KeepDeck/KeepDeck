@@ -38,6 +38,7 @@ import type { CardLayer } from "./screenState";
 import { taskRefOf, type TaskRefView } from "./taskRef";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
+  boardTellsNoOne,
   BOARD_ORDER,
   FIELD_WORDS,
   NONE,
@@ -263,8 +264,7 @@ export const TASK_DETAIL_WORDS = {
   /** The key itself onto the clipboard, to be named to an agent. */
   copyId: (id: string) => `Copy ${id}`,
   /** What to do next with a task just made, for `assignee` or nobody. */
-  handOver: (id: string, assignee: string | null) =>
-    `The board tells no one: ask the lead to ${assignee === null ? `hand ${id} over` : `start ${assignee} on ${id}`}`,
+  handOver: boardTellsNoOne,
   close: "Close",
   updated: "updated",
   /** Null for a task that was made closed: nobody closed it. */
