@@ -17,8 +17,12 @@ const NO_INVALIDATION: ReadonlySet<string> = new Set();
 
 /** Ask once per store key, then route the answer back to every original
  * journal key. Rust rejects duplicate keys, and answers may be reordered. */
-export function lookupJournalKeys(keys: RowKey[], storeId?: (agent: string) => string) {
-  if (!storeId) return indexLookup(keys);
+export function askByStore<Answer extends RowKey>(
+  keys: RowKey[],
+  storeId: ((agent: string) => string) | undefined,
+  ask: (keys: RowKey[]) => Promise<Answer[]>,
+): Promise<Answer[]> {
+  if (!storeId) return ask(keys);
   const stores = new Map<string, RowKey>();
   const clients = new Map<string, RowKey[]>();
   for (const key of keys) {
@@ -27,12 +31,14 @@ export function lookupJournalKeys(keys: RowKey[], storeId?: (agent: string) => s
     stores.set(id, store);
     clients.set(id, [...(clients.get(id) ?? []), key]);
   }
-  return indexLookup([...stores.values()]).then((answers) =>
+  return ask([...stores.values()]).then((answers) =>
     answers.flatMap((answer) =>
       (clients.get(rowKeyOf(answer)) ?? []).map(({ agent }) => ({ ...answer, agent })),
     ),
   );
 }
+
+export const lookupJournalKeys = (keys: RowKey[], storeId?: (agent: string) => string) => askByStore(keys, storeId, indexLookup);
 
 /**
  * The journal rows' shared enrichment table — the answer side of the

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
+import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
@@ -20,6 +21,8 @@ import {
   cardRowKey,
   commentRowKey,
   cardRows,
+  SESSIONS_ROW_KEY,
+  TASK_SESSIONS_WORDS,
   type AgentAt,
   type CardField,
   type CardLayer,
@@ -34,6 +37,7 @@ import {
   type ShownLayer,
   type TaskAction,
   type TaskDetailView,
+  type TaskSessionsView,
   type TrailPlace,
   type TrailStep,
   type TrailView,
@@ -58,8 +62,10 @@ import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
+import { TaskSessions } from "./TaskSessions";
 import { TaskWindows } from "./TaskWindows";
 import { TitleRename } from "./TitleRename";
+import { TranscriptWindow } from "./TranscriptWindow";
 import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
 import { placeOf, useReturn } from "./useReturn";
@@ -83,6 +89,11 @@ interface TaskDetailProps {
   seats: readonly TeamSeat[];
   onTell(taskId: string, role: string, paneId: string): void;
   telling: boolean;
+  /** The sessions the task is named in, more than fit unasked shown when
+   * `open`; null when there are none. */
+  sessionsOf(open: boolean): TaskSessionsView | null;
+  /** A page of a session's transcript. */
+  transcript: TaskSessionReads["index"]["transcript"];
   /** Whom a task just made is for, while nobody was told of it: what to do
    * next is said. */
   handOver: { assignee: string | null } | null;
@@ -154,6 +165,8 @@ export function TaskDetail({
   seats,
   onTell,
   telling,
+  sessionsOf,
+  transcript,
   handOver,
   wide,
   onToggleWide,
@@ -245,7 +258,7 @@ export function TaskDetail({
   const [changesOf] = useState(briefChangesOnce);
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
-  const rows = useMemo(() => cardRows(view, openLines), [view, openLines]);
+  const rows = useMemo(() => cardRows(view, openLines, sessionsOf(openLines.has(SESSIONS_ROW_KEY))), [view, openLines, sessionsOf]);
   // The rows a person's press moves are eased: the activity's, a run's and a brief's.
   const folds = useMemo(() => ({ activity: view.activity.open, openLines }), [view.activity.open, openLines]);
   useReturn(card, returnTo, view.detailsRead, show);
@@ -508,6 +521,8 @@ export function TaskDetail({
             </div>
           </div>
         );
+      case "sessions":
+        return <TaskSessions view={row.view} onToggle={() => toggleLine(cardRowKey(row))} onOpen={(session) => onOpenLayer(view.id, { kind: "session", row: session })} />;
       case "activity":
         return (
           <div className="tasks__card-heading tasks__card-heading--activity">
@@ -660,6 +675,9 @@ export function TaskDetail({
           onDropTransfer={dropTransfer}
           transferRefusal={refusedIn("transfer")}
         />
+        {layer?.kind === "session" && (
+          <TranscriptWindow row={layer.row} transcript={transcript} back={TASK_SESSIONS_WORDS.back(view.id)} onClose={onCloseLayer} />
+        )}
       </header>
 
       {/* Everything between the head and the comment field is ONE windowed

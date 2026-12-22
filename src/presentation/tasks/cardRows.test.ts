@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows";
+import { SESSIONS_ROW_KEY, cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows";
 import { momentOf } from "./moment";
 
 const comment = (n: number, body = "said") => ({ n, name: `comment ${n}`, mine: false, who: "lead", at: momentOf(0, 0), body });
@@ -15,9 +15,17 @@ const view = (open: boolean) => ({
 });
 
 describe("cardRows — the open task as rows of one list", () => {
+  it("puts the sessions it is named in between the comments and the activity", () => {
+    const sessions = { heading: "Sessions 5", folds: true, folded: true, rows: [] };
+    const rows = cardRows(view(false), NONE_OPEN, sessions);
+    expect(rows.map(cardRowKey)).toEqual(["story", "comments", "comment:1", "comment:2", SESSIONS_ROW_KEY, "activity"]);
+    expect(rows[4]).toEqual({ kind: "sessions", view: sessions });
+    expect(cardRows({ ...view(false), detailsRead: false }, NONE_OPEN, sessions).map(cardRowKey)).toEqual(["story"]);
+  });
+
   it("reads the story, the comments under their heading, then the activity's toggle — its changes only while open", () => {
-    expect(cardRows(view(false), NONE_OPEN).map(cardRowKey)).toEqual(["story", "comments", "comment:1", "comment:2", "activity"]);
-    expect(cardRows(view(true), NONE_OPEN).map(cardRowKey)).toEqual([
+    expect(cardRows(view(false), NONE_OPEN, null).map(cardRowKey)).toEqual(["story", "comments", "comment:1", "comment:2", "activity"]);
+    expect(cardRows(view(true), NONE_OPEN, null).map(cardRowKey)).toEqual([
       "story",
       "comments",
       "comment:1",
@@ -30,7 +38,7 @@ describe("cardRows — the open task as rows of one list", () => {
 
   it("holds a run's edits under its line once the person opened it, still open as it grows", () => {
     const keys = (openLines: ReadonlySet<string>, ...edits: string[]) =>
-      cardRows({ ...view(true), comments: [], changes: [change("made"), run(...edits), change("z")] }, openLines)
+      cardRows({ ...view(true), comments: [], changes: [change("made"), run(...edits), change("z")] }, openLines, null)
         .slice(3)
         .map(cardRowKey);
     expect(keys(NONE_OPEN, "a", "b", "c")).toEqual(["change:made", "run:a", "change:z"]);
@@ -42,7 +50,7 @@ describe("cardRows — the open task as rows of one list", () => {
   it("holds a brief's earlier version under its opened line — one inside a run stays open as the run grows, and goes with it", () => {
     const edit = (key: string) => ({ ...change(key), brief: { v: 1, was: "Old.", now: "New." } });
     const keys = (openLines: ReadonlySet<string>, changes: Parameters<typeof cardRows>[0]["changes"]) =>
-      cardRows({ ...view(true), comments: [], changes }, openLines)
+      cardRows({ ...view(true), comments: [], changes }, openLines, null)
         .slice(3)
         .map(cardRowKey);
     // The run and its first edit go by one key: opening one leaves the other.
@@ -52,7 +60,7 @@ describe("cardRows — the open task as rows of one list", () => {
     expect(keys(new Set(["run:a", "change:a"]), grown("d"))).toEqual(["run:a", "change:a", "brief:a", "change:b", "change:c", "change:d"]);
     // Its two faces are one row: the changes first, the version whole once asked.
     const faces = [["change:a"], ["change:a", "brief:a"]].map((open) => {
-      const row = cardRows({ ...view(true), comments: [], changes: [edit("a")] }, new Set(open)).find((one) => one.kind === "brief");
+      const row = cardRows({ ...view(true), comments: [], changes: [edit("a")] }, new Set(open), null).find((one) => one.kind === "brief");
       return row?.kind === "brief" && row.whole;
     });
     expect(faces).toEqual([false, true]);
@@ -61,12 +69,12 @@ describe("cardRows — the open task as rows of one list", () => {
   });
 
   it("is the story alone until the details are read — no heading over a thread nobody knows yet, the activity open or not", () => {
-    for (const open of [false, true]) expect(cardRows({ ...view(open), detailsRead: false }, NONE_OPEN).map(cardRowKey)).toEqual(["story"]);
+    for (const open of [false, true]) expect(cardRows({ ...view(open), detailsRead: false }, NONE_OPEN, null).map(cardRowKey)).toEqual(["story"]);
   });
 
   it("keeps the heading with no comments — it carries the word for none — and the toggle", () => {
     const empty = { detailsRead: true, comments: [], commentsEmpty: "Nothing said yet", changes: [] };
-    expect(cardRows({ ...empty, activity: { label: "Activity", open: true } }, NONE_OPEN)).toEqual([
+    expect(cardRows({ ...empty, activity: { label: "Activity", open: true } }, NONE_OPEN, null)).toEqual([
       { kind: "story" },
       { kind: "comments", empty: "Nothing said yet" },
       { kind: "activity" },
@@ -74,8 +82,8 @@ describe("cardRows — the open task as rows of one list", () => {
   });
 
   it("keys a row by what it shows, never its place: a new comment leaves every other key as it was", () => {
-    const before = cardRows(view(true), NONE_OPEN).map(cardRowKey);
-    const after = cardRows({ ...view(true), comments: [comment(1), comment(2), comment(3)] }, NONE_OPEN).map(cardRowKey);
+    const before = cardRows(view(true), NONE_OPEN, null).map(cardRowKey);
+    const after = cardRows({ ...view(true), comments: [comment(1), comment(2), comment(3)] }, NONE_OPEN, null).map(cardRowKey);
     expect(after.filter((key) => key !== "comment:3")).toEqual(before);
     // A comment and a change sharing a key are still two rows.
     expect(new Set([cardRowKey({ kind: "comment", comment: comment(7) }), cardRowKey({ kind: "change", change: change("7"), open: false, className: "" })]).size).toBe(2);

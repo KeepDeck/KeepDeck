@@ -114,6 +114,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     addTeamMember,
     runView,
     browserShared,
+    taskSessions,
     setCreating,
     setFrozenAck,
     openSettings,
@@ -460,6 +461,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               target={tasksTarget}
               boardFolds={boardFolds}
               recentTasks={recentTasks}
+              sessions={taskSessions}
+              agents={agents}
               tasks={tasks}
               artifactReads={registryReads}
               onOpenUrl={runtime.shell.openUrl}

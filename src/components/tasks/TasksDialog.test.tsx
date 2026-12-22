@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
+import type { SessionMention } from "../../ipc/history";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
@@ -21,6 +22,7 @@ import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
 import type { Workspace } from "../../domain/deck";
+import type { SessionRecord } from "../../domain/journal";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
@@ -41,6 +43,9 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
 vi.mock("../../ipc/clipboard", () => ({ writeText }));
+/** The sessions the index finds the open task named in. */
+const mentioned = vi.hoisted((): { now: SessionMention[] } => ({ now: [] }));
+vi.mock("../../ipc/history", async (original) => ({ ...(await original<typeof import("../../ipc/history")>()), indexMentions: async () => mentioned.now }));
 const machine = vi.hoisted(() => ({ down: null as string | null }));
 vi.mock("../../app/useAgentReach", () => ({
   useAgentReach: (pane: string | null) => (pane === null ? null : pane === machine.down ? { kind: "down", why: "exited" } : { kind: "running" }),
@@ -102,6 +107,10 @@ let target: BoardTarget | null = null;
 let backTo: string | null = null;
 const onBack = vi.fn();
 const panes = { goTo: vi.fn(), typeInto: vi.fn(async () => "taken" as const) };
+/** The workspace's recorded sessions, and what a transcript reads. */
+let records: SessionRecord[] = [];
+const transcript = vi.fn(async () => ({ entries: [{ role: "user" as const, text: "Take task-2" }] }));
+const sessionIndex = { revision: 1, ensureFresh: () => {}, transcript };
 /** No question of the app stands over the dialog. */
 let canClose = true;
 /** What the agents say of themselves: nothing, until a case has one speak. */
@@ -124,6 +133,9 @@ beforeEach(() => {
   deckView.foldedEpics = [];
   deckView.foldedGroups = {};
   registry.rows = [];
+  records = [];
+  mentioned.now = [];
+  transcript.mockClear();
   onOpenUrl.mockClear();
   installResizeObserver();
   restoreViewport = pinListViewport("tasks__list", 600, 900, 34);
@@ -229,6 +241,8 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       panes,
       boardFolds: boardFolds(() => void render()),
       recentTasks: recentTasks(() => void render()),
+      sessions: { records, index: sessionIndex },
+      agents: [],
     });
     const page = createElement(AppRuntimeProvider, { runtime: { statusTracker } }, createElement(DragManagerProvider, { manager: drags }, dialog));
     return act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
@@ -512,6 +526,61 @@ describe("TasksDialog", () => {
     expect(document.querySelector(".palette")).not.toBeNull();
     await press("Escape", "Escape");
     expect([document.querySelector(".palette"), title().value]).toEqual([null, "Kept"]);
+  });
+
+  describe("the sessions the open task is named in", () => {
+    /** `count` recorded sessions that name it, the first the last to move. */
+    const ran = (count: number) => {
+      const ids = Array.from({ length: count }, (_, at) => `s${at + 1}`);
+      records = ids.map((sessionId) => ({ agent: "claude", sessionId, cwd: "/repo", team: "web", title: `Work ${sessionId}`, boundAt: "2026-12-01T10:00:00Z", state: "closed", endedAt: "2026-12-01T11:00:00Z" }));
+      mentioned.now = ids.map((sessionId, at) => ({ agent: "claude", sessionId, reference: `/store/${sessionId}`, title: null, mtime: 1_000 - at, piece: "start \u0002task-2\u0003 now" }));
+    };
+    const board = () => shownAt(4, 27);
+    const lines = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__session"));
+    const names = () => lines().map((line) => line.querySelector("b")?.textContent);
+    const headings = () => Array.from(document.querySelectorAll("aside h4")).map((heading) => heading.textContent);
+
+    it("are on its card before the activity, the task's key marked in each; none, and the card says nothing", async () => {
+      focus = on("task-2");
+      const { render } = await shown(board());
+      expect(headings()).toEqual(["Comments", "Activity"]);
+      ran(2);
+      render();
+      await flush();
+      await flush();
+      expect(headings().slice(-3)).toEqual(["Comments", "Sessions", "Activity"]);
+      expect(names()).toEqual(["Work s1", "Work s2"]);
+      expect(lines()[0]?.querySelector("mark")?.textContent).toBe("task-2");
+      expect(lines()[0]?.textContent).toContain("web");
+    });
+
+    it("are folded when more than three, opened and folded again by their heading", async () => {
+      ran(5);
+      focus = on("task-2");
+      await shown(board());
+      expect(headings()).toContain("Sessions 5");
+      expect(lines()).toEqual([]);
+      act(() => button("Sessions 5").click());
+      expect(names()).toHaveLength(5);
+      act(() => button("Sessions 5").click());
+      expect(lines()).toEqual([]);
+    });
+
+    it("open their transcript over the dialog, to be read alone, and Escape puts it away and nothing else", async () => {
+      ran(1);
+      focus = on("task-2");
+      const onClose = vi.fn();
+      await shown(board(), boardRig(), teamedWorkspaces()[0], false, onClose);
+      await act(async () => present(lines()[0], "the session").click());
+      const viewer = () => document.querySelector(".tasks__transcript .browser__viewer");
+      expect(viewer()?.textContent).toContain("Take task-2");
+      expect(transcript).toHaveBeenCalledWith("claude", "/store/s1", 0, 50);
+      expect(Array.from(viewer()?.querySelectorAll("button") ?? []).map((one) => one.getAttribute("aria-label"))).toEqual(["Back to task-2"]);
+      escapeOn();
+      expect(viewer()).toBeNull();
+      expect(document.querySelector('aside[aria-label="Task task-2"]')).not.toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 
   describe("the labels of the open task", () => {

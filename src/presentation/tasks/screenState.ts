@@ -6,6 +6,7 @@
  * task to set, the dialog to close). The hook holds one state and applies
  * what this answers; it decides nothing.
  */
+import type { BoundSessionRow } from "../../domain/journal";
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
@@ -19,12 +20,14 @@ import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail"
 import type { RestoreView } from "./words";
 
 /** What opens over the open task, one at a time: a palette to pick from,
- * the copy's confirm (a stray click must not make a task), or the
- * transfer: the pick of a team, then its confirm on the team picked. */
+ * the copy's confirm (a stray click must not make a task), the transfer:
+ * the pick of a team, then its confirm on the team picked, or the transcript
+ * of a session the task is named in. */
 export type CardLayer =
   | { kind: "palette"; palette: PaletteKind }
   | { kind: "duplicate" }
-  | { kind: "transfer"; team: string | null };
+  | { kind: "transfer"; team: string | null }
+  | { kind: "session"; row: BoundSessionRow };
 
 /** What is open on the task `id`, found and not opened: a window of its
  * card, or with null the choice of what to do with it. */

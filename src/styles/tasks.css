@@ -1037,6 +1037,57 @@
   padding-top: 8px;
 }
 
+/* A session the task is named in: whose it is at its left, then its line and
+   under it the words around the task's key. Both wrap: a title and a piece
+   are read whole. */
+.tasks__sessions {
+  padding-top: 8px;
+}
+
+.tasks__session {
+  display: flex;
+  gap: 8px;
+  max-width: 72ch;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--kd-radius-pop);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__session:hover {
+  background-color: var(--kd-tile);
+}
+
+.tasks__session-agent {
+  flex: none;
+  /* A mark with no colour of its own takes the words'. */
+  color: var(--kd-text-2);
+}
+
+.tasks__session-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks__session-piece {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+/* A session's transcript over the dialog: the viewer fills its box. */
+.tasks__transcript {
+  position: relative;
+  width: min(900px, calc(100vw - 48px));
+  height: min(780px, 88vh);
+  border-radius: var(--kd-radius-dialog);
+}
+
 /* The headings are headings for a reader, and the section's own type for
    the eye: no margin of their own, and the toggle's heading no size of
    its own either — its button carries the section's type. */

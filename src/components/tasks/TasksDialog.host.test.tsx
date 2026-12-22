@@ -94,6 +94,10 @@ describe("the Tasks dialog, on the host", () => {
    * is waiting, is through. */
   const deckTypes = (d: Deck, paneId: string) => host().until("the terminal takes what the deck types", () => d.output(paneId).includes("mail.inbox tool"));
 
+  /** The session index as it stands, no scan of it due; a transcript is its
+   * first words. */
+  const sessionIndex = { revision: 1, ensureFresh: () => {}, transcript: async () => ({ entries: [{ role: "user" as const, text: "What was asked first" }] }) };
+
   /** The dialog in the deck's page, over the boards the runtime holds, with
    * the task `taskId` open. */
   async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
@@ -130,6 +134,8 @@ describe("the Tasks dialog, on the host", () => {
         onOpenUrl: () => {},
         boardFolds,
         recentTasks,
+        sessions: { records: inDeck.journal.records[wsId] ?? [], index: sessionIndex },
+        agents: [],
       });
     });
   }
@@ -514,6 +520,34 @@ describe("the Tasks dialog, on the host", () => {
     await answered("Tasks closed", () => document.querySelector(".tasks__detail") === null);
     await d.type(lead, "please");
     await host().until("the new number is in the lead's line", () => d.output(lead).includes(`${id} please`));
+  });
+
+  it("shows the sessions a task is named in, opens one's transcript, and Escape leaves the card with the keyboard", async () => {
+    const { d, wsId, make } = await board();
+    const task = await make("Settle the format");
+    const { indexUpsert } = await import("../../ipc/history");
+    const ran = present(d.runtime.deckStore.getSnapshot().journal.records[wsId]?.[0], "the lead's recorded session");
+    const row = { reference: "/store/ran", cwd: ran.cwd, title: "The format", transcriptPath: null, mtime: 1_000, size: 1 };
+    await indexUpsert(ran.agent, [
+      { ...row, sessionId: ran.sessionId, content: `Take ${task.id}, then say so.` },
+      // Not one of this workspace's.
+      { ...row, sessionId: "elsewhere", reference: "/store/elsewhere", content: `Take ${task.id} too.` },
+    ]);
+    await dialogOver(d, wsId, [], task.id);
+    const lines = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__session"));
+    await answered("the session on the card", () => lines().length > 0);
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]?.querySelector(".tasks__session-piece")?.textContent).toBe(`Take ${task.id}, then say so.`);
+    expect(lines()[0]?.querySelector("mark")?.textContent).toBe(task.id);
+
+    lines()[0]?.focus();
+    act(() => present(lines()[0], "the session").click());
+    await answered("its transcript", () => document.querySelector(".tasks__transcript")?.textContent?.includes("What was asked first") === true);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await flush();
+    expect(document.querySelector(".tasks__transcript")).toBeNull();
+    expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
+    expect(document.activeElement).toBe(lines()[0]);
   });
 
   it("opens a task by its number pressed in a terminal, says when this board has none, and when Tasks is off", async () => {

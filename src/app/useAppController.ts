@@ -53,6 +53,7 @@ import {
   type WorkspacePlace,
   type WorkspaceUpdateResult,
 } from "../domain/deck";
+import type { SessionRecord } from "../domain/journal";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
@@ -78,6 +79,9 @@ import { useArchiveFlow } from "./useArchiveFlow";
 import { useTeamSuspendFlow } from "./useTeamSuspendFlow";
 import { deckPresence } from "../presentation/deckPresence";
 import { errorMessage } from "@keepdeck/plugin-api";
+
+/** The recorded sessions of a workspace with none: one array, whoever reads it. */
+const NO_RECORDS: readonly SessionRecord[] = [];
 
 /** Shell/application wiring kept separate from the rendered app tree. */
 export function useAppController(runtime: AppRuntime) {
@@ -637,6 +641,8 @@ export function useAppController(runtime: AppRuntime) {
     boardFolds,
     /** The tasks opened last there, for the dialog's spotlight. */
     recentTasks,
+    /** Its recorded sessions, for the trace on a task's card. */
+    taskSessions: { records: (active ? deck.journal.records[active.id] : undefined) ?? NO_RECORDS, index: browserShared },
     focusTask: modal.focusTask,
     openStats: modal.openStats,
     closeStats: modal.closeStats,

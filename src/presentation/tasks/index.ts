@@ -23,6 +23,7 @@ export * from "./picks";
 export * from "./planWords";
 export * from "./taskDetailView";
 export * from "./cardRows";
+export * from "./taskSessionsView";
 export * from "./newComments";
 export * from "./newTaskFormView";
 export * from "./ladderView";

@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
+import type { AgentInfo } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -20,6 +21,7 @@ import { RowLead, TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import type { RecentTasks } from "../../app/tasks/useRecentTasks";
 import type { PaneDoors } from "../../app/tasks/tasksDoors";
+import { useTaskSessions, type TaskSessionReads } from "../../app/tasks/useTaskSessions";
 import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
@@ -55,6 +57,10 @@ interface TasksDialogProps {
   boardFolds: BoardFolds;
   /** The tasks opened last on it, kept there too. */
   recentTasks: RecentTasks;
+  /** The workspace's recorded sessions and the index they are looked up in,
+   * for the trace on a task's card. */
+  sessions: TaskSessionReads;
+  agents: readonly AgentInfo[];
 }
 
 /**
@@ -90,10 +96,14 @@ function WorkspaceBoard({
   onOpenUrl,
   boardFolds,
   recentTasks,
+  sessions,
+  agents,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
   const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, panes, now, artifactReads, boardFolds, recentTasks, surface);
+  const mentions = useTaskSessions(board.detail?.id ?? null, sessions);
+  const sessionsOf = useCallback((open: boolean) => taskSessionsView(sessions.records, mentions, agents, now, open), [sessions.records, mentions, agents, now]);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -160,6 +170,8 @@ function WorkspaceBoard({
       seats={board.seats}
       onTell={board.tell}
       telling={board.telling}
+      sessionsOf={sessionsOf}
+      transcript={sessions.index.transcript}
       handOver={board.handOver}
       wide={board.wide}
       onToggleWide={board.toggleWide}
