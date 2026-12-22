@@ -230,7 +230,7 @@ function WorkspaceBoard({
               <div className="tasks__main tasks__main--list">
                 <TaskList
                   items={board.listItems}
-                  openId={board.detail?.id ?? null}
+                  openId={board.openId}
                   drag={board.drag}
                   hover={board.hover}
                   folds={board.folds}

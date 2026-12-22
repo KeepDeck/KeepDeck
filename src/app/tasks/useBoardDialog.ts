@@ -323,6 +323,7 @@ export function useBoardDialog(
     teamId,
     selectTeam: (id: string) => run({ type: "team", id }),
     detail,
+    openId,
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     close: () => run({ type: "close" }),
