@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import { EMPTY_COMPOSER, beginSendAs, finishSend, typeDraft } from "../../presentation/tasks/composer";
+import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { shownAt } from "../../presentation/tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import { createBoardMemory } from "./boardMemory";
@@ -20,6 +21,26 @@ function kept(message: Published) {
 /** The Delta of `life` that starts at `from`. */
 const deltaFrom = (life: number, from: number) =>
   present(heard.find((message) => message.kind === "delta" && message.life === life && message.from === from), `a Delta of ${life} from ${from}`);
+
+describe("the new task being written", () => {
+  it("is each workspace's one, the same object until it changes, and told to whoever listens", () => {
+    const { memory } = kept(shownAt(1, 9));
+    const heardOf = vi.fn();
+    const draft = memory.newTask(WS);
+    const stop = draft.subscribe(heardOf);
+    expect(draft.read()).toBeNull();
+    const typed = { ...emptyDraft("normal"), title: "Plan" };
+    draft.change(() => typed);
+    expect([draft.read(), memory.newTask(WS).read(), memory.newTask("ws-3").read()]).toEqual([typed, typed, null]);
+    expect(draft.read()).toBe(typed);
+    expect(heardOf).toHaveBeenCalledTimes(1);
+    draft.change(() => null);
+    expect(draft.read()).toBeNull();
+    stop();
+    draft.change(() => typed);
+    expect(heardOf).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("the comments being written", () => {
   it("are each task's and each workspace's own, for whoever asks again", () => {

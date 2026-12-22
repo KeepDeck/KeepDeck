@@ -80,7 +80,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
 import { pickedChange } from "../../presentation/tasks/changes";
-import { newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
+import { draftAfterCreate, draftOpened, emptyDraft, epicOn, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
@@ -409,7 +409,18 @@ export function useBoardDialog(
   const onTab = useFocusCarried(surface, keyboard, listItems, openId);
   const dropped = useDropEcho(held, teamId, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
-  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic, knownArtifacts) : null;
+  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, knownArtifacts) : null;
+  // The task being written outlives the form: it goes with Create or Cancel.
+  const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
+  const written = useSyncExternalStore(newTask.subscribe, newTask.read);
+  const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
+  const draft = written ?? empty;
+  /** The form comes up on the draft kept, in `epic` when it names one. */
+  const compose = (epic: string | null) => {
+    if (empty === null) return;
+    newTask.change((now) => draftOpened(now, epic, empty));
+    run({ type: "compose", open: openId });
+  };
   /** What the task in the form could wait on, under the epic picked for it;
    * null when the board would not say: why it cannot be read stands in the
    * dialog's place then. */
@@ -500,11 +511,16 @@ export function useBoardDialog(
      * clearing. */
     filterBy: (label: string | null) => run({ type: "label", label, from: "filter" }),
     composing,
-    compose: () => run({ type: "compose" }),
+    compose: () => compose(null),
     /** The form, opened in an epic: the epic picked for the new task. */
-    composeIn: (epicId: string) => run({ type: "compose", epic: epicId }),
-    cancelCompose: () => run({ type: "cancelCompose" }),
-    toggleCompose: () => run({ type: "toggleCompose" }),
+    composeIn: (epicId: string) => compose(epicId),
+    /** Cancel: the form is put away, and what was typed goes. */
+    cancelCompose: () => {
+      newTask.change(() => null);
+      run({ type: "leaveCompose" });
+    },
+    /** The + Task button: the form comes up, or is put away as it stands. */
+    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose(null)),
     wide: wideView(screen, detail !== null),
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
     /** What is open over the open task: a palette, a confirm, or nothing. */
@@ -520,6 +536,11 @@ export function useBoardDialog(
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
+    /** The task being written, as it is kept. */
+    draft,
+    changeDraft: (next: (now: TaskDraft) => TaskDraft) => {
+      if (empty !== null) newTask.change((now) => next(now ?? empty));
+    },
     newBlockers,
     /** A capped field, measured by the board as it is typed. */
     measure: doors.measure,
@@ -589,15 +610,19 @@ export function useBoardDialog(
       };
       void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close", open: taskId })));
     },
-    /** The form's draft, put on the team on screen; the task made opens.
-     * One task per press (`useOneSend`). */
-    create: (draft: TaskDraft) => {
-      if (!held || teamId === null) return;
-      const task = { ...newTaskOf(draft, held.facts.underEpic), teamId };
+    /** The draft as the form shows it, put on the team on screen. Made, what
+     * was sent goes from the draft, and what was typed since stays. One task
+     * per press (`useOneSend`). */
+    create: () => {
+      if (!held || teamId === null || !form || draft === null || empty === null) return;
+      const { underEpic } = held.facts;
+      const { draft: shown } = form.read(draft);
+      const task = { ...newTaskOf(shown, underEpic), teamId };
       void sendNew(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
+          newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;
-          if (made) run({ type: "created", id: made.id });
+          if (made) run({ type: "created", id: made.id, epic: epicOn(shown, underEpic), typedOn: newTask.read() !== null });
         }),
       );
     },

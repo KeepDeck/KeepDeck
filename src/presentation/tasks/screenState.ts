@@ -43,9 +43,9 @@ export interface ScreenState {
   chosenTeam: string | null;
   /** The new-task form is up. */
   composing: boolean;
-  /** The epic the form was opened in (an epic card's "new task in the
-   * epic"), picked for it; null for a form opened on its own. */
-  composeEpic: string | null;
+  /** The task the form was opened over, given back when it is left; null
+   * for none, or once another came on screen by itself. */
+  composeOver: string | null;
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
@@ -75,7 +75,7 @@ export interface ScreenState {
 export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
   composing: false,
-  composeEpic: null,
+  composeOver: null,
   wide: false,
   layer: null,
   hover: null,
@@ -102,11 +102,10 @@ export type ScreenAction =
   | { type: "walk"; at: number; id: string }
   /** Put the open task away. */
   | { type: "close"; open: string | null }
-  /** The form, opened on its own or in an epic. */
-  | { type: "compose"; epic?: string }
-  | { type: "cancelCompose" }
-  /** The + Task button: opens the form, or closes it when it is up. */
-  | { type: "toggleCompose" }
+  /** The form comes up over the task `open`, or over none. */
+  | { type: "compose"; open: string | null }
+  /** The form is put away; what becomes of its draft is not the screen's. */
+  | { type: "leaveCompose" }
   | { type: "toggleWide"; detailOpen: boolean }
   | { type: "narrow" }
   /** Something opens over the dialog, in place of what was. */
@@ -124,8 +123,9 @@ export type ScreenAction =
   /** A label to narrow to; null, or the one already narrowing, widens. By
    * the filter's own control when `from` says so, else by a row's label. */
   | { type: "label"; label: string | null; from?: "filter" }
-  /** A task was created from the form: it opens, the form goes. */
-  | { type: "created"; id: string }
+  /** The task sent from the form was made, under `epic` or none;
+   * `typedOn`: the form holds more, typed since. */
+  | { type: "created"; id: string; epic: string | null; typedOn: boolean }
   /** The restore's button: its confirm comes up. */
   | { type: "askRestore" }
   | { type: "cancelRestore" }
@@ -164,7 +164,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
       const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
-      return { state: { ...state, composing: false, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus, focusOn };
+      return { state: { ...state, composing: false, composeOver: null, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus, focusOn };
     }
     case "follow":
       // The open task's own number leads nowhere.
@@ -181,12 +181,13 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       };
     case "compose":
       // The form takes the keyboard to its title.
-      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, trail: null, wide: false }, focus: null };
-    case "cancelCompose":
+      return { state: { ...state, composing: true, composeOver: action.open, layer: null, trail: null, wide: false }, focus: null };
+    case "leaveCompose": {
       // A pick of the form goes with it.
-      return { state: { ...state, composing: false, layer: null }, focusOn: { at: "list" } };
-    case "toggleCompose":
-      return step(state, { type: state.composing ? "cancelCompose" : "compose" });
+      const left = { ...state, composing: false, composeOver: null, layer: null };
+      const over = state.composeOver;
+      return over === null ? { state: left, focusOn: { at: "list" } } : { state: left, focus: over, focusOn: { at: "card", id: over } };
+    }
     case "toggleWide":
       // Wide only with a task to fill the stage.
       return { state: { ...state, wide: action.detailOpen ? !state.wide : false } };
@@ -200,17 +201,19 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // What was open over another task is gone for good: it does not wait
       // there for the person to come back. Nor does the trail, when another
       // task came by itself; none on screen is only a board being read.
-      // The choice of a team goes when there is none left to make.
+      // The choice of a team goes when there is none left to make. And what
+      // the form was opened over is not given back in another's place.
       const choiceGoes = teamPickOpen(state) && action.teams < 2;
       const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
-      if (!layerGoes && !trailGoes) return { state };
-      return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail } };
+      const overGoes = state.composeOver !== null && action.task !== null;
+      if (!layerGoes && !trailGoes && !overGoes) return { state };
+      return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null })) {
         case "form":
-          return step(state, { type: "cancelCompose" });
+          return step(state, { type: "leaveCompose" });
         case "layer":
           return step(state, { type: "closeLayer" });
         case "wide":
@@ -223,12 +226,19 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.id, layer: null, trail: null, wide: false }, focus: null };
+      return { state: { ...state, chosenTeam: action.id, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
-    case "created":
-      return { state: { ...state, composing: false, layer: null, trail: null, wide: false }, focus: action.id, focusOn: { at: "card", id: action.id } };
+    case "created": {
+      // An answer that comes late moves nobody: they left the form, or type
+      // the next task in it.
+      if (!state.composing || action.typedOn) return { state };
+      // Made in the epic whose card the form was opened over, they are still
+      // in it; any other task opens.
+      const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
+      return { state: { ...state, composing: false, composeOver: null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+    }
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":

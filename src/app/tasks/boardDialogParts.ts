@@ -5,7 +5,7 @@
  * None of it asks what the board says; reading the board is the caller's
  * (`useBoardDialog`).
  */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
@@ -83,6 +83,14 @@ export function useBoardScreen(startsOn: () => string | null, onFocus: (taskId: 
       return outcome;
     },
     [onFocus, onClose],
+  );
+  // Off the screen — Tasks closed, or on another workspace — its form is
+  // left like any other way: an answer on its way to it opens nothing.
+  useLayoutEffect(
+    () => () => {
+      screenRef.current = { ...screenRef.current, composing: false };
+    },
+    [],
   );
   return { screen, run, onScreen };
 }

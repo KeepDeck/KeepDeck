@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assigneeOf, draftAfterPick, draftUnder, emptyDraft, newTaskOf, pickedOrNone, takesAnEpicOn } from "./formDraft";
+import { assigneeOf, draftAfterCreate, draftAfterPick, draftOn, draftOpened, emptyDraft, newTaskOf, pickedOrNone, takesAnEpicOn } from "./formDraft";
 import { publishedFacts } from "./published.test-support";
 
 describe("formDraft", () => {
@@ -16,11 +16,42 @@ describe("formDraft", () => {
 });
 
 describe("a draft on a board that publishes its defaults", () => {
-  it("opens at the board's default priority, in the epic it was opened in", () => {
-    const { defaultPriority } = publishedFacts();
-    expect(draftUnder(null, defaultPriority)).toEqual({ ...emptyDraft(defaultPriority) });
-    expect(draftUnder(null, "low").priority).toBe("low");
-    expect(draftUnder("task-3", defaultPriority).parent).toBe("task-3");
+  it("opens as it was left, in the epic it is opened in, and empty when nothing was typed", () => {
+    const empty = emptyDraft(publishedFacts().defaultPriority);
+    const typed = { ...empty, title: "Plan", parent: "task-3" };
+    expect(draftOpened(null, null, empty)).toBeNull();
+    expect(draftOpened(typed, null, empty)).toBe(typed);
+    expect(draftOpened(typed, "task-6", empty)).toEqual({ ...typed, parent: "task-6" });
+    expect(draftOpened(null, "task-6", empty)).toEqual({ ...empty, parent: "task-6" });
+    // An epic goes under none: opened in one, it is a task.
+    expect(draftOpened({ ...typed, kind: "epic" }, "task-6", empty)).toMatchObject({ kind: "task", parent: "task-6" });
+    // Opened in an epic and left: the epic alone does not wait.
+    expect(draftOpened({ ...empty, parent: "task-3" }, null, empty)).toBeNull();
+    expect(draftOpened({ ...empty, labels: ["docs"] }, null, empty)).not.toBeNull();
+  });
+
+  it("is empty once its task was made, but for what was typed since", () => {
+    const empty = emptyDraft("normal");
+    const sent = { ...empty, title: "Plan", body: "All of it", parent: "task-3", labels: ["docs"] };
+    expect(draftAfterCreate(sent, sent, empty)).toBeNull();
+    expect(draftAfterCreate({ ...sent, title: "The next" }, sent, empty)).toEqual({ ...empty, title: "The next" });
+    // Another epic picked meanwhile is no work of its own.
+    expect(draftAfterCreate({ ...sent, parent: "task-6" }, sent, empty)).toBeNull();
+    // Cancelled meanwhile: nothing comes back.
+    expect(draftAfterCreate(null, sent, empty)).toBeNull();
+  });
+
+  it("is shown without what the board does not take, and says what that is", () => {
+    const draft = { ...emptyDraft("normal"), title: "Plan", parent: "task-3", assignee: "impl-9", blockedBy: ["task-1", "task-2"], artifacts: ["plan", "gone"] };
+    const board = { takesWork: () => false, onTeam: () => false, waitsOn: (id: string) => id === "task-1", hasArtifact: (slug: string) => slug === "plan" };
+    expect(draftOn(draft, board)).toEqual({
+      shown: { ...draft, parent: "", assignee: "", blockedBy: ["task-1"], artifacts: ["plan"] },
+      gone: { epic: "task-3", assignee: "impl-9", blockedBy: ["task-2"], artifacts: ["gone"] },
+    });
+    // The epic open again: picked again.
+    expect(draftOn(draft, { ...board, takesWork: () => true }).shown.parent).toBe("task-3");
+    // Nothing picked is nothing gone.
+    expect(draftOn(emptyDraft("normal"), board)).toEqual({ shown: emptyDraft("normal"), gone: { epic: null, assignee: null, blockedBy: [], artifacts: [] } });
   });
 
   it("goes under an epic only as a kind the board puts under one, and hands the board its new task", () => {

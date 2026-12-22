@@ -114,11 +114,11 @@ function WorkspaceBoard({
     </>
   );
   const panel =
-    view.panel === "form" && board.form ? (
+    view.panel === "form" && board.form && board.draft ? (
     <NewTaskForm
-      // Opened in another epic, the form starts over in it.
-      key={board.form.draft.parent}
       view={board.form}
+      kept={board.draft}
+      onChange={board.changeDraft}
       measure={board.measure}
       measureLabel={board.measureLabel}
       newBlockers={board.newBlockers}

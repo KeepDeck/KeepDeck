@@ -266,9 +266,9 @@ describe("the Tasks dialog, on the host", () => {
     const nameOf = (one: HTMLButtonElement) => present(one.previousElementSibling, "the field's name").textContent;
     const field = (name: string) => present(fields().find((one) => nameOf(one) === `${name}:`), `the ${name} field`);
     const said = () => fields().map((one) => one.querySelector(".dropdown__label")?.textContent);
-    const type = (into: HTMLInputElement, text: string) =>
+    const type = (into: HTMLInputElement | HTMLTextAreaElement, text: string) =>
       act(() => {
-        const { set } = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor");
+        const { set } = present(Object.getOwnPropertyDescriptor(into instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value"), "the value's descriptor");
         present(set, "the value's setter").call(into, text);
         into.dispatchEvent(new Event("input", { bubbles: true }));
       });
@@ -288,7 +288,7 @@ describe("the Tasks dialog, on the host", () => {
 
     act(() => button("+ Task").click());
     await flush();
-    type(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Ship it");
+    type(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Ship it");
     await pick("Labels", "Create label “copy-edit”", "Copy Edit");
     await pick("Blocked by", "Announce it");
     await pick("Artifacts", "The plan");

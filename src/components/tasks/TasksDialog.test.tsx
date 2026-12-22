@@ -475,7 +475,7 @@ describe("TasksDialog", () => {
 
     act(() => present(buttons().find((b) => b.textContent === NEW_TASK_LABEL), "the new-task button").click());
     await flush();
-    const title = () => present(document.querySelector<HTMLInputElement>(`.tasks__compose input[aria-label="${FIELD_WORDS.title}"]`), "the title");
+    const title = () => present(document.querySelector<HTMLTextAreaElement>(`.tasks__compose textarea[aria-label="${FIELD_WORDS.title}"]`), "the title");
     typeInto(title(), "Kept");
     await flush();
     act(() => present(pickerNamed(FIELD_WORDS.assignee, present(document.querySelector(".tasks__compose"), "the form")), "the assignee").click());
@@ -889,7 +889,7 @@ describe("TasksDialog", () => {
     const { publish } = await shown(shownAt(1, 7), rig);
     act(() => button("+ Task").click());
     await flush();
-    const title = present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field");
+    const title = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field");
     typeInto(title, "Review the brief");
     await flush();
     // The title's count under it: what the board keeps of its cap.
@@ -915,7 +915,7 @@ describe("TasksDialog", () => {
     const rig = boardRig({ intent: held.intent });
     await shown(shownAt(1, 7), rig);
     act(() => button("+ Task").click());
-    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Review the brief");
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Review the brief");
     await flush();
     act(() => {
       button("Create task").click();
@@ -930,7 +930,7 @@ describe("TasksDialog", () => {
     await flush();
     // Refused: the form stands as it was typed, and may be sent again.
     expect(text()).toContain("another team's board");
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="Title"]')?.value).toBe("Review the brief");
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]')?.value).toBe("Review the brief");
     expect(button("Create task").disabled).toBe(false);
     act(() => button("Create task").click());
     expect(rig.intents).toHaveLength(2);
@@ -953,7 +953,7 @@ describe("TasksDialog", () => {
     await shown(shownAt(1, 7), rig);
     act(() => button("+ Task").click());
     await answered();
-    const title = present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field");
+    const title = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field");
     const problem = () => {
       const said = document.querySelector(".tasks__compose .tasks__field-problem");
       return said && [said.textContent, said.classList.contains("tasks__field-problem--quiet") ? "a hint" : "an error"];
@@ -994,7 +994,7 @@ describe("TasksDialog", () => {
     act(() => present(Array.from(section().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("New task in the epic")), "New task in the epic").click());
     await flush();
     expect(pickerNamed("Epic", present(document.querySelector('aside[aria-label="New task"]'), "the form"))?.querySelector(".dropdown__label")?.textContent).toBe("task-6 · Ship the docs");
-    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
     await flush();
     act(() => button("Create task").click());
     await flush();
@@ -1084,7 +1084,7 @@ describe("TasksDialog", () => {
       expect(document.querySelector(".palette")).toBeNull();
       return pickerNamed(field, form())?.querySelector(".dropdown__label")?.textContent;
     };
-    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
     expect(await pick("Epic", "Ship the docs")).toBe("task-6 · Ship the docs");
     expect(await pick("Assignee", "impl-1")).toBe("impl-1");
     expect(rig.intents).toEqual([]);
@@ -1119,7 +1119,7 @@ describe("TasksDialog", () => {
     };
     const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
     const press = (key: string) => act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
-    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Fix the index");
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
     await open("Epic");
     act(() => paletteOption("Ship the docs").click());
     await open("Labels");
@@ -1176,6 +1176,184 @@ describe("TasksDialog", () => {
     act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await flush();
     expect(field().querySelector(".dropdown__label")?.textContent).toBe("task-4, task-1");
+  });
+
+  describe("the new task being written", () => {
+    const form = () => document.querySelector<HTMLElement>('aside[aria-label="New task"]');
+    const field = (name: string) => present(form()?.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${name}"]`), `the ${name} field`);
+    const typed = () => (form() ? [field("Title").value, field("Brief").value] : null);
+    const epic = () => pickerNamed("Epic", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
+    const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
+    const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
+    const inEpic = () => press("+New task in the epic");
+    const write = async () => {
+      typeInto(field("Title"), "Fix the index");
+      typeInto(field("Brief"), "All of it");
+      await flush();
+    };
+    const cmdEnter = (target: EventTarget, init: KeyboardEventInit = {}) =>
+      act(() => void target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true, ...init })));
+    const WRITTEN = ["Fix the index", "All of it"];
+    const made = (life: number, version: number) => ({ intent: () => Promise.resolve(appliedAs("task-9", viewAt(life, version, "task-1"))) });
+
+    it("is there again after Escape, a row, + Task and closing Tasks, with the card the form was opened over given back", async () => {
+      focus = on("task-6");
+      const { rig } = await shown(shownAt(3, 5));
+      await inEpic();
+      expect(epic()).toBe("task-6 · Ship the docs");
+      await write();
+      escapeOn();
+      await flush();
+      expect([typed(), card()]).toEqual([null, "Task task-6"]);
+      await press("+ Task");
+      expect(typed()).toEqual(WRITTEN);
+      await press("+ Task");
+      expect([typed(), card()]).toEqual([null, "Task task-6"]);
+      await press("+ Task");
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row-open"), "a row").click());
+      await flush();
+      expect(typed()).toBeNull();
+      await press("+ Task");
+      expect(typed()).toEqual(WRITTEN);
+      // Tasks closed and opened again.
+      act(() => root.render(null));
+      focus = null;
+      mount(rig)();
+      await flush();
+      expect(typed()).toBeNull();
+      await press("+ Task");
+      expect(typed()).toEqual(WRITTEN);
+    });
+
+    it("is its workspace's: another shows none, and it is there on the way back", async () => {
+      const { render } = await shown(shownAt(1, 9));
+      await press("+ Task");
+      await write();
+      const [first] = teamedWorkspaces();
+      render({ ...first, id: "ws-3" });
+      await flush();
+      expect(typed()).toBeNull();
+      render(first);
+      await flush();
+      await press("+ Task");
+      expect(typed()).toEqual(WRITTEN);
+    });
+
+    it("goes into the epic whose card asks for it, with the rest as it was", async () => {
+      const { render } = await shown(shownAt(3, 5));
+      await press("+ Task");
+      await write();
+      expect(epic()).toBe("No epic");
+      escapeOn();
+      focus = on("task-6");
+      render();
+      await flush();
+      await inEpic();
+      expect([typed(), epic()]).toEqual([WRITTEN, "task-6 · Ship the docs"]);
+    });
+
+    it("goes with Cancel, which gives the card back", async () => {
+      focus = on("task-6");
+      await shown(shownAt(3, 5));
+      await inEpic();
+      await write();
+      await press("Cancel");
+      expect([typed(), card()]).toEqual([null, "Task task-6"]);
+      await press("+ Task");
+      expect([typed(), epic()]).toEqual([["", ""], "No epic"]);
+    });
+
+    it("goes with Create: in an epic its card is back, and the next form is empty", async () => {
+      focus = on("task-6");
+      await shown(shownAt(3, 5), boardRig(made(3, 5)));
+      await inEpic();
+      await write();
+      await press("Create task");
+      expect([typed(), card()]).toEqual([null, "Task task-6"]);
+      await press("+ Task");
+      expect(typed()).toEqual(["", ""]);
+    });
+
+    it("stays when its epic takes no new work any more, says so, and is made under none", async () => {
+      focus = on("task-6");
+      const rig = boardRig();
+      const { publish } = await shown(shownAt(3, 5), rig);
+      await inEpic();
+      await write();
+      const shut = shownAt(3, 5);
+      if (shut.kind !== "board" || shut.stage.kind !== "ready") throw new Error("a ready board");
+      const { board } = shut.stage;
+      const teams = Object.fromEntries(Object.entries(board.teams).map(([id, team]) => [id, { ...team, newTaskEpics: [] }]));
+      publish({ ...shut, stage: { ...shut.stage, board: { ...board, teams } } });
+      await flush();
+      expect(typed()).toEqual(WRITTEN);
+      expect(said()).toContain("task-6 takes no new work any more");
+      await press("Create task");
+      expect(lastOf(rig.intents)).toMatchObject({ kind: "create", task: { title: "Fix the index" } });
+      expect(lastOf(rig.intents)).not.toHaveProperty("task.parent");
+    });
+
+    it("keeps what is typed after Create was pressed, and the form with it", async () => {
+      const held = heldIntent(appliedAs("task-9", viewAt(1, 9, "task-1")));
+      await shown(shownAt(1, 9), boardRig({ intent: held.intent }));
+      await press("+ Task");
+      await write();
+      await press("Create task");
+      typeInto(field("Title"), "The next one");
+      held.release();
+      await flush();
+      await flush();
+      expect([typed(), focus]).toEqual([["The next one", ""], null]);
+    });
+
+    it("opens no task for an answer that comes once the form was left", async () => {
+      const held = heldIntent(appliedAs("task-9", viewAt(1, 9, "task-1")));
+      const { rig } = await shown(shownAt(1, 9), boardRig({ intent: held.intent }));
+      await press("+ Task");
+      await write();
+      await press("Create task");
+      act(() => root.render(null));
+      mount(rig)();
+      held.release();
+      await flush();
+      await flush();
+      expect(focus).toBeNull();
+      await press("+ Task");
+      expect(typed()).toEqual(["", ""]);
+    });
+
+    it("is made by ⌘Enter from any field, once for two presses, and not by an input method's Enter nor under a window", async () => {
+      const held = heldIntent({ kind: "refused", refusal: { kind: "not-on-team" } });
+      const rig = boardRig({ intent: held.intent });
+      await shown(shownAt(1, 9), rig);
+      await press("+ Task");
+      cmdEnter(field("Title"));
+      expect(rig.intents).toEqual([]);
+      await write();
+      cmdEnter(field("Title"), { isComposing: true });
+      act(() => present(pickerNamed("Assignee", present(form(), "the form")), "the assignee").click());
+      await flush();
+      cmdEnter(present(document.querySelector(".palette__field"), "the palette's field"));
+      await flush();
+      expect(rig.intents).toEqual([]);
+      if (document.querySelector(".palette")) escapeOn(present(document.querySelector(".palette__field"), "the palette's field"));
+      await flush();
+      cmdEnter(field("Brief"));
+      cmdEnter(field("Brief"));
+      expect(rig.intents).toHaveLength(1);
+      held.release();
+      await flush();
+      await flush();
+      expect(typed()).toEqual(WRITTEN);
+    });
+
+    it("has a title of one line: Enter adds none", async () => {
+      await shown(shownAt(1, 9));
+      await press("+ Task");
+      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      act(() => void field("Title").dispatchEvent(enter));
+      expect(enter.defaultPrevented).toBe(true);
+    });
   });
 
   it("the form can be put away three ways — Cancel, + Task again, Escape — and Escape does not take the dialog with it", async () => {
@@ -2181,7 +2359,7 @@ describe("TasksDialog", () => {
     await shown(shownAt(2, 13), rig);
     act(() => button("+ Task").click());
     await flush();
-    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Also web's");
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Also web's");
     await flush();
     act(() => button("Create task").click());
     await flush();

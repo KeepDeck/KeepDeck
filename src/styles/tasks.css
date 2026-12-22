@@ -1755,6 +1755,18 @@
   gap: 8px;
 }
 
+/* The new task's title: one line, growing (useGrowingField) up to three,
+   what the longest title the board takes wraps to. */
+.tasks__title-input {
+  flex: none;
+  box-sizing: border-box;
+  /* 1 + 10 + 18 + 10 + 1, and two lines more. */
+  min-height: 40px;
+  max-height: 76px;
+  line-height: 18px;
+  resize: none;
+}
+
 /* The new task's brief: room to write one. */
 .tasks__composer {
   min-height: 56px;
@@ -1932,6 +1944,8 @@
   font-size: var(--kd-font-normal);
 }
 
+/* Four lines and more by its grip: Status, the last of the four fields most
+   tasks need, is in sight below it. */
 .tasks__compose .tasks__composer {
-  min-height: 160px;
+  min-height: 120px;
 }

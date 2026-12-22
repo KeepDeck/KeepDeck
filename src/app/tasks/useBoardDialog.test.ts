@@ -11,7 +11,6 @@ import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { focusAfter, type TaskFocus } from "../../presentation/tasks/dialogState";
 import type { Written } from "../../presentation/tasks/actRefusal";
-import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { PERSON, notReadWords } from "../../presentation/tasks/refusalWords";
@@ -348,7 +347,9 @@ describe("the board dialog over the feed", () => {
     await settle();
     expect(intents[0]?.op).toMatchObject({ kind: "duplicate", id: "task-1" });
     expect(focus).toEqual(on("task-9"));
-    act(() => dialog().create({ ...emptyDraft("normal"), title: "Ship it" }));
+    act(() => dialog().compose());
+    act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+    act(() => dialog().create());
     await settle();
     expect(intents[1]?.op).toMatchObject({
       kind: "create",

@@ -9,6 +9,7 @@ import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { FeedChange, FeedRun } from "./activity";
+import { emptyDraft } from "./formDraft";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
 import { NO_QUERY } from "./queryView";
@@ -207,10 +208,11 @@ describe("task panel and form words and classes", () => {
     // Life 3 at 4: task-1 is under the open epic task-6, held by nobody.
     const registry = published({ id: "kd-tasks", title: "KeepDeck Tasks" });
     const card = opened(3, 4, "task-1", { links: NO_LINKS, registry }).panel;
-    const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], "task-6", registry);
+    const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], registry);
+    const draft = { ...emptyDraft("normal"), parent: "task-6" };
     const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
-    for (const kind of ["epic", "assignee", "artifact"] as const) expect(rows(form.palette(kind, form.draft))).toEqual(rows(card.palette(kind)));
-    expect(form.picked(form.draft)).toMatchObject({ epic: card.parent?.words, assignee: card.assignee });
+    for (const kind of ["epic", "assignee", "artifact"] as const) expect(rows(form.palette(kind, draft))).toEqual(rows(card.palette(kind)));
+    expect(form.picked(draft)).toMatchObject({ epic: card.parent?.words, assignee: card.assignee });
     expect(FIELD_WORDS).toEqual({ team: "Team", title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", kind: "Type", epic: "Epic", labels: "Labels", blockedBy: "Blocked by", artifacts: "Artifacts" });
     // The detach tooltip and its accessible label say the same word.
     expect(panel.artifacts[0].detachLabel).toBe(`${TASK_DETAIL_WORDS.detach} kd-tasks`);

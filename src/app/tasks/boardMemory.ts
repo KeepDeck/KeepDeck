@@ -2,11 +2,12 @@
  * What the tracker remembers for a person longer than its dialog is open:
  * one keeper for the page's life, by workspace, on no disk — a quit loses
  * it. It holds the comments being written, each by its task's uid: a key
- * may become another task's, and a draft must not go with it; and the team
- * whose board was shown last.
+ * may become another task's, and a draft must not go with it; the task being
+ * written in the form; and the team whose board was shown last.
  */
 import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/composer";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
+import type { TaskDraft } from "../../presentation/tasks/formDraft";
 import type { BoardFeed } from "./boardFeed";
 
 /** The comment being written on one task. */
@@ -15,6 +16,15 @@ export interface CommentDraft {
   read(): ComposerState;
   /** `next` of the draft as it stands now. */
   change(next: (now: ComposerState) => ComposerState): void;
+  subscribe(listener: () => void): () => void;
+}
+
+/** The new task being written in a workspace: one, whatever its team. */
+export interface NewTaskDraft {
+  /** The same object until it changes; null for none. */
+  read(): TaskDraft | null;
+  /** `next` of the draft as it stands now. */
+  change(next: (now: TaskDraft | null) => TaskDraft | null): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -27,6 +37,7 @@ export interface LastTeam {
 
 export interface BoardMemory {
   comment(ws: string, uid: string): CommentDraft;
+  newTask(ws: string): NewTaskDraft;
   lastTeam(ws: string): LastTeam;
 }
 
@@ -34,7 +45,17 @@ export interface BoardMemory {
  * takes its draft with it. A board turned off leaves them all. */
 export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory {
   const comments = new Map<string, Map<string, ComposerState>>();
+  const newTasks = new Map<string, TaskDraft>();
   const listeners = new Set<() => void>();
+  const tell = () => {
+    for (const listener of [...listeners]) listener();
+  };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
   const lastTeams = new Map<string, string>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
@@ -44,7 +65,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     else drafts.set(uid, state);
     if (drafts.size === 0) comments.delete(ws);
     else comments.set(ws, drafts);
-    for (const listener of [...listeners]) listener();
+    tell();
   }
 
   function goneFrom(landed: Landed): readonly string[] {
@@ -69,12 +90,20 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
       return {
         read,
         change: (next) => put(ws, uid, next(read())),
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => {
-            listeners.delete(listener);
-          };
+        subscribe,
+      };
+    },
+    newTask(ws) {
+      const read = () => newTasks.get(ws) ?? null;
+      return {
+        read,
+        change(next) {
+          const draft = next(read());
+          if (draft === null) newTasks.delete(ws);
+          else newTasks.set(ws, draft);
+          tell();
         },
+        subscribe,
       };
     },
   };

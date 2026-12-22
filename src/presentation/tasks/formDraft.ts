@@ -35,11 +35,84 @@ export function emptyDraft(defaultPriority: TaskPriority): TaskDraft {
   return { title: "", body: "", assignee: "", priority: defaultPriority, status: "todo", kind: "task", parent: "", labels: [], blockedBy: [], artifacts: [] };
 }
 
-/** A draft as the form opens on a board whose new tasks take
- * `defaultPriority`: empty, or in the epic it was opened in. */
-export function draftUnder(epic: string | null, defaultPriority: TaskPriority): TaskDraft {
-  const empty = emptyDraft(defaultPriority);
-  return epic === null ? empty : { ...empty, parent: epic };
+/** Whether `draft` says more than the `empty` one: anything but the epic,
+ * which the form was opened in and nobody typed. */
+function holdsWork(draft: TaskDraft, empty: TaskDraft): boolean {
+  const { labels, blockedBy, artifacts } = draft;
+  if (labels.length + blockedBy.length + artifacts.length > 0) return true;
+  const plain = ["title", "body", "assignee", "priority", "status", "kind"] as const;
+  return plain.some((field) => draft[field] !== empty[field]);
+}
+
+/** The draft the form opens on: the one `kept`, in `epic` when it is opened
+ * in one — then it is work, for an epic goes under none. Null for an empty
+ * one: an epic the form was once opened in, and left with nothing typed, does
+ * not wait for the next task. */
+export function draftOpened(kept: TaskDraft | null, epic: string | null, empty: TaskDraft): TaskDraft | null {
+  if (epic !== null) return { ...(kept ?? empty), kind: "task", parent: epic };
+  return kept !== null && holdsWork(kept, empty) ? kept : null;
+}
+
+/** What is left of the draft `now` once the task `sent` from it was made:
+ * each field as it was sent is empty again, and what was typed since stays.
+ * Null when that is nothing. */
+export function draftAfterCreate(now: TaskDraft | null, sent: TaskDraft, empty: TaskDraft): TaskDraft | null {
+  if (now === null) return null;
+  const left = <K extends keyof TaskDraft>(field: K): TaskDraft[K] => (now[field] === sent[field] ? empty[field] : now[field]);
+  const rest: TaskDraft = {
+    title: left("title"),
+    body: left("body"),
+    assignee: left("assignee"),
+    priority: left("priority"),
+    status: left("status"),
+    kind: left("kind"),
+    parent: left("parent"),
+    labels: left("labels"),
+    blockedBy: left("blockedBy"),
+    artifacts: left("artifacts"),
+  };
+  return holdsWork(rest, empty) ? rest : null;
+}
+
+/** What the board takes of a draft now, as its form asks. */
+export interface DraftBoard {
+  /** Whether new work may go under the epic. */
+  takesWork(epic: string): boolean;
+  /** Whether the role is on the team. */
+  onTeam(role: string): boolean;
+  /** Whether the team's new task could wait on it: open, and the team's. */
+  waitsOn(task: string): boolean;
+  /** Whether the workspace has the artifact; true too while its artifacts
+   * are not read. */
+  hasArtifact(slug: string): boolean;
+}
+
+/** What a draft holds that the board does not take. */
+export interface DraftGone {
+  epic: string | null;
+  assignee: string | null;
+  blockedBy: readonly string[];
+  artifacts: readonly string[];
+}
+
+/** A draft read against the board as it stands: what the form shows and
+ * Create sends, and what is left out of it. Read each time and never written
+ * back, so what the board takes again is there again. */
+export function draftOn(draft: TaskDraft, board: DraftBoard): { shown: TaskDraft; gone: DraftGone } {
+  const gone: DraftGone = {
+    epic: draft.parent === "" || board.takesWork(draft.parent) ? null : draft.parent,
+    assignee: draft.assignee === "" || board.onTeam(draft.assignee) ? null : draft.assignee,
+    blockedBy: draft.blockedBy.filter((task) => !board.waitsOn(task)),
+    artifacts: draft.artifacts.filter((slug) => !board.hasArtifact(slug)),
+  };
+  const shown: TaskDraft = {
+    ...draft,
+    parent: gone.epic === null ? draft.parent : "",
+    assignee: gone.assignee === null ? draft.assignee : "",
+    blockedBy: draft.blockedBy.filter((task) => !gone.blockedBy.includes(task)),
+    artifacts: draft.artifacts.filter((slug) => !gone.artifacts.includes(slug)),
+  };
+  return { shown, gone };
 }
 
 /** Whether the draft asks for an epic, on a board whose kinds that go
