@@ -1140,16 +1140,19 @@ describe("TasksDialog", () => {
     expect(held()).toBe(0);
   });
 
-  it("opens the version of the brief an edit replaced under its line, and folds it again", async () => {
+  it("opens what an edit did to the brief under its line, the version it replaced beside it, and folds it again", async () => {
     focus = on("task-1");
     // Life 1 at 9: the brief of task-1 was empty in v1.
     await shown(shownAt(1, 9));
     act(() => button("Activity").click());
     const line = () => button("edited the brief (v1 → v2)");
-    const under = () => document.querySelector(".tasks__log-brief")?.textContent;
+    const under = () => document.querySelector(".tasks__log-brief .tasks__brief-was")?.innerHTML;
     expect([line().getAttribute("aria-expanded"), under()]).toEqual(["false", undefined]);
     act(() => line().click());
-    expect([line().getAttribute("aria-expanded"), under()]).toEqual(["true", "v1 had no brief"]);
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+    expect(under()).toContain("<ins>Two pages.</ins>");
+    act(() => button("v1").click());
+    expect(document.querySelector(".tasks__brief-was")?.textContent).toBe("v1 had no brief");
     act(() => line().click());
     expect(under()).toBeUndefined();
   });

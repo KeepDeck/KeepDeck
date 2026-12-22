@@ -21,15 +21,17 @@ export type CardRow =
   /** One change; `open` when it is an edit of the brief whose earlier
    * version stands under it. */
   | { kind: "change"; change: FeedChange; open: boolean; className: string }
-  /** The brief as it was before the edit `key`. */
-  | { kind: "brief"; key: string; brief: BriefEdit; className: string }
+  /** What the edit `key` did to the brief — or, `whole`, the brief as it was
+   * before it. */
+  | { kind: "brief"; key: string; brief: BriefEdit; whole: boolean; className: string }
   /** A run of edits: its line, which opens and folds them under it. */
   | { kind: "run"; run: FeedRun; open: boolean };
 
 /** The card's rows, in reading order: the story alone until the task's
  * details are read, the activity's changes only while it is open. What stands
  * under a line — a run's edits, a brief's earlier version — is there while the
- * line's own row is one of `openLines` (`cardRowKey`). */
+ * line's own row is one of `openLines` (`cardRowKey`); a brief's own row there
+ * shows the earlier version whole. */
 export function cardRows(
   view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "activity">,
   openLines: ReadonlySet<string>,
@@ -54,10 +56,11 @@ export function cardRows(
 function changeRows(change: FeedChange, openLines: ReadonlySet<string>, held: string): CardRow[] {
   const open = change.brief !== null && openLines.has(changeRowKey(change));
   const line: CardRow = { kind: "change", change, open, className: `tasks__log${held}` };
-  return open && change.brief ? [line, { kind: "brief", key: change.key, brief: change.brief, className: `tasks__log-brief${held}` }] : [line];
+  return open && change.brief ? [line, { kind: "brief", key: change.key, brief: change.brief, whole: openLines.has(briefRowKey(change.key)), className: `tasks__log-brief${held}` }] : [line];
 }
 
 const changeRowKey = (change: FeedChange) => `change:${change.key}`;
+const briefRowKey = (key: string) => `brief:${key}`;
 const runRowKey = (run: FeedRun) => `run:${run.key}`;
 
 /** The row of the comment `n`, as `cardRowKey` names it. */
@@ -74,7 +77,7 @@ export function cardRowKey(row: CardRow): string {
     case "change":
       return changeRowKey(row.change);
     case "brief":
-      return `brief:${row.key}`;
+      return briefRowKey(row.key);
     case "run":
       return runRowKey(row.run);
     default:

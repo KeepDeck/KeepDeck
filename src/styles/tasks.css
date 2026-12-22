@@ -1621,6 +1621,28 @@
   padding: 3px 0 8px 14px;
 }
 
+.tasks__brief-faces {
+  margin: 2px 0 6px;
+}
+
+/* The text as it is written, Markdown's signs and line breaks too. */
+.tasks__brief-changes {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* Colour is not alone in telling them: what went is struck. */
+.tasks__brief-changes > ins {
+  background-color: var(--kd-ok-fill);
+  color: var(--kd-text);
+  text-decoration: none;
+}
+
+.tasks__brief-changes > del {
+  background-color: var(--kd-err-fill);
+  text-decoration: line-through;
+}
+
 .tasks__brief-was {
   max-width: 72ch;
   box-sizing: border-box;

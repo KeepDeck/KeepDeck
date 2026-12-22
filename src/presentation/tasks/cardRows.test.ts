@@ -50,6 +50,12 @@ describe("cardRows — the open task as rows of one list", () => {
     expect(keys(new Set(["run:a"]), grown())).toEqual(["run:a", "change:a", "change:b", "change:c"]);
     expect(keys(new Set(["change:a"]), grown())).toEqual(["run:a"]);
     expect(keys(new Set(["run:a", "change:a"]), grown("d"))).toEqual(["run:a", "change:a", "brief:a", "change:b", "change:c", "change:d"]);
+    // Its two faces are one row: the changes first, the version whole once asked.
+    const faces = [["change:a"], ["change:a", "brief:a"]].map((open) => {
+      const row = cardRows({ ...view(true), comments: [], changes: [edit("a")] }, new Set(open)).find((one) => one.kind === "brief");
+      return row?.kind === "brief" && row.whole;
+    });
+    expect(faces).toEqual([false, true]);
     // A change with nothing to open stays one row.
     expect(keys(new Set(["change:a"]), [change("a")])).toEqual(["change:a"]);
   });
@@ -95,7 +101,7 @@ describe("cardRows — the open task as rows of one list", () => {
       { kind: "activity" },
       { kind: "change", change: change("a"), open: false, className: "" },
       { kind: "run", run: run("a", "b", "c"), open: false },
-      { kind: "brief", key: "a", brief: { v: 1, was: "", now: "x" }, className: "" },
+      { kind: "brief", key: "a", brief: { v: 1, was: "", now: "x" }, whole: false, className: "" },
     ];
     for (const row of kinds) expect(cardRowEstimate(row)).toBeGreaterThan(0);
   });

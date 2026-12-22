@@ -2,6 +2,7 @@ export * from "./words";
 export * from "./moment";
 export * from "./handInWords";
 export * from "./activity";
+export * from "./briefChanges";
 export * from "./taskKeys";
 export * from "./taskRowView";
 export * from "./taskRef";

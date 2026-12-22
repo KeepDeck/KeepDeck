@@ -236,6 +236,9 @@ export interface CommentItem {
 /** Every word the panel says that is not the task's own — the component
  * maps these and spells nothing. */
 export const TASK_DETAIL_WORDS = {
+  briefFace: "Brief version",
+  briefChanges: "Changes",
+  briefVersion: (v: number) => `v${v}`,
   noEarlierBrief: (v: number) => `v${v} had no brief`,
   panel: (id: string) => `Task ${id}`,
   /** The key itself onto the clipboard, to be named to an agent. */

@@ -14,6 +14,7 @@ import {
   pickedPriority,
   pickedStatus,
   taskDetailClassName,
+  briefChangesOnce,
   renamedTitle,
   cardRowEstimate,
   menuActionDisabled,
@@ -27,6 +28,7 @@ import {
   type FeedRun,
   type HandInWords,
   type PaletteKind,
+  type Piece,
   type ReturnPlace,
   type ShownLayer,
   type TaskAction,
@@ -38,6 +40,7 @@ import {
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
+import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
@@ -209,6 +212,8 @@ export function TaskDetail({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  // Asked while a brief's line is open; a keystroke or a scroll asks again.
+  const [changesOf] = useState(briefChangesOnce);
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view, openLines), [view, openLines]);
@@ -487,8 +492,21 @@ export function TaskDetail({
       case "brief":
         return (
           <div className={row.className}>
+            <Segmented
+              size="sm"
+              className="tasks__brief-faces"
+              ariaLabel={TASK_DETAIL_WORDS.briefFace}
+              options={[
+                { value: false, label: TASK_DETAIL_WORDS.briefChanges },
+                { value: true, label: TASK_DETAIL_WORDS.briefVersion(row.brief.v) },
+              ]}
+              value={row.whole}
+              onChange={() => toggleLine(cardRowKey(row))}
+            />
             <div className="tasks__brief-was">
-              {row.brief.was.trim() === "" ? (
+              {!row.whole ? (
+                <BriefChanges pieces={changesOf(row.brief)} />
+              ) : row.brief.was.trim() === "" ? (
                 <p className="tasks__muted">{TASK_DETAIL_WORDS.noEarlierBrief(row.brief.v)}</p>
               ) : (
                 <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} />
@@ -749,6 +767,18 @@ function FeedChangeLine({ change, open, className, onToggle }: { change: FeedCha
         · <MomentText moment={change.at} />
       </span>
     </div>
+  );
+}
+
+/** What an edit did to the brief, over its plain text. */
+function BriefChanges({ pieces }: { pieces: readonly Piece[] }) {
+  return (
+    <p className="tasks__brief-changes kd-selectable">
+      {pieces.map(({ kind, text }, at) => {
+        const Part = kind === "added" ? "ins" : kind === "removed" ? "del" : "span";
+        return <Part key={at}>{text}</Part>;
+      })}
+    </p>
   );
 }
 
