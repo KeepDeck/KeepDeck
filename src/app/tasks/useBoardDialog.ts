@@ -426,7 +426,7 @@ export function useBoardDialog(
   const formPick = formPickOn(screen);
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
-  const people = held && teamId !== null ? assigneeChoices(held, teamId, roster) : [];
+  const people = useMemo(() => (held && teamId !== null ? assigneeChoices(held, teamId, roster) : []), [held, teamId, roster]);
   const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teams.length }), [run, openId, openUid, teams.length]);
@@ -597,11 +597,7 @@ export function useBoardDialog(
     },
     folds,
     filters: queryToolbarView(query, teamLabels),
-    nothingFound: nothingFoundOf(
-      teamTasks.map((task) => task.head),
-      narrowing,
-      searched?.text ?? "",
-    ),
+    nothingFound: nothingFoundOf(teamTasks, narrowing, searched?.text ?? ""),
     /** What is typed in the search field, on this team's board. */
     searchText: query.text,
     search: (text: string) => run({ type: "text", text }),

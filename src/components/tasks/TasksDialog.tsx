@@ -222,7 +222,7 @@ function WorkspaceBoard({
                   onLeave={board.leaveSearch}
                 />
                 {board.filters.chips.map((chip) => (
-                  <Button key={chip.text} size="sm" pressed className="tasks__filter" label={chip.clear} onClick={() => board.filterBy(chip.off)}>
+                  <Button key={chip.text} size="sm" pressed className="tasks__filter" label={chip.clear} title={chip.clear} onClick={() => board.filterBy(chip.off)}>
                     <span className="kd-one-line">{chip.text}</span>
                   </Button>
                 ))}

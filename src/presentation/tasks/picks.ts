@@ -12,7 +12,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
-import type { AssigneeFilter, FilterChange, TaskQuery } from "./queryView";
+import { isOf, type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryView";
 import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
@@ -23,12 +23,12 @@ import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LAB
  * its artifacts. */
 export type FormPick = "epic" | "assignee" | "label" | "blocked-by" | "artifact";
 
-/** What a task's pickers pick: those, a task that waits on it, a task to put
- * under it; and its status and priority, which the card itself picks from a
- * menu. */
 /** What a list is narrowed by, picked in one window. */
 export type FilterKind = "assignee" | "label";
 
+/** What a task's pickers pick: those, a task that waits on it, a task to put
+ * under it; and its status and priority, which the card itself picks from a
+ * menu. */
 export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "priority";
 
 /** The new task, as a pick for the form names it: it has no number yet. */
@@ -277,11 +277,13 @@ export function assigneePick(
   };
 }
 
-/** How many of the team's open tasks each has, nobody by null. */
+/** How many of the team's open tasks each has, by null those free to take
+ * (`isOf`). */
 function openTasksOf(board: HeldBoard, teamId: string): ReadonlyMap<string | null, number> {
   const held = new Map<string | null, number>();
-  for (const { head } of viewsOfTeam(board, teamId)) {
-    if (board.facts.open.includes(head.status)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
+  for (const task of viewsOfTeam(board, teamId)) {
+    const { head } = task;
+    if (board.facts.open.includes(head.status) && isOf(task, head.assignee)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
   }
   return held;
 }

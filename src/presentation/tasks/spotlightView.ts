@@ -177,7 +177,7 @@ export function spotlightView(asked: {
   const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, hit));
 
   // The list keeps its filters: as many as it will show.
-  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task.head, { ...asked.query, found: null })).length;
+  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
     row(value, { kind: "compose", as, epic, title: text }, name, epic ?? teamNameIn(teams, teamId), true);

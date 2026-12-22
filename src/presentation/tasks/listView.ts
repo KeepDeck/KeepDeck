@@ -117,19 +117,19 @@ export function listViewOf(
   // An epic's tasks, as the query shows them.
   const under = (epic: TaskView) =>
     tasks
-      .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task.head, query))
+      .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task, query))
       .sort(underEpic);
   return BOARD_ORDER.flatMap((status): ListItem[] => {
     const within = compareViewsInStatus(status, board.facts.open, queue);
     const tops = tasks
       .filter((task) => task.head.status === status && epicHere(task) === null)
       .map((task) => ({ task, kids: task.head.kind === "epic" ? under(task) : [] }))
-      .filter(({ task, kids }) => matchesQuery(task.head, query) || kids.length > 0)
+      .filter(({ task, kids }) => matchesQuery(task, query) || kids.length > 0)
       .sort((a, b) => within(a.task, b.task));
     const isFolded = folded.has(status);
     const own = tasks.filter((task) => task.head.status === status);
     const all = team?.counts[status] ?? 0;
-    const counted = narrows(query) ? own.filter((task) => matchesQuery(task.head, query)).length : all;
+    const counted = narrows(query) ? own.filter((task) => matchesQuery(task, query)).length : all;
     const heading: ListHeading = {
       kind: "head",
       key: `head:${status}`,

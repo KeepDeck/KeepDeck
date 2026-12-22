@@ -251,16 +251,16 @@ describe("the labels of a task", () => {
 });
 
 describe("what the list is narrowed to", () => {
-  // Life 4 at 27: task-2 is impl-1's.
+  // Life 4 at 27: task-2 is impl-1's, and task-5, in the backlog, tester-1's.
   const { board } = heldAt(4, 27);
   const people = assigneeChoices(board, "team-1", ["lead", "impl-1"]);
   const NONE = { label: null, assignee: null };
 
   it("is one of the team, one who left it with work open, or nobody", () => {
-    expect(people.map(({ role }) => role)).toEqual(["lead", "impl-1", null]);
+    expect(people.map(({ role }) => role)).toEqual(["lead", "impl-1", "tester-1", null]);
     expect(people.map(({ aside }) => aside)[0]).toBe("nothing open");
     const without = assigneeChoices(board, "team-1", ["lead"]);
-    expect(without.map(({ role, name }) => [role, name])).toEqual([["lead", "lead"], ["impl-1", "impl-1"], [null, "Unassigned"]]);
+    expect(without.map(({ role, name }) => [role, name])).toEqual([["lead", "lead"], ["impl-1", "impl-1"], ["tester-1", "tester-1"], [null, "Unassigned"]]);
     expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
     // As many as the assignee's own window says.
     expect(assigneePick("task-9", null, ["lead", "impl-1"], board, { id: "team-1", name: "api" }).sections[0]?.items.map((row) => row.aside)).toEqual(people.slice(0, 2).map(({ aside }) => aside));
@@ -280,12 +280,12 @@ describe("what the list is narrowed to", () => {
     expect(titles({ ...NONE, assignee: { role: null } }, people, TEAM_LABELS, null)).toEqual(["Labels"]);
     expect(titles({ ...NONE, assignee: { role: null } }, people, TEAM_LABELS, "assignee")).toEqual(["Assignee"]);
     const rows = filterPick({ ...NONE, assignee: { role: null } }, people, [{ label: "impl-1", count: 1 }], "assignee").sections.flatMap((section) => section.items);
-    expect(rows.map((row) => row.chosen)).toEqual([false, false, true]);
+    expect(rows.map((row) => row.chosen)).toEqual([false, false, false, true]);
   });
 
   it("comes back from its row, a label by a role's name too", () => {
     const rows = filterPick(NONE, people, [{ label: "impl-1", count: 1 }], null).sections.flatMap((section) => section.items);
-    expect(rows.map((row) => filterOf(row.value))).toEqual([{ assignee: { role: "lead" } }, { assignee: { role: "impl-1" } }, { assignee: { role: null } }, { label: "impl-1" }]);
+    expect(rows.map((row) => filterOf(row.value))).toEqual([{ assignee: { role: "lead" } }, { assignee: { role: "impl-1" } }, { assignee: { role: "tester-1" } }, { assignee: { role: null } }, { label: "impl-1" }]);
   });
 });
 

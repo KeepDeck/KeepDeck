@@ -4,6 +4,7 @@
  * dialog's life, never stored.
  */
 import type { Match } from "../../ipc/generated/tasks/Match";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -38,10 +39,21 @@ export interface Narrowing extends Omit<TaskQuery, "text"> {
 export const NOT_NARROWED: Narrowing = { label: null, assignee: null, found: null };
 
 /** What of a task the filters ask about. */
-type Filtered = Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
+interface Filtered {
+  head: Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
+  facts: Pick<TaskFacts, "epicTasks">;
+}
 
 export function matchesQuery(task: Filtered, { label, assignee, found }: Narrowing): boolean {
-  return (label === null || task.labels.includes(label)) && (assignee === null || task.assignee === assignee.role) && (found === null || found.has(task.id));
+  const { head } = task;
+  return (label === null || head.labels.includes(label)) && (assignee === null || isOf(task, assignee.role)) && (found === null || found.has(head.id));
+}
+
+/** Whether the task is `role`'s, or with null nobody's. Nobody's is work free
+ * to take: an epic with tasks under it is none, its tasks are. */
+export function isOf({ head, facts }: Pick<Filtered, "facts"> & { head: Pick<TaskHead, "assignee"> }, role: string | null): boolean {
+  if (head.assignee !== role) return false;
+  return role !== null || facts.epicTasks === null || Object.values(facts.epicTasks.counts).every((count) => count === 0);
 }
 
 /**

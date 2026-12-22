@@ -8,6 +8,7 @@ import {
   byGroupThenQueue,
   compareViewsInStatus,
   isQuery,
+  isOf,
   matchesQuery,
   nothingFoundOf,
   queryToolbarView,
@@ -44,8 +45,8 @@ describe("the order within a status, as the board publishes it", () => {
   it("filters a published task by its labels", () => {
     const { snapshot } = heldAt(1, 12 - 1);
     const labelled = snapshot.tasks.find((view) => view.head.labels.includes("docs"));
-    expect(labelled && matchesQuery(labelled.head, { label: "docs", assignee: null, found: null })).toBe(true);
-    expect(nothingFoundOf(snapshot.tasks.map((view) => view.head), { label: "nowhere", assignee: null, found: null }, "")).toBe("No task has the label nowhere");
+    expect(labelled && matchesQuery(labelled, { label: "docs", assignee: null, found: null })).toBe(true);
+    expect(nothingFoundOf(snapshot.tasks, { label: "nowhere", assignee: null, found: null }, "")).toBe("No task has the label nowhere");
   });
 });
 
@@ -55,9 +56,9 @@ describe("the tracker's one set", () => {
       { id: "task-1", labels: ["ui"], assignee: "impl-1" },
       { id: "task-2", labels: ["ui", "docs"], assignee: null },
       { id: "task-3", labels: [], assignee: "gone-1" },
-    ];
+    ].map((head) => ({ head, facts: { epicTasks: null } }));
     const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
-    const shown = (q: Narrowing) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
+    const shown = (q: Narrowing) => all.filter((t) => matchesQuery(t, q)).map((t) => t.head.id);
     expect(shown(NOT_NARROWED)).toEqual(["task-1", "task-2", "task-3"]);
     expect(shown({ label: "ui", assignee: null, found: null })).toEqual(["task-1", "task-2"]);
     expect(shown({ label: null, assignee: { role: "impl-1" }, found: null })).toEqual(["task-1"]);
@@ -66,6 +67,16 @@ describe("the tracker's one set", () => {
     expect(shown({ label: null, assignee: { role: "gone-1" }, found: null })).toEqual(["task-3"]);
     expect(shown({ label: "docs", assignee: { role: "impl-1" }, found: null })).toEqual([]);
     expect(shown({ label: null, assignee: { role: "impl-1" }, found: found("task-2", "task-3") })).toEqual([]);
+  });
+
+  it("counts an epic nobody holds as free work only while it has no tasks", () => {
+    const counts = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0 };
+    const epic = (assignee: string | null, over: Partial<typeof counts>) => ({
+      head: { assignee },
+      facts: { epicTasks: { counts: { ...counts, ...over }, progress: { done: 0, open: 0, cancelled: 0 }, admitsWork: true } },
+    });
+    expect([epic(null, {}), epic(null, { todo: 1 }), epic(null, { done: 2 })].map((task) => isOf(task, null))).toEqual([true, false, false]);
+    expect(isOf(epic("lead", { todo: 1 }), "lead")).toBe(true);
   });
 });
 
@@ -100,7 +111,7 @@ describe("queryToolbarView — the filters as the toolbar draws them", () => {
   });
 
   it("finds nothing only when something narrows and no task gets through, and says what was looked for", () => {
-    const tasks = [{ id: "task-1", labels: ["ui"], assignee: "impl-1" }];
+    const tasks = [{ head: { id: "task-1", labels: ["ui"], assignee: "impl-1" }, facts: { epicTasks: null } }];
     const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
     expect(nothingFoundOf(tasks, NOT_NARROWED, "")).toBeNull();
     expect(nothingFoundOf([], NOT_NARROWED, "")).toBeNull();
