@@ -149,7 +149,7 @@ mod tests {
             stored.get("team").cloned()
         };
         assert_eq!(placed(Some(TeamPlace::None)), Some(serde_json::json!({ "kind": "none" })));
-        let member = TeamPlace::Member { id: "team-1".into(), name: "statistics".into(), role: "lead".into() };
+        let member = TeamPlace::Member { id: "team-1".into(), name: "statistics".into(), role: "lead".into(), inferred: None };
         assert_eq!(placed(Some(member)), Some(serde_json::json!({ "kind": "member", "id": "team-1", "name": "statistics", "role": "lead" })));
         assert_eq!(placed(None), None, "from before teams were recorded, which is not the same as none");
     }

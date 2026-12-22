@@ -10,7 +10,8 @@
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
 //! - [`figures`] — what the ledger adds up to, as its readers ask;
 //! - [`ledger`] — the machine that books, and holds what was booked;
-//! - [`places`] — which workspace a row belongs to;
+//! - [`places`] — which workspace a row belongs to, and which team old usage
+//!   gets;
 //! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at;

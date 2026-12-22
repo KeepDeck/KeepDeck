@@ -17,7 +17,10 @@
 //! [`since`], in the same folder, is one workspace; so are two of one folder
 //! and name before it; and one renamed before it is two.
 //!
-//! Nothing that is stored depends on the identity.
+//! Nothing that is stored depends on the identity. What is stored of old
+//! usage's team is [`teams`]'.
+
+pub mod teams;
 
 use std::collections::BTreeMap;
 

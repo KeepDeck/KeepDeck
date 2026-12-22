@@ -268,13 +268,33 @@ pub struct Worktree {
 /// a gap: only a place stored before teams were recorded carries no team
 /// field at all, and only that is left for history to infer. A member names
 /// the team's id, its name at the time — a renamed or disbanded team still
-/// reads as what it was called when the money was spent — and the role.
+/// reads as what it was called when the money was spent — and the role. Of
+/// one that was not recorded but found out later only the name is known: its
+/// id and role are empty, and `inferred` says from what.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "usage/")]
 pub enum TeamPlace {
     None,
-    Member { id: String, name: String, role: String },
+    Member {
+        id: String,
+        name: String,
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        inferred: Option<InferredBy>,
+    },
+}
+
+/// What told the team of usage that was stored without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/")]
+pub enum InferredBy {
+    /// The session journal, which had bound the session to it.
+    Journal,
+    /// The branch the usage happened on, which was the team's then.
+    Branch,
 }
 
 /// Where usage happened: the deck's facts about the pane, read back whole and
