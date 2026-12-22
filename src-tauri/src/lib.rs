@@ -69,7 +69,6 @@ mod state;
 mod terminal_core;
 #[cfg(any(test, feature = "host-harness"))]
 mod test_app;
-mod jsonl_log;
 mod price_catalogue;
 mod usage_ledger;
 mod usage_reports;
