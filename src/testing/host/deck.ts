@@ -615,9 +615,9 @@ export async function startDeck(
   };
   const registry = createCommandRegistry();
   // As the app boots (appBoot): what reads roles is made once the first
-  // catalog is in.
-  const { makeRuntimeOnRoles } = await import("../../app/appBoot");
-  const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
+  // catalog is in, and what earlier launches kept of the usage is loaded.
+  const { bootRuntime } = await import("../../app/appBoot");
+  const { runtime, stopSavingLimits } = await bootRuntime(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
@@ -1103,6 +1103,7 @@ export async function startDeck(
     dispose() {
       for (const child of outside.splice(0)) child.kill("SIGKILL");
       for (const stop of stopLayingOut) stop();
+      stopSavingLimits();
       runtime.dispose();
       // A command the app refused for its arguments is the page and the app
       // disagreeing on the wire — whatever the scenario went on to check.
