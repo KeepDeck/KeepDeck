@@ -14,7 +14,7 @@ use objc2_user_notifications::{
 use super::never_panicking;
 
 /// Told the id of each banner the person opens.
-type OnOpen = Box<dyn Fn(String) + Send + Sync>;
+pub type OnOpen = Box<dyn Fn(String) + Send + Sync>;
 
 define_class!(
     /// The center's delegate. It hands on the id of a banner opened and knows

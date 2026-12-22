@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../domain/settings";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
 import { NotificationsSection } from "./NotificationsSection";
+import type { Permission } from "../../ipc/generated/banners/Permission";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const notifyIpc = vi.hoisted(() => ({
-  notificationPermissionGranted: vi.fn(() => Promise.resolve(false)),
-  ensureNotificationPermission: vi.fn(() => Promise.resolve(true)),
+  bannerPermission: vi.fn<() => Promise<Permission>>(),
+  askBannerPermission: vi.fn<() => Promise<Permission>>(),
 }));
 vi.mock("../../app/runtimeContext", async () =>
   (await import("../../app/runtimeContext.test-support")).runtimePartsModule({ notificationPermission: notifyIpc }));
@@ -32,8 +33,8 @@ describe("NotificationsSection permission handling", () => {
   let root: Root;
 
   beforeEach(() => {
-    notifyIpc.notificationPermissionGranted.mockClear();
-    notifyIpc.ensureNotificationPermission.mockClear();
+    notifyIpc.bannerPermission.mockReset().mockResolvedValue("notAsked");
+    notifyIpc.askBannerPermission.mockReset().mockResolvedValue("allowed");
     settings.current = null;
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "element \"host\""));
@@ -43,6 +44,7 @@ describe("NotificationsSection permission handling", () => {
     act(() => root.unmount());
   });
 
+  const allowButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Allow notifications");
   const mount = () =>
     act(() => root.render(createElement(NotificationsSection)));
 
@@ -55,54 +57,70 @@ describe("NotificationsSection permission handling", () => {
       mount();
       await flush();
     }
-    expect(notifyIpc.ensureNotificationPermission).not.toHaveBeenCalled();
-    expect(notifyIpc.notificationPermissionGranted).not.toHaveBeenCalled();
+    expect(notifyIpc.askBannerPermission).not.toHaveBeenCalled();
+    expect(notifyIpc.bannerPermission).not.toHaveBeenCalled();
 
     for (const prefs of [{}, { mode: "system" as const }]) {
       withPrefs(prefs);
       mount();
       await flush();
     }
-    expect(notifyIpc.ensureNotificationPermission).not.toHaveBeenCalled();
+    expect(notifyIpc.askBannerPermission).not.toHaveBeenCalled();
     // One probe: it fires on the app-only→system-facing TRANSITION and stays
     // quiet while the mode remains system-facing (same mounted section).
-    expect(notifyIpc.notificationPermissionGranted).toHaveBeenCalledTimes(1);
+    expect(notifyIpc.bannerPermission).toHaveBeenCalledTimes(1);
   });
 
   it("the explicit Allow button is what requests permission", async () => {
     withPrefs({});
     mount();
     await flush();
-    const allow = present([...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "Allow notifications",
-    ), "button \"Allow notifications\"");
-    expect(allow).toBeDefined();
+    const allow = present(allowButton(), "button \"Allow notifications\"");
     act(() => allow.click());
     await flush();
-    expect(notifyIpc.ensureNotificationPermission).toHaveBeenCalledTimes(1);
+    expect(notifyIpc.askBannerPermission).toHaveBeenCalledTimes(1);
     // Granted → the warning block disappears.
     expect(document.querySelector(".settings__hint--warn")).toBeNull();
   });
 
   it("a refused prompt switches to the System Settings guidance", async () => {
-    notifyIpc.ensureNotificationPermission.mockResolvedValue(false);
+    notifyIpc.askBannerPermission.mockResolvedValue("denied");
     withPrefs({});
     mount();
     await flush();
-    const allow = present([...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "Allow notifications",
-    ), "button \"Allow notifications\"");
+    const allow = present(allowButton(), "button \"Allow notifications\"");
     act(() => allow.click());
     await flush();
     expect(
       document.querySelector(".settings__hint--warn")?.textContent,
     ).toContain("System Settings");
     // No second Allow button — the OS will not re-prompt.
-    expect(
-      [...document.querySelectorAll("button")].some(
-        (b) => b.textContent === "Allow notifications",
-      ),
-    ).toBe(false);
+    expect(allowButton()).toBeUndefined();
+  });
+
+  it.each(["denied", "unavailable"] as const)("%s from the start is said, with nothing to press", async (permission) => {
+    notifyIpc.bannerPermission.mockResolvedValue(permission);
+    withPrefs({});
+    mount();
+    await flush();
+    expect(document.querySelector(".settings__hint--warn")).not.toBeNull();
+    expect(allowButton()).toBeUndefined();
+  });
+
+  it("asks once while the OS's question is open, and may again when it was left alone", async () => {
+    let answer = (_permission: Permission) => {};
+    notifyIpc.askBannerPermission.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    withPrefs({});
+    mount();
+    await flush();
+    const allow = present(allowButton(), "button \"Allow notifications\"");
+    act(() => allow.click());
+    act(() => allow.click());
+    expect(notifyIpc.askBannerPermission).toHaveBeenCalledTimes(1);
+    answer("notAsked");
+    await flush();
+    act(() => allow.click());
+    expect(notifyIpc.askBannerPermission).toHaveBeenCalledTimes(2);
   });
 
   it("no permission warning at all in the app-only mode", async () => {

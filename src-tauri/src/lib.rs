@@ -436,6 +436,8 @@ fn compose<R: tauri::Runtime>(
             app_info,
             menu::menu_show_tasks,
             banners::banner_show,
+            banners::banner_permission,
+            banners::banner_permission_ask,
             pointer::pointer_in_window,
             pointer::pointer_on_window,
             pointer::double_click_interval,

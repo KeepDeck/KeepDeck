@@ -6,6 +6,9 @@
 //! macOS shows them only for an application: a dev build shows none, and so
 //! does another system.
 
+use keepdeck_banners::domain::Permission;
+#[cfg(target_os = "macos")]
+use keepdeck_banners::infrastructure::{self as center, OnOpen};
 use tauri::{AppHandle, Runtime};
 #[cfg(target_os = "macos")]
 use tauri::{Emitter, Manager};
@@ -19,8 +22,7 @@ use crate::window_frame::MAIN;
 const OPENED_EVENT: &str = "deck://banner-opened";
 
 /// Show a banner, heard by `id` when it is opened, and whether the person was
-/// told by it. `tag` names what it is about. Waits on a thread of its own:
-/// macOS answers in its own time, and the first time the person does.
+/// told by it. `tag` names what it is about.
 #[tauri::command]
 pub async fn banner_show<R: Runtime>(
     app: AppHandle<R>,
@@ -32,19 +34,58 @@ pub async fn banner_show<R: Runtime>(
     #[cfg(target_os = "macos")]
     {
         let banner = keepdeck_banners::domain::Banner { id, title, body, tag };
-        let shown = tauri::async_runtime::spawn_blocking(move || {
-            keepdeck_banners::infrastructure::show(&banner, move |id| opened(&app, id))
-        });
-        shown.await.unwrap_or_else(|error| {
-            log::warn!("banners: a banner was not shown: {error}");
-            false
-        })
+        of_macos(app, false, move |on_open| center::show(&banner, on_open)).await
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, id, title, body, tag);
         false
     }
+}
+
+/// What macOS allows, for the settings page. The person is asked nothing.
+#[tauri::command]
+pub async fn banner_permission<R: Runtime>(app: AppHandle<R>) -> Permission {
+    #[cfg(target_os = "macos")]
+    {
+        of_macos(app, Permission::Unavailable, center::permission).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Permission::Unavailable
+    }
+}
+
+/// Have macOS ask the person, who pressed "Allow", and what it allows then.
+#[tauri::command]
+pub async fn banner_permission_ask<R: Runtime>(app: AppHandle<R>) -> Permission {
+    #[cfg(target_os = "macos")]
+    {
+        of_macos(app, Permission::Unavailable, center::ask_permission).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Permission::Unavailable
+    }
+}
+
+/// What `asks` hears, on a thread of its own: macOS answers in its own time,
+/// and sometimes the person does; `failed` if it panicked. Every door goes
+/// through here: whichever is first gives macOS who hears a banner opened,
+/// for the life of the process.
+#[cfg(target_os = "macos")]
+async fn of_macos<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    failed: T,
+    asks: impl FnOnce(OnOpen) -> T + Send + 'static,
+) -> T {
+    let asked = tauri::async_runtime::spawn_blocking(move || asks(Box::new(move |id| opened(&app, id))));
+    asked.await.unwrap_or_else(|error| {
+        log::warn!("banners: macOS was not asked: {error}");
+        failed
+    })
 }
 
 /// The person opened the banner `id`: the window comes to them, and the page
@@ -72,7 +113,8 @@ mod tests {
 
     use super::*;
 
-    /// With no window to bring forward: the page hears of it all the same.
+    /// Through what every door asks macOS by, and with no window to bring
+    /// forward: the page hears of it all the same.
     #[test]
     fn a_banner_opened_is_told_to_the_page_by_its_id() {
         let app = tauri::test::mock_app();
@@ -80,7 +122,11 @@ mod tests {
         app.listen_any("deck://banner-opened", move |event| {
             tell.send(event.payload().to_string()).expect("the test hears it");
         });
-        opened(app.handle(), "b-1".into());
+        let asked = of_macos(app.handle().clone(), "failed", |on_open| {
+            on_open("b-1".into());
+            "asked"
+        });
+        assert_eq!(tauri::async_runtime::block_on(asked), "asked");
         assert_eq!(heard.try_recv().as_deref(), Ok("\"b-1\""));
     }
 }

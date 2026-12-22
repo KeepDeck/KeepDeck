@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BANNER_OPENED_EVENT,
-  ensureNotificationPermission,
+  askBannerPermission,
+  bannerPermission,
   onBannerOpened,
-  resetNotifyIpc,
   sendSystemNotification,
 } from "./notify";
-
-const os = vi.hoisted(() => ({
-  isPermissionGranted: vi.fn<() => Promise<boolean>>(),
-  requestPermission: vi.fn<() => Promise<string>>(),
-  sendNotification: vi.fn(),
-}));
-vi.mock("@tauri-apps/plugin-notification", () => os);
 
 const app = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tauri-apps/api/core")>()), invoke: app.invoke }));
@@ -21,50 +14,28 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: app.listen }));
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("./log", () => ({ log: logged }));
 
-describe("the grant the settings page asks for", () => {
+describe("the permission to show banners", () => {
   beforeEach(() => {
-    resetNotifyIpc();
-    os.isPermissionGranted.mockReset();
-    os.requestPermission.mockReset();
+    app.invoke.mockReset();
+    logged.warn.mockClear();
   });
 
-  it("a System-Settings grant is honored mid-run — the denial is not cached", async () => {
-    os.isPermissionGranted.mockResolvedValue(false);
-    os.requestPermission.mockResolvedValue("denied");
-    await expect(ensureNotificationPermission()).resolves.toBe(false);
-    os.isPermissionGranted.mockResolvedValue(true);
-    await expect(ensureNotificationPermission()).resolves.toBe(true);
+  it("is read without asking the person, and asked for by a command of its own", async () => {
+    app.invoke.mockImplementation(async (command: string) => (command === "banner_permission" ? "notAsked" : "denied"));
+    await expect(bannerPermission()).resolves.toBe("notAsked");
+    expect(app.invoke.mock.calls).toEqual([["banner_permission"]]);
+    await expect(askBannerPermission()).resolves.toBe("denied");
   });
 
-  it("prompts at most once per run, however often it is asked", async () => {
-    os.isPermissionGranted.mockResolvedValue(false);
-    os.requestPermission.mockResolvedValue("denied");
-    await Promise.all([ensureNotificationPermission(), ensureNotificationPermission()]);
-    await ensureNotificationPermission();
-    expect(os.requestPermission).toHaveBeenCalledTimes(1);
-  });
-
-  it("an accepted prompt answers the very ask that triggered it", async () => {
-    os.isPermissionGranted.mockResolvedValueOnce(false); // pre-prompt read
-    os.requestPermission.mockResolvedValue("granted");
-    os.isPermissionGranted.mockResolvedValue(true); // post-prompt re-read
-    await expect(ensureNotificationPermission()).resolves.toBe(true);
-  });
-
-  it("a failing permission API is no grant, never a throw", async () => {
-    os.isPermissionGranted.mockRejectedValue(new Error("no bridge"));
-    os.requestPermission.mockRejectedValue(new Error("no bridge"));
-    await expect(ensureNotificationPermission()).resolves.toBe(false);
+  it.each([bannerPermission, askBannerPermission])("is unavailable when the app cannot say, never a throw", async (asked) => {
+    app.invoke.mockRejectedValue(new Error("no bridge"));
+    await expect(asked()).resolves.toBe("unavailable");
+    expect(logged.warn).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("a banner", () => {
   beforeEach(() => {
-    resetNotifyIpc();
-    // What the plugin answers of the grant has no say in a banner.
-    os.isPermissionGranted.mockReset().mockResolvedValue(false);
-    os.requestPermission.mockReset().mockResolvedValue("denied");
-    os.sendNotification.mockClear();
     app.invoke.mockReset();
     logged.warn.mockClear();
   });
@@ -77,7 +48,6 @@ describe("a banner", () => {
       ["banner_show", { id: "b-1", title: "Review", body: "task-7 waits", tag: "task-7" }],
       ["banner_show", { id: "b-2", title: "Done", body: null, tag: null }],
     ]);
-    expect(os.requestPermission).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -87,7 +57,6 @@ describe("a banner", () => {
     answer();
     await expect(sendSystemNotification({ id: "b-1", title: "Review", body: "task-7 waits" })).resolves.toBe(false);
     expect(app.invoke).toHaveBeenCalledTimes(1);
-    expect(os.sendNotification).not.toHaveBeenCalled();
     expect(logged.warn).toHaveBeenCalledTimes(warned);
   });
 

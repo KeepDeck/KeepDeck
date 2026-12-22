@@ -132,8 +132,8 @@ vi.mock("../../app/runtimeContext", async () => {
         listApplications: async () => [],
       },
       notificationPermission: {
-        notificationPermissionGranted: async () => false,
-        ensureNotificationPermission: async () => false,
+        bannerPermission: async () => "notAsked",
+        askBannerPermission: async () => "notAsked",
       },
       plugins: {
         pluginRegistries: registries,

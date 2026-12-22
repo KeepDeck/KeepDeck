@@ -41,6 +41,24 @@ fn a_process_that_is_no_application_never_asks_for_the_center() {
 }
 
 #[test]
+fn without_a_center_banners_are_unavailable_and_nobody_is_asked() {
+    assert_eq!(permission(Box::new(|_| {})), Permission::Unavailable);
+    assert_eq!(ask_permission(Box::new(|_| {})), Permission::Unavailable);
+}
+
+#[test]
+fn what_macos_allows_is_told_by_its_status() {
+    for (status, told) in [
+        (UNAuthorizationStatus::NotDetermined, Permission::NotAsked),
+        (UNAuthorizationStatus::Denied, Permission::Denied),
+        (UNAuthorizationStatus::Authorized, Permission::Allowed),
+        (UNAuthorizationStatus::Provisional, Permission::Allowed),
+    ] {
+        assert_eq!(allowed(status), told, "{status:?}");
+    }
+}
+
+#[test]
 fn a_center_macos_refuses_is_none_and_the_process_lives() {
     if is_copy() {
         assert_eq!(first_call::call(), Err(NoCenter::Refused));
@@ -53,9 +71,10 @@ fn a_center_macos_refuses_is_none_and_the_process_lives() {
 #[test]
 fn an_application_started_directly_gets_the_center() {
     if is_copy() {
-        let first: *const SystemCenter = center(|_| {}).expect("an application has a center");
-        let again: *const SystemCenter = center(|_| {}).expect("the same one");
+        let first: *const SystemCenter = center(Box::new(|_| {})).expect("an application has a center");
+        let again: *const SystemCenter = center(Box::new(|_| {})).expect("the same one");
         assert_eq!(first, again);
+        assert_eq!(permission(Box::new(|_| {})), Permission::NotAsked, "read, and nobody asked");
         return;
     }
     let folder = tempfile::tempdir().expect("a temporary folder");

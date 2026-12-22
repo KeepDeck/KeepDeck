@@ -4,7 +4,7 @@ import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
-import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
+import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
@@ -739,8 +739,8 @@ export function createAppRuntime(
   const clipboard: ClipboardPort = { writeText, readText, readImageTempPath };
   const shell: ShellPort = { openUrl, listApplications };
   const notificationPermission: NotificationPermissionPort = {
-    ensureNotificationPermission,
-    notificationPermissionGranted,
+    askBannerPermission,
+    bannerPermission,
   };
   const directoryProbe: DirectoryProbePort = { probeWorktree };
   const windowPointer: WindowPointerPort = { pointerInWindow, pointerOnWindow };

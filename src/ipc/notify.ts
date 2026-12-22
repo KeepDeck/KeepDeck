@@ -1,7 +1,7 @@
-import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { log } from "./log";
+import type { Permission } from "./generated/banners/Permission";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
@@ -9,37 +9,27 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * asks for the permission as it does, and says when one is opened. There is
  * no other way to send one: a person who denied the permission is shown none.
  *
- * The settings page still reads and asks the grant through
- * `tauri-plugin-notification`, which knows nothing of a denial. The grant is
- * re-read on every use (it is the OS's fact, not ours — the user can flip it
- * in System Settings mid-run). What IS cached is the one-time PROMPT: macOS
- * asks once per install, a denial is final until System Settings, so
- * repeating `requestPermission` is pure noise.
+ * What the OS allows is its fact, not ours — the person can change it in
+ * System Settings mid-run — so it is read anew each time and kept nowhere.
  */
 
-let prompted: Promise<void> | null = null;
-
-/** Whether the OS currently lets this app post notifications — a fresh,
- * pure read, NEVER prompts. The honest-status probe for settings UI. */
-export function notificationPermissionGranted(): Promise<boolean> {
-  return isPermissionGranted().catch((e) => {
-    log.warn("web:notify", `permission probe failed: ${errorMessage(e)}`);
-    return false;
-  });
+/** What the OS allows now — a pure read, NEVER prompts. */
+export function bannerPermission(): Promise<Permission> {
+  return permissionBy("banner_permission");
 }
 
-/** Whether the OS lets this app post notifications, asking (at most once per
- * run) if it currently doesn't. Re-reads the grant after the ask, so a
- * System-Settings flip is honored on the next call. */
-export async function ensureNotificationPermission(): Promise<boolean> {
-  if (await notificationPermissionGranted()) return true;
-  prompted ??= requestPermission()
-    .then(() => undefined)
-    .catch((e) => {
-      log.warn("web:notify", `permission request failed: ${errorMessage(e)}`);
-    });
-  await prompted;
-  return notificationPermissionGranted();
+/** Have the OS ask the person, and what it allows then: it asks once, and a
+ * denial is final until System Settings. Answers once the person has, or has
+ * left the question alone. */
+export function askBannerPermission(): Promise<Permission> {
+  return permissionBy("banner_permission_ask");
+}
+
+function permissionBy(command: "banner_permission" | "banner_permission_ask"): Promise<Permission> {
+  return invoke<Permission>(command).catch((e) => {
+    log.warn("web:notify", `${command} failed: ${errorMessage(e)}`);
+    return "unavailable";
+  });
 }
 
 /** The event a banner opened is told by, its id the payload — the IPC
@@ -77,9 +67,4 @@ export function sendSystemNotification(banner: SystemBanner): Promise<boolean> {
     log.warn("web:notify", `banner failed: ${errorMessage(e)}`);
     return false;
   });
-}
-
-/** Test hook: forget that the run already prompted. */
-export function resetNotifyIpc(): void {
-  prompted = null;
 }

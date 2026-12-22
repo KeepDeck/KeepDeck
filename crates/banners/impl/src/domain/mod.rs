@@ -3,12 +3,31 @@
 
 use std::time::Duration;
 
+use serde::Serialize;
+use ts_rs::TS;
+
 /// How long a banner waits for the person to answer whether the app may show
 /// any: they can leave the question unanswered.
 pub const QUESTION_LIMIT: Duration = Duration::from_secs(60);
 
 /// How long a banner handed over waits for macOS to say it was taken.
 pub const ADD_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long whoever asks what macOS allows waits for it to say.
+pub const READ_LIMIT: Duration = Duration::from_secs(5);
+
+/// What macOS allows the app, as the settings page tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "banners/")]
+pub enum Permission {
+    /// The person was never asked, or left the question alone.
+    NotAsked,
+    Allowed,
+    Denied,
+    /// No banner can be shown in this run, whatever the person says.
+    Unavailable,
+}
 
 /// What the person is told, under the id it is known by when they open it.
 #[derive(Debug, Clone, PartialEq, Eq)]

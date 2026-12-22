@@ -25,7 +25,8 @@ struct Asked {
 
 struct Waiting {
     number: u64,
-    banner: Banner,
+    /// None is the person's own wish to be asked: no banner is a copy of it.
+    banner: Option<Banner>,
     tell: Sender<Answer>,
 }
 
@@ -36,18 +37,39 @@ impl Question {
     pub(super) fn ask(&self, banner: &Banner, limit: Duration, request: impl FnOnce(Question)) -> Answer {
         let now = Instant::now();
         let mut asked = self.asked();
-        let does = arrival(asked.request(now), asked.waiting.iter().map(|one| &one.banner), banner);
+        let waiting = asked.waiting.iter().filter_map(|one| one.banner.as_ref());
+        let does = arrival(asked.request(now), waiting, banner);
         if let Arrival::Hears(answer) = does {
             return answer;
         }
         let until = *asked.open_until.get_or_insert(now + limit);
+        let request = (does == Arrival::Asks).then_some(request);
+        self.wait(asked, Some(banner.clone()), until, request)
+    }
+
+    /// macOS's answer to a `request` made whatever stands open: the person
+    /// themselves wants to be asked. Banners that come meanwhile wait with it.
+    pub(super) fn ask_anew(&self, limit: Duration, request: impl FnOnce(Question)) -> Answer {
+        let until = Instant::now() + limit;
+        let mut asked = self.asked();
+        asked.open_until = Some(until);
+        self.wait(asked, None, until, Some(request))
+    }
+
+    fn wait(
+        &self,
+        mut asked: MutexGuard<'_, Asked>,
+        banner: Option<Banner>,
+        until: Instant,
+        request: Option<impl FnOnce(Question)>,
+    ) -> Answer {
         asked.waited += 1;
         let number = asked.waited;
         let (tell, heard) = mpsc::channel();
-        asked.waiting.push(Waiting { number, banner: banner.clone(), tell });
+        asked.waiting.push(Waiting { number, banner, tell });
         // Let go before the request: its answer may come within the call.
         drop(asked);
-        if does == Arrival::Asks {
+        if let Some(request) = request {
             request(self.clone());
         }
         heard.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|_| {

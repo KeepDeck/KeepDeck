@@ -110,3 +110,28 @@ fn whoever_joins_waits_no_longer_than_the_request_is_waited_for() {
     });
     assert_eq!(question.asked().waiting.len(), 0, "neither is kept");
 }
+
+/// "Allow notifications", pressed after the question was left alone.
+#[test]
+fn the_persons_own_wish_makes_a_request_whatever_stands_open_and_banners_wait_with_it() {
+    let question = Question::default();
+    assert_eq!(question.ask(&banner("b-1"), SHORT, |_| {}), Answer::Unanswered);
+    let (made, requests) = mpsc::channel();
+    thread::scope(|scope| {
+        let wish = scope.spawn(|| question.ask_anew(LONG, move |open| made.send(open).expect("the test hears it")));
+        let open = requests.recv().expect("macOS is asked anew");
+        let next = scope.spawn(|| question.ask(&banner("b-2"), LONG, no_request));
+        until_waiting(&question, 2);
+        open.answered(Answer::Allowed);
+        assert_eq!(wish.join().expect("the wish"), Answer::Allowed);
+        assert_eq!(next.join().expect("the banner after it"), Answer::Allowed);
+    });
+}
+
+#[test]
+fn a_wish_left_alone_is_unanswered_and_no_banner_asks_over_it() {
+    let question = Question::default();
+    assert_eq!(question.ask_anew(SHORT, |_| {}), Answer::Unanswered);
+    assert_eq!(question.ask(&banner("b-1"), LONG, no_request), Answer::Unanswered);
+    assert_eq!(question.asked().waiting.len(), 0, "neither is kept");
+}
