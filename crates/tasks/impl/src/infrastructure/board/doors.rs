@@ -177,7 +177,8 @@ pub enum PageRead {
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum PageAnswer {
-    Details { task: TaskDetails },
+    /// Boxed: many times the size of the other two.
+    Details { task: Box<TaskDetails> },
     Links { links: Links },
     Candidates { candidates: Vec<String> },
 }
@@ -260,7 +261,7 @@ impl Registry {
                 let board = &reading.held.data;
                 read::visible(board, &Actor::User, id)
                     .map(|task| match ask {
-                        PageRead::Details => PageAnswer::Details { task: TaskDetails::of(task) },
+                        PageRead::Details => PageAnswer::Details { task: Box::new(TaskDetails::of(task)) },
                         PageRead::Links => PageAnswer::Links { links: Links::of(board, task) },
                         PageRead::Candidates { pick } => PageAnswer::Candidates { candidates: read::candidates(board, task, pick) },
                     })
