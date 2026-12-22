@@ -1160,7 +1160,7 @@ describe("TasksDialog", () => {
     expect([...document.querySelectorAll(".palette__name")].map((name) => name.textContent)).toEqual(["First", "Second"]);
     act(() => paletteOption("First").click());
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "removeArtifact", id: "kd-a" }] });
-    expect(document.querySelector(".palette__note")).toBeNull();
+    expect(document.querySelector(".palette__note")?.textContent).toBe("");
   });
 
   it("strikes an attached artifact out as gone only once the registry says so", async () => {

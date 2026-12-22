@@ -3,7 +3,7 @@ import { IDLE, dragOutlived, liftRow } from "./rowDrag";
 import { DIALOG_WORDS, escapeTarget, focusAfter, focusOn, selectionAfterClick, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
-  it("Escape peels the form, then what is open over the task, then the wide view, then the task, then the dialog", () => {
+  it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the dialog", () => {
     expect(escapeTarget({ composing: true, layerOpen: true, wide: true, detailOpen: true })).toBe("layer");
     expect(escapeTarget({ composing: true, layerOpen: false, wide: true, detailOpen: true })).toBe("form");
     expect(escapeTarget({ composing: false, layerOpen: true, wide: true, detailOpen: true })).toBe("layer");
