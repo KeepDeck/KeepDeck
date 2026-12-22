@@ -167,19 +167,6 @@ export function openedOf(reply: UsageReply | null): Answered<"groups"> | null {
 /** A tab whose figures are the core's answers. */
 export type FiguresTab = "overview" | "breakdown" | "weekly";
 
-/** Whether a reply is that tab's, to whatever was picked there: the last one
- * stays when the tab changes. */
-export function isReplyOf(tab: FiguresTab, reply: UsageReply): boolean {
-  switch (tab) {
-    case "overview":
-      return timelineOf(reply) !== null && rhythmOf(reply) === null;
-    case "breakdown":
-      return tableOf(reply) !== null;
-    case "weekly":
-      return rhythmOf(reply) !== null;
-  }
-}
-
 /** The workspaces to choose from. */
 export function menuOf(reply: UsageReply | null): Answered<"menu"> | null {
   return reply?.answers.find((answer): answer is Answered<"menu"> => answer.found.kind === "menu") ?? null;

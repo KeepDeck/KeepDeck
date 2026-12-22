@@ -48,10 +48,11 @@ vi.mock("../../app/useLedgerStatus", () => ({ useLedgerStatus: () => history.sna
 const figures = vi.hoisted(() => ({
   snapshot: { reply: null, current: true, failedAt: null } as UsageFeedSnapshot,
   asked: [] as readonly UsageQuestion[],
+  tab: null as string | null,
 }));
 vi.mock("../../app/useUsageFigures", () => ({
-  useUsageFigures: (questions: readonly UsageQuestion[]) => {
-    figures.asked = questions;
+  useUsageFigures: (tab: string, questions: readonly UsageQuestion[]) => {
+    [figures.tab, figures.asked] = [tab, questions];
     return figures.snapshot;
   },
 }));
@@ -383,15 +384,20 @@ describe("UsageStats", () => {
     expect(panel().getAttribute("aria-busy"), "nothing to show yet").toBe("true");
   });
 
-  it("draws nothing before Overview's first answer, and not over the answer of another tab", () => {
+  it("draws nothing before a tab's first answer", () => {
     figures.snapshot = { reply: null, current: false, failedAt: null };
     act(() => root.render(createElement(Host)));
-    const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
-    expect(panel().textContent).toBe("");
-    figures.snapshot = { reply: breakdownReply(), current: false, failedAt: null };
-    act(() => root.render(createElement(Host)));
-    expect(panel().textContent).toBe("");
+    expect(present(host.querySelector('[role="tabpanel"]'), "the tab panel").textContent).toBe("");
     expect(panels.overview).not.toHaveBeenCalled();
+  });
+
+  it("asks for the figures of the tab on show", () => {
+    act(() => root.render(createElement(Host)));
+    const tabs = ["Overview", "Breakdown", "Limits", "Weekly", "Achievements"].map((label) => {
+      clickTab(label);
+      return figures.tab;
+    });
+    expect(tabs).toEqual(["overview", "breakdown", "limits", "weekly", "achievements"]);
   });
 
   const askedGroups = () => figures.asked.flatMap((question) => (question.kind === "groups" ? [[question.by, question.within]] : []));

@@ -5,6 +5,7 @@ import { windowQuestions } from "../presentation/stats/limitRows";
 import { accountLimitsView } from "../presentation/stats/providersView";
 import { groupKey } from "../presentation/stats/usageGroups";
 import { openedOf, rhythmOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import type { StatsTab } from "../domain/usage/statsTabs";
 import { localDayNamed } from "../domain/usage/time";
 import { weeklyView } from "../presentation/stats/weeklyView";
 import type { StatsPeriod } from "../domain/usage/stats/period";
@@ -15,16 +16,16 @@ import { callsOf, useHost } from "../testing/host/host";
 import { followed } from "../testing/host/tails";
 
 /**
- * The figures of an open screen, end to end on the app itself: asked of the
+ * The figures of an open tab, end to end on the app itself: asked of the
  * core as Overview asks for them, and right again by themselves when usage
  * comes in, time passes, another pick is made or an ask fails.
  */
-describe("the figures of the open screen, on the host", { timeout: 60_000 }, () => {
+describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => {
   const host = useHost();
   let deck: Deck | null = null;
 
   afterEach(() => {
-    deck?.runtime.usageFeed.look([]);
+    deck?.runtime.usageFeed.look("overview", []);
     deck?.dispose();
     deck = null;
   });
@@ -40,12 +41,12 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const { usageFeed } = d.runtime;
     return {
       feed: usageFeed,
-      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
+      look: (period: StatsPeriod) => usageFeed.look("overview", tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
       /** The agent makes a call of `tokens`, dated `at`. */
       calls: (id: string, tokens: number, at = Date.now()) =>
         d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
-      tokens: () => totalsOf(usageFeed.getSnapshot().reply)?.found.sum.tokens,
-      span: () => totalsOf(usageFeed.getSnapshot().reply)?.question.span,
+      tokens: (tab: StatsTab = "overview") => totalsOf(usageFeed.getSnapshot(tab).reply)?.found.sum.tokens,
+      span: () => totalsOf(usageFeed.getSnapshot("overview").reply)?.question.span,
     };
   }
 
@@ -58,7 +59,7 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     await calls("b", 20);
     await until("the next one too", () => tokens() === 120);
     // One answer, one state: the bars hold what the total does.
-    const steps = timelineOf(feed.getSnapshot().reply)?.found.steps ?? [];
+    const steps = timelineOf(feed.getSnapshot("overview").reply)?.found.steps ?? [];
     expect(steps.reduce((sum, step) => sum + step.sum.tokens, 0)).toBe(120);
   });
 
@@ -66,16 +67,16 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const { calls, feed } = await withAgent();
     await calls("a", 100);
     const look = (opened: UsageGroupKey | null) =>
-      feed.look(tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened, week: null }));
+      feed.look("breakdown", tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened, week: null }));
     look(null);
-    const group = () => tableOf(feed.getSnapshot().reply)?.found.groups[0];
+    const group = () => tableOf(feed.getSnapshot("breakdown").reply)?.found.groups[0];
     await until("the group is in", () => group()?.sum.tokens === 100);
     const of = group()?.of;
     look(of ? groupKey(of) : null);
-    await until("it is open", () => openedOf(feed.getSnapshot().reply) !== null);
+    await until("it is open", () => openedOf(feed.getSnapshot("breakdown").reply) !== null);
 
     const seen: unknown[] = [];
-    const tokensOf = () => [group()?.sum.tokens, openedOf(feed.getSnapshot().reply)?.found.groups.map((session) => session.sum.tokens)];
+    const tokensOf = () => [group()?.sum.tokens, openedOf(feed.getSnapshot("breakdown").reply)?.found.groups.map((session) => session.sum.tokens)];
     const stop = feed.subscribe(() => seen.push(tokensOf()));
     await calls("b", 20);
     await until("the next call is in it", () => group()?.sum.tokens === 120);
@@ -89,17 +90,17 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
 
   it("grows the week's headline, its bars and its calendar together", async () => {
     const { calls, feed, tokens } = await withAgent();
-    feed.look(weekly(null));
-    await until("the first answer is in", () => tokens() === 0);
+    feed.look("weekly", weekly(null));
+    await until("the first answer is in", () => tokens("weekly") === 0);
     const seen: (number | undefined)[][] = [];
     const sums = () => {
-      const { reply } = feed.getSnapshot();
+      const { reply } = feed.getSnapshot("weekly");
       const add = (each: readonly { tokens: number }[] = []) => each.reduce((sum, { tokens }) => sum + tokens, 0);
-      return [tokens(), add(rhythmOf(reply)?.found.weekdays), add(timelineOf(reply)?.found.steps.map(({ sum }) => sum))];
+      return [tokens("weekly"), add(rhythmOf(reply)?.found.weekdays), add(timelineOf(reply)?.found.steps.map(({ sum }) => sum))];
     };
     const stop = feed.subscribe(() => seen.push(sums()));
     await calls("a", 100);
-    await until("the call is in the week", () => tokens() === 100);
+    await until("the call is in the week", () => tokens("weekly") === 100);
     stop();
     expect(sums()).toEqual([100, 100, 100]);
     expect(seen.filter((each) => new Set(each).size > 1), "never one without the others").toEqual([]);
@@ -107,14 +108,14 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
 
   it("opens the week a digest names by its Monday, whole", async () => {
     const { calls, feed } = await withAgent();
-    feed.look(weekly(null));
-    const thisMonday = () => totalsOf(feed.getSnapshot().reply)?.week?.monday ?? null;
+    feed.look("weekly", weekly(null));
+    const thisMonday = () => totalsOf(feed.getSnapshot("weekly").reply)?.week?.monday ?? null;
     await until("this week is in", () => thisMonday() !== null);
     const monday = thisMonday() ?? "";
     await calls("friday", 100, Date.parse(`${monday}T12:00:00`) - 3 * 86_400_000);
-    feed.look(weekly(localDayNamed(monday) - 7));
+    feed.look("weekly", weekly(localDayNamed(monday) - 7));
     const shown = () => {
-      const { reply } = feed.getSnapshot();
+      const { reply } = feed.getSnapshot("weekly");
       return reply === null ? null : weeklyView(reply, []);
     };
     await until("that week is in", () => shown()?.headline.value === "100");
@@ -126,9 +127,9 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const now = Date.now();
     const window = { resetsAt: now + 2 * 3_600_000, beginsAt: now - 3 * 3_600_000, readAt: now };
     const limits = limitsStanding([agentLimits(STUB_AGENT, [window])], now);
-    feed.look(windowQuestions(limits, []));
+    feed.look("limits", windowQuestions(limits, []));
     const notes = () => {
-      const view = accountLimitsView({ limits, reply: feed.getSnapshot().reply, colors: new Map() });
+      const view = accountLimitsView({ limits, reply: feed.getSnapshot("limits").reply, colors: new Map() });
       return view.kind === "cards" ? view.cards[0]?.charted[0]?.chart.usage.map((step) => step.note) : undefined;
     };
     await calls("a", 100);
@@ -146,12 +147,12 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const slow = host().hold({ reply: "usage_ask" });
     look(30);
     await slow.caught;
-    expect([feed.getSnapshot().current, span()]).toEqual([false, { kind: "last", days: 7 }]);
+    expect([feed.getSnapshot("overview").current, span()]).toEqual([false, { kind: "last", days: 7 }]);
     const spans: unknown[] = [];
     const stop = feed.subscribe(() => spans.push(span()));
     look(90);
     slow.release();
-    await until("the last pick is answered", () => feed.getSnapshot().current);
+    await until("the last pick is answered", () => feed.getSnapshot("overview").current);
     stop();
     expect(span()).toEqual({ kind: "last", days: 90 });
     expect(spans, "the pick in between is never shown").not.toContainEqual({ kind: "last", days: 30 });
@@ -165,11 +166,11 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
 
     const mend = host().fail("usage_ask");
     await calls("b", 20);
-    await until("the ask has failed", () => feed.getSnapshot().failedAt !== null);
+    await until("the ask has failed", () => feed.getSnapshot("overview").failedAt !== null);
     expect(tokens()).toBe(100);
     mend();
     await until("it was asked again", () => tokens() === 120);
-    expect(feed.getSnapshot().failedAt).toBeNull();
+    expect(feed.getSnapshot("overview").failedAt).toBeNull();
   });
 
   it("asks again when the answer no longer holds, though nothing is booked", async () => {

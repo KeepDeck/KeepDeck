@@ -138,7 +138,7 @@ export function UsageStats({
     [tab, period, workspace, measure, dimension, opened, week],
   );
   const windows = useWindowQuestions(tab === "limits" ? limits : null);
-  const figures = useUsageFigures(tab === "limits" ? windows : questions);
+  const figures = useUsageFigures(tab, tab === "limits" ? windows : questions);
   const menu = menuOf(figures.reply);
   // Kept with the pick, for the tabs that ask for no menu.
   const known = pickedNow(menu, picked);

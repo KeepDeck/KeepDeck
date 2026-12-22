@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StatsTab } from "../domain/usage/statsTabs";
 import type { UsageAnswer } from "../ipc/generated/usage/UsageAnswer";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
@@ -66,7 +67,7 @@ function harness() {
       rev += 1;
       for (const listener of [...heard]) listener();
     },
-    asked: () => feed.getSnapshot().reply?.answers.map((answer) => answer.question),
+    asked: (tab: StatsTab = "overview") => feed.getSnapshot(tab).reply?.answers.map((answer) => answer.question),
   };
 }
 
@@ -85,7 +86,7 @@ function windowIs(hidden: boolean) {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-describe("the figures of the open screen", () => {
+describe("the figures of the open tab", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
@@ -97,16 +98,16 @@ describe("the figures of the open screen", () => {
 
   it("asks at once for what is looked at, and for nothing that is asked already", async () => {
     const { feed, asks, last } = harness();
-    feed.look([WEEK]);
-    feed.look([{ ...WEEK }]);
+    feed.look("overview", [WEEK]);
+    feed.look("overview", [{ ...WEEK }]);
     expect(asks.map((ask) => ask.questions)).toEqual([[WEEK]]);
     await last().answer();
-    expect(feed.getSnapshot()).toMatchObject({ reply: { rev: 1 }, current: true, failedAt: null });
+    expect(feed.getSnapshot("overview")).toMatchObject({ reply: { rev: 1 }, current: true, failedAt: null });
   });
 
   it("asks at once for a booking after a quiet time", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer();
     await vi.advanceTimersByTimeAsync(500);
     books();
@@ -115,7 +116,7 @@ describe("the figures of the open screen", () => {
 
   it("asks at most every half second while bookings keep coming, and never drops the last", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer();
     await vi.advanceTimersByTimeAsync(10_000);
     for (let booking = 0; booking < 10; booking += 1) {
@@ -127,12 +128,12 @@ describe("the figures of the open screen", () => {
     await last().answer();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(asks).toHaveLength(1 + 3);
-    expect(feed.getSnapshot().reply?.rev).toBe(11);
+    expect(feed.getSnapshot("overview").reply?.rev).toBe(11);
   });
 
   it("asks again for a booking its answer came too early for", async () => {
     const { feed, asks, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     books();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(asks, "one at a time").toHaveLength(1);
@@ -142,7 +143,7 @@ describe("the figures of the open screen", () => {
 
   it("does not ask for what the ledger tells when no figure changed", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     books();
     await last().answer({ rev: 2 });
     await vi.advanceTimersByTimeAsync(60_000);
@@ -151,22 +152,22 @@ describe("the figures of the open screen", () => {
 
   it("does not wait for a slow answer to an old pick, and drops it", async () => {
     const { feed, asks, last, asked } = harness();
-    feed.look([DAYS]);
+    feed.look("overview", [DAYS]);
     await last().answer();
-    feed.look([WEEK]);
-    feed.look([MONTH]);
+    feed.look("overview", [WEEK]);
+    feed.look("overview", [MONTH]);
     expect(asks).toHaveLength(3);
-    expect(feed.getSnapshot().current, "the old answer stays, and says that it is old").toBe(false);
+    expect(feed.getSnapshot("overview").current, "the old answer stays, and says that it is old").toBe(false);
     expect(asked()).toEqual([DAYS]);
     await last().answer();
     await present(asks[1], "the ask for the week").answer();
     expect(asked()).toEqual([MONTH]);
-    expect(feed.getSnapshot().current).toBe(true);
+    expect(feed.getSnapshot("overview").current).toBe(true);
   });
 
   it("asks again when its answer no longer holds, once", async () => {
     const { feed, asks, last } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer({ holdsUntil: NOW + HOUR });
     await vi.advanceTimersByTimeAsync(HOUR - 1);
     expect(asks).toHaveLength(1);
@@ -179,7 +180,7 @@ describe("the figures of the open screen", () => {
 
   it("notices within a minute that its answer ran out while the computer slept", async () => {
     const { feed, asks, last } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer({ holdsUntil: NOW + HOUR });
     // The clock went on, and no timer with it.
     vi.setSystemTime(NOW + 10 * HOUR);
@@ -189,12 +190,12 @@ describe("the figures of the open screen", () => {
 
   it("keeps the figures after a failed ask, says since when, and tries again after 5 s, 30 s and every 2 min", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer();
     await vi.advanceTimersByTimeAsync(1_000);
     books();
     await last().fail();
-    expect(feed.getSnapshot()).toMatchObject({ reply: { rev: 1 }, current: true, failedAt: NOW + 1_000 });
+    expect(feed.getSnapshot("overview")).toMatchObject({ reply: { rev: 1 }, current: true, failedAt: NOW + 1_000 });
     books();
     expect(asks, "a booking does not hurry it").toHaveLength(2);
     for (const [at, pause] of [5_000, 30_000, 120_000, 120_000].entries()) {
@@ -202,28 +203,28 @@ describe("the figures of the open screen", () => {
       expect(asks).toHaveLength(2 + at);
       await vi.advanceTimersByTimeAsync(1);
       expect(asks).toHaveLength(3 + at);
-      expect(feed.getSnapshot().failedAt).not.toBeNull();
+      expect(feed.getSnapshot("overview").failedAt).not.toBeNull();
       await last().fail();
     }
     await vi.advanceTimersByTimeAsync(120_000);
     await last().answer();
-    expect(feed.getSnapshot()).toMatchObject({ reply: { rev: 3 }, failedAt: null });
+    expect(feed.getSnapshot("overview")).toMatchObject({ reply: { rev: 3 }, failedAt: null });
   });
 
   it("asks when the ledger is loaded, if it had no figures before", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().none();
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(asks).toHaveLength(1);
-    expect(feed.getSnapshot()).toEqual({ reply: null, current: true, failedAt: null });
+    expect(feed.getSnapshot("overview")).toEqual({ reply: null, current: true, failedAt: null });
     books();
     expect(asks).toHaveLength(2);
   });
 
   it("asks nothing for a closed screen or a hidden window, and at once when either shows again", async () => {
     const { feed, asks, last, books } = harness();
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     await last().answer();
     windowIs(true);
     books();
@@ -232,34 +233,107 @@ describe("the figures of the open screen", () => {
     windowIs(false);
     expect(asks).toHaveLength(2);
     await last().answer();
-    feed.look([]);
+    feed.look("overview", []);
     books();
     windowIs(false);
     await vi.advanceTimersByTimeAsync(24 * HOUR);
     expect(asks).toHaveLength(2);
-    feed.look([WEEK]);
+    feed.look("overview", [WEEK]);
     expect(asks).toHaveLength(3);
-    expect(feed.getSnapshot().reply?.rev, "what it showed last is there until the answer is").toBe(2);
+    expect(feed.getSnapshot("overview").reply?.rev, "what it showed last is there until the answer is").toBe(2);
+  });
+
+  it("shows a tab its own last answer when it is opened again, and asks anew at once", async () => {
+    const { feed, asks, last, asked, books } = harness();
+    feed.look("overview", [WEEK]);
+    await last().answer();
+    const kept = feed.getSnapshot("overview").reply;
+    feed.look("breakdown", [DAYS]);
+    expect(feed.getSnapshot("breakdown"), "it was never asked").toEqual({ reply: null, current: false, failedAt: null });
+    await last().answer();
+    feed.look("overview", []);
+    feed.look("achievements", []);
+    books();
+    expect(feed.getSnapshot("overview").reply).toBe(kept);
+    feed.look("overview", [WEEK]);
+    expect(asks).toHaveLength(3);
+    expect(feed.getSnapshot("overview")).toMatchObject({ reply: kept, current: true });
+    await last().answer();
+    expect(feed.getSnapshot("overview").reply?.rev).toBe(2);
+    expect([asked("overview"), asked("breakdown")]).toEqual([[WEEK], [DAYS]]);
+  });
+
+  it("marks what a tab shows when another pick was made meanwhile, until that is answered", async () => {
+    const { feed, last, asked } = harness();
+    feed.look("overview", [WEEK]);
+    await last().answer();
+    feed.look("breakdown", [MONTH]);
+    await last().answer();
+    feed.look("overview", [MONTH]);
+    expect([feed.getSnapshot("overview").current, asked("overview")]).toEqual([false, [WEEK]]);
+    await last().answer();
+    expect([feed.getSnapshot("overview").current, asked("overview")]).toEqual([true, [MONTH]]);
+  });
+
+  it("keeps a tab's figures when the ask on its return fails, and says since when", async () => {
+    const { feed, last, asked } = harness();
+    feed.look("overview", [WEEK]);
+    await last().answer();
+    feed.look("breakdown", [DAYS]);
+    await last().fail();
+    expect(feed.getSnapshot("overview").failedAt, "the failure is the other tab's").toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    feed.look("overview", [WEEK]);
+    await last().fail();
+    expect(feed.getSnapshot("overview")).toMatchObject({ current: true, failedAt: NOW + 1_000 });
+    expect(asked("overview")).toEqual([WEEK]);
+  });
+
+  it("drops an answer that comes after its tab was left, and asks for it again when that is opened", async () => {
+    const { feed, asks, last, asked } = harness();
+    feed.look("breakdown", [DAYS]);
+    feed.look("overview", [WEEK]);
+    await last().answer();
+    await present(asks[0], "Breakdown's ask").answer();
+    expect([asked("overview"), asked("breakdown")]).toEqual([[WEEK], undefined]);
+    feed.look("breakdown", [DAYS]);
+    expect(last().questions).toEqual([DAYS]);
+    await last().answer();
+    expect(asked("breakdown")).toEqual([DAYS]);
+  });
+
+  it("asks for a booking on the open tab alone, however many have figures", async () => {
+    const { feed, asks, last, books } = harness();
+    for (const [tab, question] of [["overview", WEEK], ["breakdown", DAYS], ["weekly", MONTH]] as const) {
+      feed.look(tab, [question]);
+      await last().answer();
+    }
+    for (let booking = 0; booking < 10; booking += 1) {
+      await vi.advanceTimersByTimeAsync(500);
+      books();
+      await last().answer();
+    }
+    expect(asks.slice(3).map((ask) => ask.questions)).toEqual(Array.from({ length: 10 }, () => [MONTH]));
   });
 
   it("keeps each answer it had when the new one says the same in every field, and that alone", async () => {
     const { feed, last, books } = harness();
-    const timeline = () => present(feed.getSnapshot().reply?.answers[0], "the timeline");
+    const timeline = () => present(feed.getSnapshot("overview").reply?.answers[0], "the timeline");
     const next = async (answers: UsageAnswer[]) => {
       await vi.advanceTimersByTimeAsync(500);
       books();
       await last().answer({ answers });
     };
-    feed.look([DAYS, WEEK]);
+    feed.look("overview", [DAYS, WEEK]);
     await last().answer();
     const first = timeline();
     await next([answerTo(DAYS), answerTo(WEEK, 2)]);
     expect(timeline()).toBe(first);
-    const week = present(feed.getSnapshot().reply?.answers[1], "the week");
+    const week = present(feed.getSnapshot("overview").reply?.answers[1], "the week");
     expect(week).toEqual(answerTo(WEEK, 2));
     await next([answerTo(DAYS, 2), answerTo(WEEK, 2)]);
     expect(timeline(), "another timeline").not.toBe(first);
-    expect(feed.getSnapshot().reply?.answers[1]).toBe(week);
+    expect(feed.getSnapshot("overview").reply?.answers[1]).toBe(week);
 
     // What a day read from its cache is in no bar, only in what the hover says.
     const read = answerTo(DAYS, 1, 9);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { groupsOf, isReplyOf, menuOf, openedOf, rhythmOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
+import { groupsOf, menuOf, openedOf, rhythmOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
 import { agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
@@ -61,11 +61,10 @@ describe("what Breakdown asks for", () => {
     expect(groups({ dimension: "session", opened: team })).toHaveLength(1);
   });
 
-  it("is told apart from its opened group's sessions, and from Overview's answer", () => {
+  it("is told apart from its opened group's sessions", () => {
     const reply = breakdownReply({ dimension: "team", opened: team });
     expect([tableOf(reply)?.question.by, openedOf(reply)?.question.by]).toEqual(["team", "session"]);
     expect(openedOf(breakdownReply())).toBeNull();
-    expect((["overview", "breakdown"] as const).map((tab) => [isReplyOf(tab, reply), isReplyOf(tab, overviewReply())])).toEqual([[false, true], [true, false]]);
   });
 });
 
@@ -93,10 +92,8 @@ describe("what Weekly asks for", () => {
     expect(weekly({ workspace: ASKED, period: 30 })).toEqual(weekly());
   });
 
-  it("is told apart from the answers of the others", () => {
-    const [reply, overview] = [weeklyReply(), overviewReply()];
-    expect([rhythmOf(reply)?.found.weekdays.length, rhythmOf(overview)]).toEqual([7, null]);
-    expect((["overview", "breakdown", "weekly"] as const).map((tab) => [isReplyOf(tab, reply), isReplyOf(tab, overview)])).toEqual([[false, true], [false, false], [true, false]]);
+  it("has an answer of its own kind for the days and the hours", () => {
+    expect([rhythmOf(weeklyReply())?.found.weekdays.length, rhythmOf(overviewReply())]).toEqual([7, null]);
   });
 });
 

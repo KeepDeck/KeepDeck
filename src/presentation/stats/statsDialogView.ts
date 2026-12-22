@@ -10,7 +10,7 @@ import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
 import { panelSpec, periodless, TAB_SPECS } from "./statsTabs";
-import { isReplyOf, totalsOf, type FiguresTab } from "./usageQuestions";
+import { totalsOf, type FiguresTab } from "./usageQuestions";
 
 /**
  * The Statistics dialog's shell, settled: its words, the period switcher,
@@ -61,8 +61,6 @@ function answeredRange(reply: UsageReply | null, withSessions: boolean): string 
   if (totals === null) return null;
   const { first, last, used } = totals;
   const { span } = totals.question;
-  // Weekly's, which stays until this tab is answered, says nothing of the period.
-  if (span.kind === "week") return null;
   const days = span.kind === "all" ? "All time" : `${span.kind === "today" ? "Today, " : ""}${formatDays(first, last, "–", last)}`;
   if (!used || !withSessions) return days;
   const { sessions } = totals.found.sum;
@@ -136,11 +134,9 @@ export interface StatsFigures {
 }
 
 /** The panel of a tab the core's answers fill. An answer stays on screen when
- * a later one could not be had, and the warning says from when it is. The
- * answer another tab left is none of its. */
+ * a later one could not be had, and the warning says from when it is. */
 export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status: LedgerStatus | null, backups: boolean): StatsPanelView {
-  const { current, failedAt } = figures;
-  const reply = figures.reply !== null && isReplyOf(tab, figures.reply) ? figures.reply : null;
+  const { reply, current, failedAt } = figures;
   const trouble = status?.trouble ?? null;
   if (status !== null && trouble !== null && (reply === null || reply.ledgerSince === null)) return unavailable(status, trouble, backups);
   if (reply === null) {

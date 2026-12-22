@@ -4,7 +4,6 @@ import { statusOf } from "./ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { figuresPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
-import type { FiguresTab } from "./usageQuestions";
 import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
 /** A ledger with one row. */
@@ -89,10 +88,6 @@ describe("what the numbers cover, in the header", () => {
     expect(statsRange("achievements", overviewReply())).toBe("All time · all workspaces");
     expect(statsRange("weekly", weeklyReply())).toBe("Calendar weeks, local time · all workspaces");
   });
-
-  it("is nothing while the answer is still that of a week", () => {
-    expect([statsRange("overview", weeklyReply()), statsRange("breakdown", weeklyReply())]).toEqual([null, null]);
-  });
 });
 
 describe("the panel of a tab the answers fill", () => {
@@ -105,11 +100,6 @@ describe("the panel of a tab the answers fill", () => {
       expect(shown(null, { status })).toEqual({ kind: "loading", text: "Loading usage history…" });
     }
     expect(shown(null)).toEqual({ kind: "pending" });
-    // They have parts in common: totals, groups by workspace, a timeline.
-    const panel = (tab: FiguresTab, reply: UsageReply) => figuresPanelView(tab, { reply, current: false, failedAt: null }, statusOf(), false).kind;
-    expect([panel("overview", breakdownReply()), panel("breakdown", overviewReply())], "another tab's answer is none of it").toEqual(["pending", "pending"]);
-    expect([panel("overview", weeklyReply()), panel("breakdown", weeklyReply()), panel("weekly", overviewReply())]).toEqual(["pending", "pending", "pending"]);
-    expect([panel("overview", overviewReply()), panel("breakdown", breakdownReply()), panel("weekly", weeklyReply())]).toEqual(["tab", "tab", "tab"]);
   });
 
   it("stays whole over a period without usage", () => {
