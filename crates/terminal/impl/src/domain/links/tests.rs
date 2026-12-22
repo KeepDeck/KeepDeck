@@ -351,17 +351,48 @@ fn an_address_that_starts_a_line_goes_on_from_none_before_it() {
     assert_eq!(one(&mut em, 1), path);
 }
 
+#[test]
+fn a_list_s_item_is_no_rest_of_the_address_before_it() {
+    // The first line fills the 18 columns to the edge.
+    for upper in ["https://a.com/1234", "https://a.com/?to="] {
+        for indent in [0, 2] {
+            let bytes = format!("{upper}\r\n{:indent$}- item", "");
+            let mut em = screen(18, 3, bytes.as_bytes());
+            let alone = (point(0, 0), point(0, 18), upper.into());
+            assert_eq!(one(&mut em, 0), alone, "indent {indent}");
+            for pad in [0, PAD] {
+                let last = on_cell(&mut em, 0, 17, pad).map(|found| found.link.target);
+                assert_eq!(last.as_deref(), Some(upper), "indent {indent}, slack {pad}");
+                for col in 0..indent + 2 {
+                    let item = on_cell(&mut em, 1, col, pad);
+                    assert_eq!(item, None, "indent {indent}, cell {col}, slack {pad}");
+                }
+            }
+        }
+    }
+    // A hyphen alone is a link's as any other, and so is one the screen wraps.
+    let wraps = [
+        ("https://a.com/1234\r\n-5 item", "https://a.com/1234-5"),
+        ("https://a.com/1234- item", "https://a.com/1234-"),
+    ];
+    for (bytes, whole) in wraps {
+        let mut em = screen(18, 3, bytes.as_bytes());
+        assert_eq!(one(&mut em, 0).2, whole);
+    }
+}
+
 /// The first cell of a frame.
 const CORNER: CssPoint = CssPoint { x: 1.0, y: 1.0 };
 
 #[test]
-fn an_address_ended_by_a_scheme_stands_on_the_rows_to_the_scheme_s_end() {
+fn an_address_ended_by_a_scheme_or_an_item_stands_on_the_rows_to_its_end() {
     // 8 columns: the first line fills them, and the second takes two rows, of
     // which the last is written anew once they are drawn.
     let cases = [
         ("  http:/xb", "/b", false, "the scheme ends on it"),
         (" http://b", "c", true, "the scheme ends before it"),
         ("$ http:/b", "c", true, "no scheme ends the address"),
+        ("       -xb", " ", false, "the item's space is on it"),
     ];
     for (lower, anew, stands, why) in cases {
         let mut em = screen(8, 3, format!("http://a\r\n{lower}").as_bytes());

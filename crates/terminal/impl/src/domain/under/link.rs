@@ -13,8 +13,9 @@
 //!   screen's first row starts what it shows: no line was before it.
 //! - **It stands on every row that text reaches**, the row past either end
 //!   too when it may go on there: a row rewritten may have made the address
-//!   shorter. Where the scheme of another URL is what ends it, it stands on
-//!   every row to that scheme's end. All of them read as they were drawn.
+//!   shorter. Where the scheme of another URL or a list's marker is what ends
+//!   it, it stands on every row to the end of that. All of them read as they
+//!   were drawn.
 //! - **Of an address drawn longer no part is told.** Where the screen's own
 //!   wrap took the text over the edge of a line and does not any more, the
 //!   text ends there now: what is left of it is not what was seen, though the
@@ -386,8 +387,8 @@ impl Stretch {
 
     /// From where to where the text from `top` to `bottom` is, with the edge
     /// of the line beside it where what that one reads tells whether the text
-    /// goes on: of the one after it, to the last cell of the scheme that tells
-    /// it does not. The screen is `cols` wide.
+    /// goes on: of the one after it, to the last cell of the scheme or the
+    /// list's marker that tells it does not. The screen is `cols` wide.
     fn stands(&self, top: &End, bottom: &End, cols: usize) -> (TextPoint, TextPoint) {
         let next = |end: &End, toward| {
             let next = beside(end.line, toward);
@@ -410,7 +411,7 @@ impl Stretch {
         let to = match next(bottom, Toward::Newer).filter(|_| goes_on) {
             Some(line) => TextPoint {
                 line,
-                col: bottom.apart.and_then(Edges::scheme).unwrap_or(0),
+                col: bottom.apart.and_then(Edges::starts).unwrap_or(0),
             },
             None => TextPoint {
                 line: bottom.line,

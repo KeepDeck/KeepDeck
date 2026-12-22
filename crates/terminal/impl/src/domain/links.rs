@@ -20,7 +20,8 @@
 //!   indented by, resumes with one. The indent is not the link's. A line that
 //!   starts with a URL's scheme there is an address of its own, not the rest
 //!   of one, unless the line before ends in `=`, as a URL that takes another
-//!   for a value. A line too long to store whole goes on in the next, whatever
+//!   for a value. Nor is one that starts with a list's marker, `- `, the rest
+//!   of anything. A line too long to store whole goes on in the next, whatever
 //!   that starts with.
 //! - **By parts** ([`stretch`]): a link is read with no whole line held, as
 //!   far as its own characters go and in no more than [`LONGEST`] bytes — one
@@ -130,6 +131,10 @@ pub fn target(kind: LinkKind, text: &str) -> String {
     }
 }
 
+/// What starts an item of a list. A hyphen with no space after it may be a
+/// link's.
+const ITEM: &str = "- ";
+
 /// What of a line's text tells whether it goes on into the next line, and
 /// from the one before ([`seam`]).
 #[derive(Clone, Copy, Debug)]
@@ -143,10 +148,11 @@ pub(crate) struct Edges {
     asks: bool,
     continues: bool,
     /// The bytes of the spaces it is indented by, when a link's character
-    /// comes next.
+    /// comes next, and no list's marker.
     resumes: Option<u32>,
-    /// The last cell of the URL's scheme that comes there.
-    scheme: Option<u32>,
+    /// The last cell of what comes there that starts a text of its own: of a
+    /// URL's scheme or a list's marker.
+    starts: Option<u32>,
 }
 
 impl Edges {
@@ -155,15 +161,16 @@ impl Edges {
         let body = text.text();
         let last = body.chars().next_back();
         let indent = body.len() - body.trim_start_matches(' ').len();
-        let resumes = at(body, indent).is_some_and(linked);
-        let scheme = scheme(&body[indent..]).map(|bytes| text.cell_at(indent + bytes - 1));
+        let item = body[indent..].starts_with(ITEM);
+        let resumes = !item && at(body, indent).is_some_and(linked);
+        let starts = scheme(&body[indent..]).or(item.then_some(ITEM.len()));
         Edges {
             linked: last.is_some_and(linked),
             filled: text.filled(),
             asks: last == Some('='),
             continues: text.continues(),
             resumes: u32::try_from(indent).ok().filter(|_| resumes),
-            scheme,
+            starts: starts.map(|bytes| text.cell_at(indent + bytes - 1)),
         }
     }
 
@@ -184,9 +191,10 @@ impl Edges {
         self.continues
     }
 
-    /// The last cell of the URL's scheme it starts with past its indent.
-    pub(crate) fn scheme(self) -> Option<u32> {
-        self.scheme
+    /// The last cell of the URL's scheme or the list's marker it starts with
+    /// past its indent.
+    pub(crate) fn starts(self) -> Option<u32> {
+        self.starts
     }
 
     /// The byte its text goes on from, if the line before goes on into it.
@@ -216,10 +224,10 @@ fn linked(ch: char) -> bool {
 /// from its start when it continues it, however full `upper` is; from past its
 /// indent when the program wrapped a token itself — `upper` filled its last row
 /// to the edge and ends in a link's character, and `lower`, past the spaces it
-/// is indented by, resumes with one, but with no URL's scheme unless `upper`
-/// ends in `=`; else it does not.
+/// is indented by, resumes with one, but with no list's marker, and with no
+/// URL's scheme unless `upper` ends in `=`; else it does not.
 pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
-    let wrapped = upper.brims() && (upper.asks || lower.scheme.is_none());
+    let wrapped = upper.brims() && (upper.asks || lower.starts.is_none());
     lower.entry().filter(|_| lower.continues || wrapped)
 }
 
