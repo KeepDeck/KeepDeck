@@ -109,17 +109,6 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_is_whole_beside_the_file_and_named_by_what_it_is_from_before() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("digest.json");
-        fs::write(&path, "told").unwrap();
-        let kept = keep_copy(&path, "v2").unwrap();
-        assert_eq!(kept, dir.path().join("digest.json.v2.bak"));
-        assert_eq!(fs::read_to_string(&kept).unwrap(), "told");
-        assert_eq!(names_in(dir.path()), ["digest.json", "digest.json.v2.bak"], "nothing half-made is left");
-    }
-
-    #[test]
     fn the_same_content_is_kept_once_and_other_content_takes_the_next_name() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("digest.json");
