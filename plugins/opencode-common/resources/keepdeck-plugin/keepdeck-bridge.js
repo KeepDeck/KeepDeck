@@ -29,7 +29,8 @@
 import { request as httpRequest } from "node:http";
 // The wire itself — envelope, ask, ordered publishing — is shared with every
 // in-process reporter; this file is only opencode's adapter onto it: Node's
-// environment, Node's HTTP over the deck's unix socket, this process's pid.
+// environment, Node's HTTP over the deck's unix socket, the agent's pid.
+import { terminalPid } from "./foreground.js";
 import { createWire, ENVELOPE_URL, parseBridge, SEND_TIMEOUT_MS } from "./keepdeck-wire.js";
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
@@ -43,11 +44,14 @@ import { createWire, ENVELOPE_URL, parseBridge, SEND_TIMEOUT_MS } from "./keepde
  * others — the bridge secret is inherited by the pane's whole process tree,
  * so it cannot tell them apart on its own. These run INSIDE the agent, so
  * the agent's own pid is that name, and being two components in the
- * SAME process they answer identically. A nested opencode gets its own and is
- * refused. The shell reporters answer the same question with the process
- * group of the hook's parent, since a hook is not the agent.
+ * SAME process they answer identically. Native's code runs beside the agent,
+ * in a process Native replaces mid-conversation: there the name is the TUI's
+ * (`terminalPid`), or the deck would refuse every report after the first
+ * replacement. A nested opencode gets its own and is refused. The shell
+ * reporters answer the same question with the process group of the hook's
+ * parent, since a hook is not the agent.
  */
-export const REPORTER = String(process.pid);
+export const REPORTER = String(terminalPid());
 
 /** This pane's bridge, or null when nothing spawned us from KeepDeck. */
 export function readBridge() {
