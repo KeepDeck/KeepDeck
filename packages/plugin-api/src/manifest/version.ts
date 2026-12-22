@@ -8,8 +8,9 @@
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
  *   97 — `TailWatch.name`: a context record of its own beside the others.
- *        `UsageCall.tally.running` and `started`: how long the processes of a
- *        running total ran, and when the last one started. Additive.
+ *        `UsageCall.tally.running`, `started` and `latest`: how long the
+ *        processes of a running total ran, when the last one started, and the
+ *        latest the total can have been written. Additive.
  *   96 — `CarriedRecord.next`: the context record after a call that states no
  *        time of its own. `UsageCall.tally.until`: up to when a call dated
  *        after a running total may be in it. Additive.
