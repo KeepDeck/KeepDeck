@@ -208,6 +208,17 @@ export function NextIcon() {
   );
 }
 
+/** An arrow up and out — go to the thing named beside it (Lucide
+ * `arrow-up-right`, ISC). */
+export function GoToIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
+
 /** Two plug halves closing the gap — attach to something already running,
  * the dev-tool attach/connect idiom (Tabler `plug-connected`, MIT). */
 export function AttachIcon() {

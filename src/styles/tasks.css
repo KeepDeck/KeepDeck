@@ -1171,20 +1171,44 @@
   padding-right: 0;
 }
 
-/* A blocker's words keep the chip's hue and strike: blocking or resolved
-   is the chip's to say, not the link's. */
+/* A blocker in the open task: its ring on the first line, its key in the
+   chip's hue. One resolved strikes its key alone — the title is there to be
+   read. */
+.tasks__blocker--edit.tasks__tag--resolved {
+  text-decoration: none;
+}
+
+.tasks__blocker--edit.tasks__tag--resolved .tasks__link-key {
+  text-decoration: line-through;
+}
+
 .tasks__blocker--edit .tasks__link {
-  color: inherit;
-  text-decoration: inherit;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* In the middle of an 18px line. */
+.tasks__blocker--edit .tasks__link .status-ring-box {
+  flex: none;
+  margin-top: 3px;
+}
+
+.tasks__tag--blocking .tasks__link-key {
+  color: var(--status-failed);
 }
 
 /* Work's epic, on one line: the picker — or, with nowhere else to go, the
    same words in its box (.dropdown-text) — which gives way; the word of a
-   closed one and the ×, which do not. */
+   closed one, the way to its card and the ×, which do not. */
 .tasks__epic-pick {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.tasks__epic-pick > .kd-tip__anchor {
+  flex: none;
 }
 
 .tasks__epic-closed {

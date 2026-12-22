@@ -29,7 +29,7 @@ import {
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
-import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
+import { CloseIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
@@ -173,6 +173,7 @@ export function TaskDetail({
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const detach = view.parent?.detach ?? null;
+  const epicDoor = view.parent?.open ?? null;
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view), [view]);
@@ -251,6 +252,11 @@ export function TaskDetail({
                         </span>
                       )}
                       {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
+                      {epicDoor && (
+                        <TipButton variant="ghost" size="sm" tip={epicDoor.label} onClick={() => onSelect(epicDoor.id)}>
+                          <GoToIcon />
+                        </TipButton>
+                      )}
                       {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
                     </dd>
                   </>
@@ -277,8 +283,9 @@ export function TaskDetail({
                     view.blockers.map((blocker) => (
                       <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
                         {/* The chip opens the blocker; the cross lets it go. */}
-                        <button type="button" className="tasks__link" onClick={() => onSelect(blocker.id)}>
-                          <span className="kd-two-lines">{blocker.text}</span>
+                        <button type="button" className="tasks__link" title={blocker.title} onClick={() => onSelect(blocker.id)}>
+                          <StatusRing {...blocker.ring} />
+                          <LinkedTaskWords task={blocker} />
                         </button>
                         <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => void onUnblock(view.id, blocker.id)} />
                       </span>
@@ -293,9 +300,7 @@ export function TaskDetail({
                     <dd className="tasks__chips">
                       {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
                       {view.unblocks.map((other) => (
-                        <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                          <span className="kd-two-lines">{other.id}</span>
-                        </button>
+                        <LinkedTaskTag key={other.id} task={other} onSelect={onSelect} />
                       ))}
                       {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
                     </dd>
@@ -307,9 +312,7 @@ export function TaskDetail({
                     <dt className="tasks__prop-label">{row.label}</dt>
                     <dd className="tasks__chips">
                       {row.tasks.map((other) => (
-                        <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                          <span className="kd-two-lines">{other.id}</span>
-                        </button>
+                        <LinkedTaskTag key={other.id} task={other} onSelect={onSelect} />
                       ))}
                       {row.gone && <span className="tasks__muted">{row.gone}</span>}
                     </dd>
@@ -631,5 +634,24 @@ function FeedChangeLine({ change }: { change: FeedChange }) {
         · <MomentText moment={change.at} />
       </span>
     </div>
+  );
+}
+
+/** A task this one is linked to, as its field names it: the key, then the
+ * title, which is cut after the second line. */
+function LinkedTaskWords({ task }: { task: { id: string; title: string } }) {
+  return (
+    <span className="kd-two-lines">
+      <span className="tasks__link-key">{task.id}</span> · {task.title}
+    </span>
+  );
+}
+
+/** A linked task with nothing to take off: the whole tag opens it. */
+function LinkedTaskTag({ task, onSelect }: { task: { id: string; title: string }; onSelect(id: string): void }) {
+  return (
+    <button type="button" className="kd-tag kd-tag--outline" title={task.title} onClick={() => onSelect(task.id)}>
+      <LinkedTaskWords task={task} />
+    </button>
   );
 }

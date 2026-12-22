@@ -1853,7 +1853,25 @@ describe("TasksDialog", () => {
     // The panel is where the whole title is read: never clamped.
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__detail-title')?.classList.contains("kd-two-lines")).toBe(false);
     // Its words open the blocker; the cross beside them lets it go.
-    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · to do");
+    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · Write the brief");
+  });
+
+  it.each([
+    ["an epic to pick", ["task-6"], ".dropdown__button"],
+    ["nowhere else to go", [], ".dropdown-text"],
+  ])("opens the epic from its field, with %s", async (_, epics, field) => {
+    focus = on("task-1");
+    const rig = boardRig({
+      task: (ws, id, read) =>
+        read.kind === "links"
+          ? Promise.resolve({ life: 3, version: 4, rev: null, answer: { kind: "links", links: { canAddBlocker: false, canAddDependant: false, epics } } })
+          : exampleDetails(rig.feed, ws, id),
+    });
+    await shown(shownAt(3, 4), rig);
+    const pick = present(document.querySelector(".tasks__epic-pick"), "the Epic field");
+    expect(pick.querySelector(field)?.textContent).toBe("task-6 · Ship the docs");
+    act(() => present(pick.querySelector<HTMLButtonElement>('button[aria-label="Open the epic task-6"]'), "the way to the epic").click());
+    expect(focus).toEqual(on("task-6"));
   });
 
   it("the open task's tags give their words way: a label on one line, a task or an artifact on two", async () => {
@@ -1866,7 +1884,7 @@ describe("TasksDialog", () => {
       const clamped = tag.querySelector<HTMLElement>(".kd-one-line, .kd-two-lines");
       return [clamped?.textContent, clamped?.classList.contains("kd-one-line") ? 1 : 2];
     });
-    expect(words).toEqual([["docs", 1], ["task-1 · to do", 2], ["task-1", 2], ["KeepDeck Tasks", 2]]);
+    expect(words).toEqual([["docs", 1], ["task-1 · Write the brief", 2], ["task-1 · Write the brief", 2], ["KeepDeck Tasks", 2]]);
     // A label cut short says itself whole under the pointer.
     expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
   });

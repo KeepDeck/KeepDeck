@@ -75,6 +75,8 @@ export interface ParentPickerView {
   /** Where a closed epic stands ("Done"), said beside its words, which may
    * be cut; null while it is open. */
   closed: string | null;
+  /** The way to the epic's own card; null under none. */
+  open: { label: string; id: string } | null;
   detach: { label: string; to: string } | null;
 }
 
@@ -137,7 +139,9 @@ export interface TaskDetailView {
   epic: EpicSectionView | null;
   /** Each blocker with where it stands; a resolved one (done, cancelled,
    * gone) holds nothing and is struck through. */
-  blockers: (BlockerChip & { removeLabel: string })[];
+  /** What it waits on, each a door to that task. A row's sign tells of the
+   * same blockers without their titles. */
+  blockers: (Omit<BlockerChip, "text"> & { title: string; ring: StatusRingProps; removeLabel: string })[];
   blockersEmpty: string | null;
   unblocks: { id: string; title: string }[];
   /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
@@ -290,6 +294,7 @@ export const TASK_DETAIL_WORDS = {
   nothingToWaitOn: "No task on its team it could wait on",
   nothingWaitsOn: "No task on its team could wait on it",
   removeBlocker: (id: string) => `Stop waiting on ${id}`,
+  openEpic: (id: string) => `Open the epic ${id}`,
   detachEpic: (id: string) => `Take out of the epic ${id}`,
   addArtifact: "Attach an artifact",
   openArtifact: "Open in the browser",
@@ -398,7 +403,7 @@ export function taskDetailViewOf(
   const refused = BOARD_ORDER.map((to) => refusedMoves.get(to)).find((problem) => problem !== undefined) ?? null;
   const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
-  const blockers = heads(facts.blockedBy).map((blocker) => blockerChipOf(blocker, board.facts.open));
+  const blockers = heads(facts.blockedBy);
   const unblocks = heads(facts.unblocks);
   const offered = (kind: BlockerSide | "epic-task") => {
     const keys = read.candidates[kind];
@@ -440,10 +445,10 @@ export function taskDetailViewOf(
       task.kind === "epic" && facts.epicTasks !== null
         ? epicSection(headsUnder(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
         : null,
-    blockers: blockers.map((blocker) => ({
-      ...blocker,
-      removeLabel: TASK_DETAIL_WORDS.removeBlocker(blocker.id),
-    })),
+    blockers: blockers.map((blocker) => {
+      const { id, resolved, className } = blockerChipOf(blocker, board.facts.open);
+      return { id, resolved, className, title: blocker.title, ring: statusRing(blocker.status), removeLabel: TASK_DETAIL_WORDS.removeBlocker(id) };
+    }),
     blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
     refOf: (key) => taskRefOf(key, task, board, teams),
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
@@ -569,6 +574,7 @@ function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null,
     words: epicWords(current),
     picks: elsewhere.length > 0,
     closed: current === null || open.includes(current.status) ? null : STATUS_LABEL[current.status],
+    open: current ? { label: TASK_DETAIL_WORDS.openEpic(current.id), id: current.id } : null,
     detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
   };
 }
