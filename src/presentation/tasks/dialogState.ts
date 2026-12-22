@@ -99,7 +99,7 @@ export interface BoardPlace {
 
 /** The place the board of `workspaceId` opens at again: the one left, when
  * it opens by a door that names nothing — no team, no task — and starts on
- * the team they went to. */
+ * the team they went to, or on the very list they left. */
 export function placeToOpen(
   left: BoardPlace | null,
   { target, focus }: { target: BoardTarget | null; focus: TaskFocus | null },
@@ -107,7 +107,8 @@ export function placeToOpen(
   starts: TeamChoice | null,
 ): BoardPlace | null {
   const named = target?.workspaceId === workspaceId || focusOn(focus, workspaceId) !== null;
-  return !named && left !== null && starts?.kind === "team" && left.teamId === starts.id ? left : null;
+  const there = left !== null && starts !== null && [left.teamId, choiceKey(left.shown)].includes(choiceKey(starts));
+  return !named && there ? left : null;
 }
 
 /** The workspace a door took the person from, once one took them to `target`

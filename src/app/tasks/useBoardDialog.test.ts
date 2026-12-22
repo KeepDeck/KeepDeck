@@ -823,6 +823,13 @@ describe("the board dialog over the feed", () => {
       expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
       reopened({ stageTeam: "team-2" });
       expect([dialog().listKey, dialog().openId]).toEqual(["team-2", null]);
+      // With no team on the stage it starts on the list shown last, and is
+      // gone back to there as well.
+      act(() => dialog().selectTeam("all"));
+      act(() => dialog().select("task-6"));
+      act(() => dialog().goToPane("pane-2"));
+      reopened();
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
       await settle();
     });
   });
