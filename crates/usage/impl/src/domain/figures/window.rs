@@ -10,7 +10,7 @@
 //! names no model: they stay in. Where the calls cannot be had, the whole
 //! quarter hour counts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepdeck_calendar::{Hour, Zone};
 
@@ -73,13 +73,14 @@ impl Cut {
 }
 
 /// Where the windows `questions` ask about begin inside a quarter hour that
-/// counts for them: there the calls from before them are to be known.
+/// counts for them: there the calls from before them are to be known. A window
+/// asked about twice is cut once, for what is taken off stands for both.
 pub fn cuts(snapshot: &Snapshot, questions: &[Question], now: i64) -> Vec<Cut> {
     let windows = questions.iter().filter_map(|question| match question {
         Question::Window(window) => Some(window),
         _ => None,
     });
-    windows.flat_map(|window| cuts_of(snapshot, window, now)).collect()
+    windows.collect::<BTreeSet<_>>().into_iter().flat_map(|window| cuts_of(snapshot, window, now)).collect()
 }
 
 fn cuts_of(snapshot: &Snapshot, window: &Window, now: i64) -> Vec<Cut> {
@@ -249,6 +250,23 @@ mod tests {
             bucket.tokens.output = Some(60.0);
         }
         assert_eq!(from(&disk, at(13, 7)), 0.0);
+    }
+
+    #[test]
+    fn a_window_asked_about_twice_is_cut_once() {
+        let mut disk = Disk::default();
+        disk.book("s", at(13, 10), vec![call("a", at(13, 5), 100.0), call("b", at(13, 10), 10.0), call("c", at(13, 12), 90.0)]);
+        let snapshot = Snapshot::of(disk.contents(), at(14, 0));
+        let [one, later] = [at(13, 7), at(13, 11)].map(|from| Question::Window(window(from, at(18, 0))));
+        let questions = [one.clone(), later, one];
+        let cuts = cuts(&snapshot, &questions, at(14, 0) as i64);
+        let over = Overcounted::of(&cuts, &earlier(&disk, &cuts));
+        let reply = answer(&Figures::of(&snapshot, 1), &questions, &over, at(14, 0) as i64, &utc()).unwrap();
+        let tokens = |found: &Found| match found {
+            Found::Window { steps } => steps.iter().map(|step| step.tokens).sum::<f64>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(reply.answers.iter().map(|answer| tokens(&answer.found)).collect::<Vec<_>>(), [100.0, 90.0, 100.0]);
     }
 
     fn fast(call: UsageCall) -> UsageCall {
