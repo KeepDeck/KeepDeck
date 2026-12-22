@@ -13,24 +13,27 @@ interface LossNotice {
 
 /** What `session`'s hole says of its terminal, if anything, as the surface
  * tells it: each kept with the session it was told of, so the hole never
- * says it of another terminal shown in its place. A copy refused and a
- * history that lost lines are said for their while, the loss counting only
- * the time it is the one said: behind a copy refused it waits, unless the
- * history is wiped or the hole shows another terminal first. How long a frame
- * may take is the terminal's to judge, and is not timed here. */
+ * says it of another terminal shown in its place. A copy refused, a place not
+ * reached and a history that lost lines are said for their while, a place not
+ * reached for a whole one more each time it is told, the loss counting only
+ * the time it is the one said: behind either of the others it waits, unless
+ * the history is wiped or the hole shows another terminal first. How long a
+ * frame may take is the terminal's to judge, and is not timed here. */
 export function useHoleStatus(session: SessionId): {
   words: string | null;
-  told: Pick<HoleCalls, "late" | "unreadable" | "lost" | "copied">;
+  told: Pick<HoleCalls, "late" | "unreadable" | "unreached" | "lost" | "copied">;
 } {
   const [lateOf, setLateOf] = useState<SessionId | null>(null);
   const [unreadableOf, setUnreadableOf] = useState<SessionId | null>(null);
   const [loss, setLoss] = useState<LossNotice | null>(null);
   const [copy, showCopy] = useTransient<{ of: SessionId; refused: CopyRefusal | null }>(NOTICE_MS);
+  const [unreachedOf, showUnreached] = useTransient<SessionId>(NOTICE_MS);
   // Dropped, not only left unsaid: a loss of a terminal shown before would
   // wait here for it to be shown again.
   if (loss !== null && loss.of !== session) setLoss(null);
   const status: HoleStatus = {
     refused: copy?.of === session ? copy.refused : null,
+    unreached: unreachedOf === session,
     lost: loss?.of === session,
     unreadable: unreadableOf === session,
     late: lateOf === session,
@@ -53,6 +56,7 @@ export function useHoleStatus(session: SessionId): {
     told: {
       late: (late) => setLateOf(late ? session : null),
       unreadable: (unreadable) => setUnreadableOf(unreadable ? session : null),
+      unreached: () => showUnreached(session),
       lost: (lost) => setLoss(lost ? { of: session, left: NOTICE_MS } : null),
       copied: (refused) => showCopy({ of: session, refused }),
     },

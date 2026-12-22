@@ -663,6 +663,39 @@ describe("the terminal surface's frame", () => {
     expect(gone()).toEqual([[], [], [], [2], [1]]);
   });
 
+  it("tells a hole each time its view could not be taken where it was sent, of its own terminal alone, while it is shown and that terminal lasts", () => {
+    const other = holeElement();
+    other.element.style.visibility = "visible";
+    other.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 50, width: 400, height: 200 });
+    let heardOf = 0;
+    const second = surface.hole(other.element, 8, { ...NO_CALLS, unreached: () => (heardOf += 1) });
+    /** How many times the hole hears that `session`'s `view` was not. */
+    const unreached = (session: SessionId, view: number) => {
+      const before = heardOf;
+      told.tell({ kind: "unreached", session, view });
+      return heardOf - before;
+    };
+    /** The hole shown or hidden, in a frame of its own. */
+    const show = (visibility: "visible" | "hidden") => {
+      other.element.style.visibility = visibility;
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    expect(unreached(8, 2), "not laid out yet").toBe(0);
+    frame();
+    expect([unreached(8, 2), unreached(8, 2)]).toEqual([1, 1]);
+    // Another view's, and one the view shows no more — a page life before
+    // counted its views from the first too.
+    expect([unreached(SESSION, 1), unreached(SESSION, 2)]).toEqual([0, 0]);
+    show("hidden");
+    expect(unreached(8, 2), "hidden").toBe(0);
+    show("visible");
+    expect(unreached(8, 2), "shown again").toBe(1);
+    told.tell({ kind: "fell", session: 8 });
+    expect(unreached(8, 2), "its terminal fell").toBe(0);
+    second.release();
+  });
+
   it("cuts the dock's floor where a terminal shows in the dock, in the frame that cuts the stage and lays them out", () => {
     /** `element` measured at `box`. */
     const at = (element: Element, box: { x: number; y: number; width: number; height: number }) => {

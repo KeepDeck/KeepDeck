@@ -43,7 +43,9 @@ export interface TerminalSurface {
  * hole's Cmd+F asks for, what its view tells of its search, whether the
  * frame it is to show is late, and whether it could not be read: each told
  * as that changes, and no more once the hole is hidden or let go, or its
- * terminal fell or is freed. `lost` is whether the terminal's history lost
+ * terminal fell or is freed. `unreached` is told each time its view could not
+ * be taken to the hit or the row the person sent it to, while the hole is
+ * shown and its terminal lasts. `lost` is whether the terminal's history lost
  * lines for want of room: told once the hole is shown, if it did before,
  * then as it changes. `copied` is what came of the last copy of its view's
  * selection: why it was refused, or none when the clipboard took its text;
@@ -55,6 +57,7 @@ export interface HoleCalls {
   found(findings: Findings): void;
   late(late: boolean): void;
   unreadable(unreadable: boolean): void;
+  unreached(): void;
   lost(lost: boolean): void;
   copied(refused: CopyRefusal | null): void;
 }
@@ -183,10 +186,12 @@ interface HeldHole {
  * late goes to its `late`, and whether it could not be read to its
  * `unreadable`, heard of its own terminal alone and only while the hole is
  * shown and that terminal lasts: the surface ends them by itself with any
- * of these, whether or not the terminal says so. That the terminal's
- * history lost lines goes to the `lost` of each of its holes, as the facts
- * kept say it: to one shown later or hidden meanwhile once it shows. What
- * came of a copy goes to its `copied`. Each key it sends its agent,
+ * of these, whether or not the terminal says so. That its view could not be
+ * taken where the person sent it goes to its `unreached`, heard as those are,
+ * each time it is said. That the terminal's history lost lines goes to the
+ * `lost` of each of its holes, as the facts kept say it: to one shown later
+ * or hidden meanwhile once it shows. What came of a copy goes to its
+ * `copied`. Each key it sends its agent,
  * each text it types and each composition begun is told `person` as it
  * goes; a copy, a select all, a find and a paste give the agent no key, and
  * are not.
@@ -332,10 +337,12 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       if (hole) hole.selects = fact.has;
     }
     if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
-    if (fact.kind === "late" || fact.kind === "unreadable") {
+    if (fact.kind === "late" || fact.kind === "unreadable" || fact.kind === "unreached") {
       const hole = holes.get(fact.view);
-      const on = fact.kind === "late" ? fact.late : fact.unreadable;
-      if (hole?.session === fact.session && hole.shown && !hole.over) tellFrame(hole, fact.kind, on);
+      if (hole?.session === fact.session && hole.shown && !hole.over) {
+        if (fact.kind === "unreached") hole.calls.unreached();
+        else tellFrame(hole, fact.kind, fact.kind === "late" ? fact.late : fact.unreadable);
+      }
     }
     if (fact.kind === "historyLost") {
       for (const hole of holes.values()) if (hole.session === fact.session) tellLost(hole);

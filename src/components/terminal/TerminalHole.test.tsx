@@ -148,27 +148,33 @@ describe("TerminalHole", () => {
     expect(said).toEqual(["hole 7"]);
   });
 
-  describe("a history that lost lines behind a copy refused", () => {
-    const LOST = "Oldest history dropped to free space";
-    const REFUSED = "Couldn't copy — text too large";
-    const words = () => host.querySelector(".terminal-hole__status")?.textContent ?? null;
-    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const LOST = "Oldest history dropped to free space";
+  const REFUSED = "Couldn't copy — text too large";
+  const UNREACHED = "Couldn't load that part of history";
+  /** All the hole says of its terminal, a line each. */
+  const lines = () => [...host.querySelectorAll(".terminal-hole__status")].map((line) => line.textContent);
+  const words = () => lines()[0] ?? null;
+  const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
+  /** The hole of terminal 7, and what the surface calls on in the hole
+   * shown last. */
+  function shown() {
+    const { surface, calls } = recordingSurface();
+    render(surface, 7);
+    const last = () => present(calls[calls.length - 1], "a hole");
+    return {
+      surface,
+      late: (late: boolean) => act(() => last().late(late)),
+      unreadable: (unreadable: boolean) => act(() => last().unreadable(unreadable)),
+      unreached: () => act(() => last().unreached()),
+      lost: (lost: boolean) => act(() => last().lost(lost)),
+      copied: (refused: "tooLarge" | null) => act(() => last().copied(refused)),
+    };
+  }
+
+  describe("a history that lost lines behind a copy refused", () => {
     beforeEach(() => void vi.useFakeTimers());
     afterEach(() => void vi.useRealTimers());
-
-    /** The hole of terminal 7, and what the surface calls on in the hole
-     * shown last. */
-    function shown() {
-      const { surface, calls } = recordingSurface();
-      render(surface, 7);
-      const last = () => present(calls[calls.length - 1], "a hole");
-      return {
-        surface,
-        lost: (lost: boolean) => act(() => last().lost(lost)),
-        copied: (refused: "tooLarge" | null) => act(() => last().copied(refused)),
-      };
-    }
 
     it("is said for its whole while once the refusals told with it and after it are over", () => {
       const { lost, copied } = shown();
@@ -239,6 +245,81 @@ describe("TerminalHole", () => {
       expect(words()).toBe(REFUSED);
       pass(NOTICE_MS);
       expect(words()).toBe(null);
+    });
+  });
+
+  describe("a place its view was not taken to", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("is said for its while in one line, and for a whole while more when told again", () => {
+      const { unreached } = shown();
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1);
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("is said through the frames its view shows meanwhile, and a frame that cannot be read after it", () => {
+      const { late, unreadable, unreached } = shown();
+      late(true);
+      unreached();
+      // The view shows the frame it went back to.
+      late(false);
+      unreadable(false);
+      expect(lines()).toEqual([UNREACHED]);
+      unreadable(true);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS);
+      expect(lines()).toEqual(["Couldn't load history"]);
+    });
+
+    it("gives way to a copy refused, and is said for what is left of its while once a copy then succeeds", () => {
+      const { unreached, copied } = shown();
+      copied("tooLarge");
+      unreached();
+      expect(lines()).toEqual([REFUSED]);
+      pass(1000);
+      copied(null);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1001);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([]);
+    });
+
+    it("is said before a history that lost lines, which has what was left of its while after it", () => {
+      const { lost, unreached } = shown();
+      lost(true);
+      pass(1000);
+      unreached();
+      pass(NOTICE_MS - 1);
+      unreached();
+      pass(NOTICE_MS - 1);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([LOST]);
+      pass(NOTICE_MS - 1001);
+      expect(lines()).toEqual([LOST]);
+      pass(1);
+      expect(lines()).toEqual([]);
+    });
+
+    it("is never said of another terminal shown in its place", () => {
+      const { surface, unreached } = shown();
+      unreached();
+      render(surface, 8);
+      expect(lines()).toEqual([]);
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      render(surface, 7);
+      expect(lines()).toEqual([]);
     });
   });
 

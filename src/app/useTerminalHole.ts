@@ -43,6 +43,7 @@ export function useTerminalHole(
         found: (findings) => latest.current.found(findings),
         late: (late) => latest.current.late(late),
         unreadable: (unreadable) => latest.current.unreadable(unreadable),
+        unreached: () => latest.current.unreached(),
         lost: (lost) => latest.current.lost(lost),
         copied: (refused) => latest.current.copied(refused),
       });
