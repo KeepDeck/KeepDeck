@@ -17,6 +17,7 @@ import {
   LIST_HEAD_ESTIMATE_PX,
   listItemEstimate,
   listItemKey,
+  QUERY_WORDS,
   type BlockerSign,
   type RowGrip,
   type DragState,
@@ -248,7 +249,7 @@ export function TaskRowLine({
         <span className="tasks__row-labels">
           {line.labels.map((label) =>
             onLabel ? (
-              <button key={label} type="button" className="kd-tag tasks__row-label" title={label} onClick={() => onLabel(label)}>
+              <button key={label} type="button" className="kd-tag tasks__row-label" title={label} aria-label={QUERY_WORDS.pickLabel(label)} onClick={() => onLabel(label)}>
                 <span className="kd-one-line">{label}</span>
               </button>
             ) : (

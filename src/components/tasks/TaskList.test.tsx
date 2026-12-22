@@ -128,6 +128,7 @@ describe("TaskList", () => {
     // On the list's own row alike, where they are controls.
     drawn(waiting());
     expect(host.querySelector("button.tasks__row-label .kd-one-line")?.textContent).toBe("docs");
+    expect(host.querySelector("button.tasks__row-label")?.getAttribute("aria-label")).toBe("Filter by label docs");
   });
 
   it("marks what a narrow row leaves out as the view says", () => {

@@ -45,7 +45,10 @@ export const QUERY_WORDS = {
   nothing: { title: "No task matches", hint: "Clear the filter in the toolbar to see every task" },
   /** The chip that narrows the view to a label, and clears it. */
   chip: (label: string) => `label: ${label} ✕`,
-  clearLabel: (label: string) => `Show every label, not only ${label}`,
+  /** The chip's name: what it shows first, then what a press does. */
+  clearLabel: (label: string) => `label: ${label}, show every label`,
+  /** A label on a row, a press of which narrows the view to it. */
+  pickLabel: (label: string) => `Filter by label ${label}`,
 } as const;
 
 export interface QueryToolbarView {

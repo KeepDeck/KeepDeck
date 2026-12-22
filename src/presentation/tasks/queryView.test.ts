@@ -48,7 +48,7 @@ describe("queryToolbarView — the filters as the toolbar draws them", () => {
     expect(queryToolbarView(NO_QUERY).label).toBeNull();
     expect(queryToolbarView({ label: "ui" }).label).toEqual({
       text: "label: ui ✕",
-      clear: "Show every label, not only ui",
+      clear: "label: ui, show every label",
     });
   });
 

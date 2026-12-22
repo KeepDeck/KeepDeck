@@ -258,7 +258,7 @@ describe("TasksDialog", () => {
 
   it("narrows to a label clicked on a row — its chip clears it; there is no Blocked filter", async () => {
     await shown(shownAt(1, 11));
-    const chip = () => document.querySelector<HTMLButtonElement>('button[aria-label="Show every label, not only docs"]');
+    const chip = () => document.querySelector<HTMLButtonElement>('button[aria-label="label: docs, show every label"]');
     expect(buttons().some((b) => b.textContent?.trim() === "Blocked")).toBe(false);
     expect(chip()).toBeNull();
     act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row .kd-tag:not(.kd-tag--outline)"), "a row's label").click());
