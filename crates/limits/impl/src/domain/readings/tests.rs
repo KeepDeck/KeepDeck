@@ -408,3 +408,54 @@ fn two_meters_in_one_report_are_two_limits_though_the_journal_would_join_them() 
     run.claimed(Claim { known: Some(account(ago(5), &[(old, 41.0), (new, 42.0)])), ..claim(ago(5), 0.0) });
     assert_eq!(run.state.series(&limit(new)).len(), 1);
 }
+
+#[test]
+fn a_session_read_back_in_parts_counts_whole() {
+    let replay = |at, windows: &[(Option<&str>, f64)]| {
+        let known = Known { stated_at: None, ..account(at, windows) };
+        Claim { known: Some(known), replay: true, ..claim(at, 0.0) }
+    };
+    let mut run = Run::begun(vec![]);
+    run.claimed(replay(ago(50), &[(Some("a"), 10.0)]));
+    run.claimed(replay(ago(40), &[(Some("b"), 20.0)]));
+    assert_eq!(run.uses(), [10.0, 20.0]);
+}
+
+#[test]
+fn a_session_of_one_agent_says_nothing_against_the_replay_of_another() {
+    let mut run = Run::begun(vec![]);
+    run.claimed(Claim { agent: "kimi".into(), ..claim(ago(5), 90.0) });
+    run.claimed(Claim { replay: true, ..claim(ago(20), 10.0) });
+    assert_eq!(run.uses(), [10.0]);
+}
+
+#[test]
+fn counters_that_come_without_limits_are_compared_with_all_the_same() {
+    let mut run = Run::begun(vec![]);
+    run.claimed(proven(ago(5), 40.0, 100.0));
+    run.claimed(Claim { known: None, ..proven(ago(5), 0.0, 101.0) });
+    assert_eq!(run.claimed(proven(ago(5), 40.0, 101.0)), [], "the limits it froze before that answer");
+}
+
+#[test]
+fn all_of_a_proven_claim_is_as_new_as_its_arrival() {
+    let extra = |read_at| super::super::account::Extra {
+        currency: "USD".into(),
+        used_this_month: 1.0,
+        monthly_cap: None,
+        balance: None,
+        read_at,
+    };
+    let with_extra = |api_ms| {
+        let mut sent = proven(ago(90), 40.0, api_ms);
+        let Some(Known { account: Account::Reported { extra: of, .. }, .. }) = &mut sent.known else { panic!("reported") };
+        *of = Some(extra(ago(90)));
+        sent
+    };
+    let mut run = Run::begun(vec![]);
+    run.claimed(with_extra(100.0));
+    run.claimed(with_extra(101.0));
+    let known = &run.state.accounts[CODEX];
+    let Account::Reported { extra: held, at, .. } = &known.account else { panic!("reported") };
+    assert_eq!((held.as_ref(), *at, known.stated_at), (Some(&extra(NOW)), NOW, Some(NOW)));
+}
