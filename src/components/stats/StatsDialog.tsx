@@ -106,6 +106,7 @@ export function UsageStats({
   const { agents } = useAgents();
   const { ledger } = history;
   const backups = backupsView(useUsageBackups(history.status));
+  const backupsListed = backups !== null;
   const seriesColors = useMemo(() => usageSeriesColors(ledger.events, agents), [ledger, agents]);
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
@@ -131,9 +132,9 @@ export function UsageStats({
       statsPanelView(
         tab,
         { ready: history.ready, status: history.status, rows: ledger.events },
-        { period, now, workspace: view.workspace },
+        { period, now, workspace: view.workspace, backups: backupsListed },
       ),
-    [tab, history.ready, history.status, ledger, period, now, view.workspace],
+    [tab, history.ready, history.status, ledger, period, now, view.workspace, backupsListed],
   );
 
   /** The tab body. The switch is exhaustive — a new tab id fails to compile

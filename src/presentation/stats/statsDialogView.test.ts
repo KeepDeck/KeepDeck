@@ -6,7 +6,7 @@ import { statsHeaderView, statsPanelView, type StatsHistoryState } from "./stats
 
 /** A ledger with one row a moment ago — in this period, in workspace A. */
 const ROWS = [usageEvent({ occurredAt: TEST_NOW - 60_000, workspaceName: "A" })];
-const SCOPE = { period: 7 as const, now: TEST_NOW, workspace: null };
+const SCOPE = { period: 7 as const, now: TEST_NOW, workspace: null, backups: false };
 const history = (over: Partial<StatsHistoryState> = {}): StatsHistoryState => ({
   ready: true,
   status: statusOf(),
@@ -84,6 +84,17 @@ describe("statsPanelView", () => {
       text: "Usage history is unavailable: the disk is full.",
     });
     expect(statsPanelView("limits", dead, SCOPE)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
+  });
+
+  it("points to the backups of a history that cannot be read only while some are listed", () => {
+    const status = statusOf({ trouble: { code: "refused" } });
+    const said = "the file could not be read or written. The log says why.";
+    const wayOut = " If it stays like this after a restart, a copy can be brought back: see Backups.";
+    for (const [backups, words] of [[true, said + wayOut], [false, said]] as const) {
+      const scope = { ...SCOPE, backups };
+      expect(statsPanelView("overview", history({ status, rows: [] }), scope)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
+      expect(statsPanelView("overview", history({ status }), scope)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
+    }
   });
 
   it("says above the tab what the ledger has to say beside its figures", () => {

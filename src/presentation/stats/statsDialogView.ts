@@ -95,6 +95,8 @@ export interface StatsPanelScope {
   period: StatsPeriod;
   now: number;
   workspace: string | null;
+  /** Whether copies of the history are listed in the dialog. */
+  backups: boolean;
 }
 
 /**
@@ -119,10 +121,10 @@ export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope:
   const dead = trouble !== null && history.rows.length === 0;
   if (dead && spec.data !== "live-accounts") {
     const waiting = history.status && waitingWords(history.status);
-    const why = `Usage history is unavailable: ${ledgerTroubleWords(trouble)}`;
+    const why = `Usage history is unavailable: ${ledgerTroubleWords(trouble, scope.backups)}`;
     return { kind: "unavailable", text: waiting ? `${why} ${waiting}` : why };
   }
-  const warning = history.status && !dead ? ledgerNotice(history.status) : null;
+  const warning = history.status && !dead ? ledgerNotice(history.status, scope.backups) : null;
   // Empty means empty WHERE THE TAB LOOKS: inside the workspace it narrows
   // to, over the period's calendar days.
   if (spec.data === "period-ledger") {

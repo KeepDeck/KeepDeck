@@ -2,8 +2,9 @@ import type { LedgerLimited } from "../../ipc/generated/usage/LedgerLimited";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
 
-/** Why the usage history cannot be used at the moment, after a colon. */
-export function ledgerTroubleWords(trouble: LedgerTrouble): string {
+/** Why the usage history cannot be used at the moment, after a colon.
+ * `backups`: whether copies of it are listed beside these words. */
+export function ledgerTroubleWords(trouble: LedgerTrouble, backups: boolean): string {
   switch (trouble.code) {
     case "newer":
       return "it was last used by a newer KeepDeck. Update KeepDeck to use it.";
@@ -14,7 +15,7 @@ export function ledgerTroubleWords(trouble: LedgerTrouble): string {
     case "busy":
       return "another program is using the file, perhaps a second KeepDeck.";
     case "refused":
-      return "the file could not be read or written. The log says why.";
+      return `the file could not be read or written. The log says why.${backups ? " If it stays like this after a restart, a copy can be brought back: see Backups." : ""}`;
     case "stopped":
       return "it stopped working. Restart KeepDeck.";
   }
@@ -43,9 +44,9 @@ export function waitingWords(status: LedgerStatus): string | null {
 }
 
 /** What a reader has to know beside the figures, or null for nothing. */
-export function ledgerNotice(status: LedgerStatus): string | null {
+export function ledgerNotice(status: LedgerStatus, backups: boolean): string | null {
   const said: string[] = [];
-  if (status.trouble) said.push(`New usage is not being saved: ${ledgerTroubleWords(status.trouble)}`);
+  if (status.trouble) said.push(`New usage is not being saved: ${ledgerTroubleWords(status.trouble, backups)}`);
   const waiting = waitingWords(status);
   if (waiting) said.push(waiting);
   if (status.limited) said.push(`No backup of your usage history could be made: ${limitedWords(status.limited)} Until there is one, KeepDeck adds usage but does not update the file's format.`);
