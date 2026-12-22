@@ -21,6 +21,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use serde::Deserialize;
+use ts_rs::TS;
+
 use super::booking::amount::Amount;
 use super::booking::{Held, Kept, SessionCall};
 use super::bucket::{Bucket, BUCKET_MS};
@@ -30,19 +33,23 @@ use super::model::{TokenCounts, UsageCall, TOKEN_KINDS};
 
 /// The rows of a session's own file that tell of its processes, in the
 /// file's order.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageSessionFile")]
 pub struct SessionFile {
     pub rows: Vec<FileRow>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageFileRow")]
 pub enum FileRow {
     Total(FileTotal),
     Start(FileStart),
 }
 
 /// What a process counted when it left: every model's running total.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageFileTotal")]
 pub struct FileTotal {
     /// When the count began, unix ms.
     pub began: f64,
@@ -58,7 +65,8 @@ pub struct FileTotal {
 }
 
 /// A row that says a session was started, or something like it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageFileStart")]
 pub struct FileStart {
     pub at: Option<f64>,
     /// How, in the agent's own word; empty where it says none.

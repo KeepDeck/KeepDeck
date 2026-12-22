@@ -61,36 +61,43 @@ export function claudeSubagentDirectory(store: string): string {
  * travels; the usage history books a message once by its id and takes only
  * what each restatement grew.
  */
-export const claudeUsageWatches: readonly TailWatch[] = [
-  {
-    match: [
-      { key: "type", equals: "assistant" },
-      { key: "message.id" },
-      { key: "message.usage" },
-    ],
-    keep: ["message.id", "message.model", "message.usage"],
-    lane: "calls",
-  },
-  // claude's own running count of the session's spend, model by model —
-  // the only place the calls no row records leave their tokens: compaction,
-  // "while you were away" summaries, prompt suggestions, titles. Written when
-  // a process leaves the session (it exits, /clear, a switch, /bg).
-  {
-    match: [{ key: "type", equals: "cost-state" }, { key: "modelUsage" }],
-    keep: ["startTime", "modelUsage"],
-    lane: "calls",
-  },
-  // The latest dated row, held for the count after it: a cost-state row
-  // carries no time, and the work it closes ended at the row before it. An
-  // assistant row is the call watch's, so this holds the turn's last
-  // bookkeeping row (its duration, its stop hook) — the moment work ended.
-  {
-    match: [{ key: "timestamp" }],
-    keep: ["timestamp"],
-    lane: "calls",
-    context: true,
-  },
-];
+export const CLAUDE_CALLS: TailWatch = {
+  match: [
+    { key: "type", equals: "assistant" },
+    { key: "message.id" },
+    { key: "message.usage" },
+  ],
+  keep: ["message.id", "message.model", "message.usage"],
+  lane: "calls",
+};
+
+/**
+ * claude's own running count of the session's spend, model by model — the only
+ * place the calls no row records leave their tokens: compaction, "while you
+ * were away" summaries, prompt suggestions, titles. Written when a process
+ * leaves the session (it exits, /clear, a switch, /bg).
+ */
+export const CLAUDE_TOTALS: TailWatch = {
+  match: [{ key: "type", equals: "cost-state" }, { key: "modelUsage" }],
+  keep: ["startTime", "modelUsage"],
+  lane: "calls",
+};
+
+/**
+ * The latest dated row, held for the count after it: a cost-state row carries
+ * no time, and the work it closes ended at the row before it. An assistant row
+ * is the call watch's, so this holds the turn's last bookkeeping row (its
+ * duration, its stop hook) — the moment work ended.
+ */
+export const CLAUDE_DATES: TailWatch = {
+  match: [{ key: "timestamp" }],
+  keep: ["timestamp"],
+  lane: "calls",
+  context: true,
+};
+
+/** What a pane's tail carries of a transcript, the first match first. */
+export const claudeUsageWatches: readonly TailWatch[] = [CLAUDE_CALLS, CLAUDE_TOTALS, CLAUDE_DATES];
 
 /** The model claude names on a message it wrote itself — an API error, an
  * interruption — rather than one a model answered: no call was made. */
@@ -206,10 +213,10 @@ function costStateTokens(usage: Record<string, unknown>): CallTokens {
  * row before it. The main loop counts under `claude-opus-5-5[1m]`, a side job
  * under the bare id: one model, so one total.
  */
-function claudeTotals(carried: CarriedRecord): UsageCall[] {
-  const began = asFiniteNumber(carried.record.startTime);
-  const models = carried.record.modelUsage;
-  const stamp = carried.context ? asNonEmptyString(carried.context.timestamp) : undefined;
+export function claudeTotals(record: Record<string, unknown>, dated: Record<string, unknown> | null): UsageCall[] {
+  const began = asFiniteNumber(record.startTime);
+  const models = record.modelUsage;
+  const stamp = dated ? asNonEmptyString(dated.timestamp) : undefined;
   const at = stamp === undefined ? Number.NaN : Date.parse(stamp);
   if (began === undefined || !isJsonRecord(models) || !Number.isFinite(at)) return [];
   const totals = new Map<string, CallTokens>();
@@ -285,7 +292,7 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
   if (!isJsonRecord(payload)) return null;
   const carried = carriedRecord(payload);
   if (carried) {
-    const calls = "modelUsage" in carried.record ? claudeTotals(carried) : claudeCalls(carried);
+    const calls = "modelUsage" in carried.record ? claudeTotals(carried.record, carried.context) : claudeCalls(carried);
     return { account: null, pane: null, calls };
   }
   const line = payload.statusline;

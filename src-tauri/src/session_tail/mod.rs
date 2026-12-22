@@ -629,6 +629,27 @@ pub fn usage_read_store_cold(path: String, watches: Vec<TailWatch>) -> Option<Co
     (!records.is_empty()).then_some(ColdRead { records, mtime_ms })
 }
 
+/// One row of a store, as the declaration asked for it.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct StoreRow {
+    /// Which of the watches it is carried by.
+    watch: usize,
+    record: serde_json::Value,
+}
+
+/// Read a store ONCE and hand over EVERY row the declaration names, in the
+/// order of the file: what a question about all of a session is answered
+/// from, where a cold read's last of each does not do. The file is only read.
+/// One that is gone, or holds none of them, is an empty answer.
+#[tauri::command(async)]
+pub fn usage_read_every_row(path: String, watches: Vec<TailWatch>) -> Vec<StoreRow> {
+    let (drained, _) = drain_file(&PathBuf::from(path), &mut TailCursor::default(), &watches, true);
+    drained
+        .into_iter()
+        .filter_map(|mut event| Some(StoreRow { watch: event.slot?, record: event.payload["record"].take() }))
+        .collect()
+}
+
 // The TUI-resume fallback resolver used to be a command here. It named an
 // agent in the host's own command surface and knew where that agent keeps
 // its files; both are the agent's business, and its plugin was already

@@ -119,3 +119,33 @@ pub fn usage_backups() -> Result<Vec<BackupForm>, String> {
     let form = |Backup { name, bytes, at, kind }| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes, at, kind };
     Ok(backups.into_iter().map(form).collect())
 }
+
+/// Where the totals of an agent's session were saved, if they were: claude
+/// deletes its own files after a while. `usage-totals/<session>.jsonl` holds
+/// them as they stood there, with the starts and the dated rows around them,
+/// and nothing of the conversation. The app only ever reads it.
+#[tauri::command]
+pub fn usage_saved_totals(session_id: String) -> Option<String> {
+    if !keepdeck_fs::is_safe_segment(&session_id) {
+        return None;
+    }
+    let saved = crate::paths::keepdeck_home()?.join("usage-totals").join(format!("{session_id}.jsonl"));
+    saved.is_file().then(|| saved.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_totals_are_found_by_the_session_and_nowhere_else() {
+        let folder = crate::paths::keepdeck_home().unwrap().join("usage-totals");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("s.jsonl"), "").unwrap();
+        std::fs::write(folder.with_file_name("beside.jsonl"), "").unwrap();
+        assert_eq!(usage_saved_totals("s".into()), Some(folder.join("s.jsonl").to_string_lossy().into_owned()));
+        for id in ["t", "../beside", ""] {
+            assert_eq!(usage_saved_totals(id.into()), None, "{id:?}");
+        }
+    }
+}

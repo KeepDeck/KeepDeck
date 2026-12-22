@@ -13,6 +13,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use keepdeck_usage::domain::repair::SessionFile;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -20,7 +21,7 @@ use super::dialects::{sibling_paths, TailWatch};
 use super::reader::TailCursor;
 use super::route::{route, Routed};
 use super::test_support::{set_mtime, temp_dir};
-use super::{catch_up, spawn_tailer, Asked, Report, TailPoller, TailState, Voice};
+use super::{catch_up, spawn_tailer, usage_read_every_row, Asked, Report, TailPoller, TailState, Voice};
 
 /// What claude's plugin declares for the session's file.
 #[derive(Deserialize)]
@@ -186,5 +187,39 @@ fn a_claude_session_is_passed_on_as_its_plugin_reads_it() {
     }
 
     drop(followed);
+    fs::remove_dir_all(&dir).ok();
+}
+
+/// What the files of a session's totals say, by `proof/reads.json`.
+#[derive(Deserialize)]
+struct Proof {
+    rows: BTreeMap<String, Value>,
+    facts: Value,
+}
+
+/// Every file under `dir`: its bytes, and when it was last written.
+fn as_they_stand(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
+    let files = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+    files.map(|path| (path.clone(), (fs::read(&path).unwrap(), fs::metadata(&path).unwrap().modified().unwrap()))).collect()
+}
+
+/// The plugin's half is `plugins/claude/src/usageProof.test.ts`.
+#[test]
+fn every_row_a_sessions_totals_are_told_by_is_handed_over_and_nothing_is_written() {
+    let watches: Vec<TailWatch> = serde_json::from_str(&shared("proof/watches.json")).unwrap();
+    let Proof { rows, facts } = serde_json::from_str(&shared("proof/reads.json")).unwrap();
+    let dir = temp_dir();
+    for name in rows.keys() {
+        fs::write(dir.join(name), shared(&format!("proof/{name}"))).unwrap();
+    }
+    let before = as_they_stand(&dir);
+    for (name, rows) in rows {
+        let read = usage_read_every_row(dir.join(&name).to_string_lossy().into(), watches.clone());
+        assert_eq!(serde_json::to_value(read).unwrap(), rows, "{name}");
+    }
+    assert_eq!(usage_read_every_row(dir.join("gone.jsonl").to_string_lossy().into(), watches), []);
+    assert_eq!(as_they_stand(&dir), before);
+    let told: SessionFile = serde_json::from_value(serde_json::json!({ "rows": facts })).unwrap();
+    assert_eq!(told.rows.len(), facts.as_array().unwrap().len(), "the ledger reads them");
     fs::remove_dir_all(&dir).ok();
 }

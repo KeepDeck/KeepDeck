@@ -7,6 +7,9 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   95 — `AgentUsage.proof`: how the host reads all of one session's running
+ *        totals and process starts out of the agent's own files. Built-ins
+ *        only. Additive.
  *   94 — Local built-in fork preparation can observe cancellation and
  *        register a rollback scoped to an unbound launch attempt.
  *   93 — Per-pane clientConfig for built-in native service adapters.
@@ -44,7 +47,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 94;
+export const API_VERSION = 95;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

@@ -406,6 +406,58 @@ export interface UsageTail {
   sweep?(): Promise<readonly string[]>;
 }
 
+/** One row out of a session's own file, as the declaration asked for it. */
+export interface StoreRow {
+  /** Which of the watches it is carried by. */
+  readonly watch: number;
+  /** The fields that watch named, under the names it named them. */
+  readonly record: Record<string, unknown>;
+}
+
+/** What a process of the session counted when it left. */
+export interface SessionTotal {
+  /** When the count began, unix ms. */
+  began: number;
+  /** One for each model: exactly the calls [`AgentUsage.normalize`] makes of
+   * this row. */
+  counts: UsageCall[];
+  /** The date of the last dated row before it, of any kind; null when that
+   * is missing or cannot be read. */
+  behind: number | null;
+  /** The same of the next one behind it in the file, not in time. */
+  next: number | null;
+  /** How long the processes of the count ran by then, in ms. */
+  running: number | null;
+}
+
+/** A row that says the session was started, or something like it: what counts
+ * as a start is the host's to say. */
+export interface SessionStart {
+  at: number | null;
+  /** How, in the agent's own word; empty where it says none. */
+  name: string;
+}
+
+export type SessionRow = ({ kind: "total" } & SessionTotal) | ({ kind: "start" } & SessionStart);
+
+/**
+ * For an agent that reports running totals ([`UsageCall.tally`]): how all of
+ * them, and each start of a process, are read out of a session's own file.
+ *
+ * The host asks for it where its books hold more than the totals explain:
+ * only the file tells a call counted twice from one a killed process made.
+ */
+export interface UsageProof {
+  /** Which rows are needed. Every one is handed over, and one row to one
+   * watch: the first that matches. */
+  readonly watches: readonly TailWatch[];
+  /** The files that can be the session's, the likeliest first; none when it
+   * has none any more. */
+  files(sessionId: string): Promise<readonly string[]>;
+  /** What the rows of one file say, in its order. */
+  read(rows: readonly StoreRow[]): SessionRow[];
+}
+
 /** The usage half of an agent contribution.
  *
  * BUILT-IN (in-process) agents only for now: the external tier does not
@@ -419,6 +471,8 @@ export interface AgentUsage {
   /** Follow the session file named by this agent's bindings (the binding's
    * transcriptPath is the file), carrying the records this declares. */
   tail?: UsageTail;
+  /** Reads a session's running totals whole, for one that reports any. */
+  proof?: UsageProof;
   /** Account limits: the host calls `read` on a slow interval while one of
    * this agent's panes is live (and once at boot), and hands what came back
    * to `normalize`. `read` is the plugin's own fetch, through its services —

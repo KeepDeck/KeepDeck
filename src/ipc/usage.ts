@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { TailWatch } from "@keepdeck/plugin-api";
+import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
 
 /**
@@ -86,6 +86,17 @@ export function unwatchSessionFile(paneId: string): Promise<void> {
 // home: the agent's own plugin already walked that tree for its history
 // browser, and a store's layout is the agent's to know. What the host asks
 // now is the dialect — see `SessionTailDialect.follow`.
+
+/** Every row of one store its declaration names, in the file's order; none of
+ * a file that is gone. The file is only read. */
+export function readEveryRow(path: string, watches: readonly TailWatch[]): Promise<StoreRow[]> {
+  return invoke("usage_read_every_row", { path, watches });
+}
+
+/** The file a session's totals were saved in, if they were. */
+export function savedTotals(sessionId: string): Promise<string | null> {
+  return invoke("usage_saved_totals", { sessionId });
+}
 
 /** One record a cold read carried, with the instant it claims for itself. */
 export interface ColdRecord {

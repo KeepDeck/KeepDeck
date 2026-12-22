@@ -48,6 +48,7 @@ import {
   claudeUsageWatches,
   normalizeClaudeStatusline,
 } from "./usage";
+import { claudeUsageProof } from "./usageProof";
 import { forkClaudeSession, type ClaudeForkStore } from "./fork";
 import { claudeHistory, type HistoryPorts } from "./history";
 import { claudeLiveSessions, type LiveSessionsPorts } from "./liveSessions";
@@ -313,6 +314,7 @@ export function registerClaude(ctx: ClaudePorts): void {
         watches: claudeUsageWatches,
         siblings: claudeSubagentDirectory,
       },
+      proof: claudeUsageProof(ctx.services.fs),
     },
     // The Mod states the transcript tail's status facts itself, from
     // inside the process: once it says hello, that process's tail carries
