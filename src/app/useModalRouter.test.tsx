@@ -135,10 +135,12 @@ describe("the Tasks dialog's focus", () => {
 
   it("a board putting its task away leaves another workspace's open", () => {
     const { router } = mount();
-    act(() => void router().openTasks());
+    act(() => void router().openTasks({ workspaceId: "ws-1", taskId: "task-7" }));
+    // An answer still on its way as the workspace is switched comes through
+    // what ws-1's board was handed then, not through the latest render's.
+    const old = router().focusTask;
     act(() => router().focusTask("ws-2", "task-7"));
-    // An answer still on its way as the workspace was switched: ws-1's.
-    act(() => router().focusTask("ws-1", null));
+    act(() => old("ws-1", null));
     expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
     act(() => router().focusTask("ws-2", null));
     expect(router().tasksFocus).toBeNull();

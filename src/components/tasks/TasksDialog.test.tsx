@@ -922,16 +922,16 @@ describe("TasksDialog", () => {
   });
 
   describe("a workspace switched under an open card", () => {
-    /** The first workspace's board shown with task-1 open on it, and a second
-     * workspace whose board holds a task-1 of its own. */
-    async function twoBoards(rig = boardRig()) {
+    /** The first workspace's board shown as at 2@`version`, and a second
+     * workspace whose board holds tasks of its own under the same ids. */
+    async function twoBoards(rig = boardRig(), version = 15) {
       const [ws] = teamedWorkspaces();
       const other = { ...ws, id: "ws-3" };
-      const { render, publish } = await shown(shownAt(2, 15), rig, ws);
-      const theirs = shownWith(2, 15, (tasks) =>
+      const { render, publish } = await shown(shownAt(2, version), rig, ws);
+      const theirs = shownWith(2, version, (tasks) =>
         tasks.map((task) => ({ ...task, head: { ...task.head, uid: `other-${task.head.uid}`, title: `Other: ${task.head.title}` } })),
       );
-      if (theirs.kind !== "board") throw new Error("a Board at 2@15");
+      if (theirs.kind !== "board") throw new Error(`a Board at 2@${version}`);
       publish({ ...theirs, ws: other.id });
       const show = async (next: Workspace) => {
         render(next);
@@ -951,6 +951,16 @@ describe("TasksDialog", () => {
       expect(card()).toBeNull();
       await show(ws);
       expect(cardTitle()).toBe("Write the whole brief");
+    });
+
+    it("opens the other board on the stage's team, not on the team of its task of the same number", async () => {
+      // At 2@14 task-3 is web's, the second team; the stage has api open.
+      focus = on("task-3");
+      stageTeam = "team-1";
+      const { other, show } = await twoBoards(boardRig(), 14);
+      expect(teamPicked()).toBe("web");
+      await show(other);
+      expect(teamPicked()).toBe("api");
     });
 
     it("a click on the task of the same number there opens it, for that workspace", async () => {
