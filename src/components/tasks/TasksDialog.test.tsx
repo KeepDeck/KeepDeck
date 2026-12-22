@@ -2742,6 +2742,26 @@ describe("TasksDialog", () => {
     expect(folded()).toBe(true);
   });
 
+  it("the choice of a team opens on what is chosen, though all of them stand first: Enter there changes nothing", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    await shown(shownAt(2, 14));
+    const enter = async () => {
+      act(() => present(pickerNamed("Team"), "the team's field").click());
+      await flush();
+      const options = [...document.querySelectorAll(".palette__item")];
+      const on = document.querySelector(".palette__item--active")?.textContent;
+      act(() => void document.querySelector(".palette__field")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await flush();
+      return [options[0]?.textContent?.startsWith("All teams"), on, teamPicked()];
+    };
+    expect(await enter()).toEqual([true, expect.stringMatching(/^api/), "api"]);
+    act(() => present(pickerNamed("Team"), "the team's field").click());
+    await flush();
+    act(() => paletteOption("All teams").click());
+    await flush();
+    expect(await enter()).toEqual([true, expect.stringMatching(/^All teams/), "All teams"]);
+  });
+
   it("the team is chosen in the palette, and Tasks opened again with none on the stage is on the team shown last", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig();
