@@ -73,7 +73,8 @@ impl LineStore {
     /// when they are the first rows of its tail as they were given: the same
     /// cells, wrapped the same. `ended` tells that their line ends with them,
     /// which only the line's end may do. None, with nothing changed, when no
-    /// boundary stands or they differ. A line with styles is not compared.
+    /// boundary stands or they differ. A row with a link always differs: a
+    /// link is laid out by its presence, so that its URI is never copied.
     pub(crate) fn return_tail(&mut self, rows: &[Row], ended: bool) -> Option<Returned> {
         self.clip?;
         let limit = NonZeroUsize::new(rows.len())?;
@@ -89,16 +90,13 @@ impl LineStore {
             let read = body::take_block(cache, block).ok()?;
             let view = read.bytes.view();
             let (line, shape) = body::line(block, &view, read.shapes, index);
-            if !line.runs.is_empty() {
-                return None;
-            }
             let whole = LinePrefix::all(shape);
             let mut tail = Vec::new();
             let next = layout_until(
                 line,
                 whole,
                 view.palette(),
-                Links::Full,
+                Links::Presence,
                 width,
                 head,
                 Some(limit),

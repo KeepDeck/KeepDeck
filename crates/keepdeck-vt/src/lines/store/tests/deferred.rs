@@ -1,4 +1,4 @@
-use super::{line_bytes, line_texts, pair_store, scanned_toward, SPILL};
+use super::{assert_same_rows_from, line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
 use crate::lines::tests::{printed, texts};
 use crate::lines::{pack, Closed, LineStore, Returned, Scratch, Toward};
@@ -857,13 +857,125 @@ fn a_changed_tail_does_not_come_back_and_changes_nothing() {
         store.return_tail(&both(&wrapped(b"efgh"), &wrapped(b"ij")), true),
         Some(Returned::Whole { number: 1 })
     );
+}
 
-    // A line with styles keeps the way a changed tail goes.
+/// A store at 4 columns of one line, `bytes` in 3 rows there.
+fn three_rows(bytes: &[u8]) -> LineStore {
+    let rows = printed(bytes, 4, 20);
+    assert_eq!(rows.len(), 3, "three rows");
     let mut store = LineStore::new(usize::MAX, 4);
-    store.push(&printed(b"\x1b[31mabcdefghij", 4, 20), 0, Some(3));
-    let tail = store.split_last(1).expect("a deferrable boundary");
-    assert_eq!(store.return_tail(&tail.rows, true), None, "a styled line");
-    store.check().expect("the styled store is valid");
+    store.push(&rows, 0, None);
+    store
+}
+
+/// The same with its last two rows taken, and those rows.
+fn three_rows_split(bytes: &[u8]) -> (LineStore, Vec<Row>) {
+    let mut store = three_rows(bytes);
+    let tail = store.split_last(2).expect("a deferrable boundary");
+    let clip = store.clip.expect("a boundary stands");
+    assert_eq!((clip.k, clip.owed, store.arrival()), (4, 2, 1));
+    (store, tail.rows)
+}
+
+#[test]
+fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
+    let cases: [(&str, &[u8]); 6] = [
+        ("one colour", b"\x1b[31mabcdefghij"),
+        (
+            "empty cells with a background, at a row's end too",
+            b"abcdefghi\x1b[2;3H\x1b[44m\x1b[2X\x1b[3;2H\x1b[2X",
+        ),
+        (
+            "flags and an underline's colour",
+            b"\x1b[1;4;58;5;3mabcdefghij",
+        ),
+        (
+            "a style from each row's start",
+            b"abcd\x1b[31mefgh\x1b[32mij",
+        ),
+        ("a style from within a row", b"abcde\x1b[31mfghi\x1b[7mj"),
+        (
+            "a link in the head alone",
+            b"\x1b]8;;http://a\x07ab\x1b]8;;\x07cdefghij",
+        ),
+    ];
+    for (what, bytes) in cases {
+        let untouched = three_rows(bytes);
+        for at_once in [true, false] {
+            let (mut store, tail) = three_rows_split(bytes);
+            let rest = if at_once {
+                &tail[..]
+            } else {
+                let part = store.return_tail(&tail[..1], false);
+                assert_eq!(part, Some(Returned::Part), "{what}");
+                assert_eq!(store.clip.map(|clip| clip.k), Some(8), "{what}");
+                store.check().expect("the store is valid with one row back");
+                &tail[1..]
+            };
+            assert_eq!(
+                store.return_tail(rest, true),
+                Some(Returned::Whole { number: 0 }),
+                "{what}"
+            );
+            assert_eq!(store.clip, None, "{what}");
+            assert_eq!(store.arrival(), 3, "{what}");
+            assert_same_rows_from(&store, &untouched, 4);
+            store.check().expect("the whole store is valid");
+        }
+    }
+}
+
+#[test]
+fn a_tail_of_another_style_or_with_a_link_does_not_come_back() {
+    // The line, and the one whose last two rows are on the screen now.
+    let cases: [(&str, &[u8], &[u8]); 8] = [
+        (
+            "a colour",
+            b"\x1b[31mabcdefghij",
+            b"\x1b[31mabcdefgh\x1b[32mij",
+        ),
+        (
+            "an empty cell's background",
+            b"abcdefghi\x1b[44m\x1b[2X",
+            b"abcdefghi\x1b[45m\x1b[2X",
+        ),
+        (
+            "a space for an empty cell",
+            b"abcdefghi\x1b[44m\x1b[2X",
+            b"abcdefghi\x1b[44m  ",
+        ),
+        (
+            "a flag taken off",
+            b"\x1b[1mabcdefghij",
+            b"\x1b[1mabcdefgh\x1b[mij",
+        ),
+        (
+            "an underline's colour",
+            b"\x1b[4;58;5;3mabcdefghij",
+            b"\x1b[4;58;5;3mabcdefgh\x1b[58;5;4mij",
+        ),
+        ("a letter", b"\x1b[31mabcdefghij", b"\x1b[31mabcdefghiJ"),
+        (
+            "a link, the same",
+            b"abcdefgh\x1b]8;;http://a\x07ij",
+            b"abcdefgh\x1b]8;;http://a\x07ij",
+        ),
+        (
+            "a link taken off",
+            b"abcdefgh\x1b]8;;http://a\x07ij",
+            b"abcdefghij",
+        ),
+    ];
+    for (what, bytes, now) in cases {
+        let (mut store, _) = three_rows_split(bytes);
+        let (untouched, _) = three_rows_split(bytes);
+        let rows = &printed(now, 4, 20)[1..];
+        assert_eq!(store.return_tail(rows, true), None, "{what}");
+        assert_eq!(store.clip, untouched.clip, "{what}: the boundary stands");
+        assert_eq!(store.arrival(), 1, "{what}");
+        assert_same_rows_from(&store, &untouched, 4);
+        store.check().expect("the store is valid after a refusal");
+    }
 }
 
 #[test]

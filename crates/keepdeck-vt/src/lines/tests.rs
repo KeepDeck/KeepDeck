@@ -1288,6 +1288,7 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
             heights.extend(low + 1..=high);
             heights.extend([low, low + 1, high, low]);
             heights.extend([low + 1, low + 2, low + 1, low + 2, low]);
+            heights.extend([low + 1, low]);
         }
         let (mut last, mut whole) = (low, true);
         for (step, height) in heights.into_iter().enumerate() {
@@ -1316,6 +1317,34 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
         em.resize(cols, 24);
         assert_eq!(em.check(0), Ok(0), "no line left at the first width");
         assert_eq!(em.view().visible_start(), 10_000);
+    }
+}
+
+#[test]
+fn a_coloured_tail_that_comes_back_unchanged_drops_no_old_line() {
+    let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
+    let mut em = full_history_from(160, 1, &[&red]);
+    let red_cells = |em: &VtEmulator| {
+        let view = em.view();
+        let rows = view.rows(9999..10_001);
+        rows.flat_map(|shown| shown.row.cells().to_vec())
+            .filter(|cell| cell.fg() == TermColor::Indexed(1))
+            .count()
+    };
+    assert_eq!(red_cells(&em), 100);
+    for cycle in 0..2 {
+        em.resize(80, 25);
+        assert_eq!(em.check(0), Ok(0), "cycle {cycle}: no line left");
+        em.resize(80, 24);
+        assert_eq!(em.check(0), Ok(0), "cycle {cycle}: no line left");
+        assert_eq!(v00(&em), 10_000, "cycle {cycle}");
+        assert_eq!(em.view().visible_start(), 10_001, "cycle {cycle}");
+        assert_eq!(
+            newest(&mut em, 1),
+            [(9999, "z".repeat(100))],
+            "cycle {cycle}"
+        );
+        assert_eq!(red_cells(&em), 100, "cycle {cycle}");
     }
 }
 
