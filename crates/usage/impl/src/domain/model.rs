@@ -125,7 +125,9 @@ impl TokenCounts {
 /// One of something for each class tokens are billed in and shown by:
 /// reasoning is a share of the output, and the two kinds of cache write are
 /// one class.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "TokenClasses")]
 pub struct Classes<T> {
     pub input: T,
     pub output: T,
