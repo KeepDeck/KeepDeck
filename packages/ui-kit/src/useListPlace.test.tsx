@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { ListPlace } from "./useListPlace";
+import { VirtualList } from "./VirtualList";
+import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
+
+/** Rows are 20 tall and guessed at 50: a place kept in pixels alone lands
+ * beside itself. */
+const MEASURED = 20;
+const ESTIMATE = 50;
+const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `row ${from + i}`);
+
+let root: Root;
+let host: HTMLElement;
+let restore: () => void;
+/** The place told last. */
+let told: ListPlace | null;
+
+beforeEach(() => {
+  installResizeObserver();
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  restore = pinListViewport("list", 200, 300, MEASURED);
+  told = null;
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  restore();
+});
+
+interface Shown {
+  goTo?: ListPlace | null;
+  revealKey?: string;
+  tells?: boolean;
+}
+const render = (items: readonly string[], { goTo = null, revealKey, tells = true }: Shown = {}) =>
+  act(async () =>
+    root.render(
+      createElement(VirtualList<string>, {
+        items,
+        itemKey: (item) => item,
+        estimate: ESTIMATE,
+        render: (item) => createElement("span", { className: "row" }, item),
+        className: "list",
+        sticky: { className: "pinned", height: 0, render: () => null, heads: (item) => item.startsWith("head") },
+        goTo,
+        revealKey,
+        ...(tells && { onPlace: (place: ListPlace) => void (told = place) }),
+      }),
+    ),
+  );
+const list = () => present(host.querySelector<HTMLElement>(".list"), "the list");
+const scrolled = (top: number) =>
+  act(() => {
+    list().scrollTop = top;
+    list().dispatchEvent(new Event("scroll"));
+  });
+/** A fresh list: none of its rows measured. */
+const again = () => {
+  act(() => root.unmount());
+  root = createRoot(host);
+};
+/** How far above the view's top edge the row `text` starts. */
+const above = (text: string) => {
+  const row = present([...host.querySelectorAll<HTMLElement>(".row")].find((one) => one.textContent === text)?.parentElement, text);
+  return list().scrollTop - Number(present(/translateY\((-?[\d.]+)px\)/.exec(row.style.transform), "where it is drawn")[1]);
+};
+
+describe("the place of a list", () => {
+  it("is told without a scroll, and after each: the row at the top edge, how far into it, and its heading", async () => {
+    await render(["head a", ...rows(0, 5), "head b", ...rows(5, 100)]);
+    expect(told).toEqual({ key: "head a", by: 0, group: "head a", top: 0 });
+    // Seven rows of twenty, and a part of the next.
+    scrolled(147);
+    expect(told).toEqual({ key: "row 5", by: 7, group: "head b", top: 147 });
+  });
+
+  it("is told after a reveal of the same commit, not from before it", async () => {
+    const items = rows(0, 100);
+    await render(items);
+    await render(items, { revealKey: "row 50" });
+    expect(told?.top).toBe(list().scrollTop);
+    expect(told?.top).toBeGreaterThan(0);
+  });
+
+  it("is come back to in a list drawn anew, the pixels into the row too, however its heights were guessed", async () => {
+    const place: ListPlace = { key: "row 300", by: 7, group: null, top: 6007 };
+    await render(rows(0, 500), { goTo: place });
+    expect(above("row 300")).toBe(7);
+    expect(told).toMatchObject({ key: "row 300", by: 7 });
+    // The same place is no new ask.
+    scrolled(0);
+    await render(rows(0, 500), { goTo: place });
+    expect(list().scrollTop).toBe(0);
+    await render(rows(0, 500), { goTo: { ...place } });
+    expect(above("row 300")).toBe(7);
+  });
+
+  it("is come back to deep in a row that was drawn before what it holds was read, and grows as it is gone to", async () => {
+    await render(rows(0, 5), { tells: false });
+    restore();
+    restore = pinListViewport("list", 200, 300, 400);
+    await render(rows(0, 5), { goTo: { key: "row 1", by: 300, group: null, top: 700 } });
+    expect(above("row 1")).toBe(300);
+    expect(told).toMatchObject({ key: "row 1", by: 300 });
+  });
+
+  it("is the offset alone once its row is gone, or stands under another heading", async () => {
+    const place: ListPlace = { key: "row 5", by: 7, group: "head b", top: 127 };
+    await render(["head a", ...rows(0, 5), "head b", ...rows(6, 100)], { goTo: place });
+    expect(list().scrollTop).toBe(127);
+    again();
+    // It went to the first group's end from the second's start, and there to the top.
+    await render(["head a", "row 5", ...rows(0, 5), "head b", ...rows(6, 100)], { goTo: place });
+    expect(list().scrollTop).toBe(127);
+  });
+
+  it("goes as near as a list now shorter lets it, and tells of itself again", async () => {
+    await render(rows(0, 12), { goTo: { key: "row 90", by: 10, group: null, top: 1810 } });
+    expect(list().scrollTop).toBe(12 * MEASURED - 200);
+    expect(told).toEqual({ key: "row 2", by: 0, group: null, top: 12 * MEASURED - 200 });
+  });
+
+  it("says nothing on its way there, and is let go when the person scrolls first", async () => {
+    const items = rows(0, 500);
+    const place: ListPlace = { key: "row 300", by: 7, group: null, top: 6007 };
+    await render(items, { tells: false });
+    // The page does not carry the scroll out yet.
+    const held = vi.spyOn(list(), "scrollTo").mockImplementation(() => {});
+    await render(items, { goTo: place });
+    expect(told).toBeNull();
+    act(() => void list().dispatchEvent(new Event("wheel")));
+    held.mockRestore();
+    await render(items, { goTo: place });
+    expect([list().scrollTop, told?.key]).toEqual([0, "row 0"]);
+  });
+});

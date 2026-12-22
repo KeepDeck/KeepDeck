@@ -73,6 +73,19 @@ export interface RowWindow {
   reveal(index: number, at?: "start"): void;
   /** Scroll the last row's foot to the viewport's foot. */
   revealEnd(): void;
+  /** Take the height of every row drawn as it is now. One whose content
+   * changed in this commit is told of only after it, by its observer. */
+  measureDrawn(): void;
+  /** The row standing at `offset`, and row `index`, by the heights measured
+   * so far — rows that mounted in this very commit included. */
+  rowAt(offset: number): VirtualItem | undefined;
+  rowOf(index: number): VirtualItem | null;
+  /** Scroll to `offset`, or as far as the list goes, and drop a reveal still
+   * being corrected. */
+  scrollTo(offset: number): void;
+  /** `totalSize` as measured by now: more than was drawn, once rows of this
+   * commit told their heights. */
+  readTotal(): number;
 }
 
 /** The virtualizer's scroll writes: a reveal goes where it says, a size
@@ -186,5 +199,19 @@ export function useRowWindow<Row>({
     measure,
     reveal,
     revealEnd,
+    measureDrawn: () => {
+      for (const { index } of items) {
+        const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
+        const size = row && Math.round(row.getBoundingClientRect().height);
+        if (size && size !== virtualizer.measurementsCache[index]?.size) virtualizer.resizeItem(index, size);
+      }
+    },
+    rowAt: (offset) => virtualizer.getVirtualItemForOffset(offset),
+    rowOf: (index) => {
+      virtualizer.getTotalSize();
+      return virtualizer.measurementsCache[index] ?? null;
+    },
+    scrollTo: (offset) => virtualizer.scrollToOffset(offset),
+    readTotal: () => virtualizer.getTotalSize(),
   };
 }

@@ -5,6 +5,7 @@ import type { FocusHow } from "./focusShown";
 import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pinAfterScroll } from "./followEnd";
 import { useFoldMotion } from "./useFoldMotion";
 import { useFocusHandoff } from "./useFocusHandoff";
+import { useListPlace, type ListPlace } from "./useListPlace";
 import { usePinnedHeading } from "./usePinnedHeading";
 import { useRowWindow } from "./useRowWindow";
 
@@ -61,6 +62,12 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * new object is a new ask; `onItemFocused` says it was carried out, or
    * that the item is not in the list, and the consumer takes it back. */
   focusItem?: { key: string; how: FocusHow } | null;
+  /** Told where the list stands, after each commit and scroll — not while it
+   * is on its way to `goTo`. */
+  onPlace?: (place: ListPlace) => void;
+  /** A place told before, to stand at again: gone to until the rows there are
+   * measured, or the person scrolls. A new object is a new ask. */
+  goTo?: ListPlace | null;
   onItemFocused?: () => void;
   /** A heading pinned over the list's top edge, drawn from the first row
    * in view — a grouped list's "which group am I in". Items are placed
@@ -151,6 +158,8 @@ export function VirtualList<T>({
   revealAt,
   focusItem = null,
   onItemFocused,
+  onPlace,
+  goTo = null,
   sticky,
   easeKey,
   spacer,
@@ -221,6 +230,9 @@ export function VirtualList<T>({
     fold.settle();
     reveal(index);
   });
+
+  // The last of what scrolls the list: it tells where the others left it.
+  useListPlace({ scrollRef, items, itemKey, heads: sticky?.heads, rowWindow, goTo, onPlace, settle: fold.settle });
 
   const frame = fold.frame;
   const pinned = usePinnedHeading(

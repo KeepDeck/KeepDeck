@@ -36,6 +36,7 @@
     "./composing": "./src/composing.ts",
     "./listCursor": "./src/listCursor.ts",
     "./useRowWindow": "./src/useRowWindow.ts",
+    "./useListPlace": "./src/useListPlace.ts",
     "./useRowAnchoring": "./src/useRowAnchoring.ts",
     "./focusShown": "./src/focusShown.ts",
     "./useFocusHandoff": "./src/useFocusHandoff.ts",
