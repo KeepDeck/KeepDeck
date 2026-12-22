@@ -3199,14 +3199,23 @@ fn stepped(views: &mut Views, step: &Search, hits: &[search::Hit]) -> Vec<Effect
     answered(views, effects, hits)
 }
 
-/// A step to the hit on `line`, whose record cannot be read.
+/// A step to the hit on `line`, whose record cannot be read: the view is drawn
+/// where it stands. If the window lost the hit shown before, a page tells its
+/// place again, over the frame on screen.
 fn fails(views: &mut Views, step: &Search, line: u64, hits: &[search::Hit]) {
+    let shown = place(views);
     let effects = stepped(views, step, hits);
     assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
     let attempt = missing(views, &effects);
-    let effects = on(views, unread(attempt));
-    let effects = answered(views, effects, hits);
-    assert_eq!(draw_of(&effects, V).reveal, None, "one step, one try");
+    let failed = on(views, unread(attempt));
+    assert_eq!(draw_of(&failed, V).reveal, None, "one step, one try");
+    if pages(&failed).is_empty() {
+        return;
+    }
+    let read = answered(views, failed, hits);
+    assert_eq!(refresh_of(&read, V).reveal, None, "nor by the page");
+    let count = u32::try_from(hits.len()).expect("a few hits");
+    assert_eq!(told(&read), [counted(count, shown, true)]);
 }
 
 #[test]
@@ -3337,7 +3346,8 @@ fn a_first_hit_that_failed_twice_is_passed_over_in_either_way() {
                 let effects = on(&mut views, main_screen(0, 101));
                 on(&mut views, changed());
                 let effects = answered(&mut views, effects, &hits);
-                assert_eq!(draw_of(&effects, V).reveal, None);
+                assert_eq!(refresh_of(&effects, V).reveal, None);
+                assert_eq!(told(&effects), [counted(3, Some(1), true)]);
                 assert_eq!(place(&views), Some(1));
             }
             let effects = stepped(&mut views, &step, &hits);
