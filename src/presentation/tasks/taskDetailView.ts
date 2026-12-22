@@ -31,6 +31,7 @@ import {
   type ChoiceView,
   statusTone,
   type StatusTone,
+  statusInSentence,
 } from "./words";
 
 /** A status the person may pick — where the task stands, and every rung
@@ -501,7 +502,7 @@ export function taskDetailViewOf(
       confirm: (team: string) =>
         TASK_DETAIL_WORDS.transferConfirm(
           team,
-          facts.transferStops.includes(task.id) ? TASK_DETAIL_WORDS.transferStops(STATUS_LABEL[task.status].toLowerCase(), task.assignee) : null,
+          facts.transferStops.includes(task.id) ? TASK_DETAIL_WORDS.transferStops(statusInSentence(task.status), task.assignee) : null,
         ),
       move: TASK_DETAIL_WORDS.transferMove,
       cancel: TASK_DETAIL_WORDS.cancel,
@@ -683,7 +684,7 @@ function artifactPalette(attachable: readonly ArtifactRef[]): PaletteView {
 function transferRefusal(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
   if (problem === null) return null;
-  if (problem.kind === "transfer-closed") return TASK_DETAIL_WORDS.transferClosed(STATUS_LABEL[problem.status].toLowerCase());
+  if (problem.kind === "transfer-closed") return TASK_DETAIL_WORDS.transferClosed(statusInSentence(problem.status));
   if (problem.kind === "transfer-linked") {
     return TASK_DETAIL_WORDS.transferLinked(blockerLinkWords(problem).join(", "));
   }

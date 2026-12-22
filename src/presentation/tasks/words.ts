@@ -185,6 +185,11 @@ export function blockerLinkWords(links: { blockers: readonly string[]; dependant
   return [...links.blockers.map((id) => `it waits on ${id}`), ...links.dependants.map((id) => `${id} waits on it`)];
 }
 
+/** A status as it reads inside a sentence: "in progress". */
+export function statusInSentence(status: TaskStatus): string {
+  return STATUS_LABEL[status].toLowerCase();
+}
+
 /** How many of an epic's open tasks a sentence names before it counts
  * the rest. */
 export const OPEN_WORK_NAMED = 5;
@@ -193,7 +198,7 @@ export const OPEN_WORK_NAMED = 5;
  * progress) and 12 more` — for the agents' refusal and the person's
  * status menu alike. */
 export function openWorkWords(open: readonly { id: string; status: TaskStatus }[]): string {
-  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${STATUS_LABEL[task.status].toLowerCase()})`);
+  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${statusInSentence(task.status)})`);
   const rest = open.length - named.length;
   return rest > 0 ? `${named.join(", ")} and ${rest} more` : named.join(", ");
 }

@@ -6,7 +6,7 @@ import { headsOf, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusTone, type StatusTone } from "./words";
+import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusInSentence, statusTone, type StatusTone } from "./words";
 
 /** One task as a list row says it, in columns: priority, status, id,
  * title, labels, what holds it, who has it, how long since it moved. */
@@ -62,7 +62,7 @@ export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicM
     const tone = statusTone(status);
     return tone === "none" ? [] : [{ tone, share: (counts[status] * 100) / counted }];
   });
-  const rest = present.filter((status) => status !== "done").map((status) => `${counts[status]} ${STATUS_LABEL[status].toLowerCase()}`);
+  const rest = present.filter((status) => status !== "done").map((status) => `${counts[status]} ${statusInSentence(status)}`);
   const head = `${done} of ${counted} tasks done`;
   return {
     chip: EPIC_CHIP,
@@ -90,7 +90,7 @@ export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: re
   const resolved = !open.includes(blocker.status);
   return {
     id: blocker.id,
-    text: `${blocker.id} · ${STATUS_LABEL[blocker.status].toLowerCase()}`,
+    text: `${blocker.id} · ${statusInSentence(blocker.status)}`,
     resolved,
     className: resolved ? "kd-tag kd-tag--outline tasks__tag--resolved" : "kd-tag kd-tag--outline tasks__tag--blocking",
   };
