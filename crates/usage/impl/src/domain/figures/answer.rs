@@ -235,6 +235,8 @@ mod tests {
         assert_eq!((tokens(None), tokens(of("ws-a")), tokens(of("ws-b")), tokens(of("ws-c"))), (3.0, 1.0, 2.0, 0.0));
         assert!(!asked(&figures, totals(Period::Today, of("ws-a"))).used);
         assert!(!asked(&figures, totals(WEEK, of("ws-c"))).used);
+        assert!(asked(&figures, totals(WEEK, of("ws-b"))).used);
+        assert!(asked(&self::figures(vec![used(now(), 0.0)]), totals(Period::Today, None)).used, "a row that counted nothing is some");
     }
 
     /// Its own beginning is not the ledger's: that alone means that usage may

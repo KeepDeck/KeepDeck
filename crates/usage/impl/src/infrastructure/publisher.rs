@@ -89,7 +89,11 @@ impl Told {
     pub fn ask(&self, questions: &[Question], now: i64, zone: &Zone) -> Option<Reply> {
         let published = self.lock().published.clone()?;
         let figures = published.figures.get_or_init(|| Figures::of(&published.snapshot, published.rev));
-        answer(figures, questions, now, zone)
+        let reply = answer(figures, questions, now, zone);
+        if reply.is_none() {
+            log::warn!(target: LOG, "no answer to {} questions asked at {now}: a day of theirs is past the calendar", questions.len());
+        }
+        reply
     }
 
     /// `contents` are none only until the ledger is loaded.
@@ -146,9 +150,12 @@ mod tests {
     use crate::domain::figures::ask::Found;
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
-    use crate::domain::ledger::disk::{call, Disk, MADE};
+    use crate::domain::ledger::disk::{call, Disk, MADE, MINUTE};
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
     use std::collections::BTreeMap;
+
+    /// Later than the session was first seen: a call of then is not booked.
+    const AT: f64 = MADE + MINUTE;
 
     /// What was told, in order: the rev, and whether rows came with it.
     #[derive(Default)]
@@ -169,7 +176,7 @@ mod tests {
     /// Everything spent so far, each time it is asked for in one request.
     fn spent(told: &Told, times: usize) -> Option<(u64, Vec<Option<f64>>)> {
         let question = Question::Totals { span: Period::All, scope: None, measure: Measure::Spend, compare: false };
-        let reply = told.ask(&vec![question; times], MADE as i64 + 1_000_000, &Zone::named("UTC").unwrap())?;
+        let reply = told.ask(&vec![question; times], AT as i64, &Zone::named("UTC").unwrap())?;
         let cost = |found: &Found| match found {
             Found::Totals { sum, .. } => sum.all.cost_usd,
             other => panic!("{other:?}"),
@@ -183,7 +190,7 @@ mod tests {
         assert_eq!(spent(&told, 1), None, "there are no figures, not none spent");
         told.tell(StatusForm { loading: true, ..StatusForm::default() }, None);
         let mut disk = Disk::default();
-        disk.book("s", MADE, vec![call("a", MADE, 1e6)]);
+        disk.book("s", MADE, vec![call("a", AT, 1e6)]);
         told.tell(StatusForm::default(), Some(disk.contents()));
         assert_eq!(spent(&told, 2), Some((1, vec![None, None])));
         let rates = Rates { input: 1.0, output: 2.0, cache_read: None, cache_write: None, cache_write_1h: None };
@@ -198,7 +205,7 @@ mod tests {
     fn a_state_is_new_only_when_a_figure_may_read_otherwise() {
         let (told, page) = told();
         let mut disk = Disk::default();
-        disk.book("s", MADE, vec![call("a", MADE, 1.0)]);
+        disk.book("s", MADE, vec![call("a", AT, 1.0)]);
         let contents = disk.contents();
         told.tell(StatusForm::default(), Some(contents.clone()));
         told.tell(StatusForm::default(), Some(contents.clone()));
