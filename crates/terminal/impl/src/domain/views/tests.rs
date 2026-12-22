@@ -4582,3 +4582,101 @@ fn a_click_and_a_selection_ask_for_the_record_they_wait_for_only_once() {
         }
     }
 }
+
+/// The ends of clicks' waits for open frames that `views` owe, each with its
+/// delay.
+fn open_waits(views: &Views) -> Vec<(Duration, Event)> {
+    work(views)
+        .into_iter()
+        .filter_map(|work| match work {
+            Work::After(delay, event @ Event::OpenLapsed { .. }) => Some((delay, event)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `click` on `V` told what its reading came to.
+fn link_came(click: opening::ClickId, came: opening::Came) -> Event {
+    Event::LinkCame {
+        view: V,
+        click,
+        came,
+    }
+}
+
+/// A click has one second for open frames, from the first it meets on, be that
+/// after a record's read: neither the close of a frame nor another open one
+/// starts it anew. It is refused once: as the second is out, or, when a record
+/// is read just then, by the first open frame after.
+#[test]
+fn a_click_waits_a_second_in_all_for_open_frames_and_is_refused_once() {
+    let click = opening::ClickId(7);
+    let lapse = Event::OpenLapsed { view: V, click };
+    let goes_on = Effect::GoOpen { view: V, click };
+    let refusal = Effect::Opened { click, link: None };
+    let open = || link_came(click, opening::Came::Open);
+    let missing = || link_came(click, opening::Came::Missing(NEED.reserve));
+    for reads_as_time_ends in [false, true] {
+        let mut views = showing(&[V]);
+        on(&mut views, Event::Clicked { view: V, click });
+        let request = text_requests(&on(&mut views, missing()))[0];
+        let effects = on(&mut views, Event::TextLoaded { view: V, request });
+        assert_eq!(alike(&effects, &goes_on), [&goes_on]);
+        assert!(open_waits(&views).is_empty(), "no frame was open yet");
+
+        let second = [(ms(1000), lapse.clone())];
+        assert!(alike(&on(&mut views, open()), &refusal).is_empty());
+        assert_eq!(open_waits(&views), second, "from the first open frame");
+        let effects = on(&mut views, changed());
+        assert_eq!(alike(&effects, &goes_on), [&goes_on]);
+        assert_eq!(open_waits(&views), second, "the same as the frame closes");
+        assert!(alike(&on(&mut views, open()), &refusal).is_empty());
+        assert_eq!(open_waits(&views), second, "the same for another one");
+
+        let last = if reads_as_time_ends {
+            on(&mut views, changed());
+            let request = text_requests(&on(&mut views, missing()))[0];
+            assert_eq!(open_waits(&views), second, "the same as a record is read");
+            assert!(on(&mut views, lapse.clone()).is_empty(), "the read goes on");
+            assert!(open_waits(&views).is_empty(), "its time is out");
+            let effects = on(&mut views, Event::TextLoaded { view: V, request });
+            assert_eq!(alike(&effects, &goes_on), [&goes_on]);
+            on(&mut views, open())
+        } else {
+            on(&mut views, lapse.clone())
+        };
+        assert_eq!(alike(&last, &refusal), [&refusal]);
+        assert!(open_waits(&views).is_empty());
+        for late in [lapse.clone(), open()] {
+            assert!(on(&mut views, late).is_empty(), "refused already");
+        }
+    }
+}
+
+/// A click takes the place of one that waits for an open frame: the old one is
+/// refused then, once, and its time running out late leaves the new one its
+/// own.
+#[test]
+fn a_new_click_refuses_the_one_waiting_and_outlives_its_time() {
+    let [old, new] = [7, 8].map(opening::ClickId);
+    let clicked = |click| Event::Clicked { view: V, click };
+    let lapse = |click| Event::OpenLapsed { view: V, click };
+    let refusal = |click| Effect::Opened { click, link: None };
+    let mut views = showing(&[V]);
+    on(&mut views, clicked(old));
+    on(&mut views, link_came(old, opening::Came::Open));
+    assert_eq!(open_waits(&views), [(ms(1000), lapse(old))]);
+
+    let effects = on(&mut views, clicked(new));
+    assert_eq!(alike(&effects, &refusal(old)), [&refusal(old)]);
+    assert!(open_waits(&views).is_empty(), "the old one's time goes too");
+    on(&mut views, link_came(new, opening::Came::Open));
+    let own = [(ms(1000), lapse(new))];
+    assert_eq!(open_waits(&views), own);
+
+    assert!(on(&mut views, lapse(old)).is_empty(), "refused already");
+    assert!(views.opens(V, new), "the new one still waits");
+    assert_eq!(open_waits(&views), own);
+    let effects = on(&mut views, lapse(new));
+    assert_eq!(alike(&effects, &refusal(new)), [&refusal(new)]);
+}
