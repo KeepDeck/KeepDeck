@@ -1531,7 +1531,9 @@
    (useGrowingField) up to a few lines, then scrolls. No resize grip: a
    corner handle on a one-line field read as broken. */
 .tasks__comment-input {
-  flex: 1;
+  /* Its height is the one measured (useGrowingField): a basis of 0 in the
+     field's column would overrule it. */
+  flex: none;
   min-width: 0;
   /* 1 + 8 + 18 + 8 + 1: the medium button's box (1 + 9 + 16 + 9 + 1). */
   min-height: 36px;

@@ -33,6 +33,11 @@ afterEach(() => {
   document.head.innerHTML = "";
 });
 
+it("leaves the comment field the height measured for its text: nothing in its column sets another", () => {
+  const field = ruleBody(readStyles("tasks.css"), ".tasks__comment-input");
+  expect([field.flex, field.height]).toEqual(["none", undefined]);
+});
+
 describe("Tasks text never widens its box", () => {
   it.each(PROSE)("%s breaks a long unbroken run instead of overflowing", (className) => {
     // A path or a constant with no spaces spilled a card past its column
