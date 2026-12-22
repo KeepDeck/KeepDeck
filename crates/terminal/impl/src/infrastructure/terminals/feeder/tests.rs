@@ -3537,3 +3537,119 @@ fn a_record_read_in_an_open_update_is_answered_for_once_the_update_ends() {
         assert_eq!(frames(&said(&heard)), [shown], "{case}: shown once");
     }
 }
+
+/// `view` scrolled `by` points, up when positive.
+fn scrolled_by(view: ViewId, by: f64) -> Inbound {
+    Inbound::View(views::Event::Scrolled {
+        view,
+        by,
+        at: Duration::ZERO,
+    })
+}
+
+/// A view asks for the record at the history's top and goes back down while
+/// that read waits for the budget, not woken yet or woken with its wake still
+/// to be handled. Nothing else is to be read, so the request leaves the queue:
+/// another terminal's job too large to pass beside it is let in, and the wake
+/// that comes all the same reads nothing.
+#[test]
+fn a_read_no_view_needs_any_more_gives_up_its_place_in_the_budget_and_never_starts() {
+    for woken_first in [false, true] {
+        let case = format!("woken first: {woken_first}");
+        let dir = TemporaryDir::new();
+        let packer =
+            Arc::new(Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"));
+        let OnDisk {
+            mut feeder,
+            inbound,
+            ..
+        } = on_disk_after(A, &packer, lines(0..256));
+        let (wake, woken) = mpsc::channel();
+        packer.register(PACKER_OF_ALL, move |kind| wake.send(kind).is_ok());
+        let mut held = slots_taken(&packer);
+        feeder.handle(scrolled_by(VIEW, 1_000_000.0));
+        settled(&mut feeder, &inbound, |_| ());
+        assert_eq!(feeder.reads.needs().count(), 1, "{case}: one need");
+        assert_eq!(feeder.reads.attempt(), None, "{case}: not read yet");
+        assert!(packer.is_waiting(feeder.sender, Kind::Read), "{case}");
+
+        if woken_first {
+            held.clear();
+        }
+        let large = || {
+            packer.reserve(
+                PACKER_OF_ALL,
+                Kind::Packing,
+                MAX_RESERVED_BYTES + 1,
+                WaitPriority::Background,
+            )
+        };
+        assert!(large().is_none(), "{case}: it waits behind A's read");
+        assert!(woken.try_recv().is_err(), "{case}");
+
+        feeder.handle(scrolled_by(VIEW, -1_000_000.0));
+        assert_eq!(feeder.reads.needs().count(), 0, "{case}: nothing to read");
+        assert!(!packer.is_waiting(feeder.sender, Kind::Read), "{case}");
+        held.clear();
+        assert_eq!(woken.try_recv(), Ok(Kind::Packing), "{case}");
+        let granted = large();
+        assert!(granted.is_some(), "{case}: no share is kept for A");
+        drop(granted);
+
+        let mut nudged = false;
+        settled(&mut feeder, &inbound, |message| {
+            nudged |= matches!(message, Inbound::Ahead);
+            let read = matches!(message, Inbound::ReadStarted(_) | Inbound::ReadFinished(_));
+            assert!(!read, "{case}: a record read for no view");
+        });
+        assert!(nudged || !woken_first, "{case}: A's wake is handled");
+        assert_eq!(feeder.reads.attempt(), None, "{case}");
+        assert!(!packer.is_waiting(feeder.sender, Kind::Read), "{case}");
+    }
+}
+
+/// Two views wait for the budget to read a record each, and the first one's
+/// leaves the history just as there is room. The other's read goes out in that
+/// same step, A's wake not handled yet, and the first view, told its record is
+/// gone, reads the oldest one held after it.
+#[test]
+fn a_record_gone_while_its_read_waits_for_the_budget_lets_the_next_one_be_read_at_once() {
+    const SECOND: ViewId = ViewId(2);
+    let dir = TemporaryDir::new();
+    let packer =
+        Arc::new(Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"));
+    let mut terminal = on_disk_after(A, &packer, lines(0..256));
+    let gone = terminal.oldest();
+    let OnDisk {
+        feeder, inbound, ..
+    } = &mut terminal;
+    laid(feeder, &[listed(A)[0], view(A, GRID).as_view(SECOND.0)]);
+    let held = slots_taken(&packer);
+    feeder.handle(scrolled_by(VIEW, 1_000_000.0));
+    // From line 5996, at the top at the bottom, to line 600.
+    feeder.handle(scrolled_by(SECOND, (5_996.0 - 600.0) * 5.0));
+    settled(feeder, inbound, |_| ());
+    let record = |view| {
+        let need = feeder.reads.need(reads::Source::Frame(view));
+        need.expect("the view waits for a record").reserve
+    };
+    let next = record(SECOND);
+    assert_eq!(record(VIEW), gone);
+    assert_ne!(next, gone, "each view its own");
+    assert_eq!(feeder.reads.attempt(), None, "neither read yet");
+    assert!(packer.is_waiting(feeder.sender, Kind::Read));
+    let _ = said(&terminal.heard);
+
+    drop(held);
+    let top = terminal.cut_in_the_second();
+    let feeder = &terminal.feeder;
+    let read = feeder.reads.attempt().map(|attempt| attempt.reserve);
+    assert_eq!(read, Some(next), "the next read is out");
+    assert!(!packer.is_waiting(feeder.sender, Kind::Read), "none waits");
+
+    let oldest = terminal.oldest();
+    let reads = reads_answered(&mut terminal.feeder, &terminal.inbound, || None);
+    assert_eq!(reads, [next, oldest]);
+    let second = "line 600\nline 601\nline 602\nline 603\nline 604";
+    assert_eq!(frames(&said(&terminal.heard)), [second, top.as_str()]);
+}
