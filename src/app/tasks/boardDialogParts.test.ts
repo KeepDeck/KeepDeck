@@ -273,6 +273,20 @@ describe("J and K", () => {
     press(down);
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  it("a press counts only within the key's target: a picker's trigger in what took its focus, never a card gone", () => {
+    const { run, press, at } = walking(
+      '<div id="overlay"><button id="picker" aria-haspopup="listbox" aria-expanded="true"></button></div><aside class="tasks__detail"><p>the brief</p></aside>',
+    );
+    const down = { code: "ArrowDown", key: "ArrowDown" };
+    act(() => void at("#picker").dispatchEvent(pointerEvent("pointerdown")));
+    press(down, at("#overlay"));
+    expect(run).not.toHaveBeenCalled();
+    act(() => void at("aside p").dispatchEvent(pointerEvent("pointerdown")));
+    at("aside").remove();
+    press(down);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the list's posture", () => {

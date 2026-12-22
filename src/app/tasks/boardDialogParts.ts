@@ -129,12 +129,12 @@ export function useRowWalk(
 ): void {
   const walks = walksRows(screen);
   // Where the person pressed last. WebKit gives a pressed button or text no
-  // focus, so a key's target is the page then — while the page itself
-  // scrolls what was pressed.
-  const pressed = useRef<EventTarget | null>(null);
+  // focus: it goes to whatever around it takes one, and that is a key's
+  // target then — while the page itself scrolls what was pressed.
+  const pressed = useRef<Node | null>(null);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      pressed.current = event.target;
+      pressed.current = event.target instanceof Node ? event.target : null;
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
@@ -143,7 +143,9 @@ export function useRowWalk(
     if (!walks) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isBehindModalLayer(surface.current)) return;
-      const at = event.target === document.body ? pressed.current : event.target;
+      // The press says more than the target only from inside it: one gone
+      // from the page, or left by the focus, says nothing.
+      const at = event.target instanceof Node && event.target.contains(pressed.current) ? pressed.current : event.target;
       const step = rowStepOf({
         code: event.code,
         metaKey: event.metaKey,
