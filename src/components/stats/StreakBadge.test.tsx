@@ -72,6 +72,17 @@ describe("StreakBadge", () => {
     expect(present(render(101), "the rendered output").className).toContain("stats__streak--inferno");
   });
 
+  it("holds its fire while the window is hidden", () => {
+    const chip = present(render(8), "the rendered output");
+    expect(chip.className).not.toContain("stats__streak--resting");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(chip.className).toContain("stats__streak--resting");
+    hidden.mockRestore();
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(chip.className).not.toContain("stats__streak--resting");
+  });
+
   it("says nothing at all rather than announcing a zero", () => {
     // A chip reading "0" would be a chip announcing a failure, which is not
     // what a streak counter is for.

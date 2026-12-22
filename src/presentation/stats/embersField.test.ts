@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  badgeRests,
   emberDraw,
   emberSpent,
   FALLBACK_GOLD,
@@ -83,8 +84,16 @@ describe("fieldSize", () => {
   });
 });
 
+describe("badgeRests", () => {
+  it("rests out of sight, or while the whole window is", () => {
+    expect(badgeRests(false, false)).toBe(false);
+    expect(badgeRests(true, false)).toBe(true);
+    expect(badgeRests(false, true)).toBe(true);
+  });
+});
+
 describe("fieldRuns", () => {
-  it("holds still offscreen, or for a reader who asked for less motion", () => {
+  it("holds still at rest, or for a reader who asked for less motion", () => {
     expect(fieldRuns(false, false)).toBe(true);
     expect(fieldRuns(true, false)).toBe(false);
     expect(fieldRuns(false, true)).toBe(false);

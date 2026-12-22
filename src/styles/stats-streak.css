@@ -49,8 +49,11 @@
   pointer-events: none;
 }
 
+/* The coal's haze: over the coal, whose own glow is a layer too and would
+   otherwise be drawn on top of it. */
 .stats__streak-glow--wide {
   inset: -70%;
+  z-index: 1;
 }
 
 /* ember (3+): a breathing coal — no flame yet. */
@@ -59,7 +62,24 @@
   height: 9px;
   border-radius: 50%;
   background: radial-gradient(circle at 42% 35%, #ffd28a 0%, #f08c34 45%, #b13c1e 100%);
-  animation: streak-coal 2.8s ease-in-out infinite;
+}
+
+/* Its glow breathes as the legendary badge's does (stats-achievements.css):
+   two still shadows, the stronger on a layer whose opacity moves. A coal
+   that holds still has no glow at all. */
+@media (prefers-reduced-motion: no-preference) {
+  .stats__streak-coal {
+    box-shadow: 0 0 4px 1px rgba(240, 140, 52, 0.45);
+  }
+
+  .stats__streak-coal::before {
+    content: "";
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    box-shadow: 0 0 9px 2.5px rgba(255, 178, 92, 0.8);
+    animation: streak-coal 2.8s ease-in-out infinite;
+  }
 }
 
 /* THE flame ramp — every color of the fire, in one place. The SVG defines
@@ -169,10 +189,10 @@
 @keyframes streak-coal {
   0%,
   100% {
-    box-shadow: 0 0 4px 1px rgba(240, 140, 52, 0.45);
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 0 9px 2.5px rgba(255, 178, 92, 0.8);
+    opacity: 1;
   }
 }
 
@@ -233,7 +253,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .stats__streak-glow,
-  .stats__streak-coal,
   .stats__streak-fire,
   .stats__streak-core,
   .stats__streak-hot,
@@ -242,4 +261,11 @@
   .stats__streak--inferno b {
     animation: none !important;
   }
+}
+
+/* The whole window is hidden: the fire holds where it is. Every layer of it,
+   since the pause is not inherited. */
+.stats__streak--resting *,
+.stats__streak--resting *::before {
+  animation-play-state: paused !important;
 }

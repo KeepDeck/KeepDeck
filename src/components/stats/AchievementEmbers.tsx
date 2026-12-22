@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   emberDraw,
   ember,
@@ -16,8 +16,8 @@ import { REDUCED_MOTION } from "@keepdeck/ui-kit/tween";
 /**
  * The legendary badge's embers: sparks that light somewhere on the card,
  * drift a few pixels, and go out. Every number drawn comes from
- * presentation/stats/embersField.ts; this owns the canvas, the observers
- * and the frame loop.
+ * presentation/stats/embersField.ts; this owns the canvas and the frame
+ * loop.
  */
 
 /** One glow, drawn once and stamped everywhere — building a gradient per
@@ -36,9 +36,27 @@ function sprite(gold: Rgb): HTMLCanvasElement {
 }
 
 /** Mounted only on an earned legendary card, so the animation exists in the
- * handful of places that earned it and nowhere else. */
-export function AchievementEmbers() {
+ * handful of places that earned it and nowhere else. Whether it is at rest
+ * is the badge's to say (`useBadgeRest`); `observe` hands it this canvas,
+ * the furthest the badge reaches. */
+export function AchievementEmbers({
+  rests,
+  observe,
+}: {
+  rests: boolean;
+  observe: (element: Element | null) => (() => void) | undefined;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const attach = useCallback(
+    (element: HTMLCanvasElement | null) => {
+      canvasRef.current = element;
+      return observe(element);
+    },
+    [observe],
+  );
+  /** One object for the mount: what the frame loop reads, and what tells it
+   * to look again. */
+  const rest = useRef({ rests, changed: () => {} });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -115,16 +133,16 @@ export function AchievementEmbers() {
       context.globalAlpha = 1;
       context.globalCompositeOperation = "source-over";
     };
-    /** Both reasons to hold still are live: the reader can scroll the badge
-     * away and can change their mind about motion, and the CSS half of the
-     * second answers the moment they do. The query is ui-kit's one
+    /** Both reasons to hold still are live: the badge can go to rest, and
+     * the reader can change their mind about motion, where the CSS half
+     * answers the moment they do. The query is ui-kit's one
      * spelling (REDUCED_MOTION), asked here and listened to. */
     const motion = window.matchMedia?.(REDUCED_MOTION) ?? null;
-    let offscreen = false;
     let running = false;
+    const told = rest.current;
 
     const sync = () => {
-      const wanted = fieldRuns(offscreen, motion?.matches === true);
+      const wanted = fieldRuns(told.rests, motion?.matches === true);
       if (wanted === running) return;
       running = wanted;
       if (!wanted) {
@@ -138,30 +156,21 @@ export function AchievementEmbers() {
     };
     sync();
 
-    /** A full gallery is a wall of legendary badges, each with its own draw
-     * loop, and the dialog shows perhaps two rows at a time. A field nobody
-     * is looking at costs nothing.
-     *
-     * The viewport is the right root even though the scroller is the dialog
-     * body: an intersection rect is clipped by every clipping ancestor on
-     * the way up, and the body is one of them. */
-    const gate =
-      typeof IntersectionObserver === "undefined"
-        ? null
-        : new IntersectionObserver((entries) => {
-            offscreen = !(entries[entries.length - 1]?.isIntersecting ?? true);
-            sync();
-          });
-    gate?.observe(canvas);
+    told.changed = sync;
     motion?.addEventListener?.("change", sync);
 
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
-      gate?.disconnect();
+      told.changed = () => {};
       motion?.removeEventListener?.("change", sync);
     };
   }, []);
+
+  useEffect(() => {
+    rest.current.rests = rests;
+    rest.current.changed();
+  }, [rests]);
 
   // Sized OUTRIGHT, never through `inset`: a canvas is a replaced element,
   // so with `width: auto` it takes its own bitmap as its box and ignores the
@@ -169,7 +178,7 @@ export function AchievementEmbers() {
   // edge and every ember drawn down there falls outside it.
   return (
     <canvas
-      ref={canvasRef}
+      ref={attach}
       className="stats__achievement-embers stats__achievement-layer"
       aria-hidden
     />

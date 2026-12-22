@@ -47,6 +47,7 @@ describe("Achievements", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -247,6 +248,78 @@ describe("Achievements", () => {
     expect(promised.className).toContain("stats__achievement--legendary");
     expect(promised.className).toContain("stats__achievement--locked");
     expect(promised.querySelector(".stats__achievement-embers")).toBeNull();
+  });
+
+  describe("at rest", () => {
+    const RESTING = "stats__achievement--resting";
+    /** Every observer the gallery made, with what each watches. */
+    let gates: { seen: Element[]; report: (visible: boolean) => void }[];
+
+    beforeEach(() => {
+      gates = [];
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          seen: Element[] = [];
+          constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+            gates.push({ seen: this.seen, report: (visible) => callback([{ isIntersecting: visible }]) });
+          }
+          observe(element: Element) {
+            this.seen.push(element);
+          }
+          disconnect() {
+            this.seen.length = 0;
+          }
+        },
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const setHidden = (hidden: boolean) => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    };
+
+    it("rests a badge scrolled out of sight, alone, by its one observer", () => {
+      render([usageEvent({ tokens: { input: 1e9 } })]);
+      expect(gates).toHaveLength(cards().length);
+      const won = card("Supernova");
+      const own = gates.filter((gate) => gate.seen.some((element) => won.contains(element)));
+      expect(own).toHaveLength(1);
+      // The embers reach past the card: while they show, the badge moves.
+      expect(own[0].seen).toEqual([won.querySelector(".stats__achievement-embers")]);
+
+      act(() => own[0].report(false));
+      expect(cards().filter((item) => item.classList.contains(RESTING))).toEqual([won]);
+      act(() => own[0].report(true));
+      expect(won.classList.contains(RESTING)).toBe(false);
+      // Still the same one: a render makes no other.
+      expect(gates).toHaveLength(cards().length);
+    });
+
+    it("rests the whole gallery while the window is hidden", () => {
+      render();
+      setHidden(true);
+      expect(cards().every((item) => item.classList.contains(RESTING))).toBe(true);
+      setHidden(false);
+      expect(cards().some((item) => item.classList.contains(RESTING))).toBe(false);
+    });
+
+    it("holds every layer of a badge that moves", () => {
+      const css = readStyles("stats-achievements.css");
+      // The rules that set something moving, by the layer they are about.
+      const moving = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+        .filter(([, , body]) => /(^|[;\s])animation:(?!\s*none)/.test(body))
+        .map(([, selector]) => present(/(?:\.stats__achievement-[a-z]+)?::?[a-z]+$/.exec(selector.trim()), selector)[0]);
+      expect(moving).toHaveLength(3);
+      const held = present(/([^{}]+)\{\s*animation-play-state: paused !important;\s*\}/.exec(css), "the pausing rule")[1]
+        .split(",")
+        .map((selector) => selector.trim());
+      for (const layer of moving) {
+        const joint = layer.startsWith("::") ? "" : " ";
+        expect(held).toContain(`.${RESTING}${joint}${layer}`);
+      }
+    });
   });
 
   it("marks a re-earned top as an ordinal, never as a multiplier", () => {

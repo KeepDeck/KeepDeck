@@ -1,12 +1,13 @@
 import { useId } from "react";
 import { useStreakDays } from "../../app/useStreakDays";
 import { streakView, type StreakMarkView } from "../../presentation/stats/streakView";
+import { useWindowHidden } from "../../ui/useWindowHidden";
 
 /**
  * The live streak chip. What it says and which mark each heat tier wears
  * are settled in presentation/stats/streakView.ts; this draws them —
  * hand-drawn SVG, all CSS animation; everything bows out under
- * prefers-reduced-motion.
+ * prefers-reduced-motion, and holds still while the window is hidden.
  *
  * ACCEPTED PROVISIONALLY (user, 2026-08-01): the visual treatment is "good
  * enough for now" — a dedicated design pass is planned separately.
@@ -18,9 +19,10 @@ import { streakView, type StreakMarkView } from "../../presentation/stats/streak
  */
 export function StreakBadge() {
   const view = streakView(useStreakDays());
+  const rests = useWindowHidden();
   if (!view) return null;
   return (
-    <span className={`stats__streak stats__streak--${view.heat}`} role="img" aria-label={view.label}>
+    <span className={`stats__streak stats__streak--${view.heat}${rests ? " stats__streak--resting" : ""}`} role="img" aria-label={view.label}>
       <StreakMark mark={view.mark} />
       <b>{view.count}</b>
       <small>{view.unit}</small>

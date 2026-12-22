@@ -32,9 +32,6 @@ let root: Root;
 let mounted = false;
 let context: ReturnType<typeof fakeContext>;
 let restoreCanvas: () => void;
-/** The observers this component installs, captured so a test can drive the
- * callback the browser would call. */
-let gates: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
 let motionListeners: (() => void)[] = [];
 
 function stubMatchMedia(matches: boolean) {
@@ -62,18 +59,7 @@ beforeEach(() => {
     bottom: BOX.height,
     toJSON: () => ({}),
   });
-  gates = [];
   motionListeners = [];
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
-        gates.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
 });
 
 afterEach(() => {
@@ -90,10 +76,14 @@ function render() {
   host.className = "stats__achievement";
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root.render(createElement(AchievementEmbers)));
+  show(false);
   mounted = true;
   return host;
 }
+
+/** The field as its badge has it, at rest or not. */
+const show = (rests: boolean) =>
+  act(() => root.render(createElement(AchievementEmbers, { rests, observe: () => undefined })));
 
 /** Let the browser's own frame callback run — the loop is scheduled through
  * requestAnimationFrame, which the test DOM defers to a later task, so a
@@ -210,20 +200,19 @@ describe("AchievementEmbers", () => {
     expect(context.drawImage).not.toHaveBeenCalled();
   });
 
-  it("parks its loop while nothing is looking at it, and picks it up again", async () => {
+  it("parks its loop while its badge rests, and picks it up again", async () => {
     // Thirty legendary badges are thirty draw loops; the dialog shows two
     // rows. The ones behind the scroll must cost nothing.
     render();
     await frame();
-    expect(gates).toHaveLength(1);
 
-    act(() => gates[0]([{ isIntersecting: false }]));
+    show(true);
     context.drawImage.mockClear();
     await frame();
     await frame();
     expect(context.drawImage).not.toHaveBeenCalled();
 
-    act(() => gates[0]([{ isIntersecting: true }]));
+    show(false);
     await frame();
     expect(context.drawImage).toHaveBeenCalled();
   });
