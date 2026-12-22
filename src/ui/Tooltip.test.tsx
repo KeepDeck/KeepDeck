@@ -210,9 +210,12 @@ describe("Tooltip", () => {
       moves(anchor, null);
       over(anchor, "mouseover");
       expect(card()).not.toBeNull();
+      // A modifier alone is the start of a shortcut, a screenshot's too.
+      for (const key of ["Meta", "Shift", "Alt", "Control"]) press(key);
+      expect(card()).not.toBeNull();
       press("k");
       expect(card()).toBeNull();
-      expect(under).toHaveBeenCalledTimes(2);
+      expect(under).toHaveBeenCalledTimes(6);
       window.removeEventListener("keydown", under);
     });
 

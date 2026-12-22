@@ -34,6 +34,7 @@
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
     "./composing": "./src/composing.ts",
+    "./modifierKeys": "./src/modifierKeys.ts",
     "./listCursor": "./src/listCursor.ts",
     "./useRowWindow": "./src/useRowWindow.ts",
     "./useListPlace": "./src/useListPlace.ts",

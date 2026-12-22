@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { isModifierAlone } from "@keepdeck/ui-kit/modifierKeys";
 import { useAnchoredTooltipPosition } from "./tooltip/useAnchoredTooltipPosition";
 import { useScrollExit } from "./tooltip/useScrollExit";
 
@@ -150,6 +151,8 @@ export function Tooltip({
   useEffect(() => {
     if (!asked) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // ⌘⇧4 takes a picture of it.
+      if (isModifierAlone(event)) return;
       if (open && event.key === "Escape") {
         // Handled, as useEscape says it: it goes on to no pane.
         event.preventDefault();
