@@ -1,0 +1,62 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import { Markdown, type MarkdownProps } from "./Markdown";
+
+describe("Markdown", () => {
+  let root: Root;
+  let host: HTMLElement;
+  const onOpenUrl = vi.fn();
+
+  beforeEach(() => {
+    onOpenUrl.mockClear();
+    document.body.innerHTML = "<div id='host'></div>";
+    host = present(document.getElementById("host"), "the #host element");
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  const render = (text: string, props: Partial<MarkdownProps> = {}) =>
+    act(() => root.render(createElement(Markdown, { text, onOpenUrl, ...props })));
+  const click = (link: Element) => {
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => void link.dispatchEvent(event));
+    return event;
+  };
+
+  it("shows raw HTML as the text it is", () => {
+    render("A `Vec` of <b>bold</b>\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>");
+    expect(host.querySelector("b, script, img")).toBeNull();
+    expect(host.textContent).toContain("<b>bold</b>");
+    expect(host.textContent).toContain("<script>alert(1)</script>");
+  });
+
+  it("hands over an http(s) link and leaves every other one dead, none navigating the page", () => {
+    render("[web](https://a.dev/x) [**deep**](http://b.dev) [js](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@b.dev) [near](./other.md) [part](#part)");
+    const links = [...host.querySelectorAll("a")];
+    expect(links).toHaveLength(7);
+    for (const link of links) expect(click(link.querySelector("strong") ?? link).defaultPrevented).toBe(true);
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/x"], ["http://b.dev"]]);
+  });
+
+  it("holds an override's link to the same rule", () => {
+    render("![plan](https://a.dev/plan.png)", { components: { img: ({ src, alt }) => createElement("a", { href: src }, alt) } });
+    expect(click(present(host.querySelector("a"), "the image's link")).defaultPrevented).toBe(true);
+    expect(onOpenUrl).toHaveBeenCalledWith("https://a.dev/plan.png");
+  });
+
+  it("draws the same text once, however often its surface renders", () => {
+    const strong = vi.fn(() => null);
+    const components = { strong };
+    render("**once**", { components });
+    render("**once**", { components });
+    expect(strong).toHaveBeenCalledTimes(1);
+    render("**twice**", { components });
+    expect(strong).toHaveBeenCalledTimes(2);
+  });
+});

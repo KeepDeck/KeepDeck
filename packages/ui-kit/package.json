@@ -30,6 +30,7 @@
     "./paths": "./src/paths.ts",
     "./rootSelection": "./src/rootSelection.ts",
     "./useRootSelection": "./src/useRootSelection.ts",
+    "./Markdown": "./src/Markdown.tsx",
     "./VirtualList": "./src/VirtualList.tsx",
     "./listHeading": "./src/listHeading.ts",
     "./listCursor": "./src/listCursor.ts",
@@ -51,6 +52,8 @@
     "typescript": "~5.8.3"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.14.10"
+    "@tanstack/react-virtual": "^3.14.10",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   }
 }
