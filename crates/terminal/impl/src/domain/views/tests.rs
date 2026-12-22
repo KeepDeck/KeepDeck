@@ -6,8 +6,10 @@ use keepdeck_vt::{ExactStep, LineNo, Palette, Setup, VtEmulator};
 use super::*;
 use crate::domain::jumps::Refusal;
 use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
-use crate::domain::pointer::{Action, Button};
+use crate::domain::pointer::{Action, Button, TextHit};
 use crate::domain::routes::{self, Routes};
+use crate::domain::selection::{Kind, Unit};
+use crate::domain::under::Grain;
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const TALL: Grid = Grid { cols: 80, rows: 40 };
@@ -4395,6 +4397,26 @@ fn a_freed_terminal_releases_only_the_views_not_let_go() {
     );
 }
 
+/// Those of `effects` that are what `wanted` is, whatever they name.
+fn alike<'a>(effects: &'a [Effect], wanted: &Effect) -> Vec<&'a Effect> {
+    let kind = std::mem::discriminant(wanted);
+    effects
+        .iter()
+        .filter(|effect| std::mem::discriminant(*effect) == kind)
+        .collect()
+}
+
+/// The requests `effects` make for a view's text.
+fn text_requests(effects: &[Effect]) -> Vec<RequestId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::ReadText { request, .. } => Some(*request),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A click waits for a record as the screen falls: the fall itself answers it,
 /// with no link, and withdraws the request for its text. What the record's
 /// read comes to after answers nothing more.
@@ -4409,22 +4431,12 @@ fn a_click_waiting_for_its_text_is_answered_with_no_link_as_the_screen_falls() {
         click,
         came,
     };
-    let effects = on(&mut views, waits);
-    let request = effects
-        .iter()
-        .find_map(|effect| match effect {
-            Effect::ReadText { request, .. } => Some(*request),
-            _ => None,
-        })
-        .expect("the click's text asked for");
+    let request = text_requests(&on(&mut views, waits))[0];
     assert!(views.opens(V, click), "not answered yet");
 
     let effects = on(&mut views, Event::Fell);
-    let answers: Vec<&Effect> = effects
-        .iter()
-        .filter(|effect| matches!(effect, Effect::Opened { .. }))
-        .collect();
-    assert_eq!(answers, [&Effect::Opened { click, link: None }]);
+    let answer = Effect::Opened { click, link: None };
+    assert_eq!(alike(&effects, &answer), [&answer]);
     let dropped = Effect::DropText {
         view: V,
         request: Some(request),
@@ -4436,5 +4448,114 @@ fn a_click_waiting_for_its_text_is_answered_with_no_link_as_the_screen_falls() {
         Event::TextFailed { view: V, request },
     ] {
         assert!(on(&mut views, late).is_empty(), "answered already");
+    }
+}
+
+/// A click on a link and a double click on a word, each short of a record:
+/// another request's answer is nothing to them, their own takes them on once.
+/// Still short of that record, or refused it, they are over and ask for it no
+/// more: the click with no link, the selection by the cells it shows.
+#[test]
+fn a_click_and_a_selection_ask_for_the_record_they_wait_for_only_once() {
+    let click = opening::ClickId(7);
+    let cell = TextPoint {
+        line: LineNo(10),
+        col: 2,
+    };
+    let unread = TextHit {
+        point: cell,
+        row: Unit::at(cell),
+        beyond: 0,
+        word: None,
+        line: None,
+    };
+    let double_click = Event::Pointer {
+        view: V,
+        pointer: Pointer {
+            at: POINT,
+            button: Button::Left,
+            action: Action::Down,
+            clicks: 2,
+            mods: Mods::default(),
+        },
+        hit: Box::new(Hit {
+            text: Some(unread),
+            link: None,
+        }),
+        tracking: false,
+        thumb: false,
+        seen: None,
+    };
+    let ask = taking::Ask {
+        part: taking::Part::Start,
+        grain: Grain::Word,
+        behind: false,
+    };
+    let by_cells = Selection::new(Unit::at(cell), Kind::Cells, false);
+    let presses = [
+        (
+            Event::Clicked { view: V, click },
+            Event::LinkCame {
+                view: V,
+                click,
+                came: opening::Came::Missing(NEED.reserve),
+            },
+            Effect::GoOpen { view: V, click },
+            Effect::Opened { click, link: None },
+            None,
+        ),
+        (
+            double_click,
+            Event::Took {
+                view: V,
+                ask,
+                came: taking::Came::Missing(NEED.reserve),
+            },
+            Effect::Take { view: V, ask },
+            Effect::SelectionRead {
+                view: V,
+                ended: taking::Ended::Cells,
+            },
+            Some(by_cells),
+        ),
+    ];
+    for (press, short, goes_on, over, selection) in presses {
+        for loaded in [true, false] {
+            let mut views = showing(&[V]);
+            on(&mut views, press.clone());
+            let asked = text_requests(&on(&mut views, short.clone()));
+            let [request] = asked[..] else {
+                panic!("asked for once: {asked:?}");
+            };
+
+            let other = RequestId(request.0 + 1);
+            for answer in [
+                Event::TextLoaded {
+                    view: V,
+                    request: other,
+                },
+                Event::TextFailed {
+                    view: V,
+                    request: other,
+                },
+            ] {
+                let effects = on(&mut views, answer);
+                assert!(effects.is_empty(), "another's: {effects:?}");
+            }
+
+            let last = if loaded {
+                let effects = on(&mut views, Event::TextLoaded { view: V, request });
+                assert_eq!(alike(&effects, &goes_on), [&goes_on]);
+                assert!(alike(&effects, &over).is_empty(), "{effects:?}");
+                on(&mut views, short.clone())
+            } else {
+                let effects = on(&mut views, Event::TextFailed { view: V, request });
+                assert!(alike(&effects, &goes_on).is_empty(), "{effects:?}");
+                effects
+            };
+            assert_eq!(alike(&last, &over), [&over], "loaded: {loaded}");
+            assert!(text_requests(&last).is_empty(), "loaded: {loaded}");
+            assert_eq!(views.rows[&V].selection, selection, "loaded: {loaded}");
+        }
     }
 }
