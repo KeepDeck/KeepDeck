@@ -12,8 +12,9 @@ use crate::domain::catalogue::SeedHistory;
 use crate::domain::ledger::{Booking, Contents, Mark, Session, Write};
 use crate::domain::model::{CallTokens, Place, Tally, UsageCall};
 
-/// When the store was made and the session first seen.
-pub const MADE: f64 = 1_800_000_000_000.0;
+/// When the session was first seen, later than the store was made by any
+/// clock.
+pub const MADE: f64 = 4_000_000_000_000.0;
 pub const AT: f64 = MADE + 600_000.0;
 
 pub fn session() -> Session {

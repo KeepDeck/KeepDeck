@@ -65,7 +65,7 @@ impl Usage {
 #[cfg(test)]
 mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
-    use super::super::wire::{Change, LedgerTold, StatusForm};
+    use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm};
     use super::*;
     use crate::domain::model::{LedgerRow, Place, UsageCall};
     use std::collections::BTreeMap;
@@ -148,5 +148,9 @@ mod tests {
         let late = Arc::new(Reader::default());
         usage.subscribe(late.clone());
         assert_eq!(*late.rows.lock().unwrap(), *early.rows.lock().unwrap());
+        drop(usage);
+        let stopped = |told: &LedgerTold| told.status.trouble == Some(TroubleForm::Stopped);
+        late.until(|page| page.last.lock().unwrap().as_ref().is_some_and(stopped)).await;
+        assert_eq!(late.output(), 150.0, "what is shown stays");
     }
 }

@@ -28,9 +28,9 @@ use support::{place, App};
 const MINUTE: f64 = 60_000.0;
 const HOUR: f64 = 60.0 * MINUTE;
 const DAY: f64 = 24.0 * HOUR;
-/// When the store was made: later than the shipped price history ends, so
+/// When the store was made: later than any shipped price history ends, so
 /// that the prices below stay in the journal.
-const MADE: f64 = 1_800_000_000_000.0;
+const MADE: f64 = 4_000_000_000_000.0;
 
 /// Numbers in an order that is the same on every run, and how large the last
 /// total drawn from them was.
