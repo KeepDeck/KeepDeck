@@ -20,6 +20,22 @@ use super::store::has_table;
 use super::{LOG, STORE_FILE};
 use crate::domain::restore::{way, Way};
 
+/// What came of a restore.
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    /// An earlier restore, of another backup, had been cut short and was
+    /// ended first, whatever came of this one.
+    pub ended: Option<Ended>,
+    pub outcome: std::result::Result<Restored, NotRestored>,
+}
+
+/// A restore cut short that was ended.
+#[derive(Debug, PartialEq)]
+pub struct Ended {
+    /// Where the store of before it is now; none if there was none.
+    pub aside: Option<PathBuf>,
+}
+
 /// A restore that was done.
 #[derive(Debug, PartialEq)]
 pub struct Restored {
@@ -34,6 +50,8 @@ pub struct Restored {
 /// which file it ended: the next start, or the next try, goes on from there.
 #[derive(Debug, PartialEq)]
 pub enum NotRestored {
+    /// It is the store itself.
+    TheStore,
     /// The backup cannot be read.
     Backup(Error),
     /// It is damaged, or no usage history this build can use.
@@ -52,36 +70,49 @@ pub struct Backup {
 
 /// Put the backup in the place of the store in `home`, whose folder the
 /// caller has claimed. `backup` is a file's name in `home`, or a whole path.
-pub fn restore(home: &Path, backup: &Path) -> std::result::Result<Restored, NotRestored> {
+pub fn restore(home: &Path, backup: &Path) -> Answer {
     let (store, backup) = (home.join(STORE_FILE), home.join(backup));
-    let disk = |error| match error {
-        Error::Busy => NotRestored::InUse,
-        error => NotRestored::Disk(error),
-    };
-    let finished = finish(&store).map_err(disk)?;
-    if !is_usable(&backup).map_err(NotRestored::Backup)? {
+    let is_store = || Some(fs::canonicalize(&backup).ok()? == fs::canonicalize(&store).ok()?);
+    if backup == store || is_store() == Some(true) {
+        return Answer { ended: None, outcome: Err(NotRestored::TheStore) };
+    }
+    match finish(&store) {
+        // The same command given again after it was cut short.
+        Ok(Some(ended)) if compare(&backup, &store) == Ok(None) => Answer { ended: None, outcome: Ok(restored(&backup, ended.aside)) },
+        Ok(ended) => Answer { ended, outcome: replace(&store, &backup) },
+        Err(error) => Answer { ended: None, outcome: Err(disk(error)) },
+    }
+}
+
+/// A copy of the backup in the store's place.
+fn replace(store: &Path, backup: &Path) -> std::result::Result<Restored, NotRestored> {
+    if !is_usable(backup).map_err(NotRestored::Backup)? {
         return Err(NotRestored::NotSound);
     }
-    let restored = |aside: Option<PathBuf>| {
-        let since = aside.as_deref().and_then(|aside| Some(entries(aside)? - entries(&backup)?)).filter(|since| *since >= 0);
-        Restored { aside, since }
-    };
-    // The same command given again after it was cut short.
-    if let Some(aside) = finished.filter(|_| compare(&backup, &store) == Ok(None)) {
-        return Ok(restored(aside));
+    let held = held(store).map_err(disk)?;
+    let number = next_number(store).map_err(disk)?;
+    let half = beside(store, HALF);
+    stage(&half, Depth::Full, |to| copy(backup, to)).map_err(disk)?;
+    place_copy(&half, &staged(store, number)).map_err(disk)?;
+    Ok(restored(backup, place(store, number, held).map_err(disk)?))
+}
+
+fn restored(backup: &Path, aside: Option<PathBuf>) -> Restored {
+    let since = aside.as_deref().and_then(|aside| Some(entries(aside)? - entries(backup)?)).filter(|since| *since >= 0);
+    Restored { aside, since }
+}
+
+fn disk(error: Error) -> NotRestored {
+    match error {
+        Error::Busy => NotRestored::InUse,
+        error => NotRestored::Disk(error),
     }
-    let held = held(&store).map_err(disk)?;
-    let number = next_number(&store).map_err(disk)?;
-    let half = beside(&store, HALF);
-    stage(&half, Depth::Full, |to| copy(&backup, to)).map_err(disk)?;
-    place_copy(&half, &staged(&store, number)).map_err(disk)?;
-    Ok(restored(place(&store, number, held).map_err(disk)?))
 }
 
 /// End what restores that were cut short left beside the store, ahead of
-/// opening it. Where the store of before is now, if a restore was finished;
+/// opening it. The last one ended with the copy in its place, if any was;
 /// `Busy` while somebody has the store open.
-pub fn finish(store: &Path) -> Result<Option<Option<PathBuf>>> {
+pub fn finish(store: &Path) -> Result<Option<Ended>> {
     let mut finished = None;
     for left in left_beside(store)? {
         let Left::Copy(number) = left else {
@@ -98,7 +129,7 @@ pub fn finish(store: &Path) -> Result<Option<Option<PathBuf>>> {
                 number = next_number(store)?;
                 place_copy(&copy, &staged(store, number))?;
             }
-            finished = Some(place(store, number, held)?);
+            finished = Some(Ended { aside: place(store, number, held)? });
             continue;
         }
         if way == Way::PutBack {

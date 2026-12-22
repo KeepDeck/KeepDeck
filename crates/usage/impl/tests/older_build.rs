@@ -130,7 +130,7 @@ async fn what_a_restore_puts_back_is_the_older_builds_own_store() {
     // It lets go of the store a moment after it is told to stop.
     let backup = Path::new("usage.sqlite.v4.bak");
     let restored = loop {
-        match restore(dir.path(), backup) {
+        match restore(dir.path(), backup).outcome {
             Err(NotRestored::InUse) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
             done => break done.unwrap(),
         }

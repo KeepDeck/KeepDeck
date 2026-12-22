@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use keepdeck_lifecycle::domain::single::{patience, Holder};
 use keepdeck_sqlite::Error;
-use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored, Restored};
+use keepdeck_usage::infrastructure::ledger::restore::{restore, Answer, Ended, NotRestored, Restored};
 
 use crate::fs_claim::{claim_within, holder, Refusal};
 use crate::single::JOURNAL_FOLDER;
@@ -75,13 +75,17 @@ fn carry_out(backup: &Path) -> i32 {
         }
     };
     eprintln!("KeepDeck: restoring the usage history in {}. If this is interrupted, run it again, or open this version of KeepDeck once.", home.display());
-    match restore(&home, backup) {
+    let Answer { ended, outcome } = restore(&home, backup);
+    if let Some(ended) = &ended {
+        println!("{}", earlier(ended));
+    }
+    match outcome {
         Ok(restored) => {
             println!("{}", done(&restored));
             0
         }
         Err(why) => {
-            eprintln!("KeepDeck: {}", not_done(&why));
+            eprintln!("KeepDeck: {}", not_done(&why, ended.is_some()));
             1
         }
     }
@@ -92,6 +96,14 @@ fn not_claimed(home: &Path, refusal: &Refusal) -> String {
         Refusal::Held { holder: Some(Holder { pid, .. }) } => format!("KeepDeck is running (process {pid}). Quit it and run this again."),
         Refusal::Held { holder: None } => "KeepDeck is running. Quit it and run this again.".to_owned(),
         Refusal::Fault { error, .. } => format!("the folder {} cannot be used: {error}.", home.display()),
+    }
+}
+
+fn earlier(ended: &Ended) -> String {
+    let first = "An earlier restore had been interrupted and was finished first.";
+    match &ended.aside {
+        Some(aside) => format!("{first} The usage history from before it is kept in {}.", aside.display()),
+        None => first.to_owned(),
     }
 }
 
@@ -106,10 +118,13 @@ fn done(restored: &Restored) -> String {
     format!("The usage history is restored. The one before is kept in {}. {since}", aside.display())
 }
 
-fn not_done(why: &NotRestored) -> String {
+/// `ended`: an earlier restore was ended, so something did change.
+fn not_done(why: &NotRestored, ended: bool) -> String {
+    let unchanged = if ended { "Nothing else was changed." } else { "Nothing was changed." };
     match why {
-        NotRestored::Backup(error) => format!("the backup cannot be read: {}. Nothing was changed.", words(error)),
-        NotRestored::NotSound => "the backup is damaged, or is no usage history this version can use. Nothing was changed.".to_owned(),
+        NotRestored::TheStore => format!("that is the usage history itself, not a backup of it. {unchanged}"),
+        NotRestored::Backup(error) => format!("the backup cannot be read: {}. {unchanged}", words(error)),
+        NotRestored::NotSound => format!("the backup is damaged, or is no usage history this version can use. {unchanged}"),
         NotRestored::InUse => "another program has the usage history open, perhaps an older KeepDeck. Quit it and run this again.".to_owned(),
         NotRestored::Disk(error) => format!("the usage history could not be restored: {}. Run this again, or open this version of KeepDeck once: either ends what was begun.", words(error)),
     }
@@ -179,5 +194,13 @@ mod tests {
         let said = |since| done(&Restored { aside: Some("/h/usage.sqlite.aside.1.bak".into()), since });
         assert!(said(Some(30)).ends_with("kept in /h/usage.sqlite.aside.1.bak. 30 entries were recorded since the backup and are only in the history kept aside."));
         assert!(said(None).ends_with("How much was recorded since the backup cannot be told."));
+    }
+
+    #[test]
+    fn nothing_is_said_to_be_unchanged_when_an_earlier_restore_was_finished() {
+        assert!(not_done(&NotRestored::NotSound, false).ends_with("Nothing was changed."));
+        assert!(not_done(&NotRestored::NotSound, true).ends_with("Nothing else was changed."));
+        let ended = Ended { aside: Some("/h/usage.sqlite.aside.1.bak".into()) };
+        assert!(earlier(&ended).ends_with("kept in /h/usage.sqlite.aside.1.bak."));
     }
 }
