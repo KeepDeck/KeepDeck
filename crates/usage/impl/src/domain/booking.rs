@@ -55,7 +55,13 @@ pub const HORIZON_MS: f64 = 90.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 /// before the deck accepts the session. The ledger cannot check that it saw
 /// every call since a count began, so the window is as short as such a
 /// session needs: what it can let in is a minute's spend.
-pub const FRESH_TOTAL_MS: f64 = 60.0 * 1000.0;
+const FRESH_TOTAL_MS: f64 = 60.0 * 1000.0;
+
+/// Whether a count that began then may count from zero for a session the deck
+/// first saw at `first_seen`.
+pub fn may_count_from_zero(began: f64, first_seen: f64) -> bool {
+    began >= first_seen - FRESH_TOTAL_MS
+}
 
 /// Calls one pane reported for one session, to book together.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -78,8 +84,10 @@ pub struct Held<'a> {
     pub unreadable: Vec<&'a Slot>,
     pub accounts: &'a BTreeMap<Key, Account>,
     pub runs: &'a Runs,
-    /// When the counts began that other sessions reported: one of them is
-    /// inherited, however young it is.
+    /// When the counts began that other sessions reported and may have
+    /// counted from zero: one of them is inherited, however young it is. A
+    /// fork goes on with the count of its source; seen long after that began,
+    /// it leaves the count to the source, whichever is read first.
     pub elsewhere: Vec<f64>,
 }
 

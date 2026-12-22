@@ -61,7 +61,7 @@ use ts_rs::TS;
 
 use super::booking::account::{Account, Amounts};
 use super::booking::runs::Runs;
-use super::booking::{decide, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
+use super::booking::{decide, may_count_from_zero, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
 use super::key::Key;
@@ -211,7 +211,10 @@ impl Contents {
             unreadable: self.unreadable.keys().filter(|(of, _)| of == session).map(|(_, slot)| slot).collect(),
             accounts: &spent.accounts,
             runs: &spent.runs,
-            elsewhere: others.flat_map(|(_, spent)| spent.accounts.values()).map(|account| account.began).collect(),
+            elsewhere: others
+                .flat_map(|(_, spent)| spent.accounts.values().filter(move |account| may_count_from_zero(account.began, spent.first_seen)))
+                .map(|account| account.began)
+                .collect(),
         })
     }
 

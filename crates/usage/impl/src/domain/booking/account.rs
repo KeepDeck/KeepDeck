@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::amount::{take, Amount};
 use super::runs::{RunChange, Runs};
-use super::{grown, Batch, Facts, Held, Kept, KnownTotal, FRESH_TOTAL_MS, HORIZON_MS};
+use super::{grown, may_count_from_zero, Batch, Facts, Held, Kept, KnownTotal, HORIZON_MS};
 use crate::domain::bucket::BUCKET_MS;
 use crate::domain::key::Key;
 use crate::domain::model::{TokenCounts, UsageCall};
@@ -267,7 +267,7 @@ impl Day<'_> {
     /// Whether the count that began then was seen from its start.
     fn seen_from_its_start(&self, began: f64) -> bool {
         let first_seen = self.held.since.first_seen;
-        began >= first_seen - FRESH_TOTAL_MS && !self.too_old(began) && !self.held.elsewhere.contains(&began)
+        may_count_from_zero(began, first_seen) && !self.too_old(began) && !self.held.elsewhere.contains(&began)
     }
 
     /// Whether `total`, dated `at`, is the figure `account` remembers, said

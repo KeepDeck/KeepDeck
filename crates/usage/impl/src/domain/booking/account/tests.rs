@@ -47,6 +47,10 @@ fn writes(five_minute: f64, hour_long: f64) -> CallTokens {
     CallTokens { cache_write: five_minute, cache_write_1h: hour_long, ..CallTokens::default() }
 }
 
+fn billed(entries: Vec<Entry>) -> f64 {
+    entries.iter().map(|entry| Amount::of(&entry.tokens).billed()).sum()
+}
+
 /// The session, in a store that can be read, damaged and set back.
 struct Story(Disk);
 
@@ -57,6 +61,12 @@ impl Story {
 
     fn seen_at(hour: f64) -> Story {
         Story(Disk { seen: BTreeMap::from([(session("s"), at(hour))]), ..Disk::default() })
+    }
+
+    /// Beside a session forked from it.
+    fn forked(source_seen: f64, fork_seen: f64) -> Story {
+        let seen = BTreeMap::from([(session("s"), source_seen), (session("fork"), fork_seen)]);
+        Story(Disk { seen, ..Disk::default() })
     }
 
     /// What a batch read that evening books, and from what.
@@ -70,7 +80,12 @@ impl Story {
     }
 
     fn reads_at(&mut self, now: f64, calls: Vec<UsageCall>) -> f64 {
-        self.0.book("s", now, calls).iter().map(|entry| Amount::of(&entry.tokens).billed()).sum()
+        billed(self.0.book("s", now, calls))
+    }
+
+    /// The tokens a batch of the fork books.
+    fn fork_reads(&mut self, calls: Vec<UsageCall>) -> f64 {
+        billed(self.0.book("fork", at(23.0), calls))
     }
 
     /// The amounts are to be worked out anew.
@@ -127,6 +142,51 @@ fn a_count_not_seen_from_its_start_only_sets_its_base() {
     inherited.0.book("source", at(23.0), vec![counted(10.0, 130.0)]);
     assert_eq!(inherited.reads(vec![counted(10.0, 130.0)]), 0.0, "another session reported it");
     assert_eq!(inherited.reads(vec![counted(11.0, 140.0)]), 10.0, "what it grows by is this one's");
+}
+
+/// The fork goes on with the count: its totals hold the source's spend too.
+#[test]
+fn a_source_books_its_hidden_spend_whether_it_or_its_fork_is_read_first() {
+    for fork_first in [true, false] {
+        let mut story = Story::forked(NINE, at(11.0));
+        let source = vec![spent("a", 9.5, 100.0), counted(10.0, 130.0)];
+        let fork = vec![spent("theirs", 11.5, 20.0), counted(12.0, 150.0)];
+        let booked = if fork_first {
+            let fork = story.fork_reads(fork);
+            (story.reads(source), fork)
+        } else {
+            (story.reads(source), story.fork_reads(fork))
+        };
+        assert_eq!(booked, (130.0, 20.0), "the fork first: {fork_first}");
+        assert_eq!(story.fork_reads(vec![counted(13.0, 160.0)]), 10.0, "the fork's own");
+        assert_eq!(story.reads(vec![counted(10.5, 135.0)]), 5.0, "the source's own");
+    }
+}
+
+/// Each model is asked about on its own, at its first total.
+#[test]
+fn a_model_new_to_the_source_after_its_fork_was_read_books_its_hidden_spend() {
+    let mut story = Story::forked(NINE, at(11.0));
+    story.reads(vec![spent("a", 9.5, 100.0), counted(10.0, 130.0)]);
+    story.fork_reads(vec![counted(12.0, 150.0)]);
+    let new = UsageCall { id: "total of haiku".into(), ..haiku(counted(13.0, 40.0)) };
+    assert_eq!(story.reads(vec![haiku(spent("b", 12.5, 30.0)), new]), 40.0);
+}
+
+#[test]
+fn a_count_two_sessions_report_is_booked_from_zero_by_one_of_them() {
+    for (seen, fork_seen, fork_books) in [
+        (NINE, NINE - HOUR, true),
+        (NINE, NINE, true),
+        (NINE + MINUTE, NINE, true),
+        (NINE, NINE + MINUTE, true),
+        (NINE, NINE + 1.1 * MINUTE, false),
+    ] {
+        let mut story = Story::forked(seen, fork_seen);
+        let booked = (story.fork_reads(vec![counted(10.0, 130.0)]), story.reads(vec![counted(10.0, 130.0)]));
+        let expected = if fork_books { (130.0, 0.0) } else { (0.0, 130.0) };
+        assert_eq!(booked, expected, "seen at {seen}, the one read first at {fork_seen}");
+    }
 }
 
 #[test]
