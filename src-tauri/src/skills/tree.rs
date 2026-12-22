@@ -48,6 +48,13 @@ impl Allowance {
         }
     }
 
+    /// What one skill of a view this large may take, its folder and SKILL.md
+    /// included: an eighth, so no one skill can crowd the others out of
+    /// theirs.
+    pub const fn one_skill(self) -> Self {
+        Self { entries: self.entries / 8, bytes: self.bytes / 8 }
+    }
+
     pub fn min(self, other: Self) -> Self {
         Self { entries: self.entries.min(other.entries), bytes: self.bytes.min(other.bytes) }
     }
@@ -56,10 +63,6 @@ impl Allowance {
 /// A whole staged view: exactly what one tree copy may carry, so a plugin's
 /// copy of the view is never refused for its size.
 pub(super) const VIEW_MAX: Allowance = Allowance { entries: COPY_MAX_ENTRIES, bytes: COPY_MAX_BYTES };
-
-/// One skill, its folder and SKILL.md included: an eighth of a view, so no one
-/// skill can crowd the others out of theirs.
-pub(super) const SKILL_MAX: Allowance = Allowance { entries: COPY_MAX_ENTRIES / 8, bytes: COPY_MAX_BYTES / 8 };
 
 /// The largest SKILL.md read: a skill's text, never a data file.
 pub(super) const SKILL_FILE_MAX_BYTES: u64 = 1024 * 1024;
@@ -427,7 +430,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    const PLENTY: Allowance = SKILL_MAX;
+    const PLENTY: Allowance = VIEW_MAX.one_skill();
 
     /// A skill folder `review` with a SKILL.md, inside a temp dir.
     fn skill() -> (tempfile::TempDir, PathBuf) {
