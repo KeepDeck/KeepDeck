@@ -29,12 +29,15 @@ enum Kind {
     Copy,
     Retry,
     Close,
+    Open,
     /// The path of the history's files handed over.
     Path,
 }
 
 /// The names the kinds are told under, in [`Kind`]'s order.
-const NAMES: [&str; 8] = ["pack", "write", "remove", "read", "copy", "retry", "close", "path"];
+const NAMES: [&str; 9] = [
+    "pack", "write", "remove", "read", "copy", "retry", "close", "open", "path",
+];
 
 static KINDS: [Clock; NAMES.len()] = [const { Clock::new() }; NAMES.len()];
 
@@ -48,6 +51,7 @@ pub(super) fn begin(event: &QueueEvent<Job>) -> Running<'static> {
         QueueEvent::Work(Job::Copy(_)) => Kind::Copy,
         QueueEvent::Work(Job::Retry(_)) => Kind::Retry,
         QueueEvent::Close(_) => Kind::Close,
+        QueueEvent::Open(_) => Kind::Open,
         QueueEvent::History(_) => Kind::Path,
     };
     KINDS[kind as usize].begin()

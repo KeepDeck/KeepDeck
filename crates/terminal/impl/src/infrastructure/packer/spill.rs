@@ -2,12 +2,12 @@
 //!
 //! The directory is created lazily on the first write, using the ready run
 //! path, and remains owned here for as long as its operations or held reads
-//! need it. A closed exact pair leaves a marker, so a late write for an old
-//! generation never creates its directory again. Closing is idempotent: it
-//! stops new work and asks the existing owner to close. When that is tried
-//! again, and when what is left is let be, the domain says ([`closing`]); a
-//! remainder that still cannot be closed stays owned and accounted here until
-//! instance cleanup, without any I/O on drop.
+//! need it. A pair is kept here only from its opening until nothing of it is
+//! left on the disk, and only one kept, and not closed, may write: a late write
+//! for an old generation finds none and never creates its directory again. When
+//! a closing is tried again, and when what is left is let be, the domain says
+//! ([`history_dir`]); a remainder that still cannot be closed stays owned and
+//! accounted here until instance cleanup, without any I/O on drop.
 //!
 //! After each operation the pair it touched publishes what its files take
 //! ([`Published`]), whether open, closing or retained, from its directory's
@@ -24,7 +24,7 @@ use keepdeck_vt::record::{self, PreparedSpill};
 use keepdeck_vt::{ReadJob, Reserve};
 
 use super::usage::{Published, Row};
-use crate::domain::closing::{self, Effect, Event, Outcome, Phase};
+use crate::domain::history_dir::{self, Effect, Event, Outcome, Phase};
 use crate::domain::packing::Sender;
 #[cfg(feature = "bench-window")]
 use crate::infrastructure::spill_file::trial;
@@ -33,7 +33,7 @@ use crate::infrastructure::spill_file::{
 };
 
 pub(super) struct SpillDirs {
-    entries: BTreeMap<Sender, Entry>,
+    pairs: BTreeMap<Sender, Pair>,
     /// Removal bookkeeping scoped to each still-open pair and cleared when
     /// that pair closes.
     removals: BTreeMap<Sender, Removals>,
@@ -53,39 +53,29 @@ struct Removals {
     confirmed: BTreeSet<(u64, u64, u64)>,
 }
 
-enum Entry {
-    Open(SpillDir),
-    Closing(Closing),
-    Closed,
-}
-
-/// A directory whose pair is closed, and which is not gone.
-struct Closing {
-    dir: SpillDir,
+/// One pair kept: where it stands, and its directory once a write made it.
+struct Pair {
     phase: Phase,
+    dir: Option<SpillDir>,
 }
 
-impl Closing {
-    fn on(&mut self, event: Event) {
-        if let Some(phase) = closing::update(&self.phase, event).state {
-            self.phase = phase;
-        }
+impl Pair {
+    /// Whether reads still hold records of its directory.
+    fn held(&self) -> bool {
+        self.dir.as_ref().is_some_and(SpillDir::has_holds)
     }
 
-    /// Carries out what its phase owes, until it owes nothing.
-    fn carry_out(&mut self) {
-        while let Some(Work::Run(Effect::Remove(attempt))) =
-            closing::work(&self.phase).into_iter().next()
-        {
-            let outcome = match self.dir.close() {
-                Ok(CloseOutcome::Closed) => Outcome::Gone,
-                // An error can still leave held reads behind; only the owner
-                // knows whether they are gone.
-                Ok(CloseOutcome::Held) | Err(_) => Outcome::Left {
-                    held: self.dir.has_holds(),
-                },
-            };
-            self.on(Event::Tried(attempt, outcome));
+    /// Its directory closed, and what came of it. With none made, no file is
+    /// looked at.
+    fn close_dir(&mut self) -> Outcome {
+        let Some(dir) = &mut self.dir else {
+            return Outcome::Gone;
+        };
+        match dir.close() {
+            Ok(CloseOutcome::Closed) => Outcome::Gone,
+            // An error can still leave held reads behind; only the owner knows
+            // whether they are gone.
+            Ok(CloseOutcome::Held) | Err(_) => Outcome::Left { held: self.held() },
         }
     }
 }
@@ -97,7 +87,7 @@ impl SpillDirs {
 
     pub(super) fn with_quota(quota: Arc<Quota>) -> Self {
         Self {
-            entries: BTreeMap::new(),
+            pairs: BTreeMap::new(),
             removals: BTreeMap::new(),
             quota,
             published: Arc::default(),
@@ -116,18 +106,15 @@ impl SpillDirs {
 
     /// `sender`'s row published as its directory counts it now.
     fn publish(&self, sender: Sender) {
-        let dir = match self.entries.get(&sender) {
-            Some(Entry::Open(dir)) => Some((false, false, dir)),
-            Some(Entry::Closing(closing)) => {
-                Some((true, closing.phase == Phase::Retained, &closing.dir))
-            }
-            Some(Entry::Closed) | None => None,
-        };
-        let row = dir
-            .map(|(leaving, retained, dir)| Row {
-                leaving,
-                retained,
-                usage: dir.usage(),
+        let row = self
+            .pairs
+            .get(&sender)
+            .and_then(|pair| {
+                Some(Row {
+                    leaving: pair.phase != Phase::Live,
+                    retained: pair.phase == Phase::Retained,
+                    usage: pair.dir.as_ref()?.usage(),
+                })
             })
             .filter(|row| row.usage.files > 0);
         self.published.set(sender, row);
@@ -139,8 +126,15 @@ impl SpillDirs {
         self.quota.used_bytes()
     }
 
+    /// `sender`'s terminal opens: its writes are taken from now on. Told once,
+    /// before any work of its. Its directory waits for the first write.
+    pub(super) fn open(&mut self, sender: Sender) {
+        self.hear(sender, Event::Opened);
+    }
+
     /// Writes `prepared` into `sender`'s directory, creating it on the first
-    /// write. A pair already closing or closed never opens again.
+    /// write. A pair not open, or closed since, is refused before the run path
+    /// is looked at.
     /// A leftover whose cleanup failed is already registered by the owner
     /// with its actual bytes (including zero); this worker also initiates
     /// its removal immediately instead of waiting for a separate request.
@@ -164,12 +158,15 @@ impl SpillDirs {
     ) -> Result<(), WriteError> {
         let reserve = prepared.reserve();
         self.clear_removal(sender, reserve);
-        if self.entries.contains_key(&sender) {
-            let result = match self.entries.get_mut(&sender) {
-                Some(Entry::Open(dir)) => dir.write(prepared),
-                Some(Entry::Closing(_)) | Some(Entry::Closed) => Err(WriteError::Closed),
-                None => unreachable!("the entry was just checked as present"),
-            };
+        let Some(Pair {
+            phase: Phase::Live,
+            dir: kept,
+        }) = self.pairs.get_mut(&sender)
+        else {
+            return self.after_write(sender, reserve, Err(WriteError::Closed));
+        };
+        if let Some(dir) = kept {
+            let result = dir.write(prepared);
             return self.after_write(sender, reserve, result);
         }
         let Some(root) = root else {
@@ -191,7 +188,7 @@ impl SpillDirs {
             }
         };
         let result = dir.write(prepared);
-        self.entries.insert(sender, Entry::Open(dir));
+        *kept = Some(dir);
         self.after_write(sender, reserve, result)
     }
 
@@ -236,8 +233,11 @@ impl SpillDirs {
     /// is called.
     #[allow(dead_code)]
     pub(super) fn take_read(&mut self, sender: Sender, job: ReadJob) -> Result<SpillRead, Error> {
-        match self.entries.get(&sender) {
-            Some(Entry::Open(dir)) => dir.take_read(job),
+        match self.pairs.get(&sender) {
+            Some(Pair {
+                phase: Phase::Live,
+                dir: Some(dir),
+            }) => dir.take_read(job),
             _ => Err(not_open()),
         }
     }
@@ -263,8 +263,11 @@ impl SpillDirs {
                 return Ok(Removal::Removed);
             }
         }
-        let result = match self.entries.get_mut(&sender) {
-            Some(Entry::Open(dir)) => dir.remove(reserve),
+        let result = match self.pairs.get_mut(&sender) {
+            Some(Pair {
+                phase: Phase::Live,
+                dir: Some(dir),
+            }) => dir.remove(reserve),
             _ => Err(not_open()),
         };
         match result {
@@ -316,33 +319,18 @@ impl SpillDirs {
                 state.confirmed.remove(&key);
             }
         }
-        self.close_on(sender, |held| Event::Released { held });
+        self.leaving_hears(sender, |held| Event::Released { held });
         // A removal the read left to its end may have come now.
         self.publish(sender);
     }
 
     /// Stops new work for `sender` and closes its directory. Removal
-    /// confirmations belong to the pair and are cleared here. A pair that
-    /// was never written becomes a closed marker without touching the
-    /// filesystem.
+    /// confirmations belong to the pair and are cleared here. A pair of which
+    /// nothing is left is forgotten; one that was never written, without
+    /// touching the filesystem.
     pub(super) fn close(&mut self, sender: Sender) {
         self.removals.remove(&sender);
-        match self.entries.get(&sender) {
-            None => {
-                self.entries.insert(sender, Entry::Closed);
-            }
-            Some(Entry::Open(_)) => {
-                let Some(Entry::Open(dir)) = self.entries.remove(&sender) else {
-                    unreachable!("the entry was just matched as open")
-                };
-                let phase = Phase::begun();
-                self.entries
-                    .insert(sender, Entry::Closing(Closing { dir, phase }));
-                self.carry_out(sender);
-            }
-            Some(Entry::Closing(_)) => self.close_on(sender, |held| Event::Released { held }),
-            Some(Entry::Closed) => {}
-        }
+        self.hear(sender, Event::Closed);
         self.publish(sender);
     }
 
@@ -352,46 +340,64 @@ impl SpillDirs {
     /// still to go stay with their feeder, which asks again itself. Each
     /// pair touched publishes what remains after.
     pub(super) fn retry(&mut self) {
-        let senders: Vec<Sender> = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| !matches!(entry, Entry::Closed))
-            .map(|(sender, _)| *sender)
-            .collect();
+        let senders: Vec<Sender> = self.pairs.keys().copied().collect();
         for sender in senders {
-            match self.entries.get(&sender) {
-                Some(Entry::Open(dir)) => {
-                    for reserve in dir.leftovers() {
+            match self.pairs.get(&sender) {
+                Some(Pair {
+                    phase: Phase::Live,
+                    dir,
+                }) => {
+                    for reserve in dir.as_ref().map(SpillDir::leftovers).unwrap_or_default() {
                         let _ = self.remove_record(sender, reserve);
                     }
                 }
-                Some(Entry::Closing(_)) => {
-                    self.close_on(sender, |held| Event::Cleaned { held });
-                }
-                Some(Entry::Closed) | None => continue,
+                _ => self.leaving_hears(sender, |held| Event::Cleaned { held }),
             }
             self.publish(sender);
         }
     }
 
-    /// `sender`'s closing, if it is under way, hears `event`, told whether
-    /// reads hold its directory, and does what it then owes.
-    fn close_on(&mut self, sender: Sender, event: impl FnOnce(bool) -> Event) {
-        if let Some(Entry::Closing(closing)) = self.entries.get_mut(&sender) {
-            closing.on(event(closing.dir.has_holds()));
-        }
-        self.carry_out(sender);
+    /// `sender`'s pair, if it is leaving, hears `event`, told whether reads
+    /// hold its directory. A live one waits for no read, so its records are
+    /// not looked through.
+    fn leaving_hears(&mut self, sender: Sender, event: impl FnOnce(bool) -> Event) {
+        let held = match self.pairs.get(&sender) {
+            None
+            | Some(Pair {
+                phase: Phase::Live, ..
+            }) => return,
+            Some(pair) => pair.held(),
+        };
+        self.hear(sender, event(held));
     }
 
-    /// What `sender`'s closing owes done; a directory that is gone leaves the
-    /// closed marker.
-    fn carry_out(&mut self, sender: Sender) {
-        let Some(Entry::Closing(closing)) = self.entries.get_mut(&sender) else {
-            return;
-        };
-        closing.carry_out();
-        if closing.phase == Phase::Gone {
-            self.entries.insert(sender, Entry::Closed);
+    /// `sender`'s pair hears `event`, and what it then owes is done, until it
+    /// owes nothing. One the domain keeps nothing of leaves the map.
+    fn hear(&mut self, sender: Sender, event: Event) {
+        let mut heard = Some(event);
+        while let Some(event) = heard {
+            let phase = self.pairs.get(&sender).map(|pair| pair.phase);
+            match history_dir::update(&phase, event).state {
+                Some(Some(phase)) => {
+                    let kept = self.pairs.entry(sender);
+                    kept.or_insert(Pair { phase, dir: None }).phase = phase;
+                }
+                Some(None) => {
+                    self.pairs.remove(&sender);
+                }
+                None => {}
+            }
+            heard = self.carry_out(sender);
+        }
+    }
+
+    /// The attempt `sender`'s pair owes made, if it owes one, and what came of
+    /// it.
+    fn carry_out(&mut self, sender: Sender) -> Option<Event> {
+        let pair = self.pairs.get_mut(&sender)?;
+        match history_dir::work(&Some(pair.phase)).into_iter().next()? {
+            Work::Run(Effect::Remove(attempt)) => Some(Event::Tried(attempt, pair.close_dir())),
+            Work::After(..) => None,
         }
     }
 

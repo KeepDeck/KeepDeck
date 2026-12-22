@@ -273,6 +273,7 @@ impl Worker {
                         self.history = Some(path);
                     }
                 }
+                QueueEvent::Open(sender) => self.spill.open(sender),
                 QueueEvent::Close(sender) => {
                     self.waiting.remove(&sender);
                     self.freeing(Some(sender), |worker| worker.spill.close(sender));
@@ -586,17 +587,23 @@ impl Packer {
         self.history_ready.load(Ordering::Acquire)
     }
 
-    /// Registers the wake address for the exact live sender pair. A wake
-    /// whose send fails withdraws that sender's waiting request.
+    /// Registers the exact sender pair of a terminal that opens, before any
+    /// work of its: the worker writes for no other. Its wake address goes to
+    /// the budget; a wake whose send fails withdraws that sender's waiting
+    /// request.
     pub(crate) fn register(
         &self,
         sender: PackingSender,
         wake: impl Fn(Kind) -> bool + Send + 'static,
     ) {
+        self.queue.open_session(sender);
         self.budget.register(sender, wake);
     }
 
+    /// Takes the registration back, the terminal's feeder not started: with
+    /// none to say it is gone ([`Packer::gone`]), its session is closed here.
     pub(crate) fn unregister(&self, sender: PackingSender) {
+        self.queue.close_session(sender);
         self.budget.unregister(sender);
     }
 

@@ -23,6 +23,10 @@
 //! A session close is likewise side state beside the queues: exact sender
 //! pairs are coalesced and delivered ahead of data and history, so a full
 //! budget or a waiting job cannot delay stopping a session's spill work.
+//!
+//! A session's opening is side state too, delivered ahead of its close and of
+//! everything else: told before any work of the session is queued, it reaches
+//! the worker before all of it.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -62,10 +66,11 @@ enum HistorySlot {
 }
 
 /// What the worker receives from the queue: admitted work, the one-shot
-/// ready history path, or an exact sender whose session is closing.
+/// ready history path, or an exact sender whose session opens or is closing.
 pub(super) enum QueueEvent<T> {
     Work(T),
     History(PathBuf),
+    Open(Sender),
     Close(Sender),
 }
 
@@ -77,6 +82,8 @@ struct Gate<T> {
     /// No more items will be accepted; accepted items still drain first.
     closed: bool,
     history: HistorySlot,
+    /// Exact sender pairs whose opening has not reached the worker yet.
+    opening: BTreeSet<Sender>,
     /// Exact sender pairs whose closing has not reached the worker yet.
     closing: BTreeSet<Sender>,
 }
@@ -92,6 +99,7 @@ impl<T> Gate<T> {
                 Some(path) => HistorySlot::Published(path),
                 None => HistorySlot::Unpublished,
             },
+            opening: BTreeSet::new(),
             closing: BTreeSet::new(),
         }
     }
@@ -206,6 +214,16 @@ impl<T> Queue<T> {
         true
     }
 
+    /// Tells of one exact sender's opening, before any work of its is queued,
+    /// and wakes a sleeping worker. After `close` it is told to nobody: no
+    /// work is taken then either.
+    pub(super) fn open_session(&self, sender: Sender) {
+        let mut gate = lock(&self.gate);
+        if !gate.closed && gate.opening.insert(sender) {
+            self.wake_if_sleeping(&mut gate);
+        }
+    }
+
     /// Coalesces one exact sender for closing and wakes a sleeping worker.
     /// Returns false only after `close`; an already waiting sender stays one
     /// entry and keeps its place.
@@ -287,7 +305,7 @@ impl<T> Queue<T> {
         entry.map(|entry| entry.item)
     }
 
-    /// The next closing sender, one-shot ready history path, or admitted
+    /// The next opening sender, closing sender, one-shot ready history path, or admitted
     /// item, waiting without polling while none is present. A closed queue
     /// with no pending control or items returns `None`; accepted items are
     /// always drained first. The lock is released before the result is
@@ -295,6 +313,10 @@ impl<T> Queue<T> {
     pub(super) fn pop(&self) -> Option<QueueEvent<T>> {
         let mut gate = lock(&self.gate);
         loop {
+            if let Some(sender) = gate.opening.pop_first() {
+                gate.sleeping = false;
+                return Some(QueueEvent::Open(sender));
+            }
             if let Some(sender) = gate.closing.pop_first() {
                 gate.sleeping = false;
                 return Some(QueueEvent::Close(sender));
@@ -336,3 +358,6 @@ impl<T> Queue<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

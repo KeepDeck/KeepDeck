@@ -28,15 +28,14 @@ fn reserve(id: u64) -> Reserve {
 fn opened(root: &TemporaryDir) -> (SpillDirs, Arc<Quota>) {
     let (dir, quota) = under_quota(root, reserve(0));
     let mut dirs = SpillDirs::with_quota(Arc::clone(&quota));
-    dirs.entries.insert(SENDER, Entry::Open(dir));
+    dirs.open(SENDER);
+    dirs.pairs.get_mut(&SENDER).expect("the pair is open").dir = Some(dir);
     (dirs, quota)
 }
 
 fn dir(dirs: &SpillDirs) -> &SpillDir {
-    match dirs.entries.get(&SENDER) {
-        Some(Entry::Open(dir)) => dir,
-        _ => panic!("the directory is open"),
-    }
+    let pair = dirs.pairs.get(&SENDER).expect("the pair is kept");
+    pair.dir.as_ref().expect("its directory is made")
 }
 
 /// How many removals are remembered of [`SENDER`]'s: to be confirmed, and
@@ -133,7 +132,7 @@ fn a_removal_that_waited_for_a_read_is_confirmed_to_its_one_repeat() {
     // A close takes what was still to be repeated with it.
     removed_after_a_read(&mut dirs, 2);
     dirs.close(SENDER);
-    assert!(matches!(dirs.entries.get(&SENDER), Some(Entry::Closed)));
+    assert!(dirs.pairs.is_empty());
     assert_eq!(remembered(&dirs), (0, 0));
     match dirs.remove(SENDER, reserve(2)) {
         Err(Error::Io(error)) => assert_eq!(error.kind(), io::ErrorKind::NotConnected),
@@ -171,7 +170,7 @@ fn a_close_that_failed_under_a_read_is_tried_again_once_the_read_ends() {
     let outcome = read.read();
     assert!(outcome.read.is_ok(), "the held record is read");
     dirs.operation_done(SENDER, reserve(2), &outcome.removal);
-    assert!(matches!(dirs.entries.get(&SENDER), Some(Entry::Closed)));
+    assert!(dirs.pairs.is_empty(), "nothing is kept of the pair");
     assert_eq!(left(&dirs), None);
     assert_eq!(quota.used_bytes(), OTHERS);
 }
@@ -189,7 +188,68 @@ fn files_a_close_left_twice_go_only_with_a_clean_up() {
     assert_eq!(left(&dirs), Some((true, 1)), "a clean-up failed");
 
     dirs.retry();
-    assert!(matches!(dirs.entries.get(&SENDER), Some(Entry::Closed)));
+    assert!(dirs.pairs.is_empty(), "nothing is kept of the pair");
     assert_eq!(left(&dirs), None);
     assert_eq!(quota.used_bytes(), OTHERS);
+}
+
+/// What a write of the record `id` for [`SENDER`] comes to, with the run path
+/// `root` or none yet.
+fn write_to(dirs: &mut SpillDirs, root: Option<&Path>, id: u64) -> Result<(), WriteError> {
+    with_prepared(emulator_with_packed_block(0), reserve(id), |prepared| {
+        dirs.write(root, SENDER, prepared)
+    })
+}
+
+/// Whether anything was made under the run path.
+fn untouched(root: &TemporaryDir) -> bool {
+    std::fs::read_dir(&root.0).expect("the run path").next().is_none()
+}
+
+/// One pair after another, closed with nothing written, with no run path yet
+/// and with a record written: none is kept, nor anything of it counted. The
+/// same pair stands for each of them.
+#[test]
+fn a_pair_closed_with_nothing_left_is_forgotten() {
+    let root = TemporaryDir::new();
+    let mut dirs = SpillDirs::new();
+    dirs.open(SENDER);
+    dirs.close(SENDER);
+    assert!(dirs.pairs.is_empty(), "nothing written");
+
+    dirs.open(SENDER);
+    match write_to(&mut dirs, None, 1) {
+        Err(WriteError::Refused(_)) => {}
+        other => panic!("an open pair waits for the run path: {other:?}"),
+    }
+    dirs.close(SENDER);
+    assert!(dirs.pairs.is_empty(), "no run path yet");
+    assert!(untouched(&root));
+
+    dirs.open(SENDER);
+    write_to(&mut dirs, Some(&root.0), 2).expect("the record written");
+    assert_eq!(dir(&dirs).files(), 1);
+    dirs.close(SENDER);
+    assert!(dirs.pairs.is_empty(), "its directory removed");
+    assert!(untouched(&root));
+    assert_eq!(left(&dirs), None);
+    assert_eq!(dirs.used_bytes(), 0);
+}
+
+#[test]
+fn a_write_of_a_pair_never_opened_or_closed_since_is_refused_with_a_run_path_or_none() {
+    let root = TemporaryDir::new();
+    let mut dirs = SpillDirs::new();
+    for closed in [false, true] {
+        if closed {
+            dirs.open(SENDER);
+            dirs.close(SENDER);
+        }
+        for path in [None, Some(root.0.as_path())] {
+            let refused = write_to(&mut dirs, path, 1);
+            assert!(matches!(refused, Err(WriteError::Closed)), "{closed}: {refused:?}");
+        }
+    }
+    assert!(dirs.pairs.is_empty());
+    assert!(untouched(&root), "no directory is made");
 }
