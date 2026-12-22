@@ -74,10 +74,12 @@ pub fn moment(now: i64, zone: &Zone) -> Option<Moment> {
 }
 
 impl Moment {
-    /// When it is worth another look.
-    fn again(&self) -> Duration {
-        let until = [LOOK, self.next_monday - self.now, self.monday_began + DAY_MS - self.now];
-        Duration::from_millis(until.into_iter().filter(|ms| *ms > 0).min().unwrap_or(LOOK).unsigned_abs())
+    /// When it is worth another look: at the ends of the wait among others,
+    /// for a clock may be set a little back in between.
+    fn again(&self, due: Option<&Due>) -> Duration {
+        let ends = [Some(self.next_monday), Some(self.monday_began + DAY_MS), due.map(|due| due.since + HOUR_MS)];
+        let until = ends.into_iter().flatten().map(|end| end - self.now).filter(|ms| *ms > 0);
+        Duration::from_millis(until.fold(LOOK, i64::min).unsigned_abs())
     }
 }
 
@@ -416,7 +418,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     let Clock { look, is_read, at } = &state.clock;
     owed = match is_read {
         false => owed.run(Effect::ReadClock { look: *look }),
-        true => owed.after(at.map_or(Duration::from_millis(LOOK.unsigned_abs()), |at| at.again()), Event::LookAgain(*look)),
+        true => owed.after(at.map_or(Duration::from_millis(LOOK.unsigned_abs()), |at| at.again(state.due.as_ref())), Event::LookAgain(*look)),
     };
     if let Some((ticket, making)) = state.making.doing() {
         owed = owed.run(Effect::Make { ticket, week: making.week });

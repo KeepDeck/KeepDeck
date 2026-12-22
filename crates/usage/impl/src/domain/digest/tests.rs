@@ -320,6 +320,20 @@ fn an_app_started_later_in_the_week_waits_an_hour() {
     assert_eq!(run.heard(), [(day(14), Some(3.0), true)]);
 }
 
+/// As the time service of a computer does it.
+#[test]
+fn a_clock_set_back_a_little_does_not_make_the_hour_two() {
+    let mut run = Run::at(at(24, 15, 20), Read::Held(filed(7)));
+    run.delayed = true;
+    run.start().pass(59 * MINUTE);
+    run.now -= 1;
+    run.timers.iter_mut().for_each(|(_, _, due)| *due -= 1);
+    run.pass(MINUTE);
+    assert_eq!(run.heard(), []);
+    run.pass(1);
+    assert_eq!(run.heard(), [(day(14), Some(3.0), true)]);
+}
+
 #[test]
 fn entries_set_aside_are_not_waited_for_and_are_said_to_be_missing() {
     let mut run = monday();
@@ -502,5 +516,5 @@ fn a_week_is_as_long_as_the_reader_s_calendar_has_it() {
     let moment = moment(now, &berlin).unwrap();
     assert_eq!(moment.monday, Day::new(2026, 10, 19).unwrap());
     assert_eq!((moment.next_monday - moment.monday_began, moment.next_monday - now), (7 * DAY_MS + HOUR_MS, 30 * MINUTE));
-    assert_eq!(moment.again(), Duration::from_secs(30 * 60));
+    assert_eq!(moment.again(None), Duration::from_secs(30 * 60));
 }
