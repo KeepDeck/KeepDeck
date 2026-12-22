@@ -49,6 +49,7 @@ import {
   statusTone,
   type StatusTone,
   statusInSentence,
+  teamNameIn,
 } from "./words";
 
 /** A status the person may pick — where the task stands, and every rung
@@ -136,10 +137,9 @@ export interface TaskDetailView {
   parent: ParentPickerView | null;
   /** An epic's tasks, or null for work. */
   epic: EpicSectionView | null;
-  /** Each blocker with where it stands; a resolved one (done, cancelled,
-   * gone) holds nothing and is struck through. */
-  /** What it waits on, each a door to that task. A row's sign tells of the
-   * same blockers without their titles. */
+  /** What it waits on, each a door to that task. A resolved one holds
+   * nothing, and its key is struck. A row's sign tells of the same blockers
+   * without their titles. */
   blockers: (Omit<BlockerChip, "text"> & { title: string; ring: StatusRingProps; removeLabel: string })[];
   blockersEmpty: string | null;
   unblocks: { id: string; title: string }[];
@@ -441,7 +441,7 @@ export function taskDetailViewOf(
         case "assignee":
           return assigneePick(task.id, task.assignee, roster, board, {
             id: task.teamId,
-            name: teams.find((team) => team.id === task.teamId)?.name ?? task.teamId,
+            name: teamNameIn(teams, task.teamId),
           });
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);

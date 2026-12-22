@@ -65,7 +65,7 @@ import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boar
 import { addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { assigneeOf, newTaskOf, pickedOrNone, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
-import { savingBanner } from "../../presentation/tasks/words";
+import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
 import {
@@ -321,7 +321,7 @@ export function useBoardDialog(
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
-  const teamName = (id: string) => teams.find((team) => team.id === id)?.name ?? id;
+  const teamName = (id: string) => teamNameIn(teams, id);
   const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic, knownArtifacts) : null;
   /** What the task in the form could wait on, under the epic picked for it;
    * null when the board would not say: why it cannot be read stands in the

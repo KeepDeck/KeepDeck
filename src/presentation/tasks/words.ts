@@ -75,6 +75,12 @@ export function shownName(name: string, person: string): string {
   return name === person ? YOU : name;
 }
 
+/** A team as the person reads it: by its name, or by its id once the deck
+ * has it no more. */
+export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string): string {
+  return teams.find((team) => team.id === teamId)?.name ?? teamId;
+}
+
 /** Who made a change, as the person reads it: themselves as "you", a role
  * by its address. */
 export function authorName(by: LogAuthor): string {

@@ -6,9 +6,10 @@
  * slot per task — a task that flaps holds one line in the center, not a
  * column.
  */
-import { findTeam, type Workspace } from "../../domain/deck";
+import { teamsOf, type Workspace } from "../../domain/deck";
 import { announcementsOf } from "../../presentation/tasks/announcements";
 import type { HeldBoard, Landed } from "../../presentation/tasks/boardView";
+import { teamNameIn } from "../../presentation/tasks/words";
 import { notify } from "../notificationCenter";
 
 export interface TaskProducerDeps {
@@ -20,7 +21,7 @@ export function announceLanded(landed: Landed, board: HeldBoard | null, deps: Ta
   const workspace = deps.workspaces().find((candidate) => candidate.id === landed.ws);
   // No workspace, no board to open on a click: say nothing.
   if (!workspace) return;
-  const teamName = (teamId: string) => findTeam(workspace, teamId)?.name ?? teamId;
+  const teamName = (teamId: string) => teamNameIn(teamsOf(workspace), teamId);
   for (const announcement of announcementsOf(landed, board, teamName)) {
     notify({
       ...announcement.words,

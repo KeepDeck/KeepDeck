@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { taskRefOf } from "./taskRef";
-import { statusRing } from "./taskRowView";
+import { statusMark } from "./taskRowView";
 
 const TEAMS = [
   { id: "team-1", name: "api" },
@@ -14,7 +14,7 @@ const refOf = (key: string) => taskRefOf(key, open, board, TEAMS);
 describe("taskRefOf — a key in a text of the open card", () => {
   it("is a door to a task of the board, with where it stands and with whom", () => {
     const ref = refOf("task-4");
-    expect(ref).toMatchObject({ id: "task-4", ring: statusRing("blocked"), facts: "Blocked · impl-1" });
+    expect(ref).toMatchObject({ id: "task-4", ring: statusMark("blocked"), facts: "Blocked · impl-1" });
     expect(ref?.label).toBe(`task-4 · Blocked · impl-1 · ${ref?.title}`);
   });
 
