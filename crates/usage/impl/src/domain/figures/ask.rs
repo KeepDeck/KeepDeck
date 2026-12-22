@@ -21,6 +21,8 @@ pub enum Question {
     Groups { by: By, span: Period, scope: Option<Identity>, measure: Measure, list: List },
     /// Step by step, a quiet one too.
     Timeline { step: Step, span: Period, scope: Option<Identity>, measure: Measure },
+    /// By weekday and by hour of the day, and the day with the most.
+    Rhythm { span: Period, measure: Measure },
     /// Every workspace to choose from.
     Menu { span: Period, measure: Measure },
 }
@@ -115,6 +117,7 @@ pub enum Found {
     Totals { sum: Sum, comparison: Option<Comparison> },
     Groups { groups: Vec<Group>, rest: Option<Rest> },
     Timeline { steps: Vec<StepSum> },
+    Rhythm(Rhythm),
     /// `sum` is that of all of them together.
     Menu { workspaces: Vec<MenuLine>, sum: Sum },
 }
@@ -198,6 +201,26 @@ pub struct AgentAmount {
     pub agent: String,
     /// None in money when none of it has a known price.
     pub amount: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRhythm")]
+pub struct Rhythm {
+    /// Seven, from Monday. One still to come is there and holds nothing.
+    pub weekdays: Vec<Sum>,
+    /// Twenty-four, as the clock shows them: one shown twice is one.
+    pub hours: Vec<Sum>,
+    /// None when no day has an amount.
+    pub busiest: Option<BusiestDay>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageBusiestDay")]
+pub struct BusiestDay {
+    pub day: Date,
+    pub sum: Sum,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]

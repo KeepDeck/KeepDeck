@@ -9,6 +9,7 @@
 //! - [`compare`] — whether two sums can be compared, and how they do;
 //! - [`groups`] — by what it was spent on or by whom;
 //! - [`timeline`] — step by step;
+//! - [`rhythm`] — by weekday and by hour of the day;
 //! - [`answer`] — the questions answered;
 //! - [`state`] — the one state of the ledger all of it is worked out from.
 
@@ -16,6 +17,7 @@ pub mod answer;
 pub mod ask;
 pub mod compare;
 pub mod groups;
+pub mod rhythm;
 pub mod spans;
 pub mod state;
 pub mod sums;

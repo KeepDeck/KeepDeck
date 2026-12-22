@@ -59,6 +59,10 @@ pub enum Measure {
     Tokens,
 }
 
+/// A dollar is told apart to so many parts when amounts are ranked: adding
+/// money up in another order changes its last digits.
+const PARTS_OF_A_DOLLAR: f64 = 1e6;
+
 /// One class of tokens in a sum.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -160,6 +164,15 @@ impl<'a> Tally<'a> {
         match measure {
             Measure::Spend => self.all().cost_usd,
             Measure::Tokens => Some(self.tokens()),
+        }
+    }
+
+    /// Its amount for telling which of two is larger, never to be shown.
+    pub fn rank(&self, measure: Measure) -> f64 {
+        let amount = self.amount(measure).unwrap_or(0.0);
+        match measure {
+            Measure::Spend => (amount * PARTS_OF_A_DOLLAR).round(),
+            Measure::Tokens => amount,
         }
     }
 

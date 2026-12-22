@@ -9,6 +9,7 @@ use super::ask::{Answer, By, Found, Question, Reply, Step, UsedWorkspace, WeekAs
 use super::compare::compare;
 use super::groups::Grouping;
 use super::spans::{holds_until, spans, week, Date, Period, Span, Spans};
+use super::rhythm::rhythm;
 use super::state::Figures;
 use super::sums::{Entry, Tally};
 use super::timeline::timeline;
@@ -46,7 +47,7 @@ impl<'a> Asked<'a> {
     fn new(figures: &'a Figures, question: &'a Question, now: i64, zone: &'a Zone) -> Option<Asked<'a>> {
         let (period, scope) = match question {
             Question::Totals { span, scope, .. } | Question::Groups { span, scope, .. } | Question::Timeline { span, scope, .. } => (*span, scope.as_ref()),
-            Question::Menu { span, .. } => (*span, None),
+            Question::Rhythm { span, .. } | Question::Menu { span, .. } => (*span, None),
         };
         // Everything there is of a workspace begins with its own first row.
         let began = in_scope(&figures.rows, scope).next().map(|row| row.at);
@@ -93,6 +94,7 @@ impl<'a> Asked<'a> {
             Question::Timeline { step, measure, .. } => {
                 Found::Timeline { steps: timeline(*step, current, *measure, self.rows(current), self.zone)? }
             }
+            Question::Rhythm { measure, .. } => Found::Rhythm(rhythm(*measure, self.rows(current), self.zone)?),
             Question::Menu { measure, .. } => {
                 let grouping = self.grouping(By::Workspace, groupings);
                 let workspaces = grouping.menu(*measure, |identity| self.workspace(identity))?;
@@ -287,6 +289,15 @@ mod tests {
         assert_eq!(told(&[used(at(21, 0, 0), 1.0)], None).2, None);
         assert_eq!(told(&[used(at(21, 0, 0) - 1, 1.0)], None).2, Some(date(14)));
         assert_eq!(asked(&figures(rows.to_vec()), totals(WEEK, None)).week, None, "seven days are no week of the calendar");
+    }
+
+    #[test]
+    fn the_rhythm_is_that_of_the_week_asked_for() {
+        let figures = figures(vec![used(at(20, 9, 0), 9.0), workspace("ws-b", used(at(21, 9, 0), 1.0)), used(at(22, 9, 0), 2.0), used(at(23, 9, 0), 9.0)]);
+        let answer = asked(&figures, Question::Rhythm { span: this_week(), measure: Measure::Tokens });
+        let Found::Rhythm(rhythm) = answer.found else { panic!() };
+        assert_eq!(rhythm.weekdays.iter().map(|sum| sum.tokens).collect::<Vec<_>>(), [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!((rhythm.hours[9].tokens, rhythm.busiest.map(|busiest| busiest.day)), (3.0, Some(date(22))));
     }
 
     #[test]

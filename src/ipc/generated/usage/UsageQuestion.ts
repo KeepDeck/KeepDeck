@@ -9,4 +9,4 @@ import type { WorkspaceIdentity } from "./WorkspaceIdentity";
 /**
  * `scope` is the workspace whose usage alone counts; none for all of them.
  */
-export type UsageQuestion = { "kind": "totals", span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, compare: boolean, } | { "kind": "groups", by: UsageGrouping, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, list: UsageList, } | { "kind": "timeline", step: UsageStepLength, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, } | { "kind": "menu", span: UsagePeriod, measure: UsageMeasure, };
+export type UsageQuestion = { "kind": "totals", span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, compare: boolean, } | { "kind": "groups", by: UsageGrouping, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, list: UsageList, } | { "kind": "timeline", step: UsageStepLength, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, } | { "kind": "rhythm", span: UsagePeriod, measure: UsageMeasure, } | { "kind": "menu", span: UsagePeriod, measure: UsageMeasure, };

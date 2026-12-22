@@ -11,9 +11,6 @@ use super::ask::{By, Group, GroupOf, List, MenuLine, Rest, UsedWorkspace};
 use super::sums::{Entry, Measure, Tally};
 use crate::domain::places::Identity;
 
-/// A dollar is told apart to so many parts.
-const PARTS_OF_A_DOLLAR: f64 = 1e6;
-
 /// What the rows of a group have in common.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'a> {
@@ -105,14 +102,7 @@ impl<'a> Grouping<'a> {
     }
 
     fn ranked(&self, measure: Measure) -> Vec<(Key<'a>, &Held<'a>)> {
-        let rank = |held: &Held| {
-            let amount = held.tally.amount(measure).unwrap_or(0.0);
-            let amount = match measure {
-                Measure::Spend => (amount * PARTS_OF_A_DOLLAR).round(),
-                Measure::Tokens => amount,
-            };
-            (amount, held.tally.all().tokens)
-        };
+        let rank = |held: &Held| (held.tally.rank(measure), held.tally.all().tokens);
         // By key to begin with, which a stable sort keeps among equals.
         let mut ranked: Vec<_> = self.groups.iter().map(|(key, held)| (rank(held), (*key, held))).collect();
         ranked.sort_by(|(a, _), (b, _)| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));

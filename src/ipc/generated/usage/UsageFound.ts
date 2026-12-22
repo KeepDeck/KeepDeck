@@ -3,7 +3,8 @@ import type { UsageComparison } from "./UsageComparison";
 import type { UsageGroup } from "./UsageGroup";
 import type { UsageMenuLine } from "./UsageMenuLine";
 import type { UsageRest } from "./UsageRest";
+import type { UsageRhythm } from "./UsageRhythm";
 import type { UsageStep } from "./UsageStep";
 import type { UsageSum } from "./UsageSum";
 
-export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };
+export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };
