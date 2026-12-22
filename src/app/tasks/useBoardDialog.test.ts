@@ -235,9 +235,8 @@ describe("the board dialog over the feed", () => {
     await settle();
     expect(intents[0]?.op).toMatchObject({ kind: "duplicate", id: "task-1" });
     expect(focus).toEqual(on("task-9"));
-    await act(async () => {
-      await dialog().create({ ...emptyDraft("normal"), title: "Ship it" });
-    });
+    act(() => dialog().create({ ...emptyDraft("normal"), title: "Ship it" }));
+    await settle();
     expect(intents[1]?.op).toMatchObject({
       kind: "create",
       task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },

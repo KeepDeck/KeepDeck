@@ -1,8 +1,50 @@
 import { describe, expect, it } from "vitest";
-import { newTaskFormViewOf } from "./newTaskFormView";
+import type { Measure } from "../../ipc/generated/tasks/Measure";
+import { formNow, newTaskFormViewOf } from "./newTaskFormView";
 import { heldAt } from "./published.test-support";
 
 const ROSTER = ["lead", "impl-1", "impl-2"];
+
+describe("what the form shows for its draft now", () => {
+  const measured = (kept: number, problem: Measure["problem"] = null): Measure => ({ kept, cap: 120, problem });
+  const BLANK = measured(0, { kind: "blank", field: "title" });
+  const LONG = measured(130, { kind: "field-cap", field: "title", length: 130, max: 120 });
+  const now = (form: Partial<Parameters<typeof formNow>[0]>) =>
+    formNow({ draft: { kind: "task" }, underEpic: ["task"], title: measured(7), body: measured(0), titleTouched: true, sending: false, ...form });
+
+  it("untouched and empty: Create waits, and nothing complains yet", () => {
+    expect(now({ title: BLANK, titleTouched: false })).toMatchObject({ canCreate: false, titleProblem: null, titleCount: { text: "0/120" } });
+  });
+
+  it("typed and empty again, or over the limit: Create waits, and the title says why", () => {
+    expect(now({ title: BLANK })).toMatchObject({ canCreate: false, titleProblem: { text: "title must not be blank", className: "tasks__field-problem" } });
+    const long = now({ title: LONG });
+    expect(long).toMatchObject({ canCreate: false, titleCount: { text: "130/120", className: "tasks__count tasks__count--over" } });
+    expect(long.titleProblem?.text).toBe("title is 130 characters — at most 120; shorten it by 10");
+  });
+
+  it("creates once both are measured with no problem, never before", () => {
+    expect(now({})).toEqual({
+      titleCount: { text: "7/120", className: "tasks__count" },
+      titleProblem: null,
+      bodyCount: { text: "0/120", className: "tasks__count" },
+      epicShown: true,
+      canCreate: true,
+      busy: false,
+    });
+    expect(now({ title: null })).toMatchObject({ canCreate: false, titleCount: null, titleProblem: null });
+    expect(now({ body: null })).toMatchObject({ canCreate: false, bodyCount: null });
+    expect(now({ body: LONG }).canCreate).toBe(false);
+  });
+
+  it("is busy while the task is on its way", () => {
+    expect(now({ sending: true })).toMatchObject({ canCreate: false, busy: true });
+  });
+
+  it("asks for an epic only for a kind that goes under one", () => {
+    expect(now({ draft: { kind: "epic" } }).epicShown).toBe(false);
+  });
+});
 
 describe("the new-task form over what the board publishes", () => {
   it("offers the board's kinds, priorities and start statuses, and the epics it says new work may go under", () => {

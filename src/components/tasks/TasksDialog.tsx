@@ -92,7 +92,8 @@ function WorkspaceBoard({
       key={board.form.draft.parent}
       view={board.form}
       measure={board.measure}
-      onCreate={(draft) => void board.create(draft)}
+      onCreate={board.create}
+      creating={board.creating}
       onCancel={board.cancelCompose}
     />
   ) : view.panel === "detail" && board.detail ? (

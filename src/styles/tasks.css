@@ -1140,6 +1140,25 @@
   margin-bottom: 0;
 }
 
+/* What is wrong with the field's text, and its count at the line's end. */
+.tasks__field-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tasks__field-foot > .tasks__count {
+  flex: none;
+  margin-left: auto;
+}
+
+.tasks__field-problem {
+  min-width: 0;
+  color: var(--kd-err-strong);
+  font-size: var(--kd-font-small);
+  overflow-wrap: break-word;
+}
+
 .tasks__count {
   align-self: flex-end;
   color: var(--kd-text-3);

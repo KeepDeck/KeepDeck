@@ -523,6 +523,65 @@ describe("TasksDialog", () => {
     expect(text()).toContain("by you");
   });
 
+  it("two presses of Create make one task, and a refusal frees the button for another", async () => {
+    const held = heldIntent({ kind: "refused", refusal: { kind: "not-on-team" } });
+    const rig = boardRig({ intent: held.intent });
+    await shown(shownAt(1, 7), rig);
+    act(() => button("+ Task").click());
+    typeInto(present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field"), "Review the brief");
+    await flush();
+    act(() => {
+      button("Create task").click();
+      button("Create task").click();
+    });
+    expect(button("Create task").disabled).toBe(true);
+    expect(document.querySelector('aside[aria-label="New task"]')?.getAttribute("aria-busy")).toBe("true");
+    act(() => button("Create task").click());
+    expect(rig.intents).toHaveLength(1);
+    held.release();
+    await flush();
+    await flush();
+    // Refused: the form stands as it was typed, and may be sent again.
+    expect(text()).toContain("another team's board");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Title"]')?.value).toBe("Review the brief");
+    expect(button("Create task").disabled).toBe(false);
+    act(() => button("Create task").click());
+    expect(rig.intents).toHaveLength(2);
+    await flush();
+  });
+
+  it("says what is wrong with a title only once the board measured what was typed", async () => {
+    const answers: (() => void)[] = [];
+    const rig = boardRig({
+      measure: (field, typed) =>
+        new Promise((resolve) => {
+          const answer = () => resolve({ kept: typed.length, cap: 120, problem: field === "title" && typed === "" ? { kind: "blank", field } : null });
+          answers.push(answer);
+        }),
+    });
+    const answered = async () => {
+      for (const answer of answers.splice(0)) answer();
+      await flush();
+    };
+    await shown(shownAt(1, 7), rig);
+    act(() => button("+ Task").click());
+    await answered();
+    const title = present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field");
+    const problem = () => document.querySelector(".tasks__compose .tasks__field-problem")?.textContent ?? null;
+    expect(problem()).toBeNull();
+    // The first letter, while the answer held is still the empty title's.
+    typeInto(title, "R");
+    await flush();
+    expect(problem()).toBeNull();
+    await answered();
+    expect(problem()).toBeNull();
+    typeInto(title, "");
+    await flush();
+    await answered();
+    expect(problem()).toBe("title must not be blank");
+    expect(button("Create task").disabled).toBe(true);
+  });
+
   it("an epic's card lists its tasks, refuses Done in words while one is open, and makes a new task in it", async () => {
     const rig = boardRig();
     focus = on("task-6");

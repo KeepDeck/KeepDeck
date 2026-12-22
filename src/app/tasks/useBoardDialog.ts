@@ -67,7 +67,7 @@ import {
   useBoardError,
   useBoardPosture,
   useBoardScreen,
-  useOneCopy,
+  useOneSend,
   useRowDrag,
   useRowWalk,
   useTaskArtifacts,
@@ -210,7 +210,8 @@ export function useBoardDialog(
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus);
   const { error, setError, write } = useBoardError();
-  const { copying, copy } = useOneCopy();
+  const { sending: copying, send: sendCopy } = useOneSend();
+  const { sending: creating, send: sendNew } = useOneSend();
   const { folded, foldedEpics, folds, keepPosture } = useBoardPosture(epicFolds);
   const openArtifactAt = useArtifactOpener();
 
@@ -427,10 +428,10 @@ export function useBoardDialog(
     },
     /** Confirmed: copy a task as a fresh one and open the copy — in the
      * panel as it stands (wide stays wide). One copy per press
-     * (`useOneCopy`). */
+     * (`useOneSend`). */
     duplicate: (taskId: string) => {
       run({ type: "closeLayer" });
-      return copy(() =>
+      return sendCopy(() =>
         intend({ kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "row", id: made.id, open: null });
@@ -450,14 +451,19 @@ export function useBoardDialog(
       };
       void intend({ kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" }));
     },
-    /** The form's draft, put on the team on screen; the task made opens. */
-    create: async (draft: TaskDraft) => {
+    /** The form's draft, put on the team on screen; the task made opens.
+     * One task per press (`useOneSend`). */
+    create: (draft: TaskDraft) => {
       if (!held || teamId === null) return;
-      await intend({ kind: "create", task: { ...newTaskOf(draft, held.facts.underEpic), teamId }, uid: mintTaskUid() }, (applied) => {
-        const made = applied.tasks[0]?.task;
-        if (made) run({ type: "created", id: made.id });
-      });
+      const task = { ...newTaskOf(draft, held.facts.underEpic), teamId };
+      sendNew(() =>
+        intend({ kind: "create", task, uid: mintTaskUid() }, (applied) => {
+          const made = applied.tasks[0]?.task;
+          if (made) run({ type: "created", id: made.id });
+        }),
+      );
     },
+    creating,
   };
 }
 

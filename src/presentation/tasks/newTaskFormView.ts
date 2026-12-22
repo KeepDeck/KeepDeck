@@ -1,9 +1,11 @@
+import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { taskByKey, type HeldBoard } from "./boardView";
-import { draftUnder, type TaskDraft } from "./formDraft";
-import { KIND_LABEL, NO_EPIC_CHOICE, POOL_CHOICE, STATUS_LABEL, epicChoice, priorityOptions, type ChoiceView } from "./words";
+import { draftUnder, takesAnEpicOn, type TaskDraft } from "./formDraft";
+import { taskRefusalWords } from "./refusalWords";
+import { KIND_LABEL, NO_EPIC_CHOICE, POOL_CHOICE, STATUS_LABEL, epicChoice, measuredCount, priorityOptions, type ChoiceView } from "./words";
 
 export interface NewTaskFormView {
   assigneeOptions: ChoiceView[];
@@ -32,6 +34,43 @@ export const NEW_TASK_WORDS = {
   cancel: "Cancel",
   create: "Create task",
 } as const;
+
+/** What the form shows for its draft now. */
+export interface FormNow {
+  titleCount: ReturnType<typeof measuredCount>;
+  /** What the board would refuse the title for, or null. */
+  titleProblem: { text: string; className: string } | null;
+  bodyCount: ReturnType<typeof measuredCount>;
+  /** Whether the epic's picker is there: the kind picked goes under one. */
+  epicShown: boolean;
+  canCreate: boolean;
+  /** The task is on its way to the board. */
+  busy: boolean;
+}
+
+/** What the form shows for its draft, as the board measured it (null: not
+ * yet). A title nobody has touched is told nothing: a form just opened
+ * does not start with a complaint. */
+export function formNow(form: {
+  draft: Pick<TaskDraft, "kind">;
+  underEpic: readonly TaskKind[];
+  title: Measure | null;
+  body: Measure | null;
+  titleTouched: boolean;
+  sending: boolean;
+}): FormNow {
+  const { title, body, sending } = form;
+  const problem = title?.problem ?? null;
+  const fits = title !== null && problem === null && body !== null && body.problem === null;
+  return {
+    titleCount: measuredCount(title),
+    titleProblem: form.titleTouched && problem !== null ? { text: taskRefusalWords(problem), className: "tasks__field-problem" } : null,
+    bodyCount: measuredCount(body),
+    epicShown: takesAnEpicOn(form.draft, form.underEpic),
+    canCreate: fits && !sending,
+    busy: sending,
+  };
+}
 
 /** The new-task form over the board as its machine publishes it: the
  * kinds, priorities, start statuses and caps it publishes, and the epics

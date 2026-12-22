@@ -12,7 +12,7 @@ import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
 import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
 import { pointerEvent } from "../../ui/dragManager.test-support";
-import { useBoardPosture, useOneCopy, useRowDrag, useRowWalk } from "./boardDialogParts";
+import { useBoardPosture, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
 
 // The board dialog's board-free parts, on their own: what the dialogs'
 // suites do not reach of them.
@@ -195,18 +195,22 @@ describe("the row drag", () => {
   });
 });
 
-describe("one copy at a time", () => {
-  it("asks for no second copy while one is on its way, and says it is busy", async () => {
+describe("one send at a time", () => {
+  it("sends nothing more while one is on its way, and says it is busy", async () => {
     let done = () => {};
     const work = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
-    const copy = mount(() => useOneCopy());
-    act(() => copy.latest().copy(work));
-    act(() => copy.latest().copy(work));
+    const one = mount(() => useOneSend());
+    act(() => {
+      // Two presses in one event: no render between them says it is busy.
+      one.latest().send(work);
+      one.latest().send(work);
+    });
+    act(() => one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(1);
-    expect(copy.latest().copying).toBe(true);
+    expect(one.latest().sending).toBe(true);
     await act(async () => done());
-    expect(copy.latest().copying).toBe(false);
-    act(() => copy.latest().copy(work));
+    expect(one.latest().sending).toBe(false);
+    act(() => one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(2);
   });
 });

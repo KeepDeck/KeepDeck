@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Dropdown } from "@keepdeck/ui-kit";
 import { useMeasure } from "../../app/tasks/useMeasure";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -6,9 +6,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import {
   FIELD_WORDS,
   NEW_TASK_WORDS,
-  canCreateMeasured,
-  measuredCount,
-  takesAnEpicOn,
+  formNow,
   type NewTaskFormView,
   type TaskDraft,
 } from "../../presentation/tasks";
@@ -20,6 +18,8 @@ interface NewTaskFormProps {
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   onCreate(draft: TaskDraft): void;
+  /** The task is on its way: the control waits. */
+  creating: boolean;
   onCancel(): void;
 }
 
@@ -27,20 +27,27 @@ interface NewTaskFormProps {
  * want, who does it. Nothing here delivers anything. No × of its own: the
  * dialog's is right above it, and two stacked read as a mistake — Cancel,
  * + Task again and Escape put the form away. */
-export function NewTaskForm({ view, measure, onCreate, onCancel }: NewTaskFormProps) {
+export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: NewTaskFormProps) {
   const [draft, setDraft] = useState(view.draft);
-  const title = useMeasure(draft.title, (text) => measure("title", text));
+  // Touched once the board has measured something the person typed: until
+  // then the answer held is still the one for the title they had not begun.
+  const typed = useRef(false);
+  const title = useMeasure(draft.title, async (text) => {
+    const touched = typed.current;
+    return { touched, measure: await measure("title", text) };
+  });
   const body = useMeasure(draft.body, (text) => measure("body", text));
-  const creatable = canCreateMeasured(title, body);
-  const titleCount = measuredCount(title);
-  const bodyCount = measuredCount(body);
+  const now = formNow({
+    draft,
+    underEpic: view.underEpic,
+    title: title?.measure ?? null,
+    body,
+    titleTouched: title?.touched ?? false,
+    sending: creating,
+  });
   const countId = useId();
-  const submit = () => {
-    if (!creatable) return;
-    onCreate(draft);
-  };
   return (
-    <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel}>
+    <aside className="tasks__detail tasks__compose" aria-label={NEW_TASK_WORDS.panel} aria-busy={now.busy}>
       {/* The fields scroll; the actions do not — a Create button that has
           to be scrolled to is a form that looks like it cannot be sent. */}
       <div className="tasks__compose-body">
@@ -58,15 +65,23 @@ export function NewTaskForm({ view, measure, onCreate, onCancel }: NewTaskFormPr
         <input
           className="form__input"
           aria-label={FIELD_WORDS.title}
-          aria-describedby={`${countId}-title`}
+          aria-describedby={`${countId}-problem ${countId}-title`}
           dir="auto"
           value={draft.title}
-          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          onChange={(e) => {
+            typed.current = true;
+            setDraft({ ...draft, title: e.target.value });
+          }}
           autoFocus
         />
-        <span id={`${countId}-title`} className={titleCount?.className}>
-          {titleCount?.text}
-        </span>
+        <div className="tasks__field-foot">
+          <span id={`${countId}-problem`} className={now.titleProblem?.className}>
+            {now.titleProblem?.text}
+          </span>
+          <span id={`${countId}-title`} className={now.titleCount?.className}>
+            {now.titleCount?.text}
+          </span>
+        </div>
       </div>
       <span className="tasks__section">{FIELD_WORDS.brief}</span>
       <div className="tasks__field">
@@ -78,11 +93,11 @@ export function NewTaskForm({ view, measure, onCreate, onCancel }: NewTaskFormPr
           value={draft.body}
           onChange={(e) => setDraft({ ...draft, body: e.target.value })}
         />
-        <span id={`${countId}-body`} className={bodyCount?.className}>
-          {bodyCount?.text}
+        <span id={`${countId}-body`} className={now.bodyCount?.className}>
+          {now.bodyCount?.text}
         </span>
       </div>
-      {takesAnEpicOn(draft, view.underEpic) && (
+      {now.epicShown && (
         <>
           <span className="tasks__section">{FIELD_WORDS.epic}</span>
           <Dropdown
@@ -122,7 +137,7 @@ export function NewTaskForm({ view, measure, onCreate, onCancel }: NewTaskFormPr
         <Button variant="secondary" onClick={onCancel}>
           {NEW_TASK_WORDS.cancel}
         </Button>
-        <Button variant="primary" onClick={submit} disabled={!creatable}>
+        <Button variant="primary" onClick={() => onCreate(draft)} disabled={!now.canCreate}>
           {NEW_TASK_WORDS.create}
         </Button>
       </div>

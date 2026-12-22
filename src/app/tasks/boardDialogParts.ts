@@ -257,19 +257,21 @@ export function useBoardError() {
   return { error, setError, write };
 }
 
-/** One copy at a time: a second press while one is on its way does nothing,
- * since a copy cannot be taken back. `copying` shows the control busy. */
-export function useOneCopy() {
+/** One send at a time, for what makes a task: a second press while one is on
+ * its way does nothing, since a person cannot delete the task it would
+ * make. `sending` shows the control busy; an answer, a refusal too, frees
+ * it. */
+export function useOneSend() {
   const out = useRef(false);
-  const [copying, setCopying] = useState(false);
-  const copy = (work: () => Promise<unknown>) => {
+  const [sending, setSending] = useState(false);
+  const send = (work: () => Promise<unknown>) => {
     if (out.current) return;
     out.current = true;
-    setCopying(true);
+    setSending(true);
     void work().finally(() => {
       out.current = false;
-      setCopying(false);
+      setSending(false);
     });
   };
-  return { copying, copy };
+  return { sending, send };
 }
