@@ -8,7 +8,7 @@ export function ledgerTroubleWords(trouble: LedgerTrouble): string {
     case "newer":
       return "it was last used by a newer KeepDeck. Update KeepDeck to use it.";
     case "gone":
-      return `the file usage.sqlite is missing from KeepDeck's folder, but copies of it are there: ${trouble.copies}. To start with an empty history, move them to another folder.`;
+      return `the file usage.sqlite is missing from KeepDeck's folder, but copies of it are there: ${trouble.copies}. Those that can be used are under Backups, each with the command that brings it back. To start with an empty history instead, move all of them to another folder.`;
     case "full":
       return "the disk is full.";
     case "busy":
@@ -37,11 +37,17 @@ function gigabytes(bytes: number): string {
 
 const several = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
 
+/** How much is not in the figures yet, or null for nothing. */
+export function waitingWords(status: LedgerStatus): string | null {
+  return status.delayed > 0 ? `${several(status.delayed, "report is", "reports are")} waiting to be added.` : null;
+}
+
 /** What a reader has to know beside the figures, or null for nothing. */
 export function ledgerNotice(status: LedgerStatus): string | null {
   const said: string[] = [];
   if (status.trouble) said.push(`New usage is not being saved: ${ledgerTroubleWords(status.trouble)}`);
-  if (status.delayed > 0) said.push(`${several(status.delayed, "report is", "reports are")} waiting to be added.`);
+  const waiting = waitingWords(status);
+  if (waiting) said.push(waiting);
   if (status.limited) said.push(`No backup of your usage history could be made: ${limitedWords(status.limited)} Until there is one, KeepDeck adds usage but does not update the file's format.`);
   if (status.heldBack > 0) said.push(`${several(status.heldBack, "entry", "entries")} could not be counted and ${status.heldBack === 1 ? "is" : "are"} kept aside.`);
   return said.length > 0 ? said.join(" ") : null;

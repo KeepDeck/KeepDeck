@@ -1,5 +1,5 @@
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
-import { ledgerNotice, ledgerTroubleWords } from "./ledgerWords";
+import { ledgerNotice, ledgerTroubleWords, waitingWords } from "./ledgerWords";
 import { formatLocalDay } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
@@ -118,7 +118,9 @@ export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope:
   const spec = TAB_SPECS[tab];
   const dead = trouble !== null && history.rows.length === 0;
   if (dead && spec.data !== "live-accounts") {
-    return { kind: "unavailable", text: `Usage history is unavailable: ${ledgerTroubleWords(trouble)}` };
+    const waiting = history.status && waitingWords(history.status);
+    const why = `Usage history is unavailable: ${ledgerTroubleWords(trouble)}`;
+    return { kind: "unavailable", text: waiting ? `${why} ${waiting}` : why };
   }
   const warning = history.status && !dead ? ledgerNotice(history.status) : null;
   // Empty means empty WHERE THE TAB LOOKS: inside the workspace it narrows

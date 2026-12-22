@@ -3,6 +3,7 @@ import type { UsageRow } from "../domain/usage/history/event";
 import type { CallReport } from "./generated/usage/CallReport";
 import type { LedgerChange } from "./generated/usage/LedgerChange";
 import type { LedgerTold } from "./generated/usage/LedgerTold";
+import type { UsageBackup } from "./generated/usage/UsageBackup";
 
 /** What the ledger tells: how it stands, and what of its rows changed. */
 export type UsageLedgerTold = Omit<LedgerTold, "change"> & { change: RowsRead<LedgerChange> | null };
@@ -34,4 +35,9 @@ export async function usageBookCalls(reports: readonly CallReport[]): Promise<vo
  * cannot tell. */
 export function usageSince(agent: string, sessionId: string, seen: number): Promise<number | null> {
   return invoke<number | null>("usage_since", { agent, sessionId, seen });
+}
+
+/** The copies the history can go back to, each with the command that does it. */
+export async function usageBackups(): Promise<UsageBackup[]> {
+  return await invoke<UsageBackup[]>("usage_backups");
 }

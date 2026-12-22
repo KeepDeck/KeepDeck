@@ -3066,6 +3066,7 @@ dependencies = [
  "keepdeck-pty",
  "keepdeck-pty-sessions",
  "keepdeck-roles",
+ "keepdeck-sqlite",
  "keepdeck-tasks",
  "keepdeck-terminal",
  "keepdeck-terminal-api",

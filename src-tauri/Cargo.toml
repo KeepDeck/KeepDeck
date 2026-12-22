@@ -74,6 +74,8 @@ keepdeck-window = { path = "../crates/window/impl" }
 # (arrangement/).
 keepdeck-arrangement = { path = "../crates/arrangement/impl" }
 keepdeck-usage = { path = "../crates/usage/impl" }
+# What a restore says of a file it could not use.
+keepdeck-sqlite = { path = "../crates/keepdeck-sqlite" }
 keepdeck-env = { path = "../crates/keepdeck-env" }
 keepdeck-fs = { path = "../crates/keepdeck-fs" }
 notify = "6"

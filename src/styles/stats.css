@@ -236,6 +236,32 @@
   font-size: var(--kd-font-small);
 }
 
+.stats__backups {
+  flex: none;
+  max-height: 40%;
+  margin-top: 12px;
+  overflow-y: auto;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.stats__backups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stats__backups li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.stats__backups li button {
+  margin-left: auto;
+}
+
 /* The Overview's headline band: one tile, the spend leading and the plain
    figures beside it — EVERY block in the dialog sits on the concept's tile,
    a step down from the dialog's float surface, no border. Depth by

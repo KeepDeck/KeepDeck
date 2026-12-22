@@ -53,6 +53,17 @@ fn report_of(mut report: Value) -> Option<(CallReport, usize)> {
     Some((report, unread))
 }
 
+/// A copy the history can go back to.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageBackup")]
+pub struct BackupForm {
+    pub name: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// The words of the command that does it, the program first.
+    pub command: Vec<String>,
+}
+
 /// How the ledger stands, and what of it changed since the last message.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "usage/")]

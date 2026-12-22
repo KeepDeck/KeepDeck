@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
+use keepdeck_usage::infrastructure::ledger::restore::backups;
 use keepdeck_usage::infrastructure::publisher::Page;
-use keepdeck_usage::infrastructure::wire::{readable, LedgerTold};
+use keepdeck_usage::infrastructure::wire::{readable, BackupForm, LedgerTold};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -73,4 +74,14 @@ pub async fn usage_since(state: State<'_, UsageState>, agent: String, session_id
         Some(usage) => usage.since(agent, session_id, seen).await,
         None => None,
     })
+}
+
+/// The copies the history can go back to, each with the command that does it.
+#[tauri::command(async)]
+pub fn usage_backups() -> Result<Vec<BackupForm>, String> {
+    let Some(home) = crate::paths::keepdeck_home() else { return Ok(Vec::new()) };
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let backups = backups(&home).map_err(|error| error.to_string())?;
+    let form = |name: String, bytes| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes };
+    Ok(backups.into_iter().map(|backup| form(backup.name, backup.bytes)).collect())
 }

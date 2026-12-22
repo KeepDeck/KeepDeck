@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { UsageRow } from "../../domain/usage/history/event";
 import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
+import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 
 const history = vi.hoisted(() => ({
   snapshot: {
@@ -60,6 +61,11 @@ const windowReports = vi.hoisted(() => ({
 vi.mock("../../app/useWindowReports", () => ({
   useWindowReports: () => windowReports.snapshot,
 }));
+
+const kept = vi.hoisted(() => ({ backups: [] as UsageBackup[] }));
+vi.mock("../../app/useUsageBackups", () => ({ useUsageBackups: () => kept.backups }));
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()) }));
+vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => clipboard }));
 
 /** The panels, each a stand-in that records what the shell handed it: what
  * a panel renders is its own suite's, so the shell's cases read props, not
@@ -174,6 +180,7 @@ describe("UsageStats", () => {
     history.snapshot = ledger([usageEvent()]);
     usage.snapshot = { accounts: new Map(), panes: new Map() };
     windowReports.snapshot = { ready: true, byKey: new Map() };
+    kept.backups = [];
     vi.clearAllMocks();
     document.body.innerHTML = "<div id='host'></div>";
     host = present(document.getElementById("host"), "the #host element");
@@ -200,6 +207,18 @@ describe("UsageStats", () => {
     ), "the matching element");
     act(() => period.click());
   };
+
+  it("shows the backups on every tab while there are any, and copies the command that restores one", () => {
+    act(() => root.render(createElement(Host)));
+    expect(host.querySelector("details")).toBeNull();
+    kept.backups = [{ name: "usage.sqlite.v4.bak", bytes: 1_000_000, command: ["/KeepDeck", "--restore-usage", "usage.sqlite.v4.bak"] }];
+    history.snapshot = { ...ledger([]), status: statusOf({ trouble: { code: "gone", copies: "usage.sqlite.v4.bak" } }) };
+    act(() => root.render(createElement(Host)));
+    const backups = present(host.querySelector("details"), "the backups");
+    expect(backups.textContent).toContain("usage.sqlite.v4.bak1.0 MB");
+    act(() => present(backups.querySelector("button"), "the copy button").click());
+    expect(clipboard.writeText).toHaveBeenCalledWith("/KeepDeck --restore-usage usage.sqlite.v4.bak");
+  });
 
   it("renders as its own global dialog, not a settings section", () => {
     const close = vi.fn();

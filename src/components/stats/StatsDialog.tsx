@@ -3,10 +3,12 @@ import { useUsage } from "../../app/useUsage";
 import { useUsageHistorySnapshot } from "../../app/useUsageHistorySnapshot";
 import { useAgents } from "../../app/useAgents";
 import { usageSeriesColors } from "../../presentation/usagePalette";
+import { useUsageBackups } from "../../app/useUsageBackups";
 import { useWindowReports } from "../../app/useWindowReports";
 import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import { latestOccurredAt } from "../../domain/usage/history/ledger";
+import { backupsView } from "../../presentation/stats/backupsView";
 import { statsScopeView } from "../../presentation/stats/statsScopeView";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { STATS_DIALOG, statsHeaderView, statsPanelView, type LensView } from "../../presentation/stats/statsDialogView";
@@ -22,6 +24,7 @@ import { Overview } from "./Overview";
 import { Providers } from "./Providers";
 import { StatsScope } from "./StatsScope";
 import { StreakBadge } from "./StreakBadge";
+import { UsageBackups } from "./UsageBackups";
 
 /** Global usage analytics has its own app surface: it is observational data,
  * not a setting, and it spans every workspace and CLI. The tab is CONTROLLED
@@ -103,6 +106,7 @@ export function UsageStats({
   // can never disagree on a hue.
   const { agents } = useAgents();
   const { ledger } = history;
+  const backups = backupsView(useUsageBackups(history.status));
   const seriesColors = useMemo(() => usageSeriesColors(ledger.events, agents), [ledger, agents]);
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
@@ -271,6 +275,7 @@ export function UsageStats({
           </>
         )}
       </div>
+      {backups && <UsageBackups view={backups} />}
     </div>
   );
 }

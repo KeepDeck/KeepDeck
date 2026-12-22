@@ -71,6 +71,7 @@ mod terminal_core;
 mod test_app;
 mod usage;
 mod usage_reports;
+mod usage_restore;
 mod window_frame;
 mod worktree;
 mod worktree_arm;
@@ -112,6 +113,7 @@ fn app_info<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> AppInfo {
 
 // The shim entry points main() consults before booting Tauri (mcp/shim.rs).
 pub use mcp::shim::{run as run_mcp_shim, shim_mode as mcp_shim_mode};
+pub use usage_restore::run_usage_restore_if_requested;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -520,6 +522,7 @@ fn compose<R: tauri::Runtime>(
             usage::usage_bound,
             usage::usage_book_calls,
             usage::usage_since,
+            usage::usage_backups,
             usage_reports::usage_reports_load,
             usage_reports::usage_reports_append,
             usage_reports::usage_reports_compact,
