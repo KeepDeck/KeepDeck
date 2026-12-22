@@ -541,6 +541,44 @@ fn what_was_late_counts_until_it_is_booked_and_not_until_the_trouble_is_over() {
     assert_eq!((status.waiting, status.delayed), (1, 0), "one that comes after it is not");
 }
 
+/// How many are late after each thing done, with those that wait: all of them
+/// until the last is booked.
+fn all_late_until_booked(run: &mut Run, disk: &mut Disk) -> Vec<usize> {
+    let mut late = Vec::new();
+    while !run.todo.is_empty() {
+        let answer = run.carry_out(disk).unwrap();
+        run.send(answer);
+        let status = run.state.status();
+        assert_eq!(status.delayed, status.waiting);
+        if late.last() != Some(&status.delayed) {
+            late.push(status.delayed);
+        }
+    }
+    late
+}
+
+#[test]
+fn what_waits_behind_a_batch_that_used_up_its_tries_is_late_until_it_is_booked_itself() {
+    let (mut run, mut disk) = bound("s");
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    run.send(batch("s", AT, vec![call("b", AT, 7.0)]));
+    run.settle_but(&mut disk, None, facts_of("a"));
+    assert_eq!(run.state.status().delayed, 2);
+    assert_eq!(run.rest_over(), 1);
+    assert_eq!(all_late_until_booked(&mut run, &mut disk), [2, 1, 0]);
+}
+
+#[test]
+fn what_waits_for_a_recount_that_failed_is_late_until_it_is_booked_itself() {
+    let mut disk = with_unreadable("s");
+    let mut run = Run::started();
+    run.send(batch("other", AT, vec![total(AT, MADE, 9.0)]));
+    run.settle_but(&mut disk, None, writes(|write| matches!(write, Write::Recount)));
+    assert_eq!(run.state.status().delayed, 1);
+    assert_eq!(run.rest_over(), 1);
+    assert_eq!(all_late_until_booked(&mut run, &mut disk), [1, 0]);
+}
+
 #[test]
 fn a_write_that_stays_silent_every_time_does_not_hold_up_the_others() {
     let (mut run, mut disk) = bound("s");
