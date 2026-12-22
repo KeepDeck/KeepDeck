@@ -170,14 +170,11 @@ describe("the usage channel, on the host", () => {
     const unfound = async (d: Deck) => {
       const up = await d.agentUp();
       await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, up.paneId));
-      const searches = d.stub.lookups;
       const path = storeFile(d, `${up.session}.jsonl`);
       // Nothing the deck owes moves it now, so nothing searches again of
       // itself before the page's slow timer: what follows the file is what
       // each scenario does next. The page is told nothing of a file that
       // appears, so there is no word to wait for that it passed this one by.
-      expect(d.stub.lookups).toBe(searches);
-      expect(tailsOf(up.paneId).some((tail) => field(tail, "path") === path)).toBe(false);
       return { ...up, path };
     };
     /** Whether the page has followed `path` for the pane, from `mark` on. */

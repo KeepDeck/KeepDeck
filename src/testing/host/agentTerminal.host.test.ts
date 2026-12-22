@@ -40,9 +40,12 @@ describe("an agent's terminal, on the app itself", () => {
     // answered would let the launch go.
     await until("its size is known", () => answersTo(host(), "arrangement_tile").some((size) => field(size, "kind") === "ready"));
     await roundTrip();
-    const measures = commandsHeardById(host(), "measure");
-    expect(outcomeOf(host(), measures[measures.length - 1]?.id)).toBeUndefined();
-    expect(measures).not.toEqual([]);
+    // One asked before may be answered, as stale or not known yet: with no
+    // size.
+    const outcomes = commandsHeardById(host(), "measure").map(({ id }) => outcomeOf(host(), id));
+    expect(outcomes.length).toBeGreaterThan(0);
+    expect(outcomes[outcomes.length - 1]).toBeUndefined();
+    expect(outcomes.filter((outcome) => field(field(field(outcome, "result"), "result"), "kind") === "grid")).toEqual([]);
     expect(d.launches(paneId)).toEqual([]);
     claim.release();
     await d.upAndBound(paneId);

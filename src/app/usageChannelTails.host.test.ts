@@ -248,6 +248,8 @@ describe("following a pane's file, on the host", () => {
       await until("the hello is refused", () => pageLogged(host(), `companion hello for ${paneId} from stub — ignored`, said).length === 1);
       await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
+      // Followed anew, the file would first be let go of, at once.
+      expect(unwatches(host(), paneId, said)).toBe(0);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
     });
 
@@ -272,6 +274,8 @@ describe("following a pane's file, on the host", () => {
       expect(await d.report(paneId, hello)).toBe(204);
       await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
+      // Followed anew, the file would first be let go of, at once.
+      expect(unwatches(host(), paneId, said)).toBe(0);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
       expect(lanesOf(tailsOf(host(), paneId)[0])).toEqual(["usage", "status"]);
     });
