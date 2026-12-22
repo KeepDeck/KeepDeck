@@ -193,3 +193,19 @@ async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_re
     assert_eq!(candidates, Ok(PageAnswer::Candidates { candidates: vec![] }));
     assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(crate::domain::read::ReadRefusal::UnknownTask { id: "task-9".into() })));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_reads_what_a_task_not_made_yet_could_wait_on_under_the_epic_picked() {
+    let world = world();
+    assert_eq!(world.registry.new_blockers("ws-1", "team-1", None).await, Err(NotRead::Board(Unread::Off)));
+    on(&world).await;
+    let epic = NewTask { team_id: Some("team-1".into()), title: "epic".into(), kind: Some("epic".into()), ..NewTask::default() };
+    intend(&world.registry, false, Op::Create { task: epic, uid: "uid-a".into() }).await;
+    intend(&world.registry, false, make("team-1", "b", "uid-b")).await;
+    let offered = |epic: Option<&'static str>| {
+        let registry = world.registry.clone();
+        async move { registry.new_blockers("ws-1", "team-1", epic).await.map(|read| (read.life, read.answer)) }
+    };
+    assert_eq!(offered(None).await, Ok((1, vec!["task-1".to_string(), "task-2".to_string()])));
+    assert_eq!(offered(Some("task-1")).await, Ok((1, vec!["task-2".to_string()])));
+}

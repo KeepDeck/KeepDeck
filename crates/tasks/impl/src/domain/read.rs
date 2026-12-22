@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
-use super::blockers::{blocker_candidates, has_blocker_candidate, BlockerSide};
+use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blockers, BlockerSide};
 use super::board::{keys, Board, EpicProgress, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
@@ -601,6 +601,12 @@ pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Vec<String> {
         Pick::Blockers(side) => blocker_candidates(board, task, side),
         Pick::EpicTasks => epic_task_candidates(board, task),
     })
+}
+
+/// The keys a picker offers a task of `team` not made yet, under `epic` or
+/// none, as what it could wait on: exactly what the create would take.
+pub fn new_task_candidates(board: &Board, team: &str, epic: Option<&str>) -> Vec<String> {
+    keys(new_task_blockers(board, team, epic))
 }
 
 #[cfg(test)]

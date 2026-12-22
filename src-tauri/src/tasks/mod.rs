@@ -145,6 +145,13 @@ impl TasksState {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.page_read(ws, id, ask).await
     }
+
+    /// The keys a task the person makes now on `team` of the board of `ws`,
+    /// under `epic` or none, could wait on.
+    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
+        tasks.registry.new_blockers(ws, team, epic).await
+    }
 }
 
 /// Whether the caller from `source` is being closed: the gate refuses it.
@@ -278,6 +285,12 @@ pub async fn tasks_find(
 #[tauri::command]
 pub async fn tasks_task(state: State<'_, TasksState>, workspace: String, id: String, read: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
     state.page_read(&workspace, &id, read).await
+}
+
+/// What a task a person is making could wait on, under the epic picked.
+#[tauri::command]
+pub async fn tasks_new_blockers(state: State<'_, TasksState>, workspace: String, team: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
+    state.new_blockers(&workspace, &team, epic.as_deref()).await
 }
 
 /// A capped field as a person types it: how long it is kept, its cap, and

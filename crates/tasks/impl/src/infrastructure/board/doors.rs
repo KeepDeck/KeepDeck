@@ -269,6 +269,12 @@ impl Registry {
             .await;
         read_out(read)
     }
+
+    /// The keys a task the person makes now on `team`, under `epic` or none,
+    /// could wait on.
+    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        self.read(ws, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, team, epic))).await.map_err(NotRead::Board)
+    }
 }
 
 #[cfg(test)]

@@ -145,6 +145,36 @@ fn a_task_made_under_an_epic_waits_on_nothing_its_epic_waits_on() {
 }
 
 #[test]
+fn a_new_task_is_offered_as_blockers_exactly_what_the_create_would_take() {
+    use super::super::blockers::new_task_blockers;
+    // task-3 waits on the epic task-1, and task-4 on task-3; task-2 is under
+    // it. task-5 is over, task-6 another team's, the epic task-7 closed.
+    let b = board(
+        vec![
+            epic("task-1"),
+            task("task-2"),
+            task("task-3"),
+            task("task-4"),
+            in_status("task-5", TaskStatus::Done),
+            Task { team_id: "team-2".into(), ..task("task-6") },
+            Task { status: TaskStatus::Done, ..epic("task-7") },
+        ],
+        vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-1", "task-3"), blocks("task-3", "task-4")],
+    );
+    let offered = |epic: Option<&str>| keys(&new_task_blockers(&b, "team-1", epic));
+    assert_eq!(offered(None), ["task-1", "task-2", "task-3", "task-4"]);
+    assert_eq!(offered(Some("task-1")), ["task-2"], "neither the epic nor what waits on it");
+    assert_eq!(offered(Some("task-7")), Vec::<String>::new(), "a closed epic takes no new task, whatever it waits on");
+    // Both ways, by the create itself.
+    for parent in [None, Some("task-1"), Some("task-7")] {
+        let taken = |id: &str| make(&mut b.clone(), NewTask { parent: parent.map(String::from), blocked_by: words(&[id]), ..titled("x") }, &Actor::User).is_ok();
+        let open: Vec<String> = b.tasks_of_team("team-1").filter(|task| task.status.is_open()).map(|task| task.id.clone()).collect();
+        let accepted: Vec<String> = open.into_iter().filter(|id| taken(id)).collect();
+        assert_eq!(offered(parent), accepted, "under {parent:?}");
+    }
+}
+
+#[test]
 fn a_brief_over_its_cap_is_refused_at_creation_too() {
     let mut b = board(vec![], vec![]);
     let long = NewTask { body: Some("x".repeat(super::super::text::BODY_MAX + 1)), ..titled("x") };
