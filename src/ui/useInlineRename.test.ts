@@ -88,9 +88,13 @@ describe("useInlineRename", () => {
 
   it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {
     act(() => api.start("ws-1", "old"));
-    act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent: { isComposing: true } }));
-    expect(commit).not.toHaveBeenCalled();
-    expect(api.editing).toBe("ws-1");
+    // As a browser's event has them: on its prototype, not its own.
+    const native = (fields: { isComposing: boolean; keyCode: number }): typeof fields => Object.create(fields);
+    for (const nativeEvent of [native({ isComposing: true, keyCode: 13 }), native({ isComposing: false, keyCode: 229 })]) {
+      act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent }));
+      expect(commit).not.toHaveBeenCalled();
+      expect(api.editing).toBe("ws-1");
+    }
     const stopPropagation = vi.fn();
     act(() => api.inputProps.onKeyDown({ key: "Escape", stopPropagation }));
     expect(stopPropagation).toHaveBeenCalled();

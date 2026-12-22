@@ -121,7 +121,9 @@ export function useInlineRename(
       onKeyDown: (event) => {
         if (event.key === "Enter") {
           // A composing IME's Enter picks its candidate: the name is not done.
-          if (composes({ ...event.nativeEvent, key: event.key })) return;
+          // Read by name: a browser's event keeps both on its prototype.
+          const { isComposing, keyCode } = event.nativeEvent ?? {};
+          if (composes({ isComposing, keyCode, key: event.key })) return;
           commitDraft();
           setLeftByKey((last) => last + 1);
         } else if (event.key === "Escape") {
