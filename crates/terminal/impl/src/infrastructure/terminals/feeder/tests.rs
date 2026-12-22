@@ -4,6 +4,7 @@
 //! own timer stepped by hand.
 
 use std::collections::VecDeque;
+use std::fs;
 use std::io;
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
@@ -1677,10 +1678,7 @@ fn an_eviction_tells_at_once_that_the_history_lost_lines_and_the_next_one_nothin
         // The policy looks, and the overload's wait begins; every timer is
         // stepped to its time, the overload overdue.
         assert!(!look(feeder, inbound), "no slot for the write");
-        while let Some(at) = feeder.window.timers.next() {
-            let passed = feeder.window.timers.due(at).expect("it passes at its time");
-            feeder.step_overload(passed);
-        }
+        every_wait_passes(feeder);
         let screen = feeder.screen.as_ref().expect("the screen");
         let first = screen.view().first();
         let facts = Facts::from_vt(screen.window_facts(WINDOW_ROWS));
@@ -1799,6 +1797,14 @@ fn in_flight(credit: &Credit) -> usize {
 fn hold_passes(feeder: &mut Feeder) {
     while feeder.window.holds_output() {
         let at = feeder.window.timers.next().expect("the hold's wait");
+        let passed = feeder.window.timers.due(at).expect("it passes at its time");
+        feeder.step_overload(passed);
+    }
+}
+
+/// The window's timers stepped, each at its time, until none is left.
+fn every_wait_passes(feeder: &mut Feeder) {
+    while let Some(at) = feeder.window.timers.next() {
         let passed = feeder.window.timers.due(at).expect("it passes at its time");
         feeder.step_overload(passed);
     }
@@ -1961,6 +1967,79 @@ fn a_frame_opened_while_the_output_is_held_lets_it_in() {
     assert!(feeder.window.holds_output(), "held again");
 }
 
+/// A new size that waits for quiet gives everything back at once, as nothing
+/// is written by a width about to change. The size back as it was, the output
+/// is held again, and the next one gives back nothing more.
+#[test]
+fn a_size_that_waits_while_the_output_is_held_lets_it_in() {
+    let mut waiting = output_held();
+    let (feeder, inbound) = (&mut waiting.feeder, &waiting.inbound);
+    let narrower = [view(A, Grid { cols: 10, ..GRID }).as_view(VIEW.0)];
+    sent(feeder, b"held\r\n".to_vec());
+    assert!(in_flight(&feeder.credit) > NOT_HANDED);
+    laid(feeder, &narrower);
+    assert!(terminal::unsettled(&feeder.machine), "the size waits");
+    assert!(!feeder.window.holds_output());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back");
+    laid(feeder, &listed(A));
+    assert!(!terminal::unsettled(&feeder.machine), "no size waits");
+    assert!(!look(feeder, inbound), "still no slot");
+    assert!(feeder.window.holds_output(), "held again");
+    laid(feeder, &narrower);
+    assert!(!feeder.window.holds_output());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "and only once");
+}
+
+/// A write that fails while the output is held stops the writing, and the
+/// window's look that its answer asks for gives everything back, with no
+/// output to come; the hold's timer, passing later, gives back nothing more.
+#[test]
+fn a_write_that_fails_while_the_output_is_held_lets_it_in() {
+    let WriteWaiting {
+        _dir: dir,
+        mut feeder,
+        inbound,
+        packer,
+        held,
+        _heard,
+        ..
+    } = output_held();
+    sent(&mut feeder, b"held\r\n".to_vec());
+    let flight = in_flight(&feeder.credit);
+    assert!(flight > NOT_HANDED);
+    // The history's directory is gone before anything of A's is written in
+    // it, and the other terminal lets every slot go.
+    fs::remove_dir_all(&dir.0).expect("the directory goes");
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    drop(held);
+    assert!(feeder.receive(Inbound::WindowContinue) == Flow::On);
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::Active { .. }),
+        "the write out, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(feeder.window.holds_output(), "a write out lets nothing in");
+    assert_eq!(in_flight(&feeder.credit), flight);
+    settled(&mut feeder, &inbound, |message| {
+        assert!(!matches!(message, Inbound::Output(..)), "no output comes");
+    });
+    assert!(
+        matches!(
+            feeder.spilling.phase(),
+            Phase::Paused {
+                stop: Stop::Failed,
+                ..
+            }
+        ),
+        "the writing stopped, not {:?}",
+        feeder.spilling.phase()
+    );
+    assert!(!feeder.window.holds_output());
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back");
+    every_wait_passes(&mut feeder);
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "and only once");
+}
+
 /// A screen that falls while the output is held gives everything back in the
 /// fall itself, with no timer to wait for; the hold's timer, passing later,
 /// gives back nothing more.
@@ -1974,10 +2053,7 @@ fn a_screen_fallen_while_the_output_is_held_lets_it_in() {
     assert!(feeder.screen.is_none(), "fallen");
     assert!(!feeder.window.holds_output());
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back in the fall");
-    while let Some(at) = feeder.window.timers.next() {
-        let passed = feeder.window.timers.due(at).expect("it passes at its time");
-        feeder.step_overload(passed);
-    }
+    every_wait_passes(feeder);
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "and only once");
 }
 
