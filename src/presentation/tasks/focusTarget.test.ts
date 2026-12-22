@@ -24,6 +24,12 @@ describe("the row the keyboard goes back to", () => {
     expect(rowToFocus(all, without(rows.length - 1), last)).toBe(rows[rows.length - 2].key);
   });
 
+  it("is the first of its hosts in the list, where they are told, before any neighbour", () => {
+    expect(rowToFocus(all, without(0), first, ["task-999", third])).toBe(third);
+    expect(rowToFocus(all, without(0), first, ["task-999"])).toBe(second);
+    expect(rowToFocus(all, all, first, [third])).toBe(first);
+  });
+
   it("is none in a list with no rows, or for a task never in it", () => {
     expect(rowToFocus(all, all.filter((item) => item.kind === "head"), first)).toBeNull();
     expect(rowToFocus(all, all, "task-999")).toBeNull();

@@ -5,7 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -605,6 +605,36 @@ describe("screenState", () => {
     const query = { ...NO_QUERY, label: "docs" };
     const place = { shown: oneTeam("team-2"), teamId: "team-2", taskId: "task-6", wide: true, query };
     expect(initialScreen(oneTeam("team-2"), place)).toEqual({ ...INITIAL_SCREEN, chosenTeam: oneTeam("team-2"), wide: true, query, queryTeam: "team-2" });
+  });
+
+  it("and the list by parent from the task it started at", () => {
+    const treeTop = { list: "team-1", uid: "uid-3" };
+    expect(initialScreen(oneTeam("team-1"), null, { trail: null, treeTop })).toEqual({ ...INITIAL_SCREEN, chosenTeam: oneTeam("team-1"), treeTop });
+  });
+
+  it("makes a task the top of the list on screen and gives its row the keyboard; up, that of the one left, or what stands for it", () => {
+    const down = screenReducer(INITIAL_SCREEN, { type: "top", to: "uid-3", row: "task-3", hosts: [] }, oneTeam("team-1"));
+    expect([down.state.treeTop, down.focusOn]).toEqual([{ list: "team-1", uid: "uid-3" }, { at: "row", key: "task-3", hosts: [] }]);
+    const up = screenReducer(down.state, { type: "top", to: null, row: "task-3", hosts: ["task-2"] }, oneTeam("team-1"));
+    expect([up.state.treeTop, up.focusOn]).toEqual([null, { at: "row", key: "task-3", hosts: ["task-2"] }]);
+  });
+
+  it("keeps the top while the query changes", () => {
+    const top = screenReducer(INITIAL_SCREEN, { type: "top", to: "uid-3", row: "task-3", hosts: [] }, oneTeam("team-1")).state;
+    const typed = screenReducer(top, { type: "text", text: "b" }, oneTeam("team-1")).state;
+    expect(screenReducer(typed, { type: "clearQuery" }, oneTeam("team-1")).state.treeTop).toEqual({ list: "team-1", uid: "uid-3" });
+  });
+
+  it("opens and shuts a line of closed tasks, apart from the folds of a narrowed list", () => {
+    const opened = screenReducer(INITIAL_SCREEN, { type: "closedLine", key: "closed:uid-1" }, null).state;
+    expect([[...opened.openedClosed], opened.queryFolds.size]).toEqual([["closed:uid-1"], 0]);
+    expect(screenReducer(opened, { type: "closedLine", key: "closed:uid-1" }, null).state.openedClosed.size).toBe(0);
+  });
+
+  it("names a list by its tasks, its view and its top, which by status there is none of", () => {
+    const names = [listName("team-1", "status", null), listName("team-1", "parent", null), listName("team-1", "parent", "uid-3"), listName("team-2", "parent", null)];
+    expect(new Set(names).size).toBe(4);
+    expect(listName("team-1", "status", "uid-3")).toBe(names[0]);
   });
 
   it("an explicit pick outranks the pin, and a board with no team pins nothing", () => {

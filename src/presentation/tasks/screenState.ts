@@ -6,6 +6,7 @@
  * task to set, the dialog to close). The hook holds one state and applies
  * what this answers; it decides nothing.
  */
+import type { TasksBy } from "../../domain/deck";
 import type { BoundSessionRow } from "../../domain/journal";
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
@@ -20,6 +21,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NOTHING_CHOSEN, showing, type LinkKind, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
+import type { TreeTop } from "./treeView";
 import type { RestoreView } from "./words";
 
 /** What opens over the open task, one at a time: a palette to pick from,
@@ -110,6 +112,11 @@ export interface ScreenState {
   queryFolds: ReadonlySet<string>;
   /** How many times one of these was shut or opened by hand. */
   queryFoldTurns: number;
+  /** The task the list by parent starts at, and the list it was chosen in — read
+   * through `topOn`: another team's shows all of its own. */
+  treeTop: TreeTop | null;
+  /** The lines of closed tasks opened in the list by parent, by their keys. */
+  openedClosed: ReadonlySet<string>;
   /** The tasks opened, for Back and Forward — read through [`trailWith`]. */
   trail: Trail | null;
   /** The task a step of the walk through the list leads to, until one is on
@@ -128,6 +135,7 @@ export interface ScreenState {
 }
 
 const NOTHING_SHUT: ReadonlySet<string> = new Set();
+const NOTHING_OPENED: ReadonlySet<string> = new Set();
 
 export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
@@ -145,6 +153,8 @@ export const INITIAL_SCREEN: ScreenState = {
   activityOpen: false,
   links: null,
   linksShown: 0,
+  treeTop: null,
+  openedClosed: NOTHING_OPENED,
   trail: null,
   stepTo: null,
   named: null,
@@ -155,10 +165,11 @@ export const INITIAL_SCREEN: ScreenState = {
 /** The screen a dialog opens on: its choice is what the board starts on
  * (`startingTeam`); null, and the board falls back to the first team. `place`
  * is the one gone back to there (`placeToOpen`): its open task is not the
- * screen's to hold. `trail`: the way through the tasks opened here before. */
-export function initialScreen(startsOn: TeamChoice | null, place: BoardPlace | null = null, trail: Trail | null = null): ScreenState {
-  if (place === null) return { ...INITIAL_SCREEN, trail, chosenTeam: startsOn };
-  return { ...INITIAL_SCREEN, trail, chosenTeam: place.shown, wide: place.wide, query: place.query, queryTeam: choiceKey(place.shown) };
+ * screen's to hold. `kept`: the way through the tasks opened here before, and
+ * the task the list by parent started at. */
+export function initialScreen(startsOn: TeamChoice | null, place: BoardPlace | null = null, kept: Pick<ScreenState, "trail" | "treeTop"> = { trail: null, treeTop: null }): ScreenState {
+  if (place === null) return { ...INITIAL_SCREEN, ...kept, chosenTeam: startsOn };
+  return { ...INITIAL_SCREEN, ...kept, chosenTeam: place.shown, wide: place.wide, query: place.query, queryTeam: choiceKey(place.shown) };
 }
 
 export type ScreenAction =
@@ -217,9 +228,15 @@ export type ScreenAction =
   | { type: "text"; text: string; from?: "spotlight" }
   /** The label and the text both go. */
   | { type: "clearQuery" }
-  /** A group (its status) or an epic (its uid) of the narrowed list, shut or
-   * opened. */
+  /** A group (its status), a parent (its uid) or a line of closed tasks (its
+   * key) of the narrowed list, shut or opened. */
   | { type: "queryFold"; key: string }
+  /** The list by parent is to start at the task `to`, by its uid, or with null
+   * to show all. The keyboard goes to the row of `row`, or to the first of its
+   * `hosts` that is drawn. */
+  | { type: "top"; to: string | null; row: string; hosts: readonly string[] }
+  /** A line of closed tasks in the list by parent, opened or shut. */
+  | { type: "closedLine"; key: string }
   /** The search field is to have the keyboard, or lets it go. */
   | { type: "find" }
   | { type: "leaveSearch" }
@@ -421,11 +438,14 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     }
     case "clearQuery":
       return { state: asking(state, NO_QUERY), focusOn: { at: "list" } };
-    case "queryFold": {
-      const queryFolds = new Set(state.queryFolds);
-      if (!queryFolds.delete(action.key)) queryFolds.add(action.key);
-      return { state: { ...state, queryFolds, queryFoldTurns: state.queryFoldTurns + 1 } };
+    case "queryFold":
+      return { state: { ...state, queryFolds: toggled(state.queryFolds, action.key), queryFoldTurns: state.queryFoldTurns + 1 } };
+    case "top": {
+      const list = choiceKey(state.chosenTeam);
+      return { state: { ...state, treeTop: action.to === null || list === null ? null : { list, uid: action.to } }, focusOn: { at: "row", key: action.row, hosts: action.hosts } };
     }
+    case "closedLine":
+      return { state: { ...state, openedClosed: toggled(state.openedClosed, action.key) } };
     case "find":
       // The form has the head under it. A wide card has too, and narrows.
       return state.composing ? { state } : { state: { ...state, wide: false }, focusOn: { at: "search" } };
@@ -443,6 +463,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return state.restoring ? { state: { ...state, restoring: false }, restore: true, focusOn: { at: "list" } } : { state };
   }
   return { state };
+}
+
+function toggled(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(keys);
+  if (!next.delete(key)) next.add(key);
+  return next;
 }
 
 function openedBy({ back, ...opened }: Extract<ScreenAction, { type: "openLayer" }>): OpenLayer {
@@ -479,6 +505,13 @@ export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead
  * from a team's to all of them. */
 export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, key: string | null): TaskQuery {
   return state.queryTeam === key ? state.query : NO_QUERY;
+}
+
+/** What the list drawn is known by where one is told from another: whose tasks
+ * it has (`key`, a `choiceKey`), by what they are grouped, and the task it
+ * starts at. By status there is no such task. */
+export function listName(key: string, by: TasksBy, top: string | null): string {
+  return by === "status" ? `${key} status` : `${key} parent ${top ?? ""}`;
 }
 
 /** The team the form's task is put on, of those `shown`: the one on screen,

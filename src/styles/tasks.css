@@ -641,6 +641,101 @@ button.tasks__work:hover .tasks__work-title {
   box-shadow: inset 2px 0 0 var(--kd-text-3);
 }
 
+/* A tree's row, or its line of closed tasks, stands 14px further in at each of
+   its three levels. What folds it, or leads down from it, stands in that room,
+   over the row's press. */
+.tasks__branch {
+  --tasks-branch-in: 0px;
+  position: relative;
+  padding-left: calc(28px + var(--tasks-branch-in));
+}
+
+.tasks__branch--1 {
+  --tasks-branch-in: 14px;
+}
+
+.tasks__branch--2 {
+  --tasks-branch-in: 28px;
+}
+
+.tasks__row-lead {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: calc(4px + var(--tasks-branch-in));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: calc(var(--tasks-row-line) + 2 * var(--tasks-row-pad));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--kd-text-3);
+}
+
+button.tasks__row-lead {
+  cursor: pointer;
+}
+
+button.tasks__row-lead:hover {
+  color: var(--kd-text);
+}
+
+.tasks__row-lead:focus-visible,
+.tasks__closed:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+/* The closed tasks of one place, in a line. */
+.tasks__closed {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding-top: var(--tasks-row-pad);
+  padding-right: 12px;
+  padding-bottom: var(--tasks-row-pad);
+  border: 0;
+  border-bottom: 1px solid var(--kd-hover);
+  background-color: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--tasks-row-line);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__closed:hover {
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+}
+
+/* The way back up, over a tree that starts at a task: it stays as the list
+   scrolls. */
+.tasks__top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 12px 8px 0;
+}
+
+.tasks__top-up {
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.tasks__top-all {
+  flex: none;
+}
+
 /* The title and the labels: beside it while all of them fit, else all on
    lines of their own under it. */
 .tasks__row-main {
@@ -764,10 +859,15 @@ button.tasks__row-open::before {
   min-width: var(--tasks-row-key);
 }
 
-/* What stands before a row's labels and is none of them: that it is the open
-   one, out of its place, and whose the task is, where the list has several
-   teams. */
-.tasks__row-now,
+/* That a row is the open one, out of its place: said before its title. */
+.tasks__row-now {
+  flex: none;
+  color: var(--tasks-row-quiet);
+  font-size: var(--kd-font-small);
+}
+
+/* Whose the task is, where the list has several teams: a word before its
+   labels, none of them. */
 .tasks__row-team {
   min-width: 0;
   overflow-wrap: anywhere;

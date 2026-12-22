@@ -208,6 +208,16 @@ export function NextIcon() {
   );
 }
 
+/** An arrow into what stands beside it (Lucide `arrow-right`, ISC). */
+export function IntoIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </svg>
+  );
+}
+
 /** An arrow up and out — go to the thing named beside it (Lucide
  * `arrow-up-right`, ISC). */
 export function GoToIcon() {

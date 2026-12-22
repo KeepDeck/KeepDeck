@@ -15,7 +15,7 @@ const { board, tasks } = teamAt(LAST_LIFE.life, LAST_LIFE.version);
 function listWith(id: string, { folded = [] as string[], query = NOT_NARROWED as Narrowing, shown = API } = {}): ListItem[] {
   const task = present(taskByKey(board, id), id);
   const shut = new Set(folded);
-  return withOpenRow(listViewOf(tasks, board, shown, 0, query, shut, id), openRowOf(task, board, shown, 0, query), groupHostsOf(task, shut));
+  return withOpenRow(listViewOf(tasks, board, shown, 0, query, shut, id), openRowOf(task, board, shown, 0, query, false), groupHostsOf(task, shut));
 }
 const rowOf = (items: readonly ListItem[], id: string) => {
   const row = items.find((item) => item.key === id);

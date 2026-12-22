@@ -21,7 +21,7 @@ import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/c
 import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
-import type { Workspace } from "../../domain/deck";
+import type { TasksBy, Workspace } from "../../domain/deck";
 import type { SessionRecord } from "../../domain/journal";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -71,7 +71,7 @@ vi.mock("../../app/useSettings", async () => (await import("../../app/testing"))
 
 /** What is folded as the deck keeps it — the workspace's view's — here
  * plain values the dialog's writes replace. */
-const deckView = { foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
+const deckView = { tasksBy: "status" as TasksBy, foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
 const recentTasks = (rerender: () => void) => ({
   uids: deckView.recentTasks,
   onChange: (uids: readonly string[]) => {
@@ -80,6 +80,11 @@ const recentTasks = (rerender: () => void) => ({
   },
 });
 const boardFolds = (rerender: () => void) => ({
+  by: deckView.tasksBy,
+  onBy: (by: TasksBy) => {
+    deckView.tasksBy = by;
+    rerender();
+  },
   epics: deckView.foldedEpics,
   onEpics: (uids: readonly string[]) => {
     deckView.foldedEpics = uids;
@@ -130,6 +135,7 @@ beforeEach(() => {
   panes.goTo.mockClear();
   canClose = true;
   statusTracker = createAgentStatusTracker();
+  deckView.tasksBy = "status";
   deckView.foldedEpics = [];
   deckView.foldedGroups = {};
   registry.rows = [];
@@ -315,8 +321,7 @@ describe("TasksDialog", () => {
     const { rig, publish } = await shown(shownAt(1, 9));
     expect(text()).toContain("To do");
     expect(rowTitles()).toEqual(["Write the whole brief", "Review the brief"]);
-    // One view: no switch between views in the toolbar.
-    expect(document.querySelector('[role="radiogroup"][aria-label="View"]')).toBeNull();
+    expect(document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("By status");
 
     act(() => rowOpens()[0].click());
     await flush();
@@ -2401,6 +2406,145 @@ describe("TasksDialog", () => {
       expect(focus).toEqual(on(next));
       await key("Escape");
     }
+  });
+
+  describe("by parent", () => {
+    /** Task-6 over task-1 over 101 over 102 over 103, five levels; task-1 over
+     * 104 as well, closed. */
+    const deep = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      const made = (n: number, over: string, status: TaskView["head"]["status"] = "todo") => ({ head: { ...under.head, id: `task-${n}`, uid: `uid-${n}`, title: `Part ${n}`, status }, facts: { ...under.facts, epic: over } });
+      return [...tasks, made(101, "task-1"), made(102, "task-101"), made(103, "task-102"), made(104, "task-1", "done")];
+    });
+    const drawn = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__list-item [data-item-focus]")).map((el) => el.dataset.itemFocus);
+    const lead = (label: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__row-lead[aria-label="${label}"]`), label);
+    const click = async (el: HTMLElement) => {
+      act(() => el.click());
+      await flush();
+      await flush();
+    };
+    const key = async (code: string) => {
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code })));
+      await flush();
+      await flush();
+    };
+    const focused = () => (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.itemFocus : undefined);
+    const top = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__top button"));
+    beforeEach(() => {
+      deckView.tasksBy = "parent";
+    });
+
+    it("is chosen by the switch, in the workspace's view, and has the team's folds and filter by status as they were", async () => {
+      deckView.tasksBy = "status";
+      await shown(deep);
+      await click(groupHeading("To do"));
+      const kept = deckView.foldedGroups;
+      await press("By parent");
+      expect([deckView.tasksBy, deckView.foldedGroups]).toEqual(["parent", kept]);
+      expect(document.querySelector(".tasks__group, .tasks__list-pinned")).toBeNull();
+      expect(drawn()).toContain("task-101");
+      await click(present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label"));
+      const chips = () => Array.from(document.querySelectorAll(".tasks__filter")).map((chip) => chip.textContent);
+      expect(chips()).toHaveLength(1);
+      const was = chips();
+      await press("By status");
+      expect(chips()).toEqual(was);
+      await press(present(was[0], "the chip"));
+      expect(groupHeading("To do").getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("keeps a parent folded across closing; a line of closed tasks opens for as long as the window is", async () => {
+      const { rig } = await shown(deep);
+      const closed = drawn().find((one) => one?.startsWith("closed:")) ?? "";
+      await click(present(document.querySelector<HTMLElement>(`[data-item-focus="${closed}"]`), "the closed line"));
+      expect(drawn()).toContain("task-104");
+      await click(lead("Subtasks of task-1"));
+      expect(lead("Subtasks of task-1").getAttribute("aria-expanded")).toBe("false");
+      expect(deckView.foldedEpics).toEqual([viewAt(3, 5, "task-1").head.uid]);
+      act(() => root.unmount());
+      root = createRoot(host);
+      mount(rig)();
+      await flush();
+      expect(lead("Subtasks of task-1").getAttribute("aria-expanded")).toBe("false");
+      await click(lead("Subtasks of task-1"));
+      expect(drawn()).not.toContain("task-104");
+      expect(deckView.foldedEpics).toEqual([]);
+    });
+
+    it("steps deeper by the arrow and up by the line over it, the keyboard on the row of the task moved from", async () => {
+      await shown(deep);
+      expect(top()).toEqual([]);
+      await click(lead("Show only task-101 and what is under it"));
+      expect(drawn()).toEqual(["task-101", "task-102", "task-103"]);
+      expect(focused()).toBe("task-101");
+      expect(top().map((one) => one.textContent)).toEqual([viewAt(3, 5, "task-1").head.title, "All tasks"]);
+      await click(top()[0]);
+      expect([drawn()[0], focused()]).toEqual(["task-1", "task-101"]);
+      await click(top()[0]);
+      expect([drawn()[0], focused(), top().map((one) => one.textContent)]).toEqual(["task-6", "task-1", ["All tasks"]]);
+    });
+
+    it("goes from a deep top to all the tasks with the keyboard on the nearest parent drawn, and stays there after closing", async () => {
+      const { rig } = await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      const reopen = async () => {
+        act(() => root.unmount());
+        root = createRoot(host);
+        mount(rig)();
+        await flush();
+        await flush();
+      };
+      await reopen();
+      expect(drawn()[0]).toBe("task-101");
+      // With the task it is under folded, that one stands for it.
+      deckView.foldedEpics = [viewAt(3, 5, "task-1").head.uid];
+      await reopen();
+      await click(top()[1]);
+      expect([focused(), top()]).toEqual(["task-1", []]);
+      await reopen();
+      expect([drawn()[0], top()]).toEqual(["task-6", []]);
+    });
+
+    it("shows all that a filter finds, whatever the top, and is back at the top once it goes", async () => {
+      await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      await click(present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label"));
+      expect([top(), drawn()[0], document.querySelector('.tasks__row-lead[aria-label^="Show only"]')]).toEqual([[], "task-6", null]);
+      await press(present(document.querySelector(".tasks__filter")?.textContent, "the chip"));
+      expect([drawn()[0], top().length]).toEqual(["task-101", 2]);
+    });
+
+    it("comes back to a task seen from another top without moving this one: its row is there, the open one", async () => {
+      await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      await click(rowOpen("Part 103"));
+      await click(top()[1]);
+      await click(rowOpen("Ship the docs"));
+      expect(drawn()).not.toContain("task-103");
+      await walk("Back");
+      expect([focus, top()]).toEqual([on("task-103"), []]);
+      expect(drawn().slice(0, 4)).toEqual(["task-6", "task-1", "task-101", "task-103"]);
+      expect(document.querySelector('.tasks__row-open[aria-pressed="true"]')?.getAttribute("data-item-focus")).toBe("task-103");
+    });
+
+    it("keeps the open task's row under its folded parent, and the walk goes on from it", async () => {
+      await shown(deep);
+      await click(rowOpen("Part 101"));
+      await click(lead("Subtasks of task-1"));
+      const row = present(document.querySelector<HTMLElement>('[data-item-focus="task-101"]'), "the open row");
+      expect(row.querySelector(".tasks__row-now")?.textContent).toBe("open now");
+      await key("KeyK");
+      expect(focus).toEqual(on("task-1"));
+    });
+
+    it("lets no row be dragged", async () => {
+      await shown(deep);
+      act(() => void pointerAt("pointerdown", rowOpen("Part 101"), 10, 10));
+      act(() => void pointerAt("pointermove", window, 80, 80));
+      await flush();
+      expect(document.querySelector(".tasks__ghost")).toBeNull();
+      act(() => void pointerAt("pointerup", window, 80, 80));
+    });
   });
 
   it("heads a parent's tasks by it, a press of which opens it and never closes it, and moves one dragged to a group there", async () => {

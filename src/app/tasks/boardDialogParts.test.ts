@@ -422,7 +422,7 @@ describe("J and K", () => {
 describe("the list's posture", () => {
   it("folds a team's own groups, and what the old setting holds for a team with none", () => {
     settingsStore.current = { ...DEFAULT_SETTINGS, tasksBoard: { list: { folded: ["todo"] } } };
-    const folds = { epics: [], onEpics: vi.fn(), groups: { "team-1": [] }, onGroups: vi.fn() };
+    const folds = { by: "status" as const, onBy: vi.fn(), epics: [], onEpics: vi.fn(), groups: { "team-1": [] }, onGroups: vi.fn() };
     expect(mount(() => useBoardPosture(folds, "team-1")).latest().groups).toEqual([]);
     expect(mount(() => useBoardPosture(folds, "team-2")).latest().groups).toEqual(["todo"]);
   });

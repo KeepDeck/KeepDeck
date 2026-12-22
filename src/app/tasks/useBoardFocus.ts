@@ -129,7 +129,7 @@ export function useFocusCarried(
     const takeBack = (from: HTMLElement | null) => (from !== null && box.contains(from) && from.closest("[aria-hidden]") === null && take(from)) || takeBoard();
     switch (target.at) {
       case "row": {
-        const key = at(box, LIST) ? rowToFocus(seen.current, listItems, target.key) : null;
+        const key = at(box, LIST) ? rowToFocus(seen.current, listItems, target.key, target.hosts) : null;
         if (key === null) return takeBoard();
         focusRow(key);
         return true;

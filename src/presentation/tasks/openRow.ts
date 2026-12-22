@@ -7,7 +7,7 @@
  */
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { HeldBoard } from "./boardView";
-import type { ListItem, ListRow } from "./listView";
+import { levelUnder, listRow, type Level, type ListItem, type ListRow } from "./listView";
 import type { Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { taskRowViewOf } from "./taskRowView";
@@ -15,19 +15,19 @@ import { teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import { OPEN_NOW } from "./words";
 
 /** The row of the open `task` as it stands out of its place: in no group, and
- * with its team said, as nothing over it does. */
-export function openRowOf(task: TaskView, board: HeldBoard, shown: readonly ShownTeam[], now: number, query: Narrowing): ListRow {
+ * with its team said, as nothing over it does. In a tree it stands at its
+ * edge until it goes under a host. */
+export function openRowOf(task: TaskView, board: HeldBoard, shown: readonly ShownTeam[], now: number, query: Narrowing, inTree: boolean): ListRow {
   const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board), shown });
-  return {
-    kind: "row",
-    key: line.id,
-    status: null,
-    edge: null,
-    line: { ...line, team: teamSaidIn(shown, task.head.teamId) },
-    open: true,
-    mark: OPEN_NOW,
-    className: `${line.className} tasks__row--open`,
-  };
+  const said = { ...line, team: teamSaidIn(shown, task.head.teamId) };
+  return { ...listRow(said, { open: true, group: null, branch: inTree ? { level: 0, lead: null } : null }), mark: OPEN_NOW };
+}
+
+/** The level under the item `host`: a task's own subtasks stand one in from
+ * it, the closed at the level of the line that folds them. */
+function levelAt(host: ListItem | undefined): Level {
+  if (host?.kind === "closed") return host.level;
+  return host?.kind === "row" && host.branch ? levelUnder(host.branch.level) : 0;
 }
 
 /** The first of `hosts`, by their keys, that is in the list: where a row with
@@ -43,5 +43,10 @@ export function withOpenRow(items: ListItem[], row: ListRow | null, hosts: reado
   if (row === null || items.some((item) => item.key === row.key)) return items;
   const host = hostIn(items, hosts);
   const at = items.findIndex((item) => item.key === host) + 1;
-  return [...items.slice(0, at), row, ...items.slice(at)];
+  return [...items.slice(0, at), row.branch ? inBranch(row, levelAt(items[at - 1])) : row, ...items.slice(at)];
+}
+
+/** `row` at `level` of a tree: under a parent, whose team is said over it. */
+function inBranch(row: ListRow, level: Level): ListRow {
+  return { ...row, branch: { level, lead: null }, line: level === 0 ? row.line : { ...row.line, team: null } };
 }

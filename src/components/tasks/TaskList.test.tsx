@@ -61,6 +61,7 @@ function drawn(
         onSelect: vi.fn(),
         onOpen: vi.fn(),
         onFold: vi.fn(),
+        tree: null,
         onLabel: vi.fn(),
         covered: false,
         focusRow: null,
@@ -107,11 +108,11 @@ describe("TaskList", () => {
   it("draws the open row out of its place with its word, for a press but not for a drag or a drop", () => {
     const { board, tasks } = waiting();
     const teams = [{ id: "team-1", name: "api" }];
-    const items = withOpenRow([], openRowOf(tasks[0], board, teams, 0, NOT_NARROWED), []);
+    const items = withOpenRow([], openRowOf(tasks[0], board, teams, 0, NOT_NARROWED, false), []);
     const [onPress, onHover, onSelect] = [vi.fn(), vi.fn(), vi.fn()];
     drawn({ tasks: [], board }, { items, onPress, onHover, onSelect });
     const row = present(host.querySelector<HTMLElement>(".tasks__row"), "the row");
-    expect(row.querySelector(".tasks__row-labels > :first-child")?.textContent).toBe("open now");
+    expect(row.querySelector(".tasks__row-open > .tasks__row-now")?.textContent).toBe("open now");
     expect(row.dataset.dropGroup).toBeUndefined();
     const open = present(row.querySelector<HTMLButtonElement>(".tasks__row-open"), "its control");
     act(() => void open.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));

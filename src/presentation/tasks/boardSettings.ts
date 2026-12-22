@@ -1,7 +1,9 @@
 /**
- * The status groups a team's list folds: what the person left folded there
- * (`WorkspaceView.foldedGroups`), and what stands in its place before that.
+ * What the tracker's list folds: the status groups a team's list does
+ * (`WorkspaceView.foldedGroups`), with what stands in their place before the
+ * person folds any, and the parents of the list by parent (`foldedEpics`).
  */
+import type { HeldBoard } from "./boardView";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TasksBoardSettings } from "../../domain/settings";
 
@@ -21,4 +23,11 @@ export function foldedGroupsOf(own: readonly string[] | undefined, setting: Task
  * goes. */
 export function groupFoldsAfterOn(was: readonly string[], status: TaskStatus, statuses: readonly TaskStatus[]): readonly TaskStatus[] {
   return was.includes(status) ? statuses.filter((one) => one !== status && was.includes(one)) : statuses.filter((one) => one === status || was.includes(one));
+}
+
+/** The folded parents after the toggle of `uid`: it folds, or unfolds. One
+ * gone from the board leaves with the write. */
+export function parentFoldsAfter(was: readonly string[], uid: string, board: Pick<HeldBoard, "tasks">): readonly string[] {
+  const kept = was.filter((other) => other !== uid && other in board.tasks);
+  return was.includes(uid) ? kept : [...kept, uid];
 }

@@ -1,8 +1,10 @@
 import { useCallback, useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { AgentInfo } from "../../domain/agents";
-import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { BackIcon } from "@keepdeck/ui-kit/icons";
+import { Segmented, type SegmentedOption } from "@keepdeck/ui-kit/Segmented";
+import type { TasksBy, Workspace } from "../../domain/deck";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, TREE_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus, type TopView } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -52,8 +54,8 @@ interface TasksDialogProps {
   artifactReads: ArtifactsRegistryReadPort;
   /** Opens an address in the user's browser; the same function each time. */
   onOpenUrl(url: string): void;
-  /** What is folded on this workspace's board — its view's, kept by the
-   * deck — and the writes of new lists. */
+  /** How the list of this workspace's board is laid out — its view's, kept
+   * by the deck — and the writes of it. */
   boardFolds: BoardFolds;
   /** The tasks opened last on it, kept there too. */
   recentTasks: RecentTasks;
@@ -264,6 +266,7 @@ function WorkspaceBoard({
             )}
           </div>
           <div className="tasks__head-trail" inert={view.headCover !== "none"}>
+            {view.toolbar && <Segmented size="sm" className="tasks__by" ariaLabel={TREE_WORDS.by} options={LIST_BY} value={board.by} onChange={board.groupBy} />}
             {view.toolbar && (
               <Button size="sm" variant="primary" pressed={board.composing} onClick={board.toggleCompose} disabled={view.newTaskDisabled}>
                 {DIALOG_WORDS.newTask}
@@ -314,11 +317,12 @@ function WorkspaceBoard({
             )}
             {view.body.main?.kind === "list" && (
               <div className="tasks__main tasks__main--list">
+                {board.top && <TreeTopLine top={board.top} onUp={board.goUp} />}
                 <TaskList
-                  // A team's own list, or that of all: another opens at its
-                  // top, with no row of this one held and its folds not
-                  // played.
-                  key={board.listKey}
+                  // A team's own list, or that of all, in either view and
+                  // from either top: another opens at its start, with no row
+                  // of this one held and its folds not played.
+                  key={board.listedAs}
                   label={view.listLabel}
                   items={board.listItems}
                   openId={board.openId}
@@ -332,6 +336,7 @@ function WorkspaceBoard({
                   onSelect={board.select}
                   onOpen={board.openTask}
                   onFold={board.fold}
+                  tree={board.by === "parent" ? { onFold: board.foldParent, onFoldClosed: board.foldClosed, onDown: board.startAt } : null}
                   onLabel={board.pickLabel}
                   agentAt={board.rowAgentAt}
                   glances={board.listGlances}
@@ -408,6 +413,29 @@ function WorkspaceBoard({
         )}
       </div>
     </ModalOverlay>
+  );
+}
+
+const LIST_BY: readonly SegmentedOption<TasksBy>[] = [
+  { value: "status", label: TREE_WORDS.byStatus },
+  { value: "parent", label: TREE_WORDS.byParent },
+];
+
+/** Over a tree that starts at a task: the way back up. */
+function TreeTopLine({ top, onUp }: { top: TopView; onUp(uid: string | null): void }) {
+  const { up } = top;
+  return (
+    <div className="tasks__top">
+      {up && (
+        <Button size="sm" className="tasks__top-up" label={up.label} onClick={() => onUp(up.uid)}>
+          <BackIcon />
+          <span dir="auto">{up.title}</span>
+        </Button>
+      )}
+      <Button size="sm" className="tasks__top-all" onClick={() => onUp(null)}>
+        {TREE_WORDS.all}
+      </Button>
+    </div>
   );
 }
 

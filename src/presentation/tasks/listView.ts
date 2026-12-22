@@ -54,16 +54,46 @@ export interface ListHeading {
 export interface ListWork {
   kind: "work";
   key: string;
-  /** The group it is in — where a drop on it lands. */
-  status: TaskStatus;
+  /** The group it is in — where a drop on it lands. Null in a tree, which has
+   * no groups. */
+  status: TaskStatus | null;
   title: string;
-  /** How far the parent's tasks have come; null with no parent. */
+  /** How far the parent's tasks have come, or in a tree how many are under no
+   * parent; null in a group over those. */
   count: TaskCount | null;
   /** Whose the work is, in a list of several teams: its rows do not say it. */
   team: string | null;
   /** The task a press opens, or null: nothing to open. */
   opens: string | null;
-  edge: GroupEdge;
+  edge: GroupEdge | null;
+}
+
+/** How deep a row stands in a tree (`treeView`): three levels are on screen at
+ * most. */
+export type Level = 0 | 1 | 2;
+export const DEEPEST = 2;
+
+/** The level of what stands right under level `level`. */
+export function levelUnder(level: Level): Level {
+  return level === 0 ? 1 : DEEPEST;
+}
+
+/** What leads a row of a tree that has tasks under it: a chevron that folds
+ * them, or, where they can stand no deeper, an arrow that makes it the top of
+ * the list. */
+export type RowLead = { kind: "fold"; uid: string; open: boolean } | { kind: "down"; uid: string };
+
+/** The closed tasks under one parent of a tree, or under none, in one line
+ * that folds them. */
+export interface ListClosed {
+  kind: "closed";
+  key: string;
+  status: null;
+  edge: null;
+  level: Level;
+  /** `12 closed`. */
+  label: string;
+  folded: boolean;
 }
 
 export interface ListRow {
@@ -75,6 +105,8 @@ export interface ListRow {
   line: TaskRowView;
   /** The task open over the list right now. */
   open: boolean;
+  /** Its place in a tree; null in the list by status. */
+  branch: { level: Level; lead: RowLead | null } | null;
   /** Why it stands here, when that is not its place. */
   mark: string | null;
   className: string;
@@ -88,7 +120,7 @@ export interface RowInFlight {
   className: string;
 }
 
-export type ListItem = ListHeading | ListWork | ListRow;
+export type ListItem = ListHeading | ListWork | ListRow | ListClosed;
 
 /** The list's items over the board as its machine publishes it: `tasks`,
  * those of the teams `shown` in any order. Every status's heading, always — an
@@ -131,7 +163,11 @@ export function listViewOf(
       ...pieces.flatMap(({ top, tasks: of }, at): ListItem[] => {
         const above = at === 0 ? null : pieces[at - 1].top;
         const rows = of.map((task, place) =>
-          listRow(taskRowViewOf(task, board, now, context), status, task.head.id === openId, at === pieces.length - 1 && place === of.length - 1 ? "bottom" : "middle"),
+          listRow(taskRowViewOf(task, board, now, context), {
+            open: task.head.id === openId,
+            group: { status, edge: at === pieces.length - 1 && place === of.length - 1 ? "bottom" : "middle" },
+            branch: null,
+          }),
         );
         const named = top === null ? above && looseHeading(status, above) : workHeading(status, top, shown);
         return named === null ? rows : [named, ...rows];
@@ -261,12 +297,12 @@ export function listItemKey(item: ListItem): string {
 }
 
 /** First-paint height guesses: a heading, a work's on one line, and a one-line
- * row. */
+ * row, or the line of the closed. */
 export const LIST_HEAD_ESTIMATE_PX = 30;
 export const LIST_WORK_ESTIMATE_PX = 30;
 export const LIST_ROW_ESTIMATE_PX = 34;
 
-const ESTIMATE_PX: Record<ListItem["kind"], number> = { head: LIST_HEAD_ESTIMATE_PX, work: LIST_WORK_ESTIMATE_PX, row: LIST_ROW_ESTIMATE_PX };
+const ESTIMATE_PX: Record<ListItem["kind"], number> = { head: LIST_HEAD_ESTIMATE_PX, work: LIST_WORK_ESTIMATE_PX, row: LIST_ROW_ESTIMATE_PX, closed: LIST_ROW_ESTIMATE_PX };
 
 export function listItemEstimate(item: ListItem): number {
   return ESTIMATE_PX[item.kind];
@@ -302,15 +338,19 @@ export function listHeadingClassName(heading: Pick<ListHeading, "status" | "fold
     .join(" ");
 }
 
-function listRow(line: TaskRowView, status: TaskStatus, open: boolean, edge: GroupEdge): ListRow {
+/** The row that draws `line` where it stands: in a `group`, at a place of a
+ * tree, or in neither. */
+export function listRow(line: TaskRowView, at: { open: boolean; group: { status: TaskStatus; edge: GroupEdge } | null; branch: ListRow["branch"] }): ListRow {
+  const { open, group, branch } = at;
   return {
     kind: "row",
     key: line.id,
-    status,
+    status: group?.status ?? null,
     line,
     open,
+    branch,
     mark: null,
-    edge,
+    edge: group?.edge ?? null,
     className: open ? `${line.className} tasks__row--open` : line.className,
   };
 }
@@ -393,11 +433,18 @@ export function groupDropClassName(item: Pick<ListItem, "status" | "edge">, drag
   return drop === "no" ? "tasks__drop--no" : null;
 }
 
-/** A row's classes as a drag sees it: its own, its group's part in the
- * drag, and dimmed while it is the one in flight. */
+/** The indent of what stands at `level` of a tree. */
+export function levelClassName(level: Level): string {
+  return `tasks__branch tasks__branch--${level}`;
+}
+
+/** A row's classes as it stands and as a drag sees it: its own, its place in a
+ * tree, its group's part in the drag, and dimmed while it is the one in
+ * flight. */
 export function listRowClassName(row: ListRow, drag: DragState, hover: TaskStatus | null): string {
   return [
     row.className,
+    row.branch && levelClassName(row.branch.level),
     groupDropClassName(row, drag, hover),
     drag.kind === "dragging" && drag.id === row.key && "tasks__row--dragging",
   ]

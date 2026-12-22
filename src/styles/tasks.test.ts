@@ -381,3 +381,23 @@ it("takes a filter with no room to a second line whole, and leaves the first lin
   // Beside the card the head keeps its height.
   expect(ruleBody(css, ".tasks--beside-card .tasks__toolbar")["flex-wrap"]).toBe("nowrap");
 });
+
+describe("the list by parent", () => {
+  it("stands a level 14px in from the one over it, and has two such steps at most", () => {
+    const css = readStyles("tasks.css");
+    const inAt = [".tasks__branch", ".tasks__branch--1", ".tasks__branch--2"].map((level) => ruleBody(css, level)["--tasks-branch-in"]);
+    expect(inAt).toEqual(["0px", "14px", "28px"]);
+    expect(css).not.toContain(".tasks__branch--3");
+    expect(ruleBody(css, ".tasks__branch")["padding-left"]).toBe("calc(28px + var(--tasks-branch-in))");
+  });
+
+  it("has the chevron over the row's press, in the room before the row", () => {
+    const lead = ruleBody(readStyles("tasks.css"), ".tasks__row-lead");
+    expect([lead.position, lead["z-index"], lead.left, lead.width]).toEqual(["absolute", "1", "calc(4px + var(--tasks-branch-in))", "22px"]);
+  });
+
+  it("says the whole title of the task a level up", () => {
+    const up = ruleBody(readStyles("tasks.css"), ".tasks__top-up");
+    expect([up["white-space"], up["overflow-wrap"], up.height]).toEqual(["normal", "anywhere", "auto"]);
+  });
+});

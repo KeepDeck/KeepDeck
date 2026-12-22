@@ -14,6 +14,7 @@ import { useSettings } from "../useSettings";
 import { useDragManager, type DragPoint } from "../../ui/dragManager";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
+import type { TasksBy } from "../../domain/deck";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
@@ -55,11 +56,14 @@ import {
 } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 
-/** What is folded on the workspace's board, as the deck keeps it — the
- * workspace's view — and the writes of new lists. */
+/** How the list of the workspace's board is laid out, as the deck keeps it —
+ * the workspace's view: what it is grouped by and what is folded in it, with
+ * the writes of both. */
 export interface BoardFolds {
-  /** The epics, by uid, as earlier builds folded them: kept, and nothing on
-   * the list by status folds by them. */
+  by: TasksBy;
+  onBy(by: TasksBy): void;
+  /** The parents folded in the list by parent, by uid; a new list is
+   * `parentFoldsAfter`'s. */
   epics: readonly string[];
   onEpics(uids: readonly string[]): void;
   /** The status groups, by team, and those of the list of all (`choiceKey`); a new list is `groupFoldsAfterOn`'s. */

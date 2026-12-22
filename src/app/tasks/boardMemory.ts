@@ -4,8 +4,8 @@
  * it. It holds the comments being written, each by its task's uid: a key
  * may become another task's, and a draft must not go with it; the task being
  * written in the form; the team whose board was shown last; the place left
- * for an agent's pane; and the way back through the tasks opened, with where
- * each was left.
+ * for an agent's pane; the task the list by parent starts at; and the way back
+ * through the tasks opened, with where each was left.
  */
 import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/composer";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
@@ -13,6 +13,7 @@ import type { TaskDraft } from "../../presentation/tasks/formDraft";
 import type { BoardPlace } from "../../presentation/tasks/dialogState";
 import type { TeamChoice } from "../../presentation/tasks/teamOnScreen";
 import type { TaskPlace, Trail } from "../../presentation/tasks/trail";
+import type { TreeTop } from "../../presentation/tasks/treeView";
 import type { BoardFeed } from "./boardFeed";
 import { createOneSend, type OneSend } from "./oneSend";
 
@@ -58,6 +59,13 @@ export interface KeptTrail {
   keep(trail: Trail): void;
 }
 
+/** The task a workspace's list by parent starts at (`treeView.ts`). */
+export interface KeptTreeTop {
+  /** Null for a list that shows all. */
+  read(): TreeTop | null;
+  keep(top: TreeTop | null): void;
+}
+
 /** Where each task of a workspace was left, by its uid: its card and its list
  * tell it all the while, each in its own part, so that leaving, whichever
  * way, has nothing to do. */
@@ -72,6 +80,7 @@ export interface BoardMemory {
   lastTeam(ws: string): LastTeam;
   leftPlace(ws: string): LeftPlace;
   trail(ws: string): KeptTrail;
+  treeTop(ws: string): KeptTreeTop;
   places(ws: string): TaskPlaces;
 }
 
@@ -94,6 +103,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
   const lastTeams = new Map<string, TeamChoice>();
   const leftPlaces = new Map<string, BoardPlace>();
   const trails = new Map<string, Trail>();
+  const treeTops = new Map<string, TreeTop | null>();
   const places = new Map<string, Map<string, TaskPlace>>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
@@ -134,6 +144,10 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     trail: (ws) => ({
       read: () => trails.get(ws) ?? null,
       keep: (trail) => void trails.set(ws, trail),
+    }),
+    treeTop: (ws) => ({
+      read: () => treeTops.get(ws) ?? null,
+      keep: (top) => void treeTops.set(ws, top),
     }),
     places: (ws) => ({
       read: (uid) => places.get(ws)?.get(uid) ?? null,

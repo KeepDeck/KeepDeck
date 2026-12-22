@@ -521,7 +521,7 @@ describe("the list of all teams", () => {
     expect(workIn(items, "work:todo:uid-plan").team).toBe("api");
     expect(["task-9", "task-2"].map((key) => rowIn(items, key).line.team)).toEqual([null, null]);
     // A team's own list says it nowhere.
-    expect(new Set(listed(API).flatMap((item) => (item.kind === "head" ? [] : [item.kind === "row" ? item.line.team : item.team])))).toEqual(new Set([null]));
+    expect(new Set(listed(API).flatMap((item) => (item.kind === "row" ? [item.line.team] : item.kind === "work" ? [item.team] : [])))).toEqual(new Set([null]));
   });
 
   it("has a team's tasks in the order that team's own list has them", () => {

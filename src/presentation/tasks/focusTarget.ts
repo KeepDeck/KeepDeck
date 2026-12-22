@@ -5,10 +5,12 @@
  * (`ScreenOutcome.focusOn`); the hook carries it out on the page.
  */
 import type { ListItem } from "./listView";
+import { hostIn } from "./openRow";
 
 export type FocusTarget =
-  /** The row of the task `key`, or the nearest left (`rowToFocus`). */
-  | { at: "row"; key: string }
+  /** The row of the task `key`, or the nearest left (`rowToFocus`): of its
+   * `hosts` in the list first, where they are told. */
+  | { at: "row"; key: string; hosts?: readonly string[] }
   /** The card of the task `id`: its scrolling body. */
   | { at: "card"; id: string }
   | { at: "list" }
@@ -25,12 +27,15 @@ export type FocusTarget =
 
 /**
  * The row to focus for `key`: its own while it is in the list `now`, in
- * whatever group. Else, by the list it was `before`, the next one after its
- * place that is still there, else the one before it; null when none is.
+ * whatever group. Else the first of its `hosts` there; else, by the list it
+ * was `before`, the next one after its place that is still there, else the one
+ * before it; null when none is.
  */
-export function rowToFocus(before: readonly ListItem[], now: readonly ListItem[], key: string): string | null {
+export function rowToFocus(before: readonly ListItem[], now: readonly ListItem[], key: string, hosts: readonly string[] = []): string | null {
   const here = new Set(now.flatMap((item) => (item.kind === "row" ? [item.key] : [])));
   if (here.has(key)) return key;
+  const host = hostIn(now, hosts);
+  if (host !== null) return host;
   const at = before.findIndex((item) => item.key === key);
   if (at < 0) return null;
   const near = [...before.slice(at + 1), ...before.slice(0, at).reverse()];

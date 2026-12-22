@@ -147,7 +147,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       panes,
       1_000,
       artifactReads,
-      { epics: [], onEpics: vi.fn(), groups: {}, onGroups },
+      { by: "status", onBy: vi.fn(), epics: [], onEpics: vi.fn(), groups: {}, onGroups },
       { uids: [], onChange: vi.fn() },
       { current: null },
     );

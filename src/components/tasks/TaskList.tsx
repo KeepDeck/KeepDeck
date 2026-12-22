@@ -1,4 +1,5 @@
-import { useId, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { IntoIcon } from "@keepdeck/ui-kit/icons";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
@@ -18,6 +19,7 @@ import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   headingNote,
+  levelClassName,
   isListHeading,
   isListWork,
   listHeadingDropClassName,
@@ -29,17 +31,30 @@ import {
   listItemEstimate,
   listItemKey,
   QUERY_WORDS,
+  TREE_WORDS,
   type AgentAt,
   type BlockerSign,
   type RowGrip,
   type DragState,
   type DropEcho,
   type LinkKind,
+  type ListClosed,
   type ListHeading,
   type ListItem,
   type ListWork,
+  type RowLead,
   type TaskRowView,
 } from "../../presentation/tasks";
+
+/** What the controls of a tree do. */
+export interface TreeActs {
+  /** The subtasks of the task `uid`, folded or unfolded. */
+  onFold(uid: string): void;
+  /** A line of closed tasks, opened or shut. */
+  onFoldClosed(key: string): void;
+  /** The list to start at the task `uid`. */
+  onDown(uid: string): void;
+}
 
 interface TaskListProps {
   items: ListItem[];
@@ -67,6 +82,9 @@ interface TaskListProps {
    * work, which opens its topmost parent. */
   onOpen(id: string, show?: LinkKind): void;
   onFold(status: TaskStatus): void;
+  /** The items are a tree's, with no groups: nothing is pinned over them.
+   * One list is a tree, or is not, for its life. */
+  tree: TreeActs | null;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
   /** Where a role of a row's team works. */
@@ -88,16 +106,18 @@ interface TaskListProps {
 }
 
 /** The tracker's list: a heading per status, in it one per piece of work —
- * both pinned while their rows scroll — and one line per task. Windowed. */
-export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onLabel, agentAt, glances, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+ * both pinned while their rows scroll — and one line per task; or the tasks
+ * under one another. Windowed. */
+export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, tree, onLabel, agentAt, glances, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
-  const dropTarget = (status: TaskStatus) => ({
-    "data-drop-group": status,
-    onPointerOver: () => onHover(status),
-    onPointerLeave: () => onHover(null),
-  });
+  const dropTarget = (status: TaskStatus | null) =>
+    status !== null && {
+      "data-drop-group": status,
+      onPointerOver: () => onHover(status),
+      onPointerLeave: () => onHover(null),
+    };
   return (
     <VirtualList
       items={items}
@@ -117,7 +137,7 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
       focusItem={focusRow}
       onItemFocused={onRowFocused}
       easeKey={folds}
-      sticky={[{
+      sticky={tree ? undefined : [{
         className: "tasks__list-pinned",
         height: LIST_HEAD_ESTIMATE_PX,
         heads: isListHeading,
@@ -162,14 +182,17 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
           />
         ) : item.kind === "work" ? (
           <WorkHeading work={item} className={listWorkDropClassName(item, drag, hover)} onOpen={onOpen} glances={glances} {...dropTarget(item.status)} />
+        ) : item.kind === "closed" ? (
+          <ClosedLine line={item} onFold={tree?.onFoldClosed} />
         ) : (
           // The row's own control takes a press anywhere on it (tasks.css);
           // its labels and blockers are controls beside it, over its ground —
           // never a button inside a button.
           <div
             className={listRowClassName(item, drag, hover)}
-            {...(item.status !== null && dropTarget(item.status))}
+            {...dropTarget(item.status)}
           >
+            {item.branch?.lead && tree && <RowLeadButton id={item.line.id} lead={item.branch.lead} tree={tree} />}
             <TaskRowLine
               line={item.line}
               mark={item.mark}
@@ -233,6 +256,31 @@ function GroupHeading({
         {note !== null && <span className="tasks__group-note kd-one-line">{note}</span>}
       </button>
     </Box>
+  );
+}
+
+/** The control in a tree row's indent: it folds what is under the task, or
+ * makes the task the top of the list. */
+function RowLeadButton({ id, lead, tree }: { id: string; lead: RowLead; tree: TreeActs }) {
+  const button = (label: string, act: () => void, picture: ReactNode, expanded?: boolean) => (
+    <button type="button" className="tasks__row-lead" aria-label={label} title={label} aria-expanded={expanded} onClick={act}>
+      {picture}
+    </button>
+  );
+  return lead.kind === "fold"
+    ? button(TREE_WORDS.fold(id), () => tree.onFold(lead.uid), <DisclosureChevron open={lead.open} />, lead.open)
+    : button(TREE_WORDS.down(id), () => tree.onDown(lead.uid), <IntoIcon />);
+}
+
+/** The closed tasks of one place in a tree, in a line that opens them. */
+function ClosedLine({ line, onFold }: { line: ListClosed; onFold?(key: string): void }) {
+  return (
+    <button type="button" className={`tasks__closed ${levelClassName(line.level)}`} data-item-focus={line.key} aria-expanded={!line.folded} onClick={() => onFold?.(line.key)}>
+      <span className="tasks__row-lead">
+        <DisclosureChevron open={!line.folded} />
+      </span>
+      {line.label}
+    </button>
   );
 }
 
@@ -329,6 +377,8 @@ export function TaskRowLine({
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
       {line.epic && <EpicChip text={line.epic.chip} />}
+      {/* Before the title: the open card lies over the row's other end. */}
+      {mark !== null && <span className="tasks__row-now">{mark}</span>}
       <span className="tasks__row-text">
         <span className="tasks__row-title" dir="auto">
           {line.found?.title ? <Marked pieces={line.found.title} /> : line.title}
@@ -358,9 +408,8 @@ export function TaskRowLine({
         ) : (
           <span className="tasks__row-open">{head}</span>
         )}
-        {(mark !== null || line.team !== null || line.labels.length > 0) && (
+        {(line.team !== null || line.labels.length > 0) && (
           <span className="tasks__row-labels">
-            {mark !== null && <span className="tasks__row-now">{mark}</span>}
             {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
             {line.labels.map((name) =>
               onLabel ? (

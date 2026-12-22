@@ -45,7 +45,13 @@ import {
   focusOn,
   groupFoldsAfterOn,
   groupHostsOf,
+  listName,
   listViewOf,
+  parentFoldsAfter,
+  topOn,
+  topViewOf,
+  treeHostsOf,
+  treeViewOf,
   openRowOf,
   withOpenRow,
   newTaskFormViewOf,
@@ -302,11 +308,11 @@ export function useBoardDialog(
   // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
   const [start] = useState(() => {
-    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read(), trail: access.memory.trail(workspaceId).read() };
+    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read(), trail: access.memory.trail(workspaceId).read(), treeTop: access.memory.treeTop(workspaceId).read() };
     const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
-    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team), trail: kept?.trail ?? null };
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team), kept: { trail: kept?.trail ?? null, treeTop: kept?.treeTop ?? null } };
   });
-  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place, start.trail), focusHere, onClose);
+  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place, start.kept), focusHere, onClose);
   // Its task is the router's to hold, given before the board is first seen;
   // and the place is gone back to once.
   const arrives = useRef(true);
@@ -323,7 +329,11 @@ export function useBoardDialog(
       note(action);
       const outcome = step(action);
       owe(outcome.focusOn);
-      if (workspaceId !== null && outcome.state.trail !== null) access.memory.trail(workspaceId).keep(outcome.state.trail);
+      if (workspaceId !== null) {
+        if (outcome.state.trail !== null) access.memory.trail(workspaceId).keep(outcome.state.trail);
+        // None is told too: all the tasks were asked for.
+        access.memory.treeTop(workspaceId).keep(outcome.state.treeTop);
+      }
       return outcome;
     },
     [step, note, owe, access, workspaceId],
@@ -375,8 +385,21 @@ export function useBoardDialog(
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
+  const { by, epics: foldedParents } = boardFolds;
+  const treeFolds = useMemo(
+    () => (narrowed ? { folded: screen.queryFolds, opened: null } : { folded: new Set(foldedParents), opened: screen.openedClosed }),
+    [narrowed, screen.queryFolds, foldedParents, screen.openedClosed],
+  );
   // The person's folds of either list, as one token.
-  const folds = useMemo(() => ({ kept: posture.folded, turns: screen.queryFoldTurns }), [posture.folded, screen.queryFoldTurns]);
+  const folds = useMemo(
+    () => ({ kept: posture.folded, parents: foldedParents, closed: screen.openedClosed, turns: screen.queryFoldTurns }),
+    [posture.folded, foldedParents, screen.openedClosed, screen.queryFoldTurns],
+  );
+  /** The task the list `key` starts at. One narrowed is of all its tasks: what
+   * was chosen waits until the query goes. */
+  const topOf = (key: string | null) => (held === null || by === "status" || (key === listKey && narrowed) ? null : topOn(screen, key, held));
+  const top = topOf(listKey);
+  const listedAs = listKey === null ? null : listName(listKey, by, top?.head.uid ?? null);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
   /** Who asks for `op` on the task `id`: the act goes to the roles of the
@@ -533,13 +556,13 @@ export function useBoardDialog(
   // Told by the card and by the list as they stand, each for the task it is
   // drawn beside: one told late lands under its own task still.
   const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
-  const listItems = useMemo(
-    () =>
-      held && shown.length > 0
-        ? withOpenRow(listViewOf(listed, held, shown, now, narrowing, folded, openId), open && openRowOf(open, held, shown, now, narrowing), open ? groupHostsOf(open, folded) : [])
-        : [],
-    [held, listed, shown, now, narrowing, folded, open, openId],
-  );
+  const listItems = useMemo(() => {
+    if (held === null || shown.length === 0) return [];
+    const inTree = by === "parent";
+    const items = inTree ? treeViewOf(listed, held, shown, now, narrowing, treeFolds, top, openId) : listViewOf(listed, held, shown, now, narrowing, folded, openId);
+    if (open === null) return items;
+    return withOpenRow(items, openRowOf(open, held, shown, now, narrowing, inTree), inTree ? treeHostsOf(open, held) : groupHostsOf(open, folded));
+  }, [held, listed, shown, now, narrowing, by, treeFolds, top, folded, open, openId]);
   useRowWalk(surface, screen, listItems, openId, run);
   useCountOpened(recentTasks, openUid, held);
   const searchable = held !== null && choice !== null;
@@ -770,14 +793,14 @@ export function useBoardDialog(
       if (!target || !to) return;
       // The list it will stand beside: its own team's, when another's is shown.
       const key = choiceKey(teamOnScreen(teamIds, choice, to.teamId));
-      run({ type: "walk", at: target.at, to: { id: to.id, uid: to.uid }, place: returnPlace(places.read(to.uid), key, queryOn(screen, key)) });
+      run({ type: "walk", at: target.at, to: { id: to.id, uid: to.uid }, place: returnPlace(places.read(to.uid), key === null ? null : listName(key, by, topOf(key)?.head.uid ?? null), queryOn(screen, key)) });
     },
     /** Where the open card stands, and the list beside it. */
     onCardPlace: (card: CardPlace) => {
       if (openUid !== null) places.keep(openUid, { card });
     },
     onListPlace: (at: ListPlace) => {
-      if (openUid !== null && listKey !== null) places.keep(openUid, { list: { at, key: listKey, query } });
+      if (openUid !== null && listedAs !== null) places.keep(openUid, { list: { at, key: listedAs, query } });
       // It says so only once it is not on its way.
       if (returned?.list) run({ type: "listStands" });
     },
@@ -806,6 +829,28 @@ export function useBoardDialog(
       else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
     },
     folds,
+    /** What the list is grouped by, and the switch of it. */
+    by,
+    groupBy: boardFolds.onBy,
+    /** What the list drawn is, among all that may stand in its place. */
+    listedAs,
+    /** The list by parent: its folds, and the task it starts at. */
+    foldParent: (uid: string) => {
+      if (narrowed) run({ type: "queryFold", key: uid });
+      else if (held) boardFolds.onEpics(parentFoldsAfter(foldedParents, uid, held));
+    },
+    foldClosed: (key: string) => void run({ type: narrowed ? "queryFold" : "closedLine", key }),
+    top: held && top ? topViewOf(top, held) : null,
+    /** Down to the task `uid`, on whose row the keyboard is then. */
+    startAt: (uid: string) => {
+      const task = held?.tasks[uid];
+      if (task) run({ type: "top", to: uid, row: task.head.id, hosts: [] });
+    },
+    /** Up to the task `uid`, or to all of them: the keyboard is on the row of
+     * the one left. */
+    goUp: (uid: string | null) => {
+      if (held && top) run({ type: "top", to: uid, row: top.head.id, hosts: treeHostsOf(top, held) });
+    },
     filters: queryToolbarView(query, labels),
     nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? ""),
     /** What is typed in the search field, over this list. */

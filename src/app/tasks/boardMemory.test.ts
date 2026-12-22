@@ -130,6 +130,11 @@ describe("the way back", () => {
     const trail = { stops: [{ uid: "uid-1", step: false }], at: 0 };
     memory.trail(WS).keep(trail);
     expect([memory.trail(WS).read(), memory.trail("ws-3").read()]).toEqual([trail, null]);
+    const top = { list: "team-1", uid: "uid-1" };
+    memory.treeTop(WS).keep(top);
+    expect([memory.treeTop(WS).read(), memory.treeTop("ws-3").read()]).toEqual([top, null]);
+    memory.treeTop(WS).keep(null);
+    expect(memory.treeTop(WS).read()).toBeNull();
     memory.places(WS).keep("uid-1", { list });
     memory.places(WS).keep("uid-1", { card });
     expect([memory.places(WS).read("uid-1"), memory.places(WS).read("uid-2"), memory.places("ws-3").read("uid-1")]).toEqual([{ card, list }, null, null]);

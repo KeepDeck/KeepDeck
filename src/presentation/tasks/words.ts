@@ -225,6 +225,21 @@ export const DROP_ECHO_WORDS = {
   here: (task: string) => `${task} is here`,
 } as const;
 
+/** What the tree of tasks says and calls its controls. */
+export const TREE_WORDS = {
+  closed: (count: string) => `${count} closed`,
+  loose: (count: string) => `${count} under no parent`,
+  /** The chevron of a parent's row, by its key: open or shut is the control's
+   * state. */
+  fold: (id: string) => `Subtasks of ${id}`,
+  down: (id: string) => `Show only ${id} and what is under it`,
+  up: (title: string) => `Up to ${title}`,
+  all: "All tasks",
+  by: "Group tasks",
+  byStatus: "By status",
+  byParent: "By parent",
+} as const;
+
 /** What the open task's row says where it stands out of its place. */
 export const OPEN_NOW = "open now";
 

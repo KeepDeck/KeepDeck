@@ -110,7 +110,7 @@ export interface ReturnPlace {
   list: ListPlace | null;
 }
 
-/** The place `left` as it is come back to under the list `key`, narrowed by
+/** The place `left` as it is come back to under the list `key` (`listName`), narrowed by
  * `query`: another list, or one narrowed otherwise, has no such place. */
 export function returnPlace(left: TaskPlace | null, key: string | null, query: TaskQuery): ReturnPlace {
   const list = left?.list ?? null;
