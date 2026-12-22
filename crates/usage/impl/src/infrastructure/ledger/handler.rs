@@ -174,6 +174,7 @@ impl Effects<Effect, Event> for Handler {
                 });
             }
             Effect::ReadFiles { attempt, session } => self.files.read(attempt, &session),
+            Effect::ReadEnd { attempt, session, file, from } => self.files.read_end(attempt, &session, file.as_deref(), from),
             Effect::Reply { ask, reply } => {
                 self.replies.complete(ask, reply);
             }

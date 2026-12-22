@@ -30,6 +30,7 @@ use crate::domain::booking::runs::{Process, RunChange, Runs};
 use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
+use crate::domain::ledger::ends::UnreadEnd;
 use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, Spent, Write};
 use crate::domain::model::TeamPlace;
 use crate::domain::repair::decided::{Correcting, Correction, Decision};
@@ -191,6 +192,7 @@ impl Store {
             teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
             corrections,
             unread_decision,
+            ends: unread_ends(&tx)?,
         };
         Ok((mark, contents))
     }
@@ -305,6 +307,11 @@ impl Store {
             Write::Forget { before } => {
                 tx.execute("DELETE FROM call WHERE at < ?1", [before])?;
                 tx.execute("DELETE FROM tally WHERE at < ?1", [before])?;
+            }
+            Write::Ends(changed) => {
+                for (session, end) in changed {
+                    set_unread_end(&tx, session, end.as_deref())?;
+                }
             }
         }
         match count_sum {
@@ -423,6 +430,39 @@ fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
     };
     let processes = rows.query_map([], process)?;
     Ok(processes.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The sessions whose file's end nobody read. One whose place cannot be read
+/// could not be booked anywhere.
+fn unread_ends(tx: &Transaction<'_>) -> Result<BTreeMap<Session, Arc<UnreadEnd>>> {
+    let mut ends = BTreeMap::new();
+    if !has_table(tx, "unread_end")? {
+        return Ok(ends);
+    }
+    let mut rows = tx.prepare("SELECT s.agent, s.session_id, e.place, e.file FROM unread_end e JOIN session s ON s.id = e.session")?;
+    let mut rows = rows.query([])?;
+    while let Some(row) = rows.next()? {
+        let session = Session { agent: row.get(0)?, id: row.get(1)? };
+        match readable(row, 2) {
+            Some(place) => {
+                ends.insert(session, Arc::new(UnreadEnd { place, file: row.get(3)? }));
+            }
+            None => log::warn!(target: LOG, "the place of an unread end cannot be read: {session:?}"),
+        }
+    }
+    Ok(ends)
+}
+
+fn set_unread_end(tx: &Transaction<'_>, session: &Session, end: Option<&UnreadEnd>) -> Result<()> {
+    let id = id_of(tx, session)?.ok_or_else(|| Error::Other { detail: format!("{session:?} is not in the store") })?;
+    match end {
+        Some(UnreadEnd { place, file }) => {
+            let keep = "INSERT OR REPLACE INTO unread_end (session, place, file) VALUES (?1, ?2, ?3)";
+            tx.prepare_cached(keep)?.execute(params![id, json(place)?, file])?
+        }
+        None => tx.prepare_cached("DELETE FROM unread_end WHERE session = ?1")?.execute([id])?,
+    };
+    Ok(())
 }
 
 /// Of a row of its key, date, model and tokens.

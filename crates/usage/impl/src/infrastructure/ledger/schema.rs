@@ -204,7 +204,12 @@ pub(super) fn missing(conn: &Connection) -> Result<Vec<&'static str>> {
 ///
 /// `correction`: a double count the user decided about: the tokens that were
 /// taken out of the bucket, or left in it, and the calls they are of.
-const TABLES: [(&str, &str); 4] = [
+///
+/// `unread_end`: a session whose file was not read since its process ended,
+/// with the place its last calls are booked at; `file` is empty where nobody
+/// knows it. That nobody read them is so of every session from before this
+/// table, so it begins with all that have anything booked.
+const TABLES: [(&str, &str); 5] = [
     (
         "account",
         "CREATE TABLE account (
@@ -254,6 +259,16 @@ const TABLES: [(&str, &str); 4] = [
             calls INTEGER NOT NULL,
             decision TEXT NOT NULL
         );",
+    ),
+    (
+        "unread_end",
+        "CREATE TABLE unread_end (
+            session INTEGER PRIMARY KEY REFERENCES session(id),
+            place TEXT NOT NULL,
+            file TEXT
+        );
+        INSERT INTO unread_end (session, place)
+            SELECT session, place FROM (SELECT session, place, MAX(last_at) FROM bucket GROUP BY session);",
     ),
 ];
 

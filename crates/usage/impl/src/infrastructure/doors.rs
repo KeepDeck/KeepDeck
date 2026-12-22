@@ -18,8 +18,10 @@ use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
 use crate::domain::{activity, awards, digest};
 use crate::domain::figures::ask::{Question, Reply};
+use crate::domain::ledger::ends::{EndAnswer, UnreadEnd};
 use crate::domain::ledger::repairs::{Answer, Job};
 use crate::domain::ledger::{Event, Session, State};
+use crate::domain::model::Place;
 use crate::domain::places::teams::KnownTeams;
 use crate::domain::port::PriceList;
 use crate::domain::repair::decided::{Offer, Pick};
@@ -101,30 +103,43 @@ impl Usage {
         self.ledger.send(Event::Arrived(Box::new(Batch { agent, session, place, captured_at: at, calls })));
     }
 
-    /// All it was handed is booked, or cannot be at the moment, or `patience`
-    /// is over.
+    /// All it was handed is in the store, or cannot be at the moment, or
+    /// `patience` is over.
     pub async fn settled(&self, patience: Duration) {
         let mut state = self.ledger.machine().state();
-        let settled = state.wait_for(|at| {
-            let status = at.value.status();
-            status.waiting == 0 || status.trouble.is_some()
-        });
+        let settled = state.wait_for(|at| at.value.is_settled());
         // Whatever ended the wait, there is no more to be had.
         let _ = tokio::time::timeout(patience, settled).await;
     }
 
     /// From when a file of the session is read again, unix ms, asked by a
-    /// page that sees it at `seen`; none when nobody can tell.
-    pub async fn since(&self, agent: String, session: String, seen: f64) -> Option<f64> {
+    /// page that sees it at `seen` and begins to follow `file` for the pane of
+    /// `place`; none when nobody can tell.
+    pub async fn since(&self, agent: String, session: String, seen: f64, place: Place, file: String) -> Option<f64> {
         let session = Session { agent, id: session };
-        match self.ledger.request(|ask| Event::ReadAgain { ask, session, seen, now: now() }).await {
+        let end = Arc::new(UnreadEnd { place, file: Some(file) });
+        match self.ledger.request(|ask| Event::ReadAgain { ask, session, seen, now: now(), end }).await {
             Response::Replied(Answer::ReadFrom(at)) => Some(at),
             Response::Replied(_) | Response::NotSent | Response::Unanswered => None,
         }
     }
 
-    /// The page can read the files of sessions now, for what an older build
-    /// counted twice.
+    /// What to call when the process of a pane is over, with whether it was
+    /// seen to end.
+    pub fn on_pane_over(&self) -> impl Fn(String, bool) + Send + 'static {
+        let ledger = self.ledger.clone();
+        move |pane, seen| {
+            ledger.send(Event::PaneOver { pane, seen, now: now() });
+        }
+    }
+
+    /// What the end of a file has that this attempt asked for.
+    pub fn end_read(&self, attempt: u64, answer: EndAnswer) {
+        self.ledger.send(Event::EndRead { attempt, answer, now: now() });
+    }
+
+    /// The page can read the files of sessions now: what is left at their
+    /// ends, and for what an older build counted twice.
     pub fn page_reads(&self) {
         self.ledger.send(Event::PageReads { now: now() });
     }
@@ -200,7 +215,7 @@ mod tests {
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
     use crate::domain::figures::window::Cut;
-    use crate::domain::model::{Place, UsageCall};
+    use crate::domain::model::UsageCall;
     use crate::domain::repair::listed::Listed;
     use crate::domain::repair::Why;
     use std::sync::Mutex;
@@ -261,8 +276,8 @@ mod tests {
         }
     }
 
-    fn report(named: Option<&str>, held: Option<&str>, at: f64, calls: Vec<UsageCall>) -> CallReport {
-        let place = Place {
+    fn place() -> Place {
+        Place {
             workspace_id: "ws".into(),
             workspace_name: "Workspace".into(),
             workspace_cwd: "/w".into(),
@@ -270,8 +285,11 @@ mod tests {
             pane_name: "claude".into(),
             worktree: None,
             team: None,
-        };
-        CallReport { agent: "claude".into(), named: named.map(Into::into), held: held.map(Into::into), place, at, calls }
+        }
+    }
+
+    fn report(named: Option<&str>, held: Option<&str>, at: f64, calls: Vec<UsageCall>) -> CallReport {
+        CallReport { agent: "claude".into(), named: named.map(Into::into), held: held.map(Into::into), place: place(), at, calls }
     }
 
     #[tokio::test(start_paused = true)]
@@ -283,7 +301,7 @@ mod tests {
         usage.bound("claude".into(), "s".into(), MADE);
         usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
         early.until(|page| page.rests_with(&usage.told, 100.0)).await;
-        assert_eq!(usage.since("claude".into(), "s".into(), AT).await, Some(MADE), "a little before the newest call, and not before the first sight");
+        assert_eq!(usage.since("claude".into(), "s".into(), AT, place(), "/s.jsonl".into()).await, Some(MADE), "a little before the newest call, and not before the first sight");
         usage.book(report(Some("s"), Some("next"), AT + 1.0, vec![call("a", AT, 130.0), total(AT + 1.0, 150.0)]));
         usage.book(report(None, None, AT, vec![call("nobody's", AT, 1_000.0)]));
         early.until(|page| page.rests_with(&usage.told, 150.0)).await;

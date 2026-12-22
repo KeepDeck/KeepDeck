@@ -158,6 +158,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 tokio = { version = "1", features = ["macros", "test-util"] }
 # Tauri's test runtime: the app composes on it as it does on the window's.
 tauri = { version = "2", features = ["test"] }
+# What the usage ledger booked is read in its store.
+rusqlite = "0.40"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The glue's tests post macOS's word that the displays connected changed

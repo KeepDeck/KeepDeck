@@ -5,4 +5,4 @@ import type { UsageDigest } from "./UsageDigest";
 import type { UsageRepairs } from "./UsageRepairs";
 import type { UsageSession } from "./UsageSession";
 
-export type UsageTold = { "kind": "ledger" } & LedgerTold | { "kind": "won", attempt: number, awards: Array<UsageAward>, } | { "kind": "weekOver", attempt: number, digest: UsageDigest, } | { "kind": "repairs" } & UsageRepairs | { "kind": "readFiles", attempt: number, session: UsageSession, };
+export type UsageTold = { "kind": "ledger" } & LedgerTold | { "kind": "won", attempt: number, awards: Array<UsageAward>, } | { "kind": "weekOver", attempt: number, digest: UsageDigest, } | { "kind": "repairs" } & UsageRepairs | { "kind": "readFiles", attempt: number, session: UsageSession, } | { "kind": "readEnd", attempt: number, session: UsageSession, file: string | null, from: number, };

@@ -9,6 +9,7 @@ use crate::domain::digest::Digest;
 use crate::domain::figures::ask::Answer;
 use crate::domain::figures::spans::Date;
 use crate::domain::files;
+use crate::domain::ledger::ends::EndAnswer;
 use crate::domain::ledger::{NoBackup, Session, Status, Trouble, TroubleCode};
 use crate::domain::model::{Place, UsageCall};
 use crate::domain::repair::decided::{NotDone, NotNow, Outcome, Pick};
@@ -53,13 +54,9 @@ pub fn readable(reports: Vec<Value>) -> Vec<CallReport> {
 
 /// The report with the calls that can be read, and how many cannot.
 fn report_of(mut report: Value) -> Option<(CallReport, usize)> {
-    let Value::Array(calls) = report.get_mut("calls")?.take() else { return None };
-    report["calls"] = Value::Array(Vec::new());
-    let mut report: CallReport = serde_json::from_value(report).ok()?;
-    let reported = calls.len();
-    report.calls = calls.into_iter().filter_map(|call| serde_json::from_value(call).ok()).collect();
-    let unread = reported - report.calls.len();
-    Some((report, unread))
+    let (calls, unread) = calls_of(std::mem::replace(report.get_mut("calls")?, Value::Array(Vec::new())))?;
+    let report: CallReport = serde_json::from_value(report).ok()?;
+    Some((CallReport { calls, ..report }, unread))
 }
 
 /// A copy the history can go back to.
@@ -106,6 +103,56 @@ pub enum UsageTold {
         attempt: u64,
         session: Session,
     },
+    /// Read what is in this file since `from`, unix ms, or in the session's
+    /// own where none is named, and answer by this attempt with the calls.
+    ReadEnd {
+        #[ts(type = "number")]
+        attempt: u64,
+        session: Session,
+        file: Option<String>,
+        from: f64,
+    },
+}
+
+/// What the page found at the end of a session's file.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageEndRead")]
+pub enum EndReadForm {
+    /// The calls that were found, and whether all there is was read. What
+    /// could not be read at all is none of them, and not whole.
+    Read { calls: Vec<UsageCall>, whole: bool },
+    /// There is no such file any more, or none could be found.
+    NoFile,
+}
+
+/// The answer, each call read by itself. With one that cannot be read, or
+/// where nothing of it can, it is not whole.
+pub fn end_read(mut said: Value) -> EndAnswer {
+    let found = said.get_mut("calls").and_then(|calls| calls_of(std::mem::replace(calls, Value::Array(Vec::new()))));
+    let (calls, unread) = found.unwrap_or_default();
+    match serde_json::from_value(said) {
+        Ok(EndReadForm::NoFile) => EndAnswer::NoFile,
+        Ok(EndReadForm::Read { whole, .. }) => {
+            if unread > 0 {
+                log::warn!(target: LOG, "{unread} calls at the end of a file cannot be read and are not booked");
+            }
+            EndAnswer::Read { calls, whole: whole && unread == 0 }
+        }
+        Err(why) => {
+            log::warn!(target: LOG, "what the page says of the end of a file cannot be read: {why}");
+            EndAnswer::Read { calls: Vec::new(), whole: false }
+        }
+    }
+}
+
+/// Those that can be read, and how many cannot.
+fn calls_of(calls: Value) -> Option<(Vec<UsageCall>, usize)> {
+    let Value::Array(calls) = calls else { return None };
+    let reported = calls.len();
+    let calls: Vec<UsageCall> = calls.into_iter().filter_map(|call| serde_json::from_value(call).ok()).collect();
+    let unread = reported - calls.len();
+    Some((calls, unread))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -335,6 +382,32 @@ mod tests {
         });
         assert_eq!(serde_json::to_value(told).unwrap(), serde_json::json!({ "kind": "ledger", "status": status, "rev": 3 }));
         assert_eq!(serde_json::to_value(UsageTold::Won { attempt: 1, awards: Vec::new() }).unwrap(), serde_json::json!({ "kind": "won", "attempt": 1, "awards": [] }));
+    }
+
+    /// In doubt it was not read whole: then it is asked for again.
+    #[test]
+    fn an_end_is_read_whole_only_where_the_page_says_so_and_every_call_can_be_read() {
+        let call = serde_json::json!({
+            "id": "last", "at": 9, "provider": "anthropic", "model": "claude-opus-5-5",
+            "tokens": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 7 },
+        });
+        let answers = [
+            (serde_json::json!({ "kind": "read", "calls": [call], "whole": true }), Some((1, true))),
+            (serde_json::json!({ "kind": "read", "calls": [], "whole": true }), Some((0, true))),
+            (serde_json::json!({ "kind": "read", "calls": [call], "whole": false }), Some((1, false))),
+            (serde_json::json!({ "kind": "read", "calls": [call, { "id": "half" }], "whole": true }), Some((1, false))),
+            (serde_json::json!({ "kind": "read", "whole": true }), Some((0, false))),
+            (serde_json::json!({ "kind": "gone" }), Some((0, false))),
+            (Value::Null, Some((0, false))),
+            (serde_json::json!({ "kind": "noFile" }), None),
+        ];
+        for (said, should) in answers {
+            let read = match end_read(said.clone()) {
+                EndAnswer::Read { calls, whole } => Some((calls.len(), whole)),
+                EndAnswer::NoFile => None,
+            };
+            assert_eq!(read, should, "{said}");
+        }
     }
 
     #[test]

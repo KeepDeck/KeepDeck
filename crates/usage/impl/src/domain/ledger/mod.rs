@@ -39,9 +39,13 @@
 //!   works them out anew.
 //! - WHAT AN OLDER BUILD COUNTED TWICE leaves the figures only as the user
 //!   decides, in the queue like everything else: see [`repairs`].
+//! - WHAT AN AGENT WROTE AS IT WENT is read once its process has ended: see
+//!   [`ends`].
 
 #[cfg(test)]
 pub(crate) mod disk;
+pub mod ends;
+mod readings;
 pub mod repairs;
 #[cfg(test)]
 mod tests;
@@ -66,6 +70,8 @@ use super::places::teams::{filling, Filling, KnownTeams};
 use super::pricing::{Journal, PriceRow};
 use super::repair::decided::{Correcting, Correction};
 use super::repair::SessionFile;
+use self::ends::{EndAnswer, Ends, UnreadEnd, PEACE};
+use self::readings::{Readings, Want};
 use self::repairs::{Answer, CallsFor, Job, Repairs};
 
 /// How long a read of facts or a write may take before its answer is given up
@@ -161,6 +167,8 @@ pub struct Contents {
     /// The highest number of a decision that is there and cannot be read; 0
     /// without one. No other gets it.
     pub unread_decision: i64,
+    /// The ends of files that are owed, those that can be read.
+    pub ends: BTreeMap<Session, Arc<UnreadEnd>>,
 }
 
 impl Contents {
@@ -306,6 +314,9 @@ pub enum Write {
     Correct(Arc<Correcting>),
     /// The calls and totals from before this instant go.
     Forget { before: f64 },
+    /// The ends of files that are owed now, and none for one that is not any
+    /// more.
+    Ends(BTreeMap<Session, Option<Arc<UnreadEnd>>>),
 }
 
 /// A batch, decided: the changes, and each bucket they touch as it is then.
@@ -324,13 +335,14 @@ enum Chore {
     Recount,
     SetBucketsAside,
     Seen,
+    Ends,
     Prices,
     Prune,
     Teams,
     Forget,
 }
 
-const CHORES: [Chore; 7] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune, Chore::Teams, Chore::Forget];
+const CHORES: [Chore; 8] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Ends, Chore::Prices, Chore::Prune, Chore::Teams, Chore::Forget];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Store {
@@ -379,6 +391,8 @@ struct Waiting {
     stuck: bool,
     /// It waits, or waited, for longer than a booking takes.
     late: bool,
+    /// The number of the end it was read from.
+    end: Option<u64>,
 }
 
 impl Waiting {
@@ -460,6 +474,8 @@ pub struct State {
     troubles: u32,
     /// How often in a row a write was refused.
     refusals: u32,
+    readings: Readings,
+    ends: Ends,
     repairs: Repairs,
     /// Not said yet.
     replies: Vec<(Ask, Answer)>,
@@ -489,6 +505,8 @@ impl Default for State {
             trouble: None,
             troubles: 0,
             refusals: 0,
+            readings: Readings::default(),
+            ends: Ends::default(),
             repairs: Repairs::default(),
             replies: Vec::new(),
             next: 1,
@@ -542,8 +560,15 @@ pub enum Event {
     /// changed.
     PricesLooked { entries: Option<Vec<CatalogueEntry>>, etag: Option<String>, at: f64 },
     /// From when is a file of the session read again? The question is a sight
-    /// of the session too, at `seen`.
-    ReadAgain { ask: Ask, session: Session, seen: f64, now: f64 },
+    /// of the session too, at `seen`, and with it a pane begins to follow the
+    /// file: its `end` is owed.
+    ReadAgain { ask: Ask, session: Session, seen: f64, now: f64, end: Arc<UnreadEnd> },
+    /// The process of a pane is over, and whether it was `seen` to end.
+    PaneOver { pane: String, seen: bool, now: f64 },
+    /// The panes that come back had their time.
+    PeaceOver(u64),
+    /// What the page found at the end that was asked for by this attempt.
+    EndRead { attempt: u64, answer: EndAnswer, now: f64 },
     /// The deck and its session journal were read: this is what they know of
     /// teams.
     TeamsKnown(Box<KnownTeams>),
@@ -582,6 +607,10 @@ pub enum Effect {
     /// always answers, and one that is gone is followed by another, which says
     /// that it can read.
     ReadFiles { attempt: u64, session: Session },
+    /// Have the page read the end of the session's file, whatever is in it
+    /// since `from`; where no file is named, it finds it by the session. It
+    /// answers as it does for the files.
+    ReadEnd { attempt: u64, session: Session, file: Option<String>, from: f64 },
     /// The answer to [`Event::ReadAgain`], or to [`Event::Repair`].
     Reply { ask: Ask, reply: Answer },
 }
@@ -610,6 +639,11 @@ impl State {
             delayed: self.queue.iter().filter(|waiting| waiting.late).count(),
             held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
         }
+    }
+
+    /// All that was heard is in the store, or cannot be at the moment.
+    pub fn is_settled(&self) -> bool {
+        self.trouble.is_some() || (self.queue.is_empty() && self.ends_are_kept())
     }
 
     /// What is late now stays late until it has left the queue: once the way
@@ -698,6 +732,7 @@ impl State {
             Chore::SetBucketsAside => (self.limited.is_none() && !self.recount && !contents.unreadable.is_empty())
                 .then(|| Write::SetBucketsAside(contents.unreadable.keys().cloned().collect())),
             Chore::Seen => Some(self.unkept(contents)).filter(|sights| !sights.is_empty()).map(Write::Seen),
+            Chore::Ends => self.ends_to_keep(contents),
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Prune => self.prune.map(|before| Write::Prune { before }),
             Chore::Teams => self.filling.clone().map(Write::Teams),
@@ -772,7 +807,9 @@ impl State {
         let mut effects = Vec::new();
         self.see_what_is_late();
         self.turn_repairs_away();
-        self.ask_for_files();
+        let waiting = &self.queue;
+        self.ends.settle(|number| waiting.iter().any(|waiting| waiting.end == Some(number)));
+        self.ask_the_page();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
                 self.flight = Some(Flight { ticket: self.ticket(), step });
@@ -784,30 +821,42 @@ impl State {
         }
         if matches!(self.store, Store::Ready { .. } | Store::Unusable { .. }) {
             for asked in std::mem::take(&mut self.asked) {
-                effects.push(Effect::Reply { ask: asked.ask, reply: Answer::ReadFrom(self.read_from(&asked)) });
+                effects.push(Effect::Reply { ask: asked.ask, reply: Answer::ReadFrom(self.read_from(&asked.session, asked.now)) });
             }
         }
         effects.extend(std::mem::take(&mut self.replies).into_iter().map(|(ask, reply)| Effect::Reply { ask, reply }));
         effects.into_iter().fold(to(self), Next::run)
     }
 
+    /// The page has one thing to read at a time: an end goes first, for what
+    /// is proven of a session is proven by all that is booked of it.
+    fn ask_the_page(&mut self) {
+        if self.readings.out().is_some() {
+            return;
+        }
+        if let Some(want) = self.next_end().or_else(|| self.next_files()) {
+            let attempt = self.ticket();
+            self.readings.ask(attempt, want);
+        }
+    }
+
     /// The latest instant before which every call of the session is booked or
     /// refused already.
-    fn read_from(&self, asked: &Asked) -> f64 {
-        let horizon = asked.now - HORIZON_MS;
+    fn read_from(&self, session: &Session, now: f64) -> f64 {
+        let horizon = now - HORIZON_MS;
         // Of a store never read, nothing is known: a sight of today can be one
         // of an old session, with calls that are not booked yet.
         let Some(contents) = &self.contents else { return horizon };
-        let since = self.first_seen(&asked.session).map_or(horizon, |seen| seen.max(horizon));
+        let since = self.first_seen(session).map_or(horizon, |seen| seen.max(horizon));
         // One dated ahead of the clock says nothing of how far the file was
         // read.
-        let newest = contents.sessions.get(&asked.session).and_then(|spent| spent.newest_call).filter(|newest| *newest <= asked.now);
+        let newest = contents.sessions.get(session).and_then(|spent| spent.newest_call).filter(|newest| *newest <= now);
         let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
         // Not past a batch that still waits: were the app to end now, only
         // the file would have it.
         self.queue
             .iter()
-            .filter(|waiting| Session::of(&waiting.batch) == asked.session)
+            .filter(|waiting| Session::of(&waiting.batch) == *session)
             .flat_map(|waiting| &waiting.batch.calls)
             .fold(booked_to, |from, call| from.min(call.at))
             .max(since)
@@ -924,6 +973,14 @@ impl State {
                 contents.forget(*before);
                 self.repairs.forgot(*before);
             }
+            Write::Ends(changed) => {
+                for (session, end) in changed {
+                    match end {
+                        Some(end) => contents.ends.insert(session.clone(), Arc::clone(end)),
+                        None => contents.ends.remove(session),
+                    };
+                }
+            }
         }
     }
 
@@ -938,7 +995,7 @@ impl State {
             return;
         }
         let (number, ticket) = (self.ticket(), self.ticket());
-        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false, late: false });
+        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false, late: false, end: None });
     }
 
     /// The step was tried and did not succeed, as far as is known: it counts
@@ -987,6 +1044,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 waiting.stuck = false;
             }
             next.fill(&contents);
+            next.ends_loaded(&contents.ends);
             // A write that landed unheard is owed no more.
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
@@ -1001,7 +1059,10 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             false => next.store = Store::Preparing { ticket: next.ticket() },
         },
         Event::Bound { session, at } => next.see(&session, at),
-        Event::Arrived(batch) => next.gather(*batch),
+        Event::Arrived(batch) => {
+            next.readings.now = batch.captured_at;
+            next.gather(*batch);
+        }
         Event::Gathered(ticket) => {
             for waiting in next.queue.iter_mut().filter(|waiting| waiting.turn == Turn::Gathering(ticket)) {
                 waiting.turn = Turn::Try(0);
@@ -1063,8 +1124,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 next.prices = Some((rows, Looked { etag, at: Some(at) }));
             }
         }
-        Event::ReadAgain { ask, session, seen, now } => {
+        Event::ReadAgain { ask, session, seen, now, end } => {
             next.see(&session, seen);
+            next.readings.now = now;
+            let number = next.ticket();
+            next.ends.follow(session.clone(), end, number);
             next.asked.push(Asked { ask, session, now });
         }
         Event::TeamsKnown(known) => {
@@ -1089,7 +1153,21 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 next.heard_calls(what_for, &calls);
             }
         }
-        Event::PageReads { now } => next.page_reads(now),
+        Event::PaneOver { pane, seen, now } => {
+            next.readings.now = now;
+            next.ends.pane_over(&pane, seen);
+        }
+        Event::PeaceOver(ticket) => next.ends.peace_over(ticket),
+        Event::EndRead { attempt, answer, now } => {
+            next.readings.now = now;
+            next.end_read(attempt, answer, now);
+        }
+        Event::PageReads { now } => {
+            let (attempt, wait) = (next.ticket(), next.ticket());
+            next.readings.now = now;
+            next.readings.page_reads(now, attempt);
+            next.ends.peace_begins(wait);
+        }
         Event::FilesRead { attempt, files, now } => next.files_read(attempt, files, now),
         // Answers and timers of a ticket that is over.
         Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
@@ -1099,10 +1177,15 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
     let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values()).chain([&state.repairs.turn]);
-    let read = state.repairs.to_read().map(|(attempt, session)| Effect::ReadFiles { attempt, session: session.clone() });
+    let read = state.readings.out().map(|(attempt, want)| match want {
+        Want::Files(session) => Effect::ReadFiles { attempt: *attempt, session: session.clone() },
+        Want::End(unread) => Effect::ReadEnd { attempt: *attempt, session: unread.session.clone(), file: unread.end.file.clone(), from: unread.from },
+    });
+    let owed = read.into_iter().fold(at_the_store(state), Owed::run);
+    let owed = state.ends.waits().into_iter().fold(owed, |owed, ticket| owed.after(PEACE, Event::PeaceOver(ticket)));
     // Whatever else goes on, or a reload would begin the wait, or the reading,
     // anew.
-    turns.fold(read.into_iter().fold(at_the_store(state), Owed::run), |owed, turn| match turn {
+    turns.fold(owed, |owed, turn| match turn {
         Turn::Gathering(ticket) => owed.after(GATHERING, Event::Gathered(*ticket)),
         Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
         Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,

@@ -107,6 +107,12 @@ impl<T> Row<T> {
         matches!(self.phase, Phase::Over(_))
     }
 
+    /// Its process was seen to end: nothing it writes is still to come. Not
+    /// so of an exit that came late, for whoever waited has gone on by then.
+    pub fn exit_seen(&self) -> bool {
+        matches!(self.phase, Phase::Over(Over::Exited | Over::Forced))
+    }
+
     /// Input and reports are taken only from a live session.
     pub fn live(&self) -> bool {
         self.phase == Phase::Live

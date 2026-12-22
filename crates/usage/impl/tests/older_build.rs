@@ -12,7 +12,7 @@ use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
 use keepdeck_usage::model::{CallTokens, InferredBy, TeamPlace};
 use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
-use support::{call, session, App};
+use support::{call, place, session, App};
 
 const BOUND: f64 = 4_000_000_000_000.0;
 const AT: f64 = BOUND + 60_000.0;
@@ -116,7 +116,7 @@ async fn a_call_the_older_build_booked_ahead_of_the_clock_does_not_say_how_far_a
     older_books_since(&mut then, first_seen, "ahead", now + 24.0 * hour, 10.0);
     drop(then);
     let usage = Usage::start_in(dir.path(), None);
-    assert_eq!(usage.since("claude".into(), "s".into(), now).await, Some(first_seen));
+    assert_eq!(usage.since("claude".into(), "s".into(), now, place("pane-1"), "/s.jsonl".into()).await, Some(first_seen));
 }
 
 #[tokio::test(start_paused = true)]

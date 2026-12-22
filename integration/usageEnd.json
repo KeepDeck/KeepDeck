@@ -1,0 +1,525 @@
+{
+  "about": "The end of a made-up claude session, as the page and the app say it to each other. Each side's test makes its own half with the real code and is given the other's from here: integration/usageEnd.test.ts, and src-tauri/src/usage/end_tests.rs, which moves the day and the paths to where it runs.",
+  "rows": {
+    "asItGoes": [
+      {
+        "type": "user",
+        "sessionId": "s-1",
+        "cwd": "/made/up",
+        "message": {
+          "role": "user",
+          "content": "How many made-up apples are there?"
+        },
+        "timestamp": "2026-03-04T10:00:05.000Z"
+      },
+      {
+        "type": "assistant",
+        "sessionId": "s-1",
+        "cwd": "/made/up",
+        "message": {
+          "id": "msg_1",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-opus-5-5",
+          "content": [
+            {
+              "type": "text",
+              "text": "Three."
+            }
+          ],
+          "usage": {
+            "input_tokens": 10,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 40
+          }
+        },
+        "timestamp": "2026-03-04T10:00:09.000Z"
+      },
+      {
+        "type": "system",
+        "subtype": "turn_duration",
+        "sessionId": "s-1",
+        "cwd": "/made/up",
+        "durationMs": 5000,
+        "timestamp": "2026-03-04T10:00:10.000Z"
+      }
+    ],
+    "atTheEnd": {
+      "type": "cost-state",
+      "sessionId": "s-1",
+      "totalCostUSD": 0.5,
+      "startTime": 1772618400250,
+      "modelUsage": {
+        "claude-opus-5-5": {
+          "inputTokens": 110,
+          "outputTokens": 130,
+          "thinkingTokens": 0,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "webSearchRequests": 0,
+          "costUSD": 0.5
+        }
+      },
+      "totalDuration": 20000
+    },
+    "written": 1772618420000
+  },
+  "since": [
+    {
+      "what": "the pane's agent starts",
+      "command": "usage_since",
+      "args": {
+        "agent": "claude",
+        "sessionId": "s-1",
+        "seen": 1772618400000,
+        "place": {
+          "workspaceId": "ws-1",
+          "workspaceName": "ws",
+          "workspaceCwd": "/repo",
+          "paneId": "pane-1",
+          "paneName": "",
+          "team": {
+            "kind": "member",
+            "id": "root-ws-1",
+            "name": "ws",
+            "role": "pane-1"
+          }
+        },
+        "file": "/made/up/s-1.jsonl"
+      }
+    },
+    {
+      "what": "it goes on with another conversation",
+      "command": "usage_since",
+      "args": {
+        "agent": "claude",
+        "sessionId": "s-2",
+        "seen": 1772618415000,
+        "place": {
+          "workspaceId": "ws-1",
+          "workspaceName": "ws",
+          "workspaceCwd": "/repo",
+          "paneId": "pane-1",
+          "paneName": "",
+          "team": {
+            "kind": "member",
+            "id": "root-ws-1",
+            "name": "ws",
+            "role": "pane-1"
+          }
+        },
+        "file": "/made/up/s-2.jsonl"
+      }
+    }
+  ],
+  "ask": {
+    "kind": "readEnd",
+    "attempt": 1,
+    "session": {
+      "agent": "claude",
+      "id": "s-1"
+    },
+    "file": "/made/up/s-1.jsonl",
+    "from": 1772618400000
+  },
+  "read": {
+    "command": "usage_read_end",
+    "args": {
+      "tail": {
+        "path": "/made/up/s-1.jsonl",
+        "agent": "claude",
+        "session": "s-1",
+        "since": 1772618400000,
+        "watches": [
+          {
+            "match": [
+              {
+                "equals": "assistant",
+                "key": "type"
+              },
+              {
+                "key": "message.id"
+              },
+              {
+                "key": "message.usage"
+              }
+            ],
+            "keep": [
+              "message.id",
+              "message.model",
+              "message.usage"
+            ],
+            "lane": "calls"
+          },
+          {
+            "match": [
+              {
+                "equals": "cost-state",
+                "key": "type"
+              },
+              {
+                "key": "modelUsage"
+              }
+            ],
+            "keep": [
+              "startTime",
+              "modelUsage",
+              "totalDuration"
+            ],
+            "lane": "calls"
+          },
+          {
+            "match": [
+              {
+                "key": "timestamp"
+              }
+            ],
+            "keep": [
+              "timestamp"
+            ],
+            "lane": "calls",
+            "context": true
+          },
+          {
+            "match": [
+              {
+                "equals": "SessionStart:startup",
+                "key": "attachment.hookName"
+              }
+            ],
+            "keep": [
+              "timestamp"
+            ],
+            "lane": "calls",
+            "context": true,
+            "name": "started"
+          },
+          {
+            "match": [
+              {
+                "equals": "SessionStart:resume",
+                "key": "attachment.hookName"
+              }
+            ],
+            "keep": [
+              "timestamp"
+            ],
+            "lane": "calls",
+            "context": true,
+            "name": "started"
+          },
+          {
+            "match": [
+              {
+                "equals": "SessionStart:clear",
+                "key": "attachment.hookName"
+              }
+            ],
+            "keep": [
+              "timestamp"
+            ],
+            "lane": "calls",
+            "context": true,
+            "name": "started"
+          },
+          {
+            "match": [
+              {
+                "equals": "SessionStart:fork",
+                "key": "attachment.hookName"
+              }
+            ],
+            "keep": [
+              "timestamp"
+            ],
+            "lane": "calls",
+            "context": true,
+            "name": "started"
+          },
+          {
+            "match": [
+              {
+                "equals": "user",
+                "key": "type"
+              },
+              {
+                "key": "interruptedMessageId"
+              }
+            ],
+            "keep": [
+              "type",
+              "interruptedMessageId",
+              "timestamp",
+              "isSidechain"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "user",
+                "key": "type"
+              },
+              {
+                "equals": "human",
+                "key": "origin.kind"
+              }
+            ],
+            "keep": [
+              "type",
+              "timestamp",
+              "origin.kind",
+              "promptSource",
+              "isMeta",
+              "isSidechain"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "system",
+                "key": "type"
+              },
+              {
+                "equals": "turn_duration",
+                "key": "subtype"
+              }
+            ],
+            "keep": [
+              "type",
+              "subtype",
+              "timestamp",
+              "isSidechain"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "attachment",
+                "key": "type"
+              },
+              {
+                "equals": "goal_status",
+                "key": "attachment.type"
+              }
+            ],
+            "keep": [
+              "type",
+              "timestamp",
+              "isSidechain",
+              "attachment.type",
+              "attachment.met",
+              "attachment.failed"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "assistant",
+                "key": "type"
+              },
+              {
+                "equals": "end_turn",
+                "key": "message.stop_reason"
+              }
+            ],
+            "keep": [
+              "type",
+              "timestamp",
+              "isSidechain",
+              "uuid"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "attachment",
+                "key": "type"
+              },
+              {
+                "equals": "prompt_snapshot",
+                "key": "attachment.type"
+              }
+            ],
+            "keep": [
+              "type",
+              "timestamp",
+              "isSidechain",
+              "uuid",
+              "attachment.type"
+            ],
+            "lane": "status"
+          },
+          {
+            "match": [
+              {
+                "equals": "system",
+                "key": "type"
+              },
+              {
+                "equals": "stop_hook_summary",
+                "key": "subtype"
+              }
+            ],
+            "keep": [
+              "type",
+              "subtype",
+              "timestamp",
+              "isSidechain",
+              "parentUuid",
+              "hookCount",
+              "hasOutput",
+              "preventedContinuation"
+            ],
+            "lane": "status"
+          }
+        ],
+        "siblings": "/made/up/s-1/subagents"
+      }
+    },
+    "answer": {
+      "ended": "whole",
+      "reports": [
+        {
+          "agent": "claude",
+          "session": "s-1",
+          "event": {
+            "type": "store.record",
+            "record": {
+              "message.id": "msg_1",
+              "message.model": "claude-opus-5-5",
+              "message.usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 40
+              }
+            },
+            "replayContext": false,
+            "lane": "calls",
+            "context": {
+              "timestamp": "2026-03-04T10:00:05.000Z"
+            }
+          },
+          "catchUp": true,
+          "sourceAt": "2026-03-04T10:00:09.000Z",
+          "sourceMtimeMs": 1772618420000,
+          "sourceRef": {
+            "file": "/made/up/s-1.jsonl",
+            "offset": 163
+          }
+        },
+        {
+          "agent": "claude",
+          "session": "s-1",
+          "event": {
+            "type": "store.record",
+            "record": {
+              "startTime": 1772618400250,
+              "modelUsage": {
+                "claude-opus-5-5": {
+                  "inputTokens": 110,
+                  "outputTokens": 130,
+                  "thinkingTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "webSearchRequests": 0,
+                  "costUSD": 0.5
+                }
+              },
+              "totalDuration": 20000
+            },
+            "replayContext": false,
+            "lane": "calls",
+            "context": {
+              "timestamp": "2026-03-04T10:00:10.000Z"
+            }
+          },
+          "catchUp": true,
+          "sourceAt": 1772618420000,
+          "sourceMtimeMs": 1772618420000,
+          "sourceRef": {
+            "file": "/made/up/s-1.jsonl",
+            "offset": 632
+          }
+        }
+      ]
+    }
+  },
+  "answers": [
+    {
+      "what": "all there is",
+      "command": "usage_end_answered",
+      "args": {
+        "attempt": 1,
+        "answer": {
+          "kind": "read",
+          "calls": [
+            {
+              "id": "msg_1",
+              "at": 1772618409000,
+              "provider": "anthropic",
+              "model": "claude-opus-5-5",
+              "tokens": {
+                "input": 10,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "cacheWrite1h": 0,
+                "output": 40,
+                "reasoning": 0
+              }
+            },
+            {
+              "id": "1772618400250:claude-opus-5-5",
+              "at": 1772618410000,
+              "provider": "anthropic",
+              "model": "claude-opus-5-5",
+              "tokens": {
+                "input": 110,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "cacheWrite1h": 0,
+                "output": 130,
+                "reasoning": 0
+              },
+              "tally": {
+                "began": 1772618400250,
+                "until": 1772618420250,
+                "latest": 1772618420000,
+                "running": 20000
+              }
+            }
+          ],
+          "whole": true
+        }
+      }
+    },
+    {
+      "what": "there is no such file",
+      "command": "usage_end_answered",
+      "args": {
+        "attempt": 1,
+        "answer": {
+          "kind": "noFile"
+        }
+      }
+    },
+    {
+      "what": "it cannot be read",
+      "command": "usage_end_answered",
+      "args": {
+        "attempt": 1,
+        "answer": {
+          "kind": "read",
+          "calls": [],
+          "whole": false
+        }
+      }
+    }
+  ]
+}

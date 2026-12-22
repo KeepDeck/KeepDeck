@@ -306,6 +306,10 @@ impl SessionFiles for Told {
     fn read(&self, attempt: u64, session: &Session) {
         self.ask_page(UsageTold::ReadFiles { attempt, session: session.clone() });
     }
+
+    fn read_end(&self, attempt: u64, session: &Session, file: Option<&str>, from: f64) {
+        self.ask_page(UsageTold::ReadEnd { attempt, session: session.clone(), file: file.map(Into::into), from });
+    }
 }
 
 /// When there was a report, in the order it happened. A day read in another

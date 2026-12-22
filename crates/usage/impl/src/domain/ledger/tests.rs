@@ -1,4 +1,5 @@
 mod accounts;
+mod ends;
 mod repairs;
 mod teams;
 
@@ -9,6 +10,15 @@ use keepdeck_fsm::Work;
 
 fn batch(id: &str, at: f64, calls: Vec<UsageCall>) -> Event {
     Event::Arrived(Box::new(Batch { agent: "claude".into(), session: id.into(), place: place(), captured_at: at, calls }))
+}
+
+/// The end of the session's file, as `pane` follows it.
+fn end(id: &str, pane: &str) -> Arc<UnreadEnd> {
+    Arc::new(UnreadEnd { place: Place { pane_id: pane.into(), ..place() }, file: Some(format!("/files/{id}.jsonl")) })
+}
+
+fn read_again(ask: Ask, id: &str, seen: f64, now: f64) -> Event {
+    Event::ReadAgain { ask, session: session(id), seen, now, end: end(id, "pane-1") }
 }
 
 fn refused() -> Trouble {
@@ -43,7 +53,7 @@ impl Run {
         for work in &owed {
             match work {
                 // The page's to do, not the store's.
-                Work::Run(Effect::ReadFiles { .. }) | Work::After(..) => {}
+                Work::Run(Effect::ReadFiles { .. } | Effect::ReadEnd { .. }) | Work::After(..) => {}
                 Work::Run(effect) => {
                     if !self.owed.contains(work) {
                         self.todo.push_back(effect.clone());
@@ -88,7 +98,7 @@ impl Run {
                 self.copies += 1;
                 Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok("a copy".into()), Err) }
             }
-            other @ (Effect::Reply { .. } | Effect::ReadFiles { .. }) => unreachable!("not the store's: {other:?}"),
+            other @ (Effect::Reply { .. } | Effect::ReadFiles { .. } | Effect::ReadEnd { .. }) => unreachable!("not the store's: {other:?}"),
         })
     }
 
@@ -340,7 +350,7 @@ fn a_recount_that_failed_stays_owed_whatever_is_written_meanwhile() {
 #[test]
 fn a_file_read_again_is_a_sight_of_its_session() {
     let (mut run, mut disk) = ready();
-    run.send(Event::ReadAgain { ask: Ask(1), session: session("found"), seen: AT, now: AT });
+    run.send(read_again(Ask(1), "found", AT, AT));
     run.send(batch("found", AT + 2.0 * MINUTE, vec![call("a", AT + MINUTE, 7.0)]));
     run.settle(&mut disk);
     assert_eq!((disk.seen[&session("found")], disk.output("found")), (AT, 7.0));
@@ -853,7 +863,7 @@ fn a_store_that_cannot_be_opened_says_why_and_shows_no_figures() {
 /// sees it at `AT`.
 fn read_from(run: &mut Run, id: &str, now: f64) -> Option<f64> {
     run.told.clear();
-    run.send(Event::ReadAgain { ask: Ask(1), session: session(id), seen: AT, now });
+    run.send(read_again(Ask(1), id, AT, now));
     match run.told[..] {
         [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(at) }] => Some(at),
         _ => None,
@@ -924,7 +934,7 @@ fn a_file_is_read_again_from_no_later_than_a_batch_that_waits() {
 fn a_file_is_read_again_only_once_the_store_answered() {
     let (mut run, mut disk) = (Run::started(), Disk::default());
     disk.seen.insert(session("s"), MADE);
-    run.send(Event::ReadAgain { ask: Ask(1), session: session("s"), seen: AT, now: AT });
+    run.send(read_again(Ask(1), "s", AT, AT));
     assert_eq!(run.told, []);
     run.settle(&mut disk);
     assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(MADE) }]);
@@ -938,7 +948,7 @@ fn a_file_is_read_again_whole_while_the_store_was_never_read() {
     run.todo.clear();
     run.send(Event::NotLoaded { ticket: 0, trouble: refused() });
     let now = AT + 60.0 * MINUTE;
-    run.send(Event::ReadAgain { ask: Ask(1), session: session("s"), seen: now, now });
+    run.send(read_again(Ask(1), "s", now, now));
     assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(now - HORIZON_MS) }]);
     run.send(batch("s", now, vec![call("missed", AT, 100.0)]));
     assert!(run.timer());
@@ -1038,7 +1048,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         for (n, id) in ids.into_iter().enumerate() {
             files.insert(id, Vec::new());
             run.send(match seed % 3 {
-                0 => Event::ReadAgain { ask: Ask(n as u64), session: session(id), seen: now, now },
+                0 => read_again(Ask(n as u64), id, now, now),
                 _ => Event::Bound { session: session(id), at: now },
             });
         }
@@ -1108,7 +1118,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                     }
                     for (n, id) in ids.into_iter().enumerate() {
                         run.send(Event::Bound { session: session(id), at: now });
-                        run.send(Event::ReadAgain { ask: Ask(n as u64), session: session(id), seen: now, now });
+                        run.send(read_again(Ask(n as u64), id, now, now));
                     }
                     if opens {
                         run.settle(&mut disk);

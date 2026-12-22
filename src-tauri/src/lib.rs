@@ -385,7 +385,8 @@ fn compose<R: tauri::Runtime>(
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
             // state, so the order of `manage` calls cannot make either lose it.
-            session_machine::link(&sessions, lifecycle.requester());
+            let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
+            session_machine::link(&sessions, lifecycle.requester(), usage.on_pane_over());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
@@ -407,7 +408,6 @@ fn compose<R: tauri::Runtime>(
             // anything that reads roles starts.
             let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
             let limits = tauri::async_runtime::block_on(async { limits::LimitsState::start() });
-            let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
@@ -555,6 +555,7 @@ fn compose<R: tauri::Runtime>(
             usage::usage_saved_totals,
             usage::usage_page_reads,
             usage::usage_files_read,
+            usage::usage_end_answered,
             usage::usage_repair_apply,
             usage::usage_repair_keep,
             usage::usage_repair_undo,

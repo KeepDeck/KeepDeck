@@ -28,4 +28,7 @@ pub trait DigestNotices: Send + Sync + 'static {
 pub trait SessionFiles: Send + Sync + 'static {
     /// Read them. What they say comes back later, under the same attempt.
     fn read(&self, attempt: u64, session: &Session);
+    /// Read what is in `file` since then, or in the session's own where none
+    /// is named. It comes back in the same way.
+    fn read_end(&self, attempt: u64, session: &Session, file: Option<&str>, from: f64);
 }

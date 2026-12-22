@@ -4,7 +4,7 @@ import type { UsageTold } from "./generated/usage/UsageTold";
 
 /** What the page is asked for, each to be answered by its attempt: to tell the
  * user something (`usageNotices`), or to read the files of a session
- * (`usageRepair`). */
+ * (`usageReadings`). */
 export type UsageAsk = Exclude<UsageTold, { kind: "ledger" | "repairs" }>;
 
 /** The usage ledger, on one channel from now: how it stands, which state its

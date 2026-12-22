@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_lifecycle_api::PaneId;
 use keepdeck_usage::domain::figures::ask::{Question, Reply};
+use keepdeck_usage::domain::model::Place;
 use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::domain::repair::decided::{Offer, Pick};
@@ -15,7 +17,7 @@ use keepdeck_usage::domain::repair::SessionFile;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{backups, Backup};
 use keepdeck_usage::infrastructure::publisher::Page;
-use keepdeck_usage::infrastructure::wire::{readable, BackupForm, NotNowForm, RepairForm, SessionFilesForm, UsageTold};
+use keepdeck_usage::infrastructure::wire::{end_read, readable, BackupForm, NotNowForm, RepairForm, SessionFilesForm, UsageTold};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -38,6 +40,17 @@ impl UsageState {
 const SETTLE: Duration = Duration::from_millis(500);
 
 impl UsageState {
+    /// What to call when the process of a pane is over, with whether it was
+    /// seen to end.
+    pub fn on_pane_over(&self) -> impl Fn(PaneId, bool) + Send + 'static {
+        let tell = self.usage.as_ref().map(Usage::on_pane_over);
+        move |pane, seen| {
+            if let Some(tell) = &tell {
+                tell(pane.to_string(), seen);
+            }
+        }
+    }
+
     /// The app is going: what the ledger was handed is booked first, unless
     /// it takes longer than a quit may. With nothing to book, no wait at all.
     pub fn settle(&self) {
@@ -138,12 +151,19 @@ pub fn usage_book_calls(state: State<'_, UsageState>, reports: Vec<serde_json::V
     }
 }
 
-/// From when (unix ms) a followed file of the session must be read again;
-/// none when that cannot be told.
+/// From when (unix ms) `file` of the session must be read again, which the
+/// pane of `place` follows from now on; none when that cannot be told.
 #[tauri::command]
-pub async fn usage_since(state: State<'_, UsageState>, agent: String, session_id: String, seen: f64) -> Result<Option<f64>, ()> {
+pub async fn usage_since(
+    state: State<'_, UsageState>,
+    agent: String,
+    session_id: String,
+    seen: f64,
+    place: Place,
+    file: String,
+) -> Result<Option<f64>, ()> {
     Ok(match &state.usage {
-        Some(usage) => usage.since(agent, session_id, seen).await,
+        Some(usage) => usage.since(agent, session_id, seen, place, file).await,
         None => None,
     })
 }
@@ -164,6 +184,15 @@ pub fn usage_page_reads(state: State<UsageState>) {
 pub fn usage_files_read(state: State<'_, UsageState>, attempt: u64, files: Vec<SessionFile>) {
     if let Some(usage) = &state.usage {
         usage.files_read(attempt, files);
+    }
+}
+
+/// What the end of a file has that this attempt asked for. Off the main
+/// thread, for a session never booked is thousands of calls.
+#[tauri::command(async)]
+pub fn usage_end_answered(state: State<'_, UsageState>, attempt: u64, answer: serde_json::Value) {
+    if let Some(usage) = &state.usage {
+        usage.end_read(attempt, end_read(answer));
     }
 }
 
@@ -214,6 +243,9 @@ pub fn usage_saved_totals(session_id: String) -> Option<String> {
     let saved = crate::paths::keepdeck_home()?.join("usage-totals").join(format!("{session_id}.jsonl"));
     saved.is_file().then(|| saved.to_string_lossy().into_owned())
 }
+
+#[cfg(test)]
+mod end_tests;
 
 #[cfg(test)]
 mod tests {

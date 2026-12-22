@@ -3,10 +3,11 @@
 //! (`keepdeck_pty_sessions`); this module is the glue to the lifecycle — the
 //! tag a row carries, the admission a launch passes before the feature's
 //! spawn door, and the subscription that tells the lifecycle machine about
-//! sessions appearing and ending — and the commands.
+//! sessions appearing and ending, and the usage of a pane's end before it —
+//! and the commands.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::terminal_core::TerminalCore;
 use keepdeck_fsm_runtime::request::Response;
@@ -15,7 +16,7 @@ use keepdeck_lifecycle::domain::ids::{AttemptId, PermitId};
 use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
-use keepdeck_lifecycle_api::SessionId;
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::mode::Writer;
 use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
@@ -73,22 +74,28 @@ impl std::fmt::Display for OpenError {
 
 /// Tell the lifecycle machine about every session of `sessions` appearing and
 /// ending, and about the end of this watcher.
-pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester) {
+///
+/// `pane_over` hears of a pane's session that is over, and whether it was seen
+/// to end, once and ahead of the lifecycle: only when that has heard can the
+/// pane's next process start, and by then what this one left is known to be
+/// its own.
+pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over: impl Fn(PaneId, bool) + Send + 'static) {
     let mut states = sessions.machine.state();
     tauri::async_runtime::spawn(async move {
         let watching = Watching { lifecycle };
         let mut seen: HashMap<u64, bool> = HashMap::new();
         loop {
-            let rows: Vec<(u64, Tag, bool)> = {
+            let rows: Vec<(u64, Tag, Option<bool>)> = {
                 let at = states.borrow_and_update();
                 at.value
                     .rows
                     .iter()
-                    .map(|(&id, row)| (id, row.tag.clone(), row.over()))
+                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.exit_seen())))
                     .collect()
             };
             let lifecycle = &watching.lifecycle;
             for (id, tag, over) in rows {
+                let pane = tag.owner.pane();
                 let ended = seen.entry(id).or_insert_with(|| {
                     lifecycle.send(LifecycleEvent::SessionAppeared {
                         session: SessionId(id),
@@ -98,8 +105,11 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester) {
                     });
                     false
                 });
-                if over && !*ended {
+                if let (Some(exit_seen), false) = (over, *ended) {
                     *ended = true;
+                    if let Some(pane) = pane {
+                        pane_over(pane, exit_seen);
+                    }
                     lifecycle.send(LifecycleEvent::SessionEnded {
                         session: SessionId(id),
                     });

@@ -80,7 +80,6 @@ type Look = Option<Arc<Checked>>;
 /// A session whose files the page is asked for.
 #[derive(Clone, Debug)]
 struct Reading {
-    attempt: u64,
     session: Session,
     /// Kept until the session was looked through.
     came: Option<Came>,
@@ -110,8 +109,6 @@ pub(super) struct Repairs {
     looks: Option<BTreeMap<Session, Look>>,
     /// Those a line was decided in since they were looked through.
     once_more: BTreeSet<Session>,
-    /// When a page last said that it can read files.
-    reader: Option<f64>,
     /// One at a time.
     reading: Option<Reading>,
     /// Of the naming and the looks.
@@ -129,7 +126,6 @@ impl Default for Repairs {
             jobs: VecDeque::new(),
             looks: None,
             once_more: BTreeSet::new(),
-            reader: None,
             reading: None,
             turn: Turn::Try(0),
             today: f64::NEG_INFINITY,
@@ -152,11 +148,6 @@ impl Repairs {
     fn unseen(&self) -> Option<&Session> {
         let looks = self.looks.as_ref()?;
         self.once_more.first().or_else(|| looks.iter().find(|(_, look)| look.is_none()).map(|(session, _)| session))
-    }
-
-    /// The files the page is to read, and the attempt it answers by.
-    pub(super) fn to_read(&self) -> Option<(u64, &Session)> {
-        self.reading.as_ref().filter(|reading| reading.came.is_none()).map(|reading| (reading.attempt, &reading.session))
     }
 
     pub(super) fn forget(&self) -> Option<f64> {
@@ -190,33 +181,22 @@ impl State {
         self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None, unheard: false, over: None });
     }
 
-    /// A page can read files. Whichever was asked before is gone, and does not
-    /// answer any more.
-    pub(super) fn page_reads(&mut self, now: f64) {
-        self.repairs.reader = Some(now);
-        let attempt = self.ticket();
-        if let Some(reading) = self.repairs.reading.as_mut().filter(|reading| reading.came.is_none()) {
-            reading.attempt = attempt;
-        }
-    }
-
     pub(super) fn files_read(&mut self, attempt: u64, files: Vec<SessionFile>, now: f64) {
-        let is_out = |reading: &&mut Reading| reading.came.is_none() && reading.attempt == attempt;
-        if let Some(reading) = self.repairs.reading.as_mut().filter(is_out) {
+        if !self.readings.files_read(attempt) {
+            return;
+        }
+        if let Some(reading) = &mut self.repairs.reading {
             reading.came = Some(Came { files: Arc::new(files), now });
         }
     }
 
-    /// The page is asked for the files of the next session that needs a look.
-    /// Only a store that was ready, and a page that reads, had any named: see
+    /// The files of the next session that needs a look, to be asked for. Only
+    /// a store that was ready, and a page that reads, had any named: see
     /// [`State::next_look`].
-    pub(super) fn ask_for_files(&mut self) {
-        if self.repairs.reading.is_some() {
-            return;
-        }
-        if let Some(session) = self.repairs.unseen().cloned() {
-            self.repairs.reading = Some(Reading { attempt: self.ticket(), session, came: None });
-        }
+    pub(super) fn next_files(&mut self) -> Option<Want> {
+        let session = self.repairs.unseen().filter(|_| self.repairs.reading.is_none())?.clone();
+        self.repairs.reading = Some(Reading { session: session.clone(), came: None });
+        Some(Want::Files(session))
     }
 
     /// Nobody is left waiting for a store that takes no change.
@@ -253,9 +233,13 @@ impl State {
     }
 
     fn next_look(&self, contents: &Contents) -> Option<Step> {
-        let Repairs { reader, reading, turn, looks, .. } = &self.repairs;
-        let now = reader.filter(|_| self.limited.is_none() && !matches!(turn, Turn::Rest(_)))?;
+        let Repairs { reading, turn, looks, .. } = &self.repairs;
+        let now = self.readings.reader.filter(|_| self.limited.is_none() && !matches!(turn, Turn::Rest(_)))?;
         if looks.is_none() {
+            // They are named by all that will be booked of them.
+            if self.ends.any_left() {
+                return None;
+            }
             let from = |suspects: &Vec<sieve::Suspect>| suspects.iter().map(|suspect| suspect.after).fold(f64::INFINITY, f64::min);
             let of = sieve::suspects(contents, now).iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect();
             return Some(Step::Calls { of: Arc::new(of), what_for: CallsFor::Naming { now } });

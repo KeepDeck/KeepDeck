@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_usage::domain::booking::Batch;
+use keepdeck_usage::domain::ledger::ends::{EndAnswer, UnreadEnd};
 use keepdeck_usage::domain::ledger::repairs::{Answer, Job};
 use keepdeck_usage::domain::ledger::{work, Effect, Event, Session, State};
 use keepdeck_usage::domain::port::SessionFiles;
@@ -50,11 +51,22 @@ pub fn total(at: f64, began: f64, tokens: CallTokens) -> UsageCall {
 
 /// The page: what it was asked to read and did not answer yet.
 #[derive(Default)]
-struct Page(watch::Sender<Option<(u64, Session)>>);
+struct Page(watch::Sender<Option<(u64, Asked)>>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    Files(Session),
+    End { session: Session, file: Option<String>, from: f64 },
+}
 
 impl SessionFiles for Page {
     fn read(&self, attempt: u64, session: &Session) {
-        self.0.send_replace(Some((attempt, session.clone())));
+        self.0.send_replace(Some((attempt, Asked::Files(session.clone()))));
+    }
+
+    fn read_end(&self, attempt: u64, session: &Session, file: Option<&str>, from: f64) {
+        let end = Asked::End { session: session.clone(), file: file.map(Into::into), from };
+        self.0.send_replace(Some((attempt, end)));
     }
 }
 
@@ -89,7 +101,12 @@ impl App {
     /// The app ends once nothing is left to do but what the page has to: what
     /// comes next opens the store as it was left.
     pub async fn ends(self) {
-        self.until(|state| work(state).into_iter().all(|work| matches!(work, Work::Run(Effect::ReadFiles { .. })))).await;
+        self.until(|state| work(state).into_iter().all(|work| matches!(work, Work::Run(Effect::ReadFiles { .. } | Effect::ReadEnd { .. })))).await;
+    }
+
+    /// All it was told is in the store.
+    pub async fn is_settled(&self) {
+        self.until(State::is_settled).await;
     }
 
     pub fn state(&self) -> State {
@@ -110,8 +127,14 @@ impl App {
         let (session, at) = (Session { agent: batch.agent.clone(), id: batch.session.clone() }, batch.captured_at);
         self.0.send(Event::Arrived(Box::new(batch)));
         // Answered behind it: from then on the batch is in the state read.
-        self.0.request(|ask| Event::ReadAgain { ask, session, seen: at, now: at }).await;
+        self.follows(&session, at).await;
         self.until(|state| state.status().waiting == 0).await;
+    }
+
+    /// `pane-1` begins to follow the file of the session.
+    pub async fn follows(&self, session: &Session, now: f64) {
+        let end = Arc::new(UnreadEnd { place: place("pane-1"), file: Some(format!("/{}.jsonl", session.id)) });
+        self.0.request(|ask| Event::ReadAgain { ask, session: session.clone(), seen: now, now, end }).await;
     }
 
     /// The page can read files, at `now`: whose it is asked for, and none
@@ -119,16 +142,38 @@ impl App {
     pub async fn page_reads(&self, now: f64) -> Option<Session> {
         self.0.send(Event::PageReads { now });
         tokio::select! {
-            (_, session) = self.is_asked() => Some(session),
+            (_, session) = self.is_asked_for_files(now) => Some(session),
             () = self.until(|state| state.repairs().is_some_and(|listed| !listed.checking)) => None,
         }
     }
 
     /// What the page is to answer now.
-    async fn is_asked(&self) -> (u64, Session) {
+    pub async fn is_asked(&self) -> (u64, Asked) {
         let mut asked = self.1 .0.subscribe();
         let ask = asked.wait_for(Option::is_some).await.expect("the page is there");
         ask.clone().expect("it was waited for")
+    }
+
+    /// The end of a file is asked for, and this is what it has.
+    pub async fn end_read(&self, answer: EndAnswer, now: f64) -> Asked {
+        let asked = timeout(Duration::from_secs(24 * 60 * 60), self.is_asked()).await;
+        let (attempt, ask) = asked.expect("the page is asked");
+        self.1 .0.send_replace(None);
+        self.0.send(Event::EndRead { attempt, answer, now });
+        let is_it = |work: &Work<_, _>| matches!(work, Work::Run(Effect::ReadEnd { attempt: asked, .. }) if *asked == attempt);
+        self.until(|state| !work(state).into_iter().any(|work| is_it(&work))).await;
+        ask
+    }
+
+    /// Whose files the page is to read. Of the ends it is asked for before
+    /// that, there is nothing more.
+    async fn is_asked_for_files(&self, now: f64) -> (u64, Session) {
+        loop {
+            if let (attempt, Asked::Files(session)) = self.is_asked().await {
+                return (attempt, session);
+            }
+            self.end_read(EndAnswer::Read { calls: Vec::new(), whole: true }, now).await;
+        }
     }
 
     /// Whether the page has something to answer.
@@ -138,7 +183,7 @@ impl App {
 
     /// The page answers with these files, and they are looked through.
     pub async fn files_read(&self, files: Vec<SessionFile>, now: f64) {
-        let asked = timeout(Duration::from_secs(24 * 60 * 60), self.is_asked()).await;
+        let asked = timeout(Duration::from_secs(24 * 60 * 60), self.is_asked_for_files(now)).await;
         let (attempt, _) = asked.expect("the page is asked");
         self.1 .0.send_replace(None);
         self.0.send(Event::FilesRead { attempt, files, now });

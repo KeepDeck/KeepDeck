@@ -69,6 +69,7 @@ pub struct Disk {
     pub teams_filled: bool,
     pub corrections: BTreeMap<i64, Correction>,
     pub unread_decision: i64,
+    pub ends: BTreeMap<Session, Arc<UnreadEnd>>,
     /// The sessions with a total that had the date of a call when its amounts
     /// were emptied: the next one then books nothing, a limit of the rule.
     pub waited: BTreeSet<Session>,
@@ -95,6 +96,7 @@ impl Default for Disk {
             teams_filled: false,
             corrections: BTreeMap::new(),
             unread_decision: 0,
+            ends: BTreeMap::new(),
             waited: BTreeSet::new(),
         }
     }
@@ -124,6 +126,7 @@ impl Disk {
             teams_filled: self.teams_filled,
             corrections: self.corrections.clone(),
             unread_decision: self.unread_decision,
+            ends: self.ends.clone(),
             held_back: self.aside.len() as u64 + self.rows_aside,
         }
     }
@@ -234,6 +237,19 @@ impl Disk {
                 }
                 // The older build kept nothing else of a count.
                 self.accounts.retain(|_, (_, account)| account.last.is_some() || account.model.is_some());
+            }
+            Write::Ends(changed) => {
+                for (session, end) in changed {
+                    match end {
+                        Some(end) => {
+                            assert!(self.seen.contains_key(session), "a session is kept ahead of its end");
+                            self.ends.insert(session.clone(), end.clone());
+                        }
+                        None => {
+                            self.ends.remove(session);
+                        }
+                    }
+                }
             }
         }
         true

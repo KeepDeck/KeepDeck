@@ -131,6 +131,8 @@ fn an_exit_during_the_grace_is_exited_and_after_the_kill_forced() {
         phase(&step(&killing, Event::Exited { id: 1 }).0),
         Phase::Over(Over::Forced)
     );
+    assert!(!stopping.rows[&1].exit_seen() && !killing.rows[&1].exit_seen());
+    assert!([&stopping, &killing].iter().all(|asked| step(asked, Event::Exited { id: 1 }).0.rows[&1].exit_seen()));
 }
 
 #[test]
@@ -161,6 +163,7 @@ fn a_kill_that_could_not_be_sent_is_unconfirmed_at_once_and_a_silent_one_at_the_
         Phase::Over(Over::Unconfirmed { exited_late: true })
     );
     assert!(!late.rows[&1].live(), "no input, no reports");
+    assert!(!silent.rows[&1].exit_seen() && !late.rows[&1].exit_seen(), "nor is a late one seen in time");
 }
 
 #[test]
