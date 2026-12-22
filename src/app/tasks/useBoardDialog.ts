@@ -46,7 +46,10 @@ import {
   startingTeam,
   teamPick,
   teamPickOpen,
-  spotlightOpen,
+  spotlightText,
+  isStep,
+  directValues,
+  taskActs,
   spotlightView,
   layerOpen,
   type SpotlightPick,
@@ -435,7 +438,7 @@ export function useBoardDialog(
   const onWindowKey = useCallback(
     (key: TasksKey) => {
       if (key === "find") run({ type: "find" });
-      else if (searchable) run({ type: "openLayer", task: null, layer: { kind: "spotlight" } });
+      else if (searchable) run({ type: "openLayer", task: null, layer: { kind: "spotlight", text: "" } });
     },
     [run, searchable],
   );
@@ -476,6 +479,14 @@ export function useBoardDialog(
   /** The task `id` as the board on screen holds it. */
   const onBoard = (id: string) => (held ? taskByKey(held, id) : undefined);
 
+  /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
+   * the × of what one put there (`pickedChange`). */
+  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
+    const asked = pickedChange(taskId, palette, value, chosen);
+    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
+  };
+  const opensOn = spotlightText(screen);
+
   return {
     ladder,
     teams: teams.map((team) => ({ id: team.id, name: team.name })),
@@ -491,23 +502,41 @@ export function useBoardDialog(
     /** The spotlight, while it is open: what it offers for a text, and what a
      * pick there does. */
     spotlight:
-      spotlightOpen(screen) && held && teamId !== null && workspaceId !== null
+      opensOn !== null && held && teamId !== null && workspaceId !== null
         ? {
             workspaceId,
             board: held,
+            opensOn,
             viewOf: (text: string, answer: TextAnswer | null) =>
-              spotlightView({ text, board: held, teamId, teams, recent: recentTasks.uids, openId, writing: titleWriting(written), answer }),
+              spotlightView({
+                text,
+                board: held,
+                teamId,
+                teams,
+                recent: recentTasks.uids,
+                openId,
+                acts: detail ? taskActs(detail) : [],
+                values: detail ? directValues(detail, text) : [],
+                label: query.label,
+                labels: teamLabels.length,
+                writing: titleWriting(written),
+                answer,
+              }),
           }
         : null,
     openSpotlight: () => onWindowKey("spotlight"),
-    pickInSpotlight: (pick: SpotlightPick) => {
-      switch (pick.kind) {
+    pickInSpotlight: (picked: SpotlightPick) => {
+      switch (picked.kind) {
         case "open":
-          return void run({ type: "row", id: pick.id, open: null, from: "card" });
+          return void run({ type: "row", id: picked.id, open: null, from: "card" });
         case "list":
-          return void run({ type: "text", text: pick.text, from: "spotlight" });
+          return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
-          return compose(pick.epic, pick);
+          return compose(picked.epic, picked);
+        case "step":
+          return void run({ type: "openLayer", ...picked.open });
+        case "write":
+          return void pick(picked.id, picked.field, picked.value, false);
         case "goOn":
           return compose(null);
       }
@@ -603,6 +632,8 @@ export function useBoardDialog(
     filterPick: pickingFilter ? filterPick(query.label, teamLabels) : null,
     openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
     closeLayer: () => run({ type: "closeLayer" }),
+    /** Back to the spotlight, from a window opened there; else null. */
+    back: isStep(screen) ? () => void run({ type: "back" }) : null,
     toggleActivity: () => run({ type: "toggleActivity" }),
     narrow: () => run({ type: "narrow" }),
     form,
@@ -640,12 +671,7 @@ export function useBoardDialog(
     setPriority: (taskId: string, to: TaskPriority) => void change(taskId, "priority", { kind: "priority", to }),
     rename: (taskId: string, title: string) => change(taskId, "title", { kind: "title", to: title }),
     comment: (taskId: string, body: string) => change(taskId, "comment", { kind: "comment", body }),
-    /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
-     * the × of what one put there (`pickedChange`). */
-    pick: (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
-      const asked = pickedChange(taskId, palette, value, chosen);
-      return intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
-    },
+    pick,
     /** Open an artifact attached to `taskId` in the browser — the registry's
      * own ladder resolves the live address at the click. */
     openArtifact: (taskId: string, slug: string) => {

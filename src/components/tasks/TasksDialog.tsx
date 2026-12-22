@@ -153,6 +153,7 @@ function WorkspaceBoard({
       layer={board.layer}
       onOpenLayer={board.openLayer}
       onCloseLayer={board.closeLayer}
+      onBack={board.back}
       onDuplicate={board.duplicate}
       copying={board.copying}
       onTransfer={board.transfer}
@@ -240,7 +241,7 @@ function WorkspaceBoard({
               </Button>
             )}
             {view.toolbar && (
-              <Button size="sm" title={SPOTLIGHT_WORDS.tip} label={SPOTLIGHT_WORDS.tip} onClick={board.openSpotlight} disabled={board.composing}>
+              <Button size="sm" title={SPOTLIGHT_WORDS.tip} label={SPOTLIGHT_WORDS.tip} onClick={board.openSpotlight}>
                 {SPOTLIGHT_WORDS.button}
               </Button>
             )}
@@ -320,6 +321,7 @@ function WorkspaceBoard({
               return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}
+            step={board.back && { of: null, onBack: board.back }}
           />
         )}
         {board.spotlight !== null && <SpotlightWindow tasks={tasks} {...board.spotlight} onPick={board.pickInSpotlight} onClose={board.closeLayer} />}
@@ -331,6 +333,7 @@ function WorkspaceBoard({
               return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}
+            step={board.back && { of: null, onBack: board.back }}
           />
         )}
       </div>

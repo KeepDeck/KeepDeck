@@ -13,6 +13,8 @@ interface SpotlightWindowProps {
   workspaceId: string;
   /** The board on screen: another one asks the search again. */
   board: unknown;
+  /** The text it opens on. */
+  opensOn: string;
   /** What is offered for a text, over what the search answered. */
   viewOf(text: string, answer: TextAnswer | null): SpotlightView;
   onPick(pick: SpotlightPick): void;
@@ -21,8 +23,8 @@ interface SpotlightWindowProps {
 
 /** The board's spotlight, open: the text typed, and the rows of its view in
  * the palette. */
-export function SpotlightWindow({ tasks, workspaceId, board, viewOf, onPick, onClose }: SpotlightWindowProps) {
-  const [text, setText] = useState("");
+export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, onPick, onClose }: SpotlightWindowProps) {
+  const [text, setText] = useState(opensOn);
   const view = viewOf(text, useTaskSearch(tasks, workspaceId, text, board));
   return (
     <CommandPalette
@@ -35,12 +37,13 @@ export function SpotlightWindow({ tasks, workspaceId, board, viewOf, onPick, onC
       read={!view.pending}
       sections={view.sections.map((section) => ({
         title: section.title,
-        items: section.items.map(({ value, name, key, aside, sure, ring, makes, marked, under }) => ({
+        items: section.items.map(({ value, name, key, aside, sure, ring, makes, marked, under, refusal }) => ({
           value,
           name,
           key,
           aside,
           sure,
+          refusal,
           leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
           shown: marked && <Marked pieces={marked} />,
           under: under && (

@@ -78,6 +78,8 @@ interface TaskDetailProps {
   layer: ShownLayer | null;
   onOpenLayer(taskId: string, layer: CardLayer): void;
   onCloseLayer(): void;
+  /** Back to the spotlight, from a window opened there; else null. */
+  onBack: (() => void) | null;
   /** Copy this task as a fresh one, and open the copy. */
   onDuplicate(taskId: string): void;
   /** A copy is on its way: the control waits. */
@@ -136,6 +138,7 @@ export function TaskDetail({
   layer,
   onOpenLayer,
   onCloseLayer,
+  onBack,
   onDuplicate,
   copying,
   onTransfer,
@@ -192,13 +195,11 @@ export function TaskDetail({
   useLayoutEffect(() => {
     if (rename.leftByKey > 0) card.current?.querySelector<HTMLElement>(".tasks__detail-menu button")?.focus(BY_KEY);
   }, [rename.leftByKey]);
-  const actionOf: Record<TaskAction["id"], () => void> = {
-    "copy-id": () => onCopyId(view.id),
-    rename: () => rename.start(view.id, view.title),
-    "blocked-by": () => openPalette("blocked-by"),
-    blocks: () => openPalette("blocks"),
-    duplicate: () => onOpenLayer(view.id, { kind: "duplicate" }),
-    transfer: () => transferTo(null),
+  /** An act of the menu: its window, or what it does at once. */
+  const act = (action: TaskAction) => {
+    if (action.opens !== null) onOpenLayer(view.id, action.opens);
+    else if (action.id === "rename") rename.start(view.id, view.title);
+    else if (action.id === "copy-id") onCopyId(view.id);
   };
   const transfer = layer?.kind === "transfer" && layer.team !== null ? { team: layer.team.value, words: view.transfer.confirm(layer.team.label) } : null;
   /** Its confirm put away, and with it why it was refused there. */
@@ -206,6 +207,7 @@ export function TaskDetail({
     if (refusal?.at === "field" && refusal.field === "transfer") onDismissRefusal();
     onCloseLayer();
   };
+  const step = onBack && { of: view.id, onBack };
   const showComment = (n: number) => show(commentRowKey(n));
   const commentField = useRef<HTMLTextAreaElement>(null);
   const newsBox = useRef<HTMLDivElement>(null);
@@ -250,7 +252,7 @@ export function TaskDetail({
                       ariaLabel={FIELD_WORDS.status}
                       options={view.statusOptions.map((option) => ({
                         value: option.value,
-                        disabled: option.disabled,
+                        disabled: option.refusal !== null,
                         label: (
                           <span className="tasks__status-choice">
                             <StatusRing {...option.ring} />
@@ -571,7 +573,7 @@ export function TaskDetail({
               label: action.label,
               disabled: menuActionDisabled(action, copying),
               refusal: action.refusal ?? undefined,
-              onSelect: actionOf[action.id],
+              onSelect: () => act(action),
             }))}
           />
           <span className="tasks__detail-tools">
@@ -630,7 +632,7 @@ export function TaskDetail({
           </p>
         )}
         {layer?.kind === "palette" && layer.palette !== "label" && (
-          <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} />
+          <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} step={step} />
         )}
         {layer?.kind === "palette" && layer.palette === "label" && (
           <LabelPickWindow
@@ -638,6 +640,7 @@ export function TaskDetail({
             measure={measureLabel}
             onPick={pickIn("label")}
             onClose={onCloseLayer}
+            step={step}
           />
         )}
         {layer?.kind === "duplicate" && (
@@ -661,6 +664,7 @@ export function TaskDetail({
               return Promise.resolve({ ok: true });
             }}
             onClose={onCloseLayer}
+            step={step}
           />
         )}
         {transfer && (

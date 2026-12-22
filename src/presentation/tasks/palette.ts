@@ -24,6 +24,8 @@ export interface PaletteRowView {
   ring?: StatusRingProps;
   /** It makes what it names: a plus before it. */
   makes?: true;
+  /** Why it cannot be picked now. */
+  refusal?: string;
 }
 
 export interface PaletteSectionView {

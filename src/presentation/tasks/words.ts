@@ -250,6 +250,10 @@ export function isStatus(word: string): word is TaskStatus {
   return word in STATUS_LABEL;
 }
 
+export function isPriority(word: string): word is TaskPriority {
+  return word in PRIORITY_LABEL;
+}
+
 /** The order the list's status groups read in, top to bottom — and the
  * order every status list follows. Blocked stands first: it is what waits
  * on a person. Then the ladder in its own order: parked work, then what may

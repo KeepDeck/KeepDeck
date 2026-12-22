@@ -3,6 +3,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import { heldAt } from "./published.test-support";
 import { SECTION_ROWS, epicForNew, spotlightView } from "./spotlightView";
+import type { DirectValue, TaskAct } from "./taskActs";
 
 // Life 4 at 27: api has the epic task-1 open, task-2 of impl-1, task-3
 // cancelled, task-7 and task-8 done; task-6 is web's.
@@ -12,7 +13,7 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 const view = (over: Partial<Parameters<typeof spotlightView>[0]> = {}) =>
-  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, writing: null, answer: null, ...over });
+  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: [], label: null, labels: 0, writing: null, answer: null, ...over });
 const titled = (id: string): Match => ({ id, number: false, title: [{ text: "the", hit: true }], snippet: null });
 const said = (id: string): Match => ({ id, number: false, title: [], snippet: { from: { kind: "comment", n: 2 }, pieces: [{ text: "the", hit: true }] } });
 const answer = (text: string, hits: Match[], more = false) => ({ text, answer: { text, matches: { hits, more } } });
@@ -25,6 +26,7 @@ describe("the spotlight with nothing typed", () => {
     const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-plan"], openId: "task-2" });
     expect(told(shown)).toEqual([
       ["Recent", "task-6", "task-1"],
+      ["This list", "Switch team…"],
       ["Create", "New task…", "New epic…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
@@ -34,9 +36,49 @@ describe("the spotlight with nothing typed", () => {
   it("offers a task in the open epic while it takes new work", () => {
     expect([epicForNew(board, "team-1", "task-1"), epicForNew(board, "team-1", "task-7"), epicForNew(board, "team-1", null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
-    expect(told(shown)).toEqual([["Create", "New task…", "New task in this epic…", "New epic…"]]);
+    expect(told(shown)[1]).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
     expect(row(shown, "New task in this epic…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", as: "task", epic: "task-1", title: "" } });
     expect(row(shown, "New epic…").pick).toEqual({ kind: "compose", as: "epic", epic: null, title: "" });
+  });
+});
+
+describe("the spotlight over an open task", () => {
+  const STATUS: TaskAct = { id: "status", label: "Status…", now: "To do", refusal: null, opens: { kind: "palette", palette: "status" } };
+  const TRANSFER: TaskAct = { id: "transfer", label: "Transfer", now: null, refusal: "No other team", opens: { kind: "transfer", team: null } };
+  const DONE: DirectValue = { field: "status", value: "done", label: "Status: Done", now: "now To do", refusal: null, whole: true };
+  const over = { openId: "task-2", acts: [STATUS, TRANSFER] };
+
+  it("begins with what can be changed of it, and ends with the list and what can be created", () => {
+    const shown = view({ ...over, recent: ["uid-plan"], label: "ui", labels: 2 });
+    expect(told(shown)).toEqual([
+      ["Change task-2", "Status…", "Transfer"],
+      ["Recent", "task-1"],
+      ["This list", "Switch team…", "Show only a label…"],
+      ["Create", "New task…", "New epic…"],
+    ]);
+    expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
+    expect(row(shown, "Transfer").refusal).toBe("No other team");
+    expect(row(shown, "Switch team…")).toMatchObject({ aside: "api", pick: { open: { task: null, layer: { kind: "team" }, back: "" } } });
+    expect(row(shown, "Show only a label…").aside).toBe("ui");
+    // With no other team and no label there is nothing to choose.
+    expect(told(view({ teams: TEAMS.slice(0, 1) }))).toEqual([["Create", "New task…", "New epic…"]]);
+  });
+
+  it("puts a value named whole over the tasks, before and after the search answers", () => {
+    for (const asked of [{ text: "done" }, answer("done", [titled("task-4")])]) {
+      const shown = view({ ...over, ...asked, values: [DONE] });
+      expect(told(shown)[0]).toEqual(["Set on task-2", "Status: Done"]);
+      expect(row(shown, "Status: Done")).toMatchObject({ aside: "now To do", sure: true, pick: { kind: "write", id: "task-2", field: "status", value: "done" } });
+    }
+  });
+
+  it("puts what only begins so under the tasks, and never as what Enter means", () => {
+    const shown = view({ ...over, ...answer("st", [titled("task-4"), said("task-9")]), values: [{ ...DONE, whole: false }] });
+    expect(told(shown).map(([title]) => title)).toEqual(["Tasks of api", "Said in the text", "Change task-2", "This list", "Create"]);
+    expect(told(shown)[2]).toEqual(["Change task-2", "Status: Done", "Status…"]);
+    expect(row(shown, "Status: Done").sure).toBe(false);
+    // The way back is to the text.
+    expect(row(shown, "Status…").pick).toMatchObject({ open: { back: "st" } });
   });
 });
 
@@ -57,6 +99,14 @@ describe("the spotlight over a text", () => {
     // As many as the list would show: those of this team.
     expect(row(shown, "Show “4” in the list")).toMatchObject({ aside: "4 tasks", pick: { kind: "list", text: "4" } });
     expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", as: "task", epic: null, title: "4" });
+  });
+
+  it("counts as many as the list will show with its label, and offers it for none", () => {
+    const notes = present(board.tasks["uid-notes"], "task-2");
+    const labelled = { ...board, tasks: { ...board.tasks, "uid-notes": { ...notes, head: { ...notes.head, labels: ["ui"] } } } };
+    const hits = answer("the", [titled("task-2"), titled("task-4")]);
+    expect(row(view({ ...hits, board: labelled, label: "ui" }), "Show “the” in the list").aside).toBe("1 task with ui");
+    expect(told(view({ ...hits, board: labelled, label: "gone" })).map(([title]) => title)).not.toContain("This list");
   });
 
   it("finds a number at once on the page, whatever team it is of, and only that is sure", () => {

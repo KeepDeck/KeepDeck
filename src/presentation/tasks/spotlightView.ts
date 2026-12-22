@@ -1,8 +1,8 @@
 /**
- * What the board's spotlight (⌘K) offers for a text: the tasks it leads to
- * and what can be made of it, in sections whose order never changes, with
- * their words. It holds no text and asks nothing: the search's answer comes
- * in, and a row says what its pick does.
+ * What the board's spotlight (⌘K) offers for a text: the tasks it leads to,
+ * what it changes of the open one, and what can be made of it, in sections
+ * whose order never changes, with their words. It holds no text and asks
+ * nothing: the search's answer comes in, and a row says what its pick does.
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { Match } from "../../ipc/generated/tasks/Match";
@@ -11,7 +11,9 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { FOUND_WORDS, type TextAnswer } from "./foundView";
-import { QUERY_WORDS } from "./queryView";
+import { QUERY_WORDS, matchesQuery } from "./queryView";
+import type { OpenLayer } from "./screenState";
+import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { isTaskKey } from "./taskKeys";
 import { epicMarkOf, rowFoundOf, statusRing } from "./taskRowView";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
@@ -30,9 +32,14 @@ export const SPOTLIGHT_WORDS = {
   ofTeam: (team: string) => `Tasks of ${team}`,
   ofOthers: "Tasks of other teams",
   inText: "Said in the text",
+  /** The value a text names whole, for the open task. */
+  set: (id: string) => `Set on ${id}`,
+  change: (id: string) => `Change ${id}`,
   list: "This list",
+  switchTeam: "Switch team…",
+  onlyLabel: "Show only a label…",
   showInList: (text: string) => `Show “${text}” in the list`,
-  inList: (count: number, more: boolean) => `${count}${more ? " or more" : ""} ${count === 1 && !more ? "task" : "tasks"}`,
+  inList: (count: number, more: boolean, label: string | null) => `${count}${more ? " or more" : ""} ${count === 1 && !more ? "task" : "tasks"}${label === null ? "" : ` with ${label}`}`,
   create: "Create",
   newTask: (text: string) => (text === "" ? "New task…" : `New task “${text}”…`),
   newInEpic: (text: string) => (text === "" ? "New task in this epic…" : `New task “${text}” in this epic…`),
@@ -49,7 +56,11 @@ export type SpotlightPick =
   /** The form comes up for new work: `title` in it, "" for none. */
   | { kind: "compose"; as: TaskKind; epic: string | null; title: string }
   /** The form comes up on the task that is being written. */
-  | { kind: "goOn" };
+  | { kind: "goOn" }
+  /** Another window comes up in its place, with a way back. */
+  | { kind: "step"; open: OpenLayer }
+  /** The value is written to the task at once. */
+  | { kind: "write"; id: string; field: DirectField; value: string };
 
 export interface SpotlightRow {
   /** What the row is known by while others come and go around it. */
@@ -67,6 +78,8 @@ export interface SpotlightRow {
   under: { place: string; pieces: readonly MatchPiece[] } | null;
   /** It is what the text asks for, whatever the search still finds. */
   sure: boolean;
+  /** Why it cannot be picked now. */
+  refusal?: string;
 }
 
 export interface SpotlightView {
@@ -99,6 +112,12 @@ export function spotlightView(asked: {
   recent: readonly string[];
   /** The task on screen: there is no way to it but where they are. */
   openId: string | null;
+  /** What can be changed of it, and the values the text names. */
+  acts: readonly TaskAct[];
+  values: readonly DirectValue[];
+  /** The label the list is narrowed to, and how many the team has. */
+  label: string | null;
+  labels: number;
   /** The title of the task being written, or null for none begun. */
   writing: string | null;
   answer: TextAnswer | null;
@@ -137,23 +156,47 @@ export function spotlightView(asked: {
   const own = titled.filter(({ task }) => ofTeam(task));
   const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, hit));
 
-  const inList = found.filter(({ task }) => ofTeam(task)).length;
+  // The list stays narrowed to its label: as many as it will show.
+  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task.head, { label: asked.label, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
     row(value, { kind: "compose", as, epic, title: text }, name, epic ?? teamNameIn(teams, teamId), true);
-  const epic = epicForNew(board, teamId, asked.openId);
-  const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== asked.openId);
+  const { openId } = asked;
+  const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
+    ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
+    refusal: refusal ?? undefined,
+  });
+  // Every one with nothing typed; else those that begin as the text does.
+  const named = (name: string) => text === "" || beginsSo(name, text);
+  const acts =
+    openId === null ? [] : asked.acts.filter(({ label }) => named(label)).map((act) => step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal));
+  const valueRow = (id: string, { field, value, label, now, refusal, whole }: DirectValue): SpotlightRow => ({
+    ...row(`${field}:${value}`, { kind: "write", id, field, value }, label, now),
+    refusal: refusal ?? undefined,
+    sure: whole,
+  });
+  const values = (whole: boolean) => (openId === null ? [] : asked.values.filter((value) => value.whole === whole).map((value) => valueRow(openId, value)));
+  const lists = [
+    ...(teams.length > 1 ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, teamNameIn(teams, teamId))] : []),
+    ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter" } }, asked.label)] : []),
+  ].filter(({ name }) => named(name));
+  const epic = epicForNew(board, teamId, openId);
+  const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== openId);
 
   const sections = [
+    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? acts : [] },
     { title: SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
     { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, matches.hits.find((hit) => hit.id === exact.head.id), true)] : [] },
+    // Named whole, it is what Enter writes.
+    { title: SPOTLIGHT_WORDS.set(openId ?? ""), items: values(true) },
     { title: SPOTLIGHT_WORDS.ofTeam(teamNameIn(teams, teamId)), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(titled.filter(({ task }) => !ofTeam(task))) },
     { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
-    // Of this text's own answer: an older one's count would be another's.
+    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? [] : [...values(false), ...acts] },
+    // The count is this text's own answer's: an older one's is another's.
     {
       title: SPOTLIGHT_WORDS.list,
-      items: pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more))],
+      items: [...lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.label))])],
     },
     {
       title: SPOTLIGHT_WORDS.create,

@@ -4,13 +4,36 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, teamPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { PERSON, refusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
 const task = (id: string, assignee: string | null = null, status: TaskStatus = "todo") => ({ id, title: `Title of ${id}`, status, assignee });
 const shape = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map((row) => row.value)]);
+
+describe("a task's status and priority", () => {
+  it("stand first as they are, and a move the board refuses says why", () => {
+    const view = statusPick("task-1", "todo", [
+      { value: "backlog", label: "Backlog", refusal: null },
+      { value: "todo", label: "To do", refusal: null },
+      { value: "done", label: "Done", refusal: "open work" },
+    ]);
+    expect(shape(view)).toEqual([
+      ["Now", ["todo"]],
+      ["Move to", ["backlog", "done"]],
+    ]);
+    expect(view.sections.flatMap((section) => section.items.map((row) => [row.chosen, row.refusal]))).toEqual([
+      [true, undefined],
+      [false, undefined],
+      [false, "open work"],
+    ]);
+    expect(shape(priorityPick("task-1", "low", [{ value: "high", label: "High" }, { value: "low", label: "Low" }]))).toEqual([
+      ["Now", ["low"]],
+      ["Change to", ["high"]],
+    ]);
+  });
+});
 
 describe("the tasks a blocker link is picked from", () => {
   const none = () => false;

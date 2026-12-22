@@ -8,6 +8,7 @@ import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import { assigneeOf, pickedOrNone } from "./formDraft";
 import type { PaletteKind } from "./picks";
+import { isPriority, isStatus } from "./words";
 
 /** The change that attaches the artifact `slug` to a task: it alone, never
  * the list as the page holds it — one attached meanwhile would be lost. */
@@ -54,9 +55,14 @@ export function blockerLink(task: string, other: string, side: BlockerSide): Tas
 
 /** What a press on the row `value` of the pick `palette` on `task`'s card
  * asks for: the one picked, or a row on or off again — `chosen` as it stood.
- * A link under Unblocks and a task of the epic change the other task. */
-export function pickedChange(task: string, palette: PaletteKind, value: string, chosen: boolean): TaskChangeOn {
+ * A link under Unblocks and a task of the epic change the other task. Null
+ * for a status or a priority there is none of. */
+export function pickedChange(task: string, palette: PaletteKind, value: string, chosen: boolean): TaskChangeOn | null {
   switch (palette) {
+    case "status":
+      return isStatus(value) ? { taskId: task, change: { kind: "status", to: value } } : null;
+    case "priority":
+      return isPriority(value) ? { taskId: task, change: { kind: "priority", to: value } } : null;
     case "epic":
       return { taskId: task, change: { kind: "parent", to: pickedOrNone(value) } };
     case "assignee":

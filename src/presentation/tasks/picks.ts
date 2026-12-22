@@ -23,8 +23,9 @@ import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LAB
 export type FormPick = "epic" | "assignee" | "label" | "blocked-by" | "artifact";
 
 /** What a task's pickers pick: those, a task that waits on it, a task to put
- * under it. */
-export type PaletteKind = FormPick | BlockerSide | "epic-task";
+ * under it; and its status and priority, which the card itself picks from a
+ * menu. */
+export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "priority";
 
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";
@@ -51,6 +52,12 @@ const WORDS = {
   workspaceArtifacts: "The workspace's artifacts",
   epicPrompt: (who: string) => `Find an epic for ${who}…`,
   now: "Now",
+  statusPrompt: (id: string) => `Move ${id} to…`,
+  moveTo: "Move to",
+  priorityPrompt: (id: string) => `Priority of ${id}…`,
+  changeTo: "Change to",
+  noStatus: (text: string) => `No status matches “${text}”`,
+  noPriority: (text: string) => `No priority matches “${text}”`,
   leaveEpic: "Leave the epic",
   noEpicRow: (who: string) => `${who} stands on its own`,
   noEpicMatches: (text: string) => `No epic matches “${text}”`,
@@ -262,6 +269,39 @@ export function assigneePick(
     several: false,
   };
 }
+
+/** Where the task `id` stands, and where it may be moved; a move the board
+ * refuses says why. */
+export function statusPick(id: string, current: TaskStatus, options: readonly { value: TaskStatus; label: string; refusal: string | null }[]): PaletteView {
+  const rows = options.map(({ value, label, refusal }): PaletteRowView => ({ value, name: label, also: value, ring: statusRing(value), refusal: refusal ?? undefined, chosen: value === current }));
+  return {
+    label: FIELD_WORDS.status,
+    placeholder: WORDS.statusPrompt(id),
+    empty: WORDS.noStatus,
+    read: true,
+    sections: nowAnd(WORDS.moveTo, rows),
+    several: false,
+  };
+}
+
+/** The priority of the task `id`, and the others. */
+export function priorityPick(id: string, current: string, options: readonly { value: string; label: string }[]): PaletteView {
+  return {
+    label: FIELD_WORDS.priority,
+    placeholder: WORDS.priorityPrompt(id),
+    empty: WORDS.noPriority,
+    read: true,
+    sections: nowAnd(WORDS.changeTo, options.map(({ value, label }) => ({ value, name: label, chosen: value === current }))),
+    several: false,
+  };
+}
+
+/** The one chosen, then the rest under `title`. */
+const nowAnd = (title: string, rows: readonly PaletteRowView[]) =>
+  filled([
+    { title: WORDS.now, items: rows.filter((row) => row.chosen) },
+    { title, items: rows.filter((row) => !row.chosen) },
+  ]);
 
 /** What the board says of a text as a label, `of` the text it was asked
  * about. */

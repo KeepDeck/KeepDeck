@@ -146,7 +146,7 @@ describe("the open task over what the board publishes", () => {
     const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true } });
     expect(panel.kindChip).toBe("EPIC");
     expect(panel.epic).toMatchObject({ progress: { count: "0/1" }, tasks: [{ id: "task-1" }], addNew: "New task in the epic", addExisting: "Add an existing task" });
-    expect(panel.statusOptions.filter((option) => option.disabled).map((option) => option.value)).toEqual(["done", "cancelled"]);
+    expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
     expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
     expect(panel.parent).toBeNull();
     // Its task, under it, with the epics the board says it could go under.
@@ -363,7 +363,7 @@ describe("the panel of an epic and its tasks", () => {
     const under = lastOpened("task-8").panel;
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
-    expect(under.statusOptions.filter((o) => o.disabled).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
+    expect(under.statusOptions.filter((o) => o.refusal !== null).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
     expect(under.statusNote).toBe("The epic task-7 is closed — open work enters no closed epic; reopen task-7 first");
     // Its field says so too, apart from the title that may be cut; an open one says nothing.
     expect(under.parent?.closed).toBe("Done");
@@ -383,7 +383,7 @@ describe("the panel of an epic and its tasks", () => {
   it("refuses nothing and says nothing once the epic's work is closed", () => {
     // Life 3 at 11: task-1, its one task, is done.
     const { panel } = opened(3, 11, "task-6");
-    expect(panel.statusOptions.every((o) => !o.disabled)).toBe(true);
+    expect(panel.statusOptions.every((o) => o.refusal === null)).toBe(true);
     expect(panel.statusNote).toBeNull();
   });
 
@@ -506,12 +506,12 @@ describe("the open task's menu", () => {
     expect(panel.menu).toEqual({
       label: "More for task-1",
       actions: [
-        { id: "copy-id", label: "Copy task-1", refusal: null },
-        { id: "rename", label: "Rename", refusal: null },
-        { id: "blocked-by", label: "Blocked by…", refusal: "No task on its team it could wait on" },
-        { id: "blocks", label: "Blocks…", refusal: "No task on its team could wait on it" },
-        { id: "duplicate", label: "Duplicate", refusal: null },
-        { id: "transfer", label: "Transfer", refusal: null },
+        { id: "copy-id", label: "Copy task-1", refusal: null, opens: null },
+        { id: "rename", label: "Rename", refusal: null, opens: null },
+        { id: "blocked-by", label: "Blocked by…", refusal: "No task on its team it could wait on", opens: { kind: "palette", palette: "blocked-by" } },
+        { id: "blocks", label: "Blocks…", refusal: "No task on its team could wait on it", opens: { kind: "palette", palette: "blocks" } },
+        { id: "duplicate", label: "Duplicate", refusal: null, opens: { kind: "duplicate" } },
+        { id: "transfer", label: "Transfer", refusal: null, opens: { kind: "transfer", team: null } },
       ],
     });
     // Only the other teams are offered.
@@ -538,7 +538,7 @@ describe("the open task's menu", () => {
   });
 
   it("holds back what the board refuses, and a second copy while one is on its way — only that", () => {
-    const action = (id: "duplicate" | "transfer" | "rename", refusal: string | null = null) => ({ id, label: id, refusal });
+    const action = (id: "duplicate" | "transfer" | "rename", refusal: string | null = null) => ({ id, label: id, refusal, opens: null });
     expect(menuActionDisabled(action("transfer", "no other team"), false)).toBe(true);
     expect(menuActionDisabled(action("duplicate"), true)).toBe(true);
     expect(menuActionDisabled(action("duplicate"), false)).toBe(false);

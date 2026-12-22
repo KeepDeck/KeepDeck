@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, pickedChange, removeBlocker, removeLabel } from "./changes";
 
 describe("the changes a person's act asks the board for", () => {
@@ -18,9 +19,12 @@ describe("the changes a person's act asks the board for", () => {
 
   it("are what a press in each pick asks for, on the task the change is made on", () => {
     const asked = (...press: Parameters<typeof pickedChange>) => {
-      const { taskId, change } = pickedChange(...press);
+      const { taskId, change } = present(pickedChange(...press), "a change");
       return [taskId, change];
     };
+    expect(asked("task-1", "status", "done", false)).toEqual(["task-1", { kind: "status", to: "done" }]);
+    expect(asked("task-1", "priority", "high", false)).toEqual(["task-1", { kind: "priority", to: "high" }]);
+    expect([pickedChange("task-1", "status", "later", false), pickedChange("task-1", "priority", "later", false)]).toEqual([null, null]);
     expect(asked("task-1", "epic", "task-6", false)).toEqual(["task-1", { kind: "parent", to: "task-6" }]);
     expect(asked("task-1", "epic", "", false)).toEqual(["task-1", { kind: "parent", to: null }]);
     expect(asked("task-1", "assignee", "", false)).toEqual(["task-1", { kind: "assign", assignee: null }]);

@@ -13,6 +13,9 @@ export interface PickWindowProps {
    * the change. */
   onPick(value: string, chosen: boolean): Promise<Written>;
   onClose(): void;
+  /** For a pick opened from the spotlight: the task it is of, or null, and
+   * the way back. */
+  step?: { of: string | null; onBack(): void } | null;
 }
 
 /**
@@ -20,7 +23,7 @@ export interface PickWindowProps {
  * (`heldRows`), and the presses still on their way. The marks are the
  * view's — what the board holds, never what was pressed.
  */
-export function PickWindow({ view, onText, onPick, onClose }: PickWindowProps) {
+export function PickWindow({ view, onText, onPick, onClose, step = null }: PickWindowProps) {
   const [text, setText] = useState("");
   const [held, setHeld] = useState<PaletteView["sections"] | null>(null);
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
@@ -70,6 +73,7 @@ export function PickWindow({ view, onText, onPick, onClose }: PickWindowProps) {
       several={view.several}
       onPick={(row) => pick(row.value, row.chosen ?? false)}
       onClose={onClose}
+      step={step && { crumbs: step.of === null ? [view.label] : [step.of, view.label], onBack: step.onBack }}
     />
   );
 }

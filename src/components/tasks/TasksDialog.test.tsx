@@ -1357,12 +1357,15 @@ describe("TasksDialog", () => {
       expect(title()?.value).toBe("A wallet");
     });
 
-    it("does nothing while the form is up, nor under a window", async () => {
+    it("comes up over the form and leaves it as it is, and does nothing under a window", async () => {
       await shown(shownAt(4, 27));
       await press("+ Task");
       typeInto(present(title(), "the title"), "Half a thought");
       await cmdK();
-      expect([field(), title()?.value]).toEqual([null, "Half a thought"]);
+      expect([field() !== null, title()?.value]).toEqual([true, "Half a thought"]);
+      act(() => paletteOption("Go on with the new task").click());
+      await flush();
+      expect([field(), title()?.value, document.activeElement === title()]).toEqual([null, "Half a thought", true]);
       await press("Discard");
       act(() => present(pickerNamed("Team"), "the team's field").click());
       await flush();
@@ -1376,7 +1379,7 @@ describe("TasksDialog", () => {
       act(() => opener.focus());
       act(() => opener.click());
       await flush();
-      expect(sections()).toEqual(["Create"]);
+      expect(sections()).toEqual(["This list", "Create"]);
       escapeOn(present(field(), "the field"));
       await flush();
       expect([field(), document.activeElement === opener]).toEqual([null, true]);
@@ -1388,6 +1391,49 @@ describe("TasksDialog", () => {
       expect(document.querySelector<HTMLInputElement>(".tasks__search")?.value).toBe("notes");
       await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
       expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-1", "task-2"]);
+    });
+
+    it("writes a value named whole to the open task by Enter, before the search is asked, and none with no task open", async () => {
+      focus = on("task-2");
+      const { rig } = await shown(shownAt(4, 27));
+      await cmdK();
+      typeInto(present(field(), "the field"), "done");
+      await enter();
+      expect(rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [{ kind: "status", to: "done" }] }]);
+      expect([field(), card()]).toEqual([null, "Task task-2"]);
+      escapeOn();
+      await flush();
+      expect(card()).toBeNull();
+      await cmdK();
+      typeInto(present(field(), "the field"), "review");
+      await enter();
+      expect([rig.intents.length, field() !== null]).toEqual([1, true]);
+    });
+
+    it("steps into a field's window and back to its text; Escape there closes both, and the card stays", async () => {
+      focus = on("task-2");
+      const { rig } = await shown(shownAt(4, 27));
+      const backspace = async () => {
+        act(() => void present(field(), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })));
+        await flush();
+      };
+      const crumbs = () => [...document.querySelectorAll(".palette__crumb")].map((one) => one.textContent);
+      await cmdK();
+      typeInto(present(field(), "the field"), "pri");
+      act(() => paletteOption("Priority…").click());
+      await flush();
+      expect(crumbs()).toEqual(["task-2", "Priority"]);
+      typeInto(present(field(), "the field"), "lo");
+      await backspace();
+      expect(crumbs()).toEqual(["task-2", "Priority"]);
+      typeInto(present(field(), "the field"), "");
+      await backspace();
+      expect([crumbs(), field()?.value]).toEqual([[], "pri"]);
+      act(() => paletteOption("Priority…").click());
+      await flush();
+      escapeOn(present(field(), "the field"));
+      await flush();
+      expect([field(), card(), rig.intents]).toEqual([null, "Task task-2", []]);
     });
 
     it("keeps a task that stayed open for a second, not one passed over", async () => {

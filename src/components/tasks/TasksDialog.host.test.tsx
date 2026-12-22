@@ -276,6 +276,24 @@ describe("the Tasks dialog, on the host", () => {
     await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.recentTasks?.join() === theirs.uid);
   });
 
+  it("moves the open task by ⌘K, its new status typed and Enter", async () => {
+    const { d, wsId, make } = await board();
+    const task = await make("Read the limits");
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [], task.id);
+    await answered("its card", () => document.querySelector(".tasks__detail") !== null);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+    const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
+    act(() => {
+      present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field, "done");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    const status = () => document.querySelector('.tasks__detail .tasks__keys .dropdown__label')?.textContent;
+    await answered("it done, its card still open", () => countOf("Done") === "1" && status() === "Done");
+    expect(document.querySelector(".palette__field")).toBeNull();
+  });
+
   it("narrows by ⌘F to what the board finds in a title, a brief and a comment, folded groups too, and again as the board changes", async () => {
     const { d, wsId, make, ask } = await board();
     await make("Read the limits");

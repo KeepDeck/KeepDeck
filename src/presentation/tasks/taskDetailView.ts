@@ -24,6 +24,8 @@ import {
   epicPick,
   epicTaskPick,
   labelPick,
+  priorityPick,
+  statusPick,
   type PaletteKind,
   type TypedLabel,
   transferPick,
@@ -31,6 +33,7 @@ import {
 import { copyWords, transferWords } from "./planWords";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords, refusalWords } from "./refusalWords";
+import type { CardLayer } from "./screenState";
 import { taskRefOf, type TaskRefView } from "./taskRef";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -65,9 +68,9 @@ export interface StatusChoiceView extends ChoiceView {
   tone: StatusTone;
   /** The status's ring beside the label. */
   ring: StatusRingProps;
-  /** Shown and refused: an epic's close while its work is open, or a
-   * reopening under a closed epic — the picker's note says why. */
-  disabled: boolean;
+  /** Why it is shown and refused: an epic's close while its work is open,
+   * or a reopening under a closed epic. Null for one that may be picked. */
+  refusal: string | null;
 }
 
 /** Work's epic: where it stands, and whether there is another to choose.
@@ -228,6 +231,8 @@ export interface TaskAction {
   id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
   label: string;
   refusal: string | null;
+  /** The window it opens over the task; null for one done at once. */
+  opens: CardLayer | null;
 }
 
 export interface CommentItem {
@@ -395,15 +400,15 @@ export function taskDetailViewOf(
   const others = teams.filter((team) => team.id !== task.teamId);
   // A move the family rule refuses is shown, greyed, with why — the only
   // rule that binds the person, so the only one the picker explains.
+  const refusalOf = (problem: TaskRefusal | undefined) => (problem === undefined ? null : refusalWords(problem, PERSON));
   const refusedMoves = new Map(facts.refusedMoves.map((move) => [move.to, move.refusal] as const));
   const statusOptions = BOARD_ORDER.filter((to) => to === task.status || facts.moves.includes(to) || refusedMoves.has(to)).map((to) => ({
     value: to,
     label: STATUS_LABEL[to],
     tone: statusTone(to),
     ring: statusMark(to),
-    disabled: refusedMoves.has(to),
+    refusal: refusalOf(refusedMoves.get(to)),
   }));
-  const refused = BOARD_ORDER.map((to) => refusedMoves.get(to)).find((problem) => problem !== undefined) ?? null;
   const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
   const blockers = heads(facts.blockedBy);
@@ -449,7 +454,7 @@ export function taskDetailViewOf(
     assignee: assigneeWords(task.assignee),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
-    statusNote: refused === null ? null : refusalWords(refused, PERSON),
+    statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
     parent: board.facts.underEpic.includes(task.kind)
       ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
@@ -472,6 +477,10 @@ export function taskDetailViewOf(
           return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
         case "epic":
           return epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId);
+        case "status":
+          return statusPick(task.id, task.status, statusOptions);
+        case "priority":
+          return priorityPick(task.id, task.priority, priorityOptions(board.facts.priorities));
         case "assignee":
           return assigneePick(task.id, task.assignee, roster, board, {
             id: task.teamId,
@@ -509,20 +518,22 @@ export function taskDetailViewOf(
     menu: {
       label: TASK_DETAIL_WORDS.menu(task.id),
       actions: [
-        { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null },
-        { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null },
+        { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null, opens: null },
+        { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null, opens: null },
         {
           id: "blocked-by",
           label: TASK_DETAIL_WORDS.blockedByAction,
           refusal: canAddBlocker ? null : TASK_DETAIL_WORDS.nothingToWaitOn,
+          opens: { kind: "palette", palette: "blocked-by" },
         },
         {
           id: "blocks",
           label: TASK_DETAIL_WORDS.blocksAction,
           refusal: canAddDependant ? null : TASK_DETAIL_WORDS.nothingWaitsOn,
+          opens: { kind: "palette", palette: "blocks" },
         },
-        { id: "duplicate", label: TASK_DETAIL_WORDS.duplicate, refusal: null },
-        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length) },
+        { id: "duplicate", label: TASK_DETAIL_WORDS.duplicate, refusal: null, opens: { kind: "duplicate" } },
+        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length), opens: { kind: "transfer", team: null } },
       ],
     },
     duplicate: confirmOf(
