@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
+import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
 import { useDragManager } from "../../ui/dragManager";
@@ -72,13 +73,14 @@ export function useBoardScreen(stageTeam: string | null, onFocus: (taskId: strin
 }
 
 /** The workspace's artifacts, for the open task's attachments: read while a
- * task is open and again when the registry changes; empty — never an error
- * — when the artifacts feature is off. */
-export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactRef[] {
+ * task is open and again when the registry changes; null while the artifacts
+ * feature is off, empty — never an error — when they cannot be read. */
+export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactRef[] | null {
+  const on = artifactsDoorOpen(useSettings());
   const [artifacts, setArtifacts] = useState<{ ws: string; list: ArtifactRef[] } | null>(null);
   const artifactRevision = useSyncExternalStore(artifactChanges.subscribe, artifactChanges.revision, artifactChanges.revision);
   useEffect(() => {
-    if (workspaceId === null || focus === null) return;
+    if (!on || workspaceId === null || focus === null) return;
     let live = true;
     void artifactReads
       .list({ workspaceId })
@@ -91,7 +93,8 @@ export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, works
     return () => {
       live = false;
     };
-  }, [artifactReads, workspaceId, focus, artifactRevision]);
+  }, [on, artifactReads, workspaceId, focus, artifactRevision]);
+  if (!on) return null;
   return artifacts !== null && artifacts.ws === workspaceId ? artifacts.list : [];
 }
 

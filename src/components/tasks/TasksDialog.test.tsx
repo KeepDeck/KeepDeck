@@ -994,6 +994,7 @@ describe("TasksDialog", () => {
   it("attaches an artifact from the registry, opens it on click, and detaches it", async () => {
     const restorePalette = pinListViewport("palette__list", 400, 640, 34);
     onTestFinished(restorePalette);
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     const rig = boardRig();
     focus = on("task-1");
@@ -1328,6 +1329,7 @@ describe("TasksDialog", () => {
   });
 
   it("the open task's tags give their words way: a label on one line, a task or an artifact on two", async () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     focus = on("task-2");
     await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, unblocks: ["task-1"] } }))));

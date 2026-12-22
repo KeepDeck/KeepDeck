@@ -33,7 +33,7 @@ const TEAMS = [
 /** How a test opens a task: what was read of it beyond the board's own
  * details, and the panel's own inputs. */
 interface Opening extends Partial<OpenRead> {
-  artifacts?: readonly ArtifactRef[];
+  artifacts?: readonly ArtifactRef[] | null;
   activityOpen?: boolean;
   teams?: readonly { id: string; name: string }[];
 }
@@ -356,7 +356,7 @@ describe("the panel's artifacts and labels", () => {
     // The last life: task-5 carries kd-tasks and gone.
     const { panel } = lastOpened("task-5", { artifacts: registry });
     expect(panel.artifacts).toEqual([
-      { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, openTitle: "Open in the browser — kd-tasks", detachLabel: "Detach kd-tasks" },
+      { slug: "kd-tasks", title: "KeepDeck Tasks", known: true, openTitle: "Open in the browser — KeepDeck Tasks (kd-tasks)", detachLabel: "Detach kd-tasks" },
       { slug: "gone", title: "gone", known: false, openTitle: "No longer published — gone", detachLabel: "Detach gone" },
     ]);
     expect(panel.canAttach).toBe(true);
@@ -364,9 +364,19 @@ describe("the panel's artifacts and labels", () => {
       { title: TASK_DETAIL_WORDS.artifactsSection, items: [{ value: "kd-tasks-ui", label: "UI prototypes", hint: "kd-tasks-ui" }] },
     ]);
     expect(panel.attachEmpty).toBeNull();
-    const none = lastOpened("task-5", { artifacts: [] }).panel;
-    expect(none.attachEmpty?.title).toContain("Nothing published");
-    expect(none.attachEmpty?.text).toBe("none");
+    // Nothing published: said where the task has none, not beside its chips.
+    expect(lastOpened("task-5", { artifacts: [] }).panel.attachEmpty).toBeNull();
+    expect(lastOpened("task-2", { artifacts: [] }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this workspace yet" });
+  });
+
+  it("with the feature off says so, and does not call an attached artifact unpublished", () => {
+    const { panel } = lastOpened("task-5", { artifacts: null });
+    expect(panel.artifacts.map(({ known, openTitle }) => [known, openTitle])).toEqual([
+      [false, "Artifacts are off — kd-tasks"],
+      [false, "Artifacts are off — gone"],
+    ]);
+    expect(panel.canAttach).toBe(false);
+    expect(panel.attachEmpty).toEqual({ text: "Artifacts are off", title: "Turn on Fleet artifacts in Settings → General" });
   });
 
   it("lists the task's labels, offers the team's others, and says when no more fit", () => {

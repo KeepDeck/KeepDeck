@@ -148,8 +148,8 @@ export interface TaskDetailView {
   labelsFull: string | null;
   /** Whether any artifact is left to attach — the + is offered then. */
   canAttach: boolean;
-  /** Nothing published to attach: a one-word value, the reason in its
-   * tooltip. Null when the workspace has artifacts. */
+  /** Said where nothing can be attached: artifacts are off, or none is
+   * published and the task has none. Null while the chips say it all. */
   attachEmpty: { text: string; title: string } | null;
   /** The task's menu (⋯): what else may be done with it, in order. */
   menu: { label: string; actions: TaskAction[] };
@@ -287,6 +287,11 @@ export const TASK_DETAIL_WORDS = {
   attach: "Attach artifact",
   attachPrompt: "Find an artifact…",
   addArtifact: "Attach an artifact",
+  openArtifact: "Open in the browser",
+  artifactGone: "No longer published",
+  noArtifacts: "Nothing published in this workspace yet",
+  artifactsOff: "Artifacts are off",
+  artifactsOffHint: "Turn on Fleet artifacts in Settings → General",
   commentPlaceholder: "Add a comment — it stays with the task",
   comment: "Comment",
   epicTasks: "Tasks of the epic",
@@ -353,9 +358,9 @@ export function taskDetailViewOf(
   board: HeldBoard,
   roster: readonly string[],
   now: number,
-  /** The workspace's artifacts, as the registry lists them; empty when the
-   * feature is off or nothing is published. */
-  artifacts: readonly ArtifactRef[],
+  /** The workspace's artifacts, as the registry lists them; null while the
+   * feature is off. */
+  registry: readonly ArtifactRef[] | null,
   /** The activity opened under its heading. */
   activityOpen: boolean,
   /** The workspace's live teams — where a transfer may go (the deck's). */
@@ -388,6 +393,7 @@ export function taskDetailViewOf(
   const noBrief = body !== null && body.trim() === "";
   const comments = read.details?.comments ?? null;
   const log = read.details?.log ?? null;
+  const artifacts = registry ?? [];
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
   return {
     id: task.id,
@@ -445,17 +451,12 @@ export function taskDetailViewOf(
         slug,
         title: known?.title ?? slug,
         known: known !== undefined,
-        // What a press does, then the durable half a teammate is given.
-        openTitle: `${known ? "Open in the browser" : "No longer published"} — ${slug}`,
+        openTitle: artifactTitle(registry === null ? TASK_DETAIL_WORDS.artifactsOff : known ? TASK_DETAIL_WORDS.openArtifact : TASK_DETAIL_WORDS.artifactGone, slug, known),
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };
     }),
     canAttach: attachable.length > 0,
-    // With every published artifact attached, the chips say it all.
-    attachEmpty:
-      artifacts.length === 0
-        ? { text: "none", title: "Nothing published in this workspace yet — agents attach with task.update artifacts=<id>" }
-        : null,
+    attachEmpty: attachEmptyOf(registry, task.artifacts),
     menu: {
       label: TASK_DETAIL_WORDS.menu(task.id),
       actions: [
@@ -615,6 +616,20 @@ function epicTaskPalette(epic: Pick<TaskHead, "id">, candidates: readonly Pick<T
       },
     ],
   };
+}
+
+/** An attached artifact's tooltip: what a press does or why there is none,
+ * the whole title — the chip cuts it — and the slug, the durable half a
+ * teammate is given. */
+function artifactTitle(act: string, slug: string, known: ArtifactRef | undefined): string {
+  return known === undefined || known.title === slug ? `${act} — ${slug}` : `${act} — ${known.title} (${slug})`;
+}
+
+/** What stands where the + to attach one would. */
+function attachEmptyOf(registry: readonly ArtifactRef[] | null, attached: readonly string[]): TaskDetailView["attachEmpty"] {
+  if (registry === null) return { text: TASK_DETAIL_WORDS.artifactsOff, title: TASK_DETAIL_WORDS.artifactsOffHint };
+  if (registry.length > 0 || attached.length > 0) return null;
+  return { text: TASK_DETAIL_WORDS.none, title: TASK_DETAIL_WORDS.noArtifacts };
 }
 
 /** The palette of artifacts to attach: each by its title, its slug after. */
