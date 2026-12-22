@@ -1696,6 +1696,59 @@ fn a_screen_fallen_as_its_waiting_write_was_asked_again_gives_the_request_up() {
     );
 }
 
+/// A's request of `kind`, the one just woken: its wake is taken as the run loop
+/// takes it, and the screen falls before the request is answered. The fall
+/// itself gives the request up, with nothing told to A after.
+fn given_up_in_the_fall(feeder: &mut Feeder, kind: Kind) {
+    let mut replies = Vec::new();
+    feeder.ahead.take(&mut replies, false);
+    assert!(
+        matches!(replies[..], [Inbound::Wake(woken)] if woken == kind),
+        "A's one wake, for {kind:?}"
+    );
+    assert!(
+        feeder.packer.is_waiting(feeder.sender, kind),
+        "{kind:?} not answered yet"
+    );
+    assert!(feeder.guarded(|_| panic!("the screen falls, as this test asks")) == Flow::On);
+    assert!(feeder.screen.is_none(), "fallen");
+    assert!(
+        !feeder.packer.is_waiting(feeder.sender, kind),
+        "{kind:?} given up in the fall"
+    );
+}
+
+#[test]
+fn a_screen_fallen_as_its_packing_was_woken_gives_the_request_up() {
+    // Two closed blocks, neither packed.
+    let mut waiting = history_closed(600);
+    waiting.packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    waiting.held.clear();
+    given_up_in_the_fall(&mut waiting.feeder, Kind::Packing);
+}
+
+#[test]
+fn a_screen_fallen_as_its_read_was_woken_gives_the_request_up() {
+    let dir = TemporaryDir::new();
+    let packer =
+        Arc::new(Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"));
+    let mut terminal = on_disk_after(A, &packer, lines(0..256));
+    let held = slots_taken(&packer);
+    // At the history's start the view needs the oldest record, on the disk
+    // alone.
+    let OnDisk {
+        feeder, inbound, ..
+    } = &mut terminal;
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 1_000_000.0,
+        at: Duration::ZERO,
+    }));
+    settled(feeder, inbound, |_| ());
+    drop(held);
+    given_up_in_the_fall(feeder, Kind::Read);
+}
+
 #[test]
 fn a_write_woken_in_an_open_frame_lets_the_next_head_go_and_asks_again_once_it_closes() {
     let mut waiting = write_waiting();
