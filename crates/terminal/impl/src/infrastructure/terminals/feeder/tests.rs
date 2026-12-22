@@ -2373,7 +2373,7 @@ fn a_shift_click_while_rows_are_read_is_shown_once_as_the_read_is_refused() {
     let reads = reads_answered(&mut feeder, &inbound, failure);
     assert_eq!(reads.len(), 1, "no other read");
     let shown = frames(&said(&heard));
-    let bottom = "line 5996\nline 5997\nline 5998\nline 5999\n";
+    let bottom = "line 5996\nline 5997\nline 5998\nline 5999";
     assert_eq!(shown, [bottom], "the frame it had, once");
 }
 
