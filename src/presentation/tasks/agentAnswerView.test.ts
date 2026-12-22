@@ -92,7 +92,11 @@ describe("an agent's answer from what the board's machine answers", () => {
     const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })]).hits, "the hits");
     expect(hits.map((one) => one.matched)).toEqual(["brief", "comment 3"]);
     expect(Object.keys(hits[0] ?? {})).toEqual([...ROW_KEYS, "matched", "snippet"]);
-    expect(briefAnswer({ board: { todo: 1 }, waitingOnYou: [row] })).toEqual({ board: { todo: 1 }, waitingOnYou: [rowAnswer(row)] });
+    expect(briefAnswer({ board: { todo: 1 }, waitingOnYou: [row], labels: [{ label: "docs", count: 2 }] })).toEqual({
+      board: { todo: 1 },
+      waitingOnYou: [rowAnswer(row)],
+      labels: [{ label: "docs", tasks: 2 }],
+    });
   });
 
   it("answers a write with its notes, its counts and the store's rev, and says whether the board tries again", () => {

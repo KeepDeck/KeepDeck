@@ -190,6 +190,18 @@ fn a_brief_counts_the_open_work_in_ladder_order_and_lists_what_waits_on_a_decisi
 }
 
 #[test]
+fn a_brief_names_the_labels_the_team_uses_most_with_how_many_tasks_carry_each() {
+    let labelled = |id: &str, labels: &[&str]| Task { labels: labels.iter().map(|label| label.to_string()).collect(), ..task(id) };
+    let told = |tasks: Vec<Task>| brief(&board(tasks, vec![]), &lead(), "team-1").unwrap().labels.into_iter().map(|label| (label.label, label.count)).collect::<Vec<_>>();
+    let closed = Task { status: TaskStatus::Done, ..labelled("task-2", &["ui"]) };
+    let theirs = Task { team_id: "team-2".into(), ..labelled("task-3", &["theirs"]) };
+    assert_eq!(told(vec![labelled("task-1", &["docs", "ui"]), closed, theirs]), [("ui".to_string(), 2), ("docs".to_string(), 1)], "closed work counted, another team's not");
+    let many = (0..50).map(|n| labelled(&format!("task-{n}"), &[&format!("label-{n:02}")])).collect();
+    let told = told(many);
+    assert_eq!((told.len(), told[39].0.as_str()), (40, "label-39"), "no more than the cap, the first of them");
+}
+
+#[test]
 fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
     let past = Task {
         log: vec![entry(1, TaskField::Status), entry(2, TaskField::Title), entry(3, TaskField::Status)],

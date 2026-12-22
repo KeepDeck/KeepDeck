@@ -124,7 +124,7 @@ export function sinceAnswer(tasks: readonly Since[]): Answer {
 
 /** The board at a glance, for whoever runs it. */
 export function briefAnswer(brief: Brief): Answer {
-  return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer) };
+  return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer), labels: brief.labels.map(({ label, count }) => ({ label, tasks: count })) };
 }
 
 /** A search's hits, best first, each with where it matched. */

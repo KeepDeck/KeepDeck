@@ -349,7 +349,7 @@ describe("the reads", () => {
     for (const kind of ["log", "briefs"]) expect(await past.refused("task.history", { id: "task-1", kind, after: 3 }, LEAD)).toBe(BAD_ARGUMENT.afterWhat(kind));
     for (const after of [-1, 1.5]) expect(await past.refused("task.history", { id: "task-1", kind: "comments", after }, LEAD)).toBe(BAD_ARGUMENT.notACommentNumber(after));
     expect(past.calls.reads).toHaveLength(3);
-    const brief = setup({ read: () => ({ kind: "brief", brief: { board: { todo: 1 }, waitingOnYou: [row] } }) });
+    const brief = setup({ read: () => ({ kind: "brief", brief: { board: { todo: 1 }, waitingOnYou: [row], labels: [] } }) });
     expect(await brief.run("task.brief", {}, LEAD)).toMatchObject({ board: { todo: 1 }, rev: 7 });
   });
 

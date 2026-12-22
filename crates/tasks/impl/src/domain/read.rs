@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
 use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blockers, BlockerSide};
-use super::board::{keys, Board, EpicProgress, StatusCounts};
+use super::board::{keys, labels_of, Board, EpicProgress, LabelCount, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::create::{copy_plan, CopyPlan};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
@@ -350,8 +350,12 @@ impl Serialize for OpenCounts {
     }
 }
 
-/// For whoever runs the board: where the team's open work stands, and what
-/// waits on their decision, most urgent first.
+/// The most labels a brief names: past these are the rare ones.
+const BRIEF_LABELS: usize = 40;
+
+/// For whoever runs the board: where the team's open work stands, what waits
+/// on their decision, most urgent first, and the labels its tasks carry,
+/// closed ones too, most used first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -359,6 +363,7 @@ pub struct Brief {
     #[ts(type = "Record<string, number>")]
     pub board: OpenCounts,
     pub waiting_on_you: Vec<Row>,
+    pub labels: Vec<LabelCount>,
 }
 
 /// The brief of `team`, for whoever runs its board.
@@ -369,7 +374,9 @@ pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefu
     }
     let counts = StatusCounts::of(board.tasks_of_team(team).map(|task| task.status));
     let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, actor, task)).collect();
-    Ok(Brief { board: OpenCounts(counts), waiting_on_you: waiting })
+    let mut labels = labels_of(board.tasks_of_team(team));
+    labels.truncate(BRIEF_LABELS);
+    Ok(Brief { board: OpenCounts(counts), waiting_on_you: waiting, labels })
 }
 
 /// Which part of a task's past is asked for.

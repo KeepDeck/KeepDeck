@@ -441,6 +441,16 @@ refused: still blocked by task-1 — it must be done or cancelled first
       }
     }
   ],
+  "labels": [
+    {
+      "label": "copy-edit",
+      "tasks": 1
+    },
+    {
+      "label": "docs",
+      "tasks": 1
+    }
+  ],
   "rev": 7
 }
 
