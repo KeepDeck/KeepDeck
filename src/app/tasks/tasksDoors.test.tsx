@@ -81,9 +81,21 @@ describe("the doors of Tasks", () => {
     expect(showPane).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
   });
 
+  it("goes from the Artifacts window to a task with that window closed, and nowhere while it cannot close", () => {
+    const now = mount(ON);
+    const toTask = () => act(() => present(now().doors.openFromArtifacts, "the row's door")("ws-1", "task-5"));
+    act(() => void now().router.openArtifacts());
+    now.confirming(true);
+    toTask();
+    expect(now().router).toMatchObject({ artifactsOpen: true, tasksOpen: false });
+    now.confirming(false);
+    toTask();
+    expect(now().router).toMatchObject({ artifactsOpen: false, tasksOpen: true, tasksFocus: { workspaceId: "ws-1", taskId: "task-5" } });
+  });
+
   it("offers none before the settings are in or while Tasks is off", () => {
     for (const settings of [null, DEFAULT_SETTINGS]) {
-      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null });
+      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null, openFromArtifacts: null });
       act(() => root?.unmount());
     }
   });

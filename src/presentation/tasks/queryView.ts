@@ -77,7 +77,7 @@ export function byGroupThenQueue(open: readonly TaskStatus[], queue: readonly st
 }
 
 /** Newest first, the way a history reads; the key breaks a tie. */
-function newestFirst(a: { updated: number; id: string }, b: { updated: number; id: string }): number {
+export function newestFirst(a: { updated: number; id: string }, b: { updated: number; id: string }): number {
   return b.updated - a.updated || a.id.localeCompare(b.id);
 }
 

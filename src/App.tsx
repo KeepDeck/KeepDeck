@@ -126,6 +126,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     openArtifacts,
     dockControl,
     closeArtifacts,
+    openTaskFromArtifacts,
     openTasks,
     closeTasks,
     tasksOpen,
@@ -431,6 +432,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             <ArtifactsDialog
               activeWs={active ? { id: active.id, name: active.name } : null}
               reads={registryReads}
+              onOpenTask={openTaskFromArtifacts}
               onClose={closeArtifacts}
               canClose={canCloseDialog}
             />

@@ -120,6 +120,14 @@ export function useModalRouter({
     setTasksOpen(true);
     return true;
   };
+  /** Tasks on `focus`, in the place of the Artifacts window: one step, as a
+   * door asked while another window is up opens nothing. */
+  const openTasksFromArtifacts = (focus: TaskFocus): void => {
+    if (!artifactsOpen || transactionOpen) return;
+    setArtifactsOpen(false);
+    setTasksFocus(focus);
+    setTasksOpen(true);
+  };
   const closeTasks = () => {
     if (transactionOpen) return;
     setTasksOpen(false);
@@ -201,6 +209,7 @@ export function useModalRouter({
     canOpenTasks,
     openTasks,
     openTeamBoard,
+    openTasksFromArtifacts,
     closeTasks,
     focusTask,
     workspacesOpen,

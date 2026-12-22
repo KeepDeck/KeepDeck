@@ -625,6 +625,8 @@ export function useAppController(runtime: AppRuntime) {
     openTeamBoard: tasksDoors.openTeamBoard,
     /** A task of a workspace, from its agent's pane; null with no door. */
     openTask: tasksDoors.offered ? runtime.application.openTask : null,
+    /** A task that holds an artifact, from the Artifacts window; null as above. */
+    openTaskFromArtifacts: tasksDoors.openFromArtifacts,
     tasksTarget: modal.tasksTarget,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,

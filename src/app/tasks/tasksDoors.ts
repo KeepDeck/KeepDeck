@@ -8,7 +8,7 @@ import { tasksDoorOpen } from "./door";
 
 type TasksRouter = Pick<
   ReturnType<typeof useModalRouter>,
-  "openTasks" | "openTeamBoard" | "closeTasks" | "canCloseDialog" | "tasksCameFrom"
+  "openTasks" | "openTeamBoard" | "openTasksFromArtifacts" | "closeTasks" | "canCloseDialog" | "tasksCameFrom"
 >;
 
 /** The way from a board to an agent's pane. */
@@ -38,6 +38,8 @@ export function tasksDoorsOf(
     open: offered ? () => void router.openTasks() : null,
     /** A team card's line. */
     openTeamBoard: offered ? (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }) : null,
+    /** A task that holds an artifact, from its row: that window gives way. */
+    openFromArtifacts: offered ? (workspaceId: string, taskId: string) => router.openTasksFromArtifacts({ workspaceId, taskId }) : null,
     /** The workspace a notification took the person from, by name. */
     back: back?.name ?? null,
     /** Tasks closed, that workspace on screen. */
