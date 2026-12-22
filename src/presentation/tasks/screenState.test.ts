@@ -51,6 +51,18 @@ describe("screenState", () => {
     expect(screenReducer(composing.state, { type: "shown", task: null, teams: TWO }, null).state.composeOver).toBe("task-1");
   });
 
+  it("the form gives way to a task named from outside, which is not put back over what the form was opened on", () => {
+    const form: ScreenState = { ...open, wide: false, composeOver: "task-1", layer: { task: null, layer: { kind: "form-pick", pick: "epic" } } };
+    // On screen is the named task's team: no act of theirs chose it.
+    expect(screenReducer(form, { type: "named", id: "task-2" }, oneTeam("team-2"))).toEqual({
+      state: { ...form, composing: false, composeOver: null, layer: null },
+      focusOn: { at: "card", id: "task-2" },
+    });
+    // With no form up it changes nothing: what is open is the board's own.
+    const card: ScreenState = { ...open, composing: false, layer: { task: "task-2", layer: { kind: "duplicate" } } };
+    expect(screenReducer(card, { type: "named", id: "task-2" }, null)).toEqual({ state: card });
+  });
+
   it("a created task opens, but for one made in the epic the form was opened over: that epic is back", () => {
     const form = { ...open, composing: true, composeOver: "task-6" };
     const opens = (epic: string | null, over: string | null = "task-6") =>

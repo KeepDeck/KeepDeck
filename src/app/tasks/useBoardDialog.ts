@@ -506,6 +506,11 @@ export function useBoardDialog(
   const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
   const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
   // A link, the board or the deck may change these by itself.
+  // The form puts the open task away as it comes up: one that opens under it
+  // was asked for from outside.
+  useEffect(() => {
+    if (openId !== null) run({ type: "named", id: openId });
+  }, [run, openId]);
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
   const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(

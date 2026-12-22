@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { act, createElement, useState } from "react";
+import { act, createElement, useEffect, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
+import type { ApplicationUi } from "../../app/applicationController";
 import type { ArtifactMetaRow } from "../../app/artifacts/registryRead";
 import { useBoardFolds } from "../../app/tasks/useBoardFolds";
 import { useRecentTasks } from "../../app/tasks/useRecentTasks";
 import { useDeck } from "../../app/useDeck";
 import type { WriteSource } from "../../domain/lifecycle";
+import type { Notification } from "../../domain/notifications";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import { startDeck, type Deck } from "../../testing/host/deck";
@@ -98,6 +100,25 @@ describe("the Tasks dialog, on the host", () => {
    * first words. */
   const sessionIndex = { revision: 1, ensureFresh: () => {}, transcript: async () => ({ entries: [{ role: "user" as const, text: "What was asked first" }] }) };
 
+  /** The page as the app's controller reaches it: Tasks alone may come up,
+   * and `openTasks` hears what it is asked to show. */
+  const uiOver = (openTasks: ApplicationUi["openTasks"]): ApplicationUi => {
+    const nothing = () => {};
+    return {
+      agents: () => [],
+      requestCloseAgent: nothing,
+      requestDisbandTeam: nothing,
+      openSettings: () => false,
+      openUsage: () => false,
+      tasksOffered: () => true,
+      canOpenDialog: () => false,
+      canOpenTasks: () => true,
+      openTasks,
+      setCreating: nothing,
+      pushAlert: nothing,
+    };
+  };
+
   /** The dialog in the deck's page, over the boards the runtime holds, with
    * the task `taskId` open. */
   async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
@@ -112,6 +133,17 @@ describe("the Tasks dialog, on the host", () => {
       const inDeck = useDeck(d.runtime.deckStore);
       const boardFolds = useBoardFolds(inDeck, wsId);
       const recentTasks = useRecentTasks(inDeck, wsId);
+      // The doors outside the dialog reach it as they do in the app.
+      useEffect(
+        () =>
+          d.runtime.application.bindUi(
+            uiOver((focus) => {
+              if (focus) setOpen(focus.taskId);
+              return true;
+            }),
+          ),
+        [],
+      );
       if (closed) return null;
       return createElement(TasksDialog, {
         tasks: d.runtime.tasks,
@@ -572,24 +604,42 @@ describe("the Tasks dialog, on the host", () => {
     expect(document.activeElement).toBe(lines()[0]);
   });
 
+  it("shows the task of a system banner clicked while a new task is being written, and keeps what was typed", async () => {
+    const { d, wsId, make } = await board();
+    const task = await make("Settle the format");
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length > 0);
+    const { instance } = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
+    const told: Notification = { id: "ntf-1", title: "Moved", severity: "info", at: 0, source: { type: "tasks", workspace: { id: wsId, instance }, taskId: task.id } };
+
+    const form = () => document.querySelector('aside[aria-label="New task"]');
+    const title = () => present(form()?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the form's title");
+    const newTask = () => act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === "+ Task"), "+ Task").click());
+    newTask();
+    await flush();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(title(), "Half a thought");
+      title().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // What the click on a banner asks, and its line in the bell. Yes: it is read.
+    let went = false;
+    act(() => {
+      went = d.runtime.application.openNotification(told);
+    });
+    await flush();
+    expect(went).toBe(true);
+    expect(form()).toBeNull();
+    expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
+    newTask();
+    await flush();
+    expect(title().value).toBe("Half a thought");
+  });
+
   it("opens a task by its number pressed in a terminal, says when this board has none, and when Tasks is off", async () => {
     const { d, wsId, make } = await board();
     const task = await make("Settle the format");
     const opened: unknown[] = [];
-    const nothing = () => {};
-    d.runtime.application.bindUi({
-      agents: () => [],
-      requestCloseAgent: nothing,
-      requestDisbandTeam: nothing,
-      openSettings: () => false,
-      openUsage: () => false,
-      tasksOffered: () => true,
-      canOpenDialog: () => false,
-      canOpenTasks: () => true,
-      openTasks: (focus) => opened.push(focus) > 0,
-      setCreating: nothing,
-      pushAlert: nothing,
-    });
+    d.runtime.application.bindUi(uiOver((focus) => opened.push(focus) > 0));
     // The board as a surface that shows it holds it.
     restores.push(d.runtime.tasks.feed.watch(wsId));
     await host().until("the board held", () => d.runtime.tasks.feed.view(wsId)?.stage.kind === "ready");

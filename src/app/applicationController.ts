@@ -108,7 +108,8 @@ export interface ApplicationController {
   startFresh(wsId: string, paneId: string, role?: string): void;
   /** Go to what `notification` told of — its line in the bell pressed, or its
    * system banner clicked. Nothing at all behind an open dialog, where it
-   * would go unseen. Whether it was done. */
+   * would go unseen; an artifact opens in the browser, dialog or not.
+   * Whether it was done. */
   openNotification(notification: Notification): boolean;
   createWorkspace(config: SpawnConfig): void;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
@@ -222,6 +223,18 @@ export function createApplicationController({
     const arrival = { from: deck.getSnapshot().activeId, to: wsId };
     selectWorkspace(wsId);
     ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);
+  };
+
+  /** Whether the person would see what a notification of `source` opens. */
+  const seenNow = (source: Notification["source"]): boolean => {
+    switch (source.type) {
+      case "artifacts":
+        return true;
+      case "tasks":
+        return ui?.canOpenTasks() === true;
+      default:
+        return ui?.canOpenDialog() === true;
+    }
   };
 
   const goTo = (notification: Notification) => {
@@ -376,8 +389,7 @@ export function createApplicationController({
     },
 
     openNotification(notification) {
-      const free = notification.source.type === "tasks" ? ui?.canOpenTasks() : ui?.canOpenDialog();
-      if (free !== true) return false;
+      if (!seenNow(notification.source)) return false;
       goTo(notification);
       return true;
     },

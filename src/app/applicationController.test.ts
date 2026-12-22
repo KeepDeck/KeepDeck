@@ -625,6 +625,8 @@ describe("application controller", () => {
     view.canOpenTasks.mockReturnValue(false);
     expect(controller.openNotification(task)).toBe(false);
     expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 2]);
+    // The browser is over every dialog. (This one's workspace is gone: no door is asked.)
+    expect(controller.openNotification({ id: "n-3", title: "A page", severity: "info", at: 0, source: { type: "artifacts", workspace: { id: target.id, instance: createWorkspaceInstance() }, artifactId: "page" } })).toBe(true);
   });
 
   it("puts a chosen workspace on screen and closes the form of a new workspace, as a pane shown in it does", () => {
