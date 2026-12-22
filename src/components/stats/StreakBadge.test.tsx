@@ -72,6 +72,16 @@ describe("StreakBadge", () => {
     expect(present(render(101), "the rendered output").className).toContain("stats__streak--inferno");
   });
 
+  it("moves no shape inside a drawing: that draws the page anew every frame", () => {
+    for (const [days, parts] of [[8, ["fire", "core"]], [31, ["fire", "core"]], [101, ["fire", "core", "hot"]]] as const) {
+      const chip = present(render(days), "the rendered output");
+      for (const part of parts) {
+        const moving = present(chip.querySelector(`.stats__streak-${part}`), `the ${part} at ${days} days`);
+        expect(moving.parentElement?.closest("svg")).toBeNull();
+      }
+    }
+  });
+
   it("holds its fire while the window is hidden", () => {
     const chip = present(render(8), "the rendered output");
     expect(chip.className).not.toContain("stats__streak--resting");

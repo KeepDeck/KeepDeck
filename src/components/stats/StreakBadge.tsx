@@ -30,6 +30,9 @@ export function StreakBadge() {
   );
 }
 
+/** The space all parts of the flame are drawn in, one over the other. */
+const FLAME_BOX = "0 0 24 26";
+
 function StreakMark({ mark }: { mark: StreakMarkView }) {
   const id = useId();
   if (mark.kind === "none") return null;
@@ -44,37 +47,44 @@ function StreakMark({ mark }: { mark: StreakMarkView }) {
   return (
     <span className={`stats__streak-mark${mark.inferno ? " stats__streak-mark--inferno" : ""}`} aria-hidden>
       <span className="stats__streak-glow" />
-      <svg className="stats__streak-fire" width={mark.size} height={mark.size + 1} viewBox="0 0 24 26">
+      {/* Each part that moves by itself is a drawing of its own, never a
+          shape inside one: a layer is moved as it is, a shape makes the page
+          draw the whole SVG anew every frame. */}
+      <span className="stats__streak-fire" style={{ width: mark.size, height: mark.size + 1 }}>
         {/* Gradient STRUCTURE only — every color of the fire lives in
             stats-streak.css (stop-color/fill are CSS-styleable), so the
             planned design pass recolors one file, not two. */}
-        <defs>
-          <linearGradient id={`${id}-flame`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" className="stats__streak-stop-flame-top" />
-            <stop offset="0.55" className="stats__streak-stop-flame-mid" />
-            <stop offset="1" className="stats__streak-stop-flame-base" />
-          </linearGradient>
-          <linearGradient id={`${id}-core`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" className="stats__streak-stop-core-top" />
-            <stop offset="1" className="stats__streak-stop-core-base" />
-          </linearGradient>
-        </defs>
-        <path
-          fill={`url(#${id}-flame)`}
-          d="M12 2 C13 6 17 8 18.5 12 C19.6 15 19.3 18 17.5 20.6 C15 24.2 9 24.2 6.5 20.6 C4.7 18 4.4 15 5.5 12 C7 8 11 6 12 2 Z"
-        />
-        <path
-          className="stats__streak-core"
-          fill={`url(#${id}-core)`}
-          d="M12 10 C13.5 12.5 15.5 13.8 15.5 16.8 C15.5 19.6 14 21.5 12 21.5 C10 21.5 8.5 19.6 8.5 16.8 C8.5 13.8 10.5 12.5 12 10 Z"
-        />
-        {mark.inferno && (
+        <svg viewBox={FLAME_BOX}>
+          <defs>
+            <linearGradient id={`${id}-flame`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" className="stats__streak-stop-flame-top" />
+              <stop offset="0.55" className="stats__streak-stop-flame-mid" />
+              <stop offset="1" className="stats__streak-stop-flame-base" />
+            </linearGradient>
+          </defs>
           <path
-            className="stats__streak-hot"
-            d="M12 15 C12.9 16.2 13.7 16.9 13.7 18.3 C13.7 19.7 13 20.6 12 20.6 C11 20.6 10.3 19.7 10.3 18.3 C10.3 16.9 11.1 16.2 12 15 Z"
+            fill={`url(#${id}-flame)`}
+            d="M12 2 C13 6 17 8 18.5 12 C19.6 15 19.3 18 17.5 20.6 C15 24.2 9 24.2 6.5 20.6 C4.7 18 4.4 15 5.5 12 C7 8 11 6 12 2 Z"
           />
+        </svg>
+        <svg className="stats__streak-core" viewBox={FLAME_BOX}>
+          <defs>
+            <linearGradient id={`${id}-core`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" className="stats__streak-stop-core-top" />
+              <stop offset="1" className="stats__streak-stop-core-base" />
+            </linearGradient>
+          </defs>
+          <path
+            fill={`url(#${id}-core)`}
+            d="M12 10 C13.5 12.5 15.5 13.8 15.5 16.8 C15.5 19.6 14 21.5 12 21.5 C10 21.5 8.5 19.6 8.5 16.8 C8.5 13.8 10.5 12.5 12 10 Z"
+          />
+        </svg>
+        {mark.inferno && (
+          <svg className="stats__streak-hot" viewBox={FLAME_BOX}>
+            <path d="M12 15 C12.9 16.2 13.7 16.9 13.7 18.3 C13.7 19.7 13 20.6 12 20.6 C11 20.6 10.3 19.7 10.3 18.3 C10.3 16.9 11.1 16.2 12 15 Z" />
+          </svg>
         )}
-      </svg>
+      </span>
       {mark.sparks.map((spark) => (
         <i
           key={`${spark.left}-${spark.delay}`}

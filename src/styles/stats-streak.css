@@ -109,22 +109,30 @@
 .stats__streak-fire {
   position: relative;
   display: block;
-  overflow: visible;
   animation: streak-sway 2.6s ease-in-out infinite alternate;
   transform-origin: 50% 96%;
 }
 
+.stats__streak-fire > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Both cores grow from near their own foot: 92% down the outer one and 90%
+   down the inner, which is 20.58 and 20.04 of the drawing's 26. */
 .stats__streak-core {
   animation: streak-core 1.05s ease-in-out infinite alternate;
-  transform-origin: 50% 92%;
-  transform-box: fill-box;
+  transform-origin: 50% 79.15%;
 }
 
 .stats__streak-hot {
   fill: #fff7d6;
   animation: streak-core 0.72s ease-in-out infinite alternate-reverse;
-  transform-origin: 50% 90%;
-  transform-box: fill-box;
+  transform-origin: 50% 77.08%;
 }
 
 /* The streak carries stats__streak--{none,ember,flame,blaze,inferno} for
