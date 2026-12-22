@@ -1674,18 +1674,8 @@ fn shown(block: &Block, windows: &[Window]) -> bool {
         .any(|window| block.number(block.front) <= window.last && block.end_number() > window.first)
 }
 
-/// Line `index` of `block` laid out at `width`, its body read through the
-/// cache.
-fn line_rows(
-    cache: &mut Cache,
-    block: &Block,
-    index: usize,
-    width: usize,
-) -> Result<Vec<Row>, Need> {
-    line_rows_until(cache, block, index, None, width)
-}
-
-/// The same up to cell `end` of the line, all of it without one.
+/// Line `index` of `block` laid out at `width` up to its cell `end`, all of
+/// it without one, its body read through the cache.
 fn line_rows_until(
     cache: &mut Cache,
     block: &Block,

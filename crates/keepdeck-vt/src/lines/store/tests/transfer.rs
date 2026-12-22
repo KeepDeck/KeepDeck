@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use super::super::{line_rows, LineStore};
-use super::{accepted, assert_same_rows};
+use super::super::LineStore;
+use super::{accepted, assert_same_rows, line_rows};
 use crate::lines::block::tests::{
     closed_bytes, held_lines_ptr, packed_bytes, packed_owner, plain_headers, recorded_index_ptr,
     recorded_of,

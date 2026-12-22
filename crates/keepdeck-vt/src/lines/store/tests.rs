@@ -3,12 +3,12 @@
 
 use std::ops::ControlFlow;
 
-use super::{line_rows, Closed, LineStore};
+use super::{line_rows_until, Closed, LineStore};
 use crate::lines::block::tests::{packed_bytes, packed_owner, plain_headers, recorded_of};
 use crate::lines::block::{Block, Counted, BLOCK_LINES};
-use crate::lines::pack::{pack, unpack, unpack_count, Source, Unpacked};
+use crate::lines::pack::{pack, unpack, unpack_count, Cache, Source, Unpacked};
 use crate::lines::tests::{pack_all, printed, styled_store};
-use crate::lines::Toward;
+use crate::lines::{Need, Toward};
 use crate::record::{
     read_geometry, read_prefix, write_geometry, write_prefix, Descriptor, GeometryLine,
 };
@@ -120,6 +120,16 @@ pub(super) fn pair_store(arrival: u32, state: usize) -> LineStore {
         }
     }
     store
+}
+
+/// The whole of line `index` of `block` laid out at `width`.
+pub(super) fn line_rows(
+    cache: &mut Cache,
+    block: &Block,
+    index: usize,
+    width: usize,
+) -> Result<Vec<Row>, Need> {
+    line_rows_until(cache, block, index, None, width)
 }
 
 pub(super) fn line_texts(store: &LineStore, width: usize) -> Vec<(u64, String)> {
