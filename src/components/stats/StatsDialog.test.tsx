@@ -232,6 +232,7 @@ describe("UsageStats", () => {
 
     // A link to another tab leaves it, and it does not come back with the tab.
     open("Usage counted twice (1)");
+    figures.snapshot = { ...figures.snapshot, reply: achievementsReply() };
     act(() => link.follow("achievements"));
     expect([isOpen(), panels.achievements.mock.calls.length > 0]).toEqual([false, true]);
     act(() => link.follow("breakdown"));
