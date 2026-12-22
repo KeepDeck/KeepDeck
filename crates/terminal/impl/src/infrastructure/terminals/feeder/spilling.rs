@@ -90,7 +90,8 @@ impl Feeder {
         let mut stored = false;
         let mut pending = VecDeque::from([(event, settlement)]);
         while let Some((event, mut settlement)) = pending.pop_front() {
-            let Next { state, effects } = spilling::update(&self.spilling, event);
+            let Next { state, effects } =
+                spilling::update(&self.spilling, &self.spill_records, event);
             if let Some(state) = state {
                 self.spilling = state;
                 self.spill_timers
@@ -98,6 +99,7 @@ impl Feeder {
             }
             for effect in effects {
                 match effect {
+                    Effect::Record { reserve, record } => self.spill_records.put(reserve, record),
                     Effect::Take {
                         attempt,
                         first,

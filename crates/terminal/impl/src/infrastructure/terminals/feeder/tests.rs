@@ -1670,6 +1670,7 @@ fn a_screen_fallen_as_its_waiting_write_was_asked_again_gives_the_request_up() {
     let (_, tail) = tails(feeder);
     let chosen = spilling::update(
         &feeder.spilling,
+        &feeder.spill_records,
         spilling::Event::WindowChoice {
             target: feeder.spilling.target(),
             first: LineNo(0),

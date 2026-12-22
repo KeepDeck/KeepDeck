@@ -1,21 +1,23 @@
 //! The decision state of writing history records to the spill store and
 //! accounting for their removal, for one terminal generation.
 //!
-//! The machine owns the write phase, the next attempt identity, the actual
-//! records keyed by their full VT [`Reserve`], and the one coalesced
-//! space-release fact deferred during an active write. It takes facts as
-//! events and returns effects for the feeder to execute. What is written, and
-//! when, the window policy chooses ([`Event::WindowChoice`]): the machine
-//! starts no attempt of its own. A write attempt is active until its I/O
-//! outcome arrives. A lack of room, a disk error or a worker panic cancels the
-//! attempt's VT cell, preserving the source, and pauses the phase, which keeps
-//! the reason ([`Stop`]) until it goes on; a new readiness fact, confirmed
-//! space release or cleanup ends the pause, and the policy may choose again. A
-//! repeated failure pauses again, for its own reason. A pause for a full disk
-//! or a passing failure is also ended by the program's output, once
-//! [`WRITE_RETRY`] is over: with none coming nothing piles up, so nothing is
-//! tried. No timer resumes a pause by itself. A closed generation is
-//! absorbing. A permanent preparation refusal is executed through `Refuse`.
+//! The machine owns the write phase, the next attempt identity, the counts of
+//! the records out of the history, and the one coalesced space-release fact
+//! deferred during an active write. The records themselves ([`Records`]),
+//! keyed by their full VT [`Reserve`], are kept beside it: a decision reads
+//! them and tells what changes there. It takes facts as events and returns
+//! effects for the feeder to execute. What is written, and when, the window
+//! policy chooses ([`Event::WindowChoice`]): the machine starts no attempt of
+//! its own. A write attempt is active until its I/O outcome arrives. A lack of
+//! room, a disk error or a worker panic cancels the attempt's VT cell,
+//! preserving the source, and pauses the phase, which keeps the reason
+//! ([`Stop`]) until it goes on; a new readiness fact, confirmed space release
+//! or cleanup ends the pause, and the policy may choose again. A repeated
+//! failure pauses again, for its own reason. A pause for a full disk or a
+//! passing failure is also ended by the program's output, once [`WRITE_RETRY`]
+//! is over: with none coming nothing piles up, so nothing is tried. No timer
+//! resumes a pause by itself. A closed generation is absorbing. A permanent
+//! preparation refusal is executed through `Refuse`.
 //!
 //! Removal is part of this machine, but its file commands remain feeder
 //! effects. The last held fragment leaving or VT rejecting a successful write
@@ -61,8 +63,7 @@
 //! lacks no less tells so, and dropping more is futile until a record is
 //! written. The quota counts what is freed itself.
 
-use std::cmp::Ordering;
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
@@ -235,6 +236,13 @@ pub enum Event {
 /// What the feeder executes after a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// Hold `record` at `reserve` in the [`Records`]; none takes it away. Told
+    /// before any other effect, so the records agree with the state by the
+    /// time anything is done.
+    Record {
+        reserve: Reserve,
+        record: Option<Record>,
+    },
     /// Take exactly the body identity chosen by the window policy for this
     /// attempt id, found by its oldest held line `first`, and the protected
     /// tail it was chosen by, then report its admission
@@ -260,8 +268,9 @@ pub enum Effect {
     Remove { reserve: Reserve },
 }
 
+/// How a written record stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Record {
+pub enum Record {
     /// VT holds the accepted record and its file exists.
     Stored,
     /// Out of the history, its file kept for a copy to read.
@@ -277,298 +286,42 @@ enum Record {
     Stuck,
 }
 
-type Link = Option<Arc<Node>>;
-
-/// One immutable AVL node. Path copying on insert/remove keeps untouched
-/// subtrees shared between the old and new record registries.
-#[derive(Clone, Debug)]
-struct Node {
-    key: Reserve,
-    value: Record,
-    height: u32,
-    left: Link,
-    right: Link,
-}
-
-/// The record registry as a persistent AVL tree keyed by the full Reserve.
-///
-/// Cloning shares the root in O(1); a one-record insert or removal copies
-/// only its O(log R) path. A no-op returns the same root pointer, so the
-/// owner event can detect real change without comparing the whole map.
-#[derive(Clone, Debug, Default)]
-struct Records {
-    root: Link,
-    len: usize,
-}
+/// The records stored or removing, keyed by their full Reserve. There may be
+/// many, so they are no part of the state, which every decision copies: the
+/// feeder keeps them, and changes them only as [`Effect::Record`] tells.
+#[derive(Debug, Default)]
+pub struct Records(BTreeMap<Reserve, Record>);
 
 impl Records {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn same(&self, other: &Self) -> bool {
-        self.len == other.len
-            && match (&self.root, &other.root) {
-                (None, None) => true,
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                _ => false,
-            }
-    }
-
-    fn get(&self, key: &Reserve) -> Option<&Record> {
-        let mut tree = &self.root;
-        while let Some(node) = tree {
-            match key.cmp(&node.key) {
-                Ordering::Equal => return Some(&node.value),
-                Ordering::Less => tree = &node.left,
-                Ordering::Greater => tree = &node.right,
-            }
-        }
-        None
-    }
-
-    fn insert(&mut self, key: Reserve, value: Record) -> Option<Record> {
-        let (root, old, changed) = insert_tree(&self.root, key, value);
-        if changed {
-            self.root = root;
-            if old.is_none() {
-                self.len += 1;
-            }
-        }
-        old
-    }
-
-    fn remove(&mut self, key: &Reserve) -> Option<Record> {
-        let (root, old, changed) = remove_tree(&self.root, key);
-        if changed {
-            self.root = root;
-            self.len -= 1;
-        }
-        old
-    }
-
-    fn entries(&self) -> Vec<(Reserve, Record)> {
-        let mut entries = Vec::with_capacity(self.len);
-        collect_entries(&self.root, &mut entries);
-        entries
+    /// Holds `record` at `reserve`; none takes it away.
+    pub fn put(&mut self, reserve: Reserve, record: Option<Record>) {
+        match record {
+            Some(record) => self.0.insert(reserve, record),
+            None => self.0.remove(&reserve),
+        };
     }
 }
 
-impl PartialEq for Records {
-    fn eq(&self, other: &Self) -> bool {
-        if self.same(other) {
-            return true;
-        }
-        self.len == other.len && self.entries() == other.entries()
+/// The records as one event finds them, and their changes it decides: one at
+/// most for each record, so what is read here is never behind.
+struct Held<'a> {
+    records: &'a Records,
+    changes: Vec<Effect>,
+}
+
+impl Held<'_> {
+    fn get(&self, reserve: &Reserve) -> Option<Record> {
+        self.records.0.get(reserve).copied()
     }
 }
 
-impl Eq for Records {}
-
-fn collect_entries(tree: &Link, entries: &mut Vec<(Reserve, Record)>) {
-    if let Some(node) = tree {
-        collect_entries(&node.left, entries);
-        entries.push((node.key, node.value));
-        collect_entries(&node.right, entries);
-    }
-}
-
-fn height(tree: &Link) -> u32 {
-    tree.as_ref().map_or(0, |node| node.height)
-}
-
-fn make(key: Reserve, value: Record, left: Link, right: Link) -> Link {
-    let height = height(&left).max(height(&right)).saturating_add(1);
-    Some(Arc::new(Node {
-        key,
-        value,
-        height,
-        left,
-        right,
-    }))
-}
-
-fn balanced(key: Reserve, value: Record, left: Link, right: Link) -> Link {
-    let left_height = height(&left);
-    let right_height = height(&right);
-    if left_height > right_height + 1 {
-        let left_node = left.as_ref().expect("left subtree is taller than empty");
-        if height(&left_node.left) >= height(&left_node.right) {
-            let new_right = make(key, value, left_node.right.clone(), right);
-            return make(
-                left_node.key,
-                left_node.value,
-                left_node.left.clone(),
-                new_right,
-            );
-        }
-        let middle = left_node
-            .right
-            .as_ref()
-            .expect("double right rotation needs a left-right child");
-        let new_left = make(
-            left_node.key,
-            left_node.value,
-            left_node.left.clone(),
-            middle.left.clone(),
-        );
-        let new_right = make(key, value, middle.right.clone(), right);
-        return make(middle.key, middle.value, new_left, new_right);
-    }
-    if right_height > left_height + 1 {
-        let right_node = right
-            .as_ref()
-            .expect("right subtree is taller than empty");
-        if height(&right_node.right) >= height(&right_node.left) {
-            let new_left = make(key, value, left, right_node.left.clone());
-            return make(
-                right_node.key,
-                right_node.value,
-                new_left,
-                right_node.right.clone(),
-            );
-        }
-        let middle = right_node
-            .left
-            .as_ref()
-            .expect("double left rotation needs a right-left child");
-        let new_left = make(key, value, left, middle.left.clone());
-        let new_right = make(
-            right_node.key,
-            right_node.value,
-            middle.right.clone(),
-            right_node.right.clone(),
-        );
-        return make(middle.key, middle.value, new_left, new_right);
-    }
-    make(key, value, left, right)
-}
-
-fn insert_tree(
-    tree: &Link,
-    key: Reserve,
-    value: Record,
-) -> (Link, Option<Record>, bool) {
-    let Some(node) = tree else {
-        return (make(key, value, None, None), None, true);
-    };
-    match key.cmp(&node.key) {
-        Ordering::Equal => {
-            let old = Some(node.value);
-            if node.value == value {
-                (Some(Arc::clone(node)), old, false)
-            } else {
-                (
-                    make(key, value, node.left.clone(), node.right.clone()),
-                    old,
-                    true,
-                )
-            }
-        }
-        Ordering::Less => {
-            let (left, old, changed) = insert_tree(&node.left, key, value);
-            if !changed {
-                (Some(Arc::clone(node)), old, false)
-            } else {
-                (
-                    balanced(node.key, node.value, left, node.right.clone()),
-                    old,
-                    true,
-                )
-            }
-        }
-        Ordering::Greater => {
-            let (right, old, changed) = insert_tree(&node.right, key, value);
-            if !changed {
-                (Some(Arc::clone(node)), old, false)
-            } else {
-                (
-                    balanced(node.key, node.value, node.left.clone(), right),
-                    old,
-                    true,
-                )
-            }
-        }
-    }
-}
-
-fn remove_min(node: &Arc<Node>) -> (Reserve, Record, Link) {
-    if let Some(left) = &node.left {
-        let (key, value, new_left) = remove_min(left);
-        (
-            key,
-            value,
-            balanced(node.key, node.value, new_left, node.right.clone()),
-        )
-    } else {
-        (node.key, node.value, node.right.clone())
-    }
-}
-
-fn remove_tree(
-    tree: &Link,
-    key: &Reserve,
-) -> (Link, Option<Record>, bool) {
-    let Some(node) = tree else {
-        return (None, None, false);
-    };
-    match key.cmp(&node.key) {
-        Ordering::Equal => {
-            let old = Some(node.value);
-            let root = if node.left.is_none() {
-                node.right.clone()
-            } else if node.right.is_none() {
-                node.left.clone()
-            } else {
-                let (next_key, next_value, new_right) = remove_min(
-                    node.right
-                        .as_ref()
-                        .expect("both children exist for a successor"),
-                );
-                balanced(
-                    next_key,
-                    next_value,
-                    node.left.clone(),
-                    new_right,
-                )
-            };
-            (root, old, true)
-        }
-        Ordering::Less => {
-            let (left, old, changed) = remove_tree(&node.left, key);
-            if !changed {
-                (Some(Arc::clone(node)), old, false)
-            } else {
-                (
-                    balanced(node.key, node.value, left, node.right.clone()),
-                    old,
-                    true,
-                )
-            }
-        }
-        Ordering::Greater => {
-            let (right, old, changed) = remove_tree(&node.right, key);
-            if !changed {
-                (Some(Arc::clone(node)), old, false)
-            } else {
-                (
-                    balanced(node.key, node.value, node.left.clone(), right),
-                    old,
-                    true,
-                )
-            }
-        }
-    }
-}
-
-/// One terminal generation's pure spill-write and record state.
+/// One terminal generation's pure spill-write state and the counts of its
+/// [`Records`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spilling {
     next_id: Option<u64>,
     phase: Phase,
-    /// The actual stored or removing records, keyed by their full Reserve.
-    records: Records,
-    /// How many of them are out of the history, their removal not settled.
+    /// How many records are out of the history, their removal not settled.
     leaving: usize,
     /// How many of them are out of the history, kept for a copy.
     kept: usize,
@@ -604,7 +357,6 @@ impl Spilling {
         Self {
             next_id: Some(0),
             phase: Phase::Idle,
-            records: Records::new(),
             leaving: 0,
             kept: 0,
             stuck: 0,
@@ -663,20 +415,17 @@ impl Spilling {
         self.target
     }
 
-    /// `record` put at `reserve` — none takes it away — and counted; what was
-    /// there.
-    fn put(&mut self, reserve: Reserve, record: Option<Record>) -> Option<Record> {
-        let old = match record {
-            Some(record) => self.records.insert(reserve, record),
-            None => self.records.remove(&reserve),
-        };
+    /// `record` to be `held` at `reserve` in place of what is there — none
+    /// takes it away — and counted.
+    fn put(&mut self, held: &mut Held<'_>, reserve: Reserve, record: Option<Record>) {
+        let old = held.get(&reserve);
+        held.changes.push(Effect::Record { reserve, record });
         if let Some(count) = old.and_then(|old| self.count(old)) {
             *count -= 1;
         }
         if let Some(count) = record.and_then(|record| self.count(record)) {
             *count += 1;
         }
-        old
     }
 
     /// The count `record` is in, if any.
@@ -728,10 +477,15 @@ pub fn work(state: &Spilling) -> Owed<Effect, Event> {
     owed
 }
 
-/// Applies one fact to the spill state and returns the effects the feeder
-/// must execute in order.
-pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
+/// Applies one fact to the spill state, by the `records` held now, and returns
+/// the effects the feeder must execute in order: what changes in the records
+/// first.
+pub fn update(state: &Spilling, records: &Records, event: Event) -> Next<Spilling, Effect> {
     let mut next = state.clone();
+    let mut held = Held {
+        records,
+        changes: Vec::new(),
+    };
     let mut effects = Vec::new();
     match event {
         Event::Ready => {
@@ -795,9 +549,12 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     next.unstick = false;
                     next.made_room = None;
                     if accepted {
-                        next.put(reserve, Some(Record::Stored));
-                    } else if next.put(reserve, Some(Record::Removing)).is_none() {
-                        effects.push(Effect::Remove { reserve });
+                        next.put(&mut held, reserve, Some(Record::Stored));
+                    } else {
+                        if held.get(&reserve).is_none() {
+                            effects.push(Effect::Remove { reserve });
+                        }
+                        next.put(&mut held, reserve, Some(Record::Removing));
                     }
                     next.phase = Phase::Idle;
                     next.target = None;
@@ -829,7 +586,9 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
                     match failure {
                         WriteFailure::Closed => next.phase = Phase::Closed,
                         WriteFailure::Stopped(_) if released => next.phase = Phase::Idle,
-                        WriteFailure::Stopped(stop) => pause(&mut next, stop, &mut effects),
+                        WriteFailure::Stopped(stop) => {
+                            pause(&mut next, &mut held, stop, &mut effects);
+                        }
                     }
                 }
             }
@@ -866,7 +625,7 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
         }
         Event::Cleaned => {
             resume(&mut next);
-            retry_stuck(&mut next, &mut effects);
+            retry_stuck(&mut next, &mut held, &mut effects);
         }
         Event::Output => {
             if matches!(next.phase, Phase::Paused { rested: true, .. }) {
@@ -879,56 +638,47 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
             }
         }
         Event::LastFragmentGone { reserve } => {
-            if let Some(Record::Stored | Record::Kept) = next.records.get(&reserve) {
-                next.put(reserve, Some(Record::Removing));
+            if let Some(Record::Stored | Record::Kept) = held.get(&reserve) {
+                next.put(&mut held, reserve, Some(Record::Removing));
                 effects.push(Effect::Remove { reserve });
             }
         }
         Event::LastFragmentKept { reserve } => {
-            if next.records.get(&reserve) == Some(&Record::Stored) {
-                next.put(reserve, Some(Record::Kept));
+            if held.get(&reserve) == Some(Record::Stored) {
+                next.put(&mut held, reserve, Some(Record::Kept));
             }
         }
         Event::RemovalResult { reserve, outcome } => match outcome {
             RemovalOutcome::Removed => {
-                confirm_removed(&mut next, reserve, false, &mut effects);
+                confirm_removed(&mut next, &mut held, reserve, false, &mut effects);
             }
             // With one serial worker no read hold overlaps a remove command,
             // so Deferred is not reachable here; if it is supplied anyway the
             // record simply stays as it is until that read's outcome arrives.
             RemovalOutcome::Deferred => {}
-            RemovalOutcome::Failed => not_removed(&mut next, reserve, true),
+            RemovalOutcome::Failed => not_removed(&mut next, &mut held, reserve, true),
             RemovalOutcome::NotRequested | RemovalOutcome::Refused => {
-                not_removed(&mut next, reserve, false);
+                not_removed(&mut next, &mut held, reserve, false);
             }
         },
         Event::ReadRemoval { reserve, outcome } => match outcome {
             RemovalOutcome::Removed => {
-                confirm_removed(&mut next, reserve, true, &mut effects);
+                confirm_removed(&mut next, &mut held, reserve, true, &mut effects);
             }
             // Another read holds the file, or the remove command is still to
             // come and tells how it went itself.
             RemovalOutcome::Deferred | RemovalOutcome::NotRequested => {}
-            RemovalOutcome::Failed => not_removed(&mut next, reserve, true),
-            RemovalOutcome::Refused => not_removed(&mut next, reserve, false),
+            RemovalOutcome::Failed => not_removed(&mut next, &mut held, reserve, true),
+            RemovalOutcome::Refused => not_removed(&mut next, &mut held, reserve, false),
         },
         Event::RemovalRetry { round } => {
             if next.retry_due && round == next.round && next.phase != Phase::Closed {
-                retry_removals(&mut next, &mut effects);
+                retry_removals(&mut next, &mut held, &mut effects);
             }
         }
     }
-    let changed = next.next_id != state.next_id
-        || next.phase != state.phase
-        || next.space_released != state.space_released
-        || next.unstick != state.unstick
-        || next.made_room != state.made_room
-        || next.target != state.target
-        || next.round != state.round
-        || next.retry_due != state.retry_due
-        || !next.records.same(&state.records);
-    let mut done = if changed { to(next) } else { stay() };
-    for effect in effects {
+    let mut done = if next != *state { to(next) } else { stay() };
+    for effect in held.changes.into_iter().chain(effects) {
         done = done.run(effect);
     }
     done
@@ -940,13 +690,15 @@ pub fn update(state: &Spilling, event: Event) -> Next<Spilling, Effect> {
 /// both paths then report the released space once.
 fn confirm_removed(
     next: &mut Spilling,
+    held: &mut Held<'_>,
     reserve: Reserve,
     from_read: bool,
     effects: &mut Vec<Effect>,
 ) {
-    let Some(record) = next.put(reserve, None) else {
+    let Some(record) = held.get(&reserve) else {
         return;
     };
+    next.put(held, reserve, None);
     if from_read && !matches!(record, Record::Stored | Record::Kept) {
         effects.push(Effect::Remove { reserve });
     }
@@ -956,14 +708,14 @@ fn confirm_removed(
 /// The one path of a removal that did nothing: tried once more when `again`
 /// may help and this was the first try, and stuck otherwise. No space is
 /// released. A record with no try out is left as it is.
-fn not_removed(next: &mut Spilling, reserve: Reserve, again: bool) {
-    let first = match next.records.get(&reserve) {
+fn not_removed(next: &mut Spilling, held: &mut Held<'_>, reserve: Reserve, again: bool) {
+    let first = match held.get(&reserve) {
         Some(Record::Removing) => true,
         Some(Record::Retrying) => false,
         _ => return,
     };
     if !(first && again) || next.phase == Phase::Closed {
-        next.put(reserve, Some(Record::Stuck));
+        next.put(held, reserve, Some(Record::Stuck));
         return;
     }
     let round = if next.retry_due {
@@ -972,15 +724,16 @@ fn not_removed(next: &mut Spilling, reserve: Reserve, again: bool) {
         next.begin_round();
         next.round
     };
-    next.put(reserve, Some(Record::Failed { round }));
+    next.put(held, reserve, Some(Record::Failed { round }));
 }
 
 /// The wait of the current round is over: its records are tried once more,
 /// and the next round waits if any failed meanwhile.
-fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
+fn retry_removals(next: &mut Spilling, held: &mut Held<'_>, effects: &mut Vec<Effect>) {
     next.retry_due = false;
     let mut later = false;
-    for (reserve, record) in next.records.entries() {
+    let records = held.records;
+    for (&reserve, &record) in &records.0 {
         let Record::Failed { round } = record else {
             continue;
         };
@@ -988,7 +741,7 @@ fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
             later = true;
             continue;
         }
-        next.put(reserve, Some(Record::Retrying));
+        next.put(held, reserve, Some(Record::Retrying));
         effects.push(Effect::Remove { reserve });
     }
     if later {
@@ -998,7 +751,7 @@ fn retry_removals(next: &mut Spilling, effects: &mut Vec<Effect>) {
 
 /// Writing pauses for `stop`. If that is the quota, and another terminal freed
 /// room since records here got stuck, each of them is tried once more.
-fn pause(next: &mut Spilling, stop: Stop, effects: &mut Vec<Effect>) {
+fn pause(next: &mut Spilling, held: &mut Held<'_>, stop: Stop, effects: &mut Vec<Effect>) {
     next.phase = Phase::Paused {
         stop,
         rested: false,
@@ -1006,19 +759,20 @@ fn pause(next: &mut Spilling, stop: Stop, effects: &mut Vec<Effect>) {
     if !matches!(stop, Stop::Quota { .. }) || !std::mem::take(&mut next.unstick) {
         return;
     }
-    retry_stuck(next, effects);
+    retry_stuck(next, held, effects);
 }
 
 /// A cleanup the person asked for: each record stuck is tried once more,
 /// whatever the pause, as whatever kept it may have passed. Nothing of the
 /// history goes for it. A closed generation tries nothing again.
-fn retry_stuck(next: &mut Spilling, effects: &mut Vec<Effect>) {
+fn retry_stuck(next: &mut Spilling, held: &mut Held<'_>, effects: &mut Vec<Effect>) {
     if next.phase == Phase::Closed {
         return;
     }
-    for (reserve, record) in next.records.entries() {
+    let records = held.records;
+    for (&reserve, &record) in &records.0 {
         if record == Record::Stuck {
-            next.put(reserve, Some(Record::Retrying));
+            next.put(held, reserve, Some(Record::Retrying));
             effects.push(Effect::Remove { reserve });
         }
     }

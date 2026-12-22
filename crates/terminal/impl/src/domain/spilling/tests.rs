@@ -3,10 +3,41 @@
 //! tail. A pause for the quota as it is counted anew. What a confirmed
 //! removal ends. And what is tried again of the removals that failed.
 
+use std::ops::Deref;
+
 use keepdeck_fsm::Work;
 use keepdeck_vt::LineNo;
 
 use super::*;
+
+/// The machine's state and the records it goes by, kept as the feeder keeps
+/// them.
+struct Machine {
+    state: Spilling,
+    records: Records,
+}
+
+impl Machine {
+    fn new() -> Self {
+        Self {
+            state: Spilling::new(),
+            records: Records::default(),
+        }
+    }
+}
+
+impl Deref for Machine {
+    type Target = Spilling;
+
+    fn deref(&self) -> &Spilling {
+        &self.state
+    }
+}
+
+/// What `event` decides of `machine`, which stays as it is.
+fn update(machine: &Machine, event: Event) -> Next<Spilling, Effect> {
+    super::update(&machine.state, &machine.records, event)
+}
 
 /// The protected tail that begins at line `first`.
 fn from(first: u64) -> ProtectedTail {
@@ -16,9 +47,10 @@ fn from(first: u64) -> ProtectedTail {
 }
 
 /// A machine whose attempt for `target` by `tail` waits for the budget.
-fn waiting(target: u64, tail: ProtectedTail) -> Spilling {
-    let chosen = update(
-        &Spilling::new(),
+fn waiting(target: u64, tail: ProtectedTail) -> Machine {
+    let mut state = Machine::new();
+    step(
+        &mut state,
         Event::WindowChoice {
             target: Some(target),
             first: LineNo(0),
@@ -26,21 +58,19 @@ fn waiting(target: u64, tail: ProtectedTail) -> Spilling {
             ready: true,
         },
     );
-    let state = chosen.state.expect("the choice starts an attempt");
     let Phase::Active { attempt, .. } = state.phase() else {
         panic!("an active attempt, not {:?}", state.phase());
     };
-    let waited = update(&state, Event::BudgetWaiting { attempt });
-    let state = waited.state.expect("the attempt waits for the budget");
+    step(&mut state, Event::BudgetWaiting { attempt });
     assert_eq!(state.phase(), Phase::WaitingBudget { tail });
     state
 }
 
 #[test]
 fn the_same_target_by_a_new_first_line_and_tail_is_asked_again_where_it_waits() {
-    let state = waiting(7, from(300));
-    let Next { state, effects } = update(
-        &state,
+    let mut state = waiting(7, from(300));
+    let effects = step(
+        &mut state,
         Event::WindowChoice {
             target: Some(7),
             first: LineNo(5),
@@ -48,7 +78,6 @@ fn the_same_target_by_a_new_first_line_and_tail_is_asked_again_where_it_waits() 
             ready: true,
         },
     );
-    let state = state.expect("a new attempt for the same target");
     let Phase::Active { tail, attempt } = state.phase() else {
         panic!("an active attempt, not {:?}", state.phase());
     };
@@ -63,11 +92,8 @@ fn the_same_target_by_a_new_first_line_and_tail_is_asked_again_where_it_waits() 
         }],
         "taken again by its new first line and tail, the request not withdrawn"
     );
-    let waited = update(&state, Event::BudgetWaiting { attempt });
-    assert_eq!(
-        waited.state.expect("it waits again").phase(),
-        Phase::WaitingBudget { tail: from(400) }
-    );
+    step(&mut state, Event::BudgetWaiting { attempt });
+    assert_eq!(state.phase(), Phase::WaitingBudget { tail: from(400) });
 }
 
 #[test]
@@ -88,20 +114,27 @@ fn another_target_withdraws_the_request_before_it_is_taken() {
     );
 }
 
-/// `state` moved on by `event`; the effects it asks for.
-fn step(state: &mut Spilling, event: Event) -> Vec<Effect> {
-    let Next {
-        state: next,
-        effects,
-    } = update(state, event);
-    if let Some(next) = next {
-        *state = next;
+/// `machine` moved on by `event`; the effects it asks for, besides what
+/// changes in the records, which comes before all of them.
+fn step(machine: &mut Machine, event: Event) -> Vec<Effect> {
+    let Next { state, effects } = update(machine, event);
+    if let Some(state) = state {
+        machine.state = state;
     }
-    effects
+    let mut asked: Vec<Effect> = Vec::new();
+    for effect in effects {
+        if let Effect::Record { reserve, record } = effect {
+            assert_eq!(asked, [], "the records change first");
+            machine.records.put(reserve, record);
+        } else {
+            asked.push(effect);
+        }
+    }
+    asked
 }
 
 /// A write begun; its attempt.
-fn begun(state: &mut Spilling) -> AttemptId {
+fn begun(state: &mut Machine) -> AttemptId {
     let choice = Event::WindowChoice {
         target: Some(7),
         first: LineNo(0),
@@ -116,7 +149,7 @@ fn begun(state: &mut Spilling) -> AttemptId {
 }
 
 /// A record written and stored; its key.
-fn stored(state: &mut Spilling) -> Reserve {
+fn stored(state: &mut Machine) -> Reserve {
     let attempt = begun(state);
     let reserve = Reserve {
         session: 1,
@@ -135,7 +168,7 @@ fn stored(state: &mut Spilling) -> Reserve {
 
 /// A write begun and stopped by `stop`; what is asked for besides the
 /// attempt's cancelling.
-fn stopped(state: &mut Spilling, stop: Stop) -> Vec<Effect> {
+fn stopped(state: &mut Machine, stop: Stop) -> Vec<Effect> {
     let attempt = begun(state);
     let failure = WriteFailure::Stopped(stop);
     let mut effects = step(state, Event::Failed { attempt, failure });
@@ -160,7 +193,7 @@ fn lacks(missing: u64) -> Stop {
 
 #[test]
 fn a_pause_for_the_quota_goes_by_what_it_lacks_now_and_ends_once_the_record_fits() {
-    let mut state = Spilling::new();
+    let mut state = Machine::new();
     assert_eq!(stopped(&mut state, lacks(8)), []);
     assert_eq!(step(&mut state, Event::QuotaNow { missing: 3 }), []);
     assert_eq!(
@@ -179,9 +212,9 @@ fn a_pause_for_the_quota_goes_by_what_it_lacks_now_and_ends_once_the_record_fits
 
 #[test]
 fn the_quota_counted_anew_changes_no_other_pause_or_phase() {
-    let mut active = Spilling::new();
+    let mut active = Machine::new();
     begun(&mut active);
-    let mut closed = Spilling::new();
+    let mut closed = Machine::new();
     stopped(&mut closed, lacks(8));
     step(&mut closed, Event::Closed);
     let others = [
@@ -191,11 +224,11 @@ fn the_quota_counted_anew_changes_no_other_pause_or_phase() {
         Stop::Failed,
     ];
     let paused = others.map(|stop| {
-        let mut state = Spilling::new();
+        let mut state = Machine::new();
         stopped(&mut state, stop);
         state
     });
-    let states = [Spilling::new(), waiting(7, from(300)), active, closed];
+    let states = [Machine::new(), waiting(7, from(300)), active, closed];
     for state in states.into_iter().chain(paused) {
         for missing in [0, 3] {
             let event = Event::QuotaNow { missing };
@@ -206,7 +239,7 @@ fn the_quota_counted_anew_changes_no_other_pause_or_phase() {
 
 #[test]
 fn a_stuck_record_is_tried_once_more_for_room_freed_and_not_for_the_quota_counted_anew() {
-    let mut state = Spilling::new();
+    let mut state = Machine::new();
     let reserve = stored(&mut state);
     step(&mut state, Event::LastFragmentGone { reserve });
     let outcome = RemovalOutcome::Refused;
@@ -240,7 +273,7 @@ fn waited(state: &Spilling) -> Event {
 
 #[test]
 fn a_removal_that_failed_is_tried_once_more_a_second_later_and_then_no_more_by_itself() {
-    let mut state = Spilling::new();
+    let mut state = Machine::new();
     let reserve = stored(&mut state);
     let gone = Event::LastFragmentGone { reserve };
     assert_eq!(step(&mut state, gone), [Effect::Remove { reserve }]);
@@ -264,7 +297,7 @@ fn a_removal_that_failed_is_tried_once_more_a_second_later_and_then_no_more_by_i
 }
 
 /// A record stored that left the history, its removal asked for; its key.
-fn removing(state: &mut Spilling) -> Reserve {
+fn removing(state: &mut Machine) -> Reserve {
     let reserve = stored(state);
     let gone = Event::LastFragmentGone { reserve };
     assert_eq!(step(state, gone), [Effect::Remove { reserve }]);
@@ -278,7 +311,7 @@ fn came(reserve: Reserve, outcome: RemovalOutcome) -> Event {
 
 /// Nothing told of `reserve` changes `state` or asks for anything: it holds no
 /// such record.
-fn unheld(state: &Spilling, reserve: Reserve) {
+fn unheld(state: &Machine, reserve: Reserve) {
     let outcomes = [
         RemovalOutcome::Removed,
         RemovalOutcome::Failed,
@@ -315,7 +348,7 @@ fn a_confirmed_removal_ends_one_pause_whether_the_write_failed_before_it_or_afte
                 vec![Effect::Remove { reserve }],
             ),
         };
-        let mut state = Spilling::new();
+        let mut state = Machine::new();
         let [paused, writing] = [(); 2].map(|()| removing(&mut state));
         let never = Reserve { id: 99, ..paused };
 
@@ -348,7 +381,7 @@ fn a_confirmed_removal_ends_one_pause_whether_the_write_failed_before_it_or_afte
 #[test]
 fn a_closed_generation_tries_no_removal_again_and_no_confirmation_revives_it() {
     for by_write in [false, true] {
-        let mut state = Spilling::new();
+        let mut state = Machine::new();
         let [failed, out, confirmed] = [(); 3].map(|()| removing(&mut state));
         step(&mut state, came(failed, RemovalOutcome::Failed));
         let retry = waited(&state);
@@ -390,7 +423,7 @@ fn a_closed_generation_tries_no_removal_again_and_no_confirmation_revives_it() {
 /// they failed in, and only for what is not confirmed by then.
 #[test]
 fn removals_confirmed_in_any_order_leave_the_rest_to_two_rounds() {
-    let mut state = Spilling::new();
+    let mut state = Machine::new();
     let records = [(); 5].map(|()| stored(&mut state));
     for at in [3, 0, 4, 1, 2] {
         let reserve = records[at];
@@ -439,7 +472,7 @@ fn removals_confirmed_in_any_order_leave_the_rest_to_two_rounds() {
 #[test]
 fn all_records_stuck_and_no_others_are_tried_once_more() {
     for by_quota in [false, true] {
-        let mut state = Spilling::new();
+        let mut state = Machine::new();
         stored(&mut state);
         let [first, waits, second, _out] = [(); 4].map(|()| removing(&mut state));
         for event in [

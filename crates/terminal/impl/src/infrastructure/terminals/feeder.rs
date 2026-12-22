@@ -101,7 +101,7 @@ use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::reads::{self, AttemptId, Reads};
-use crate::domain::spilling::{self as spills, Spilling};
+use crate::domain::spilling::{self as spills, Records, Spilling};
 use crate::domain::pointer::Pointer;
 use crate::domain::reports::{self, Report};
 use crate::domain::search::{self, History, PageStop, Readings, Search};
@@ -361,6 +361,8 @@ pub(super) struct Feeder {
     read_waiting: bool,
     /// Pure spill-write, record and removal decisions for this generation.
     spilling: Spilling,
+    /// The records those decisions are about.
+    spill_records: Records,
     spill_timers: Timers<spills::Event>,
     /// The history's memory window: what of it stays in memory, is written
     /// to disk or goes.
@@ -433,6 +435,7 @@ impl Feeder {
             next_click: 0,
             read_waiting: false,
             spilling: Spilling::new(),
+            spill_records: Records::default(),
             spill_timers: Timers::default(),
             window: window::WindowDriver::new(),
             #[cfg(feature = "bench-window")]
