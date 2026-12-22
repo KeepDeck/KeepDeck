@@ -26,9 +26,11 @@
   flex-direction: column;
 }
 
+/* What stands on its first line stays there when the filters take a second:
+   28px, the height of its tallest control. */
 .tasks__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   margin-bottom: 10px;
 }
@@ -46,17 +48,42 @@
 
 .tasks__head-lead {
   flex: 1;
+  align-items: flex-start;
+}
+
+.tasks__title,
+.tasks__place {
+  line-height: 28px;
+}
+
+.tasks__back {
+  margin-top: 3px;
+}
+
+/* A filter with no room for all its words goes to the next line whole. Not
+   beside the open card: the head is as tall there with it as without. */
+.tasks__toolbar {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.tasks--beside-card .tasks__toolbar {
+  flex-wrap: nowrap;
+}
+
+.tasks__toolbar > * {
+  max-width: 100%;
 }
 
 /* Beside the card it ends 12px before it: the card stands 12px from the
    dialog's edge, this line's content 28px (.form). */
 .tasks--beside-card .tasks__head-lead {
-  flex: 0 1 auto;
   max-width: calc(100% - var(--tasks-card) + 4px);
 }
 
 .tasks__head-trail {
   flex: none;
+  height: 28px;
   margin-left: auto;
 }
 
@@ -106,9 +133,9 @@
 /* The search gives way before the team's name and the filters do, down to
    where its words still read. */
 .tasks__toolbar > .tasks__search {
-  flex: 0 100000 auto;
-  width: 240px;
+  flex: 1 100000 110px;
   min-width: 110px;
+  max-width: 240px;
   box-sizing: border-box;
   height: 28px;
   margin: 0;

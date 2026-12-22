@@ -369,3 +369,15 @@ it("lets the names in the head give way in the least window, and Back… keep it
   expect(ruleBody(css, ".tasks__back", css.indexOf("flex: 0 100000 auto"))["min-width"]).toBe("60px");
   expect(css).toMatch(/\.tasks__toolbar > \.dropdown,[^{]*\{[^}]*min-width: 0;/);
 });
+
+it("takes a filter with no room to a second line whole, and leaves the first line where it was", () => {
+  const css = readStyles("tasks.css");
+  // Its own rule, after the one it shares with the head's parts.
+  const own = css.indexOf(".tasks__title,");
+  expect([ruleBody(css, ".tasks__toolbar", own)["flex-wrap"], ruleBody(css, ".tasks__toolbar > *")["max-width"]]).toEqual(["wrap", "100%"]);
+  for (const line of [".tasks__head", ".tasks__head-lead"]) expect(ruleBody(css, line, line === ".tasks__head" ? 0 : css.indexOf("min-width: 0", css.indexOf(".tasks__head-lead,")))["align-items"], line).toBe("flex-start");
+  expect(css).toMatch(/\.tasks__title,\s*\.tasks__place \{\s*line-height: 28px;/);
+  expect(ruleBody(css, ".tasks__head-trail").height).toBe("28px");
+  // Beside the card the head keeps its height.
+  expect(ruleBody(css, ".tasks--beside-card .tasks__toolbar")["flex-wrap"]).toBe("nowrap");
+});
