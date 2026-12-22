@@ -126,6 +126,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   };
   let workspace = teamedWorkspaces()[0];
   const onClose = vi.fn();
+  const onGroups = vi.fn();
   function Probe() {
     shown = useBoardDialog(
       access,
@@ -139,7 +140,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       onClose,
       1_000,
       artifactReads,
-      { folded: [], onChange: vi.fn() },
+      { epics: [], onEpics: vi.fn(), groups: {}, onGroups },
       { current: null },
     );
     frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
@@ -155,7 +156,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     workspace = { ...workspace, teams: workspace.teams?.filter((team) => team.id !== teamId) };
     render();
   };
-  return { feed, send, opens, intents, reads, warn, render, onClose, disband };
+  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, disband };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -391,14 +392,16 @@ describe("the board dialog over the feed", () => {
     ]);
   });
 
-  it("folds a status group in the person's settings", () => {
-    const { feed, send } = mounted();
+  it("folds a status group for the team on screen, from what stands there, and writes no setting", () => {
+    const { feed, send, onGroups } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    // Nothing chosen yet: the settings hold no folds of their own.
-    expect(settingsStore.current?.tasksBoard.list.folded).toBeUndefined();
     act(() => dialog().fold("todo"));
-    expect(settingsStore.current?.tasksBoard.list.folded).toEqual(["backlog", "todo", "done", "cancelled"]);
+    expect(onGroups.mock.calls).toEqual([["team-1", ["backlog", "todo", "done", "cancelled"]]]);
+    act(() => dialog().selectTeam("team-2"));
+    act(() => dialog().fold("done"));
+    expect(onGroups).toHaveBeenLastCalledWith("team-2", ["backlog", "cancelled"]);
+    expect(settingsStore.current?.tasksBoard).toEqual(DEFAULT_SETTINGS.tasksBoard);
   });
 
   it("shows the team of the task it is on, and offers that team's people", () => {

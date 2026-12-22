@@ -334,13 +334,10 @@ describe("J and K", () => {
 });
 
 describe("the list's posture", () => {
-  it("is changed from the posture stored when it changes, never from the one rendered", () => {
-    const posture = mount(() => useBoardPosture({ folded: [], onChange: vi.fn() }));
-    // Written meanwhile, by another surface, with no render here since.
-    const stored = { ...DEFAULT_SETTINGS.tasksBoard, list: { ...DEFAULT_SETTINGS.tasksBoard.list, folded: ["todo" as const] } };
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasksBoard: stored };
-    const seen = vi.fn(() => null);
-    posture.latest().keepPosture(seen);
-    expect(seen).toHaveBeenCalledWith(stored);
+  it("folds a team's own groups, and what the old setting holds for a team with none", () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasksBoard: { list: { folded: ["todo"] } } };
+    const folds = { epics: [], onEpics: vi.fn(), groups: { "team-1": [] }, onGroups: vi.fn() };
+    expect(mount(() => useBoardPosture(folds, "team-1")).latest().groups).toEqual([]);
+    expect(mount(() => useBoardPosture(folds, "team-2")).latest().groups).toEqual(["todo"]);
   });
 });

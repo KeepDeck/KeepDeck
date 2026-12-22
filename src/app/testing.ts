@@ -81,6 +81,5 @@ export function settingsHooksOver(stand: SettingsStand, write?: SettingsWrite): 
   return {
     useSettings: () => useSyncExternalStore(subscribe, read),
     useSettingsWrite: () => writer,
-    useSettingsNow: () => read,
   };
 }

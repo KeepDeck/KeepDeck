@@ -1046,6 +1046,20 @@ describe("a workspace's view, inside it (v12)", () => {
     expect(saved.workspaces[1]).not.toHaveProperty("view");
   });
 
+  it("keeps the groups folded on each team's board — none folded is a choice too — and drops a team the workspace has not", () => {
+    const folded = { "team-ws-1": ["todo", 7, "", "parked", "todo"], "team-gone": ["done"] };
+    const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [] } })]));
+    expect(deck.state.viewByWs).toEqual({
+      "ws-1": { foldedGroups: { "team-ws-1": ["parked", "todo"] } },
+      "ws-2": { foldedGroups: { "team-ws-2": [] } },
+    });
+    expect(okDeck(serializeDeck(deck.state)).state.viewByWs).toEqual(deck.state.viewByWs);
+    // Nothing that can be read is nothing chosen.
+    for (const junk of ["todo", ["todo"], { "team-ws-1": "todo" }, { "team-gone": ["done"] }]) {
+      expect(okDeck(doc([ws("ws-1", { foldedGroups: junk })])).state.viewByWs).toEqual({});
+    }
+  });
+
   it("takes a v11 file's top-level maps into the workspaces they name", () => {
     const deck = okDeck(
       JSON.stringify({

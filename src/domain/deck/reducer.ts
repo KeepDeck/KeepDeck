@@ -36,7 +36,7 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { findTeam, teamNameOf } from "./teams/collection";
+import { findTeam, teamNameOf, teamsOf } from "./teams/collection";
 import {
   createTeam,
   dissolveTeam,
@@ -49,6 +49,8 @@ import {
 import type { DeckAction } from "./reducerActions";
 import {
   backToCards,
+  foldGroups,
+  forgetTeamFolds,
   hidePaneView,
   setViewField,
   unhidePaneView,
@@ -337,6 +339,12 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setViewField(state.viewByWs, action.wsId, "foldedEpics", action.uids.length > 0 ? action.uids : undefined),
       );
+    case "setFoldedGroups": {
+      // A team's entry only while the workspace has the team.
+      const ws = state.workspaces.find((one) => one.id === action.wsId);
+      if (ws === undefined || !teamsOf(ws).some((team) => team.id === action.teamId)) return state;
+      return withView(state, foldGroups(state.viewByWs, action.wsId, action.teamId, action.groups));
+    }
     case "renamePane":
       return {
         ...state,
@@ -499,7 +507,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state.viewByWs[action.wsId]?.teamOpen === action.teamId
           ? backToCards(state.viewByWs, action.wsId)
           : state.viewByWs;
-      return { ...state, workspaces, viewByWs };
+      return { ...state, workspaces, viewByWs: forgetTeamFolds(viewByWs, action.wsId, action.teamId) };
     }
     case "setWorkspacePluginSlot":
       if (

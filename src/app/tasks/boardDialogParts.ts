@@ -9,18 +9,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { artifactChanges } from "../artifacts/changes";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
-import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
+import { useSettings } from "../useSettings";
 import { useDragManager, type DragPoint } from "../../ui/dragManager";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
-import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
+import { DEFAULT_SETTINGS } from "../../domain/settings";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   BOARD_ORDER,
   DRAG_THRESHOLD_PX,
   IDLE,
-  boardFolded,
   dragOutlived,
+  foldedGroupsOf,
   initialScreen,
   liftRow,
   moveRow,
@@ -39,11 +39,15 @@ import {
   type ScreenState,
 } from "../../presentation/tasks";
 
-/** The workspace's folded epics, as the deck keeps them — the workspace's
- * view — and the write of a new list (`epicFoldsAfterOn`'s). */
-export interface EpicFolds {
-  folded: readonly string[];
-  onChange(uids: readonly string[]): void;
+/** What is folded on the workspace's board, as the deck keeps it — the
+ * workspace's view — and the writes of new lists. */
+export interface BoardFolds {
+  /** The epics, by uid; a new list is `epicFoldsAfterOn`'s. */
+  epics: readonly string[];
+  onEpics(uids: readonly string[]): void;
+  /** The status groups, by team; a new list is `groupFoldsAfterOn`'s. */
+  groups: Readonly<Record<string, readonly string[]>>;
+  onGroups(teamId: string, groups: readonly string[]): void;
 }
 
 /**
@@ -105,25 +109,22 @@ export function useTaskArtifacts(
 }
 
 /**
- * The list's posture — its folded groups — a setting kept across openings
- * and launches (user); every change reads the latest stored posture, so a
- * change that lands later never writes back a stale one. The folded epics
- * are the workspace's view: they come and go with its board, which
- * app-wide settings cannot follow. `folds` is the person's folds, of groups
- * and of epics, as ONE token: the list eases a change of it, and only that.
+ * What the list folds for team `teamId`: its status groups and the board's
+ * epics, both the workspace's view, kept across openings and launches. A
+ * team whose groups the person has not touched folds what the app-wide
+ * setting of earlier builds holds, or the default; the setting is read and
+ * never written. `folds` is the person's folds, of groups and of epics, as
+ * ONE token: the list eases a change of it, and only that. Another team's
+ * folds are another list's (`TaskList` is keyed by the team).
  */
-export function useBoardPosture(epicFolds: EpicFolds) {
-  const posture = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
-  const settingsNow = useSettingsNow();
-  const updateSettings = useSettingsWrite();
-  const folded = useMemo(() => boardFolded(posture), [posture]);
-  const foldedEpics = useMemo(() => new Set(epicFolds.folded), [epicFolds.folded]);
+export function useBoardPosture(boardFolds: BoardFolds, teamId: string | null) {
+  const setting = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
+  const own = teamId === null ? undefined : boardFolds.groups[teamId];
+  const groups = useMemo(() => foldedGroupsOf(own, setting), [own, setting]);
+  const folded = useMemo(() => new Set(groups), [groups]);
+  const foldedEpics = useMemo(() => new Set(boardFolds.epics), [boardFolds.epics]);
   const folds = useMemo(() => ({ groups: folded, epics: foldedEpics }), [folded, foldedEpics]);
-  const keepPosture = (change: (stored: TasksBoardSettings) => TasksBoardSettings | null) => {
-    const next = change((settingsNow() ?? DEFAULT_SETTINGS).tasksBoard);
-    if (next !== null) updateSettings({ tasksBoard: next });
-  };
-  return { folded, foldedEpics, folds, keepPosture };
+  return { groups, folded, foldedEpics, folds };
 }
 
 /** J / K and the arrows walk the list's rows, the open task following —

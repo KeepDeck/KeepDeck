@@ -54,18 +54,22 @@ const artifactReads: ArtifactsRegistryReadPort = {
 /** The browser the dialog's links go to. */
 const onOpenUrl = vi.fn();
 
-// The settings owner as a live in-memory store: the dialog reads the
-// list's folds from it and writes them back on a toggle.
+// The settings owner as a live in-memory store.
 const settingsStore = vi.hoisted(() => ({ current: null as Settings | null }));
 vi.mock("../../app/useSettings", async () => (await import("../../app/testing")).settingsHooksOver(settingsStore));
 
-/** The workspace's folded epics as the deck keeps them — its view's —
- * here a plain value the dialog's writes replace. */
-const deckView = { foldedEpics: [] as readonly string[] };
-const epicFolds = (rerender: () => void) => ({
-  folded: deckView.foldedEpics,
-  onChange: (uids: readonly string[]) => {
+/** What is folded as the deck keeps it — the workspace's view's — here
+ * plain values the dialog's writes replace. */
+const deckView = { foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>> };
+const boardFolds = (rerender: () => void) => ({
+  epics: deckView.foldedEpics,
+  onEpics: (uids: readonly string[]) => {
     deckView.foldedEpics = uids;
+    rerender();
+  },
+  groups: deckView.foldedGroups,
+  onGroups: (teamId: string, groups: readonly string[]) => {
+    deckView.foldedGroups = { ...deckView.foldedGroups, [teamId]: groups };
     rerender();
   },
 });
@@ -97,6 +101,7 @@ beforeEach(() => {
   backTo = null;
   onBack.mockClear();
   deckView.foldedEpics = [];
+  deckView.foldedGroups = {};
   registry.rows = [];
   onOpenUrl.mockClear();
   installResizeObserver();
@@ -199,7 +204,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
       onClose,
       backTo,
       onBack,
-      epicFolds: epicFolds(() => void render()),
+      boardFolds: boardFolds(() => void render()),
     });
     const page = createElement(DragManagerProvider, { manager: drags }, dialog);
     return act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
@@ -476,7 +481,7 @@ describe("TasksDialog", () => {
     expect(buttons().some((one) => one.textContent === "+ filter")).toBe(false);
   });
 
-  it("keeps the list's folds across closing and opening the dialog — they are settings too", async () => {
+  it("keeps the list's folds across closing and opening the dialog — the team's, in the workspace's view", async () => {
     const rig = boardRig();
     await shown(shownAt(1, 9), rig);
     const heading = (label: string) => groupHeading(label);
@@ -484,7 +489,8 @@ describe("TasksDialog", () => {
     act(() => heading("To do").click());
     act(() => heading("Done").click());
     await flush();
-    expect(settingsStore.current?.tasksBoard.list.folded).toEqual(["backlog", "todo", "cancelled"]);
+    expect(deckView.foldedGroups).toEqual({ "team-1": ["backlog", "todo", "cancelled"] });
+    expect(settingsStore.current?.tasksBoard).toEqual(DEFAULT_SETTINGS.tasksBoard);
     act(() => root.unmount());
     root = createRoot(host);
     mount(rig)();
@@ -1793,6 +1799,28 @@ describe("TasksDialog", () => {
     render(twin);
     await flush();
     expect(teamPicked()).toBe("api");
+  });
+
+  it("another team's list is a list of its own: its groups as they were, and nothing of the last one's held", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    await shown(shownAt(1, 9));
+    const folded = () => groupHeading("To do").getAttribute("aria-expanded") === "false";
+    const list = () => present(document.querySelector(".tasks__list"), "the list");
+    const choose = async (team: string) => {
+      act(() => present(pickerNamed("Team"), "the team's field").click());
+      await flush();
+      act(() => paletteOption(team).click());
+      await flush();
+    };
+    const apis = list();
+    act(() => groupHeading("To do").click());
+    await flush();
+    // The person's own fold is played in the list that stands.
+    expect([folded(), list() === apis]).toEqual([true, true]);
+    await choose("web");
+    expect([folded(), list() === apis]).toEqual([false, false]);
+    await choose("api");
+    expect(folded()).toBe(true);
   });
 
   it("the team is chosen in the palette, and Tasks opened again with none on the stage is on the team shown last", async () => {

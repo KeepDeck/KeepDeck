@@ -105,7 +105,7 @@ describe("the Tasks dialog, on the host", () => {
         onBack: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
-        epicFolds: { folded: [], onChange: () => {} },
+        boardFolds: { epics: [], onEpics: () => {}, groups: {}, onGroups: () => {} },
       });
     });
   }

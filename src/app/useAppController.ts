@@ -77,8 +77,10 @@ import { useTeamSuspendFlow } from "./useTeamSuspendFlow";
 import { deckPresence } from "../presentation/deckPresence";
 import { errorMessage } from "@keepdeck/plugin-api";
 
-/** No epic folded: one list, so the dialog's set is not rebuilt each render. */
+/** No epic folded, no team's groups: one value each, so the dialog's sets are
+ * not rebuilt each render. */
 const NO_FOLDED_EPICS: readonly string[] = [];
+const NO_FOLDED_GROUPS: Readonly<Record<string, readonly string[]>> = {};
 
 /** Shell/application wiring kept separate from the rendered app tree. */
 export function useAppController(runtime: AppRuntime) {
@@ -627,11 +629,13 @@ export function useAppController(runtime: AppRuntime) {
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,
-    /** The epics folded on the active workspace's board — its view's —
-     * and their write; the Tasks dialog folds through it. */
-    epicFolds: {
-      folded: activeView.foldedEpics ?? NO_FOLDED_EPICS,
-      onChange: (uids: readonly string[]) => active && deck.setFoldedEpics(active.id, uids),
+    /** What is folded on the active workspace's board — its view's — and
+     * its writes; the Tasks dialog folds through it. */
+    boardFolds: {
+      epics: activeView.foldedEpics ?? NO_FOLDED_EPICS,
+      onEpics: (uids: readonly string[]) => active && deck.setFoldedEpics(active.id, uids),
+      groups: activeView.foldedGroups ?? NO_FOLDED_GROUPS,
+      onGroups: (teamId: string, groups: readonly string[]) => active && deck.setFoldedGroups(active.id, teamId, groups),
     },
     focusTask: modal.focusTask,
     openStats: modal.openStats,

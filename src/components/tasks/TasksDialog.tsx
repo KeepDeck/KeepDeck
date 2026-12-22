@@ -13,7 +13,7 @@ import { NewTaskForm } from "./NewTaskForm";
 import { PickWindow } from "./PickWindow";
 import { TaskDetail } from "./TaskDetail";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
-import type { EpicFolds } from "../../app/tasks/boardDialogParts";
+import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
@@ -43,9 +43,9 @@ interface TasksDialogProps {
   artifactReads: ArtifactsRegistryReadPort;
   /** Opens an address in the user's browser; the same function each time. */
   onOpenUrl(url: string): void;
-  /** The epics folded on this workspace's board — its view's, kept by the
-   * deck — and the write of a new list. */
-  epicFolds: EpicFolds;
+  /** What is folded on this workspace's board — its view's, kept by the
+   * deck — and the writes of new lists. */
+  boardFolds: BoardFolds;
 }
 
 /**
@@ -78,11 +78,11 @@ function WorkspaceBoard({
   canClose = true,
   artifactReads,
   onOpenUrl,
-  epicFolds,
+  boardFolds,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, epicFolds, surface);
+  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, now, artifactReads, boardFolds, surface);
   // Escape peels one layer; which one, and whether that is the dialog
   // itself, is the screen machine's call.
   // Scoped to the dialog's own surface: a confirm stacked over it (Duplicate,
@@ -256,6 +256,9 @@ function WorkspaceBoard({
             {view.body.main?.kind === "list" && (
               <div className="tasks__main tasks__main--list">
                 <TaskList
+                  // A team's own list: another team's opens at its top, with
+                  // no row of this one held and its folds not played.
+                  key={board.teamId}
                   items={board.listItems}
                   openId={board.openId}
                   drag={board.drag}

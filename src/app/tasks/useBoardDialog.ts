@@ -29,10 +29,10 @@ import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
-  boardWithFoldIn,
   epicFoldsAfterOn,
   findsNothing,
   focusOn,
+  groupFoldsAfterOn,
   listViewOf,
   newTaskFormViewOf,
   queryOn,
@@ -87,7 +87,7 @@ import {
   useRowDrag,
   useRowWalk,
   useTaskArtifacts,
-  type EpicFolds,
+  type BoardFolds,
   type Written,
 } from "./boardDialogParts";
 import { useSettings } from "../useSettings";
@@ -207,7 +207,7 @@ export function useBoardDialog(
   /** The artifacts registry as this surface may read it — for the open
    * task's attachments. */
   artifactReads: ArtifactsRegistryReadPort,
-  epicFolds: EpicFolds,
+  boardFolds: BoardFolds,
   /** The dialog's own node: a key pressed under a layer over it is not its. */
   surface: RefObject<HTMLElement | null>,
 ) {
@@ -247,7 +247,6 @@ export function useBoardDialog(
   const { error, setError, write } = useBoardError();
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: creating, send: sendNew } = useOneSend();
-  const { folded, foldedEpics, folds, keepPosture } = useBoardPosture(epicFolds);
   const openArtifactAt = useArtifactOpener();
 
   const held = heldBoard(view);
@@ -258,6 +257,7 @@ export function useBoardDialog(
     chosenTeam,
     focused?.head.teamId ?? null,
   );
+  const { groups, folded, foldedEpics, folds } = useBoardPosture(boardFolds, teamId);
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
     onScreen.current = teamId;
@@ -423,10 +423,10 @@ export function useBoardDialog(
     /** A status group folded or unfolded; with no board held there is no
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
-      if (held) keepPosture((stored) => boardWithFoldIn(stored, status, held.facts.statuses));
+      if (held && teamId !== null) boardFolds.onGroups(teamId, groupFoldsAfterOn(groups, status, held.facts.statuses));
     },
     foldEpic: (uid: string) => {
-      if (held) epicFolds.onChange(epicFoldsAfterOn(epicFolds.folded, uid, held));
+      if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
     },
     folds,
     filters: queryToolbarView(query, teamLabels),

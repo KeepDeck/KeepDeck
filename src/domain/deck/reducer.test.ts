@@ -370,6 +370,19 @@ describe("deckReducer setFoldedEpics (the Tasks list's folded epics, a workspace
   });
 });
 
+describe("deckReducer setFoldedGroups (the groups a team's list folds, a workspace's view)", () => {
+  it("keeps them for a team the workspace has, and drops them with the team", () => {
+    const emptied = { ...twoTeams(), panes: twoTeams().panes.slice(0, 1) };
+    const start = state({ workspaces: [emptied], activeId: "a" });
+    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "a", teamId: "team-gone", groups: ["todo"] })).toBe(start);
+    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "gone", teamId: "team-1", groups: ["todo"] })).toBe(start);
+    const one = deckReducer(start, { type: "setFoldedGroups", wsId: "a", teamId: "team-1", groups: ["todo"] });
+    const both = deckReducer(one, { type: "setFoldedGroups", wsId: "a", teamId: "team-2", groups: [] });
+    expect(both.viewByWs).toEqual({ a: { foldedGroups: { "team-1": ["todo"], "team-2": [] } } });
+    expect(deckReducer(both, { type: "dissolveTeam", wsId: "a", teamId: "team-2" }).viewByWs).toEqual({ a: { foldedGroups: { "team-1": ["todo"] } } });
+  });
+});
+
 describe("deckReducer moveWorkspace", () => {
   it("reorders the workspaces, leaving active/selection untouched", () => {
     const next = deckReducer(

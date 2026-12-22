@@ -134,7 +134,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     tasksBack,
     goBackFromTasks,
     stageTeamId,
-    epicFolds,
+    boardFolds,
     focusTask,
     openStats,
     closeStats,
@@ -454,7 +454,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             <TasksDialog
               stageTeam={stageTeamId}
               target={tasksTarget}
-              epicFolds={epicFolds}
+              boardFolds={boardFolds}
               tasks={tasks}
               artifactReads={registryReads}
               onOpenUrl={runtime.shell.openUrl}
