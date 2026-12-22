@@ -1,0 +1,273 @@
+// @vitest-environment happy-dom
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { useHost, type Ending } from "../testing/host/host";
+import { startDeck, type Deck } from "../testing/host/deck";
+import { STUB_AGENT } from "../testing/host/stubPlugin";
+import { followed } from "../testing/host/tails";
+import type { Reading, Spent, WhichWindow } from "../testing/host/usage";
+
+/**
+ * What a reader sees of an agent's usage and of its account's limits, end to
+ * end on the app itself: every call counted, and counted once, however often
+ * its file is read and however the app ends; every reading of a limit kept,
+ * and none counted towards another window. Asked of the page as it has them
+ * (`deck.usage`), never of how they are stored.
+ *
+ * Longer than a host test has by default: half of them load the page twice,
+ * which on a busy machine alone takes many seconds.
+ */
+describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
+  const open = async (): Promise<Deck> => {
+    const d = (deck = await startDeck(host(), { callsTailed: true }));
+    await until("the page has the history kept", () => d.usage.historyIn());
+    return d;
+  };
+
+  /** End the app as `how` says, its deck on disk, and start it again on the
+   * same home — `meanwhile` run while it is down. */
+  async function again(d: Deck, how: Ending, meanwhile?: () => void): Promise<Deck> {
+    await d.deckSaved();
+    d.dispose();
+    deck = null;
+    await host().relaunch(how, meanwhile);
+    return open();
+  }
+
+  /** The instant of the last record made here. */
+  let stamped = 0;
+  /** The time now, later than that of every record made before. */
+  function now(): number {
+    while (Date.now() <= stamped) {
+      // The clock moves on within a millisecond.
+    }
+    return (stamped = Date.now());
+  }
+
+  describe("what a session spent", () => {
+    interface Call {
+      id: string;
+      tokens: Partial<Record<"input" | "cacheRead" | "cacheWrite" | "output", number>>;
+      /** A running total since then, not a call. */
+      began?: number;
+    }
+    /** A line of a conversation's file that names calls, made `at`. */
+    const line = (calls: Call[], at = now()) => JSON.stringify({ type: "calls", calls, timestamp: new Date(at).toISOString() });
+    const fileOf = (sessionId: string) => join(host().home, "stub-store", `${sessionId}.jsonl`);
+    /** The agent writes `written` to its conversation's file. */
+    const writes = (d: Deck, paneId: string, written: string) => d.type(paneId, `record ${written}`);
+
+    /** An agent up, its file followed. */
+    async function agentFollowed(d: Deck) {
+      const up = await d.agentUp();
+      await until("its file is followed", () => followed(host(), up.paneId));
+      return up;
+    }
+
+    /** `sessionId` has spent exactly `spent`, once everything its file held
+     * is counted: a call written last of all is in, and nothing beside it. */
+    async function hasSpent(d: Deck, paneId: string, sessionId: string, spent: Spent) {
+      const last = { id: `last-${now()}`, tokens: { output: 1 } };
+      const counted = { ...spent, calls: spent.calls + 1, output: (spent.output ?? 0) + 1 };
+      await writes(d, paneId, line([last]));
+      await until("the call written last is counted", () => d.usage.spent(sessionId).calls >= counted.calls);
+      expect(d.usage.spent(sessionId)).toEqual(counted);
+    }
+
+    it("shows the tokens of a call its agent's file records", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      expect(d.usage.spent(session)).toEqual({ calls: 0 });
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, cacheRead: 40, cacheWrite: 7, output: 20 } }]));
+      await until("the call is counted", () => d.usage.spent(session).calls > 0);
+      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 100, cacheRead: 40, cacheWrite: 7, output: 20 });
+    });
+
+    it("counts a file read whole again only for what it did not hold before", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await until("the call is counted", () => d.usage.spent(session).calls === 1);
+      // The CLI writes its file anew and puts it in the old one's place: the
+      // app reads it from its start. One more call in it says it was read.
+      const file = fileOf(session);
+      writeFileSync(`${file}.new`, `${readFileSync(file, "utf8")}${line([{ id: "b", tokens: { input: 5, output: 3 } }])}\n`);
+      renameSync(`${file}.new`, file);
+      await until("the new file is read", () => d.usage.spent(session).calls > 1);
+      await hasSpent(d, paneId, session, { calls: 2, input: 105, output: 23 });
+    });
+
+    it("adds only what a call grew by when a later record restates it", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await until("the call is counted", () => d.usage.spent(session).calls === 1);
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 65 } }]));
+      await hasSpent(d, paneId, session, { calls: 1, input: 100, output: 65 });
+    });
+
+    it.each<Ending>(["quit", "crash"])("counts the same after a %s, and a call made while the app was down once", async (how) => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, output: 2 } }]));
+      await until("both calls are counted", () => d.usage.spent(session).calls === 2);
+      const next = await again(d, how, () => appendFileSync(fileOf(session), `${line([{ id: "c", tokens: { input: 5, output: 3 } }])}\n`));
+      expect(await next.upAndBound(paneId)).toBe(session);
+      await until("the file is read again", () => next.usage.spent(session).calls > 2);
+      await hasSpent(next, paneId, session, { calls: 3, input: 105, cacheRead: 40, output: 25 });
+    });
+
+    it("counts once what a running total holds beside its calls, also after a restart", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      const began = now();
+      const total = (input: number, output: number) => ({ id: "total", tokens: { input, output }, began });
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await until("the call is counted", () => d.usage.spent(session).calls === 1);
+      // It holds the call, and 30 in and 4 out that no call shows.
+      await writes(d, paneId, line([total(130, 24)]));
+      await until("the total is set against its call", () => d.usage.spent(session).input !== 100);
+      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 130, output: 24 });
+      // While the app is down, one more call and a total that holds it, and
+      // 6 in that no call shows.
+      const next = await again(d, "quit", () => appendFileSync(fileOf(session), `${line([{ id: "b", tokens: { input: 10, output: 1 } }])}\n${line([total(146, 25)])}\n`));
+      expect(await next.upAndBound(paneId)).toBe(session);
+      await until("the file is read again", () => next.usage.spent(session).calls > 1);
+      await hasSpent(next, paneId, session, { calls: 2, input: 146, output: 25 });
+    });
+
+    it("does not count the calls a new conversation's file held before it", async () => {
+      const d = await open();
+      const { paneId } = await agentFollowed(d);
+      // A fork's file: its source's calls, with the times they were made at.
+      const hourAgo = Date.now() - 3_600_000;
+      const file = fileOf("s-fork");
+      writeFileSync(file, `${line([{ id: "old-1", tokens: { input: 1_000 } }], hourAgo)}\n${line([{ id: "old-2", tokens: { input: 2_000 } }], hourAgo + 1_000)}\n`);
+      expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-fork", source: "fork", transcriptPath: file } })).toBe(204);
+      await until("the pane moved", () => d.pane(paneId).session?.id === "s-fork");
+      // A call of its own says the file was read, what it held before too.
+      appendFileSync(file, `${line([{ id: "new", tokens: { input: 5, output: 3 } }])}\n`);
+      await until("its own call is counted", () => d.usage.spent("s-fork").calls > 0);
+      expect(d.usage.spent("s-fork")).toEqual({ calls: 1, input: 5, output: 3 });
+    });
+
+    it("counts a late call of the conversation a pane has left for that conversation", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      // The agent moves on, naming no file of the new conversation: the one
+      // it left is still read.
+      expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-next", source: "clear" } })).toBe(204);
+      await until("the pane moved", () => d.pane(paneId).session?.id === "s-next");
+      await writes(d, paneId, line([{ id: "late", tokens: { input: 7, output: 2 } }]));
+      await until("the late call is counted", () => d.usage.spent(session).calls + d.usage.spent("s-next").calls > 0);
+      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 7, output: 2 });
+      expect(d.usage.spent("s-next")).toEqual({ calls: 0 });
+    });
+  });
+
+  describe("where a limit stands", () => {
+    const FIVE_HOURS = 300;
+    const inFiveHours = () => Date.now() + FIVE_HOURS * 60_000;
+    interface Said {
+      usedPct: number;
+      resetsAt: number;
+      windowMinutes: number;
+      meter?: string;
+    }
+    /** The pane's agent reports its account's windows, through the bridge. */
+    async function reports(d: Deck, paneId: string, ...windows: Said[]) {
+      now();
+      expect(await d.report(paneId, { type: "usage.report", payload: { limits: { windows } } })).toBe(204);
+    }
+    const kept = (d: Deck, which: WhichWindow) => until("the app has kept the newest reading", () => d.usage.windowKept(STUB_AGENT, which));
+    const pcts = (run: readonly Reading[] | undefined) => run?.map(({ usedPct }) => usedPct);
+    const fiveHours: WhichWindow = { windowMinutes: FIVE_HOURS, meter: undefined };
+
+    it("shows a reading as it arrives", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      await reports(d, paneId, { usedPct: 30, resetsAt: inFiveHours(), windowMinutes: FIVE_HOURS });
+      const stands = d.usage.window(STUB_AGENT, fiveHours);
+      expect(stands?.usedPct).toBe(30);
+      expect(pcts(stands?.run)).toEqual([30]);
+    });
+
+    it("has the last value and every earlier reading after a restart, each once and in order", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      const resetsAt = inFiveHours();
+      for (const usedPct of [10, 20, 30]) await reports(d, paneId, { usedPct, resetsAt, windowMinutes: FIVE_HOURS });
+      await kept(d, fiveHours);
+      const before = d.usage.window(STUB_AGENT, fiveHours);
+      expect(pcts(before?.run)).toEqual([10, 20, 30]);
+      const next = await again(d, "quit");
+      await until("the window is shown again", () => next.usage.window(STUB_AGENT, fiveHours) !== null);
+      await until("its readings are in", () => (next.usage.window(STUB_AGENT, fiveHours)?.run.length ?? 0) > 0);
+      // The same readings, at the same times.
+      expect(next.usage.window(STUB_AGENT, fiveHours)).toEqual(before);
+    });
+
+    it("counts no reading of a window that is over towards the one after it", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      const over = Date.now() + 1_500;
+      for (const usedPct of [60, 80]) await reports(d, paneId, { usedPct, resetsAt: over, windowMinutes: FIVE_HOURS });
+      expect(pcts(d.usage.window(STUB_AGENT, fiveHours)?.run)).toEqual([60, 80]);
+      await until("the window is over", () => Date.now() > over);
+      const resetsAt = inFiveHours();
+      for (const usedPct of [85, 90]) await reports(d, paneId, { usedPct, resetsAt, windowMinutes: FIVE_HOURS });
+      await kept(d, fiveHours);
+      const next = await again(d, "quit");
+      await until("its readings are in", () => (next.usage.window(STUB_AGENT, fiveHours)?.run.length ?? 0) > 0);
+      const stands = next.usage.window(STUB_AGENT, fiveHours);
+      expect(stands?.usedPct).toBe(90);
+      expect(pcts(stands?.run)).toEqual([85, 90]);
+    });
+
+    it("keeps two windows of one length apart by their meters", async () => {
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      const resetsAt = inFiveHours();
+      const said = (meter: string, usedPct: number): Said => ({ meter, usedPct, resetsAt, windowMinutes: FIVE_HOURS });
+      const which = (meter: string): WhichWindow => ({ windowMinutes: FIVE_HOURS, meter });
+      // The second report names them the other way round: their order tells
+      // nothing.
+      await reports(d, paneId, said("plan", 10), said("model", 50));
+      await reports(d, paneId, said("model", 60), said("plan", 20));
+      await kept(d, which("plan"));
+      await kept(d, which("model"));
+      const next = await again(d, "quit");
+      await until("their readings are in", () => ["plan", "model"].every((meter) => (next.usage.window(STUB_AGENT, which(meter))?.run.length ?? 0) > 0));
+      expect(pcts(next.usage.window(STUB_AGENT, which("plan"))?.run)).toEqual([10, 20]);
+      expect(pcts(next.usage.window(STUB_AGENT, which("model"))?.run)).toEqual([50, 60]);
+    });
+
+    it("has every other reading of a journal with a torn line", async () => {
+      const resetsAt = inFiveHours();
+      const from = Date.now() - 60_000;
+      // As builds up to 0.38 wrote it, a line per reading — the third cut
+      // short, as a crash or a full disk leaves one.
+      const written = [10, 20, 30, 40, 50].map((usedPct, i) =>
+        JSON.stringify({ agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct, reportedAt: from + i * 1_000, flightMs: 0, resetsAt, ordinal: 0, sourcePaneId: "pane-1" }),
+      );
+      written[2] = written[2].slice(0, written[2].length / 2);
+      await host().relaunch("quit", () => writeFileSync(join(host().home, "usage-reports.jsonl"), written.map((said) => `${said}\n`).join("")));
+      const d = await open();
+      const { paneId } = await d.agentUp();
+      await reports(d, paneId, { usedPct: 60, resetsAt, windowMinutes: FIVE_HOURS });
+      await until("the readings are in", () => (d.usage.window(STUB_AGENT, fiveHours)?.run.length ?? 0) > 1);
+      expect(pcts(d.usage.window(STUB_AGENT, fiveHours)?.run)).toEqual([10, 20, 40, 50, 60]);
+    });
+  });
+});

@@ -38,6 +38,7 @@ import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSuppo
 import { answersTo, callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
+import { pageUsage, type PageUsage } from "./usage";
 
 /** One process the page started for a pane, as it asked the host for it. */
 export interface Launch {
@@ -194,6 +195,8 @@ export type Reporter = "agent" | "unnamed" | "child" | "hook" | "worker" | "outs
 
 export interface Deck {
   runtime: AppRuntime;
+  /** What the page has of the usage it was told of. */
+  usage: PageUsage;
   /** What the stub agent's next plans do. */
   stub: StubAgentControl;
   /** The page's own state of the pane's process slot. */
@@ -606,6 +609,7 @@ export async function startDeck(
     lookupMisses: false,
     covers: true,
     statusWatchesCalls: false,
+    callsTailed: false,
     yolo: false,
     history: false,
     dockTab: false,
@@ -618,6 +622,7 @@ export async function startDeck(
   // catalog is in, and what earlier launches kept of the usage is loaded.
   const { bootRuntime } = await import("../../app/appBoot");
   const { runtime, stopSavingLimits } = await bootRuntime(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
+  const { getUsageHistorySnapshot } = await import("../../app/usageHistoryManager");
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
@@ -937,6 +942,7 @@ export async function startDeck(
 
   return {
     runtime,
+    usage: pageUsage(host, runtime, getUsageHistorySnapshot),
     stub,
     slot: (paneId) => sessions.paneSessionState(paneId).kind,
     phase(paneId) {
