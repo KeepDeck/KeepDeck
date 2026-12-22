@@ -106,6 +106,23 @@ impl Waits {
             Waits::Frame | Waits::Going(_) => None,
         }
     }
+
+    /// How it goes on if `answer`, a request answered, is the one it waits
+    /// for and loaded its record; none when it waits for another, or for none.
+    pub(super) fn answered(&self, answer: RequestId) -> Option<Waits> {
+        match *self {
+            Waits::Record { request, reserve } if request == answer => {
+                Some(Waits::Going(Some(reserve)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether it goes on by `reserve`, loaded just now: missing all the
+    /// same, that record is not asked for again.
+    pub(super) fn had(&self, reserve: Reserve) -> bool {
+        *self == Waits::Going(Some(reserve))
+    }
 }
 
 impl Taking {
@@ -206,7 +223,7 @@ pub(super) fn took(state: &Views, view: ViewId, ask: Ask, came: Came) -> Next<Vi
             Some(waits @ Waits::Record { reserve: asked, .. }) if asked == reserve => {
                 Some(waiting(waits))
             }
-            Some(Waits::Going(Some(had))) if had == reserve => None,
+            Some(waits) if waits.had(reserve) => None,
             _ => {
                 let request = RequestId(state.texts);
                 asks = Some(Effect::ReadText {
@@ -293,20 +310,8 @@ pub(super) fn recorded(
     loaded: bool,
 ) -> Option<Next<Views, Effect>> {
     let taking = state.rows.get(&view)?.taking?;
-    let Waits::Record {
-        request: awaited,
-        reserve,
-    } = taking.waits
-    else {
-        return None;
-    };
-    if awaited != request {
-        return None;
-    }
-    let after = loaded.then_some(Taking {
-        waits: Waits::Going(Some(reserve)),
-        ..taking
-    });
+    let waits = taking.waits.answered(request)?;
+    let after = loaded.then_some(Taking { waits, ..taking });
     let mut next = state.clone();
     if let Some(row) = next.rows.get_mut(&view) {
         row.taking = after;

@@ -162,10 +162,7 @@ pub(super) fn came(
                 ..before.clone()
             }),
         ),
-        // It was loaded just now, and is not there.
-        Came::Missing(reserve) if before.waits == Waits::Going(Some(reserve)) => {
-            over(state, view, click, None)
-        }
+        Came::Missing(reserve) if before.waits.had(reserve) => over(state, view, click, None),
         Came::Missing(reserve) => {
             let request = RequestId(state.texts);
             let waiting = Opening {
@@ -195,22 +192,13 @@ pub(super) fn recorded(
     loaded: bool,
 ) -> Option<Next<Views, Effect>> {
     let before = state.rows.get(&view)?.opening.as_ref()?;
-    let Waits::Record {
-        request: awaited,
-        reserve,
-    } = before.waits
-    else {
-        return None;
-    };
-    if awaited != request {
-        return None;
-    }
+    let waits = before.waits.answered(request)?;
     let click = before.click;
     if !loaded {
         return Some(over(state, view, click, None));
     }
     let going = Opening {
-        waits: Waits::Going(Some(reserve)),
+        waits,
         ..before.clone()
     };
     let next = state.opened(view, Some(going));
