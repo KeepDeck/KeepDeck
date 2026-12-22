@@ -2407,7 +2407,8 @@ describe("TasksDialog", () => {
     act(() => void pointerAt("pointermove", window, 40, 40));
     await flush();
     // The ghost is the row: its columns stand where the row's did.
-    expect(document.querySelector(".tasks__row--ghost")?.firstElementChild?.className).toBe("tasks__row-open");
+    const partsOf = (row: Element | null) => [...(row?.children ?? [])].map((part) => part.className);
+    expect(partsOf(document.querySelector(".tasks__row--ghost"))).toEqual(partsOf(task().closest(".tasks__row")));
     act(() => void pointerAt("pointerover", groupHeading("In progress"), 40, 300));
     act(() => void pointerAt("pointerup", groupHeading("In progress"), 40, 300));
     await flush();

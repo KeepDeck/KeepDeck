@@ -51,8 +51,6 @@ export interface MenuButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
-  /** The button is no Tab stop: it lies under something. */
-  untabbed?: boolean;
   /** What the button shows in place of the three dots. */
   children?: ReactNode;
 }
@@ -64,7 +62,6 @@ export function MenuButton({
   variant,
   size,
   className,
-  untabbed,
   children = "⋯",
 }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
@@ -106,7 +103,6 @@ export function MenuButton({
         label={ariaLabel}
         title={title}
         hasPopup="menu"
-        untabbed={untabbed}
         expanded={menuOpen}
         controls={menuOpen ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}

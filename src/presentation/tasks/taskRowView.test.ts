@@ -49,12 +49,11 @@ describe("a row's own fields", () => {
       priority: { className: "tasks__priority tasks__priority--high", label: "High priority" },
       className: "tasks__row",
       labels: [],
-      moreLabels: null,
       holder: { mark: "–", name: "unassigned" },
       age: { text: "2m" },
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
-    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: [{ name: "docs", className: "kd-tag tasks__row-label" }], moreLabels: null });
+    expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });
     // The last life: task-4 is held by impl-1, blocked.
     const { board: last } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
     expect(row(last, "task-4")).toMatchObject({ holder: { mark: null, name: "impl-1" }, ring: { tone: "failed", barred: true } });
@@ -62,15 +61,11 @@ describe("a row's own fields", () => {
     expect(row(last, "task-8")).toMatchObject({ className: "tasks__row tasks__row--closed" });
   });
 
-  it("folds every label but the first behind their count", () => {
+  it("says every label, in the board's own order, whatever the list is narrowed to", () => {
     const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
     const task = present(taskByKey(board, "task-4"), "task-4");
-    const more = (...labels: string[]) => taskRowViewOf({ ...task, head: { ...task.head, labels } }, board, NOW, PLAIN);
-    expect(more("ui").moreLabels).toBeNull();
-    expect(more("ui", "bug").moreLabels).toEqual({ text: "+1", label: "1 more label: bug", names: ["bug"] });
-    const five = more("a", "b", "c", "d", "e");
-    expect(five.moreLabels).toMatchObject({ text: "+4", names: ["b", "c", "d", "e"] });
-    expect(five.labels.filter((label) => label.className.includes("tasks__row-label--more")).map((label) => label.name)).toEqual(["b", "c", "d", "e"]);
+    const labels = ["ui", "bug", "docs", "api", "mcp"];
+    expect(taskRowViewOf({ ...task, head: { ...task.head, labels } }, board, NOW, { ...PLAIN, query: { ...NOT_NARROWED, label: "docs" } }).labels).toEqual(labels);
   });
 });
 

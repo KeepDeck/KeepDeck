@@ -33,7 +33,6 @@ import {
 import type { ShownTeam } from "./teamOnScreen";
 import { NOT_NARROWED, type Narrowing } from "./queryView";
 import { IDLE, rowGrip, type DragState } from "./rowDrag";
-import type { TaskRowView } from "./taskRowView";
 import { BOARD_ORDER } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -369,18 +368,6 @@ describe("what a heading says of its group", () => {
       expect(listOf(at, { query }).find((item) => item.key === `head:${status}`)).toMatchObject({ count: `1 / ${at.board.teams["team-1"]?.counts[status]}` });
       expect(ids(listOf(at, { query, folded: new Set([status]) }))).toEqual([]);
     });
-  });
-
-  it("puts the label the list is narrowed to first on its row, and on the row in flight", () => {
-    const query = { label: "fr", assignee: null, found: null };
-    const names = (line: TaskRowView | undefined) => line?.labels.map((label) => label.name);
-    const others = ["fr", "de", "es", "i18n", "it"];
-    const { tasks, board } = last();
-    const wide = tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["de", "es", "fr", "i18n", "it"] } } : task));
-    const held = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(wide.map((task) => [task.head.uid, task])) } };
-    expect(names(rowIn(listOf({ tasks: wide, board: held }, { query }), "task-4").line)).toEqual(others);
-    const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
-    expect(names(rowInFlightOf(drag, held, API, NOW, query)?.line)).toEqual(others);
   });
 
   it("says what waits on a blocker while the group is folded, and of open work alone", () => {

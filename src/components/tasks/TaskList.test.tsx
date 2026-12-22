@@ -97,7 +97,7 @@ describe("TaskList", () => {
     const tasks = Object.values(board.tasks).filter((task) => ["task-1", "task-6"].includes(task.head.id));
     const drawnBy = (shown: typeof teams) => drawn({ tasks: tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), board }, {}, null, shown);
     drawnBy(teams);
-    const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-team")];
+    const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-labels > .tasks__row-team:first-child")];
     expect(new Set(names.map((name) => name.textContent))).toEqual(new Set(teams.map((team) => team.name)));
     drawnBy(teams.slice(0, 1));
     expect(host.querySelector(".tasks__row-team")).toBeNull();
@@ -121,7 +121,7 @@ describe("TaskList", () => {
     expect(onFold).toHaveBeenCalledWith("todo");
   });
 
-  it("a sign that folds many blockers opens its row's own task on them, and lists every one in its box, each opened by its own press; the label says its whole word in its tip", () => {
+  it("a sign that folds many blockers opens its row's own task on them, and lists every one in its box, each opened by its own press", () => {
     const { tasks, board } = waiting();
     // task-2 as if both tasks of the board held it.
     const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, openBlockers: ["task-1", "task-2"] } } : task));
@@ -147,21 +147,33 @@ describe("TaskList", () => {
     act(() => rows[1].click());
     expect(onOpen).toHaveBeenLastCalledWith("task-2");
     expect(document.querySelector(".kd-tip")).toBeNull();
-    expect(host.querySelector(".tasks__row-label")?.getAttribute("title")).toBe("docs");
   });
 
-  it("the row in flight says what the row does: its labels, cut with an ellipsis, and its signs' words", () => {
+  it("says every label of a row, each a control that filters by it, and the row in flight says the same as a picture", () => {
     const { tasks, board } = waiting();
-    const held = present(tasks.find((task) => task.head.id === "task-2"), "task-2");
-    const line = taskRowViewOf({ ...held, head: { ...held.head, labels: ["docs"] } }, board, 100_000, PLAIN);
+    const labels = ["docs", "ui", "bug", "a-label-longer-than-the-rest"];
+    const many = tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, labels } } : task));
+    const onLabel = vi.fn();
+    drawn({ tasks: many, board }, { onLabel });
+    const row = present(host.querySelector('[data-item-focus="task-2"]')?.closest(".tasks__row"), "task-2's row");
+    const drawnLabels = [...row.querySelectorAll<HTMLButtonElement>("button.tasks__row-label")];
+    expect(drawnLabels.map((label) => [label.textContent, label.getAttribute("aria-label")])).toEqual(labels.map((name) => [name, `Filter by label ${name}`]));
+    act(() => drawnLabels[2].click());
+    expect(onLabel).toHaveBeenCalledExactlyOnceWith("bug");
+    const line = taskRowViewOf(present(many.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
     act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
-    expect(host.querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
-    expect(host.querySelector(".tasks__row-label .kd-one-line")?.textContent).toBe("docs");
+    expect([...host.querySelectorAll(".tasks__row-label")].map((label) => label.textContent)).toEqual(labels);
+    expect(host.querySelector(".tasks__row-signs")?.textContent).toBe("waits on task-1");
     expect(host.querySelector("button")).toBeNull();
-    // On the list's own row alike, where they are controls.
-    drawn(waiting());
-    expect(host.querySelector("button.tasks__row-label .kd-one-line")?.textContent).toBe("docs");
-    expect(host.querySelector("button.tasks__row-label")?.getAttribute("aria-label")).toBe("Filter by label docs");
+  });
+
+  it("is picked up as the row whole, at the point it was gripped, wherever on it the press was", () => {
+    const onPress = vi.fn();
+    drawn(waiting(), { onPress });
+    const open = present(host.querySelector<HTMLButtonElement>('[data-item-focus="task-2"]'), "task-2's control");
+    present(open.closest(".tasks__row"), "task-2's row").getBoundingClientRect = () => new DOMRect(20, 100, 900, 55);
+    act(() => void open.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 700, clientY: 110 })));
+    expect(onPress).toHaveBeenCalledExactlyOnceWith(expect.anything(), "task-2", { width: 900, offsetX: 680, offsetY: 10 });
   });
 
   it("says what a row's age means in its tip, and in its name to a screen reader", () => {
@@ -175,24 +187,6 @@ describe("TaskList", () => {
     act(() => void age.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
     expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["To do for 2h", "moved by lead, Dec 4, 16:12"]);
-  });
-
-  it("folds the labels past the first behind their count, a menu that filters by each — and only a picture on the row in flight", () => {
-    const { tasks, board } = waiting();
-    const many = tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, labels: ["docs", "ui", "bug"] } } : task));
-    const onLabel = vi.fn();
-    drawn({ tasks: many, board }, { onLabel });
-    const more = present(host.querySelector<HTMLButtonElement>(".tasks__row-more button"), "the labels' count");
-    expect([more.textContent, more.getAttribute("aria-label")]).toEqual(["+2", "2 more labels: ui, bug"]);
-    act(() => more.click());
-    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-    expect(items.map((item) => item.textContent)).toEqual(["ui", "bug"]);
-    act(() => items[1].click());
-    expect(onLabel).toHaveBeenCalledExactlyOnceWith("bug");
-    const line = taskRowViewOf(present(many.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
-    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
-    expect(host.querySelector(".tasks__row-more")?.textContent).toBe("+2");
-    expect(host.querySelector("button")).toBeNull();
   });
 
   it("names its group to a drop from the pinned heading as the group does, and keeps it the pointer's alone", () => {

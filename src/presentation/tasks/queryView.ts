@@ -84,13 +84,6 @@ export function newestFirst(a: { updated: number; id: string }, b: { updated: nu
   return b.updated - a.updated || a.id.localeCompare(b.id);
 }
 
-/** A task's labels as its row shows them: the one the list is narrowed to
- * first, where a narrow row still shows it. */
-export function labelsUnder(labels: readonly string[], query: Narrowing): readonly string[] {
-  const { label } = query;
-  return label === null || !labels.includes(label) ? labels : [label, ...labels.filter((other) => other !== label)];
-}
-
 /** The query without each filter that hides `task`, just made; `found`:
  * whether the search finds it for `text`, null for no answer. A text typed
  * since is not the one answered, and stays. */
@@ -142,8 +135,6 @@ export const QUERY_WORDS = {
   /** The chip of the one whose tasks are shown, and its name. */
   assigneeChip: (who: string) => `assignee: ${who} ✕`,
   clearAssignee: (who: string) => `assignee: ${who}, show everyone's`,
-  /** The labels a narrow row folds, behind their count. */
-  moreLabels: (labels: readonly string[]) => `${labels.length} more ${labels.length === 1 ? "label" : "labels"}: ${labels.join(", ")}`,
   /** A label on a row, a press of which narrows the view to it. */
   pickLabel: (label: string) => `Filter by label ${label}`,
 } as const;

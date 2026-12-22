@@ -1,6 +1,5 @@
 import { useId, type PointerEvent as ReactPointerEvent } from "react";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
-import { MenuButton } from "@keepdeck/ui-kit/MenuButton";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
@@ -160,9 +159,9 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
         ) : item.kind === "work" ? (
           <WorkHeading work={item} className={listWorkDropClassName(item, drag, hover)} onOpen={onOpen} {...dropTarget(item.status)} />
         ) : (
-          // The house row (the artifacts dialog's): the row's own control
-          // opens it, and its labels and blockers are controls BESIDE it —
-          // never a button inside a button, never one laid under another.
+          // The row's own control takes a press anywhere on it (tasks.css);
+          // its labels and blockers are controls beside it, over its ground —
+          // never a button inside a button.
           <div
             className={listRowClassName(item, drag, hover)}
             {...dropTarget(item.status)}
@@ -174,7 +173,7 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
                 onPointerDown: (event) => {
                   // The ghost is the row whole: measured from the row, not
                   // from its open control.
-                  const row = event.currentTarget.parentElement ?? event.currentTarget;
+                  const row = event.currentTarget.closest(".tasks__row") ?? event.currentTarget;
                   onPress(event.nativeEvent, item.line.id, rowGrip(row.getBoundingClientRect(), event.clientX, event.clientY));
                 },
                 onClick: () => onSelect(item.line.id),
@@ -281,8 +280,9 @@ function WorkHeading({
 }
 
 /**
- * What a row shows, in its columns: priority, status, id, title, labels,
- * what holds it, who has it, how long it has stood in its status. The list draws it
+ * What a row shows: priority, status, id, title and every label, then what
+ * holds it, how far its tasks have come, who has it and how long it has
+ * stood in its status. The list draws it
  * with its labels and blockers as controls; the drag's ghost draws the
  * same line as a picture (no handlers) — the row in flight IS the row.
  */
@@ -314,14 +314,13 @@ export function TaskRowLine({
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
-      {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
       {line.epic && <EpicChip text={line.epic.chip} />}
       <span className="tasks__row-text">
         <span className="tasks__row-title" dir="auto">
           {line.found?.title ? <Marked pieces={line.found.title} /> : line.title}
         </span>
         {line.found?.text && (
-          <span className="tasks__row-found kd-one-line">
+          <span className="tasks__row-found">
             <span className="tasks__row-place">{line.found.text.place}</span> <bdi><Marked pieces={line.found.text.pieces} /></bdi>
           </span>
         )}
@@ -330,60 +329,51 @@ export function TaskRowLine({
   );
   return (
     <>
-      {open ? (
-        <button
-          type="button"
-          className="tasks__row-open"
-          data-item-focus={line.id}
-          aria-pressed={open.pressed}
-          onPointerDown={open.onPointerDown}
-          onClick={open.onClick}
-        >
-          {head}
-        </button>
-      ) : (
-        <span className="tasks__row-open">{head}</span>
-      )}
-      {line.labels.length > 0 && (
-        <span className="tasks__row-labels">
-          {line.labels.map(({ name, className }) =>
-            onLabel ? (
-              <button key={name} type="button" tabIndex={tabIndex} className={className} title={name} aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
-                <span className="kd-one-line">{name}</span>
+      <span className="tasks__row-main">
+        {open ? (
+          <button
+            type="button"
+            className="tasks__row-open"
+            data-item-focus={line.id}
+            aria-pressed={open.pressed}
+            onPointerDown={open.onPointerDown}
+            onClick={open.onClick}
+          >
+            {head}
+          </button>
+        ) : (
+          <span className="tasks__row-open">{head}</span>
+        )}
+        {(line.team !== null || line.labels.length > 0) && (
+          <span className="tasks__row-labels">
+            {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
+            {line.labels.map((name) =>
+              onLabel ? (
+                <button key={name} type="button" tabIndex={tabIndex} className="kd-tag tasks__row-label" aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
+                  {name}
+                </button>
+              ) : (
+                <span key={name} className="kd-tag tasks__row-label">
+                  {name}
+                </span>
+              ),
+            )}
+          </span>
+        )}
+      </span>
+      {sign && (
+        <span className="tasks__row-control tasks__row-signs">
+          {onOpen ? (
+            <Tooltip hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+              <button type="button" tabIndex={tabIndex} className="kd-tag kd-tag--outline tasks__tag--blocking" aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
+                {sign.text}
               </button>
-            ) : (
-              <span key={name} className={className}>
-                <span className="kd-one-line">{name}</span>
-              </span>
-            ),
+            </Tooltip>
+          ) : (
+            <span className="kd-tag kd-tag--outline tasks__tag--blocking">{sign.text}</span>
           )}
         </span>
       )}
-      {line.moreLabels &&
-        (onLabel ? (
-          <MenuButton
-            className="tasks__row-control tasks__row-more"
-            ariaLabel={line.moreLabels.label}
-            title={line.moreLabels.label}
-            size="sm"
-            untabbed={covered}
-            actions={line.moreLabels.names.map((name) => ({ id: name, label: name, onSelect: () => onLabel(name) }))}
-          >
-            {line.moreLabels.text}
-          </MenuButton>
-        ) : (
-          <span className="kd-tag tasks__row-control tasks__row-more">{line.moreLabels.text}</span>
-        ))}
-      {sign &&
-        (onOpen ? (
-          <Tooltip className="tasks__row-control" hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
-            <button type="button" tabIndex={tabIndex} className="kd-tag kd-tag--outline tasks__tag--blocking" aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
-              {sign.text}
-            </button>
-          </Tooltip>
-        ) : (
-          <span className="kd-tag kd-tag--outline tasks__tag--blocking tasks__row-control">{sign.text}</span>
-        ))}
       {line.epic && (
         <span className="tasks__epic-progress" {...pictureProps(line.epic.label)}>
           <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className="tasks__epic-bar" />

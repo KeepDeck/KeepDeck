@@ -143,20 +143,43 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(readStyles("tasks.css"), ".tasks__row .kd-tag")["line-height"]).toBe("calc(var(--tasks-row-line) - 2px)");
   });
 
-  it("a row's own control keeps the width its title is read in, and the labels alone give way to it", () => {
+  it("the labels stand beside the title while they fit and else on lines of their own under it, where the title starts", () => {
     const css = readStyles("tasks.css");
-    expect(ruleBody(css, ".tasks")["--tasks-row-open"]).toBe("min(450px, 100% - 420px)");
-    expect(ruleBody(css, ".tasks__row-open")["min-width"]).toBe("var(--tasks-row-open)");
-    // Every box down to the label's words shrinks (they are .kd-one-line).
-    for (const [rule, shrinks] of [[".tasks__row-labels", "0 100000 auto"], [".tasks__row-label", "0 1 auto"]]) {
-      const { flex, "min-width": min } = ruleBody(css, rule);
-      expect([flex, min], rule).toEqual([shrinks, "0"]);
-    }
-    expect(ruleBody(css, ".tasks__row-labels").overflow).toBe("hidden");
-    // What holds the task stands whole; who has it gives way after the labels.
-    expect(ruleBody(css, ".tasks__row-control").flex).toBe("none");
-    expect(ruleBody(css, ".tasks__row-who").flex).toBe("0 1 auto");
-    expect(ruleBody(css, ".tasks__link-open > .tasks__row-who")["max-width"]).toBe("33%");
+    const main = ruleBody(css, ".tasks__row-main");
+    expect([main["flex-wrap"], main["min-width"], main["padding-left"]]).toEqual(["wrap", "0", "var(--tasks-row-text)"]);
+    const open = ruleBody(css, ".tasks__row-open");
+    expect([open.flex, open["min-width"], open["margin-left"]]).toEqual(["1 1 auto", "0", "calc(-1 * var(--tasks-row-text))"]);
+    // The title starts after the priority, the ring, the key and the gaps after each.
+    const px = (rule: string, name: string) => ruleBody(css, rule)[name];
+    expect(ruleBody(css, ".tasks")["--tasks-row-text"]).toBe(`calc(${px(".tasks__row-mark", "width")} + 12px + var(--tasks-row-key) + 3 * ${px(".tasks__row-open", "gap")})`);
+    expect(ruleBody(css, ".tasks__row .tasks__row-id")["min-width"]).toBe("var(--tasks-row-key)");
+  });
+
+  it("nothing in a row is cut or wider than it: a long label, sign, name and excerpt wrap", () => {
+    const css = readStyles("tasks.css");
+    for (const part of [".tasks__row > .tasks__row-who", ".tasks__row-found", ".tasks__row-team"]) expect(ruleBody(css, part)["overflow-wrap"], part).toBe("anywhere");
+    expect(css).toMatch(/\.tasks__row-label,\s*\.tasks__row-signs \.kd-tag \{[^}]*max-width: 100%;[^}]*white-space: normal;\s*overflow-wrap: anywhere;/);
+    expect(ruleBody(css, ".tasks__row > .tasks__row-who")["white-space"]).toBe("normal");
+    // The excerpt is as wide as its title and moves no label.
+    const found = ruleBody(css, ".tasks__row-found");
+    expect([found.width, found["min-width"]]).toEqual(["0", "100%"]);
+  });
+
+  it("what stands beside the title keeps a column in a list of 900px, asked of the list and not the window, for the row in flight too", () => {
+    const css = readStyles("tasks.css");
+    expect(css).toMatch(/\.tasks__list-item,\s*\.tasks__ghost \{\s*container: tasks-row \/ inline-size;/);
+    const wide = css.slice(css.indexOf("@container tasks-row (min-width: 900px)"));
+    expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 160px 96px 98px 30px;/);
+    // By its own column, so one that is not there leaves the others where they stand.
+    for (const [part, column] of [["row-signs", 2], ["epic-progress", 3], ["row-who", 4], ["row-age", 5]] as const) expect(wide).toMatch(new RegExp(`\\.tasks__row > \\.tasks__${part} \\{\\s*grid-column: ${column};`));
+  });
+
+  it("a press anywhere on the row is its own control's, but on what is a control or has a tip", () => {
+    const css = readStyles("tasks.css");
+    expect(css).toMatch(/button\.tasks__row-open::after \{[^}]*position: absolute;\s*inset: 0;/);
+    expect([ruleBody(css, ".tasks__row").position, ruleBody(css, ".tasks__row-open").position]).toEqual(["relative", undefined]);
+    const above = css.match(/([^{}]*)\{\s*position: relative;\s*\}/)?.[1] ?? "";
+    for (const part of [".tasks__row-label", ".tasks__row-signs", ".tasks__epic-progress", ".tasks__row-who--none", ".team-dot", ".tasks__row-age"]) expect(above).toContain(part);
   });
 
   it("a closed row says everything in the quiet ink, never fainter than a person can read, and a shade brighter on a lighter ground", () => {
@@ -168,19 +191,6 @@ describe("Tasks text never widens its box", () => {
     // The id and the age wear it on every row, and the priority's bars on a closed one.
     expect([ruleBody(css, ".tasks__row-id").color, ruleBody(css, ".tasks__row-age").color]).toEqual(["var(--tasks-row-quiet, var(--kd-text-3))", "var(--tasks-row-quiet)"]);
     expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");
-  });
-
-  it("a narrow row folds the labels past the first and shows their count, a wide one all of them", () => {
-    const css = readStyles("tasks.css");
-    expect(css).toMatch(/\.tasks__row-more,\s*\.kd-tag\.tasks__row-more \{\s*display: none;/);
-    expect(css).toMatch(/@container tasks-row \(max-width: 1100px\) \{\s*\.tasks__row-label--more \{\s*display: none;\s*\}\s*\.tasks__row-more,\s*\.kd-tag\.tasks__row-more \{\s*display: inline-flex;/);
-  });
-
-  it("a row too narrow for the team's column has the name under the title, in the title's own", () => {
-    const css = readStyles("tasks.css");
-    const narrow = css.slice(css.indexOf("@container tasks-row (max-width: 900px)"));
-    expect(narrow).toMatch(/^@container tasks-row \(max-width: 900px\) \{\s*\.tasks__row-open:has\(> \.tasks__row-team\) \{\s*display: grid;/);
-    expect(narrow).toMatch(/\.tasks__row-team \{\s*grid-area: 2 \/ -2 \/ 3 \/ -1;/);
   });
 
   it("what is picked in the card and the form is read whole, the arrow and an epic's × at its first line", () => {

@@ -8,12 +8,11 @@
      stands beside it. */
   --tasks-row-pad: 7px;
   --tasks-row-line: 18px;
-  /* What the row's own control keeps whatever stands beside it, so its
-     title is always read in words. In a list too narrow for both (the
-     window at its least) it leaves the 420px that the labels' count, two
-     blockers' signs, the assignee and the age take: the row is never wider
-     than the list. */
-  --tasks-row-open: min(450px, 100% - 420px);
+  /* Where a row's title starts, from its key's width: after the priority
+     (13px), the ring (12px), the key and a gap (10px) after each. The labels
+     under it start there too. */
+  --tasks-row-key: 67px;
+  --tasks-row-text: calc(13px + 12px + var(--tasks-row-key) + 3 * 10px);
   /* The open task's card: what the dialog's head ends before. */
   --tasks-card: 440px;
   /* The open task floats over the dialog (.tasks__detail). */
@@ -561,17 +560,19 @@ button.tasks__work:hover .tasks__work-title {
   font-variant-numeric: tabular-nums;
 }
 
-/* A task in one line, in columns: priority, status, id, title, labels,
-   what holds it, who has it, how long it has stood there. The row is not a
-   button — its labels and blockers are controls — so its open control
-   lies under the rest, spanning it. */
-/* A row is one line while its title is, and grows a line for each line
-   the title wraps to — the whole title, never cut (the windowed list
-   measures each row). Everything beside the title stands on its FIRST
-   line: one line height (18px) for every part, tops aligned. */
-.tasks__row {
-  /* Named, so the rule below answers to the row, the one in flight too. */
+/* What the row is as wide as, in the list and in flight: its columns are the
+   list's own, whatever the window. */
+.tasks__list-item,
+.tasks__ghost {
   container: tasks-row / inline-size;
+}
+
+/* A task: priority, status, id, title and labels, then what holds it, how far
+   its own tasks have come, who has it, how long it has stood there. Nothing in
+   it is cut: the title and what else is long wrap, and the row grows (the
+   windowed list measures each). What stands beside a wrapped title stands on
+   its FIRST line: one line height (18px) for every part, tops aligned. */
+.tasks__row {
   /* The ink of what a row says quietly: its id and age, and all of a closed
      one. A shade brighter where the ground is lighter — under the pointer,
      and on the open row — to be read there as well. */
@@ -607,15 +608,27 @@ button.tasks__work:hover .tasks__work-title {
   box-shadow: inset 2px 0 0 var(--kd-text-3);
 }
 
-/* The row's own control: priority, status, id and title — the part a
-   press opens. Its labels and blockers stand beside it as controls of their
-   own (the house row: the artifacts dialog's). */
-.tasks__row-open {
+/* The title and the labels: beside it while all of them fit, else all on
+   lines of their own under it. */
+.tasks__row-main {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 10px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding-left: var(--tasks-row-text);
+}
+
+/* The row's own control: priority, status, id and title. */
+.tasks__row-open {
+  display: flex;
+  flex: 1 1 auto;
   align-items: flex-start;
   gap: 10px;
-  min-width: var(--tasks-row-open);
+  min-width: 0;
+  margin-left: calc(-1 * var(--tasks-row-text));
   padding: 0;
   border: 0;
   background: transparent;
@@ -625,12 +638,29 @@ button.tasks__work:hover .tasks__work-title {
   cursor: pointer;
 }
 
+/* It takes a press anywhere on the row… */
+button.tasks__row-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+/* …but on what is a control or has a tip of its own. */
+.tasks__row-label,
+.tasks__row-signs,
+.tasks__row > .tasks__epic-progress,
+.tasks__row > .tasks__row-who--none,
+.tasks__row > .tasks__row-who > .team-dot,
+.tasks__row > .tasks__row-age {
+  position: relative;
+}
+
 .tasks__row-open:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
 
-/* What holds the task, beside the row's control: held to its size. */
+/* What stands beside the title: held to its size. */
 .tasks__row-control {
   flex: none;
 }
@@ -641,20 +671,22 @@ button.tasks__work:hover .tasks__work-title {
   pointer-events: none;
 }
 
-/* The labels: as wide as their words while the row has the room. Past
-   that they alone give way — each shrinks to one line and an ellipsis —
-   and stay in their own box, never under the sign beside them. */
 .tasks__row-labels {
   display: flex;
-  flex: 0 100000 auto;
-  gap: 10px;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   min-width: 0;
-  overflow: hidden;
 }
 
-.tasks__row-label {
-  flex: 0 1 auto;
-  min-width: 0;
+/* One longer than its place wraps. */
+.tasks__row-label,
+.tasks__row-signs .kd-tag {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .tasks__row-label:focus-visible {
@@ -662,33 +694,12 @@ button.tasks__work:hover .tasks__work-title {
   outline-offset: -1px;
 }
 
-/* The labels a narrow row folds, behind their count: the tag's look on the
-   menu's button. */
-.tasks__row-more,
-.kd-tag.tasks__row-more {
-  display: none;
-}
-
-.tasks__row-more > .kd-btn {
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: var(--kd-radius-mark);
-  background-color: var(--kd-selected);
-  color: var(--kd-text-2);
-  line-height: calc(var(--tasks-row-line) - 2px);
-}
-
-/* One width for all of them, of the row and not the window: the row in
-   flight folds as the row did. */
-@container tasks-row (max-width: 1100px) {
-  .tasks__row-label--more {
-    display: none;
-  }
-
-  .tasks__row-more,
-  .kd-tag.tasks__row-more {
-    display: inline-flex;
-  }
+/* What holds the task. */
+.tasks__row-signs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 160px;
 }
 
 .tasks__row-mark {
@@ -710,34 +721,18 @@ button.tasks__work:hover .tasks__work-title {
   font-variant-numeric: tabular-nums;
 }
 
-/* Whose the task is, where the list has several teams: a column of its own
-   width, so the titles beside it start on one line. The name is whole, on as
-   many lines as it takes. */
-.tasks__row-team {
-  flex: none;
-  width: 120px;
-  overflow-wrap: anywhere;
-  color: var(--tasks-row-quiet, var(--kd-text-3));
-  font-size: var(--kd-font-small);
+/* In a row the key's column is as wide as the title's start counts it. */
+.tasks__row .tasks__row-id {
+  min-width: var(--tasks-row-key);
 }
 
-/* A row with no room for that column gives it to the title: the name stands
-   under it, in the last column, which is the title's own. */
-@container tasks-row (max-width: 900px) {
-  .tasks__row-open:has(> .tasks__row-team) {
-    display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr);
-    row-gap: 0;
-  }
-
-  .tasks__row-open:has(> .tasks__row-team):has(> .tasks__epic-chip) {
-    grid-template-columns: auto auto auto auto minmax(0, 1fr);
-  }
-
-  .tasks__row-team {
-    grid-area: 2 / -2 / 3 / -1;
-    width: auto;
-  }
+/* Whose the task is, where the list has several teams: a word before its
+   labels, none of them. */
+.tasks__row-team {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--tasks-row-quiet);
+  font-size: var(--kd-font-small);
 }
 
 .tasks__row-title,
@@ -751,9 +746,13 @@ button.tasks__work:hover .tasks__work-title {
   display: block;
 }
 
-/* Where a search found the task, when its title does not say: under it. */
+/* Where a search found the task, when its title does not say: under it, in
+   the title's own width — it moves no label. */
 .tasks__row-found {
   display: block;
+  width: 0;
+  min-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
 }
@@ -769,13 +768,19 @@ button.tasks__work:hover .tasks__work-title {
   height: 18px;
 }
 
-/* Who has it, on one line (.kd-one-line). It gives way only once the
-   labels have given all they had: their shrink is 100000 to its 1, so
-   while they still stand it loses less than a drawn fraction of a pixel. */
+/* Who has it. */
 .tasks__row-who {
-  flex: 0 1 auto;
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
+}
+
+/* In a row the name is whole, on as many lines as it takes. */
+.tasks__row > .tasks__row-who {
+  flex: none;
+  max-width: 98px;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* Their agent's dot, in the line of the name. A list of them rests: twenty
@@ -808,6 +813,36 @@ button.tasks__work:hover .tasks__work-title {
   color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
+}
+
+/* In a list this wide each part keeps its column, there or not, so they
+   stand under one another. In a narrower one each is as wide as it is, and
+   the title has the rest. */
+@container tasks-row (min-width: 900px) {
+  .tasks__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 160px 96px 98px 30px;
+  }
+
+  .tasks__row > .tasks__row-signs {
+    grid-column: 2;
+  }
+
+  .tasks__row > .tasks__epic-progress {
+    grid-column: 3;
+  }
+
+  .tasks__row > .tasks__row-who {
+    grid-column: 4;
+  }
+
+  .tasks__row > .tasks__row-age {
+    grid-column: 5;
+  }
+
+  .tasks__row > * {
+    grid-row: 1;
+  }
 }
 
 /* A tag in a row — a label, a blocker, the epic's chip — is the line's
@@ -986,16 +1021,12 @@ button.tasks__work:hover .tasks__work-title {
 .tasks__row--closed .tasks__row-who,
 .tasks__row--closed .tasks__epic-progress,
 .tasks__row--closed .tasks__epic-chip,
-.tasks__row--closed .tasks__row-label,
-.tasks__row--closed .kd-tag.tasks__row-more,
-.tasks__row--closed .tasks__row-more > .kd-btn {
+.tasks__row--closed .tasks__row-label {
   color: var(--tasks-row-quiet);
 }
 
 .tasks__row--closed .tasks__epic-chip,
-.tasks__row--closed .tasks__row-label,
-.tasks__row--closed .kd-tag.tasks__row-more,
-.tasks__row--closed .tasks__row-more > .kd-btn {
+.tasks__row--closed .tasks__row-label {
   border: 1px solid var(--kd-seam);
   background-color: transparent;
 }

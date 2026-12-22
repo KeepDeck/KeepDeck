@@ -10,7 +10,7 @@ import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
 import type { LinkKind } from "./linksView";
 import { placeWords } from "./foundView";
-import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
+import type { Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
@@ -45,10 +45,7 @@ export interface TaskRowView {
    * list and in flight. */
   className: string;
   /** The task's labels, as words — no colour: colour is state. */
-  labels: readonly RowLabel[];
-  /** All of them but the first, behind their count where the row is narrow;
-   * null with one label or none. */
-  moreLabels: MoreLabels | null;
+  labels: readonly string[];
   holder: HolderView;
   /** The role whose agent's dot stands before that name, or null. */
   agent: string | null;
@@ -68,21 +65,6 @@ export interface RowFound {
   /** For a task its title does not say why it is here: where the words are,
    * and what stands around them. */
   text: { place: string; pieces: readonly MatchPiece[] } | null;
-}
-
-export interface RowLabel {
-  name: string;
-  /** All but the first leave a narrow row (tasks.css): a fixed number, so
-   * the count in their place is true. */
-  className: string;
-}
-
-export interface MoreLabels {
-  /** `+2`. */
-  text: string;
-  /** `2 more labels: codex, usage`. */
-  label: string;
-  names: readonly string[];
 }
 
 /** What a list says to its rows beyond the task and its board. */
@@ -222,8 +204,6 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
-  const labels = labelsUnder(task.labels, query);
-  const more = labels.slice(1);
   const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {
     id: task.id,
@@ -233,8 +213,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),
     className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
-    labels: labels.map((name, at) => ({ name, className: at === 0 ? "kd-tag tasks__row-label" : "kd-tag tasks__row-label tasks__row-label--more" })),
-    moreLabels: more.length === 0 ? null : { text: `+${more.length}`, label: QUERY_WORDS.moreLabels(more), names: more },
+    labels: task.labels,
     holder: holderOf(task.assignee, board.facts.person),
     agent: agentOn(task, board.facts),
     age: taskAgeWords(task, lastMoves, now),
