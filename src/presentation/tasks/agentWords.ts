@@ -153,6 +153,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         id: "The task id (task-N)",
         kind: "log (default) | comments | briefs",
         field: "For the log: only changes of this field (status, assignee, body, …)",
+        after: "For the comments: only those after this one, by its number n — what you have read already stays out",
       },
     },
     since: {
@@ -210,6 +211,8 @@ export const BAD_ARGUMENT = {
   noStatuses: (rules: Pick<ToolRules, "statuses" | "open">) => `name the statuses you want — one or several of ${rules.statuses.join(", ")} (closed work is ${closedOf(rules)})`,
   noQuery: "say what to find",
   notAPast: (kinds: readonly string[], sent: string) => `kind must be ${kinds.join(", ")}, not "${sent}"`,
+  afterWhat: (kind: string) => `after is for kind=comments, not for ${kind}`,
+  notACommentNumber: (sent: number) => `after must be a comment's number, not ${sent}`,
   notAMark: (sent: string) => `"${sent}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`,
   nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment",
 } as const;

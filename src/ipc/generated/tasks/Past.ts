@@ -3,4 +3,4 @@
 /**
  * Which part of a task's past is asked for.
  */
-export type Past = { "kind": "log", field: string | null, } | { "kind": "comments" } | { "kind": "briefs" };
+export type Past = { "kind": "log", field: string | null, } | { "kind": "comments", after?: number | null, } | { "kind": "briefs" };

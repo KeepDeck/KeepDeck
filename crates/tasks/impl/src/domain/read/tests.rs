@@ -177,11 +177,24 @@ fn a_task_s_past_is_read_one_part_at_a_time_and_its_log_by_a_field() {
     );
     let TaskPast::Log { log, more, .. } = read(Past::Log { field: None }) else { panic!("a log") };
     assert_eq!((log.len(), more), (3, More { comments: 1, history: 3, brief_versions: 1 }));
-    let TaskPast::Comments { comments, .. } = read(Past::Comments) else { panic!("comments") };
+    let TaskPast::Comments { comments, .. } = read(Past::Comments { after: None }) else { panic!("comments") };
     assert_eq!(comments.len(), 1, "a closed task's thread is read here");
+    assert_eq!(serde_json::from_value::<Past>(serde_json::json!({ "kind": "comments" })).unwrap(), Past::Comments { after: None }, "asked with no mark: the whole thread");
     assert_eq!(read(Past::Briefs), TaskPast::Briefs { id: "task-1".into(), current: 2, briefs: vec![TaskBrief { v: 1, body: "old".into() }], more });
-    assert_eq!(history(&b, &impl1(), "task-2", Past::Comments), Err(TaskRefusal::NotOnTeam.into()));
-    assert_eq!(history(&b, &impl1(), "task-9", Past::Comments), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+    assert_eq!(history(&b, &impl1(), "task-2", Past::Comments { after: None }), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(history(&b, &impl1(), "task-9", Past::Comments { after: None }), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+}
+
+#[test]
+fn a_thread_is_read_from_a_comment_on_and_still_counted_whole() {
+    let b = board(vec![Task { comments: vec![comment(1, 10), comment(2, 20), comment(4, 40)], ..task("task-1") }], vec![]);
+    let after = |after| match history(&b, &impl1(), "task-1", Past::Comments { after: Some(after) }).unwrap() {
+        TaskPast::Comments { comments, more, .. } => (comments.iter().map(|comment| comment.n).collect::<Vec<_>>(), more.comments),
+        _ => panic!("comments"),
+    };
+    assert_eq!(after(0), (vec![1, 2, 4], 3));
+    assert_eq!(after(1), (vec![2, 4], 3), "the one named is not read again");
+    assert_eq!(after(4), (vec![], 3));
 }
 
 #[test]

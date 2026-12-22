@@ -355,7 +355,12 @@ pub enum Past {
     /// The change log, or only the changes of one field of it — named as
     /// the log spells it.
     Log { field: Option<String> },
-    Comments,
+    /// Its thread, or only the comments numbered after `after`.
+    Comments {
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        after: Option<u32>,
+    },
     /// Its earlier briefs, beside the number of the current one.
     Briefs,
 }
@@ -382,7 +387,10 @@ pub fn history(board: &Board, actor: &Actor, id: &str, past: Past) -> Result<Tas
             let log = task.log.iter().filter(|entry| field.is_none_or(|field| entry.field == field)).cloned().collect();
             TaskPast::Log { id, log, more }
         }
-        Past::Comments => TaskPast::Comments { id, comments: task.comments.clone(), more },
+        Past::Comments { after } => {
+            let comments = task.comments.iter().filter(|comment| after.is_none_or(|after| comment.n > u64::from(after))).cloned().collect();
+            TaskPast::Comments { id, comments, more }
+        }
         Past::Briefs => TaskPast::Briefs { id, current: task.body_v, briefs: task.briefs.clone(), more },
     })
 }

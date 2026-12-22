@@ -13,7 +13,7 @@ import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import { OPEN_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
-import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
+import { BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
@@ -312,10 +312,15 @@ describe("the reads", () => {
     const past = setup({ read: () => ({ kind: "history", past: { kind: "log", id: "task-1", log: [], more } }) });
     expect(await past.run("task.history", { id: "task-1", field: "status" }, LEAD)).toEqual({ id: "task-1", log: [], more, rev: 7 });
     await past.run("task.history", { id: "task-1", kind: "comments" }, LEAD);
+    await past.run("task.history", { id: "task-1", kind: "comments", after: 3 }, LEAD);
     expect(past.calls.reads.map((one) => one.read)).toEqual([
       { kind: "history", id: "task-1", past: { kind: "log", field: "status" } },
-      { kind: "history", id: "task-1", past: { kind: "comments" } },
+      { kind: "history", id: "task-1", past: { kind: "comments", after: null } },
+      { kind: "history", id: "task-1", past: { kind: "comments", after: 3 } },
     ]);
+    for (const kind of ["log", "briefs"]) expect(await past.refused("task.history", { id: "task-1", kind, after: 3 }, LEAD)).toBe(BAD_ARGUMENT.afterWhat(kind));
+    for (const after of [-1, 1.5]) expect(await past.refused("task.history", { id: "task-1", kind: "comments", after }, LEAD)).toBe(BAD_ARGUMENT.notACommentNumber(after));
+    expect(past.calls.reads).toHaveLength(3);
     const brief = setup({ read: () => ({ kind: "brief", brief: { board: { todo: 1 }, waitingOnYou: [row] } }) });
     expect(await brief.run("task.brief", {}, LEAD)).toMatchObject({ board: { todo: 1 }, rev: 7 });
   });

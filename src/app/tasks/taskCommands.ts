@@ -179,6 +179,17 @@ function taskIdArg(args: CommandArgs): string {
   return value;
 }
 
+/** The comment a read of a task's thread starts after; null for the whole
+ * thread. Of another past than the thread it says nothing, so it is refused
+ * there. */
+function afterArg(args: CommandArgs, kind: (typeof HISTORY_KINDS)[number]): number | null {
+  const after = args.after;
+  if (typeof after !== "number") return null;
+  if (kind !== "comments") throw new Error(BAD_ARGUMENT.afterWhat(kind));
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error(BAD_ARGUMENT.notACommentNumber(after));
+  return after;
+}
+
 /** A read of the caller's own board; what it would not read, said in its
  * words. */
 async function read(deps: TaskCommandDeps, who: Caller, query: AgentRead): Promise<Answered<AgentAnswer>> {
@@ -421,13 +432,15 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "id", type: "string", required: true, description: WORDS.history.args.id },
       { name: "kind", type: "string", description: WORDS.history.args.kind },
       { name: "field", type: "string", description: WORDS.history.args.field },
+      { name: "after", type: "number", description: WORDS.history.args.after },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const kind = str(args, "kind") ?? "log";
       if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
       const id = taskIdArg(args);
-      const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : { kind };
+      const after = afterArg(args, kind);
+      const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : kind === "comments" ? { kind, after } : { kind };
       const done = await read(deps, who, { kind: "history", id, past });
       return answered(pastAnswer(answerOf(done, "history").past), done.rev);
     },
