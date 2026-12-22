@@ -77,7 +77,8 @@ const TRANSCRIPT = ".jsonl";
 
 /** A session's transcript lies in the folder of the project it was started
  * in, under its own id. One folder that cannot be listed says nothing of the
- * others. */
+ * others. A link is told as one, not as what it leads to: it is looked into
+ * like a folder or a file of its own. */
 async function transcripts(fs: Pick<PluginFs, "readDir">): Promise<SessionFiles> {
   const bySession = new Map<string, string[]>();
   let complete = true;
@@ -87,9 +88,9 @@ async function transcripts(fs: Pick<PluginFs, "readDir">): Promise<SessionFiles>
       return [];
     });
   for (const project of await list(CLAUDE_PROJECTS)) {
-    if (project.kind !== "dir") continue;
+    if (project.kind === "file") continue;
     for (const { kind, name, path } of await list(project.path)) {
-      if (kind !== "file" || !name.endsWith(TRANSCRIPT)) continue;
+      if (kind === "dir" || !name.endsWith(TRANSCRIPT)) continue;
       const id = name.slice(0, -TRANSCRIPT.length);
       bySession.set(id, [...(bySession.get(id) ?? []), path]);
     }

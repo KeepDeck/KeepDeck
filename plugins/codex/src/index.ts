@@ -33,7 +33,7 @@ import {
   normalizeCodexStatus,
   renderCodexMail,
 } from "./status";
-import { findRolloutById } from "./store";
+import { locateRollout } from "./store";
 import { codexTail } from "./tail";
 import {
   codexUsageWatches,
@@ -197,8 +197,8 @@ export function registerCodex(ctx: CodexPorts): void {
       tail: {
         watches: codexUsageWatches,
         // A subagent thread writes a rollout of its own; the parent's names
-        // it, and this is the same search a fork's source is found by.
-        locate: (threadId) => findRolloutById(ctx, threadId),
+        // it.
+        locate: (threadId) => locateRollout(ctx, threadId),
       },
       limits: {
         read: () => readCodexLimits(ctx.services.rpc),
