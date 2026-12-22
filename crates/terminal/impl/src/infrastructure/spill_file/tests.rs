@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill};
 use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
+use super::read::{full_at, geometry_at, Address, Source};
 use super::write::{attempt_through, measure, Attempt};
 use super::{
     block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
@@ -880,6 +881,86 @@ fn a_record_a_byte_longer_or_shorter_than_written_is_not_read() {
         let done = dir.read(written.job).read.expect("the restored record reads");
         assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
     }
+}
+
+/// `written`'s record read at `at` of the file at `path`: whole, giving its
+/// body, and by its geometry alone.
+fn read_at(path: &Path, at: Address, written: &Written) -> [Result<Option<Vec<u8>>, Error>; 2] {
+    let (geometry_len, job) = (written.file.geometry_len, written.job);
+    let opened = || Source::open(path).expect("the file opens");
+    let whole = full_at(opened(), at, geometry_len, job);
+    let geometry = geometry_at(opened(), at, geometry_len, job);
+    [
+        whole.map(|done| Some(done.loaded().as_bytes().to_vec())),
+        geometry.map(|_| None),
+    ]
+}
+
+fn assert_refused(told: [Result<Option<Vec<u8>>, Error>; 2], with: record::Error, why: &str) {
+    for told in told {
+        match told {
+            Err(Error::Record(error)) => assert_eq!(error, with, "{why}"),
+            other => panic!("{why}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_record_is_read_where_it_lies_among_others_in_one_file() {
+    let root = TemporaryDir::new();
+    let (first, second) = (reserve(102), reserve(103));
+    let mut dir = root.spill(first);
+    let first = write_record(&mut dir, emulator_with_packed_block(0), first);
+    let second = write_record(&mut dir, emulator_with_packed_block(1000), second);
+    assert_ne!(first.expected.as_bytes(), second.expected.as_bytes());
+    let mut together = fs::read(&first.file.path).expect("the first record");
+    together.extend(fs::read(&second.file.path).expect("the second record"));
+    let path = root.0.join("together");
+    fs::write(&path, &together).expect("both in one file");
+
+    let at_first = Address {
+        offset: 0,
+        len: first.descriptor.record_len,
+    };
+    let at_second = Address {
+        offset: at_first.len,
+        len: second.descriptor.record_len,
+    };
+    for (at, written) in [(at_first, &first), (at_second, &second)] {
+        let [whole, geometry] = read_at(&path, at, written);
+        let body = whole.expect("the record reads").expect("with its body");
+        assert_eq!(body, written.expected.as_bytes());
+        geometry.expect("its geometry reads");
+    }
+
+    let Address { offset, len } = at_second;
+    for (why, offset, len) in [
+        ("a byte short", offset, len - 1),
+        ("a byte long", offset, len + 1),
+        ("a byte past the end", offset + 1, len),
+        ("no such place", u64::MAX, len),
+    ] {
+        let told = read_at(&path, Address { offset, len }, &second);
+        assert_refused(told, record::Error::Size, why);
+    }
+    let told = read_at(&path, Address { offset: 0, len }, &second);
+    assert_refused(told, record::Error::WrongRecord, "another record's place");
+
+    // A body gone bad is refused by its sum, and its neighbour still reads.
+    *together.last_mut().expect("the second record's body") ^= 1;
+    fs::write(&path, &together).expect("corrupt the second record");
+    match read_at(&path, at_second, &second) {
+        [Err(Error::Record(record::Error::BodyCrc)), Ok(None)] => {}
+        other => panic!("the body alone is bad: {other:?}"),
+    }
+    let [whole, _] = read_at(&path, at_first, &first);
+    let body = whole.expect("the first record reads").expect("with its body");
+    assert_eq!(body, first.expected.as_bytes());
+
+    // The file cut short: the last record is refused before it is read.
+    together.pop();
+    fs::write(&path, &together).expect("cut the file short");
+    assert_refused(read_at(&path, at_second, &second), record::Error::Size, "the file cut");
 }
 
 /// A whole record's file, then a leftover, gone before its removal is asked
