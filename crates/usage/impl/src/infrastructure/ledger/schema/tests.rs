@@ -166,3 +166,26 @@ fn the_log_of_before_the_store_does_not_stand_in_its_way() {
     fs::write(dir.path().join("usage-history.2.jsonl.bak"), "{}").unwrap();
     assert!(prepare(&path_in(&dir), &no_prices(), 1, MADE).is_ok());
 }
+
+#[test]
+fn a_copy_is_made_only_where_there_is_none_of_ours() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    drop(seen(&path));
+    // What a restore put aside is none.
+    fs::write(dir.path().join("usage.sqlite.1.bak"), "put aside").unwrap();
+    assert_eq!(see_to_a_copy(&path), Ok(()));
+    let copy = dir.path().join("usage.sqlite.v4.bak");
+    assert_eq!((copies(&dir), compare(&path, &copy)), (vec!["usage.sqlite.1.bak".into(), "usage.sqlite.v4.bak".into()], Ok(None)));
+    // Any age will do, of an older schema too.
+    fs::rename(&copy, dir.path().join("usage.sqlite.v3.bak")).unwrap();
+    book(&mut open(&path), vec![call("a", AT, 1.0)]);
+    assert_eq!(see_to_a_copy(&path), Ok(()));
+    assert_eq!(copies(&dir), ["usage.sqlite.1.bak", "usage.sqlite.v3.bak"]);
+}
+
+#[test]
+fn a_copy_that_cannot_be_made_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(see_to_a_copy(&path_in(&dir)), Err(NoBackup::Refused { .. })), "there is no store");
+}

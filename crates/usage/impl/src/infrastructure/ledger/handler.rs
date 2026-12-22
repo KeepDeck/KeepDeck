@@ -151,6 +151,16 @@ impl Effects<Effect, Event> for Handler {
                     }
                 });
             }
+            Effect::KeepCopy { ticket } => {
+                let died = NoBackup::Refused { why: "the work died".into() };
+                self.spawn(events, Some("copying"), Event::Copied { ticket, kept: Err(died) }, move |held| {
+                    let kept = schema::see_to_a_copy(&held.path);
+                    if let Err(why) = &kept {
+                        log::warn!(target: LOG, "there is no good copy of the store, so old usage gets no teams in this run: {why:?}");
+                    }
+                    Event::Copied { ticket, kept }
+                });
+            }
             Effect::ReadFrom { ask, at } => {
                 self.replies.complete(ask, at);
             }

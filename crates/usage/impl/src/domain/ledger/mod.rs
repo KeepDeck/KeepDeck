@@ -26,6 +26,9 @@
 //!   aside as it came, where that is possible — unless the facts then say
 //!   that its write had landed.
 //! - A FULL DISK IS THE STORE'S TROUBLE, and never counts against a batch.
+//! - OLD USAGE GETS ITS TEAM ONCE, from what the deck and its session journal
+//!   knew at the start, and only with a good copy of the store beside it.
+//!   What it gets is [`super::places::teams`]' rule.
 //! - THAT ANOTHER BUILD BOOKED IS NOT FORGOTTEN before the recount it asks
 //!   for has landed: until then no write touches the sum that tells it. The
 //!   amounts of the running totals' accounts are no longer true then: they
@@ -52,6 +55,7 @@ use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
 use super::key::Key;
 use super::model::Place;
+use super::places::teams::{filling, Filling, KnownTeams};
 use super::pricing::{Journal, PriceRow};
 
 /// How long a read of facts or a write may take before its answer is given up
@@ -149,6 +153,8 @@ pub struct Contents {
     pub complete: bool,
     /// How many rows and batches were set aside.
     pub held_back: u64,
+    /// Old usage has all the teams it will ever get.
+    pub teams_filled: bool,
 }
 
 impl Contents {
@@ -286,6 +292,9 @@ pub enum Write {
     Prices { rows: Vec<PriceRow>, looked: Looked },
     /// The single events from before this instant go.
     Prune { before: f64 },
+    /// Old usage gets its teams: each bucket's place alone changes, and only
+    /// one that names no team.
+    Teams(Arc<Filling>),
 }
 
 /// A batch, decided: the changes, and each bucket they touch as it is then.
@@ -306,9 +315,10 @@ enum Chore {
     Seen,
     Prices,
     Prune,
+    Teams,
 }
 
-const CHORES: [Chore; 5] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune];
+const CHORES: [Chore; 6] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune, Chore::Teams];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Store {
@@ -374,6 +384,8 @@ enum Step {
     Facts { number: u64, session: Session, needs: Arc<Needs> },
     /// A batch's write, or a chore's.
     Write { of: Origin, write: Arc<Write>, count_sum: CountSum },
+    /// A copy of the store is seen to, before old usage gets its teams.
+    Copy,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -407,6 +419,13 @@ pub struct State {
     prices: Option<(Vec<PriceRow>, Looked)>,
     prune: Option<f64>,
     pruned: f64,
+    /// What the deck knows of teams, until it is taken over or cannot be in
+    /// this run.
+    known: Option<Arc<KnownTeams>>,
+    /// What the store as loaded gets from it.
+    filling: Option<Arc<Filling>>,
+    /// There is a good copy of the store to go back to.
+    copied: bool,
     /// Of the chores that failed.
     turns: BTreeMap<Chore, Turn>,
     /// Kept through the next tries, until one shows that it is over.
@@ -433,6 +452,9 @@ impl Default for State {
             prices: None,
             prune: None,
             pruned: f64::NEG_INFINITY,
+            known: None,
+            filling: None,
+            copied: false,
             turns: BTreeMap::new(),
             trouble: None,
             troubles: 0,
@@ -489,6 +511,11 @@ pub enum Event {
     /// From when is a file of the session read again? The question is a sight
     /// of the session too, at `seen`.
     ReadAgain { ask: Ask, session: Session, seen: f64, now: f64 },
+    /// The deck and its session journal were read: this is what they know of
+    /// teams.
+    TeamsKnown(Box<KnownTeams>),
+    /// There is a good copy of the store, or none can be made.
+    Copied { ticket: u64, kept: Result<(), NoBackup> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -504,6 +531,9 @@ pub enum Effect {
     ReadFacts { ticket: u64, session: Session, needs: Arc<Needs> },
     /// Write it if the store is still at `mark`.
     Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: CountSum },
+    /// See that there is a copy of the store as an older build had it, or make
+    /// one and check it. Answered whatever happens, as a load is.
+    KeepCopy { ticket: u64 },
     /// The answer to [`Event::ReadAgain`], unix ms.
     ReadFrom { ask: Ask, at: f64 },
 }
@@ -608,7 +638,20 @@ impl State {
             Chore::Seen => Some(self.unkept(contents)).filter(|sights| !sights.is_empty()).map(Write::Seen),
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Prune => self.prune.map(|before| Write::Prune { before }),
+            Chore::Teams => self.filling.clone().map(Write::Teams),
         }
+    }
+
+    /// Work out what `contents` get from what is known of teams. They get
+    /// nothing in a store there is no good copy of.
+    fn fill(&mut self, contents: &Contents) {
+        self.filling = None;
+        if contents.teams_filled || self.limited.is_some() {
+            return;
+        }
+        let Some(known) = &self.known else { return };
+        let buckets = contents.sessions.iter().flat_map(|(session, spent)| spent.buckets.iter().map(move |(slot, bucket)| (session, slot, bucket)));
+        self.filling = filling(known, buckets).map(Arc::new);
     }
 
     /// The next step due on a store that is ready.
@@ -618,9 +661,14 @@ impl State {
                 continue;
             }
             if let Some(write) = self.chore(chore, contents) {
+                if matches!(&write, Write::Teams(filling) if !filling.teams.is_empty() && !self.copied) {
+                    return Some(Step::Copy);
+                }
                 let count_sum = match write {
                     Write::Recount => CountSum::Set(contents.counted()),
                     Write::SetBucketsAside(_) => self.sum(contents.counted() - contents.unreadable.values().sum::<i64>()),
+                    // It counts nothing, so it tells nothing of the counts.
+                    Write::Teams(_) => CountSum::Leave,
                     _ => self.sum(contents.counted()),
                 };
                 return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum });
@@ -782,6 +830,17 @@ impl State {
                 self.pruned = *before;
                 self.prune = None;
             }
+            Write::Teams(filling) => {
+                for ((session, slot), team) in &filling.teams {
+                    let Some(spent) = contents.sessions.get_mut(session).map(Arc::make_mut) else { continue };
+                    if let Some(bucket) = spent.buckets.get_mut(slot) {
+                        bucket.place.team.get_or_insert_with(|| team.clone());
+                    }
+                }
+                contents.teams_filled |= filling.done;
+                self.known = None;
+                self.filling = None;
+            }
         }
     }
 
@@ -813,6 +872,8 @@ impl State {
                 return;
             }
             Step::Write { of: Origin::Batch(number), .. } | Step::Facts { number, .. } => number,
+            // It says itself how it ended.
+            Step::Copy => return,
         };
         for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
             waiting.turn = waiting.turn.after_failure(wrote, may_go_aside, ticket);
@@ -837,6 +898,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             for waiting in &mut next.queue {
                 waiting.stuck = false;
             }
+            next.fill(&contents);
             // A write that landed unheard is owed no more.
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
@@ -911,6 +973,21 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.see(&session, seen);
             next.asked.push(Asked { ask, session, now });
         }
+        Event::TeamsKnown(known) => {
+            next.known = Some(Arc::from(known));
+            if let Some(contents) = &state.contents {
+                next.fill(contents);
+            }
+        }
+        Event::Copied { ticket, kept } => {
+            if let Some(Step::Copy) = next.ended(ticket) {
+                match kept {
+                    Ok(()) => next.copied = true,
+                    // The next start tries again.
+                    Err(_) => (next.known, next.filling) = (None, None),
+                }
+            }
+        }
         // Answers and timers of a ticket that is over.
         Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
     }
@@ -935,6 +1012,7 @@ fn at_the_store(state: &State) -> Owed<Effect, Event> {
         Store::Ready { mark } => {
             let Some(Flight { ticket, step }) = &state.flight else { return Owed::nothing() };
             let effect = match step {
+                Step::Copy => return Owed::nothing().run(Effect::KeepCopy { ticket: *ticket }),
                 Step::Facts { session, needs, .. } => Effect::ReadFacts { ticket: *ticket, session: session.clone(), needs: needs.clone() },
                 Step::Write { write, count_sum, .. } => Effect::Write { ticket: *ticket, mark: *mark, write: write.clone(), count_sum: *count_sum },
             };

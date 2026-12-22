@@ -64,6 +64,7 @@ pub struct Disk {
     pub journal: Journal,
     pub looked: Looked,
     pub pruned: Vec<f64>,
+    pub teams_filled: bool,
     /// The sessions with a total that had the date of a call when its amounts
     /// were emptied: the next one then books nothing, a limit of the rule.
     pub waited: BTreeSet<Session>,
@@ -86,6 +87,7 @@ impl Default for Disk {
             journal: Journal::default(),
             looked: Looked::default(),
             pruned: Vec::new(),
+            teams_filled: false,
             waited: BTreeSet::new(),
         }
     }
@@ -111,6 +113,7 @@ impl Disk {
             catalogue: self.looked.clone(),
             totals_since: self.totals_since,
             per_model_since: None,
+            teams_filled: self.teams_filled,
             complete: true,
             held_back: self.aside.len() as u64 + self.rows_aside,
         }
@@ -184,6 +187,14 @@ impl Disk {
                 self.looked = looked.clone();
             }
             Write::Prune { before } => self.pruned.push(*before),
+            Write::Teams(filling) => {
+                for (at, team) in &filling.teams {
+                    if let Some(bucket) = self.buckets.get_mut(at) {
+                        bucket.place.team.get_or_insert_with(|| team.clone());
+                    }
+                }
+                self.teams_filled |= filling.done;
+            }
         }
         true
     }

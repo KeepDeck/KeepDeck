@@ -1,4 +1,5 @@
 mod accounts;
+mod teams;
 
 use super::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
 use super::*;
@@ -24,6 +25,9 @@ struct Run {
     /// Told to whoever listens.
     told: Vec<Effect>,
     sent: u32,
+    /// How often a copy was asked for, and why none can be made.
+    copies: usize,
+    no_copy: Option<NoBackup>,
 }
 
 impl Run {
@@ -72,6 +76,10 @@ impl Run {
                 true => Event::Landed { ticket, mark: disk.mark() },
                 false => Event::Refused { ticket },
             },
+            Effect::KeepCopy { ticket } => {
+                self.copies += 1;
+                Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok(()), Err) }
+            }
             told @ Effect::ReadFrom { .. } => unreachable!("not work: {told:?}"),
         })
     }

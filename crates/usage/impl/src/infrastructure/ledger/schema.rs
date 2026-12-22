@@ -93,7 +93,7 @@ fn migrated(
         }
         // Nothing is lost with a store that holds nothing.
         if has_table(conn, "meta").map_err(trouble)? {
-            match keep(path, &format!("v{schema}")) {
+            match keep(path, &copy_of(schema)) {
                 Ok(kept) => log::info!(target: LOG, "a copy of the store as it was is kept: {}", kept.display()),
                 Err(why) => return left_as_it_is(schema, why),
             }
@@ -116,11 +116,34 @@ fn left_as_it_is(schema: i64, why: NotKept) -> std::result::Result<Option<NoBack
             NotKept::Failed(error) => trouble(error),
         });
     }
-    Ok(Some(match why {
+    Ok(Some(no_backup(why)))
+}
+
+fn no_backup(why: NotKept) -> NoBackup {
+    match why {
         NotKept::NoRoom { needed, free } => NoBackup::Space { needed, free },
         NotKept::Differs(_) => NoBackup::Unsound,
         NotKept::Failed(error) => NoBackup::Refused { why: format!("{error:?}") },
-    }))
+    }
+}
+
+/// See that a copy of the store at `path` from before a change of ours is
+/// beside it, of whatever age, or make one.
+pub fn see_to_a_copy(path: &Path) -> std::result::Result<(), NoBackup> {
+    let kept = kept_beside(path).map_err(|error| NoBackup::Refused { why: error.to_string() })?;
+    // What a restore put aside has a number there, and is no copy of ours.
+    let ours = format!("{}.v", path.file_name().unwrap_or_default().to_string_lossy());
+    if kept.iter().any(|name| name.starts_with(&ours)) {
+        return Ok(());
+    }
+    let copy = keep_copy(path, &copy_of(SCHEMA_VERSION)).map_err(no_backup)?;
+    log::info!(target: LOG, "a copy of the store is kept before old usage gets its teams: {}", copy.display());
+    Ok(())
+}
+
+/// What the name of a copy says, of a store with that schema.
+fn copy_of(schema: i64) -> String {
+    format!("v{schema}")
 }
 
 /// All of it in one transaction: the store is the old one or the new one.

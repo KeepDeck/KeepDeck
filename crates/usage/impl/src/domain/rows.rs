@@ -121,6 +121,7 @@ mod tests {
             catalogue: Looked::default(),
             totals_since: 0.0,
             per_model_since: None,
+            teams_filled: false,
             complete: true,
             held_back: 0,
         }

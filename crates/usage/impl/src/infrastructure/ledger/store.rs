@@ -29,6 +29,7 @@ use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, S
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
 use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, Spent, Write};
+use crate::domain::model::TeamPlace;
 use crate::infrastructure::migrations::{PER_MODEL_SINCE, TOTALS_SINCE};
 
 /// How long another opener may hold the store before it counts as busy.
@@ -37,6 +38,8 @@ const BUSY: Duration = Duration::from_secs(5);
 const REVISION: &str = "ledger.revision";
 const COUNT_SUM: &str = "ledger.count_sum";
 const WITHHELD: &str = "withheld";
+/// Old usage has all the teams it will ever get.
+const TEAMS_FILLED: &str = "teams.filled";
 const CATALOGUE_ETAG: &str = "catalogue.etag";
 const CATALOGUE_AT: &str = "catalogue.checked_at";
 
@@ -177,6 +180,7 @@ impl Store {
             per_model_since: number(&tx, PER_MODEL_SINCE)?,
             complete: meta(&tx, WITHHELD)?.is_none_or(|lines| lines == "0"),
             held_back,
+            teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
         };
         Ok((mark, contents))
     }
@@ -268,6 +272,14 @@ impl Store {
             }
             Write::Prune { before } => {
                 tx.execute("DELETE FROM event WHERE occurred_at < ?1", [before])?;
+            }
+            Write::Teams(filling) => {
+                for ((session, slot), team) in &filling.teams {
+                    set_team(&tx, session, slot, team)?;
+                }
+                if filling.done {
+                    set_meta(&tx, TEAMS_FILLED, "1")?;
+                }
             }
         }
         match count_sum {
@@ -392,6 +404,16 @@ fn event_id(agent: &str, entry: &Entry) -> Result<String> {
         Source::Total => "tally",
     };
     Ok(format!("{kind}-{}-{}", entry.key, Key::of_call(agent, &json(&entry.remembered)?)))
+}
+
+/// Put `team` at the end of the bucket's place, whose other fields stay as
+/// they are written: taking it out again leaves the place of before. One that
+/// has a team keeps it.
+fn set_team(tx: &Transaction<'_>, session: &Session, slot: &Slot, team: &TeamPlace) -> Result<()> {
+    let set = "UPDATE bucket SET place = json_set(place, '$.team', json(?6))
+                WHERE session = ?1 AND start = ?2 AND model = ?3 AND mode = ?4 AND tier = ?5 AND json_type(place, '$.team') IS NULL";
+    tx.prepare_cached(set)?.execute(params![id_of(tx, session)?, slot.start(), slot.model, slot.mode, slot.tier as i64, json(team)?])?;
+    Ok(())
 }
 
 fn set_aside(tx: &Transaction<'_>, reason: &str, raw: &str) -> Result<()> {

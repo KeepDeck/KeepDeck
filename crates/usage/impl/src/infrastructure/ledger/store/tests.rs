@@ -4,7 +4,8 @@ use super::super::fixtures::*;
 use super::super::schema;
 use super::*;
 use crate::domain::ledger::{Trouble, TroubleCode};
-use crate::domain::model::{Tally, UsageCall};
+use crate::domain::model::{InferredBy, Tally, UsageCall};
+use crate::domain::places::teams::Filling;
 use rusqlite::hooks::Wal;
 use std::cell::RefCell;
 use std::ffi::c_int;
@@ -294,4 +295,69 @@ fn the_log_gives_its_room_back_after_a_large_write() {
     store.conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())).unwrap();
     store.conn.execute("INSERT INTO large VALUES (1)", []).unwrap();
     assert!(log() <= LOG_BYTES as u64, "{}", log());
+}
+
+/// Every bucket's place as it is written.
+fn places(store: &Store) -> Vec<String> {
+    let mut places = store.conn.prepare("SELECT place FROM bucket ORDER BY start").unwrap();
+    let places = places.query_map([], |r| r.get(0)).unwrap();
+    places.collect::<rusqlite::Result<_>>().unwrap()
+}
+
+/// A store with two buckets that name no team, and the write that gives them
+/// one.
+fn about_to_fill(path: &Path) -> (Store, Mark, Write) {
+    let mut store = seen(path);
+    book(&mut store, vec![call("a", AT, 100.0), call("b", AT + BUCKET_MS, 10.0)]);
+    let (mark, contents) = store.load().unwrap();
+    let team = TeamPlace::Member { id: String::new(), name: "a \"team\"".into(), role: String::new(), inferred: Some(InferredBy::Journal) };
+    let teams = contents.sessions[&session()].buckets.keys().map(|slot| ((session(), slot.clone()), team.clone())).collect();
+    (store, mark, Write::Teams(Arc::new(Filling { teams, done: true })))
+}
+
+#[test]
+fn teams_are_added_to_the_places_and_taking_them_out_leaves_those_of_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, mark, write) = about_to_fill(&path_in(&dir));
+    let (before, (_, held)) = (places(&store), store.load().unwrap());
+    assert!(!held.teams_filled);
+    let sum = held.count_sum;
+    store.write(mark, &write, CountSum::Leave).unwrap().unwrap();
+    let (_, contents) = store.load().unwrap();
+    let Write::Teams(filling) = &write else { unreachable!() };
+    let mut expected = held.sessions[&session()].buckets.clone();
+    for ((_, slot), team) in &filling.teams {
+        expected.get_mut(slot).unwrap().place.team = Some(team.clone());
+    }
+    assert_eq!((expected.len(), &contents.sessions[&session()].buckets), (2, &expected), "the teams, and nothing else");
+    assert_eq!((contents.teams_filled, contents.count_sum), (true, sum));
+    let taken_out = "UPDATE bucket SET place = json_remove(place, '$.team') WHERE json_extract(place, '$.team.inferred') IS NOT NULL";
+    assert_eq!(store.conn.execute(taken_out, []), Ok(2));
+    assert_eq!(places(&store), before);
+}
+
+#[test]
+fn a_place_that_has_a_team_by_then_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _, write) = about_to_fill(&path_in(&dir));
+    store.conn.execute("UPDATE bucket SET place = json_set(place, '$.team', json('{\"kind\":\"none\"}')) WHERE start < ?1", [AT]).unwrap();
+    let (mark, _) = store.load().unwrap();
+    store.write(mark, &write, CountSum::Leave).unwrap().unwrap();
+    let teams: Vec<_> = store.load().unwrap().1.sessions[&session()].buckets.values().map(|bucket| bucket.place.team.clone()).collect();
+    assert!(matches!(&teams[..], [Some(TeamPlace::None), Some(TeamPlace::Member { inferred: Some(InferredBy::Journal), .. })]), "{teams:?}");
+}
+
+#[test]
+fn teams_and_their_mark_are_written_together_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, mark, write) = about_to_fill(&path_in(&dir));
+    let before = places(&store);
+    // The second of them cannot be written; then all can, but not the mark.
+    let ill = |on: &str| format!("CREATE TEMP TRIGGER ill BEFORE {on} BEGIN SELECT RAISE(ABORT, 'ill'); END");
+    for on in [format!("UPDATE ON main.bucket WHEN NEW.start > {AT}"), "INSERT ON main.meta WHEN NEW.key = 'teams.filled'".to_string()] {
+        store.conn.execute_batch(&ill(&on)).unwrap();
+        assert!(store.write(mark, &write, CountSum::Leave).is_err());
+        store.conn.execute_batch("DROP TRIGGER ill").unwrap();
+        assert_eq!((places(&store), store.load().unwrap().1.teams_filled), (before.clone(), false), "{on}");
+    }
 }
