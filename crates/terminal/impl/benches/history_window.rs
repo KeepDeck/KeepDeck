@@ -256,6 +256,13 @@
 //! readings count records, and in segments their bytes hold those of the
 //! records gone from a file that stays.
 //!
+//! `KEEPDECK_BENCH_REPLIES`, read as the bench runs too, compares when a
+//! record written is accepted: `0`, or no variable, between two pieces of
+//! output, as the app does; `1`, also in the middle of a piece, which is read
+//! 16 KiB at a time, so the next write goes out before the rest of the piece
+//! is read. Any other value is an error. A `kd-replies` line tells which. It
+//! goes with either way to keep the records, and changes nothing else.
+//!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
 //! that lost lines (`HistoryLost`, which lines past the depth limit are
@@ -297,7 +304,9 @@ use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
 use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::Trial;
-use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
+use keepdeck_terminal::infrastructure::terminals::{
+    take_written_between, Out, Terminals, Took, HISTORY_WINDOW_ROWS,
+};
 use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
 
 use agent::{theme, Discard, Output};
@@ -693,6 +702,9 @@ struct Options {
     /// Whether the records go to segments, when the two ways to keep them
     /// are compared; none when they are not.
     segments: Option<bool>,
+    /// Whether a record written is accepted in the middle of a piece of
+    /// output as well.
+    replies: bool,
 }
 
 /// The most bytes of a segment, when they are compared.
@@ -769,20 +781,21 @@ impl Options {
             ed3: u32::try_from(ed3).map_err(|_| "--ed3 is too large".to_string())?,
             ed3_every: Duration::from_millis(ed3_every),
             reference,
-            segments: segments()?,
+            segments: switch("KEEPDECK_BENCH_SEGMENTS")?,
+            replies: switch("KEEPDECK_BENCH_REPLIES")?.unwrap_or(false),
         })
     }
 }
 
-/// What `KEEPDECK_BENCH_SEGMENTS` asks for.
-fn segments() -> Result<Option<bool>, String> {
-    let Some(given) = std::env::var_os("KEEPDECK_BENCH_SEGMENTS") else {
+/// What the variable `name` asks for; none where it is not set.
+fn switch(name: &str) -> Result<Option<bool>, String> {
+    let Some(given) = std::env::var_os(name) else {
         return Ok(None);
     };
     match given.to_str() {
         Some("0") => Ok(Some(false)),
         Some("1") => Ok(Some(true)),
-        _ => Err(format!("KEEPDECK_BENCH_SEGMENTS is 0 or 1, not {given:?}")),
+        _ => Err(format!("{name} is 0 or 1, not {given:?}")),
     }
 }
 
@@ -2507,6 +2520,8 @@ fn main() -> ExitCode {
     if let Some(segments) = options.segments {
         compare(segments);
     }
+    take_written_between(options.replies);
+    println!("kd-replies between={}", u8::from(options.replies));
     match run(&options) {
         Ok(Run::Clean) => ExitCode::SUCCESS,
         Ok(Run::Faulty) => ExitCode::FAILURE,

@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use super::Inbound;
 use crate::infrastructure::packer::SpillWriteOutcome;
+#[cfg(feature = "bench-window")]
+use crate::infrastructure::packer::SpillWriteResult;
 use crate::infrastructure::render_loop::lock;
 
 /// One feeder's replies that wait ahead of its inbox, and the inbox, where a
@@ -76,6 +78,19 @@ impl Ahead {
             state.nudged = false;
         }
         mem::swap(&mut state.replies, into);
+    }
+
+    /// Takes the oldest write's answer waiting now out of the replies: the
+    /// others keep their order, and the inbox's nudge still stands for them.
+    #[cfg(feature = "bench-window")]
+    pub(super) fn take_written(&self) -> Option<SpillWriteResult> {
+        let mut state = lock(&self.state);
+        let written = |reply: &Inbound| matches!(reply, Inbound::SpillWritten(_));
+        let at = state.replies.iter().position(written)?;
+        match state.replies.remove(at) {
+            Inbound::SpillWritten(result) => Some(result),
+            _ => unreachable!("a write's answer was just found there"),
+        }
     }
 
     /// The feeder ends: every reply waiting is dropped, out of the lock, and

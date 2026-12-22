@@ -84,7 +84,8 @@ harness = false
 # feeder and a temporary history directory (`KEEPDECK_BENCH_WINDOW_ROWS=5000
 # cargo bench -p keepdeck-terminal --features bench-window --bench
 # history_window`), run by hand. `KEEPDECK_BENCH_SEGMENTS=0` and `=1`, as it
-# runs, compare a file for each record with segments.
+# runs, compare a file for each record with segments; `KEEPDECK_BENCH_REPLIES=0`
+# and `=1`, a record accepted between pieces of output or within one as well.
 [[bench]]
 name = "history_window"
 harness = false

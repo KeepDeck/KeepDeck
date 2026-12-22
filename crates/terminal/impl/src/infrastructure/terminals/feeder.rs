@@ -58,6 +58,8 @@
 //! waits for it ([`opening`]). It decides nothing.
 
 mod ahead;
+#[cfg(feature = "bench-window")]
+pub(super) mod between;
 mod copying;
 mod hovering;
 mod jumping;
@@ -363,6 +365,10 @@ pub(super) struct Feeder {
     /// The history's memory window: what of it stays in memory, is written
     /// to disk or goes.
     window: window::WindowDriver,
+    /// Whether a write's answer is taken in the middle of an output
+    /// ([`between`]).
+    #[cfg(feature = "bench-window")]
+    between: bool,
 }
 
 impl Feeder {
@@ -429,6 +435,8 @@ impl Feeder {
             spilling: Spilling::new(),
             spill_timers: Timers::default(),
             window: window::WindowDriver::new(),
+            #[cfg(feature = "bench-window")]
+            between: between::asked(),
         }
     }
 
@@ -863,10 +871,15 @@ impl Feeder {
     /// screen drops the bytes, so the program never waits on it.
     fn output(&mut self, turn: Turn, bytes: &[u8]) -> Flow {
         let mut rest = bytes;
+        #[cfg(feature = "bench-window")]
+        let mut between = between::Between::new();
         while !rest.is_empty() {
+            #[cfg(feature = "bench-window")]
+            let stop = self.process_between(rest, &mut between);
             let Some(screen) = &mut self.screen else {
                 break;
             };
+            #[cfg(not(feature = "bench-window"))]
             let stop = screen.process(rest);
             self.views.observe(seating::facts(screen));
             let read = stop.unwrap_or(rest.len());
@@ -889,6 +902,10 @@ impl Feeder {
                 held: screen.modes().synchronized_output,
             };
             if self.steps(Step::Terminal(fed)) == Flow::End {
+                return Flow::End;
+            }
+            #[cfg(feature = "bench-window")]
+            if self.run_steps(std::mem::take(&mut between.owed)) == Flow::End {
                 return Flow::End;
             }
         }

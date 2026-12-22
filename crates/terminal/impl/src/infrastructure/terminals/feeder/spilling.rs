@@ -15,7 +15,7 @@ use keepdeck_vt::{
     Finished, LineNo, ProtectedTail, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, WINDOW_ROWS};
+use super::{Feeder, Flow, Inbound, Step, WINDOW_ROWS};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
     self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, Stop, WriteFailure,
@@ -325,6 +325,17 @@ impl Feeder {
     /// one made progress. A refusal, a failure, a stale or foreign answer
     /// waits for that continuation as before.
     pub(super) fn spill_written(&mut self, result: SpillWriteResult) -> Flow {
+        let mut queue = VecDeque::new();
+        self.spill_answered(result, &mut queue);
+        self.run_steps(queue)
+    }
+
+    /// The same, the steps the window's turn owes left in `queue`.
+    pub(super) fn spill_answered(
+        &mut self,
+        result: SpillWriteResult,
+        queue: &mut VecDeque<Step>,
+    ) {
         let SpillWriteResult {
             sender,
             job,
@@ -334,7 +345,7 @@ impl Feeder {
         let reserve = job.reserve();
         if sender != self.sender || !self.same_spill_pair(reserve) {
             drop(reservation);
-            return Flow::On;
+            return;
         }
         #[cfg(feature = "bench-window")]
         let (handled, accepted_before) = (Instant::now(), self.window_written());
@@ -376,9 +387,8 @@ impl Feeder {
             self.gather_for_answer();
         }
         if stored && !self.closing.load(Ordering::Relaxed) {
-            return self.window_turn();
+            self.settle_window(queue);
         }
-        Flow::On
     }
 
     /// Applies one removal command result through the common confirmation

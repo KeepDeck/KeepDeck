@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
 use keepdeck_vt::{
-    pack, LineNo, Mods, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction,
-    WindowBoundary, WindowFacts, WindowOutcome,
+    pack, LineNo, Mods, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, SpillJob, Toward,
+    WindowAction, WindowBoundary, WindowFacts, WindowOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, PackedReply, Step, WINDOW_ROWS};
@@ -34,7 +34,7 @@ use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
 use crate::domain::reads;
 use crate::domain::search::{Search, SearchOptions};
 use crate::domain::selection::Unit;
-use crate::domain::spilling::{Phase, Stop};
+use crate::domain::spilling::{AttemptId, Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
 use crate::domain::views;
@@ -52,6 +52,9 @@ use crate::infrastructure::terminals::tests::{
     A, CELL, CLOSE, GRID, OPEN, SCALE, WAIT,
 };
 use crate::infrastructure::terminals::{Common, Credit, Out, Outs, OUTPUT_IN_FLIGHT};
+
+#[cfg(feature = "bench-window")]
+mod between;
 
 /// A PTY that takes everything and keeps nothing: these tests ask no
 /// answer.
@@ -206,6 +209,25 @@ fn slots_taken(packer: &Packer) -> Vec<Reserved> {
     held
 }
 
+/// A write of A's oldest packed block, taken here with its slot: no worker
+/// has it, and A's own machine asked for none.
+fn write_taken(feeder: &mut Feeder) -> (SpillJob, Reserved) {
+    let reserve = Reserve {
+        session: A.0,
+        generation: feeder.sender.generation,
+        id: 1,
+    };
+    let screen = feeder.screen.as_mut().expect("the screen");
+    let job = screen
+        .take_spill_job(reserve, 0)
+        .expect("a packed block to write");
+    let reservation = feeder
+        .packer
+        .reserve(feeder.sender, Kind::Write, 1, WaitPriority::Background)
+        .expect("a slot for the write");
+    (job, reservation)
+}
+
 /// How many slots of `packer`'s budget another terminal finds free.
 fn free_slots(packer: &Packer) -> usize {
     slots_taken(packer).len()
@@ -280,21 +302,7 @@ fn a_failed_write_keeps_its_place_behind_room_freed_and_a_written_one_goes_ahead
     let (mut feeder, inbound, _) = feeder();
     feeder.handle(printed(lines(0..600)));
     replies(&mut feeder, &inbound);
-    let reserve = Reserve {
-        session: A.0,
-        generation: feeder.sender.generation,
-        id: 1,
-    };
-    let job = feeder
-        .screen
-        .as_mut()
-        .expect("the screen")
-        .take_spill_job(reserve, 0)
-        .expect("a packed block to write");
-    let reservation = feeder
-        .packer
-        .reserve(feeder.sender, Kind::Write, 1, WaitPriority::Background)
-        .expect("a slot for the write");
+    let (job, reservation) = write_taken(&mut feeder);
     // Another terminal's files left the disk before this write failed.
     assert!(feeder.ahead.send(Inbound::RoomFreed));
     assert!(feeder.ahead.send(Inbound::SpillWritten(SpillWriteResult {
@@ -833,8 +841,7 @@ fn a_write_at_the_head(waiting: &mut WriteWaiting) {
 /// The protected tail of A's history at its window's rows, and the one
 /// its write waiting for the budget was asked by.
 fn tails(feeder: &Feeder) -> (ProtectedTail, ProtectedTail) {
-    let screen = feeder.screen.as_ref().expect("the screen");
-    let tail = screen.protected_tail(WINDOW_ROWS).expect("the tail");
+    let tail = protected(feeder);
     let Phase::WaitingBudget { tail: asked } = feeder.spilling.phase() else {
         panic!("the write waits for the budget, not {:?}", feeder.spilling.phase());
     };
@@ -975,44 +982,51 @@ fn handled(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
     panic!("the inbox never emptied");
 }
 
+/// `waiting`, its other terminal gone from the budget, and A's oldest body
+/// written: the write's attempt, and its answer waiting ahead of the inbox.
+fn oldest_written(mut waiting: WriteWaiting) -> (WriteWaiting, AttemptId) {
+    // The other terminal lets every slot go and asks for none: the budget is
+    // empty.
+    waiting.packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    waiting.held.clear();
+    // The oldest body's write admitted, and what the window posted handled
+    // as the run loop would, with the write's answer not taken.
+    let WriteWaiting { feeder, inbound, .. } = &mut waiting;
+    handled(feeder, inbound);
+    feeder.window_facts_changed();
+    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+    handled(feeder, inbound);
+    let Phase::Active { attempt, .. } = feeder.spilling.phase() else {
+        panic!("the oldest body's write out, not {:?}", feeder.spilling.phase());
+    };
+    // The worker writes it.
+    worker_done(&waiting.packer);
+    (waiting, attempt)
+}
+
+/// The protected tail of A's history at its window's rows.
+fn protected(feeder: &Feeder) -> ProtectedTail {
+    let screen = feeder.screen.as_ref().expect("the screen");
+    screen.protected_tail(WINDOW_ROWS).expect("the tail")
+}
+
 /// A record written lets the window take its turn in the handling of its
 /// answer, ahead of the output that waits in the inbox: the next write is
 /// out, taken by the tail the history had before that output, and it is
 /// the one write of A's out.
 #[test]
 fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
-    // A's history packed with no slot of A's own; the other terminal lets
-    // every slot go and asks for none: the budget is empty.
+    // A's history packed with no slot of A's own, and its oldest body
+    // written; the program's output comes next.
+    let (waiting, oldest) = oldest_written(history_packed());
     let WriteWaiting {
         _dir,
         mut feeder,
         inbound,
         packer,
-        held,
         _heard,
         ..
-    } = history_packed();
-    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
-    drop(held);
-    // The oldest body's write admitted, and what the window posted handled
-    // as the run loop would, with the write's answer not taken.
-    handled(&mut feeder, &inbound);
-    feeder.window_facts_changed();
-    assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
-    handled(&mut feeder, &inbound);
-    let Phase::Active {
-        attempt: oldest, ..
-    } = feeder.spilling.phase()
-    else {
-        panic!("the oldest body's write out, not {:?}", feeder.spilling.phase());
-    };
-    // The worker writes it; its answer waits ahead of the inbox, and the
-    // program's output comes next.
-    worker_done(&packer);
-    let protected = |feeder: &Feeder| {
-        let screen = feeder.screen.as_ref().expect("the screen");
-        screen.protected_tail(WINDOW_ROWS).expect("the tail")
-    };
+    } = waiting;
     let before = protected(&feeder);
     assert!(feeder.receive(printed(lines(6_000..6_030))) == Flow::On);
     let after = protected(&feeder);
@@ -1452,10 +1466,16 @@ fn noise(from: usize, count: usize, seed: &mut u64) -> Vec<u8> {
 /// About 20 MiB of A's history past its window — over the allowance, under
 /// the last limit — each block [`packed_here`], and hardly smaller packed.
 fn past_the_allowance(feeder: &mut Feeder) {
+    noise_held(feeder, 80);
+}
+
+/// `pieces` of 256 KiB of [`noise`] more in A's history, which had 6 000
+/// lines, each block [`packed_here`].
+fn noise_held(feeder: &mut Feeder, pieces: usize) {
     feeder.handle(Inbound::HistoryLimit(2_000_000));
     let mut seed = 0x9E37_79B9_7F4A_7C15;
-    for from in (6_000..16_240).step_by(128) {
-        feeder.handle(printed(noise(from, 128, &mut seed)));
+    for piece in 0..pieces {
+        feeder.handle(printed(noise(6_000 + piece * 128, 128, &mut seed)));
     }
     packed_here(feeder);
 }
