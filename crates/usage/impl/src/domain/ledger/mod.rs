@@ -165,6 +165,9 @@ pub struct Contents {
     pub teams_filled: bool,
     /// What was decided of double counts, by its number.
     pub corrections: BTreeMap<i64, Correction>,
+    /// The highest number of a decision that is there and cannot be read; 0
+    /// without one. No other gets it.
+    pub unread_decision: i64,
 }
 
 impl Contents {
@@ -959,6 +962,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
             next.contents = Some(contents.checked());
+            next.repairs_loaded(state.contents.as_ref());
         }
         Event::NotLoaded { ticket, trouble } if matches!(state.store, Store::Preparing { ticket: at } | Store::Loading { ticket: at } if at == ticket) => {
             next.unusable(trouble);
@@ -1002,6 +1006,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::NoAnswer(ticket) => {
             if let Some(step) = next.ended(ticket) {
+                next.unheard_of(&step);
                 next.failed(step);
             }
         }
@@ -1013,6 +1018,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Failed { ticket, store } => {
             if let Some(step) = next.ended(ticket) {
+                next.unheard_of(&step);
                 match store {
                     Some(trouble) => next.unusable(trouble),
                     None => next.failed(step),

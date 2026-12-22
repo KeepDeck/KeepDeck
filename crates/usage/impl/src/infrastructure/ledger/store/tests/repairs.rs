@@ -66,13 +66,29 @@ fn a_decision_whose_bucket_is_gone_is_not_written_at_all() {
 
 #[test]
 fn a_decision_that_cannot_be_read_decides_nothing() {
-    for damage in ["UPDATE correction SET tokens = 'none'", "UPDATE correction SET decision = 'of a later build'"] {
+    let damages = [
+        "tokens = 'none'",
+        "decision = 'of a later build'",
+        "decision = x'00'",
+        "start = 'none'",
+        "model = x'00'",
+        "first_at = 'none'",
+        "last_at = 'none'",
+        "calls = 'none'",
+        "calls = -1",
+        "session = 99",
+    ];
+    for damage in damages {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, correcting) = a_decision(&dir, Decision::Kept, 130.0);
         write(&mut store, Write::Correct(Arc::new(correcting))).unwrap();
-        assert_eq!(store.load().unwrap().1.corrections.len(), 1);
-        store.conn.execute(damage, []).unwrap();
-        assert_eq!(store.load().unwrap().1.corrections.len(), 0, "{damage}");
+        let decisions = |store: &Store| {
+            let contents = store.load().unwrap().1;
+            (contents.corrections.len(), contents.unread_decision)
+        };
+        assert_eq!(decisions(&store), (1, 0));
+        store.conn.execute_batch(&format!("PRAGMA foreign_keys = OFF; UPDATE correction SET {damage}")).unwrap();
+        assert_eq!(decisions(&store), (0, 7), "{damage}: its number is not given to another");
     }
 }
 

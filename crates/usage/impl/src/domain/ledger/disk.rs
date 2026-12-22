@@ -66,6 +66,7 @@ pub struct Disk {
     pub pruned: Vec<f64>,
     pub teams_filled: bool,
     pub corrections: BTreeMap<i64, Correction>,
+    pub unread_decision: i64,
     /// The sessions with a total that had the date of a call when its amounts
     /// were emptied: the next one then books nothing, a limit of the rule.
     pub waited: BTreeSet<Session>,
@@ -90,6 +91,7 @@ impl Default for Disk {
             pruned: Vec::new(),
             teams_filled: false,
             corrections: BTreeMap::new(),
+            unread_decision: 0,
             waited: BTreeSet::new(),
         }
     }
@@ -117,6 +119,7 @@ impl Disk {
             per_model_since: None,
             teams_filled: self.teams_filled,
             corrections: self.corrections.clone(),
+            unread_decision: self.unread_decision,
             complete: true,
             held_back: self.aside.len() as u64 + self.rows_aside,
         }

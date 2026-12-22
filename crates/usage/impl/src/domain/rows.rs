@@ -31,6 +31,10 @@ pub fn changed(earlier: &Snapshot, later: &Snapshot) -> Option<Vec<LedgerRow>> {
     if !earlier.workspaces.tell_apart_as(&later.workspaces) {
         return None;
     }
+    // A booking in the same bucket would hide what was put back.
+    if before.corrections != now.corrections {
+        return None;
+    }
     let mut rows = Vec::new();
     for (session, held) in &before.sessions {
         let gone_or_corrected = |spent: &Spent| held.buckets.iter().any(|(slot, held)| spent.buckets.get(slot).is_none_or(|now| corrected(held, now)));
@@ -101,6 +105,8 @@ mod tests {
     use crate::domain::model::{Place, TeamPlace, TokenCounts};
     use crate::domain::places::Identity;
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
+    use crate::domain::repair::decided::{Correction, Decision};
+    use crate::domain::repair::{Line, Run};
     use std::collections::BTreeMap;
 
     fn slot(quarter: i64) -> Slot {
@@ -141,6 +147,7 @@ mod tests {
             corrections: BTreeMap::new(),
             complete: true,
             held_back: 0,
+            unread_decision: 0,
         };
         Snapshot::of(contents, 0.0)
     }
@@ -214,7 +221,12 @@ mod tests {
         ] {
             assert_eq!(changed(&before, &now), None, "{why}");
         }
-        assert_eq!(changed(&before, &with(of(110.0, 10.0), 4)).unwrap().len(), 1, "only booked");
+        let booked = with(of(130.0, 10.0), 4);
+        assert_eq!(changed(&before, &booked).unwrap().len(), 1, "only booked");
+        let line = Line { model: slot(1).model, quarter: 1, tokens: of(30.0, 0.0), run: Run { first_at: 0.0, last_at: 0.0, calls: 1 } };
+        let undone = Correction { session: before.contents.sessions.keys().next().unwrap().clone(), line, decision: Decision::Undone };
+        let put_back = Snapshot::of(Contents { corrections: BTreeMap::from([(1, undone)]), ..booked.contents }, 0.0);
+        assert_eq!(changed(&before, &put_back), None, "put back, and booked since");
     }
 
     /// A row booked late, from while numbers were used again, can say that

@@ -10,7 +10,12 @@
 //!   tries. Without one nothing is taken away.
 //! - WHERE ANOTHER BUILD WROTE IN BETWEEN it is worked out anew without
 //!   asking. After three tries in all nothing is done, and that is said.
-//! - A WRITE THAT LANDED UNHEARD is found by its decisions, and not repeated.
+//! - A WRITE THAT LANDED UNHEARD is found by its decisions once the store is
+//!   loaded again, after the last try too, and not repeated. While the store
+//!   cannot be loaded nobody is told that nothing was done.
+//! - WHAT WAS FOUND IN A SESSION HOLDS ONLY WITH THE DECISIONS IT WAS FOUND
+//!   BESIDE. One that a load brings to light, from whomever it is, and nothing
+//!   is offered there before it was looked through again.
 //! - CALLS AND TOTALS OVER 90 DAYS OLD ARE THE PROOF, so they are kept until
 //!   every session named was looked through and nothing is left to decide. A
 //!   line that is decided can uncover another: its session is looked through
@@ -61,6 +66,11 @@ pub(super) struct Asking {
     copy: Option<String>,
     /// What was decided and is to be written, or was, unheard.
     written: Option<(Arc<Correcting>, Outcome)>,
+    /// How a write of it ended is not known, and the store was not loaded
+    /// since.
+    unheard: bool,
+    /// It had its last try, and that is what is said if it did not land.
+    over: Option<TroubleCode>,
 }
 
 /// A session that was named: what was found in it, once it was looked through.
@@ -122,7 +132,7 @@ impl State {
     }
 
     pub(super) fn ask_repair(&mut self, ask: Ask, job: Arc<Job>, now: f64) {
-        self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None });
+        self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None, unheard: false, over: None });
     }
 
     /// Nobody is left waiting for a store that takes no change.
@@ -133,7 +143,11 @@ impl State {
             _ => return,
         };
         for asking in std::mem::take(&mut self.repairs.jobs) {
-            self.replies.push((asking.ask, Answer::NotNow(why.clone())));
+            let why = match why.clone() {
+                NotNow::Trouble(trouble) if asking.unheard => NotNow::Unheard(trouble),
+                why => why,
+            };
+            self.replies.push((asking.ask, Answer::NotNow(why)));
         }
     }
 
@@ -165,9 +179,6 @@ impl State {
         let Some(contents) = self.contents.clone() else { return };
         let Some(asking) = self.repairs.jobs.pop_front() else { return };
         let now = asking.now;
-        if asking.written.as_ref().is_some_and(|(written, _)| written.is_in(&contents)) {
-            return self.repaired(asking);
-        }
         let look = |session: &Session, files: &[SessionFile]| {
             let Some(held) = contents.held(session) else { return Checked::default() };
             let calls = calls.get(session).map(Vec::as_slice).unwrap_or_default();
@@ -253,16 +264,43 @@ impl State {
 
     /// A step of the job under way did not succeed, as far as is known, and
     /// the store is loaded again. `code` is what is said if that was its last
-    /// try.
+    /// try and did not land.
     pub(super) fn repair_failed(&mut self, code: TroubleCode) {
         let Some(asking) = self.repairs.jobs.front_mut() else { return };
         asking.tries += 1;
-        if asking.tries < TRIES {
+        asking.over = (asking.tries >= TRIES).then_some(code);
+    }
+
+    /// No word came of `step`, or one that does not tell whether it landed.
+    pub(super) fn unheard_of(&mut self, step: &Step) {
+        if let (Step::Write { of: Origin::Repair, .. }, Some(asking)) = (step, self.repairs.jobs.front_mut()) {
+            asking.unheard = true;
+        }
+    }
+
+    /// The store was loaded again: how a write ended that nobody heard of is
+    /// plain now. `before` is what was held until then.
+    pub(super) fn repairs_loaded(&mut self, before: Option<&Contents>) {
+        let Some(contents) = &self.contents else { return };
+        if let Some(looks) = &mut self.repairs.looks {
+            let is_news = |(id, correction): &(&i64, &Correction)| before.and_then(|before| before.corrections.get(*id)) != Some(*correction);
+            for (_, correction) in contents.corrections.iter().filter(is_news) {
+                if let Some(look) = looks.get_mut(&correction.session) {
+                    *look = None;
+                }
+            }
+        }
+        let Some(asking) = self.repairs.jobs.front_mut() else { return };
+        asking.unheard = false;
+        let landed = asking.written.as_ref().is_some_and(|(written, _)| written.is_in(contents));
+        if !landed && asking.over.is_none() {
             return;
         }
-        let ask = asking.ask;
-        self.repairs.jobs.pop_front();
-        self.replies.push((ask, Answer::NotNow(NotNow::Trouble(Trouble { code, why: String::new() }))));
+        let Some(asking) = self.repairs.jobs.pop_front() else { return };
+        match asking.over {
+            Some(code) if !landed => self.replies.push((asking.ask, Answer::NotNow(NotNow::Trouble(Trouble { code, why: String::new() })))),
+            _ => self.repaired(asking),
+        }
     }
 
     /// The write of the job under way landed.

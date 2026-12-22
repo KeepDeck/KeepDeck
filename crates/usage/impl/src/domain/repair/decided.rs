@@ -103,7 +103,7 @@ pub enum NotDone {
     Unknown,
 }
 
-/// Why nothing at all was done.
+/// Why nothing at all was done, as far as is known.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotNow {
     /// There is no good copy of the store as it was before this build.
@@ -111,6 +111,9 @@ pub enum NotNow {
     /// None could be made before the change.
     NoCopy(NoBackup),
     Trouble(Trouble),
+    /// It was written and nobody heard how that ended, and the store cannot be
+    /// looked at now: whether it was done shows once it can.
+    Unheard(Trouble),
 }
 
 /// What became of the lines the user chose.
@@ -232,7 +235,7 @@ impl<'a> Deciding<'a> {
     /// The next one no decision has.
     fn number(&self) -> i64 {
         let last = |of: &BTreeMap<i64, Correction>| of.last_key_value().map_or(0, |(id, _)| *id);
-        last(&self.contents.corrections).max(last(&self.correcting.corrections)) + 1
+        last(&self.contents.corrections).max(last(&self.correcting.corrections)).max(self.contents.unread_decision) + 1
     }
 
     fn decided(&self, id: i64) -> Result<Correction, NotDone> {

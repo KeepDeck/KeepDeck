@@ -2,4 +2,4 @@
 import type { LedgerLimited } from "./LedgerLimited";
 import type { LedgerTrouble } from "./LedgerTrouble";
 
-export type UsageRepairNotNow = { "code": "limited" } | { "code": "noCopy", copy: LedgerLimited, } | { "code": "trouble", trouble: LedgerTrouble, } | { "code": "stopped" };
+export type UsageRepairNotNow = { "code": "limited" } | { "code": "noCopy", copy: LedgerLimited, } | { "code": "trouble", trouble: LedgerTrouble, } | { "code": "unheard", trouble: LedgerTrouble, } | { "code": "stopped" };

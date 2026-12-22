@@ -202,7 +202,7 @@ pub enum RepairForm {
         /// The copy of the history as it was before.
         copy: Option<String>,
     },
-    /// Nothing was changed.
+    /// Nothing was changed, as far as is known.
     NotNow { why: NotNowForm },
 }
 
@@ -222,6 +222,8 @@ pub enum NotNowForm {
     /// No copy of the history could be made first.
     NoCopy { copy: LimitedForm },
     Trouble { trouble: TroubleForm },
+    /// Whether it was changed is not known while that is so.
+    Unheard { trouble: TroubleForm },
     /// The ledger works no more until the app starts again.
     Stopped,
 }
@@ -238,6 +240,7 @@ impl From<NotNow> for RepairForm {
             NotNow::Limited => NotNowForm::Limited,
             NotNow::NoCopy(why) => NotNowForm::NoCopy { copy: why.into() },
             NotNow::Trouble(trouble) => NotNowForm::Trouble { trouble: trouble.into() },
+            NotNow::Unheard(trouble) => NotNowForm::Unheard { trouble: trouble.into() },
         };
         RepairForm::NotNow { why }
     }

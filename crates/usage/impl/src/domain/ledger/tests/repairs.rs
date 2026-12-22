@@ -253,8 +253,96 @@ fn a_store_that_takes_no_write_leaves_nobody_waiting() {
     let full = Trouble { code: TroubleCode::Full, why: String::new() };
     run.todo.clear();
     run.send(Event::Failed { ticket: run.ticket(), store: Some(full.clone()) });
-    assert_eq!(answer(&run), Some(Answer::NotNow(NotNow::Trouble(full))));
+    assert_eq!(answer(&run), Some(Answer::NotNow(NotNow::Unheard(full.clone()))), "a write that failed may have landed");
     assert_eq!(disk.output("s"), 200.0);
+    // Nothing of this one was written.
+    ask(&mut run, Job::Undo(vec![1]));
+    assert_eq!(answer(&run), Some(Answer::NotNow(NotNow::Trouble(full))));
+}
+
+/// The write of the job is under way for the last time.
+fn at_the_last_try() -> (Run, Disk) {
+    let (mut run, mut disk) = one();
+    let job = apply_all(&run);
+    ask(&mut run, job);
+    for n in 0..TRIES - 1 {
+        until_it_corrects(&mut run, &mut disk);
+        disk.older_build_books("t", &call(&format!("theirs {n}"), NOW, 1.0));
+        let refused = run.carry_out(&mut disk).unwrap();
+        run.send(refused);
+    }
+    until_it_corrects(&mut run, &mut disk);
+    (run, disk)
+}
+
+#[test]
+fn a_last_try_that_landed_unheard_is_done() {
+    let (mut run, mut disk) = at_the_last_try();
+    let ticket = run.ticket();
+    run.carry_out(&mut disk);
+    run.send(Event::NoAnswer(ticket));
+    assert_eq!(answer(&run), None, "not known before the store is loaded");
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!((answer(&run), offers(&run), decisions(&run)), (Some(done(&[1], Some("a copy"))), vec![], vec![(1, Decision::Applied)]));
+    assert_eq!(disk.output("s"), 170.0);
+
+    let (mut run, mut disk) = at_the_last_try();
+    run.todo.clear();
+    run.send(Event::NoAnswer(run.ticket()));
+    run.settle(&mut disk);
+    let refused = Trouble { code: TroubleCode::Refused, why: String::new() };
+    assert_eq!((answer(&run), offers(&run).len()), (Some(Answer::NotNow(NotNow::Trouble(refused))), 1), "nor was it");
+    assert_eq!(disk.output("s"), 200.0);
+}
+
+/// Kept beside what was taken out, the line could be taken out once more, by
+/// its number and without a proof.
+#[test]
+fn what_landed_unheard_is_not_offered_once_the_store_can_be_loaded_again() {
+    let (mut run, mut disk) = one();
+    let offered = offers(&run);
+    let job = apply_all(&run);
+    ask(&mut run, job);
+    until_it_corrects(&mut run, &mut disk);
+    let ticket = run.ticket();
+    run.carry_out(&mut disk);
+    run.send(Event::NoAnswer(ticket));
+    let Some(Effect::Load { ticket }) = run.todo.pop_front() else { panic!("{:?}", run.todo) };
+    run.send(Event::NotLoaded { ticket, trouble: refused() });
+    assert_eq!(answer(&run), Some(Answer::NotNow(NotNow::Unheard(refused()))));
+
+    assert!(run.timer());
+    run.settle(&mut disk);
+    run.matches(&disk);
+    let listed = run.state.repairs().unwrap();
+    assert_eq!((listed.checking, listed.offered.len(), decisions(&run)), (true, 0, vec![(1, Decision::Applied)]));
+    assert_eq!(asked(&mut run, &mut disk, Job::Keep(offered.clone())), not_done(Pick::Offered(offered[0].clone()), NotDone::Changed));
+    asked(&mut run, &mut disk, Job::Check { session: session("s"), files: vec![file("s")] });
+    let listed = run.state.repairs().unwrap();
+    assert_eq!((listed.checking, listed.offered.len(), disk.output("s")), (false, 0, 170.0));
+}
+
+#[test]
+fn what_another_keepdeck_decided_is_not_offered_here() {
+    let (mut run, mut disk) = one();
+    let offered = offers(&run);
+    let mut other = looked_through(&mut disk);
+    let job = apply_all(&other);
+    asked(&mut other, &mut disk, job);
+    disk.version += 1;
+    assert_eq!(asked(&mut run, &mut disk, Job::Keep(offered.clone())), not_done(Pick::Offered(offered[0].clone()), NotDone::Changed));
+    run.matches(&disk);
+    assert_eq!((disk.output("s"), decisions(&run)), (170.0, vec![(1, Decision::Applied)]));
+}
+
+#[test]
+fn a_decision_gets_no_number_of_one_that_cannot_be_read() {
+    let (_, mut disk) = one();
+    disk.unread_decision = 7;
+    let mut run = looked_through(&mut disk);
+    let kept = offers(&run);
+    assert_eq!(asked(&mut run, &mut disk, Job::Keep(kept)), done(&[8], None));
 }
 
 #[test]

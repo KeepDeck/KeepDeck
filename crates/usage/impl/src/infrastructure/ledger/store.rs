@@ -172,6 +172,7 @@ impl Store {
             true => tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64,
             false => 0,
         };
+        let (corrections, unread_decision) = corrections(&tx)?;
         let contents = Contents {
             sessions: sessions.into_values().map(|(session, spent)| (session, Arc::new(spent))).collect(),
             unreadable,
@@ -183,7 +184,8 @@ impl Store {
             complete: meta(&tx, WITHHELD)?.is_none_or(|lines| lines == "0"),
             held_back,
             teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
-            corrections: corrections(&tx)?,
+            corrections,
+            unread_decision,
         };
         Ok((mark, contents))
     }
@@ -405,26 +407,44 @@ fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
 }
 
 /// One that cannot be read decides nothing.
-fn corrections(tx: &Transaction<'_>) -> Result<BTreeMap<i64, Correction>> {
+/// The decisions on double counts, and the highest number of one that cannot
+/// be read.
+fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)> {
+    let (mut corrections, mut unread) = (BTreeMap::new(), 0);
     if !has_table(tx, "correction")? {
-        return Ok(BTreeMap::new());
+        return Ok((corrections, unread));
     }
     let all = "SELECT c.id, s.agent, s.session_id, c.model, c.start, c.tokens, c.first_at, c.last_at, c.calls, c.decision
-                 FROM correction c JOIN session s ON s.id = c.session";
+                 FROM correction c LEFT JOIN session s ON s.id = c.session";
     let mut rows = tx.prepare(all)?;
     let mut rows = rows.query([])?;
-    let mut corrections = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let id = row.get(0)?;
-        let (Some(tokens), Some(decision)) = (readable(row, 5), decision(&row.get::<_, String>(9)?)) else {
-            log::warn!(target: LOG, "decision {id} on a double count cannot be read");
-            continue;
-        };
-        let run = Run { first_at: row.get(6)?, last_at: row.get(7)?, calls: row.get::<_, i64>(8)?.max(0) as usize };
-        let line = Line { model: row.get(3)?, quarter: (row.get::<_, f64>(4)? / BUCKET_MS).floor() as i64, tokens, run };
-        corrections.insert(id, Correction { session: Session { agent: row.get(1)?, id: row.get(2)? }, line, decision });
+        match correction(row) {
+            Some(correction) => {
+                corrections.insert(id, correction);
+            }
+            None => {
+                log::warn!(target: LOG, "decision {id} on a double count cannot be read");
+                unread = unread.max(id);
+            }
+        }
     }
-    Ok(corrections)
+    Ok((corrections, unread))
+}
+
+/// None when any of it is not what it should be: then it decides nothing.
+fn correction(row: &Row<'_>) -> Option<Correction> {
+    Some(Correction {
+        session: Session { agent: row.get(1).ok()?, id: row.get(2).ok()? },
+        line: Line {
+            model: row.get(3).ok()?,
+            quarter: (row.get::<_, f64>(4).ok()? / BUCKET_MS).floor() as i64,
+            tokens: readable(row, 5)?,
+            run: Run { first_at: row.get(6).ok()?, last_at: row.get(7).ok()?, calls: usize::try_from(row.get::<_, i64>(8).ok()?).ok()? },
+        },
+        decision: decision(&row.get::<_, String>(9).ok()?)?,
+    })
 }
 
 const DECISIONS: [(Decision, &str); 3] = [(Decision::Applied, "applied"), (Decision::Kept, "kept"), (Decision::Undone, "undone")];

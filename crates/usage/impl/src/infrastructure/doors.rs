@@ -12,7 +12,7 @@ use keepdeck_fsm_runtime::request::Response;
 
 use super::ledger::{self, LedgerMachine, STORE_FILE};
 use super::publisher::{publish, Page, Told};
-use super::wire::{CallReport, NotNowForm, RepairForm};
+use super::wire::{CallReport, NotNowForm, RepairForm, TroubleForm};
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
 use crate::domain::figures::ask::{Question, Reply};
@@ -132,7 +132,8 @@ impl Usage {
         match self.repair(job).await {
             Response::Replied(Answer::Decided(outcome)) => outcome.into(),
             Response::Replied(Answer::NotNow(why)) => why.into(),
-            _ => RepairForm::NotNow { why: NotNowForm::Stopped },
+            Response::Unanswered => RepairForm::NotNow { why: NotNowForm::Unheard { trouble: TroubleForm::Stopped } },
+            Response::Replied(_) | Response::NotSent => RepairForm::NotNow { why: NotNowForm::Stopped },
         }
     }
 
