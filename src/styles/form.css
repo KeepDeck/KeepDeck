@@ -288,7 +288,7 @@
 }
 
 .form__role-address {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kd-font-mono);
   font-size: var(--kd-font-small);
   color: var(--kd-text-2);
 }

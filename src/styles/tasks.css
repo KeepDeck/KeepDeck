@@ -1148,7 +1148,7 @@
 
 .tasks__log-who {
   color: var(--kd-text-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kd-font-mono);
 }
 
 .tasks__log-text {

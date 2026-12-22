@@ -93,6 +93,8 @@
      load by unicode-range), falling back to the system face. The terminal
      keeps its own monospace stack. */
   --kd-font-ui: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* The chrome's monospace: an address, a role — words read by their letters. */
+  --kd-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Depth: tiles cast nothing; everything that FLOATS — dialogs, the dock,
      popovers, menus, tooltips — casts this one shadow: a hairline that
