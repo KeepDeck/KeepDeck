@@ -280,12 +280,15 @@ struct Waits {
     stop_grace: std::time::Duration,
     /// For another change of the window, before it is settled.
     window_quiet: std::time::Duration,
+    /// Between two reads of a session's file it follows.
+    tail_poll: std::time::Duration,
 }
 
 /// The app's.
 const WAITS: Waits = Waits {
     stop_grace: keepdeck_pty_sessions::domain::sessions::STOP_GRACE,
     window_quiet: keepdeck_window::domain::machine::QUIET,
+    tail_poll: session_tail::POLL_INTERVAL,
 };
 
 /// The app's own composition: the state it manages, what its setup starts
@@ -332,7 +335,7 @@ fn compose<R: tauri::Runtime>(
         .manage(skills::SkillsLocks::default())
         .manage(skills::SkillsLibraryLock::default())
         .manage(head_watch::HeadWatchers::default())
-        .manage(session_tail::UsageTails::default())
+        .manage(session_tail::UsageTails::new(waits.tail_poll))
         .manage(rpc_child::RpcChildPool::default())
         .manage(plugin_permissions::PluginGrants::default())
         .manage(plugin_workspaces::PluginDirsLock::default())

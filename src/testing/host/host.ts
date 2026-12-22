@@ -304,8 +304,9 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
   async function launch(): Promise<Launch> {
     launchedAt = tape.length;
     // Its window is settled at once: the app's own wait for quiet would hold
-    // up every deck, which is up only in a settled window.
-    const waits = ["--window-quiet-ms", "0", ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
+    // up every deck, which is up only in a settled window. And it reads a
+    // session's file again soon, not every two seconds.
+    const waits = ["--window-quiet-ms", "0", "--tail-poll-ms", "50", ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
     // With no login shell to ask, the app looks programs up on this
     // process's own PATH: it would run the person's shell, with all its
     // startup files, once a launch.

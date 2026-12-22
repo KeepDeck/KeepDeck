@@ -138,14 +138,15 @@ fn displayed(told: Told) {
 }
 
 /// How long this app waits: as the app does, but for what the arguments
-/// say — `--stop-grace-ms`, `--window-quiet-ms`. Arguments, not the
-/// environment, which the agents would inherit.
+/// say — `--stop-grace-ms`, `--window-quiet-ms`, `--tail-poll-ms`.
+/// Arguments, not the environment, which the agents would inherit.
 fn waits(mut args: impl Iterator<Item = String>) -> Result<crate::Waits, String> {
     let mut waits = crate::WAITS;
     while let Some(arg) = args.next() {
         let wait = match arg.as_str() {
             "--stop-grace-ms" => &mut waits.stop_grace,
             "--window-quiet-ms" => &mut waits.window_quiet,
+            "--tail-poll-ms" => &mut waits.tail_poll,
             _ => return Err(format!("unknown argument {arg}")),
         };
         let said = args.next().and_then(|ms| ms.parse().ok()).ok_or_else(|| format!("{arg} takes milliseconds"))?;
