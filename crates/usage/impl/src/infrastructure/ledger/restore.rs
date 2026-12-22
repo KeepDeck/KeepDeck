@@ -18,10 +18,11 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::schema::{is_from_before_a_change, is_from_before_a_repair, kept_beside, SCHEMA_VERSION};
+use super::schema::{is_from_before_a_change, is_from_before_a_repair, SCHEMA_VERSION};
 use super::store::has_table;
 use super::{LOG, STORE_FILE};
 use crate::domain::restore::{way, Way};
+use crate::infrastructure::kept_beside;
 
 /// What came of a restore.
 #[derive(Debug, PartialEq)]

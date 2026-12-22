@@ -10,7 +10,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,7 +20,7 @@ use super::store::{connect, data_version, has_table, Store};
 use super::{prices, restore, trouble, LOG};
 use crate::domain::catalogue::SeedHistory;
 use crate::domain::ledger::{NoBackup, Trouble, TroubleCode};
-use crate::infrastructure::migrations;
+use crate::infrastructure::{kept_beside, migrations};
 
 /// The schema this build writes. Raised by a migration, never by a wipe.
 pub const SCHEMA_VERSION: i64 = 4;
@@ -56,21 +55,6 @@ pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::r
 
 fn refused(why: String) -> Trouble {
     Trouble { code: TroubleCode::Refused, why }
-}
-
-/// The copies kept of the store, and what was put aside from its place: by
-/// their names, `<store>.*.bak`.
-pub(super) fn kept_beside(path: &Path) -> std::io::Result<Vec<String>> {
-    let store = format!("{}.", path.file_name().unwrap_or_default().to_string_lossy());
-    let mut names = Vec::new();
-    for file in fs::read_dir(path.parent().unwrap_or(Path::new(".")))? {
-        let name = file?.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&store) && Path::new(&name).extension() == Some(OsStr::new("bak")) {
-            names.push(name);
-        }
-    }
-    names.sort();
-    Ok(names)
 }
 
 /// The store has this build's tables, or stays as it was, for the reason
