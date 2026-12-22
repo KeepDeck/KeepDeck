@@ -7,9 +7,17 @@ use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 
 /// The log's lines, blank ones left out. A log that is not there is empty.
+///
+/// Each line is made text by itself: one torn inside a letter, which is no
+/// text, comes back marked where it broke, for its owner to drop, and takes
+/// none of the others with it.
 pub fn load(path: &Path) -> io::Result<Vec<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text.lines().filter(|line| !line.trim().is_empty()).map(str::to_owned).collect()),
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes
+            .split(|byte| *byte == b'\n')
+            .map(|line| String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)).into_owned())
+            .filter(|line| !line.trim().is_empty())
+            .collect()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
@@ -91,5 +99,18 @@ mod tests {
         append(&path, &["{\"id\":3}".into(), "{\"id\":4}".into()]).unwrap();
         append(&path, &["{\"id\":5}".into()]).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"id\":1}\n{\"id\":\n{\"id\":3}\n{\"id\":4}\n{\"id\":5}\n");
+    }
+
+    #[test]
+    fn a_line_torn_inside_a_letter_loses_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.jsonl");
+        // Cut after the first of the two bytes of "é".
+        let whole = "{\"name\":\"one\"}\n{\"name\":\"é".as_bytes();
+        fs::write(&path, &whole[..whole.len() - 1]).unwrap();
+        append(&path, &["{\"name\":\"été\"}".into()]).unwrap();
+        let lines = load(&path).unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!((lines[0].as_str(), lines[2].as_str()), ("{\"name\":\"one\"}", "{\"name\":\"été\"}"));
     }
 }
