@@ -164,3 +164,48 @@ fn needs_of_one_record_that_wait_together_are_served_by_one_whole_read() {
         assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
     }
 }
+
+/// Two views' frames wait for one read, and one gives its need up before the
+/// read starts: the read goes on for the other. The one that left is told
+/// nothing, unless it comes back meanwhile: then by its new request alone.
+#[test]
+fn a_shared_read_outlives_one_who_leaves_and_serves_it_only_if_it_comes_back() {
+    let [leaves, stays] = [1, 2].map(|view| Source::Frame(ViewId(view)));
+    let mut without = Reads::new();
+    for frame in [leaves, stays] {
+        let whole = need(frame, ReadKind::Full, Priority::Visible);
+        assert_eq!(tell(&mut without, whole), []);
+    }
+    let attempt = issued(&mut without, ReadKind::Full, Priority::Visible);
+    let left = Event::Cancel {
+        source: leaves,
+        request: RequestId(1),
+    };
+    assert_eq!(tell(&mut without, left), [], "the other waits for it still");
+
+    let mut back = without.clone();
+    let again = Event::Need {
+        source: leaves,
+        request: RequestId(2),
+        reserve: RECORD,
+        kind: ReadKind::Full,
+        priority: Priority::Visible,
+    };
+    assert_eq!(tell(&mut back, again), [], "it joins the same read");
+    let loaded_again = Effect::Loaded {
+        source: leaves,
+        request: RequestId(2),
+    };
+
+    for (mut reads, told) in [
+        (without, vec![loaded(stays)]),
+        (back, vec![loaded_again, loaded(stays)]),
+    ] {
+        assert_eq!(tell(&mut reads, Event::Started { attempt }), []);
+        assert_eq!(reads.choice(), None, "no one waits for another read");
+        assert_eq!(tell(&mut reads, finished(attempt)), told);
+        assert_eq!(reads.needs().next(), None);
+        assert_eq!(tell(&mut reads, finished(attempt)), [], "told once");
+        assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
+    }
+}
