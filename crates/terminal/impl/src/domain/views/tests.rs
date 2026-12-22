@@ -7,10 +7,11 @@ use super::*;
 use crate::domain::frame::shown::Painted;
 use crate::domain::jumps::Refusal;
 use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
+use crate::domain::links::{Found, Link, LinkKind};
 use crate::domain::pointer::{Action, Button, TextHit};
 use crate::domain::routes::{self, Routes};
 use crate::domain::selection::{Kind, Unit};
-use crate::domain::under::Grain;
+use crate::domain::under::{Grain, LinkTold};
 
 const SIZE: Grid = Grid { cols: 80, rows: 24 };
 const TALL: Grid = Grid { cols: 80, rows: 40 };
@@ -4440,37 +4441,71 @@ fn text_requests(effects: &[Effect]) -> Vec<RequestId> {
         .collect()
 }
 
-/// A click waits for a record as the screen falls: the fall itself answers it,
-/// with no link, and withdraws the request for its text. What the record's
-/// read comes to after answers nothing more.
-#[test]
-fn a_click_waiting_for_its_text_is_answered_with_no_link_as_the_screen_falls() {
-    let mut views = showing(&[V, W]);
-    let click = opening::ClickId(7);
-    on(&mut views, Event::Clicked { view: V, click });
-    let came = opening::Came::Missing(NEED.reserve);
-    let waits = Event::LinkCame {
+/// `click` on `V` told what its reading came to.
+fn link_came(click: opening::ClickId, came: opening::Came) -> Event {
+    Event::LinkCame {
         view: V,
         click,
         came,
-    };
-    let request = text_requests(&on(&mut views, waits))[0];
-    assert!(views.opens(V, click), "not answered yet");
+    }
+}
 
-    let effects = on(&mut views, Event::Fell);
-    let answer = Effect::Opened { click, link: None };
-    assert_eq!(alike(&effects, &answer), [&answer]);
-    let dropped = Effect::DropText {
+/// A click waits for a record as the screen falls, its view is hidden, moved
+/// or gone, or the terminal is freed: that alone answers it, with no link, and
+/// withdraws the request for its text. What the record's read or the link's
+/// comes to after answers nothing more.
+#[test]
+fn a_click_waiting_for_its_text_is_answered_with_no_link_once_what_it_was_on_leaves() {
+    let click = opening::ClickId(7);
+    let scrolled = Event::Scrolled {
         view: V,
-        request: Some(request),
+        by: 12.0,
+        at: ms(5),
     };
-    assert!(effects.contains(&dropped), "{effects:?}");
-
-    for late in [
-        Event::TextLoaded { view: V, request },
-        Event::TextFailed { view: V, request },
+    let cell = |col| TextPoint {
+        line: LineNo(10),
+        col,
+    };
+    let read = LinkTold {
+        found: Found {
+            start: cell(2),
+            end: cell(9),
+            link: Link {
+                kind: LinkKind::Url,
+                target: "https://x.dev".into(),
+            },
+        },
+        whole: true,
+    };
+    for (what, leaves) in [
+        ("the screen falls", Event::Fell),
+        ("the view is hidden", laid(vec![(W, SIZE)])),
+        ("the view moves", scrolled),
+        ("the view is gone", Event::Gone(vec![V])),
+        ("the terminal is freed", Event::Free),
     ] {
-        assert!(on(&mut views, late).is_empty(), "answered already");
+        let mut views = showing(&[V, W]);
+        on(&mut views, Event::Clicked { view: V, click });
+        let waits = link_came(click, opening::Came::Missing(NEED.reserve));
+        let request = text_requests(&on(&mut views, waits))[0];
+        assert!(views.opens(V, click), "not answered yet");
+
+        let effects = on(&mut views, leaves);
+        let answer = Effect::Opened { click, link: None };
+        assert_eq!(alike(&effects, &answer), [&answer], "{what}");
+        let dropped = Effect::DropText {
+            view: V,
+            request: Some(request),
+        };
+        assert!(effects.contains(&dropped), "{what}: {effects:?}");
+
+        for late in [
+            Event::TextLoaded { view: V, request },
+            Event::TextFailed { view: V, request },
+            link_came(click, opening::Came::Told(Some(read.clone()))),
+        ] {
+            assert!(on(&mut views, late).is_empty(), "{what}: answered already");
+        }
     }
 }
 
@@ -4593,15 +4628,6 @@ fn open_waits(views: &Views) -> Vec<(Duration, Event)> {
             _ => None,
         })
         .collect()
-}
-
-/// `click` on `V` told what its reading came to.
-fn link_came(click: opening::ClickId, came: opening::Came) -> Event {
-    Event::LinkCame {
-        view: V,
-        click,
-        came,
-    }
 }
 
 /// A click has one second for open frames, from the first it meets on, be that
