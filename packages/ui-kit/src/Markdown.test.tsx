@@ -44,6 +44,19 @@ describe("Markdown", () => {
     expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/x"], ["http://b.dev"]]);
   });
 
+  it.each([
+    ["the middle button opens a link as a click does", 1, [["https://a.dev"]]],
+    ["the right button opens nothing", 2, []],
+  ])("%s, and the page stays where it is", (_, button, opened) => {
+    render("[web](https://a.dev) [near](./other.md)");
+    for (const link of host.querySelectorAll("a")) {
+      const press = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button });
+      act(() => void link.dispatchEvent(press));
+      expect(press.defaultPrevented).toBe(true);
+    }
+    expect(onOpenUrl.mock.calls).toEqual(opened);
+  });
+
   it("holds an override's link to the same rule", () => {
     render("![plan](https://a.dev/plan.png)", { components: { img: ({ src, alt }) => createElement("a", { href: src }, alt) } });
     expect(click(present(host.querySelector("a"), "the image's link")).defaultPrevented).toBe(true);

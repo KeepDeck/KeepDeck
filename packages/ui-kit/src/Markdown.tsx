@@ -22,7 +22,8 @@ export interface MarkdownProps {
  * - raw HTML is shown as the text it is (no rehype-raw here, deliberately);
  * - a link never navigates the webview, which holds the deck and not this
  *   document: an http(s) one is handed to the caller, any other does nothing.
- *   The rule stands on the whole text, so an override's link is under it too.
+ *   The rule stands on the whole text, so an override's link is under it
+ *   too, and so is a press of the middle button, which WebKit follows as well.
  *
  * It brings no styles: each surface has a scale of its own, by `className`.
  * Parsing a long text takes milliseconds, so it is `memo`: a surface that
@@ -34,16 +35,19 @@ export const Markdown = memo(function Markdown({ text, onOpenUrl, components, cl
     if (!link) return;
     event.preventDefault();
     const href = link.getAttribute("href") ?? "";
-    if (/^https?:\/\//i.test(href)) onOpenUrl(href);
+    // The right button comes here too; it asks for a menu, not for the page.
+    if (event.button !== RIGHT_BUTTON && /^https?:\/\//i.test(href)) onOpenUrl(href);
   };
   return (
-    <div className={className} onClick={follow}>
+    <div className={className} onClick={follow} onAuxClick={follow}>
       <ReactMarkdown remarkPlugins={PLUGINS} components={components}>
         {text}
       </ReactMarkdown>
     </div>
   );
 });
+
+const RIGHT_BUTTON = 2;
 
 /** Tables, task lists, strikethrough and bare addresses. */
 const PLUGINS = [remarkGfm];
