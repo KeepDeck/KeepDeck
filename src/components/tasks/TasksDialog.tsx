@@ -131,7 +131,10 @@ function WorkspaceBoard({
       onAssign={board.assign}
       onPriority={board.setPriority}
       onComment={board.comment}
-      onSelect={board.select}
+      trail={board.trail}
+      returnTo={board.returnTo}
+      onWalk={board.walk}
+      onFollow={board.follow}
       onAttach={board.attachArtifact}
       onDetach={board.detachArtifact}
       onLink={board.link}

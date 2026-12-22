@@ -3,6 +3,7 @@ import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
+import { trailOn, type TrailPlace } from "./trail";
 
 describe("screenState", () => {
   it("a restore runs only from its confirm, once, and the confirm shows only while there is one to offer", () => {
@@ -100,14 +101,14 @@ describe("screenState", () => {
       { type: "toggleCompose" },
       { type: "created", id: "task-4" },
       { type: "team", id: "team-2" },
-      { type: "shown", task: "task-2" },
+      { type: "shown", task: { id: "task-2", uid: "uid-2" } },
       { type: "shown", task: null },
     ])("goes with its task: $type", (action) => {
       expect(screenReducer(over({ kind: "duplicate" }), action, "team-1").state.layer).toBeNull();
     });
 
     it.each<ScreenAction>([
-      { type: "shown", task: "task-1" },
+      { type: "shown", task: { id: "task-1", uid: "uid-1" } },
       { type: "toggleWide", detailOpen: true },
       { type: "toggleActivity" },
       { type: "label", label: "ui" },
@@ -141,7 +142,51 @@ describe("screenState", () => {
 
     it("hears of the task on screen as a fact, not as the person's act: the board they chose stays", () => {
       const state = { ...INITIAL_SCREEN, chosenTeam: "team-1" };
-      expect(screenReducer(state, { type: "shown", task: "task-3" }, "team-2").state).toBe(state);
+      expect(screenReducer(state, { type: "shown", task: { id: "task-3", uid: "uid-3" } }, "team-2").state).toBe(state);
+    });
+  });
+
+  describe("the trail of tasks opened from one another", () => {
+    const place: TrailPlace = { row: "story", nth: 0, openRuns: new Set() };
+    const task = (n: number) => ({ id: `task-${n}`, uid: `uid-${n}` });
+    const follow = (from: number, to: number): ScreenAction => ({ type: "follow", from: `uid-${from}`, place, to: task(to) });
+    /** The screen after `actions`, from a wide card. */
+    const after = (...actions: ScreenAction[]) => actions.reduce((state, action) => screenReducer(state, action, "team-1").state, { ...INITIAL_SCREEN, wide: true });
+    const stopsOf = (state: ScreenState) => [state.trail?.stops.map((stop) => stop.uid), state.trail?.at];
+
+    it("grows by a followed link, walks both ways, and drops what was ahead for something new; the card stays wide", () => {
+      const at2 = after(follow(1, 2), follow(2, 3), { type: "walk", at: 1, id: "task-2" });
+      expect([stopsOf(at2), at2.wide]).toEqual([[["uid-1", "uid-2", "uid-3"], 1], true]);
+      expect(screenReducer(at2, { type: "walk", at: 0, id: "task-1" }, "team-1").focus).toBe("task-1");
+      expect(stopsOf(screenReducer(at2, follow(2, 4), "team-1").state)).toEqual([["uid-1", "uid-2", "uid-4"], 2]);
+      // There and back by links is a way of its own, not a step back.
+      expect(stopsOf(after(follow(1, 2), follow(2, 1)))).toEqual([["uid-1", "uid-2", "uid-1"], 2]);
+    });
+
+    it("is not begun by the open task's own number", () => {
+      expect(screenReducer(INITIAL_SCREEN, follow(1, 1), null)).toEqual({ state: INITIAL_SCREEN });
+    });
+
+    it.each<ScreenAction>([
+      { type: "row", id: "task-3", open: null },
+      { type: "row", id: "task-2", open: "task-2" },
+      { type: "close" },
+      { type: "compose" },
+      { type: "created", id: "task-4" },
+      { type: "team", id: "team-2" },
+      { type: "shown", task: task(3) },
+    ])("ends with any other way to a task: $type", (action) => {
+      expect(after(follow(1, 2), action).trail).toBeNull();
+    });
+
+    it.each<ScreenAction>([
+      { type: "shown", task: task(2) },
+      { type: "shown", task: null },
+      { type: "toggleWide", detailOpen: true },
+      { type: "openLayer", task: "task-2", layer: { kind: "duplicate" } },
+      { type: "toggleActivity" },
+    ])("stays through what keeps the task: $type", (action) => {
+      expect(trailOn(after(follow(1, 2), action).trail, "uid-2")).not.toBeNull();
     });
   });
 

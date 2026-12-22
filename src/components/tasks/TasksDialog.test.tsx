@@ -1888,6 +1888,36 @@ describe("TasksDialog", () => {
     expect(field().value).toBe("The second, as ");
   });
 
+  it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row ends the way", async () => {
+    await shownSaying("After task-2.", "Which one?");
+    const key = () => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief");
+    const step = async (label: string) => {
+      act(() => button(label).click());
+      await flush();
+      await flush();
+    };
+    const line = () => document.querySelector(".tasks__trail")?.textContent;
+    expect(line()).toBeUndefined();
+    act(() => key().click());
+    await flush();
+    expect(focus).toEqual(on("task-2"));
+    expect(line()).toBe("from task-1 · Write the whole brief");
+    expect(button("Forward").disabled).toBe(true);
+
+    await step("Back to task-1");
+    expect(focus).toEqual(on("task-1"));
+    expect(document.activeElement).toBe(key());
+    expect([line(), button("Back").disabled]).toEqual(["", true]);
+    await step("Forward to task-2");
+    expect(focus).toEqual(on("task-2"));
+    expect(line()).toBe("from task-1 · Write the whole brief");
+
+    act(() => rowOpen("Write the whole brief").click());
+    await flush();
+    expect(focus).toEqual(on("task-1"));
+    expect(line()).toBeUndefined();
+  });
+
   it("keeps a comment being written while Tasks is closed", async () => {
     focus = on("task-1");
     const { rig } = await shown(shownAt(1, 9));

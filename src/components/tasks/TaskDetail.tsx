@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useId, useMemo, useRef, useState } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
@@ -27,13 +27,17 @@ import {
   type FeedRun,
   type HandInWords,
   type PaletteKind,
+  type ReturnPlace,
   type ShownLayer,
   type TaskAction,
   type TaskDetailView,
+  type TrailPlace,
+  type TrailStep,
+  type TrailView,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
-import { CloseIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
+import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
@@ -49,6 +53,7 @@ import { useGrowingField } from "../../ui/useGrowingField";
 import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
+import { placeOf, useReturn } from "./useReturn";
 import { useReveal } from "./useReveal";
 
 interface TaskDetailProps {
@@ -87,7 +92,14 @@ interface TaskDetailProps {
   /** Resolves to whether the comment was accepted; the draft is cleared
    * only then — a refused comment must not vanish with its refusal. */
   onComment(taskId: string, body: string): Promise<boolean>;
-  onSelect(taskId: string): void;
+  /** The way back and forward among the tasks opened from one another. */
+  trail: TrailView | null;
+  /** The link this card was left by, when it is come back to. Read as the
+   * card mounts. */
+  returnTo: ReturnPlace | null;
+  onWalk(step: TrailStep): void;
+  /** A link to another task was pressed, at `place` on this card. */
+  onFollow(taskId: string, place: TrailPlace): void;
   /** Each of these resolves to whether the change was accepted. */
   onAttach(taskId: string, slug: string): Promise<boolean>;
   /** Link the open task to `otherId` on `side` of a blocker link. */
@@ -133,7 +145,10 @@ export function TaskDetail({
   onAssign,
   onPriority,
   onComment,
-  onSelect,
+  trail,
+  returnTo,
+  onWalk,
+  onFollow,
   onAttach,
   onDetach,
   onLink,
@@ -187,7 +202,7 @@ export function TaskDetail({
   useGrowingField(commentField, composer.draft);
   const detach = view.parent?.detach ?? null;
   const epicDoor = view.parent?.open ?? null;
-  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(returnTo?.openRuns ?? NO_RUNS);
   const toggleRun = (key: string) =>
     setOpenRuns((open) => {
       const next = new Set(open);
@@ -199,8 +214,12 @@ export function TaskDetail({
   const rows = useMemo(() => cardRows(view, openRuns), [view, openRuns]);
   // The rows a person's press moves are eased: the activity's and a run's.
   const folds = useMemo(() => ({ activity: view.activity.open, openRuns }), [view.activity.open, openRuns]);
-  const refs = useMemo(() => ({ refOf: view.refOf, onOpen: onSelect }), [view, onSelect]);
-  const renderRow = (row: CardRow) => {
+  const card = useRef<HTMLElement>(null);
+  useReturn(card, returnTo, view.detailsRead, show);
+  const follow = useCallback((taskId: string, pressed: HTMLElement) => onFollow(taskId, { ...placeOf(pressed), openRuns }), [onFollow, openRuns]);
+  const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);
+  const epicSign = useRef<HTMLSpanElement>(null);
+  const rowContent = (row: CardRow) => {
     switch (row.kind) {
       case "story":
         return (
@@ -283,9 +302,11 @@ export function TaskDetail({
                       )}
                       {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
                       {epicDoor && (
-                        <TipButton variant="ghost" size="sm" tip={epicDoor.label} onClick={() => onSelect(epicDoor.id)}>
-                          <GoToIcon />
-                        </TipButton>
+                        <span ref={epicSign} data-task={epicDoor.id}>
+                          <TipButton variant="ghost" size="sm" tip={epicDoor.label} onClick={() => epicSign.current && follow(epicDoor.id, epicSign.current)}>
+                            <GoToIcon />
+                          </TipButton>
+                        </span>
                       )}
                       {detach && <RemoveButton label={detach.label} onClick={() => void onParent(view.id, detach.to)} />}
                     </dd>
@@ -313,7 +334,7 @@ export function TaskDetail({
                     view.blockers.map((blocker) => (
                       <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
                         {/* The chip opens the blocker; the cross lets it go. */}
-                        <button type="button" className="tasks__link" title={blocker.title} onClick={() => onSelect(blocker.id)}>
+                        <button type="button" className="tasks__link" data-task={blocker.id} title={blocker.title} onClick={(e) => follow(blocker.id, e.currentTarget)}>
                           <StatusRing {...blocker.ring} />
                           <LinkedTaskWords task={blocker} />
                         </button>
@@ -330,7 +351,7 @@ export function TaskDetail({
                     <dd className="tasks__chips">
                       {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
                       {view.unblocks.map((other) => (
-                        <LinkedTaskTag key={other.id} task={other} onSelect={onSelect} />
+                        <LinkedTaskTag key={other.id} task={other} onFollow={follow} />
                       ))}
                       {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => openPalette("blocks")} />}
                     </dd>
@@ -342,7 +363,7 @@ export function TaskDetail({
                     <dt className="tasks__prop-label">{row.label}</dt>
                     <dd className="tasks__chips">
                       {row.tasks.map((other) => (
-                        <LinkedTaskTag key={other.id} task={other} onSelect={onSelect} />
+                        <LinkedTaskTag key={other.id} task={other} onFollow={follow} />
                       ))}
                       {row.gone && <span className="tasks__muted">{row.gone}</span>}
                     </dd>
@@ -396,7 +417,7 @@ export function TaskDetail({
                   <div className="tasks__epic-tasks">
                     {view.epic.empty && <p className="tasks__muted">{view.epic.empty}</p>}
                     {view.epic.tasks.map((task) => (
-                      <button key={task.id} type="button" className={task.className} onClick={() => onSelect(task.id)}>
+                      <button key={task.id} type="button" className={task.className} data-task={task.id} onClick={(e) => follow(task.id, e.currentTarget)}>
                         <StatusRing {...task.ring} />
                         <code className="tasks__row-id">{task.id}</code>
                         <span className="tasks__row-title" dir="auto">
@@ -467,8 +488,9 @@ export function TaskDetail({
         return <FeedRunLine run={row.run} open={row.open} onToggle={() => toggleRun(row.run.key)} />;
     }
   };
+  const renderRow = (row: CardRow) => <div data-row={cardRowKey(row)}>{rowContent(row)}</div>;
   return (
-    <aside className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
+    <aside ref={card} className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
       <header className="tasks__detail-head">
         <div className="tasks__detail-line">
           <StatusRing {...view.statusRing} />
@@ -521,6 +543,21 @@ export function TaskDetail({
             </TipButton>
           </span>
         </div>
+        {trail && (
+          <div className="tasks__trail">
+            <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
+              <BackIcon />
+            </TipButton>
+            <TipButton size="sm" tip={trail.forward.tip} disabled={trail.forward.disabled} onClick={() => onWalk("forward")}>
+              <ForwardIcon />
+            </TipButton>
+            {trail.from !== null && (
+              <span className="kd-one-line" title={trail.from}>
+                {trail.from}
+              </span>
+            )}
+          </div>
+        )}
         {rename.editing === view.id ? (
           <TitleRename rename={rename} measure={measure} />
         ) : (
@@ -722,9 +759,9 @@ function LinkedTaskWords({ task }: { task: { id: string; title: string } }) {
 }
 
 /** A linked task with nothing to take off: the whole tag opens it. */
-function LinkedTaskTag({ task, onSelect }: { task: { id: string; title: string }; onSelect(id: string): void }) {
+function LinkedTaskTag({ task, onFollow }: { task: { id: string; title: string }; onFollow(id: string, pressed: HTMLElement): void }) {
   return (
-    <button type="button" className="kd-tag kd-tag--outline" title={task.title} onClick={() => onSelect(task.id)}>
+    <button type="button" className="kd-tag kd-tag--outline" data-task={task.id} title={task.title} onClick={(e) => onFollow(task.id, e.currentTarget)}>
       <LinkedTaskWords task={task} />
     </button>
   );

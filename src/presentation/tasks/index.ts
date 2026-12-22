@@ -23,5 +23,6 @@ export * from "./dialogView";
 export * from "./composerView";
 export * from "./settingsView";
 export * from "./screenState";
+export * from "./trail";
 export * from "./composer";
 export * from "./formDraft";

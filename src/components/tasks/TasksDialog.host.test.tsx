@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -92,12 +92,13 @@ describe("the Tasks dialog, on the host", () => {
     const { TasksDialog } = await import("./TasksDialog");
     const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
     unmount = await renderInPage(d, function Dialog() {
+      const [open, setOpen] = useState(taskId);
       return createElement(TasksDialog, {
         tasks: d.runtime.tasks,
         workspace,
         stageTeam: null,
-        focus: taskId === null ? null : { workspaceId: wsId, taskId },
-        onFocus: () => {},
+        focus: open === null ? null : { workspaceId: wsId, taskId: open },
+        onFocus: (_: string, id: string | null) => setOpen(id),
         onClose: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
@@ -209,6 +210,33 @@ describe("the Tasks dialog, on the host", () => {
     // Its closer is named under the heading.
     expect(line(".tasks__props")).toMatch(/^by you, comment 1 · .* · accepted \d+s later$/);
     expect(line(".tasks__detail-head")).toBeNull();
+  });
+
+  it("walks back through three tasks opened from one another to the link each was left by, and forward again", async () => {
+    const { d, wsId, make, ask } = await board();
+    const last = await make("Write the notes");
+    const middle = await make("Review the notes", { blockedBy: [last.id] });
+    const first = await make("The release", { kind: "epic" });
+    await ask({ kind: "change", id: middle.id, changes: [{ kind: "parent", to: first.id }] });
+    await dialogOver(d, wsId, [], first.id);
+    const card = () => document.querySelector(".tasks__detail")?.getAttribute("aria-label");
+    const link = (id: string) => document.querySelector<HTMLElement>(`.tasks__detail-body button[data-task="${id}"]`);
+    const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label="${name}"]`), name);
+    for (const id of [middle.id, last.id]) {
+      await answered(`a link to ${id}`, () => link(id) !== null);
+      act(() => present(link(id), id).click());
+      await answered(`${id} open`, () => card() === `Task ${id}`);
+    }
+    for (const [to, by] of [
+      [middle.id, last.id],
+      [first.id, middle.id],
+    ]) {
+      act(() => step(`Back to ${to}`).click());
+      await answered(`${to}, on the link to ${by}`, () => card() === `Task ${to}` && link(by) !== null && document.activeElement === link(by));
+    }
+    act(() => step(`Forward to ${middle.id}`).click());
+    await answered("the middle one again", () => card() === `Task ${middle.id}`);
+    expect(step(`Forward to ${last.id}`).disabled).toBe(false);
   });
 
   it("makes a task with its labels, blockers and artifacts in one act, and keeps the form whole when an epic picked after a blocker clashes with it", async () => {

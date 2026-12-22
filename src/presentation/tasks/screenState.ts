@@ -11,6 +11,7 @@ import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
 import type { FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
+import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
 
 /** What opens over the open task, one at a time: a palette to pick from,
@@ -60,6 +61,9 @@ export interface ScreenState {
    * one of its tasks). */
   query: TaskQuery;
   queryTeam: string | null;
+  /** The tasks opened from one another's cards — read through `trailOn`. It
+   * is this chain's alone: any other way to a task ends it. */
+  trail: Trail | null;
   /** The restore's confirm is up: a stray click never replaces the
    * database — only a confirmed one does. */
   restoring: boolean;
@@ -75,6 +79,7 @@ export const INITIAL_SCREEN: ScreenState = {
   query: NO_QUERY,
   queryTeam: null,
   activityOpen: false,
+  trail: null,
   restoring: false,
 };
 
@@ -88,6 +93,10 @@ export function initialScreen(stageTeam: string | null): ScreenState {
 export type ScreenAction =
   /** A row was clicked; `open` is the task open now, if any. */
   | { type: "row"; id: string; open: string | null }
+  /** A link on the card of `from` was pressed, at `place`: its task opens. */
+  | { type: "follow"; from: string; place: TrailPlace; to: { id: string; uid: string } }
+  /** Back or forward along the trail, to its stop `at` (`trailTarget`). */
+  | { type: "walk"; at: number; id: string }
   /** Put the open task away. */
   | { type: "close" }
   /** The form, opened on its own or in an epic. */
@@ -102,7 +111,7 @@ export type ScreenAction =
   | { type: "closeLayer" }
   /** The task the dialog shows now, or null: what a link or the board
    * itself may change, with no act of the person's in the dialog. */
-  | { type: "shown"; task: string | null }
+  | { type: "shown"; task: { id: string; uid: string } | null }
   | { type: "escape"; detailOpen: boolean; layerOpen: boolean }
   | { type: "team"; id: string }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
@@ -147,12 +156,19 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
   switch (action.type) {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
-      return { state: { ...state, composing: false, layer: null, wide: focus === null ? false : state.wide }, focus };
+      return { state: { ...state, composing: false, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus };
     }
+    case "follow":
+      // The open task's own number leads nowhere.
+      if (action.to.uid === action.from) return { state };
+      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, action.to.uid) }, focus: action.to.id };
+    case "walk":
+      if (state.trail === null) return { state };
+      return { state: { ...state, layer: null, trail: walked(state.trail, action.at) }, focus: action.id };
     case "close":
-      return { state: { ...state, layer: null, wide: false }, focus: null };
+      return { state: { ...state, layer: null, trail: null, wide: false }, focus: null };
     case "compose":
-      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, wide: false }, focus: null };
+      return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, trail: null, wide: false }, focus: null };
     case "cancelCompose":
       // A pick of the form goes with it.
       return { state: { ...state, composing: false, layer: null } };
@@ -167,10 +183,15 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, layer: action.task === null ? { task: null, layer: action.layer } : { task: action.task, layer: action.layer } } };
     case "closeLayer":
       return { state: { ...state, layer: null } };
-    case "shown":
+    case "shown": {
       // What was open over another task is gone for good: it does not wait
-      // there for the person to come back.
-      return { state: state.layer !== null && state.layer.task !== null && state.layer.task !== action.task ? { ...state, layer: null } : state };
+      // there for the person to come back. Nor does the trail, when another
+      // task came by itself; none on screen is only a board being read.
+      const layerGoes = state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null);
+      const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
+      if (!layerGoes && !trailGoes) return { state };
+      return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail } };
+    }
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.detailOpen })) {
         case "form":
@@ -187,12 +208,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.id, layer: null, wide: false }, focus: null };
+      return { state: { ...state, chosenTeam: action.id, layer: null, trail: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
     case "created":
-      return { state: { ...state, composing: false, layer: null, wide: false }, focus: action.id };
+      return { state: { ...state, composing: false, layer: null, trail: null, wide: false }, focus: action.id };
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":

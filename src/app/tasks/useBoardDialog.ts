@@ -43,15 +43,21 @@ import {
   formPickOn,
   restoreConfirm,
   restoreView,
+  returnPlace,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
+  trailOn,
+  trailTarget,
+  trailViewOf,
   viewOnScreen,
   wideView,
   type CardLayer,
   type FormPick,
   type TaskFocus,
+  type TrailPlace,
+  type TrailStep,
 } from "../../presentation/tasks";
 import { recoveryOf, storeUnusable, type Recovery } from "../../presentation/tasks/boardReadModels";
 import type { Store } from "../../ipc/generated/tasks/Store";
@@ -321,7 +327,8 @@ export function useBoardDialog(
   const narrowing = filterOpen(screen);
   const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
   // A link, or the board, may change the task on screen by itself.
-  useEffect(() => void run({ type: "shown", task: openId }), [run, openId]);
+  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid } }), [run, openId, openUid]);
+  const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(
     () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
@@ -359,6 +366,20 @@ export function useBoardDialog(
     openId,
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
+    /** A link on the open card was pressed: its task opens, and the card is
+     * a step back from it. */
+    follow: (taskId: string, place: TrailPlace) => {
+      const to = onBoard(taskId)?.head;
+      if (to && openUid !== null) run({ type: "follow", from: openUid, place, to: { id: to.id, uid: to.uid } });
+    },
+    /** Back and forward among the tasks so opened; null with no way. */
+    trail: held ? trailViewOf(trail, held) : null,
+    /** The link the open card is come back to by; null when it is not. */
+    returnTo: held ? returnPlace(trail, held) : null,
+    walk: (step: TrailStep) => {
+      const target = trail && held ? trailTarget(trail, step, held) : null;
+      if (target) run({ type: "walk", at: target.at, id: target.id });
+    },
     close: () => run({ type: "close" }),
     // A drag in flight hears its Escape first: the drag manager's.
     escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null || narrowing }),

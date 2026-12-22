@@ -8,7 +8,7 @@ import { Tooltip } from "../../ui/Tooltip";
  * context, so a change of the board draws the keys again and parses no text. */
 export const TaskRefs = createContext<{
   refOf(key: string): TaskRefView | null;
-  onOpen(taskId: string): void;
+  onOpen(taskId: string, pressed: HTMLElement): void;
 } | null>(null);
 
 /** A task's key in a text: a door to the task, or the text it is. */
@@ -27,7 +27,7 @@ export function TaskRef({ refKey }: { refKey: string }) {
         </>
       }
     >
-      <button type="button" className="tasks__ref" aria-label={task.label} onClick={() => refs.onOpen(task.id)}>
+      <button type="button" className="tasks__ref" data-task={task.id} aria-label={task.label} onClick={(e) => refs.onOpen(task.id, e.currentTarget)}>
         <span className="tasks__ref-ring kd-inert">
           <StatusRing {...task.ring} />
         </span>
