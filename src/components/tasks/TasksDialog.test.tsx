@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { appliedAs, boardRig, exampleDetails, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -1029,13 +1030,14 @@ describe("TasksDialog", () => {
   });
 
   /** The card over a task whose brief and one comment say `body` and `said`. */
-  async function shownSaying(body: string, said: string) {
+  async function shownSaying(body: string, said: string, log?: () => LogChange[]) {
     const rig = boardRig({
       task: async (ws, id, read) => {
         const answered = await exampleDetails(rig.feed, ws, id);
         if (read.kind !== "details" || answered.answer.kind !== "details") return answered;
         const comments = [{ n: 1, at: 1_000, from: "lead", body: said }];
-        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, body, comments } } };
+        const { task } = answered.answer;
+        return { ...answered, answer: { kind: "details", task: { ...task, body, comments, log: log?.() ?? task.log } } };
       },
     });
     focus = on("task-1");
@@ -1106,6 +1108,27 @@ describe("TasksDialog", () => {
 
     act(() => door().click());
     expect(focus).toEqual(on("task-2"));
+  });
+
+  it("folds a run of edits into one line, opened by a press and still open as it grows", async () => {
+    const edit = (at: number): LogChange => ({ at, by: { kind: "role", address: "lead" }, change: { kind: "title", was: `t${at}`, now: "x" } });
+    let log = [edit(2_000), edit(3_000), edit(4_000)];
+    const { publish } = await shownSaying("Brief", "Said", () => log);
+    act(() => button("Activity").click());
+    const run = () => present(document.querySelector<HTMLButtonElement>(".tasks__log-run"), "the run's line");
+    const held = () => document.querySelectorAll(".tasks__log--held").length;
+    expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 3 changes", "false", 0]);
+    act(() => run().click());
+    expect([run().getAttribute("aria-expanded"), held()]).toEqual(["true", 3]);
+
+    log = [...log, edit(5_000)];
+    // A board the details do not stand at: they are read again.
+    publish(shownAt(1, 10));
+    await flush();
+    await flush();
+    expect([run().textContent, run().getAttribute("aria-expanded"), held()]).toEqual(["made 4 changes", "true", 4]);
+    act(() => run().click());
+    expect(held()).toBe(0);
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {

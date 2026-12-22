@@ -17,10 +17,70 @@ export interface FeedChange {
   at: Moment;
 }
 
+/** Edits one author made in a row, told as one line until it is opened. */
+export interface FeedRun {
+  kind: "run";
+  /** Its first edit's: a run that grows is the same run. */
+  key: string;
+  who: string;
+  /** "made 4 changes". */
+  text: string;
+  /** When the last of them was made. */
+  at: Moment;
+  changes: FeedChange[];
+}
+
+/** An entry of the activity as `foldRuns` takes it: who made it, when, and
+ * whether it is an event of its own, which no run holds and which ends the
+ * one before it. */
+export interface Entry {
+  key: string;
+  who: string;
+  at: number;
+  alone: boolean;
+}
+
+/** Edits of one author in a row, first to last. */
+export interface Run<E extends Entry> {
+  key: string;
+  who: string;
+  at: number;
+  entries: E[];
+}
+
 /** What a sentence names by something other than what the log holds. */
 export interface ChangeNames {
   /** An attached artifact's title, or its slug when nothing knows it. */
   artifact(slug: string): string;
+}
+
+/** A run goes on while the next edit comes within this of the one before. */
+const RUN_GAP_MS = 60_000;
+/** Fewer edits than this stand as they are. */
+const RUN_FOLDS_FROM = 3;
+
+/** `entries`, oldest first, with each run of edits folded into one. The gap
+ * is measured from the edit before, not from the run's first; one that is
+ * negative — a clock stepped back — goes on. */
+export function foldRuns<E extends Entry>(entries: readonly E[]): (E | Run<E>)[] {
+  const runs: E[][] = [];
+  for (const entry of entries) {
+    const run = runs[runs.length - 1];
+    const last = run?.[run.length - 1];
+    const goesOn = last !== undefined && !last.alone && !entry.alone && last.who === entry.who && entry.at - last.at <= RUN_GAP_MS;
+    if (goesOn) run.push(entry);
+    else runs.push([entry]);
+  }
+  return runs.flatMap((run): (E | Run<E>)[] =>
+    run.length < RUN_FOLDS_FROM ? run : [{ key: run[0].key, who: run[0].who, at: run[run.length - 1].at, entries: run }],
+  );
+}
+
+/** A move along the ladder and a handover are told apart from the edits
+ * around them, whether this build knows their values or not. */
+function standsAlone(change: Change): boolean {
+  const kind = change.kind === "unread" ? change.field : change.kind;
+  return kind === "status" || kind === "transferred";
 }
 
 /** The lines of `task`'s activity. A task made as a copy begins its log with
@@ -31,27 +91,31 @@ export function activityLines(
   names: ChangeNames,
   person: string,
   now: number,
-): FeedChange[] {
+): (FeedChange | FeedRun)[] {
   const first = log.length > 0 && log[0].at === task.created && log[0].change.kind === "copiedFrom" ? log[0].change : null;
   const keyOf = changeKeys();
-  return [
+  const entries = [
     {
-      kind: "change",
       key: "created",
       who: shownName(task.author, person),
       text: first === null ? "created the task" : `created it as a copy of ${first.id}`,
-      at: momentOf(task.created, now),
+      at: task.created,
+      alone: true,
     },
-    ...(first === null ? log : log.slice(1)).map(
-      (entry): FeedChange => ({
-        kind: "change",
-        key: keyOf(entry),
-        who: authorName(entry.by),
-        text: changeWords(entry.change, names),
-        at: momentOf(entry.at, now),
-      }),
-    ),
+    ...(first === null ? log : log.slice(1)).map((entry) => ({
+      key: keyOf(entry),
+      who: authorName(entry.by),
+      text: changeWords(entry.change, names),
+      at: entry.at,
+      alone: standsAlone(entry.change),
+    })),
   ];
+  const lineOf = ({ key, who, text, at }: (typeof entries)[number]): FeedChange => ({ kind: "change", key, who, text, at: momentOf(at, now) });
+  return foldRuns(entries).map((one) =>
+    "entries" in one
+      ? { kind: "run", key: one.key, who: one.who, text: `made ${one.entries.length} changes`, at: momentOf(one.at, now), changes: one.entries.map(lineOf) }
+      : lineOf(one),
+  );
 }
 
 /** Keys for the entries of one log, asked in its order. A change's key is

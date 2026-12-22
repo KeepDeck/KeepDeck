@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, useRef } from "react";
+import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -22,6 +22,7 @@ import {
   type CardLayer,
   type CardRow,
   type FeedChange,
+  type FeedRun,
   type PaletteKind,
   type ShownLayer,
   type TaskAction,
@@ -98,6 +99,9 @@ interface TaskDetailProps {
   /** Open the new-task form with this epic picked. */
   onNewInEpic(epicId: string): void;
 }
+
+/** No run of edits opened yet. */
+const NO_RUNS: ReadonlySet<string> = new Set();
 
 /** The right panel: one task whole. Every word comes from the view; every
  * control emits an intent. */
@@ -176,7 +180,16 @@ export function TaskDetail({
   const epicDoor = view.parent?.open ?? null;
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
-  const rows = useMemo(() => cardRows(view), [view]);
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
+  const toggleRun = (key: string) =>
+    setOpenRuns((open) => {
+      const next = new Set(open);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  const rows = useMemo(() => cardRows(view, openRuns), [view, openRuns]);
+  // The rows a person's press moves are eased: the activity's and a run's.
+  const folds = useMemo(() => ({ activity: view.activity.open, openRuns }), [view.activity.open, openRuns]);
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: onSelect }), [view, onSelect]);
   const renderRow = (row: CardRow) => {
     switch (row.kind) {
@@ -432,7 +445,9 @@ export function TaskDetail({
           </div>
         );
       case "change":
-        return <FeedChangeLine change={row.change} />;
+        return <FeedChangeLine change={row.change} className={row.className} />;
+      case "run":
+        return <FeedRunLine run={row.run} open={row.open} onToggle={() => toggleRun(row.run.key)} />;
     }
   };
   return (
@@ -565,7 +580,7 @@ export function TaskDetail({
           render={renderRow}
           className="tasks__detail-body"
           item={{ className: "tasks__card-row" }}
-          easeKey={view.activity.open}
+          easeKey={folds}
           followEnd={view.detailsRead}
           onFootChange={onFootChange}
           revealKey={revealKey}
@@ -625,12 +640,28 @@ function AddButton({ label, onClick }: { label: string; onClick(): void }) {
   );
 }
 
-function FeedChangeLine({ change }: { change: FeedChange }) {
+function FeedChangeLine({ change, className }: { change: FeedChange; className: string }) {
   return (
-    <div className="tasks__log">
+    <div className={className}>
       <span className="tasks__log-who">{change.who}</span> <span className="tasks__log-text"><TaskLine text={change.text} /></span>{" "}
       <span className="tasks__log-age">
         · <MomentText moment={change.at} />
+      </span>
+    </div>
+  );
+}
+
+/** A run of edits: its line opens them under it, and folds them again. */
+function FeedRunLine({ run, open, onToggle }: { run: FeedRun; open: boolean; onToggle(): void }) {
+  return (
+    <div className="tasks__log">
+      <span className="tasks__log-who">{run.who}</span>{" "}
+      <button type="button" className="tasks__log-run" aria-expanded={open} onClick={onToggle}>
+        {run.text}
+        <DisclosureChevron open={open} />
+      </button>{" "}
+      <span className="tasks__log-age">
+        · <MomentText moment={run.at} />
       </span>
     </div>
   );

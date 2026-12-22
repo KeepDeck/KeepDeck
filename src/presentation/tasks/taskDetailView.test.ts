@@ -6,7 +6,7 @@ import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { details } from "../../ipc/generated/tasks/feedExamples";
-import type { FeedChange } from "./activity";
+import type { FeedChange, FeedRun } from "./activity";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
 import { NO_QUERY } from "./queryView";
@@ -68,8 +68,9 @@ function read(fields: Partial<TaskDetails>, opening: Opening = {}) {
   return opened(1, 9, "task-1", { ...opening, details: { ...base, ...fields } }).panel;
 }
 
-/** A panel's activity, line by line. */
-const lines = (panel: { changes: FeedChange[] }) => panel.changes.map((change) => change.text);
+/** A panel's activity line by line, every run laid out. */
+const laidOut = (panel: { changes: (FeedChange | FeedRun)[] }) => panel.changes.flatMap((line) => (line.kind === "run" ? line.changes : [line]));
+const lines = (panel: { changes: (FeedChange | FeedRun)[] }) => laidOut(panel).map((change) => change.text);
 
 const by = (address: string): LogAuthor => ({ kind: "role", address });
 /** What the lead changed at `at`. */

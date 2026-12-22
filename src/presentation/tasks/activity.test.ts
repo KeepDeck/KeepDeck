@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Change } from "../../ipc/generated/tasks/Change";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
-import { activityLines, changeWords } from "./activity";
+import { activityLines, changeWords, foldRuns, type Entry } from "./activity";
 import { momentOf } from "./moment";
 
 const NOW = 10_000_000;
 const NAMES = { artifact: (slug: string) => (slug === "kd-plan" ? "The plan" : slug) };
 const TASK = { author: "lead", created: 1_000 };
 const entry = (at: number, change: Change, who = "lead"): LogChange => ({ at, by: { kind: "role", address: who }, change });
-const linesOf = (log: LogChange[], task = TASK) => activityLines(task, log, NAMES, "user", NOW);
+const activityOf = (log: LogChange[], task = TASK) => activityLines(task, log, NAMES, "user", NOW);
+/** Its lines with every run laid out. */
+const linesOf = (log: LogChange[], task = TASK) => activityOf(log, task).flatMap((line) => (line.kind === "run" ? line.changes : [line]));
 const renamed = (was: string): Change => ({ kind: "title", was, now: "x" });
 
 describe("changeWords — a change as a sentence after its author", () => {
@@ -60,5 +62,55 @@ describe("activityLines — what was done to a task", () => {
     const log = [entry(2_000, renamed("a")), entry(2_000, renamed("b")), entry(3_000, renamed("c"))];
     expect(new Set(keys(log)).size).toBe(4);
     expect(keys(log.slice(2))[1]).toBe(keys(log)[3]);
+  });
+});
+
+describe("foldRuns — edits of one author in a row, as one", () => {
+  const SECOND = 1_000;
+  /** Edits of the lead, each so many seconds after the one before. */
+  const edits = (...gaps: number[]): Entry[] => {
+    let at = 0;
+    return [0, ...gaps].map((gap, n) => ({ key: `e${n}`, who: "lead", at: (at += gap * SECOND), alone: false }));
+  };
+  /** What each line of the answer is: an entry's key, or a run's `key×count`. */
+  const folded = (entries: Entry[]) => foldRuns(entries).map((one) => ("entries" in one ? `${one.key}×${one.entries.length}` : one.key));
+  const but = (entries: Entry[], n: number, fields: Partial<Entry>) => entries.map((entry, i) => (i === n ? { ...entry, ...fields } : entry));
+
+  it("folds from three; one or two stay", () => {
+    expect(folded([])).toEqual([]);
+    expect(folded(edits())).toEqual(["e0"]);
+    expect(folded(edits(1))).toEqual(["e0", "e1"]);
+    expect(folded(edits(1, 1))).toEqual(["e0×3"]);
+  });
+
+  it("goes on within a minute of the edit before, however long that makes it, and over a clock that stepped back", () => {
+    expect(folded(edits(59, 59))).toEqual(["e0×3"]);
+    expect(folded(edits(60, 60))).toEqual(["e0×3"]);
+    expect(folded(edits(60, 61))).toEqual(["e0", "e1", "e2"]);
+    expect(folded(edits(...Array.from({ length: 9 }, () => 40)))).toEqual(["e0×10"]);
+    expect(folded(edits(1, -500))).toEqual(["e0×3"]);
+  });
+
+  it("ends at another author's edit and at an event of its own, which stands between", () => {
+    const seven = edits(1, 1, 1, 1, 1, 1);
+    expect(folded(but(seven, 3, { who: "impl-1" }))).toEqual(["e0×3", "e3", "e4×3"]);
+    expect(folded(but(seven, 3, { alone: true }))).toEqual(["e0×3", "e3", "e4×3"]);
+    expect(folded(but(edits(1, 1), 1, { alone: true }))).toEqual(["e0", "e1", "e2"]);
+  });
+
+  it("is known by its first edit and dated by its last, and grows as the same run", () => {
+    const [run] = foldRuns(edits(10, 20));
+    expect(run).toMatchObject({ key: "e0", who: "lead", at: 30 * SECOND });
+    expect(foldRuns(edits(10, 20, 5))[0]).toMatchObject({ key: run.key, at: 35 * SECOND });
+  });
+
+  it("holds edits of every kind; a move along the ladder, a handover and the making stand alone", () => {
+    const of = (...changes: Change[]) => activityOf(changes.map((change, n) => entry(1_000 + n, change))).map((line) => line.text);
+    const unread = (field: "status" | "labels"): Change => ({ kind: "unread", field, was: null, now: "x" });
+    // The making is the lead's too, a moment before: it is not in the run.
+    expect(of(renamed("a"), { kind: "copiedTo", id: "task-9" }, unread("labels"))).toEqual(["created the task", "made 3 changes"]);
+    for (const alone of [{ kind: "status", was: "todo", now: "review" }, { kind: "transferred", from: "api", to: "web" }, unread("status")] satisfies Change[]) {
+      expect(of(renamed("a"), renamed("b"), alone, renamed("c")), alone.kind).toHaveLength(5);
+    }
   });
 });

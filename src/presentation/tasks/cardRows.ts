@@ -2,11 +2,11 @@
  * The open task's card as rows of one windowed list (task-280) — the way
  * a RecyclerView lays a whole screen out as items of several kinds: the
  * story with its properties, the comments' heading, each comment, the
- * activity's toggle, each change. The head above the rows and the comment
+ * activity's toggle, each change or run of changes. The head above the rows and the comment
  * field under them stay put; everything between scrolls as one list, and
  * only what is in view is drawn.
  */
-import type { FeedChange } from "./activity";
+import type { FeedChange, FeedRun } from "./activity";
 import type { CommentItem, TaskDetailView } from "./taskDetailView";
 
 export type CardRow =
@@ -18,12 +18,16 @@ export type CardRow =
   | { kind: "comment"; comment: CommentItem }
   /** The activity's toggle. It is never empty: a task was made. */
   | { kind: "activity" }
-  | { kind: "change"; change: FeedChange };
+  | { kind: "change"; change: FeedChange; className: string }
+  /** A run of edits: its line, which opens and folds them under it. */
+  | { kind: "run"; run: FeedRun; open: boolean };
 
 /** The card's rows, in reading order: the story alone until the task's
- * details are read, the activity's changes only while it is open. */
+ * details are read, the activity's changes only while it is open, and those of
+ * a run only while it is one of `openRuns`. */
 export function cardRows(
   view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "activity">,
+  openRuns: ReadonlySet<string>,
 ): CardRow[] {
   if (!view.detailsRead) return [{ kind: "story" }];
   return [
@@ -31,7 +35,14 @@ export function cardRows(
     { kind: "comments", empty: view.commentsEmpty },
     ...view.comments.map((comment): CardRow => ({ kind: "comment", comment })),
     { kind: "activity" },
-    ...(view.activity.open ? view.changes.map((change): CardRow => ({ kind: "change", change })) : []),
+    ...(view.activity.open
+      ? view.changes.flatMap((line): CardRow[] => {
+          if (line.kind === "change") return [{ kind: "change", change: line, className: "tasks__log" }];
+          const open = openRuns.has(line.key);
+          const held = open ? line.changes.map((change): CardRow => ({ kind: "change", change, className: "tasks__log tasks__log--held" })) : [];
+          return [{ kind: "run", run: line, open }, ...held];
+        })
+      : []),
   ];
 }
 
@@ -43,6 +54,8 @@ export function cardRowKey(row: CardRow): string {
       return `comment:${row.comment.key}`;
     case "change":
       return `change:${row.change.key}`;
+    case "run":
+      return `run:${row.run.key}`;
     default:
       return row.kind;
   }
@@ -69,6 +82,7 @@ export function cardRowEstimate(row: CardRow): number {
     case "activity":
       return 36;
     case "change":
+    case "run":
       return 24;
   }
 }

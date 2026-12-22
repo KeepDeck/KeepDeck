@@ -1546,6 +1546,33 @@
   color: var(--kd-text-3);
 }
 
+/* A run of edits: its words open it. */
+.tasks__log-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--kd-text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tasks__log-run:hover {
+  color: var(--kd-text);
+}
+
+.tasks__log-run .kd-chevron svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* An edit under its run's line. */
+.tasks__log--held {
+  padding-left: 28px;
+}
+
 .tasks__log-age {
   color: var(--kd-text-3);
 }

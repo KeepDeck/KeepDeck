@@ -10,7 +10,7 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { activityLines, type FeedChange } from "./activity";
+import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
@@ -198,7 +198,7 @@ export interface TaskDetailView {
   /** What was done to it, from its making on, under its heading, shut
    * until opened (`activityLines`). */
   activity: { label: string; open: boolean };
-  changes: FeedChange[];
+  changes: (FeedChange | FeedRun)[];
   }
 
 /** An action the task's menu offers — the component binds each to its
