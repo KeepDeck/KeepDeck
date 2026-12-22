@@ -136,16 +136,23 @@ export function stuckBanner(error: string): string {
   return `Changes not saved — ${error}. They stay unsaved until this is resolved.`;
 }
 
+/** The banner over a board, and how loud it is: neutral while the board
+ * mends it by itself, an alarm when it takes the person. */
+export interface SavingBanner {
+  tone: "neutral" | "alarm";
+  words: string;
+}
+
 /** The one banner over a board as its machine publishes how it stands with
  * its store: a store that takes no write says so first; then a write
  * refused, and whether the board tries it again; nothing while all is
  * saved, or while a write is on its way. */
-export function savingBanner(saving: Saving): string | null {
+export function savingBanner(saving: Saving): SavingBanner | null {
   if (saving.kind === "saved") return null;
-  if (saving.store !== null) return readOnlyBanner(conditionWords(saving.store));
+  if (saving.store !== null) return { tone: "alarm", words: readOnlyBanner(conditionWords(saving.store)) };
   if (saving.fault === null) return null;
   const reason = notSavedWords(saving.fault);
-  return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
+  return saving.retrying ? { tone: "neutral", words: unsavedBanner(reason) } : { tone: "alarm", words: stuckBanner(reason) };
 }
 
 /** What a person who puts work on the board has to know: agents are not
@@ -233,7 +240,7 @@ export const LOADING = "Loading…";
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
 
-function isStatus(word: string): word is TaskStatus {
+export function isStatus(word: string): word is TaskStatus {
   return word in STATUS_LABEL;
 }
 
@@ -245,8 +252,7 @@ function isStatus(word: string): word is TaskStatus {
 export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
 
 /** The blocker links that keep a task on its team, as the person reads
- * them: what it waits on, then what waits on it. One wording for the
- * detail's menu and the agents' refusal. */
+ * them: what it waits on, then what waits on it. */
 export function blockerLinkWords(links: { blockers: readonly string[]; dependants: readonly string[] }): string[] {
   return [...links.blockers.map((id) => `it waits on ${id}`), ...links.dependants.map((id) => `${id} waits on it`)];
 }
@@ -272,10 +278,9 @@ export function statusInSentence(status: TaskStatus): string {
 export const OPEN_WORK_NAMED = 5;
 
 /** An epic's open work as one phrase — `task-3 (to do), task-5 (in
- * progress) and 12 more` — for the agents' refusal and the person's
- * status menu alike. */
-export function openWorkWords(open: readonly { id: string; status: TaskStatus }[]): string {
-  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${statusInSentence(task.status)})`);
+ * progress) and 12 more` — each status as `said` names it. */
+export function openWorkWords(open: readonly { id: string; status: TaskStatus }[], said: (status: TaskStatus) => string): string {
+  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${said(task.status)})`);
   const rest = open.length - named.length;
   return rest > 0 ? `${named.join(", ")} and ${rest} more` : named.join(", ");
 }

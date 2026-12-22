@@ -80,7 +80,7 @@ describe("the board's announcements", () => {
       {
         slot: "tasks:ws-1:withdrawn:2:1",
         taskId: "task-2",
-        words: { title: "A change to task-2 was withdrawn", body: "no such task: task-2", severity: "warning" },
+        words: { title: "A change to task-2 was withdrawn", body: "No such task: task-2", severity: "warning" },
       },
     ]);
   });

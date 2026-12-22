@@ -14,7 +14,7 @@ import { emptyDraft } from "../../presentation/tasks/formDraft";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { storeErrorWords } from "../../presentation/tasks/boardWords";
-import { notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { PERSON, notReadWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
@@ -223,7 +223,7 @@ describe("the board dialog over the feed", () => {
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "title", to: "" }] },
     });
-    expect(dialog().error).toBe(refusalWords(refusal));
+    expect(dialog().error).toBe(refusalWords(refusal, PERSON));
     refuse = false;
     await act(async () => {
       dialog().move("task-1", "in-progress");
@@ -374,7 +374,7 @@ describe("the board dialog over the feed", () => {
     expect(dialog().unsaved).toBeNull();
     send(owedAt9());
     const board = owedAt9();
-    expect(dialog().unsaved).toBe(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : "");
+    expect(dialog().unsaved).toEqual(board.kind === "board" && board.stage.kind === "ready" ? savingBanner(board.stage.board.saving) : null);
     expect(dialog().unsaved).not.toBeNull();
   });
 
@@ -524,7 +524,7 @@ describe("the board dialog over the feed", () => {
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     await settle();
-    expect(dialog().detail?.readRefusal).toBe(notReadWords(refusal));
+    expect(dialog().detail?.readRefusal).toBe(notReadWords(refusal, PERSON));
   });
 
   it("hands the form the board's measure of what is typed", async () => {

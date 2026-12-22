@@ -9,6 +9,7 @@ import { ModalOverlay } from "../../ui/ModalOverlay";
 import { PickField } from "../../ui/PickField";
 import { useEscape } from "../../ui/useEscape";
 import { useWallClock } from "../../ui/useWallClock";
+import { BoardLine } from "./BoardLine";
 import { NewTaskForm } from "./NewTaskForm";
 import { PickWindow } from "./PickWindow";
 import { TaskDetail } from "./TaskDetail";
@@ -217,16 +218,8 @@ function WorkspaceBoard({
           </div>
         </div>
 
-        {board.error !== null && (
-          <p className="tasks__error kd-selectable" role="alert">
-            {board.error}
-          </p>
-        )}
-        {board.unsaved !== null && (
-          <p className="tasks__error kd-selectable" role="alert">
-            {board.unsaved}
-          </p>
-        )}
+        {board.error !== null && <BoardLine tone="alarm" words={board.error} />}
+        {board.unsaved !== null && <BoardLine {...board.unsaved} />}
         {board.restore !== null && (
           <div className="tasks__restore">
             <Button onClick={board.askRestore}>{board.restore.label}</Button>

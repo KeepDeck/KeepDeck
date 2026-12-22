@@ -487,7 +487,7 @@ refused: task.brief is for whoever runs this team's board — your own tasks: ta
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this epic still has open work — task-4 (backlog); close or move them first (task.list parent=<epic> lists them all)
+refused: this epic still has open work — task-4 (backlog); close or move it first (task.list parent=<epic> lists them all)
 
 ## lead: task.update {"id":"task-1"}
 refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent

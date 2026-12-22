@@ -74,7 +74,7 @@ import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
 import { addLabel, attachArtifact, blockerLink, detachArtifact, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { assigneeOf, newTaskOf, pickedOrNone, type TaskDraft } from "../../presentation/tasks/formDraft";
-import { notAppliedWords } from "../../presentation/tasks/refusalWords";
+import { PERSON, notAppliedWords } from "../../presentation/tasks/refusalWords";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
@@ -283,9 +283,9 @@ export function useBoardDialog(
         } catch (thrown: unknown) {
           // No code: whether it was done is not known, and the log says why.
           access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);
-          return { ok: false, words: notAppliedWords({ kind: "unanswered" }) };
+          return { ok: false, words: notAppliedWords({ kind: "unanswered" }, PERSON) };
         }
-        if (asked.kind !== "applied") return { ok: false, words: notAppliedWords(asked) };
+        if (asked.kind !== "applied") return { ok: false, words: notAppliedWords(asked, PERSON) };
         then?.(asked);
         return { ok: true };
       });

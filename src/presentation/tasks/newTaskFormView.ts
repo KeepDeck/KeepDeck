@@ -2,12 +2,11 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { sentence } from "../sentence";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { assigneeOf, draftAfterPick, draftUnder, epicOn, pickedOrNone, takesAnEpicOn, type TaskDraft } from "./formDraft";
 import type { PaletteView } from "./palette";
 import { NEW_TASK_NAME, NO_LABEL_TYPED, artifactPick, assigneePick, blockerPick, epicPick, labelPick, type FormPick, type TypedLabel } from "./picks";
-import { taskRefusalWords } from "./refusalWords";
+import { PERSON, refusalWords } from "./refusalWords";
 import { attachEmptyOf, type ArtifactsRegistry } from "./taskDetailView";
 import { BOARD_TELLS_NO_ONE, KIND_LABEL, STATUS_LABEL, assigneeWords, epicWords, measuredCount, pickedWords, priorityOptions, type ChoiceView } from "./words";
 
@@ -97,7 +96,7 @@ export function formNow(form: {
       problem === null
         ? null
         : {
-            text: sentence(taskRefusalWords(problem)),
+            text: refusalWords(problem, PERSON),
             className: !form.titleTouched && problem.kind === "blank" ? "tasks__field-problem tasks__field-problem--quiet" : "tasks__field-problem",
           },
     bodyCount: measuredCount(body),

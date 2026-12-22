@@ -15,9 +15,8 @@ import { TasksDialog } from "./TasksDialog";
 import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
-import { notAppliedWords } from "../../presentation/tasks/refusalWords";
+import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
-import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -451,7 +450,7 @@ describe("TasksDialog", () => {
       typeInto(field(), "a/b");
       await flush();
       expect(names()).toEqual([]);
-      expect(document.querySelector(".palette__note")?.textContent).toBe(taskRefusalWords(problem));
+      expect(document.querySelector(".palette__note")?.textContent).toBe(refusalWords(problem, PERSON));
     });
 
     it("land both when two are pressed before the first answer", async () => {
@@ -777,7 +776,7 @@ describe("TasksDialog", () => {
     await flush();
     const done = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Done"), "option \"Done\"");
     expect(done.getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".dropdown__note")?.textContent).toBe("Done and Cancelled wait for the epic's tasks: task-1 (to do)");
+    expect(document.querySelector(".dropdown__note")?.textContent).toBe("This epic still has open work — task-1 (to do); close or move it first");
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     // A new task made in the epic goes under it.
@@ -937,7 +936,7 @@ describe("TasksDialog", () => {
       expect.objectContaining({ kind: "create", task: expect.objectContaining({ parent: "task-6", labels: ["docs", "copy-edit"], blockedBy: ["task-4"], artifacts: ["kd-tasks"] }) }),
     ]);
     // Refused, the task it is about named: the draft stands as it was.
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("task-4 would wait on the epic task-6");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on the epic task-6");
     expect(held()).toEqual(whole);
   });
 
@@ -1606,7 +1605,7 @@ describe("TasksDialog", () => {
     await flush();
     // The one refused is not marked, and the foot says why.
     expect(marks()).toEqual(["true", "false"]);
-    expect(document.querySelector(".palette__note")?.textContent).toBe(notAppliedWords({ kind: "refused", refusal: { kind: "not-on-team" } }));
+    expect(document.querySelector(".palette__note")?.textContent).toBe(notAppliedWords({ kind: "refused", refusal: { kind: "not-on-team" } }, PERSON));
     // Neither has moved, and a press on the marked one takes it off; the
     // words of the press before go with it.
     expect([...document.querySelectorAll(".palette__name")].map((name) => name.textContent)).toEqual(["First", "Second"]);

@@ -11,6 +11,7 @@ const PROSE = [
   "tasks__comment-body",
   "tasks__log-text",
   "tasks__error",
+  "tasks__notice",
   "tasks__placeholder-title",
   "tasks__row-title",
   "tasks__detail-title",

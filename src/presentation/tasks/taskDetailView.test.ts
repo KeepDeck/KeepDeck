@@ -92,7 +92,7 @@ describe("the open task over what the board publishes", () => {
     expect(panel.changes[0].who).toBe("you");
     // What waits on it, and the board's word on a handover.
     expect(panel.unblocks).toEqual([{ id: "task-2", title: "Review the brief" }]);
-    expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("Linked by blockers — task-2 waits on it; unlink first");
+    expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A task linked by blockers stays on its team — task-2 waits on it; unlink first (blockers do not cross teams)");
   });
 
   it("an epic's card and its row say the same progress — after a move, and with the list filtered or the epic folded", () => {
@@ -145,7 +145,7 @@ describe("the open task over what the board publishes", () => {
     expect(panel.kindChip).toBe("EPIC");
     expect(panel.epic).toMatchObject({ progress: { count: "0/1" }, tasks: [{ id: "task-1" }], addNew: "New task in the epic", addExisting: "Add an existing task" });
     expect(panel.statusOptions.filter((option) => option.disabled).map((option) => option.value)).toEqual(["done", "cancelled"]);
-    expect(panel.statusNote).toBe("Done and Cancelled wait for the epic's tasks: task-1 (to do)");
+    expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
     expect(panel.parent).toBeNull();
     // Its task, under it, with the epics the board says it could go under.
     const under = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
@@ -190,7 +190,7 @@ describe("the open task over what the board publishes", () => {
     expect(opened(2, 16, "task-1").panel.copies).toEqual([{ label: "Copies", tasks: [{ id: "task-4", title: "Write the whole brief" }], gone: null }]);
     // Life 3 at 10: task-1 is done.
     const done = opened(3, 10, "task-1").panel;
-    expect(done.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A done task stays where it is — duplicate it instead");
+    expect(done.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A done task has nothing left to hand over — duplicate it to start the work again elsewhere");
   });
 
   it("says nothing of copies for a task that is no copy and has none", () => {
@@ -366,7 +366,7 @@ describe("the panel of an epic and its tasks", () => {
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.disabled).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
-    expect(under.statusNote).toBe("The epic task-7 is closed — reopen it first");
+    expect(under.statusNote).toBe("The epic task-7 is closed — open work enters no closed epic; reopen task-7 first");
     // Its field says so too, apart from the title that may be cut; an open one says nothing.
     expect(under.parent?.closed).toBe("Done");
     expect(lastOpened("task-2").panel.parent?.closed).toBeNull();

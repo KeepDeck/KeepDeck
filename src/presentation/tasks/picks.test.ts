@@ -5,7 +5,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
 import { artifactPick, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterPick, labelPick, teamPick, type TypedLabel } from "./picks";
-import { taskRefusalWords } from "./refusalWords";
+import { PERSON, refusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
@@ -201,7 +201,7 @@ describe("the labels of a task", () => {
     expect(pick(full).note).toBe("A task holds 3 labels. Take one off to add another");
     expect(shape(pick(full))[1]).toEqual(["The team's labels", ["copy-edit"]]);
     const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
-    expect(pick(full, typed("a/b", "a/b", problem)).note).toBe(taskRefusalWords(problem));
+    expect(pick(full, typed("a/b", "a/b", problem)).note).toBe(refusalWords(problem, PERSON));
     expect(window(full, typed("a/b", "a/b", problem))).toEqual([]);
   });
 

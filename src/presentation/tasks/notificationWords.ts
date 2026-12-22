@@ -8,7 +8,7 @@ import type { NotificationSeverity } from "../../domain/notifications";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { refusalWords } from "./refusalWords";
+import { PERSON, refusalWords } from "./refusalWords";
 
 export interface TaskNotificationWords {
   title: string;
@@ -57,7 +57,7 @@ export function withdrawnWords(notice: Pick<Notice, "tasks" | "refusal">): TaskN
   const about = notice.tasks.length === 0 ? "the board" : notice.tasks.join(", ");
   return {
     title: `A change to ${about} was withdrawn`,
-    body: refusalWords(notice.refusal),
+    body: refusalWords(notice.refusal, PERSON),
     severity: "warning",
   };
 }

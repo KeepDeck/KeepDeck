@@ -14,7 +14,7 @@ import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
-import { notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { AGENT, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { STATUS_ARG, registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
@@ -258,9 +258,9 @@ describe("the writes", () => {
 
   it("say why an intent was not applied, in the board's words", async () => {
     const refusal = { kind: "blank", field: "title" } as const;
-    expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal));
+    expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal, AGENT));
     expect(await setup({ intent: () => ({ kind: "unanswered" }) }).refused("task.comment", { id: "task-1", body: "x" }, LEAD)).toBe(
-      notAppliedWords({ kind: "unanswered" }),
+      notAppliedWords({ kind: "unanswered" }, AGENT),
     );
   });
 

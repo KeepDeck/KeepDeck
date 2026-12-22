@@ -101,7 +101,8 @@
   font-size: var(--kd-font-normal);
 }
 
-.tasks__error {
+.tasks__error,
+.tasks__notice {
   margin: 0 0 10px;
   padding: 8px 10px;
   border: 1px solid var(--kd-err-line);
@@ -109,6 +110,13 @@
   background-color: var(--kd-err-tint);
   color: var(--kd-err-strong);
   font-size: var(--kd-font-small);
+}
+
+/* What the board mends by itself is said, and is no alarm. */
+.tasks__notice {
+  border-color: var(--kd-seam-strong);
+  background-color: transparent;
+  color: var(--kd-text-2);
 }
 
 /* The way out of a damaged database, right under the banner that says so. */
@@ -182,6 +190,7 @@
 .tasks__comment-body,
 .tasks__log-text,
 .tasks__error,
+.tasks__notice,
 .tasks__placeholder-title {
   overflow-wrap: break-word;
 }

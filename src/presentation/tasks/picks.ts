@@ -12,7 +12,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
-import { taskRefusalWords } from "./refusalWords";
+import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
 import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
@@ -308,7 +308,7 @@ export function labelPick(who: string, on: readonly string[], team: readonly Lab
     of: typed.of,
     search: said?.kept || typed.of,
     made,
-    note: said !== null && said.problem !== null ? taskRefusalWords(said.problem) : on.length >= max ? WORDS.labelsFull(max) : null,
+    note: said !== null && said.problem !== null ? refusalWords(said.problem, PERSON) : on.length >= max ? WORDS.labelsFull(max) : null,
   };
 }
 

@@ -27,7 +27,7 @@ import {
   type TypedLabel,
 } from "./picks";
 import { byGroupThenQueue } from "./queryView";
-import { notReadWords } from "./refusalWords";
+import { PERSON, notReadWords, refusalWords } from "./refusalWords";
 import { taskRefOf, type TaskRefView } from "./taskRef";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -41,11 +41,9 @@ import {
   authorName,
   holderOf,
   priorityMark,
-  blockerLinkWords,
   commentWords,
   assigneeWords,
   epicWords,
-  openWorkWords,
   priorityOptions,
   shownName,
   type HolderView,
@@ -278,8 +276,6 @@ export const TASK_DETAIL_WORDS = {
   transferMove: "Move",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
-  transferClosed: (status: string) => `A ${status} task stays where it is — duplicate it instead`,
-  transferLinked: (links: string) => `Linked by blockers — ${links}; unlink first`,
   menu: (id: string) => `More for ${id}`,
   detach: "Detach",
   none: NONE,
@@ -306,8 +302,6 @@ export const TASK_DETAIL_WORDS = {
   epicEmpty: "No tasks under it yet",
   epicAddNew: "New task in the epic",
   epicAddExisting: "Add an existing task",
-  epicWaits: (open: string) => `Done and Cancelled wait for the epic's tasks: ${open}`,
-  epicClosed: (id: string) => `The epic ${id} is closed — reopen it first`,
 } as const;
 
 /** What a pick asks for among `options`: the one picked, or nothing when
@@ -427,7 +421,7 @@ export function taskDetailViewOf(
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
   return {
     id: task.id,
-    readRefusal: read.refused === null ? null : notReadWords(read.refused),
+    readRefusal: read.refused === null ? null : notReadWords(read.refused, PERSON),
     title: task.title,
     titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
@@ -443,7 +437,7 @@ export function taskDetailViewOf(
     assignee: assigneeWords(task.assignee),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
-    statusNote: refused === null ? null : familyNote(refused),
+    statusNote: refused === null ? null : refusalWords(refused, PERSON),
     kindChip: task.kind === "epic" ? EPIC_CHIP : null,
     parent: board.facts.underEpic.includes(task.kind)
       ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
@@ -516,7 +510,7 @@ export function taskDetailViewOf(
           refusal: canAddDependant ? null : TASK_DETAIL_WORDS.nothingWaitsOn,
         },
         { id: "duplicate", label: TASK_DETAIL_WORDS.duplicate, refusal: null },
-        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferRefusal(facts.transferRefusal, others.length) },
+        { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length) },
       ],
     },
     duplicate: {
@@ -569,13 +563,6 @@ function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): Ta
 export function renamedTitle(from: string, typed: string): string | null {
   const title = typed.trim();
   return title === "" || title === from ? null : title;
-}
-
-/** The words for a move the family rule refused. */
-function familyNote(problem: TaskRefusal): string | null {
-  if (problem.kind === "epic-has-open-work") return TASK_DETAIL_WORDS.epicWaits(openWorkWords(problem.open));
-  if (problem.kind === "closed-epic") return TASK_DETAIL_WORDS.epicClosed(problem.id);
-  return null;
 }
 
 /** Work's epic field: where it stands, and whether it could go elsewhere.
@@ -652,14 +639,9 @@ export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly st
 /** Why the person may not hand this task to another team now, in words —
  * the board's answer for the person, plus the one thing only the deck
  * knows: that there is another team to hand it to. */
-function transferRefusal(problem: TaskRefusal | null, otherTeams: number): string | null {
+function transferOff(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
-  if (problem === null) return null;
-  if (problem.kind === "transfer-closed") return TASK_DETAIL_WORDS.transferClosed(statusInSentence(problem.status));
-  if (problem.kind === "transfer-linked") {
-    return TASK_DETAIL_WORDS.transferLinked(blockerLinkWords(problem).join(", "));
-  }
-  return null;
+  return problem === null ? null : refusalWords(problem, PERSON);
 }
 
 /** One row of a task's copy links: what it names, the tasks it links to

@@ -69,7 +69,7 @@ import {
   savedOf,
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
-import { notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
+import { AGENT, notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
 import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
@@ -188,7 +188,7 @@ async function read(deps: TaskCommandDeps, who: Caller, args: CommandArgs, query
   try {
     return await deps.doors.read(who.source, who.asker, namedTeam(args, who)?.id ?? null, query);
   } catch (refused: unknown) {
-    if (isNotRead(refused)) throw new Error(notReadWords(refused));
+    if (isNotRead(refused)) throw new Error(notReadWords(refused, AGENT));
     throw refused;
   }
 }
@@ -209,7 +209,7 @@ type Applied = Extract<Asked, { kind: "applied" }>;
 /** An intent asked as the caller; refused, or not decided, said in words. */
 async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Applied> {
   const asked = await deps.doors.intent(who.source, who.asker, who.roster, op);
-  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked));
+  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked, AGENT));
   return asked;
 }
 
@@ -411,7 +411,7 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
       try {
         found = await deps.doors.find(who.source, who.asker, team?.id ?? null, { query, filters, limit });
       } catch (refused: unknown) {
-        if (isNotRead(refused)) throw new Error(notReadWords(refused));
+        if (isNotRead(refused)) throw new Error(notReadWords(refused, AGENT));
         throw refused;
       }
       return answered(hitsAnswer(found.answer), found.rev);

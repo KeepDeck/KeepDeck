@@ -1,31 +1,105 @@
 import { describe, expect, it } from "vitest";
+import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
+import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
+import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import { TASKS_OFF_WORDS } from "./boardWords";
-import { notReadWords, readRefusalWords, taskRefusalWords } from "./refusalWords";
+import { AGENT, PERSON, notAppliedWords, notReadWords, refusalWords } from "./refusalWords";
 
-// The words a read's refusal is said in, pinned by the sentence: each code
-// reaches its family's words, and a read the board refused for its rules
-// says the rule's own.
+type OfKind<R extends { kind: string }> = { [K in R["kind"]]: Extract<R, { kind: K }> };
 
-describe("a read's refusal, in words", () => {
-  it("says each of a read's own refusals in words the asker can act on", () => {
-    expect(readRefusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
-    expect(readRefusalWords({ kind: "not-a-label", label: "a/b" })).toBe('"a/b" is not a label');
-    expect(readRefusalWords({ kind: "unknown-field", field: "bogus" })).toBe('"bogus" is not a field a task\'s log records — status, assignee, body, …');
-    expect(readRefusalWords({ kind: "mark-ahead", mark: 99, count: 11 })).toBe("rev 99 is past the board, which stands at 11 — read it again and take the rev its answer gives");
-    expect(readRefusalWords({ kind: "manages-no-board" })).toContain("task.brief is for whoever runs this team's board");
+// One of every kind: a kind the board adds is given here before it compiles.
+const RULES: OfKind<TaskRefusal> = {
+  "no-team-named": { kind: "no-team-named" },
+  "not-on-team": { kind: "not-on-team" },
+  "not-your-task": { kind: "not-your-task", assignee: null },
+  "not-yours-to-assign": { kind: "not-yours-to-assign", field: "priority" },
+  "not-yours-to-move": { kind: "not-yours-to-move" },
+  "illegal-transition": { kind: "illegal-transition", from: "in-progress", to: "done", reachable: ["todo", "review"] },
+  "blocked-by-open": { kind: "blocked-by-open", blockers: ["task-2"] },
+  "already-claimed": { kind: "already-claimed", assignee: "impl-1" },
+  "claim-needs-an-agent": { kind: "claim-needs-an-agent" },
+  "assignee-not-on-team": { kind: "assignee-not-on-team", assignee: "impl-9" },
+  "unknown-blocker": { kind: "unknown-blocker", ids: ["task-9"] },
+  "cross-team-blocker": { kind: "cross-team-blocker", ids: ["task-9"] },
+  "self-blocker": { kind: "self-blocker" },
+  "cyclic-blocker": { kind: "cyclic-blocker", ids: ["task-2"] },
+  "unknown-epic": { kind: "unknown-epic", id: "task-9" },
+  "not-an-epic": { kind: "not-an-epic", id: "task-2" },
+  "epic-under-epic": { kind: "epic-under-epic" },
+  "cross-team-epic": { kind: "cross-team-epic", id: "task-6" },
+  "closed-epic": { kind: "closed-epic", id: "task-6" },
+  "cyclic-epic": { kind: "cyclic-epic", id: "task-6", ids: ["task-4"] },
+  "epic-has-open-work": { kind: "epic-has-open-work", open: [{ id: "task-1", status: "todo" }] },
+  "bad-create-kind": { kind: "bad-create-kind", value: "story", allowed: ["task", "epic"] },
+  "field-cap": { kind: "field-cap", field: "title", max: 120, length: 121 },
+  "transfer-closed": { kind: "transfer-closed", status: "cancelled" },
+  "transfer-same-team": { kind: "transfer-same-team" },
+  "not-yours-to-transfer": { kind: "not-yours-to-transfer" },
+  "transfer-linked": { kind: "transfer-linked", blockers: ["task-2"], dependants: ["task-3"] },
+  "bad-create-status": { kind: "bad-create-status", status: "in-progress", allowed: ["todo", "backlog"] },
+  "bad-label": { kind: "bad-label", label: "a/b", max: 24 },
+  "too-many-labels": { kind: "too-many-labels", max: 5 },
+  "not-yours-to-label": { kind: "not-yours-to-label", assignee: null },
+  blank: { kind: "blank", field: "title" },
+  "counter-exhausted": { kind: "counter-exhausted" },
+};
+
+const BOARDS: OfKind<BoardRefusal> = {
+  "unknown-task": { kind: "unknown-task", id: "task-9" },
+  "unknown-team": { kind: "unknown-team", team: "web" },
+  "read-only": { kind: "read-only", condition: "damaged" },
+  unreadable: { kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } },
+  loading: { kind: "loading" },
+  off: { kind: "off" },
+  closing: { kind: "closing" },
+  forgotten: { kind: "forgotten" },
+  closed: { kind: "closed" },
+};
+
+const EVERY = [...Object.values(RULES), ...Object.values(BOARDS)];
+
+describe("a refusal, said to its reader", () => {
+  it("names a person no tool and no status by its code, and begins their line with a capital", () => {
+    for (const refusal of EVERY) {
+      const said = refusalWords(refusal, PERSON);
+      expect(said, refusal.kind).not.toMatch(/\btask\.\w|\btodo\b|\bin-progress\b/);
+      expect(said, refusal.kind).toMatch(/^(\p{Lu}|"|task-\d)/u);
+    }
+  });
+
+  it("is one phrase for both: only its letter, its statuses and where to look differ", () => {
+    const both = (refusal: TaskRefusal) => [refusalWords(refusal, AGENT), refusalWords(refusal, PERSON)];
+    expect(both(RULES["illegal-transition"])).toEqual([
+      "a task cannot go from in-progress to done — from in-progress it can go to todo, review",
+      "A task cannot go from In progress to Done — from In progress it can go to To do, Review",
+    ]);
+    expect(both(RULES["epic-has-open-work"])).toEqual([
+      "this epic still has open work — task-1 (todo); close or move it first (task.list parent=<epic> lists them all)",
+      "This epic still has open work — task-1 (to do); close or move it first",
+    ]);
+    const two: TaskRefusal = { kind: "epic-has-open-work", open: [{ id: "task-1", status: "todo" }, { id: "task-2", status: "review" }] };
+    expect(refusalWords(two, PERSON)).toBe("This epic still has open work — task-1 (to do), task-2 (review); close or move them first");
+    expect(both(RULES["bad-create-status"])[1]).toBe('A task is created in To do or Backlog, not "In progress"');
+  });
+
+  it("names the task and the epic that clash, and what may be done", () => {
+    expect(refusalWords(RULES["cyclic-epic"], PERSON)).toBe(
+      "task-4 waits on the epic task-6, which closes only after its tasks — that would be a cycle; pick another epic, or take task-4 off if it is a blocker",
+    );
+    expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5 wait on the epic task-6");
   });
 
   it("names the power over the board, never one address that may not hold it", () => {
     // Who runs a team's board is whichever roles grant it — the head's may
     // not, another member's may — so no refusal sends the asker to `lead`.
     const words = [
-      taskRefusalWords({ kind: "not-your-task", assignee: "impl-2" }),
-      taskRefusalWords({ kind: "not-yours-to-assign", field: "priority" }),
-      taskRefusalWords({ kind: "not-yours-to-move" }),
-      taskRefusalWords({ kind: "not-yours-to-label", assignee: null }),
-      taskRefusalWords({ kind: "not-yours-to-label", assignee: "impl-2" }),
-      taskRefusalWords({ kind: "not-yours-to-transfer" }),
-      readRefusalWords({ kind: "manages-no-board" }),
+      refusalWords({ kind: "not-your-task", assignee: "impl-2" }, AGENT),
+      refusalWords(RULES["not-yours-to-assign"], AGENT),
+      refusalWords(RULES["not-yours-to-move"], AGENT),
+      refusalWords(RULES["not-yours-to-label"], AGENT),
+      refusalWords({ kind: "not-yours-to-label", assignee: "impl-2" }, AGENT),
+      refusalWords(RULES["not-yours-to-transfer"], AGENT),
+      notReadWords({ kind: "read", refusal: { kind: "manages-no-board" } }, AGENT),
     ];
     for (const said of words) {
       expect(said).toContain("whoever runs this team's board");
@@ -33,14 +107,28 @@ describe("a read's refusal, in words", () => {
     }
   });
 
+  it("begins an act's other ends as its reader meets them", () => {
+    expect(notAppliedWords({ kind: "not-sent" }, PERSON)).toBe("The board did not get this — nothing was done; try again");
+    expect(notAppliedWords({ kind: "not-sent" }, AGENT)).toBe("the board did not get this — nothing was done; try again");
+  });
+});
+
+describe("a read's refusal, in words", () => {
+  const toAgent = (refusal: ReadRefusal) => notReadWords({ kind: "read", refusal }, AGENT);
+
+  it("says each of a read's own refusals in words the asker can act on", () => {
+    expect(toAgent({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
+    expect(toAgent({ kind: "not-a-label", label: "a/b" })).toBe('"a/b" is not a label');
+    expect(toAgent({ kind: "unknown-field", field: "bogus" })).toBe('"bogus" is not a field a task\'s log records — status, assignee, body, …');
+    expect(toAgent({ kind: "mark-ahead", mark: 99, count: 11 })).toBe("rev 99 is past the board, which stands at 11 — read it again and take the rev its answer gives");
+    expect(toAgent({ kind: "manages-no-board" })).toContain("task.brief is for whoever runs this team's board");
+  });
+
   it("says a read the board's rules refused in the rule's words, and the board's and the store's in theirs", () => {
-    expect(notReadWords({ kind: "read", refusal: { kind: "task", refusal: { kind: "no-team-named" } } })).toBe(
-      "no team was named — a task lives on a team's board; say whose",
-    );
-    expect(notReadWords({ kind: "read", refusal: { kind: "task", refusal: { kind: "not-on-team" } } })).toBe(
-      "that is another team's board — you read and write only your own team's",
-    );
-    expect(notReadWords({ kind: "board", refusal: { kind: "off" } })).toBe(TASKS_OFF_WORDS);
-    expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } })).toBe("the disk is full");
+    expect(toAgent({ kind: "task", refusal: { kind: "no-team-named" } })).toBe("no team was named — a task lives on a team's board; say whose");
+    expect(toAgent({ kind: "task", refusal: { kind: "not-on-team" } })).toBe("that is another team's board — you read and write only your own team's");
+    expect(notReadWords({ kind: "board", refusal: { kind: "off" } }, AGENT)).toBe(TASKS_OFF_WORDS);
+    expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } }, AGENT)).toBe("the disk is full");
+    expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } }, PERSON)).toBe("The disk is full");
   });
 });
