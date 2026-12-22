@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { MENU_EVENT } from "../ipc/menu";
+import { MENU_EVENT, showTasksInMenu } from "../ipc/menu";
 import { useHost } from "../testing/host/host";
 import { createDragManager, DragManagerProvider } from "../ui/dragManager";
 import { useMenuHotkeys, type MenuActions } from "./useMenuHotkeys";
@@ -25,6 +25,13 @@ describe("the native menu, on the host", () => {
   /** Whether the page has asked the app for the menu's event. */
   const listening = () =>
     host().tape.some(({ way, line }) => way === "page →" && line.startsWith('{"cmd":"plugin:event|listen"') && line.includes(`"event":"${MENU_EVENT}"`));
+
+  it("takes the word whether to show Tasks", async () => {
+    // The host has no menu bar: what is held is that the app knows the
+    // command and reads what the page sends with it.
+    await expect(showTasksInMenu(true)).resolves.toBeNull();
+    await expect(showTasksInMenu(false)).resolves.toBeNull();
+  });
 
   it("does each item of ours as its own action", async () => {
     const done: (keyof MenuActions)[] = [];

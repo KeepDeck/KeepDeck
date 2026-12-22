@@ -131,7 +131,7 @@
 }
 
 /* The card's line about its board — what is open, what waits on a person.
-   Dimmer than the meta above it: a count, not a control. */
+   Dimmer than the meta above it. */
 .team-card__tasks {
   font-size: var(--kd-font-small);
   color: var(--kd-text-3);

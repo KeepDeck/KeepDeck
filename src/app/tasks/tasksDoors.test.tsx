@@ -19,7 +19,8 @@ describe("the doors of Tasks", () => {
 
   /** The doors over the app's own router, on a deck whose workspace on
    * screen the way back moves. */
-  function mount(settings: Settings | null, transactionOpen = false) {
+  function mount(settings: Settings | null) {
+    let transactionOpen = false;
     const seen: { now: ReturnType<typeof useDoors> | null } = { now: null };
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
@@ -31,8 +32,15 @@ describe("the doors of Tasks", () => {
       return null;
     }
     root = createRoot(document.createElement("div"));
-    act(() => root?.render(createElement(Probe)));
-    return () => present(seen.now, "the doors");
+    const render = () => act(() => root?.render(createElement(Probe)));
+    render();
+    const now = () => present(seen.now, "the doors");
+    /** A confirm came up over the dialog, or went. */
+    const confirming = (open: boolean) => {
+      transactionOpen = open;
+      render();
+    };
+    return Object.assign(now, { confirming });
   }
 
   /** A notification of ws-2 clicked on ws-1, as the app carries it out. */
@@ -47,6 +55,11 @@ describe("the doors of Tasks", () => {
     expect(now().doors.back).toBeNull();
     notified(now);
     expect(now().doors.back).toBe("keepdeck");
+    // Not from under a confirm: Tasks would stay open over another workspace.
+    now.confirming(true);
+    act(() => now().doors.goBack());
+    expect([now().router.tasksOpen, now().activeId]).toEqual([true, "ws-2"]);
+    now.confirming(false);
     act(() => now().doors.goBack());
     expect(now().router.tasksOpen).toBe(false);
     expect(now().activeId).toBe("ws-1");
