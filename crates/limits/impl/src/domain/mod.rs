@@ -5,6 +5,7 @@
 //! - [`peaks`] — the machine that keeps every day's highest for good;
 //! - [`window`] — where a window lies on the calendar;
 //! - [`series`] — its readings over time, and where one run of it ends;
+//! - [`slots`] — which windows are one limit, though its meter changed;
 //! - [`forecast`] — whether it lasts until its reset;
 //! - [`judgement`] — what is said of every known limit at one instant;
 //! - [`alarms`] — the machine that tells of a limit about to run out;
@@ -17,4 +18,5 @@ pub mod peaks;
 pub mod port;
 pub mod reading;
 pub mod series;
+pub mod slots;
 pub mod window;
