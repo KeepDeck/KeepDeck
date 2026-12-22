@@ -135,6 +135,10 @@ pub struct State {
     /// Each pane's counters at its last claim.
     counters: BTreeMap<String, Counters>,
     slots: Slots,
+    /// Something came to be known that the kept readings may tell more of:
+    /// the journal, or an agent's first account of this run. With no account
+    /// before it, no report shows what moved.
+    unmatched: bool,
     schedule: Schedule,
     kept: Kept,
     last: Last,
@@ -179,10 +183,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             let first = !next.kept.begun();
             let portion = next.kept.loaded(attempt, journal, now);
             let read = portion.is_some();
-            if read {
-                next.slots.join(moved_among(&next.kept.ends()));
-                next.part();
-            }
+            next.unmatched |= read;
             effects.extend(portion.map(|portion| Effect::Hand { portion, now }));
             if read || (first && next.kept.begun()) {
                 effects.extend(next.told_all(now));
@@ -296,6 +297,7 @@ impl State {
         // is missing here is gone for sure.
         let before = held.map(|held| told_of(agent, held, now)).unwrap_or_default();
         self.slots.join(moved(&before, &told_of(agent, &next, now)));
+        self.unmatched |= held.is_none();
         self.accounts.insert(agent.into(), next);
         self.part();
         true
@@ -321,6 +323,10 @@ impl State {
             }
         }
         let portion = self.kept.take(lines, now).map(|portion| Effect::Hand { portion, now });
+        if std::mem::take(&mut self.unmatched) {
+            self.slots.join(moved_among(&self.kept.ends()));
+            self.part();
+        }
         portion.into_iter().chain(self.judge(now).map(Effect::Say)).collect()
     }
 

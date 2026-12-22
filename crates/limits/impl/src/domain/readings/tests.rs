@@ -365,3 +365,46 @@ fn a_page_that_began_anew_is_asked_for_a_read_of_its_own() {
     let answer = Some(account(ago(1), &[(None, 40.0)]));
     assert_eq!(run.send(Event::Read { attempt: old, answer, now: NOW }), []);
 }
+
+#[test]
+fn a_limit_that_moved_while_the_app_was_down_is_one_whatever_is_read_first() {
+    let (old, new) = (Some("secondary"), Some("primary"));
+    let journal = |run: &mut Run| {
+        run.journal(Some(Journal { lines: vec![line(old, ago(20), 40.0)], torn: false }));
+    };
+    let last = |run: &mut Run| {
+        run.last(Some(Accounts::from([(CODEX.to_string(), account(ago(20), &[(old, 40.0)]))])));
+    };
+    let none = |run: &mut Run| {
+        run.last(None);
+    };
+    let claim = |run: &mut Run| {
+        run.claimed(Claim { known: Some(account(ago(10), &[(new, 41.0)])), ..claim(ago(10), 0.0) });
+    };
+    type Step<'a> = &'a dyn Fn(&mut Run);
+    let orders: [[Step; 3]; 8] = [
+        [&journal, &last, &claim],
+        [&journal, &claim, &last],
+        [&last, &journal, &claim],
+        [&last, &claim, &journal],
+        [&claim, &journal, &last],
+        [&claim, &last, &journal],
+        [&journal, &claim, &none],
+        [&claim, &none, &journal],
+    ];
+    for (index, order) in orders.iter().enumerate() {
+        let mut run = Run::default();
+        order.iter().for_each(|step| step(&mut run));
+        assert_eq!(run.state.series(&limit(new)).len(), 2, "order {index}");
+    }
+}
+
+#[test]
+fn two_meters_in_one_report_are_two_limits_though_the_journal_would_join_them() {
+    let (old, new) = (Some("secondary"), Some("primary"));
+    // The old one's reading tells nothing new, so the last kept of it is
+    // from before the new one's first.
+    let mut run = Run::begun(vec![line(old, ago(7), 41.0)]);
+    run.claimed(Claim { known: Some(account(ago(5), &[(old, 41.0), (new, 42.0)])), ..claim(ago(5), 0.0) });
+    assert_eq!(run.state.series(&limit(new)).len(), 1);
+}
