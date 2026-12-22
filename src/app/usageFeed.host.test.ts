@@ -32,7 +32,7 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     const { usageFeed } = d.runtime;
     return {
       feed: usageFeed,
-      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens" })),
+      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null })),
       /** The agent makes a call of `tokens`, dated `at`. */
       calls: (id: string, tokens: number, at = Date.now()) =>
         d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),

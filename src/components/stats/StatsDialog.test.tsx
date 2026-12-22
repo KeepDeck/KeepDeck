@@ -9,7 +9,7 @@ import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
-import { menuAnswer, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { breakdownReply, overviewReply, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
@@ -262,15 +262,17 @@ describe("UsageStats", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("hands Overview the answer and no row of the ledger, and Breakdown the period and the whole ledger", () => {
+  it("hands Overview and Breakdown the answer and no row of the ledger", () => {
     act(() => root.render(createElement(Host)));
     expect(overview().reply).toBe(figures.snapshot.reply);
     expect(overview().deck).toBe(DECK);
     expect(history.reads, "Overview follows no booking").toBe(0);
 
+    figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     clickTab("Breakdown");
-    expect(breakdown()).toMatchObject({ period: 7, dimension: "workspace", order: "amount" });
-    expect(breakdown().ledger).toBe(history.snapshot.ledger);
+    expect(breakdown().reply).toBe(figures.snapshot.reply);
+    expect(breakdown().view).toMatchObject({ dimension: "workspace", order: "amount" });
+    expect(history.reads, "nor does Breakdown").toBe(0);
   });
 
   it("keeps the figures of the earlier pick, marked, until the new one is answered", () => {
@@ -300,37 +302,39 @@ describe("UsageStats", () => {
     act(() => root.render(createElement(Host)));
     const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
     expect(panel().textContent).toBe("");
-    figures.snapshot = { reply: replyOf([menuAnswer([])]), current: false, failedAt: null };
+    figures.snapshot = { reply: breakdownReply(), current: false, failedAt: null };
     act(() => root.render(createElement(Host)));
     expect(panel().textContent).toBe("");
     expect(panels.overview).not.toHaveBeenCalled();
   });
 
-  it("opens Breakdown on the dimension an Overview list names, and keeps the pick", () => {
+  const askedGroups = () => figures.asked.flatMap((question) => (question.kind === "groups" ? [[question.by, question.within]] : []));
+
+  it("opens Breakdown on the grouping an Overview list names, and keeps the pick", () => {
     act(() => root.render(createElement(Host)));
+    figures.snapshot = { ...figures.snapshot, reply: breakdownReply({ dimension: "model" }) };
     act(() => overview().onOpenBreakdown("model"));
-    expect(breakdown()).toMatchObject({ dimension: "model" });
-    act(() => breakdown().onSelectOrder("change"));
-    expect(breakdown()).toMatchObject({ dimension: "model", order: "change" });
+    expect(askedGroups()).toEqual([["model", null]]);
+    const asked = figures.asked;
+    act(() => breakdown().view.selectOrder("change"));
+    expect(breakdown().view).toMatchObject({ dimension: "model", order: "change" });
+    expect(figures.asked, "the order is the page's own").toBe(asked);
   });
 
-  it("counts a just-appended event immediately, not after the next clock tick", () => {
+  it("asks for the opened group's sessions, keeps it open over another tab, and shut under another grouping", () => {
+    figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
-    expect(breakdown().now).toBe(NOW);
-
-    // An agent finishes a turn seconds AFTER the dialog's slow clock last
-    // ticked: the appended event's instant is ahead of that clock, and the
-    // `occurredAt <= now` filter must not hide it for up to 30s.
-    history.snapshot = ledger([
-      usageEvent(),
-      usageEvent({
-        occurredAt: NOW + 5_000,
-        capturedAt: NOW + 5_000,
-        tokens: { input: 100_000 },
-      }),
-    ]);
-    act(() => root.render(createElement(Host)));
-    expect(breakdown().now).toBe(NOW + 5_000);
+    const opened = { kind: "workspace", identity: KEEPDECK.identity } as const;
+    act(() => breakdown().view.selectOpened(opened));
+    const withIt = [["workspace", null], ["session", opened]];
+    expect(askedGroups()).toEqual(withIt);
+    clickTab("Limits");
+    clickTab("Breakdown");
+    expect(askedGroups()).toEqual(withIt);
+    act(() => breakdown().view.selectDimension("agent"));
+    expect(askedGroups()).toEqual([["agent", null]]);
+    act(() => breakdown().view.selectDimension("workspace"));
+    expect(askedGroups()).toEqual(withIt);
   });
 
   it("asks for a new time range, and keeps Overview whole when it holds no usage", () => {
@@ -365,7 +369,8 @@ describe("UsageStats", () => {
   });
 
   it("lays Breakdown out under what the ledger has to say, and scrolls the other tabs", () => {
-    history.snapshot = { ...ledger([usageEvent({ occurredAt: NOW - 60_000 })]), status: statusOf({ heldBack: 2 }) };
+    history.snapshot = { ...ledger([]), status: statusOf({ heldBack: 2 }) };
+    figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
     const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
     expect(panel().textContent).toContain("2 entries could not be counted");
@@ -452,38 +457,12 @@ describe("UsageStats", () => {
     expect(periodButton().disabled).toBe(false);
   });
 
-  it("ticks one shared clock while the dialog stays open, and hands Limits and the glance one standing", () => {
-    // beforeEach mocked only the date; this test needs ticking timers too.
-    vi.useRealTimers();
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+  it("hands Limits and the glance one standing", () => {
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 90 }])]);
-    act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
-    expect(breakdown().now).toBe(NOW);
-    act(() => {
-      vi.advanceTimersByTime(31_000);
-    });
-    expect(breakdown().now).toBeGreaterThan(NOW);
-    // The limits' clock is their own: the instant they were judged at.
-    clickTab("Overview");
+    act(() => root.render(createElement(Host)));
     expect(overview().limits).toBe(limits.standing);
     clickTab("Limits");
     expect(providers().limits).toBe(limits.standing);
-  });
-
-  it("reaches arbitrarily old events through the All period", () => {
-    history.snapshot = ledger([
-      usageEvent({ occurredAt: NOW - 400 * 24 * 60 * 60 * 1_000 }),
-    ]);
-    act(() => root.render(createElement(Host)));
-    // The default 7 days are empty: a tab whose whole body is the period
-    // says so.
-    clickTab("Breakdown");
-    expect(host.textContent).toContain("No usage recorded");
-    clickPeriod("All");
-    expect(breakdown().period).toBe("all");
-    clickTab("Overview");
-    expect(figures.asked[0]).toMatchObject({ span: { kind: "all" } });
   });
 
   it("narrows Overview and Breakdown to a workspace picked from the menu, idles it on Limits, and clears it", () => {
@@ -503,8 +482,8 @@ describe("UsageStats", () => {
     expect(figures.asked[0]).toMatchObject({ scope: DOCS.identity });
     expect(menu().textContent).toBe("Docs · closed");
     clickTab("Breakdown");
-    expect(breakdown().workspace).toEqual(DOCS.identity);
-    expect(figures.asked.map((question) => question.kind)).toEqual(["menu"]);
+    expect(figures.asked[0]).toMatchObject({ kind: "totals", scope: DOCS.identity });
+    expect(askedGroups(), "its sessions, not itself").toEqual([["session", null]]);
 
     // Limits never narrows: the menu keeps the pick on show, by the name the
     // last answer had for it, asks for nothing and opens nothing.
@@ -521,27 +500,5 @@ describe("UsageStats", () => {
     act(() => present(host.querySelector<HTMLButtonElement>('button[aria-label="Show every workspace"]'), "the way back").click());
     expect(figures.asked[0]).toMatchObject({ scope: null });
     expect(menu().textContent).toBe("All workspaces");
-  });
-
-  it("hands Breakdown the ledger's switch to per-model booking", () => {
-    history.snapshot = { ...ledger([usageEvent()]), perModelSince: NOW - 60_000 };
-    act(() => root.render(createElement(Host)));
-    clickTab("Breakdown");
-    expect(breakdown().perModelSince).toBe(NOW - 60_000);
-  });
-
-  it("hands each tab the same period the switcher is showing", () => {
-    // The one thing only the shell can get wrong: routing the selection to
-    // the panel. What a panel does with a period is its own suite's.
-    history.snapshot = ledger([
-      usageEvent({ occurredAt: NOW - 400 * 24 * 60 * 60 * 1_000 }),
-    ]);
-    act(() => root.render(createElement(Host)));
-    clickTab("Breakdown");
-    expect(host.textContent).toContain("No usage recorded");
-
-    clickPeriod("All");
-    expect(host.textContent).not.toContain("No usage recorded");
-    expect(breakdown().period).toBe("all");
   });
 });

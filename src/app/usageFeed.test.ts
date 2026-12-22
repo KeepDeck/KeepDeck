@@ -242,7 +242,7 @@ describe("the figures of the open screen", () => {
     expect(feed.getSnapshot().reply?.rev, "what it showed last is there until the answer is").toBe(2);
   });
 
-  it("keeps the timeline it had when the new one says the same in every field, and that alone", async () => {
+  it("keeps each answer it had when the new one says the same in every field, and that alone", async () => {
     const { feed, last, books } = harness();
     const timeline = () => present(feed.getSnapshot().reply?.answers[0], "the timeline");
     const next = async (answers: UsageAnswer[]) => {
@@ -255,7 +255,11 @@ describe("the figures of the open screen", () => {
     const first = timeline();
     await next([answerTo(DAYS), answerTo(WEEK, 2)]);
     expect(timeline()).toBe(first);
-    expect(feed.getSnapshot().reply?.answers[1]).toEqual(answerTo(WEEK, 2));
+    const week = present(feed.getSnapshot().reply?.answers[1], "the week");
+    expect(week).toEqual(answerTo(WEEK, 2));
+    await next([answerTo(DAYS, 2), answerTo(WEEK, 2)]);
+    expect(timeline(), "another timeline").not.toBe(first);
+    expect(feed.getSnapshot().reply?.answers[1]).toBe(week);
 
     // What a day read from its cache is in no bar, only in what the hover says.
     const read = answerTo(DAYS, 1, 9);

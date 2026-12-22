@@ -62,13 +62,17 @@ export function workspaceName(row: BreakdownRow): GroupName {
   return row.folded > 0 ? foldedName(row) : { name: row.latest.workspaceName, source: null };
 }
 
-/** What a group's attribution says beside its workspace: nothing for a
- * recorded one; inferred, or partly, when history supplied the team. */
 const PROVENANCE: Record<TeamProvenance, string | null> = {
   recorded: null,
   inferred: "inferred",
   mixed: "partly inferred",
 };
+
+/** What a team says beside its workspace of how it is known: nothing when it
+ * was recorded; inferred, or partly, when history supplied it. */
+export function provenanceWords(provenance: TeamProvenance): string | null {
+  return PROVENANCE[provenance];
+}
 
 /** Team groups by the team's name — or "No team", or "Team unknown" — with
  * its workspace beside it (a name is only unique inside one) and how much
@@ -79,7 +83,7 @@ export function teamName(row: BreakdownRow, teams: TeamHistory, provenance: Team
   const name = team.kind === "member" ? team.name : team.kind === "none" ? "No team" : "Team unknown";
   return {
     name,
-    source: [row.latest.workspaceName, PROVENANCE[provenance ?? "recorded"]].filter(Boolean).join(" · "),
+    source: [row.latest.workspaceName, provenanceWords(provenance ?? "recorded")].filter(Boolean).join(" · "),
   };
 }
 

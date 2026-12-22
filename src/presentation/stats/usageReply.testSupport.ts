@@ -1,5 +1,3 @@
-import type { StatsPeriod } from "../../domain/usage/stats/period";
-import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { TokenClasses } from "../../ipc/generated/usage/TokenClasses";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
@@ -16,7 +14,7 @@ import type { UsageRest } from "../../ipc/generated/usage/UsageRest";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
-import { tabQuestions, type Answered } from "./usageQuestions";
+import { tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
 
 /**
  * Answers as the core tells them, for tests of what the page makes of them.
@@ -79,7 +77,8 @@ export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMea
     const part = amount(sum);
     return { workspace, sum, share: part === null || whole === 0 ? null : part / whole };
   });
-  return { ...answerOf({ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }), found: { kind: "menu", workspaces, sum } };
+  const [question, found] = [{ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }] as const;
+  return { ...answerOf(question, found), question, found };
 }
 
 /** A group used last at noon of 22 Dec. */
@@ -100,52 +99,70 @@ export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
   return groupOf({ kind: "agent", agent }, sum);
 }
 
+/** A recorded team of workspace A by its name, which is its id too. */
+export function teamGroup(name: string, sum: UsageSum, over: Partial<Extract<UsageGroupOf, { kind: "team" }>> = {}): UsageGroup {
+  const { identity: workspace, name: workspaceName, first, last } = workspaceOf("A");
+  return groupOf({ kind: "team", workspace, workspaceName, team: { kind: "recorded", id: name }, name, first, last, provenance: "recorded", ...over }, sum);
+}
+
+/** A session of claude in workspace A, without a name. */
+export function sessionGroup(id: string, sum: UsageSum, over: Partial<Extract<UsageGroupOf, { kind: "session" }>> = {}): UsageGroup {
+  const { identity: workspace, name: workspaceName } = workspaceOf("A");
+  return groupOf({ kind: "session", agent: "claude", id, workspace, workspaceName, name: null, ...over }, sum);
+}
+
 /** A model by who served it and its id. */
 export function modelGroup([provider, id]: [string | null, string], sum: UsageSum, name = id, agent = "claude"): UsageGroup {
   return groupOf({ kind: "model", identity: { provider, id }, name, agent }, sum);
 }
 
-/** Everything Overview asks for, answered: `sum` in all, and its groups and
- * steps as given. */
-export function overviewReply({
-  period = 7,
-  workspace = null,
-  measure = "tokens",
-  sum = sumOf({ input: 1_000 }),
-  comparison = { kind: "nothingBefore" },
-  groups = {},
-  rest = {},
-  steps = [],
-  answer = {},
-  reply = {},
-}: {
-  period?: StatsPeriod;
-  workspace?: WorkspaceIdentity | null;
-  measure?: UsageMeasure;
+/** What the reader set, where a case names nothing else. */
+export function pickedOf(over: Partial<Picked> = {}): Picked {
+  return { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, ...over };
+}
+
+interface Told extends Partial<Picked> {
   sum?: UsageSum;
   comparison?: UsageComparison;
   groups?: Partial<Record<UsageGrouping, UsageGroup[]>>;
+  /** The groups' answers, but for the groups. */
+  found?: Partial<Answered<"groups">["found"]>;
   rest?: Partial<Record<UsageGrouping, UsageRest>>;
   steps?: UsageStep[];
+  /** The sessions of the opened group. */
+  sessions?: UsageGroup[];
+  /** The workspaces of the menu, beside those that are groups. */
+  workspaces?: UsedWorkspace[];
   answer?: Partial<UsageAnswer>;
   reply?: Partial<UsageReply>;
-} = {}): UsageReply {
-  const found = (question: UsageQuestion): UsageFound => {
+}
+
+/** Everything a tab asks for, answered as given. */
+function replyTo(tab: FiguresTab, told: Told): UsageReply {
+  const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, groups = {}, found = {}, rest = {}, steps = [] } = told;
+  const { sessions = [], workspaces = [], answer, reply, ...picked } = told;
+  const { period, workspace, measure, dimension, opened } = pickedOf(picked);
+  const answers = (question: UsageQuestion): UsageFound => {
     switch (question.kind) {
       case "totals":
-        return { kind: "totals", sum, comparison };
+        return { kind: "totals", sum, comparison: question.compare ? comparison : null };
       case "groups":
-        return groupsFound(groups[question.by] ?? [], { rest: rest[question.by] ?? null });
+        if (question.within !== null) return groupsFound(sessions);
+        return groupsFound(groups[question.by] ?? [], { rest: rest[question.by] ?? null, ...found });
       case "timeline":
         return { kind: "timeline", steps };
       case "menu":
-        return { kind: "menu", workspaces: menuLines(groups.workspace ?? []), sum };
+        return { kind: "menu", workspaces: menuLines([...(groups.workspace ?? []), ...workspaces.map((of) => workspaceGroup(of, sum))]), sum };
       case "rhythm":
-        throw new Error("Overview asks for no rhythm");
+        throw new Error(`${tab} asks for no rhythm`);
     }
   };
-  return replyOf(tabQuestions("overview", { period, workspace, measure }).map((question) => answerOf(question, found(question), answer)), reply);
+  const questions = tabQuestions(tab, { period, workspace, measure, dimension, opened });
+  return replyOf(questions.map((question) => answerOf(question, answers(question), answer)), reply);
 }
+
+export const overviewReply = (told: Told = {}): UsageReply => replyTo("overview", told);
+export const breakdownReply = (told: Told = {}): UsageReply => replyTo("breakdown", told);
 
 const menuLines = (groups: UsageGroup[]) =>
   groups.flatMap(({ of, sum, share }) => {

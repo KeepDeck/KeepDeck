@@ -1,70 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { usageEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
-import type { StatsDimension } from "../../domain/usage/stats/dimensions";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import { inZone } from "../../domain/usage/time.testSupport";
-import { NO_TEAM_HISTORY } from "../../domain/usage/stats/teams";
-import { breakdownView, openGroupOf, perModelNote, type BreakdownOrder } from "./breakdownView";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
+import { breakdownView, openGroupOf, type BreakdownOrder } from "./breakdownView";
+import { agentGroup, breakdownReply, groupOf, modelGroup, pickedOf, sessionGroup, sumOf, teamGroup, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
+import { menuOf, openedOf, tableOf, tabQuestions, totalsOf } from "./usageQuestions";
 
-const at = (iso: string) => new Date(iso).getTime();
-const NOW = at("2026-11-10T21:00:00+02:00");
-const THIS_WEEK = at("2026-11-09T10:00:00+02:00");
-const LAST_WEEK = at("2026-11-02T10:00:00+02:00");
+const NOON = Date.UTC(2026, 11, 22, 12);
+const [A, B] = [workspaceOf("A"), workspaceOf("B")];
+const COLORS = new Map([["claude", "#111111"]]);
 
-function view(
-  rows: UsageRowOverrides[],
-  { dimension = "workspace", order = "amount", open = null, perModelSince = null, workspace = null, held = new Set<string>(), measure = "spend" }: {
-    measure?: StatsMeasure;
-    held?: Set<string>;
-    workspace?: string | null;
-    dimension?: StatsDimension;
-    order?: BreakdownOrder;
-    open?: string | null;
-    perModelSince?: number | null;
-  } = {},
-) {
-  let result: ReturnType<typeof breakdownView> | undefined;
-  inZone("Asia/Nicosia", () => {
-    result = breakdownView(rows.map((row) => usageEvent({ occurredAt: THIS_WEEK, ...row })), {
-      period: 7, now: NOW, dimension, order, open, colors: new Map([["claude", "#111111"]]), perModelSince,
-      teams: NO_TEAM_HISTORY,
-      workspace: workspace === null ? null : { kind: "token", id: workspace },
-      held: (session) => held.has(session.sessionId),
-      measure,
-    });
-  });
-  if (result === undefined) throw new Error("no view");
-  return result;
+type Said = NonNullable<Parameters<typeof breakdownReply>[0]> & { order?: BreakdownOrder; now?: number };
+
+/** The table of what the core said, as the reader picked it. */
+function view({ order = "amount", now = NOON, ...said }: Said = {}) {
+  const reply = breakdownReply({ workspaces: [A, B], ...said });
+  const { dimension, workspace } = pickedOf(said);
+  const [totals, table, menu] = [present(totalsOf(reply), "totals"), present(tableOf(reply), "the table"), present(menuOf(reply), "the menu")];
+  return breakdownView(
+    { totals, table, opened: openedOf(reply), menu },
+    { dimension, order, workspace, deck: [], agents: [{ id: "claude", label: "Claude", titleGlyphs: ["✳"] }], colors: COLORS, now },
+  );
 }
 
-describe("the Breakdown table in tokens", () => {
-  it("ranks, shares, heads and compares in tokens less cache reads, in no tone", () => {
-    const shown = view(
-      [
-        { workspaceName: "Dear", costUsd: 90, tokens: { input: 100, cacheRead: 80_000 } },
-        { workspaceName: "Busy", tokens: { input: 300 } },
-        { workspaceName: "Busy", tokens: { input: 100 }, occurredAt: LAST_WEEK },
-      ],
-      { measure: "tokens" },
-    );
-    expect(shown.rows.map((row) => [row.name, row.amount, row.shareText, row.change])).toEqual([
-      // No price, the most work — first; its change is in tokens, toneless.
-      ["Busy", "300", "75%", { text: "↑ 200%", tone: "flat" }],
-      ["Dear", "100", "25%", null],
-    ]);
-    expect(shown.columns.amount).toBe("Tokens");
-    expect(shown.orders.items.map((item) => [item.id, item.label])).toEqual([["amount", "By tokens"], ["change", "By change"]]);
-    expect(shown.notes[0]).toBe("Tokens count fresh input, output with its reasoning and cache writes; what was read back from cache is left out.");
-  });
+const tokens = (input: number) => sumOf({ input });
+const money = (input: number) => sumOf({ input: 1_000 }, { costs: { input } });
+/** A group with its share, and how it changed. */
+const of = (group: UsageGroup, share: number | null, by?: number): UsageGroup => ({
+  ...group,
+  share,
+  comparison: by === undefined ? { kind: "nothingBefore" } : { kind: "changed", by },
 });
+const workspaces = (...groups: UsageGroup[]) => ({ groups: { workspace: groups } });
 
 describe("the Breakdown table", () => {
-  it("ranks the groups by money, each against itself in the days before", () => {
-    const shown = view([
-      { workspaceName: "A", costUsd: 30 },
-      { workspaceName: "B", costUsd: 10 },
-      { workspaceName: "A", costUsd: 60, occurredAt: LAST_WEEK },
-    ]);
+  it("lists what the core tells in its order, each group with its share, its amount and its change", () => {
+    const groups = workspaces(of(workspaceGroup(A, money(30)), 0.75, -0.5), of(workspaceGroup(B, money(10)), 0.25));
+    const shown = view({ measure: "spend", ...groups });
     expect(shown.rows.map((row) => [row.name, row.amount, row.shareText, row.change?.text ?? row.noChange])).toEqual([
       ["A", "≈$30.00", "75%", "↓ 50%"],
       // Nothing before to compare with: a dash, never a made-up +∞.
@@ -74,239 +47,210 @@ describe("the Breakdown table", () => {
     expect(shown.rows.map((row) => row.width)).toEqual([1, 1 / 3]);
   });
 
-  it("lists every group of every dimension, however many, none folded into a closing row", () => {
-    const names = Array.from({ length: 30 }, (_, i) => `n${i}`);
-    const rows = names.map((name, i) => ({
-      workspaceName: name, agent: name, model: name, sessionId: name, paneName: name,
-      team: { kind: "member" as const, id: name, name, role: "lead" }, costUsd: 30 - i,
-    }));
+  it("lists every group of every grouping, however many, and closes with none that counts the rest", () => {
+    const made: Record<UsageGrouping, (name: string) => UsageGroup> = {
+      workspace: (name) => workspaceGroup(workspaceOf(name), tokens(1)),
+      team: (name) => teamGroup(name, tokens(1)),
+      agent: (name) => agentGroup(name, tokens(1)),
+      model: (name) => modelGroup([null, name], tokens(1)),
+      session: (name) => sessionGroup(name, tokens(1), { name }),
+    };
+    const names = Array.from({ length: 300 }, (_, at) => `n${at}`);
     for (const dimension of ["workspace", "team", "agent", "model", "session"] as const) {
+      const groups = { [dimension]: names.map(made[dimension]) };
       for (const order of ["amount", "change"] as const) {
-        const shown = view(rows, { dimension, order }).rows;
-        expect(shown.map((row) => row.name), `${dimension} by ${order}`).toEqual(names);
+        const { rows } = view({ dimension, groups, order });
+        expect(rows.map((row) => row.name), `${dimension} by ${order}`).toEqual(names);
+        expect(new Set(rows.map((row) => row.key)).size).toBe(300);
         // The last group opens like the first.
-        expect(shown[29]?.opens, dimension).toBe(dimension !== "session");
+        expect(rows[299]?.opens, dimension).toBe(dimension !== "session");
       }
     }
   });
 
-  it("orders by the biggest rise when asked, groups without a change after, the closing row last", () => {
-    const rows = [
-      { workspaceName: "Steady", costUsd: 50 }, { workspaceName: "Steady", costUsd: 50, occurredAt: LAST_WEEK },
-      { workspaceName: "Rising", costUsd: 20 }, { workspaceName: "Rising", costUsd: 10, occurredAt: LAST_WEEK },
-      { workspaceName: "New", costUsd: 40 },
-    ];
-    expect(view(rows, { order: "change" }).rows.map((row) => row.name)).toEqual(["Rising", "Steady", "New"]);
-    expect(view(rows).rows.map((row) => row.name)).toEqual(["Steady", "New", "Rising"]);
+  it("shows cache reads beside the amount: their tokens, or what they cost", () => {
+    const read = sumOf({ input: 100, output: 7, cacheReads: 80_000 }, { costs: { input: 1, output: 1, cacheReads: 2 } });
+    const partly = sumOf({ input: 100, cacheReads: 80_000 }, { costs: { input: 1, cacheReads: 2 }, unpriced: { cacheReads: 40_000 } });
+    const free = sumOf({ input: 100, cacheReads: 80_000 });
+    const unpriced = sumOf({ input: 100 });
+    const cells = (measure: UsageMeasure) => {
+      const groups = [read, partly, free, unpriced].map((sum, at) => agentGroup(`a${at}`, sum));
+      const opened = { kind: "agent", agent: "a0" } as const;
+      const { rows } = view({ dimension: "agent", measure, groups: { agent: groups }, opened, sessions: [sessionGroup("s", read)] });
+      return rows.map((row) => [row.amount, row.cacheReads, row.output]);
+    };
+    expect(cells("tokens")).toEqual([["107", "80k", "7"], ["107", "80k", "7"], ["100", "80k", "0"], ["100", "80k", "0"], ["100", "0", "0"]]);
+    // Without a known price nothing is free: not what was read, nor none of it.
+    expect(cells("spend")).toEqual([["≈$4.00", "≈$2.00", "7"], ["≈$4.00", "≈$2.00", "7"], ["≈$3.00+", "≈$2.00+", "0"], ["—", "—", "0"], ["—", "—", "0"]]);
   });
 
-  it("splits a group's bar by agent, in a fixed order and the series colours", () => {
-    const [row] = view([
-      { agent: "codex", costUsd: 1 },
-      { agent: "claude", costUsd: 3 },
-    ]).rows;
-    expect(row?.split).toEqual([
+  it("gives a group without any known price no share", () => {
+    const [row] = view({ measure: "spend", ...workspaces(of(workspaceGroup(A, tokens(9)), null)) }).rows;
+    expect(row).toMatchObject({ shareText: "—", width: 0, amount: "—" });
+  });
+
+  it("splits a group's bar by agent, in the series colours", () => {
+    const group = { ...workspaceGroup(A, money(4)), agents: [{ agent: "claude", amount: 3 }, { agent: "codex", amount: 1 }, { agent: "kimi", amount: null }] };
+    expect(view(workspaces(group)).rows[0]?.split).toEqual([
       { agent: "claude", color: "#111111", weight: 3 },
       { agent: "codex", color: "#596273", weight: 1 },
+      { agent: "kimi", color: "#596273", weight: 0 },
     ]);
   });
 
-  it("lists a model two agents ran once, its bar split between them and both their sessions under it", () => {
-    const rows = [
-      { agent: "claude", model: "openrouter/qwen", sessionId: "s1", paneName: "one", costUsd: 3 },
-      { agent: "codex", model: "openrouter/qwen", sessionId: "s2", paneName: "two", costUsd: 1 },
-    ];
-    const [group, ...sessions] = view(rows, { dimension: "model", open: "openrouter/qwen" }).rows;
-    expect(group).toMatchObject({ name: "openrouter/qwen", source: null, amount: "≈$4.00" });
-    expect(group?.split.map((part) => [part.agent, part.weight])).toEqual([["claude", 3], ["codex", 1]]);
-    expect(sessions.map((session) => session.name)).toEqual(["one", "two"]);
-  });
-
-  it("opens a group into every one of its sessions, right under it, and closes it on a second click", () => {
-    const rows = ["s1", "s2", "s3", "s4", "s5"].map((sessionId, i) => ({ sessionId, paneName: sessionId, costUsd: 9 - i }));
-    const closed = view(rows);
-    const [group] = closed.rows;
-    expect(closed.rows).toHaveLength(1);
-    expect(group).toMatchObject({ child: false, opens: true, open: false });
-    const opened = view(rows, { open: group?.toggle ?? null });
-    const [openGroup, ...sessions] = opened.rows;
-    expect(openGroup?.open).toBe(true);
-    expect(openGroup?.toggle).toBeNull();
-    // Every session; no change is claimed under a group, and a session opens
-    // into nothing.
-    expect(sessions.map((session) => [session.name, session.child, session.change, session.noChange, session.opens])).toEqual([
-      ["s1", true, null, null, false], ["s2", true, null, null, false], ["s3", true, null, null, false],
-      ["s4", true, null, null, false], ["s5", true, null, null, false],
-    ]);
-  });
-
-  it("keys every row apart in the table's one list, a session under its group", () => {
-    // Grouped by model, a group's key is the model, a session's its agent
-    // and id: a model keyed like a session would share its key.
-    const rows = [
-      { model: "m1", sessionId: "s1", costUsd: 2 },
-      { model: "codex\0s1", modelName: "twin", sessionId: "s2", costUsd: 1 },
-    ];
-    const opened = view(rows, { dimension: "model", open: "m1" }).rows;
-    expect(opened.map((row) => [row.name, row.child])).toEqual([["m1", false], ["Agent 1", true], ["twin", false]]);
-    const keys = opened.map((row) => row.key);
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-
-  it("measures an opened group's session bars against its own widest session, never past the track", () => {
-    // Big holds 60% of the span and Lone 40% — all of it one session, which
-    // holds the whole of its group: measured against Big, it would run to
-    // 1 / 0.6 of its track, over the cells beside it.
-    const rows = [
-      { workspaceName: "Big", sessionId: "b1", paneName: "b1", costUsd: 4 },
-      { workspaceName: "Big", sessionId: "b2", paneName: "b2", costUsd: 2 },
-      { workspaceName: "Lone", sessionId: "l1", paneName: "l1", costUsd: 4 },
-    ];
-    const widths = (name: string) =>
-      view(rows, { open: name }).rows.filter((row) => row.child).map((session) => [session.name, session.shareText, session.width]);
-    expect(widths("Lone")).toEqual([["l1", "100%", 1]]);
-    // The bar says what the percentage beside it says: of the group.
-    expect(widths("Big")).toEqual([["b1", "67%", 1], ["b2", "33%", 0.5]]);
-  });
-
-  it("names a session by its pane and where it ran, and never opens it further", () => {
-    const [row] = view([{ paneName: "auth-refactor", workspaceName: "KeepDeck", agent: "codex", costUsd: 1 }], {
-      dimension: "session",
-    }).rows;
-    expect(row).toMatchObject({ name: "auth-refactor", source: "KeepDeck · codex", opens: false });
-  });
-
-  it("heads the columns for the dimension, and offers every dimension and order", () => {
-    const shown = view([{ costUsd: 1 }], { dimension: "model" });
-    expect(shown.columns.name).toBe("Model ▸ Session");
-    expect(view([{ costUsd: 1 }], { dimension: "session" }).columns.name).toBe("Session");
+  it("heads the columns for the grouping and the measure, and offers every grouping and order", () => {
+    const shown = view({ dimension: "model", measure: "spend" });
+    expect(shown.columns).toMatchObject({ name: "Model ▸ Session", amount: "Cost", cacheReads: "Cache reads" });
+    expect(view({ dimension: "session" }).columns).toMatchObject({ name: "Session", amount: "Tokens", cacheReads: "Cache reads" });
     expect(shown.dimensions.items.map((item) => [item.label, item.active])).toEqual([
       ["Workspace", false], ["Team", false], ["Agent", false], ["Model", true], ["Session", false],
     ]);
     expect(shown.orders.items.map((item) => item.label)).toEqual(["By cost", "By change"]);
+    expect(view().orders.items.map((item) => item.label)).toEqual(["By tokens", "By change"]);
   });
 
-  it("notes the per-model switch under model groups alone", () => {
-    const rows = [{ costUsd: 1 }];
-    const since = THIS_WEEK + 1;
-    const notes = view(rows, { dimension: "model", perModelSince: since }).notes;
-    expect(notes[notes.length - 1]).toMatch(/^Since /);
-    expect(view(rows, { dimension: "workspace", perModelSince: since }).notes).toHaveLength(1);
-    // The table in tokens says so in its per-model note too.
-    const inTokens = view(rows, { dimension: "model", perModelSince: since, measure: "tokens" }).notes;
-    expect(inTokens[inTokens.length - 1]).toContain("a session's tokens under the model");
-  });
-});
-
-describe("perModelNote", () => {
-  const SINCE = Date.UTC(2026, 10, 4, 18);
-
-  it("speaks only when the period reaches back past the switch, dated on the reader's calendar", () => {
-    inZone("Asia/Nicosia", () => {
-      expect(perModelNote(SINCE, SINCE - 1, "spend")).toBe(
-        "Since Nov 4, 2026, an agent that reports each model's own tokens is listed by " +
-          "model id, and a session's cost under the model it ran on. Earlier usage keeps " +
-          "the model names shown at the time.",
-      );
-    });
-    expect(perModelNote(SINCE, SINCE, "spend")).toBeNull();
-    expect(perModelNote(null, SINCE - 1, "spend")).toBeNull();
-    expect(perModelNote(SINCE, null, "spend")).toBeNull();
+  it("counts a last use by the reader's clock, not by the answer's", () => {
+    const groups = workspaces(groupOf({ kind: "workspace", ...A }, tokens(1), { lastAt: NOON - 60_000 }));
+    expect([NOON, NOON + 60_000].map((now) => view({ now, ...groups }).rows[0]?.last)).toEqual(["1m ago", "2m ago"]);
   });
 
-  it("names what the table counts — tokens, never a cost, while it counts tokens", () => {
-    const note = perModelNote(SINCE, SINCE - 1, "tokens");
-    expect(note).toContain("a session's tokens under the model it ran on");
-    expect(note).not.toContain("cost");
+  it("says in place of the table that the period holds no usage, and keeps the choices", () => {
+    const shown = view({ answer: { used: false }, sum: sumOf({}) });
+    expect([shown.empty, view().empty]).toEqual(["No usage in 7 days", null]);
+    expect(view({ period: 1, answer: { used: false } }).empty).toBe("No usage today");
+    expect(shown.dimensions.items).toHaveLength(5);
   });
 });
 
-describe("team groups", () => {
-  it("names a recorded team plainly and an unknown one as such, within its workspace", () => {
-    const shown = view(
-      [
-        { workspaceName: "KeepDeck", team: { kind: "member", id: "t", name: "statistics", role: "lead" }, costUsd: 3 },
-        { workspaceName: "KeepDeck", team: { kind: "none" }, costUsd: 2 },
-        { workspaceName: "KeepDeck", costUsd: 1 },
-      ],
-      { dimension: "team" },
-    );
-    expect(shown.rows.map((row) => [row.name, row.source])).toEqual([
-      ["statistics", "KeepDeck"],
-      ["No team", "KeepDeck"],
-      ["Team unknown", "KeepDeck"],
+describe("the table's order", () => {
+  const groups = workspaces(
+    of(workspaceGroup(workspaceOf("Steady"), tokens(50)), 0.5, 0),
+    of(workspaceGroup(workspaceOf("New"), tokens(40)), 0.4),
+    of(workspaceGroup(workspaceOf("Rising"), tokens(20)), 0.2, 1),
+    of(workspaceGroup(workspaceOf("Newer"), tokens(10)), 0.1),
+  );
+  const names = (said: Said) => view({ ...groups, ...said }).rows.map((row) => row.name);
+  const orders = (said: Said) => view({ ...groups, ...said }).orders.items.map((item) => [item.id, item.active, item.disabled]);
+
+  it("is the biggest rise first when asked, groups without a change after them by amount", () => {
+    expect(names({ order: "change" })).toEqual(["Rising", "Steady", "New", "Newer"]);
+    expect(names({})).toEqual(["Steady", "New", "Rising", "Newer"]);
+    expect(orders({ order: "change" })).toEqual([["amount", false, false], ["change", true, false]]);
+  });
+
+  it("is by amount, and by change dimmed, over a period that cannot be compared", () => {
+    for (const period of ["all", 90] as const) {
+      const said: Said = { period, order: "change", found: { comparable: false } };
+      expect(names(said)).toEqual(["Steady", "New", "Rising", "Newer"]);
+      expect(orders(said)).toEqual([["amount", true, false], ["change", false, true]]);
+    }
+  });
+
+  it("leaves the change empty where the period has none, and a dash where only the group has none", () => {
+    const cell = (comparable: boolean) => {
+      const [row] = view({ ...workspaces(of(workspaceGroup(A, tokens(1)), 1)), found: { comparable } }).rows;
+      return [row?.change, row?.noChange];
+    };
+    expect([cell(true), cell(false)]).toEqual([[null, "—"], [null, null]]);
+  });
+});
+
+describe("an opened group", () => {
+  const opened = { kind: "workspace", identity: A.identity } as const;
+  const groups = workspaces(of(workspaceGroup(B, tokens(60)), 0.6), of(workspaceGroup(A, tokens(40)), 0.4));
+  const sessions = [of(sessionGroup("s1", tokens(30)), 0.75), of(sessionGroup("s2", tokens(10)), 0.25)];
+
+  it("has its sessions right under it, each of them a share of the group and none of them compared", () => {
+    const shown = view({ ...groups, opened, sessions });
+    expect(shown.rows.map((row) => [row.name, row.child, row.opens, row.open, row.shareText, row.width])).toEqual([
+      ["B", false, true, false, "60%", 1],
+      ["A", false, true, true, "40%", 0.4 / 0.6],
+      // Measured against the group's own widest, never past the track.
+      ["s1", true, false, false, "75%", 1],
+      ["s2", true, false, false, "25%", 1 / 3],
     ]);
-    // Nothing here was inferred, so there is no inference to explain.
-    expect(shown.notes.some((note) => note.includes("inferred"))).toBe(false);
-  });
-});
-
-describe("a Breakdown narrowed to one workspace", () => {
-  it("groups that workspace's rows alone", () => {
-    const shown = view(
-      [
-        { workspaceName: "KeepDeck", agent: "claude", costUsd: 2 },
-        { workspaceName: "Docs", agent: "codex", costUsd: 9 },
-      ],
-      { dimension: "agent", workspace: "KeepDeck" },
-    );
-    expect(shown.rows.map((row) => [row.name, row.shareText])).toEqual([["claude", "100%"]]);
+    expect(shown.rows.slice(2).map((row) => [row.change, row.noChange])).toEqual([[null, null], [null, null]]);
+    expect(new Set(shown.rows.map((row) => row.key)).size).toBe(4);
+    expect(shown.opened).not.toBeNull();
   });
 
-  it("shows its sessions at once where groups by workspace would be one row to open, and offers no such grouping", () => {
-    const rows = [
-      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 3 },
-      { workspaceName: "KeepDeck", sessionId: "s2", paneName: "two", costUsd: 1 },
-      { workspaceName: "KeepDeck", sessionId: "s1", paneName: "one", costUsd: 1, occurredAt: LAST_WEEK },
-      { workspaceName: "Docs", sessionId: "s3", paneName: "three", costUsd: 9 },
-    ];
-    const shown = view(rows, { dimension: "workspace", workspace: "KeepDeck", held: new Set(["s1"]) });
-    // Rows of their own, not an opened group's: each against itself before.
-    expect(shown.rows.map((row) => [row.name, row.child, row.opens, row.shareText, row.change?.text ?? row.noChange, row.reveal !== null])).toEqual([
-      ["one", false, false, "75%", "↑ 200%", true],
-      ["two", false, false, "25%", "—", false],
+  it("closes on a second click, and another opens in its place", () => {
+    const [other, group] = view({ ...groups, opened, sessions }).rows;
+    expect([other?.toggle, group?.toggle]).toEqual([{ kind: "workspace", identity: B.identity }, null]);
+    expect(view(groups).rows.map((row) => [row.open, row.toggle])).toEqual([
+      [false, { kind: "workspace", identity: B.identity }],
+      [false, opened],
     ]);
-    expect(shown.columns.name).toBe("Session");
-    expect(shown.dimensions.items.map((item) => [item.id, item.active])).toEqual([
-      ["team", false], ["agent", false], ["model", false], ["session", true],
-    ]);
-    // The scope gone, the same pick groups by workspace again.
-    const every = view(rows, { dimension: "workspace" });
-    expect(every.rows.map((row) => row.name)).toEqual(["Docs", "KeepDeck"]);
-    expect(every.dimensions.items.find((item) => item.active)?.id).toBe("workspace");
   });
-});
 
-describe("the group pinned over the table", () => {
-  it("is the opened group of the row at the top — none under a shut group, nor with nothing open", () => {
-    const rows = [
-      { workspaceName: "A", sessionId: "a1", paneName: "a1", costUsd: 4 },
-      { workspaceName: "A", sessionId: "a2", paneName: "a2", costUsd: 3 },
-      { workspaceName: "B", sessionId: "b1", paneName: "b1", costUsd: 1 },
-    ];
-    const opened = view(rows, { open: "A" }).rows;
-    expect(opened.map((row) => row.name)).toEqual(["A", "a1", "a2", "B"]);
+  it("is the one the answer has the sessions of, not one picked since", () => {
+    expect(view(groups).opened).toBeNull();
+    // Nothing of it was used in the period: open still, and no row of it.
+    const gone = view({ ...workspaces(workspaceGroup(B, tokens(1))), opened, sessions: [] });
+    expect([gone.rows.map((row) => row.open), gone.opened]).toEqual([[false], view({ ...groups, opened, sessions }).opened]);
+  });
+
+  it("stays pinned over its own rows alone", () => {
+    const { rows } = view({ ...groups, opened, sessions });
     // Past the end reads as the last row.
-    expect([0, 1, 2, 3, 9].map((index) => openGroupOf(opened, index)?.name ?? null)).toEqual(["A", "A", "A", null, null]);
-    expect(openGroupOf(view(rows).rows, 0)).toBeNull();
+    expect([0, 1, 2, 3, 9].map((at) => openGroupOf(rows, at)?.name ?? null)).toEqual([null, "A", "A", "A", "A"]);
+    expect(openGroupOf(view(groups).rows, 0)).toBeNull();
     expect(openGroupOf([], 0)).toBeNull();
   });
 });
 
-describe("opening a session's pane", () => {
-  it("is offered on a session a pane still holds, and on no group", () => {
-    const rows = [
-      { agent: "claude", sessionId: "live", paneName: "live", costUsd: 2 },
-      { agent: "claude", sessionId: "gone", paneName: "gone", costUsd: 1 },
-    ];
-    const sessions = view(rows, { dimension: "session", held: new Set(["live"]) }).rows;
-    expect(sessions.map((row) => [row.name, row.reveal])).toEqual([
-      ["live", { session: { agent: "claude", sessionId: "live" }, label: "Open ↗" }],
-      ["gone", null],
+describe("the notes under the table", () => {
+  const written = sumOf({ input: 100, cacheWrites: 64_900_000 }, { costs: { input: 1, cacheWrites: 260 } });
+
+  it("say what the figures count and how much of it was written to the cache", () => {
+    expect(view({ sum: written }).notes).toEqual(["Tokens count input, output and cache writes (64.9M). Cache reads are shown beside them."]);
+    expect(view({ sum: written, measure: "spend" }).notes).toEqual([expect.stringMatching(/subscription charges\. Cache writes are ≈\$260\.00 of the total\.$/)]);
+  });
+
+  it("say under models since when they are booked, if the answer does", () => {
+    const notes = (measure: UsageMeasure, perModelSince: string | null) => view({ dimension: "model", measure, found: { perModelSince } }).notes.slice(1);
+    expect(notes("spend", "2026-11-04")).toEqual(["Before 4 Nov, a session's whole cost is listed under one model, by the name shown at the time."]);
+    expect(notes("tokens", "2025-11-04")).toEqual(["Before 4 Nov 2025, a session's whole token count is listed under one model, by the name shown at the time."]);
+    expect(notes("tokens", null)).toEqual([]);
+  });
+
+  it("say under teams that some are inferred, only if one is", () => {
+    const notes = (...provenances: ("recorded" | "inferred" | "mixed")[]) =>
+      view({ dimension: "team", groups: { team: provenances.map((provenance, at) => teamGroup(`t${at}`, tokens(1), { provenance })) } }).notes.slice(1);
+    expect(notes("recorded", "recorded")).toEqual([]);
+    for (const how of ["inferred", "mixed"] as const) expect(notes("recorded", how)).toEqual([expect.stringContaining("are inferred from the session journal")]);
+  });
+});
+
+describe("a Breakdown narrowed to one workspace", () => {
+  const inside = { workspace: A.identity, dimension: "workspace" } as const;
+
+  it("shows its sessions at once where groups by workspace would be one row to open, and offers no such grouping", () => {
+    const shown = view({ ...inside, groups: { session: [of(sessionGroup("s1", tokens(3)), 0.75, 2), of(sessionGroup("s2", tokens(1)), 0.25)] } });
+    // Rows of their own, not an opened group's: each against itself before.
+    expect(shown.rows.map((row) => [row.name, row.child, row.opens, row.change?.text ?? row.noChange])).toEqual([
+      ["s1", false, false, "↑ 200%"],
+      ["s2", false, false, "—"],
     ]);
-    const [group] = view(rows, { held: new Set(["live"]) }).rows;
-    expect(group?.reveal).toBeNull();
-    const opened = view(rows, { held: new Set(["live"]), open: group?.key ?? null }).rows.filter((row) => row.child);
-    expect(opened.map((row) => row.reveal?.label ?? null)).toEqual(["Open ↗", null]);
+    expect(shown.columns.name).toBe("Session");
+    expect(shown.dimensions.items.map((item) => [item.id, item.active])).toEqual([["team", false], ["agent", false], ["model", false], ["session", true]]);
+    // The scope gone, the same pick groups by workspace again.
+    expect(view({ dimension: "workspace" }).dimensions.items.find((item) => item.active)?.id).toBe("workspace");
+  });
+
+  it("asks for those sessions alone, whichever workspace was open before", () => {
+    const opened = { kind: "workspace", identity: B.identity } as const;
+    const asked = tabQuestions("breakdown", pickedOf({ ...inside, opened })).flatMap((question) => (question.kind === "groups" ? [[question.by, question.within]] : []));
+    expect(asked).toEqual([["session", null]]);
+  });
+});
+
+describe("the door to a session's pane", () => {
+  it("is on sessions alone, by the agent and the session's whole id", () => {
+    const door = { session: { agent: "claude", sessionId: "s1" }, label: "Open ↗" };
+    expect(view({ dimension: "session", groups: { session: [sessionGroup("s1", tokens(1))] } }).rows[0]?.reveal).toEqual(door);
+    const opened = { kind: "workspace", identity: A.identity } as const;
+    const { rows } = view({ ...workspaces(workspaceGroup(A, tokens(1))), opened, sessions: [sessionGroup("s1", tokens(1))] });
+    expect(rows.map((row) => row.reveal)).toEqual([null, door]);
   });
 });

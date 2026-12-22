@@ -4,12 +4,14 @@ import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import { TAB_SPECS } from "./statsTabs";
+import { groupingOf } from "./usageGroups";
 
 /**
  * What a tab of Statistics asks the core for, and which answer is whose.
@@ -23,10 +25,29 @@ export function spanOf(period: StatsPeriod): UsagePeriod {
 /** How many groups a short list names before it tells the rest as one. */
 const LIST_TOP = 3;
 
-interface Picked {
+export interface Picked {
   period: StatsPeriod;
   workspace: WorkspaceIdentity | null;
   measure: StatsMeasure;
+  /** How Breakdown groups. */
+  dimension: UsageGrouping;
+  /** The group opened there. It stays the pick while another grouping is on
+   * show, and is open again with its own. */
+  opened: UsageGroupKey | null;
+}
+
+/** What Breakdown can group by. Inside one workspace a group per workspace
+ * would only repeat the pick. */
+export function groupingsIn(workspace: WorkspaceIdentity | null): readonly UsageGrouping[] {
+  return workspace === null ? GROUPINGS : GROUPINGS.filter((by) => by !== "workspace");
+}
+
+const GROUPINGS: readonly UsageGrouping[] = ["workspace", "team", "agent", "model", "session"];
+
+/** What it then groups by: the pick, or where that is not on offer the
+ * sessions themselves. */
+export function groupingIn(workspace: WorkspaceIdentity | null, picked: UsageGrouping): UsageGrouping {
+  return groupingsIn(workspace).includes(picked) ? picked : "session";
 }
 
 /** Everything the tab shows of the figures, asked together. A tab that
@@ -35,6 +56,7 @@ interface Picked {
 export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
   const menu: UsageQuestion = { kind: "menu", span: spanOf(picked.period), measure: picked.measure };
   if (tab === "overview") return [...overviewQuestions(picked), menu];
+  if (tab === "breakdown") return [...breakdownQuestions(picked), menu];
   return TAB_SPECS[tab].scoped === true ? [menu] : [];
 }
 
@@ -55,6 +77,19 @@ function overviewQuestions({ period, workspace: scope, measure }: Picked): Usage
   ];
 }
 
+/** The table's groups, and the sessions of the opened one beside them: of one
+ * reply, so that they add up. The totals are for the notes under it. */
+function breakdownQuestions({ period, workspace: scope, measure, dimension, opened }: Picked): UsageQuestion[] {
+  const of = { span: spanOf(period), scope, measure };
+  const by = groupingIn(scope, dimension);
+  const list = { kind: "every" } as const;
+  return [
+    { kind: "totals", ...of, compare: false },
+    { kind: "groups", by, within: null, ...of, list, compare: true },
+    ...(opened !== null && groupingOf(opened) === by ? ([{ kind: "groups", by: "session", within: opened, ...of, list, compare: false }] as const) : []),
+  ];
+}
+
 /** The groups a short list names: those before the rest, or all when there
  * is none. */
 export function shortList({ groups, rest }: Answered<"groups">["found"]): UsageGroup[] {
@@ -62,7 +97,10 @@ export function shortList({ groups, rest }: Answered<"groups">["found"]): UsageG
 }
 
 /** An answer of one kind, with what it found. */
-export type Answered<K extends UsageFound["kind"]> = Omit<UsageAnswer, "found"> & { found: Extract<UsageFound, { kind: K }> };
+export type Answered<K extends UsageFound["kind"]> = Omit<UsageAnswer, "found" | "question"> & {
+  question: Extract<UsageQuestion, { kind: K }>;
+  found: Extract<UsageFound, { kind: K }>;
+};
 
 export function totalsOf(reply: UsageReply | null): Answered<"totals"> | null {
   return reply?.answers.find((answer): answer is Answered<"totals"> => answer.found.kind === "totals") ?? null;
@@ -77,6 +115,29 @@ export function groupsOf(reply: UsageReply | null, by: UsageGrouping): Answered<
   const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>
     answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.by === by && answer.question.within === null;
   return reply?.answers.find(isIt) ?? null;
+}
+
+/** The groups of Breakdown's table: the only ones compared. */
+export function tableOf(reply: UsageReply | null): Answered<"groups"> | null {
+  const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>
+    answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.compare;
+  return reply?.answers.find(isIt) ?? null;
+}
+
+/** The sessions of the group opened in it. */
+export function openedOf(reply: UsageReply | null): Answered<"groups"> | null {
+  const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>
+    answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.within !== null;
+  return reply?.answers.find(isIt) ?? null;
+}
+
+/** A tab whose figures are the core's answers. */
+export type FiguresTab = "overview" | "breakdown";
+
+/** Whether a reply is that tab's, to whatever was picked there: the last one
+ * stays when the tab changes. */
+export function isReplyOf(tab: FiguresTab, reply: UsageReply): boolean {
+  return (tab === "overview" ? timelineOf(reply) : tableOf(reply)) !== null;
 }
 
 /** The workspaces to choose from. */

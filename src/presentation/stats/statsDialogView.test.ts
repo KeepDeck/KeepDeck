@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { TEST_NOW, usageEvent } from "../../domain/usage/history/event.testSupport";
 import { statusOf } from "./ledgerStatus.testSupport";
-import { inZone } from "../../domain/usage/time.testSupport";
-import type { StatsPeriod } from "../../domain/usage/stats/period";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { overviewPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
-import { menuAnswer, overviewReply, replyOf } from "./usageReply.testSupport";
+import { figuresPanelView, statsHeaderView, statsPanelView, statsRange, type StatsFigures, type StatsHistoryState } from "./statsDialogView";
+import type { FiguresTab } from "./usageQuestions";
+import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
 
 /** A ledger with one row a moment ago — in this period, in workspace A. */
 const ROWS = [usageEvent({ occurredAt: TEST_NOW - 60_000, workspaceName: "A" })];
@@ -62,34 +61,43 @@ describe("statsHeaderView", () => {
   });
 });
 
-describe("statsRange", () => {
-  const NOW = Date.parse("2026-11-10T21:45:00+02:00");
+describe("what the numbers cover, in the header", () => {
+  const range = (said: Parameters<typeof overviewReply>[0]) => statsRange("overview", overviewReply(said));
+  const sessions = (count: number) => sumOf({ input: 1 }, { sessions: count });
 
-  it("names the calendar days a tab cuts its rows by", () => {
-    inZone("Asia/Nicosia", () => {
-      const range = (period: StatsPeriod) => statsRange("breakdown", period, NOW, "of an answer");
-      expect([range(7), range(1), range("all")]).toEqual(["Nov 4 – Nov 10", "Today, Nov 10", "All time"]);
-    });
+  it("is the answer's own days, on Overview with how many sessions used them", () => {
+    expect(range({ sum: sessions(120) })).toBe("16 – 22 Dec · 120 sessions");
+    expect(range({ sum: sessions(1) })).toBe("16 – 22 Dec · 1 session");
+    expect(range({ sum: sessions(9), period: 1, answer: { first: "2026-12-22" } })).toBe("Today, 22 Dec · 9 sessions");
+    expect(range({ sum: sessions(2_360), period: "all", answer: { first: "2026-02-02" } })).toBe("All time · 2,360 sessions");
+    expect(statsRange("breakdown", breakdownReply({ sum: sessions(120) }))).toBe("16 – 22 Dec");
   });
 
-  it("is what the answer says where the core tells the figures, else the tab's own note", () => {
-    expect([statsRange("overview", 7, NOW, "of an answer"), statsRange("overview", 7, NOW, null)]).toEqual(["of an answer", null]);
-    expect(statsRange("limits", 7, NOW, null)).toBe("Account-wide · each window runs on its provider's clock");
-    expect(statsRange("achievements", 7, NOW, null)).toBe("All time · all workspaces");
+  it("is the days alone without usage, and nothing while there is no answer", () => {
+    expect(range({ answer: { used: false } })).toBe("16 – 22 Dec");
+    expect([statsRange("overview", null), statsRange("overview", replyOf([menuAnswer([])]))]).toEqual([null, null]);
+  });
+
+  it("is a tab's own note where no answer fills it", () => {
+    expect(statsRange("limits", null)).toBe("Account-wide · each window runs on its provider's clock");
+    expect(statsRange("achievements", overviewReply())).toBe("All time · all workspaces");
   });
 });
 
-describe("Overview's panel", () => {
+describe("the panel of a tab the answers fill", () => {
   const TROUBLE = statusOf({ trouble: { code: "full" } });
   const shown = (reply: UsageReply | null, { status = statusOf(), ...over }: Partial<StatsFigures> & { status?: LedgerStatus | null } = {}) =>
-    overviewPanelView({ reply, current: true, failedAt: null, ...over }, status, false);
+    figuresPanelView("overview", { reply, current: true, failedAt: null, ...over }, status, false);
 
   it("waits in words while the history loads, and without any for the first answer", () => {
     for (const status of [null, statusOf({ loading: true })]) {
       expect(shown(null, { status })).toEqual({ kind: "loading", text: "Loading usage history…" });
     }
     expect(shown(null)).toEqual({ kind: "pending" });
-    expect(shown(replyOf([menuAnswer([])])), "Breakdown's answer is none of it").toEqual({ kind: "pending" });
+    // Both have totals, and groups by workspace.
+    const panel = (tab: FiguresTab, reply: UsageReply) => figuresPanelView(tab, { reply, current: false, failedAt: null }, statusOf(), false).kind;
+    expect([panel("overview", breakdownReply()), panel("breakdown", overviewReply())], "another tab's answer is none of it").toEqual(["pending", "pending"]);
+    expect([panel("overview", overviewReply()), panel("breakdown", breakdownReply())]).toEqual(["tab", "tab"]);
   });
 
   it("stays whole over a period without usage", () => {
@@ -114,6 +122,16 @@ describe("Overview's panel", () => {
     expect(shown(null, { status: TROUBLE })).toEqual(dead);
     expect(shown(overviewReply({ reply: { ledgerSince: null } }), { status: TROUBLE })).toEqual(dead);
     expect(shown(overviewReply(), { status: TROUBLE })).toMatchObject({ kind: "tab", warning: "New usage is not being saved: the disk is full." });
+  });
+});
+
+describe("Breakdown's panel", () => {
+  const shown = (reply: UsageReply, status = statusOf()) => figuresPanelView("breakdown", { reply, current: true, failedAt: null }, status, false);
+
+  it("is laid out under a warning, for it scrolls its own rows, and stays over a period without usage", () => {
+    const warning = "1 entry could not be counted and is kept aside.";
+    expect(shown(breakdownReply(), statusOf({ heldBack: 1 }))).toEqual({ kind: "tab", tab: "breakdown", warning, fills: true, old: false });
+    expect(shown(breakdownReply({ answer: { used: false } }))).toMatchObject({ kind: "tab", fills: true });
   });
 });
 
@@ -150,31 +168,5 @@ describe("statsPanelView", () => {
       kind: "tab",
       warning: "New usage is not being saved: the disk is full.",
     });
-  });
-
-  it("lays out a tab that scrolls its own rows under a warning, and leaves the rest to the panel's scroll", () => {
-    const partial = history({ status: statusOf({ heldBack: 1 }) });
-    expect(statsPanelView("breakdown", partial, SCOPE)).toMatchObject({ kind: "tab", fills: true });
-    expect(statsPanelView("breakdown", history(), SCOPE)).toMatchObject({ kind: "tab", fills: true });
-    expect(statsPanelView("weekly", partial, SCOPE)).toMatchObject({ kind: "tab", fills: false });
-  });
-
-  it("says an empty period only for a tab whose whole body is the period", () => {
-    // Nothing in the last 7 days: one row, a year back.
-    const empty = history({ rows: [usageEvent({ occurredAt: TEST_NOW - 400 * 86_400_000 })] });
-    expect(statsPanelView("breakdown", empty, SCOPE)).toEqual({
-      kind: "empty",
-      warning: null,
-      text: "No usage recorded in this period yet.",
-    });
-    expect(statsPanelView("achievements", empty, SCOPE)).toMatchObject({ kind: "tab" });
-  });
-});
-
-describe("an empty period inside a workspace", () => {
-  it("is judged where the tab looks — inside the workspace it narrows to", () => {
-    const elsewhere = { ...SCOPE, workspace: { kind: "token" as const, id: "B" } };
-    expect(statsPanelView("breakdown", history(), elsewhere)).toMatchObject({ kind: "empty" });
-    expect(statsPanelView("breakdown", history(), { ...SCOPE, workspace: { kind: "token", id: "A" } })).toMatchObject({ kind: "tab" });
   });
 });

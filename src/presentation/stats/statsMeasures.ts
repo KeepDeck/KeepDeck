@@ -1,7 +1,8 @@
 import { formatTokens, formatUsd } from "../usage/format";
 import type { StatsMeasure, UsageTally } from "../../domain/usage/stats/measure";
+import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
-import { costCoverage, displayCost, partCost } from "./statsCost";
+import { displayCost, partCost, sumCoverage, type CoveredSum } from "./statsCost";
 
 /**
  * How the Statistics screen speaks of an amount in the measure the reader
@@ -53,13 +54,24 @@ export function changeView(change: number, measure: StatsMeasure): ChangeView {
   return { text, tone: pct > 0 ? "bad" : "good" };
 }
 
-const TOKENS_NOTE =
-  "Tokens count fresh input, output with its reasoning and cache writes; what was read back from cache is left out.";
+/** What stands beside the figures that a tab's note speaks of. */
+export interface NoteBeside {
+  /** The tab shows cache reads, which Tokens leave out. */
+  cacheReads?: boolean;
+  /** How much of the figures was written to the cache. */
+  cacheWrites?: UsagePart;
+}
 
 /** What the figures count, said once under a tab: the money's source and
- * coverage, or what a token figure leaves out. */
-export function measureNote(totals: UsageTally & { totalTokens: number }, measure: StatsMeasure): string {
-  return measure === "spend" ? costCoverage(totals) : TOKENS_NOTE;
+ * coverage, or which tokens. The one note of every tab. */
+export function measureNote(sum: CoveredSum, measure: StatsMeasure, { cacheReads = false, cacheWrites }: NoteBeside = {}): string {
+  const written = cacheWrites !== undefined && cacheWrites.tokens > 0 ? cacheWrites : null;
+  if (measure === "spend") {
+    const known = written !== null && written.costUsd !== null;
+    return `${sumCoverage(sum)}${known ? ` Cache writes are ${partCost(written)} of the total.` : ""}`;
+  }
+  const amount = written === null ? "" : ` (${formatTokens(written.tokens)})`;
+  return `Tokens count input, output and cache writes${amount}.${cacheReads ? " Cache reads are shown beside them." : ""}`;
 }
 
 /** Why a chart in the measure has nothing to draw, or null when it has:

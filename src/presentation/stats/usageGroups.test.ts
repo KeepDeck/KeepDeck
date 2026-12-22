@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { UsageGroupOf } from "../../ipc/generated/usage/UsageGroupOf";
-import { groupId } from "./usageGroups";
+import { groupId, groupingOf, groupKey, groupKeyId } from "./usageGroups";
 import { workspaceOf } from "./usageReply.testSupport";
 
 describe("groupId", () => {
@@ -25,6 +25,14 @@ describe("groupId", () => {
       [session("claude", "s"), session("codex", "s"), session("claude", "t")],
     ];
     for (const list of groups) expect(new Set(list.map(groupId)).size).toBe(list.length);
+  });
+
+  it("is that of the key it is asked for by, which a session has none of", () => {
+    const groups: UsageGroupOf[] = [team(), model("a", "opus"), { kind: "unknownModel", agent: "claude" }, { kind: "agent", agent: "kimi" }, { kind: "workspace", ...workspaceOf("A") }];
+    const keys = groups.flatMap((of) => groupKey(of) ?? []);
+    expect(keys.map(groupKeyId)).toEqual(groups.map(groupId));
+    expect(keys.map(groupingOf)).toEqual(["team", "model", "model", "agent", "workspace"]);
+    expect(groupKey(session("claude", "s"))).toBeNull();
   });
 
   it("stays when a group is renamed or used again", () => {

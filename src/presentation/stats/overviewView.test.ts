@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { overviewRange, overviewView } from "./overviewView";
+import { overviewView } from "./overviewView";
 import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#111111"], ["codex", "#222222"]]);
@@ -75,23 +75,6 @@ describe("a period without usage", () => {
 
   it("is not one whose only call counted no tokens", () => {
     expect(view({ sum: sumOf({}) })).toMatchObject({ chartNote: null, headline: { value: "0", caption: "no comparable period before" } });
-  });
-});
-
-describe("what Overview's numbers cover", () => {
-  const range = (said: Parameters<typeof overviewReply>[0]) => overviewRange(overviewReply(said));
-  const sessions = (count: number) => sumOf({ input: 1 }, { sessions: count });
-
-  it("is the answer's own days and how many sessions used them", () => {
-    expect(range({ sum: sessions(120) })).toBe("16 – 22 Dec · 120 sessions");
-    expect(range({ sum: sessions(1) })).toBe("16 – 22 Dec · 1 session");
-    expect(range({ sum: sessions(9), period: 1, answer: { first: "2026-12-22" } })).toBe("Today, 22 Dec · 9 sessions");
-    expect(range({ sum: sessions(2_360), period: "all", answer: { first: "2026-02-02" } })).toBe("All time · 2,360 sessions");
-  });
-
-  it("is the days alone without usage, and nothing while there is no answer", () => {
-    expect(range({ answer: { used: false } })).toBe("16 – 22 Dec");
-    expect([overviewRange(null), overviewRange(replyOf([menuAnswer([])]))]).toEqual([null, null]);
   });
 });
 

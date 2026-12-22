@@ -85,7 +85,7 @@ describe("the Weekly report", () => {
     ]);
     expect(shown.lines).toEqual([
       "Claude Opus 5.5 ran 75% of the spend; output was 2M tokens, reasoning included.",
-      "Cache reads cost ≈$25.00 less than the same tokens as fresh input would have, at list price.",
+      "Cache reads cost ≈$25.00 less than the same tokens as input would have, at list price.",
       "2 sessions with usage; the costliest day was Mon, Nov 9, 2026 (≈$4.00).",
     ]);
   });

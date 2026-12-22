@@ -1,16 +1,15 @@
-import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
-import { formatDays } from "../format";
 import { formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
-import { comparisonView, noUsageWords, type ComparedView } from "./comparisonWords";
-import { partCost, sumCoverage } from "./statsCost";
-import { nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
+import { comparisonView, noUsageLine, noUsageWords, type ComparedView } from "./comparisonWords";
+import { partCost } from "./statsCost";
+import { measureNote, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
 import { groupModelNames, type GroupName } from "./statsNames";
 import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
 import { groupId } from "./usageGroups";
@@ -45,7 +44,7 @@ export interface TopListView {
   empty: string | null;
   /** The door to the same groups in Breakdown. */
   link: string;
-  dimension: StatsDimension;
+  dimension: UsageGrouping;
   rows: TopListRowView[];
 }
 
@@ -68,27 +67,11 @@ export interface OverviewView {
   chartError: string;
 }
 
-/** What Overview's numbers cover, and how many sessions used it: of one
- * answer with them, so that a new pick never stands beside an old number.
- * Null while there is no such answer. */
-export function overviewRange(reply: UsageReply | null): string | null {
-  const totals = totalsOf(reply);
-  if (totals === null) return null;
-  const { first, last, used } = totals;
-  const { span } = totals.question;
-  const days = span.kind === "all" ? "All time" : `${span.kind === "today" ? "Today, " : ""}${formatDays(first, last, "–", last)}`;
-  if (!used) return days;
-  const { sessions } = totals.found.sum;
-  return `${days} · ${sessions.toLocaleString("en-US")} ${sessions === 1 ? "session" : "sessions"}`;
-}
-
 /** What the headline is called in each measure. */
 const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "Tokens" };
 
 /** What stands for each figure of a period without usage. */
 const NOTHING: Record<UsageMeasure, string> = { spend: "—", tokens: "0" };
-
-const TOKENS_NOTE = "Tokens count input, output and cache writes.";
 
 /** Null while the answer is not Overview's: it then still answers another
  * tab. Every word goes by what the answer was asked, for the reader may have
@@ -101,8 +84,7 @@ export function overviewView(
   if (totals === null || agents === null || models === null) return null;
   const { measure, span } = totals.question;
   const { sum, comparison } = totals.found;
-  const noUsage = noUsageWords(span);
-  const empty = totals.used ? null : noUsage.replace(/^n/, "N");
+  const empty = totals.used ? null : noUsageLine(span);
   const workspaces = groupsOf(reply, "workspace");
   const names = workspaceNames(menuOf(reply)?.found.workspaces.map((line) => line.workspace) ?? [], deck, totals.last);
   const list = { empty, measure };
@@ -110,7 +92,7 @@ export function overviewView(
     label: "Summary",
     headline: totals.used
       ? { label: HEADLINES[measure], value: sumAmount(sum, measure), ...headlineWords(comparison, sum, totals.question) }
-      : { label: HEADLINES[measure], value: NOTHING[measure], caption: noUsage, change: null },
+      : { label: HEADLINES[measure], value: NOTHING[measure], caption: noUsageWords(span), change: null },
     parts: partViews(sum, measure, totals.used),
     chartNote: nothingToDraw(empty, sum.all.costUsd !== null, measure),
     legend: agents.found.groups
@@ -123,7 +105,7 @@ export function overviewView(
         : topList("Workspaces", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
       topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
-    coverage: measure === "spend" ? sumCoverage(sum) : TOKENS_NOTE,
+    coverage: measureNote(sum, measure),
     chartError: "The chart could not be loaded.",
   };
 }
@@ -157,7 +139,7 @@ function agentOf(group: UsageGroup): string {
 
 function topList(
   title: string,
-  dimension: StatsDimension,
+  dimension: UsageGrouping,
   { found }: Answered<"groups">,
   nameOf: (group: UsageGroup) => GroupName,
   { empty, measure }: { empty: string | null; measure: UsageMeasure },

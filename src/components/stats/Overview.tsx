@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo } from "react";
 import type { AgentIcon } from "../../domain/agents/agents";
-import type { StatsDimension } from "../../domain/usage/stats/dimensions";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
+import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { CHART_HEIGHT } from "../../presentation/stats/chartPalette";
 import { limitsNowView, type LimitsGlanceView } from "../../presentation/stats/limitsGlanceView";
@@ -44,7 +44,7 @@ export function Overview({
    * while that is not known. */
   limits: LimitsStanding | null;
   onOpenLimits(): void;
-  onOpenBreakdown(dimension: StatsDimension): void;
+  onOpenBreakdown(dimension: UsageGrouping): void;
 }) {
   const view = useMemo(() => overviewView(reply, { deck, colors }), [reply, deck, colors]);
   // Keyed on the timeline alone: an answer that changes no bar keeps it, and

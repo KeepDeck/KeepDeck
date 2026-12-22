@@ -2,7 +2,7 @@ import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { ledgerNotice, ledgerTroubleWords, NO_FIGURES, oldFiguresWords, waitingWords } from "./ledgerWords";
-import { formatLocalDay } from "../format";
+import { formatDays } from "../format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
 import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
@@ -12,7 +12,7 @@ import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
 import { periodless, TAB_SPECS } from "./statsTabs";
-import { totalsOf } from "./usageQuestions";
+import { isReplyOf, totalsOf, type FiguresTab } from "./usageQuestions";
 
 /**
  * The Statistics dialog's shell, settled: its words, the period switcher,
@@ -48,19 +48,25 @@ export interface StatsHeaderView {
   tabs: { id: StatsTab; label: string; active: boolean }[];
 }
 
-/** The period's calendar days, as the header names them. */
-export function periodRange(period: StatsPeriod, now: number): string {
-  if (period === "all") return "All time";
-  if (period === 1) return `Today, ${formatLocalDay(now)}`;
-  return `${formatLocalDay(statsSpans(period, now).current.from)} – ${formatLocalDay(now)}`;
+/** What the numbers below cover: the days of the answer on show where the core
+ * tells them, or the tab's own note; none where there is nothing to say yet.
+ * Overview says how many sessions there were too, for it has no other place
+ * that does. */
+export function statsRange(tab: StatsTab, reply: UsageReply | null): string | null {
+  if (TAB_SPECS[tab].data !== "figures") return TAB_SPECS[tab].note ?? null;
+  return answeredRange(reply, tab === "overview");
 }
 
-/** What the numbers below cover: `answered` — the answer's own words — where
- * the core tells them, the period's calendar days for a tab that cuts rows by
- * the clock, or the tab's own note; none where there is nothing to say yet. */
-export function statsRange(tab: StatsTab, period: StatsPeriod, now: number, answered: string | null): string | null {
-  if (TAB_SPECS[tab].data === "figures") return answered;
-  return periodless(tab) ? (TAB_SPECS[tab].note ?? null) : periodRange(period, now);
+/** All of one answer, so that a new pick never stands beside an old number. */
+function answeredRange(reply: UsageReply | null, withSessions: boolean): string | null {
+  const totals = totalsOf(reply);
+  if (totals === null) return null;
+  const { first, last, used } = totals;
+  const { span } = totals.question;
+  const days = span.kind === "all" ? "All time" : `${span.kind === "today" ? "Today, " : ""}${formatDays(first, last, "–", last)}`;
+  if (!used || !withSessions) return days;
+  const { sessions } = totals.found.sum;
+  return `${days} · ${sessions.toLocaleString("en-US")} ${sessions === 1 ? "session" : "sessions"}`;
 }
 
 export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: StatsMeasure): StatsHeaderView {
@@ -142,12 +148,12 @@ export interface StatsFigures {
   failedAt: number | null;
 }
 
-/** Overview's panel. An answer stays on screen when a later one could not be
- * had, and the warning says from when it is. The answer another tab left is
- * none of its. */
-export function overviewPanelView(figures: StatsFigures, status: LedgerStatus | null, backups: boolean): StatsPanelView {
+/** The panel of a tab the core's answers fill. An answer stays on screen when
+ * a later one could not be had, and the warning says from when it is. The
+ * answer another tab left is none of its. */
+export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status: LedgerStatus | null, backups: boolean): StatsPanelView {
   const { current, failedAt } = figures;
-  const reply = totalsOf(figures.reply) === null ? null : figures.reply;
+  const reply = figures.reply !== null && isReplyOf(tab, figures.reply) ? figures.reply : null;
   const trouble = status?.trouble ?? null;
   if (status !== null && trouble !== null && (reply === null || reply.ledgerSince === null)) return unavailable(status, trouble, backups);
   if (reply === null) {
@@ -155,7 +161,7 @@ export function overviewPanelView(figures: StatsFigures, status: LedgerStatus | 
     return status === null || status.loading ? LOADING : { kind: "pending" };
   }
   const said = [status && ledgerNotice(status, backups), failedAt === null ? null : oldFiguresWords(reply.now, failedAt)].filter((words) => words !== null);
-  return { kind: "tab", tab: "overview", warning: said.length === 0 ? null : said.join(" "), fills: false, old: !current };
+  return { kind: "tab", tab, warning: said.length === 0 ? null : said.join(" "), fills: TAB_SPECS[tab].fills === true, old: !current };
 }
 
 export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope: StatsPanelScope): StatsPanelView {

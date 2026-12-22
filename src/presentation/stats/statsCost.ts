@@ -25,18 +25,20 @@ export function partCost({ costUsd, unpriced }: Pick<UsagePart, "costUsd" | "unp
 const COST_SOURCE =
   "Costs are estimated from each model maker's list price at the time of the call (models.dev), not subscription charges.";
 
-/** The cost-provenance note under the Overview cards — the one text that
- * says where the money figures come from and how much of the usage they
- * cover. */
-export function costCoverage(totals: CostTally & { totalTokens: number }): string {
-  return sumCoverage({
+/** What the note on costs takes of a sum. */
+export type CoveredSum = Pick<UsageSum, "all" | "approximate">;
+
+/** That of a tally of rows. */
+export function tallySum(totals: CostTally & { totalTokens: number }): CoveredSum {
+  return {
     all: { tokens: totals.totalTokens, costUsd: totals.pricedEvents === 0 ? null : totals.costUsd, unpriced: totals.unpricedTokens },
     approximate: totals.approximateEvents > 0,
-  });
+  };
 }
 
-/** The same of a sum the core tells. */
-export function sumCoverage({ all, approximate }: Pick<UsageSum, "all" | "approximate">): string {
+/** The one text that says where the money figures come from and how much of
+ * the usage they cover. */
+export function sumCoverage({ all, approximate }: CoveredSum): string {
   if (all.costUsd === null || all.tokens === 0) {
     return all.tokens === 0
       ? COST_SOURCE

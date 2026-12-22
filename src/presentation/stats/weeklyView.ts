@@ -26,6 +26,7 @@ import {
 import { localDayFromOrdinal, localDayNumber, localDayStart, shiftDay } from "../../domain/usage/time";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
+import { tallySum } from "./statsCost";
 import { changeView, displayAmount, measureNote, nothingToDraw, type ChangeView } from "./statsMeasures";
 import { modelNames, teamName, type GroupName } from "./statsNames";
 
@@ -140,7 +141,7 @@ export function weekReportView(rows: readonly UsageRow[], now: number, back: num
   // What the cache saved is money; said only where money is counted.
   if (measure === "spend" && totals.pricedEvents > 0 && totals.savedUsd > 0) {
     lines.push(
-      `Cache reads cost ${formatUsd(totals.savedUsd, { approx: true })} less than the same tokens as fresh input would have, at list price.`,
+      `Cache reads cost ${formatUsd(totals.savedUsd, { approx: true })} less than the same tokens as input would have, at list price.`,
     );
   }
   if (totals.sessions > 0) {
@@ -225,7 +226,7 @@ export function weeklyView(
     ],
     badges: back === 0 ? badgesView(input.ladders) : null,
     notes: [
-      measureNote(totals, measure),
+      measureNote(tallySum(totals), measure, { cacheReads: true }),
       ...(inferred ? ["Teams of usage booked before teams were recorded are inferred, and marked so."] : []),
     ],
   };

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { costCoverage, displayCost } from "./statsCost";
+import { displayCost, sumCoverage, tallySum } from "./statsCost";
 
-describe("costCoverage", () => {
+describe("the note on costs", () => {
   const SOURCE =
     "Costs are estimated from each model maker's list price at the time of the call (models.dev), not subscription charges.";
-  const tally = (over: Partial<Parameters<typeof costCoverage>[0]>) => ({
+  const tally = (over: Partial<Parameters<typeof tallySum>[0]>) => ({
     costUsd: 1,
     pricedEvents: 4,
     approximateEvents: 0,
@@ -14,28 +14,28 @@ describe("costCoverage", () => {
   });
 
   it("names a fully priced period as estimates from list prices, never as charges", () => {
-    expect(costCoverage(tally({}))).toBe(SOURCE);
+    expect(sumCoverage(tallySum(tally({})))).toBe(SOURCE);
   });
 
   it("says when some prices were stand-ins", () => {
-    expect(costCoverage(tally({ approximateEvents: 1 }))).toBe(
+    expect(sumCoverage(tallySum(tally({ approximateEvents: 1 })))).toBe(
       `${SOURCE} Some are approximate, priced by the nearest known rate.`,
     );
   });
 
   it("says how much of the usage no price covers", () => {
-    expect(costCoverage(tally({ unpricedTokens: 250 }))).toBe(
+    expect(sumCoverage(tallySum(tally({ unpricedTokens: 250 })))).toBe(
       `${SOURCE} 25% of tokens ran on models without a known price and are not counted; a sum marked “+” leaves them out.`,
     );
     // A sliver is never rounded away to "0%".
-    expect(costCoverage(tally({ unpricedTokens: 1 }))).toContain("<1% of tokens");
+    expect(sumCoverage(tallySum(tally({ unpricedTokens: 1 })))).toContain("<1% of tokens");
   });
 
   it("keeps the tokens on offer when nothing in the period has a price", () => {
-    expect(costCoverage(tally({ pricedEvents: 0, unpricedTokens: 1_000 }))).toBe(
+    expect(sumCoverage(tallySum(tally({ pricedEvents: 0, unpricedTokens: 1_000 })))).toBe(
       "No model in this period has a known price. Token totals remain available.",
     );
-    expect(costCoverage(tally({ pricedEvents: 0, totalTokens: 0 }))).toBe(SOURCE);
+    expect(sumCoverage(tallySum(tally({ pricedEvents: 0, totalTokens: 0 })))).toBe(SOURCE);
   });
 });
 

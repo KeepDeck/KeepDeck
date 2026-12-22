@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { groupsOf, menuOf, shortList, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
-import { agentGroup, answerOf, groupsFound, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
+import { groupsOf, isReplyOf, menuOf, openedOf, shortList, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
+import { agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
-const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, { period, workspace, measure: "spend" });
+const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, pickedOf({ period, workspace, measure: "spend" }));
 const groupings = (workspace: WorkspaceIdentity | null) =>
   asked("overview", 7, workspace).flatMap((question) => (question.kind === "groups" ? [[question.by, question.list]] : []));
 
@@ -33,9 +33,39 @@ describe("what a tab asks for", () => {
     expect(asked("overview", "all")[0]).toMatchObject({ span: { kind: "all" } });
   });
 
-  it("is the menu alone where only that narrows, and nothing on a tab that never does", () => {
-    expect(asked("breakdown").map((question) => question.kind)).toEqual(["menu"]);
+  it("is nothing on a tab no answer fills", () => {
     for (const tab of ["limits", "weekly", "achievements"] as const) expect(asked(tab)).toEqual([]);
+  });
+});
+
+describe("what Breakdown asks for", () => {
+  const groups = (over: Parameters<typeof pickedOf>[0]) =>
+    tabQuestions("breakdown", pickedOf(over)).flatMap((question) => (question.kind === "groups" ? [question] : []));
+  const team = { kind: "team", workspace: ASKED, team: { kind: "none" } } as const;
+
+  it("is every group, compared, with the totals for the notes and the menu", () => {
+    expect(tabQuestions("breakdown", pickedOf()).map((question) => question.kind)).toEqual(["totals", "groups", "menu"]);
+    expect(groups({ dimension: "model", period: 30, measure: "spend", workspace: ASKED })).toEqual([
+      { kind: "groups", by: "model", within: null, span: { kind: "last", days: 30 }, scope: ASKED, measure: "spend", list: { kind: "every" }, compare: true },
+    ]);
+  });
+
+  it("is also the sessions of the opened group, over the same usage", () => {
+    const [table, opened] = groups({ dimension: "team", opened: team, period: 30, workspace: ASKED });
+    expect(opened).toEqual({ ...table, by: "session", within: team, compare: false });
+    expect(groups({ dimension: "model", opened: { kind: "unknownModel" } })).toHaveLength(2);
+  });
+
+  it("leaves a group of another grouping shut, whatever it is called", () => {
+    expect(groups({ dimension: "workspace", opened: { kind: "agent", agent: "claude" } })).toHaveLength(1);
+    expect(groups({ dimension: "session", opened: team })).toHaveLength(1);
+  });
+
+  it("is told apart from its opened group's sessions, and from Overview's answer", () => {
+    const reply = breakdownReply({ dimension: "team", opened: team });
+    expect([tableOf(reply)?.question.by, openedOf(reply)?.question.by]).toEqual(["team", "session"]);
+    expect(openedOf(breakdownReply())).toBeNull();
+    expect((["overview", "breakdown"] as const).map((tab) => [isReplyOf(tab, reply), isReplyOf(tab, overviewReply())])).toEqual([[false, true], [true, false]]);
   });
 });
 
@@ -47,8 +77,8 @@ describe("an answer found by its question", () => {
     expect(groupsOf(reply, "agent")?.found.groups).toHaveLength(1);
     expect(groupsOf(reply, "workspace")?.found.groups).toEqual([]);
     expect(menuOf(reply)?.found.workspaces).toEqual([]);
-    const breakdown = replyOf([menuAnswer([])]);
-    expect([totalsOf(breakdown), timelineOf(breakdown), groupsOf(breakdown, "agent"), totalsOf(null)]).toEqual([null, null, null, null]);
+    const breakdown = breakdownReply({ dimension: "team" });
+    expect([timelineOf(breakdown), groupsOf(breakdown, "agent"), totalsOf(null)]).toEqual([null, null, null]);
   });
 
   it("is told apart by what it was grouped by", () => {

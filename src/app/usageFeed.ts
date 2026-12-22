@@ -1,5 +1,4 @@
 import { errorMessage } from "@keepdeck/plugin-api";
-import type { UsageAnswer } from "../ipc/generated/usage/UsageAnswer";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
 import { log } from "../ipc/log";
@@ -77,7 +76,7 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
         failures = 0;
         heard = reply?.rev ?? rev;
         answered = asked;
-        publish({ reply: reply && withKeptTimeline(reply, snapshot.reply), current: true, failedAt: null });
+        publish({ reply: reply && withKeptAnswers(reply, snapshot.reply), current: true, failedAt: null });
         plan();
       },
       (error: unknown) => {
@@ -145,16 +144,10 @@ export function createUsageFeed({ ask, ledger }: UsageFeedDoors): UsageFeed {
   };
 }
 
-/** `reply` with the timeline of the one before in place of its own when both
- * say the same in every field, so that a chart keyed on it is drawn only
- * when it changes. */
-function withKeptTimeline(reply: UsageReply, before: UsageReply | null): UsageReply {
-  const held = before?.answers.find(isTimeline);
-  if (held === undefined) return reply;
-  const same = JSON.stringify(held);
-  return { ...reply, answers: reply.answers.map((answer) => (isTimeline(answer) && JSON.stringify(answer) === same ? held : answer)) };
-}
-
-function isTimeline(answer: UsageAnswer): boolean {
-  return answer.found.kind === "timeline";
+/** `reply` with the answers of the one before in place of those of its own
+ * that say the same in every field, so that what is keyed on an answer is
+ * drawn only when it changes. */
+function withKeptAnswers(reply: UsageReply, before: UsageReply | null): UsageReply {
+  const held = new Map(before?.answers.map((answer) => [JSON.stringify(answer), answer]));
+  return { ...reply, answers: reply.answers.map((answer) => held.get(JSON.stringify(answer)) ?? answer) };
 }

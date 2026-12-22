@@ -30,6 +30,11 @@ export function noUsageWords(span: UsagePeriod): string {
   return `no usage ${periodPhrase(span)}`;
 }
 
+/** The same as a line of its own, in place of what would show the usage. */
+export function noUsageLine(span: UsagePeriod): string {
+  return noUsageWords(span).replace(/^n/, "N");
+}
+
 function lengthOf(span: UsagePeriod): string {
   switch (span.kind) {
     case "today":

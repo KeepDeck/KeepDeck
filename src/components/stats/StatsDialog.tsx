@@ -8,8 +8,7 @@ import { useUsageFigures } from "../../app/useUsageFigures";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
-import { overviewRange } from "../../presentation/stats/overviewView";
-import { overviewPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
+import { figuresPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
 import { menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
@@ -18,7 +17,7 @@ import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
-import { useWallClock } from "../../ui/useWallClock";
+import { Breakdown } from "./Breakdown";
 import { LedgerTab } from "./LedgerTab";
 import { Overview } from "./Overview";
 import { StatsPanel } from "./StatsPanel";
@@ -115,9 +114,12 @@ export function UsageStats({
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
   const limits = useLimits();
-  const { period, measure, workspace: picked, selectWorkspace } = view;
+  const { period, measure, dimension, opened, workspace: picked, selectWorkspace } = view;
   const workspace = picked?.identity ?? null;
-  const questions = useMemo(() => tabQuestions(tab, { period, workspace, measure }), [tab, period, workspace, measure]);
+  const questions = useMemo(
+    () => tabQuestions(tab, { period, workspace, measure, dimension, opened }),
+    [tab, period, workspace, measure, dimension, opened],
+  );
   const figures = useUsageFigures(questions);
   const menu = menuOf(figures.reply);
   // Kept with the pick, for the tabs that ask for no menu.
@@ -127,8 +129,7 @@ export function UsageStats({
   }, [known, picked, selectWorkspace]);
   const scope = useMemo(() => statsScopeView(menu, { tab, picked, deck: workspaces }), [menu, tab, picked, workspaces]);
   const header = statsHeaderView(tab, period, measure);
-  const now = useWallClock(0, tab === "breakdown");
-  const range = statsRange(tab, period, now, overviewRange(figures.reply));
+  const range = statsRange(tab, figures.reply);
 
   return (
     <div className="stats">
@@ -174,9 +175,12 @@ export function UsageStats({
           ))}
         </div>
       </div>
-      {tab === "overview" ? (
-        <StatsPanel tab={tab} view={overviewPanelView(figures, status, backups !== null)}>
-          {figures.reply && (
+      {tab === "overview" || tab === "breakdown" ? (
+        <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
+          {figures.reply && tab === "breakdown" && (
+            <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
+          )}
+          {figures.reply && tab === "overview" && (
             <Overview
               reply={figures.reply}
               deck={workspaces}
@@ -197,7 +201,6 @@ export function UsageStats({
           onSelectTab={onSelectTab}
           view={view}
           teams={teams}
-          sessions={sessions}
           colors={colors}
           agentIcons={agentIcons}
           limits={limits}
