@@ -410,7 +410,8 @@ describe("a tile's size, on the host", () => {
       published = 0;
       const began = performance.now();
       while (performance.now() - began < 100) await d.preview(asked);
-      const told = callsOf(host(), "lifecycle_deck_saved").at(-1);
+      const saves = callsOf(host(), "lifecycle_deck_saved");
+      const told = saves[saves.length - 1];
       const saved = isJsonRecord(told) && told.revision === revision && d.runtime.deckStore.revision() === revision;
       return saved && published === 0 && callsOf(host(), "lifecycle_start_facts", from).length === 0 && commandsHeard(host(), "openPane", from).length === 0;
     });
