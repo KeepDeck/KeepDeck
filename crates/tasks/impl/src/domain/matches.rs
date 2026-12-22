@@ -12,7 +12,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::Board;
-use super::model::Task;
+use super::model::{Task, TASK_KEY_PREFIX};
 use super::read::Matched;
 
 /// How much of a snippet stands before its first found word, in characters:
@@ -110,14 +110,14 @@ pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
 /// The task `query` names: `task-1050`, or its number alone.
 fn numbered<'a>(board: &'a Board, query: &str) -> Option<&'a Arc<Task>> {
     let query = query.trim();
-    let number = match query.get(..5) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("task-") => &query[5..],
+    let number = match query.split_at_checked(TASK_KEY_PREFIX.len()) {
+        Some((prefix, number)) if prefix.eq_ignore_ascii_case(TASK_KEY_PREFIX) => number,
         _ => query,
     };
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    board.find(&format!("task-{number}"))
+    board.find(&format!("{TASK_KEY_PREFIX}{number}"))
 }
 
 fn snippet_of(document: &FoundText) -> Option<Snippet> {

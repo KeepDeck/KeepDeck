@@ -184,7 +184,6 @@ function GroupHeading({
   "data-drop-group"?: TaskStatus;
   onPointerOver?(): void;
   onPointerLeave?(): void;
-  onPointerUp?(): void;
 }) {
   // A heading for a reader; the pinned one is a picture of it.
   const Box = pinned ? "div" : "h3";

@@ -239,14 +239,14 @@ export interface ActConfirm {
   ready: boolean;
 }
 
-/** An action the task's menu offers — the component binds each to its
- * intent. A refused one is shown, greyed, with why. */
 /** Whether the menu's action is out of reach now: refused by the board, or
  * — a copy on its way — a second copy. */
 export function menuActionDisabled(action: TaskAction, copying: boolean): boolean {
   return action.refusal !== null || (action.id === "duplicate" && copying);
 }
 
+/** An action the task's menu offers — the component binds each to its
+ * intent. A refused one is shown, greyed, with why. */
 export interface TaskAction {
   id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
   label: string;

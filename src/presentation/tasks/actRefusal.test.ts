@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
-import { refusalAfter, refusalView, withdrawnRefusal, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
+import { refusalAfter, refusalView, saysTransferRefused, withdrawnRefusal, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
 
 const ON_TASK: Place = { task: "task-1", team: "team-1", composing: false };
 const WHY = { kind: "refused", refusal: { kind: "self-blocker" } } as const;
@@ -82,6 +82,12 @@ describe("where a refusal is said", () => {
     const transfer = onTask({ field: "transfer" });
     expect(refusalView(transfer, card({ id: "task-2" }), "task-1")).toEqual({ at: "confirm", words: WORDS });
     expect(refusalView(onTask(), null, "task-1")).toEqual({ at: "head", words });
+  });
+
+  it("of a transfer goes with its confirm, the open task's or a found one's, and no other does", () => {
+    const words = WORDS;
+    expect([saysTransferRefused({ at: "confirm", words }), saysTransferRefused({ at: "field", field: "transfer", words })]).toEqual([true, true]);
+    expect([null, { at: "field", field: "epic", words } as const, { at: "card", words } as const, { at: "head", words } as const].map(saysTransferRefused)).toEqual([false, false, false, false]);
   });
 
   it("is the form for a task it could not make, and away from the form names it", () => {

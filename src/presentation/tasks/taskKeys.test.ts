@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TASK_KEY_PREFIX } from "../../ipc/generated/tasks/ladder";
-import { isTaskKey, taskKeysIn } from "./taskKeys";
+import { isTaskKey, KEY_PREFIX, taskKeysIn } from "./taskKeys";
 
 interface Case {
   name: string;
@@ -20,6 +20,7 @@ function readCases(): Case[] {
 
 describe("a task's key", () => {
   it("is the prefix Rust writes and a number, and nothing around it", () => {
+    expect(KEY_PREFIX).toBe(TASK_KEY_PREFIX);
     expect(isTaskKey(`${TASK_KEY_PREFIX}1024`)).toBe(true);
     for (const other of ["", TASK_KEY_PREFIX, "task-x", "Task-1", "task-1 ", " task-1", "impl-1", "task--1", "task-1\n"]) {
       expect(isTaskKey(other), JSON.stringify(other)).toBe(false);

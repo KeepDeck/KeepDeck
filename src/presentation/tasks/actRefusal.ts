@@ -109,6 +109,12 @@ export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocks
  * confirm of its transfer up or not. */
 export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard; transferConfirm: boolean } | null;
 
+/** Whether what is said is why a transfer was refused — in the confirm of the
+ * open task, or of one found: with that confirm put away it goes too. */
+export function saysTransferRefused(refusal: RefusalView | null): boolean {
+  return refusal?.at === "confirm" || (refusal?.at === "field" && refusal.field === "transfer");
+}
+
 /** Where `refusal` is said over the panel that is open, and in what words:
  * away from what it is about, they name it. `confirming` is the task found,
  * and not opened, whose transfer's confirm is up. */

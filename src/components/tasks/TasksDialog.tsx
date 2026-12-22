@@ -2,7 +2,7 @@ import { useCallback, useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { AgentInfo } from "../../domain/agents";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -381,7 +381,7 @@ function WorkspaceBoard({
             onTransfer={board.transfer}
             transferring={board.transferring}
             onDropTransfer={() => {
-              if (view.refusal?.at === "confirm") board.dismissRefusal();
+              if (saysTransferRefused(view.refusal)) board.dismissRefusal();
               board.closeLayer();
             }}
             transferRefusal={view.refusal?.at === "confirm" && <BoardLine tone="field" words={view.refusal.words} onDismiss={board.dismissRefusal} />}

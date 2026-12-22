@@ -648,8 +648,8 @@
   background-color: var(--kd-hover);
 }
 
-/* As wide as its words while they fit; a value longer than the line (an
-   epic's title) ends in an ellipsis, and its list or window has it whole. */
+/* As wide as its words while they fit; a value longer than the line ends in
+   an ellipsis, and its list or window has it whole. */
 .dropdown--inline .dropdown__label {
   flex: 0 1 auto;
   min-width: 0;

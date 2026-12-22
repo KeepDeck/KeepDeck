@@ -1,9 +1,13 @@
 /**
  * A task's key as a text names it, `task-12`. Rust owns the shape
  * (`is_task_key`), and what counts as a key inside a text is one list of
- * cases both sides read (`keys_in_text.json` in the tasks crate).
+ * cases both sides read (`keys_in_text.json` in the tasks crate). A view
+ * takes no value of the wire, so the prefix is written here, once, and a
+ * test holds it to Rust's.
  */
-const KEY = "task-[0-9]+";
+export const KEY_PREFIX = "task-";
+
+const KEY = `${KEY_PREFIX}[0-9]+`;
 
 const WHOLE = new RegExp(`^${KEY}$`);
 

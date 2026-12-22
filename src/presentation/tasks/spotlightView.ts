@@ -17,7 +17,7 @@ import type { AssigneeChoice } from "./picks";
 import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
 import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
-import { isTaskKey } from "./taskKeys";
+import { isTaskKey, KEY_PREFIX } from "./taskKeys";
 import { epicMarkOf, rowFoundOf, statusRing } from "./taskRowView";
 import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
@@ -116,7 +116,7 @@ export interface SpotlightView {
 /** The task's key a text is: `task-1050`, or its number alone; or null. */
 function keyIn(text: string): string | null {
   const named = text.toLowerCase();
-  const key = named.startsWith("task-") ? named : `task-${named}`;
+  const key = named.startsWith(KEY_PREFIX) ? named : `${KEY_PREFIX}${named}`;
   return isTaskKey(key) ? key : null;
 }
 

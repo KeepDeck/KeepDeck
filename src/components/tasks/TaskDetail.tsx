@@ -42,6 +42,7 @@ import {
   type TrailStep,
   type TrailView,
   type Written,
+  saysTransferRefused,
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
@@ -237,7 +238,7 @@ export function TaskDetail({
   };
   /** Its confirm put away, and with it why it was refused there. */
   const dropTransfer = () => {
-    if (refusal?.at === "field" && refusal.field === "transfer") onDismissRefusal();
+    if (saysTransferRefused(refusal)) onDismissRefusal();
     onCloseLayer();
   };
   const showComment = (n: number) => show(commentRowKey(n));
