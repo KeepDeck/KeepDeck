@@ -199,8 +199,7 @@ fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf>
         Key::Team(workspace, team) => {
             let (first, last) = known.teams().used(workspace, team)?;
             GroupOf::Team {
-                workspace: workspace.clone(),
-                workspace_name: known.workspace(workspace)?.name.clone(),
+                workspace: known.used_workspace(workspace)?,
                 team: team.key(),
                 name: team.name().map(Into::into),
                 first: known.date(first)?,

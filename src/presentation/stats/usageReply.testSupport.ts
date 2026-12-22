@@ -106,8 +106,9 @@ export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
 
 /** A recorded team of workspace A by its name, which is its id too. */
 export function teamGroup(name: string, sum: UsageSum, over: Partial<Extract<UsageGroupOf, { kind: "team" }>> = {}): UsageGroup {
-  const { identity: workspace, name: workspaceName, first, last } = workspaceOf("A");
-  return groupOf({ kind: "team", workspace, workspaceName, team: { kind: "recorded", id: name }, name, first, last, provenance: "recorded", ...over }, sum);
+  const workspace = workspaceOf("A");
+  const { first, last } = workspace;
+  return groupOf({ kind: "team", workspace, team: { kind: "recorded", id: name }, name, first, last, provenance: "recorded", ...over }, sum);
 }
 
 /** A session of claude in workspace A, without a name. */

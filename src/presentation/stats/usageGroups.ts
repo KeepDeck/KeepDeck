@@ -10,7 +10,7 @@ export function groupKey(of: UsageGroupOf): UsageGroupKey | null {
     case "workspace":
       return { kind: "workspace", identity: of.identity };
     case "team":
-      return { kind: "team", workspace: of.workspace, team: of.team };
+      return { kind: "team", workspace: of.workspace.identity, team: of.team };
     case "agent":
       return { kind: "agent", agent: of.agent };
     case "model":

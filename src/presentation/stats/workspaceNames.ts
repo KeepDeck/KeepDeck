@@ -31,13 +31,15 @@ function inDeck({ identity }: UsedWorkspace, deck: readonly DeckWorkspace[]): De
 
 /** The names of workspaces that stand in one list, by `workspaceKey`. Two of
  * one name are told apart by their folders, or in one folder by the days
- * they were used; `today` leaves its year out of these. */
+ * they were used; `today` leaves its year out of these. One given twice is
+ * no other one. */
 export function workspaceNames(
   workspaces: readonly UsedWorkspace[],
   deck: readonly DeckWorkspace[],
   today: string,
 ): ReadonlyMap<string, GroupName> {
-  const named = workspaces.map((used) => {
+  const each = new Map(workspaces.map((used) => [workspaceKey(used.identity), used]));
+  const named = [...each.values()].map((used) => {
     const live = inDeck(used, deck);
     return { used, live: live !== undefined, name: live?.name ?? used.name, folder: live?.cwd ?? used.folder };
   });

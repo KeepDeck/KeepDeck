@@ -6,8 +6,7 @@ import { workspaceOf } from "./usageReply.testSupport";
 describe("groupId", () => {
   const team = (over: Partial<Extract<UsageGroupOf, { kind: "team" }>> = {}): UsageGroupOf => ({
     kind: "team",
-    workspace: workspaceOf("A").identity,
-    workspaceName: "A",
+    workspace: workspaceOf("A"),
     team: { kind: "recorded", id: "team-1" },
     name: "Core",
     first: "2026-12-01",
@@ -20,7 +19,7 @@ describe("groupId", () => {
 
   it("is another for each of one name", () => {
     const groups: UsageGroupOf[][] = [
-      [team(), team({ team: { kind: "recorded", id: "team-2" } }), team({ team: { kind: "filled", name: "Core" } }), team({ workspace: workspaceOf("B").identity }), team({ team: { kind: "none" } }), team({ team: { kind: "unknown" } })],
+      [team(), team({ team: { kind: "recorded", id: "team-2" } }), team({ team: { kind: "filled", name: "Core" } }), team({ workspace: workspaceOf("B") }), team({ team: { kind: "none" } }), team({ team: { kind: "unknown" } })],
       [model("a", "opus"), model("b", "opus"), model(null, "opus"), { kind: "unknownModel", agent: "claude" }],
       [session("claude", "s"), session("codex", "s"), session("claude", "t")],
     ];

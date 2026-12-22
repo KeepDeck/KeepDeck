@@ -199,7 +199,7 @@ pub enum GroupOf {
     Workspace(UsedWorkspace),
     /// `name` is none for no team and for an unknown one; `first` and `last`
     /// are the days it was used on, ever.
-    Team { workspace: Identity, workspace_name: String, team: TeamKey, name: Option<String>, first: Date, last: Date, provenance: Provenance },
+    Team { workspace: UsedWorkspace, team: TeamKey, name: Option<String>, first: Date, last: Date, provenance: Provenance },
     Agent { agent: String },
     /// `identity` is the same however it was booked, `name` is ready to be
     /// shown, and the agent is the one that ran it last.
@@ -371,7 +371,7 @@ mod tests {
         let day = |day| Date(Day::new(2026, 12, day).unwrap());
         let workspace = UsedWorkspace { identity: Identity::Token { id: "ws-k3x9".into() }, name: "Deck".into(), folder: "/r".into(), first: day(1), last: day(22) };
         assert_eq!(
-            serde_json::to_value(GroupOf::Workspace(workspace)).unwrap(),
+            serde_json::to_value(GroupOf::Workspace(workspace.clone())).unwrap(),
             json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" })
         );
         let identity = models::Key { provider: None, id: "Opus 4.5".into() };
@@ -380,24 +380,23 @@ mod tests {
             json!({ "kind": "model", "identity": { "provider": null, "id": "Opus 4.5" }, "name": "Opus 4.5", "agent": "claude" })
         );
         assert_eq!(serde_json::to_value(GroupOf::UnknownModel { agent: "claude".into() }).unwrap(), json!({ "kind": "unknownModel", "agent": "claude" }));
-        let identity = Identity::Token { id: "ws-k3x9".into() };
         let team = GroupOf::Team {
-            workspace: identity.clone(),
-            workspace_name: "Deck".into(),
+            workspace: workspace.clone(),
             team: TeamKey::Filled { name: "Core".into() },
             name: Some("Core".into()),
-            first: day(1),
-            last: day(22),
+            first: day(3),
+            last: day(20),
             provenance: Provenance::Inferred,
         };
         assert_eq!(
             serde_json::to_value(team).unwrap(),
             json!({
-                "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "team": { "kind": "filled", "name": "Core" },
-                "name": "Core", "first": "2026-12-01", "last": "2026-12-22", "provenance": "inferred"
+                "kind": "team",
+                "workspace": { "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" },
+                "team": { "kind": "filled", "name": "Core" }, "name": "Core", "first": "2026-12-03", "last": "2026-12-20", "provenance": "inferred"
             })
         );
-        let session = GroupOf::Session { agent: "claude".into(), id: "s".into(), workspace: identity, workspace_name: "Deck".into(), name: None };
+        let session = GroupOf::Session { agent: "claude".into(), id: "s".into(), workspace: workspace.identity, workspace_name: "Deck".into(), name: None };
         assert_eq!(
             serde_json::to_value(session).unwrap(),
             json!({ "kind": "session", "agent": "claude", "id": "s", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "name": null })

@@ -1,6 +1,7 @@
 import { cleanAutoTitle, type TitleAgent } from "../../domain/deck";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageGroupOf } from "../../ipc/generated/usage/UsageGroupOf";
+import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import { formatDays } from "../format";
 import { groupModelNames, provenanceWords, shortSession, type GroupName } from "./statsNames";
 import { wholeName, workspaceKey } from "./workspaceNames";
@@ -43,9 +44,9 @@ export function groupNames(groups: readonly UsageGroup[], naming: GroupNaming): 
 /** A team stands beside its workspace, for its name is only unique inside
  * one, and not always there: two of one name also say when each was used. */
 function teamName(team: Of<"team">, teams: readonly Of<"team">[], naming: GroupNaming): GroupName {
-  const twin = teams.some((other) => other !== team && other.name === team.name && other.name !== null && workspaceKey(other.workspace) === workspaceKey(team.workspace));
+  const twin = teams.some((other) => other !== team && other.name === team.name && other.name !== null && workspaceKey(other.workspace.identity) === workspaceKey(team.workspace.identity));
   const beside = [
-    placeName(team, naming),
+    placeName(team.workspace.identity, team.workspace.name, naming),
     twin ? formatDays(team.first, team.last, "to", naming.today) : null,
     provenanceWords(team.provenance),
   ];
@@ -58,11 +59,12 @@ function sessionName(session: Of<"session">, naming: GroupNaming): GroupName {
   const glyphs = naming.agents.find((agent) => agent.id === session.agent)?.titleGlyphs;
   return {
     name: cleanAutoTitle(session.name ?? undefined, glyphs) ?? shortSession(session.id),
-    source: `${placeName(session, naming)} · ${session.agent}`,
+    source: `${placeName(session.workspace, session.workspaceName, naming)} · ${session.agent}`,
   };
 }
 
-function placeName({ workspace, workspaceName }: Of<"team"> | Of<"session">, { workspaces }: GroupNaming): string {
+/** By the name the ledger has where the list does not have the workspace. */
+function placeName(workspace: WorkspaceIdentity, inLedger: string, { workspaces }: GroupNaming): string {
   const known = workspaces.get(workspaceKey(workspace));
-  return known === undefined ? workspaceName : wholeName(known);
+  return known === undefined ? inLedger : wholeName(known);
 }

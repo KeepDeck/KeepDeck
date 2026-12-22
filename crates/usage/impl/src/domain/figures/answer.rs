@@ -208,7 +208,7 @@ impl<'a> Whose<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ask::{Group, GroupOf, List};
+    use super::super::ask::{Group, GroupOf, List, UsedWorkspace};
     use super::super::compare::Comparison;
     use super::super::state::fixtures::{self, figures};
     use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, workspace};
@@ -533,11 +533,13 @@ mod tests {
 
     #[test]
     fn a_team_carries_its_workspace_and_the_days_it_was_ever_used() {
-        let row = |at| in_pane("", recorded("a", "Core"), workspace("ws-b", used(at, 1.0)));
-        let figures = figures(vec![row(at(3, 9, 0)), row(at(20, 9, 0))]);
+        let row = |team, at| in_pane("", team, workspace("ws-b", used(at, 1.0)));
+        let core = |at| row(recorded("a", "Core"), at);
+        let figures = figures(vec![row(Team::None, at(1, 9, 0)), core(at(3, 9, 0)), core(at(20, 9, 0))]);
         match &listed(&figures, groups(By::Team, WEEK, None))[..] {
-            [Group { of: GroupOf::Team { workspace, workspace_name, first, last, .. }, .. }] => {
-                assert_eq!((Some(workspace), workspace_name.as_str(), *first, *last), (of("ws-b").as_ref(), "ws-b by name", date(3), date(20)));
+            [Group { of: GroupOf::Team { workspace, first, last, .. }, .. }] => {
+                let whole = UsedWorkspace { identity: of("ws-b").unwrap(), name: "ws-b by name".into(), folder: "/r".into(), first: date(1), last: date(20) };
+                assert_eq!((workspace, *first, *last), (&whole, date(3), date(20)));
             }
             other => panic!("{other:?}"),
         }

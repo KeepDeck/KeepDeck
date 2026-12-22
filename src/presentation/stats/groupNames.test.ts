@@ -47,7 +47,7 @@ describe("what the groups of a table are called", () => {
   });
 
   it("tells two teams of one name in one workspace apart by the days they were used", () => {
-    const elsewhere = { workspace: workspaceOf("B").identity, workspaceName: "B" };
+    const elsewhere = { workspace: workspaceOf("B") };
     expect(
       named(
         teamGroup("Core", SUM, { team: { kind: "recorded", id: "1" }, first: "2026-12-01", last: "2026-12-05" }),
