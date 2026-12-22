@@ -67,7 +67,10 @@ pub(crate) enum Refusal {
 pub(crate) enum HistoryClose {
     /// The run directory and its lock were removed, or were already gone.
     Closed,
-    /// The run was left with its marker for the next startup to reap.
+    /// The run was left, whole or in part. A later startup reaps it only by
+    /// its lock file and confirmed contents: once the lock file is gone and
+    /// the empty directory could not be removed, nothing says whose it is, so
+    /// it stays, as no directory is removed by its name alone.
     Retained,
 }
 
@@ -108,8 +111,8 @@ impl HistoryDir {
     /// published run through the validated parent root, removes only this
     /// run's confirmed contents or its lone lock, and removes the empty run
     /// directory. The instance lock is held until the operation ends. If the
-    /// run is not safely confirmed or removal fails, it is left with its
-    /// marker for the next startup and `Retained` is returned.
+    /// run is not safely confirmed or removal fails, what is left of it stays
+    /// and `Retained` is returned.
     pub(crate) fn close(self) -> Result<HistoryClose, Error> {
         let HistoryDir {
             root,

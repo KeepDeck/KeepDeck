@@ -281,7 +281,7 @@ pub(crate) fn close_history(dir: HistoryDir) {
     match dir.close() {
         Ok(HistoryClose::Closed) => {}
         Ok(HistoryClose::Retained) => {
-            log::warn!("terminal history: run retained for the next startup");
+            log::warn!("terminal history: run not removed");
         }
         Err(error) => log::warn!("terminal history: close failed: {error:?}"),
     }
