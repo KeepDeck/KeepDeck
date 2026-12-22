@@ -954,6 +954,56 @@ fn a_close_keeps_a_file_not_its_own_and_ends_once_that_is_gone() {
     assert_left(&dir, &quota, 0, 0);
 }
 
+/// The removal of a record is asked for while two reads hold it: the record
+/// stays, and is counted, until the last of them ends, and is let go of then,
+/// once.
+#[test]
+fn a_record_two_reads_hold_goes_once_with_the_last_of_them() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(106);
+    let (mut dir, quota) = under_quota(&root, reserve);
+    let written = write_record(&mut dir, emulator_with_packed_block(0), reserve);
+    let len = written.descriptor.record_len;
+    let assert_held = |dir: &SpillDir, when: &str| {
+        let usage = dir.usage();
+        assert_eq!((usage.files, usage.bytes), (1, len), "{when}");
+        let to_go = (usage.pending, usage.held, usage.stuck);
+        assert_eq!(to_go, (len, len, 0), "{when}");
+        assert_eq!(quota.used_bytes(), OTHERS + len, "{when}");
+        assert!(written.file.path.exists(), "{when}");
+    };
+    let first = dir.take_read(written.job).expect("the record held");
+    let last = dir.take_read(written.job).expect("the record held again");
+    for when in ["asked for", "asked for again"] {
+        let removal = dir.remove(reserve).expect("the removal waits");
+        assert_eq!(removal, Removal::Deferred);
+        assert_held(&dir, when);
+    }
+
+    for (read, removal) in [(first, Removal::Deferred), (last, Removal::Removed)] {
+        let outcome = read.read();
+        let done = outcome.read.expect("the held record reads");
+        assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+        assert_eq!(outcome.removal.expect("no removal fails"), removal);
+        if removal == Removal::Deferred {
+            assert_held(&dir, "one read left");
+        }
+    }
+    assert!(
+        !written.file.path.exists(),
+        "the file goes with the last read"
+    );
+    assert_left(&dir, &quota, 0, 0);
+
+    match dir.remove(reserve) {
+        Err(Error::Record(record::Error::WrongRecord)) => {}
+        other => panic!("nothing is left to remove: {other:?}"),
+    }
+    assert_left(&dir, &quota, 0, 0);
+    assert_eq!(dir.close().expect("a close"), CloseOutcome::Closed);
+    assert_left(&dir, &quota, 0, 0);
+}
+
 #[test]
 fn a_record_a_byte_longer_or_shorter_than_written_is_not_read() {
     let root = TemporaryDir::new();
