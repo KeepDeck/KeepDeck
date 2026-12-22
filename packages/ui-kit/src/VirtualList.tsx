@@ -190,7 +190,7 @@ export function VirtualList<T>({
   useFocusHandoff(scrollRef);
 
   const { atEnd, reveal, revealEnd } = rowWindow;
-  useFollowEnd(scrollRef, followEnd, items, marks.eased, revealEnd, onFootChange);
+  useFollowEnd(scrollRef, followEnd, items, itemKey, marks.eased, revealEnd, onFootChange);
   useEffect(() => {
     if (atEnd) onReachEnd?.();
   }, [atEnd, items.length, onReachEnd]);
@@ -333,6 +333,7 @@ function useFollowEnd<T>(
   scrollRef: RefObject<HTMLElement | null>,
   on: boolean,
   items: readonly T[],
+  itemKey: (item: T) => string,
   eased: boolean,
   revealEnd: () => void,
   onFootChange: ((atFoot: boolean) => void) | undefined,
@@ -369,9 +370,11 @@ function useFollowEnd<T>(
     pinned.current = kept.pinned;
     atFoot.current = kept.atFoot;
     if (!on || !box) return;
-    const changed = seen.current !== items;
+    const before = seen.current;
+    const changed = before !== items;
+    const sameRows = !changed || (before.length === items.length && items.every((item, i) => itemKey(item) === itemKey(before[i])));
     seen.current = items;
-    const followed = followsChange({ on, changed, wasAtFoot: atFoot.current, eased });
+    const followed = followsChange({ on, changed, sameRows, atStart: box.scrollTop <= 0, wasAtFoot: atFoot.current, eased });
     if (followed) revealEnd();
     pinned.current = pinAfterCommit({ pinned: pinned.current, followed, eased: changed && eased });
     // `peak` is the scroll events' alone: the list commits inside a scroll
