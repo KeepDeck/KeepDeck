@@ -175,12 +175,12 @@ describe("Tasks text never widens its box", () => {
     for (const part of [".tasks__row-control", ".tasks__epic-progress"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);
   });
 
-  it("a press anywhere on the row is its own control's, but on what is a control or has a tip", () => {
+  it("a press anywhere on the row is its own control's, under what is a control or has a tip", () => {
     const css = readStyles("tasks.css");
-    expect(css).toMatch(/button\.tasks__row-open::after \{[^}]*position: absolute;\s*inset: 0;/);
+    expect(css).toMatch(/button\.tasks__row-open::before \{[^}]*position: absolute;\s*inset: 0;/);
     expect([ruleBody(css, ".tasks__row").position, ruleBody(css, ".tasks__row-open").position]).toEqual(["relative", undefined]);
     const above = css.match(/([^{}]*)\{\s*position: relative;\s*\}/)?.[1] ?? "";
-    for (const part of [".tasks__row-label", ".tasks__row-signs", ".tasks__epic-progress", ".tasks__row-who--none", ".team-dot", ".tasks__row-age"]) expect(above).toContain(part);
+    for (const part of [".tasks__row-mark", ".tasks__row .status-ring-box", ".tasks__row-label", ".tasks__row-signs", ".tasks__epic-progress", ".tasks__row-who--none", ".team-dot", ".tasks__row-age"]) expect(above).toContain(part);
   });
 
   it("a closed row says everything in the quiet ink, never fainter than a person can read, and a shade brighter on a lighter ground", () => {

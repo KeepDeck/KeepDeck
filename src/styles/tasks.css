@@ -644,14 +644,18 @@ button.tasks__work:hover .tasks__work-title {
   cursor: pointer;
 }
 
-/* It takes a press anywhere on the row… */
-button.tasks__row-open::after {
+/* It takes a press anywhere on the row. Before its own words, so those with
+   a tip can stand over it… */
+button.tasks__row-open::before {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-/* …but on what is a control or has a tip of its own. */
+/* …as what is a control or has a tip of its own does: the priority and the
+   ring, whose press is still the row's, and what stands beside. */
+.tasks__row-mark,
+.tasks__row .status-ring-box,
 .tasks__row-label,
 .tasks__row-signs,
 .tasks__row > .tasks__epic-progress,
