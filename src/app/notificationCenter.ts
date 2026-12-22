@@ -91,8 +91,8 @@ export function createNotificationCenter(): NotificationCenter {
   /** Post a notification. Honors the master switch, the delivery mode and
    * per-plugin mutes; decides the OS banner via the domain rule. Returns
    * whether a delivery channel ACCEPTED it — false means the user could not
-   * have seen it (disabled or muted), which the achievements notifier uses to
-   * defer its congratulated-set write instead of losing the award forever. */
+   * have seen it (disabled or muted), which the notice carrier passes on, so
+   * that an award is told again later instead of being lost forever. */
   function notify(input: NotifyInput): boolean {
     const prefs =
       getSettings()?.notifications ?? DEFAULT_SETTINGS.notifications;
@@ -129,7 +129,7 @@ export function createNotificationCenter(): NotificationCenter {
     };
     // Honest delivery accounting: the return value states whether the user
     // was actually reached, channel by channel — callers that PERSIST a
-    // delivery decision (the achievement notifier) depend on it.
+    // delivery decision (the core, by the notice carrier) depend on it.
     let delivered = false;
     if (prefs.mode !== "system") {
       items = addNotification(items, notification);

@@ -71,8 +71,7 @@ describe("mergePaneUsage", () => {
     // An out-of-order delivery does walk `reportedAt` backwards, and taking
     // the max here was tried and reverted: this field answers WHEN THIS
     // OBSERVATION HAPPENED, so a max stamps a stale payload with a fresh
-    // instant. The reader that wants "newest" keeps its own max (see
-    // activityWitness.test.ts).
+    // instant. Whoever wants the newest keeps a max of their own.
     const newer: PaneUsage = { agent: "claude", context: { windowTokens: 200_000 }, reportedAt: 200 };
     const older: PaneUsage = { agent: "claude", context: { usedPct: 3 }, reportedAt: 150 };
     expect(mergePaneUsage(newer, older)).toEqual({

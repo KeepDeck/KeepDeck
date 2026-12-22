@@ -1,5 +1,3 @@
-import { streakHeat, type StreakHeat } from "../../domain/usage/streak";
-
 /**
  * The live streak chip, settled — the longer the streak, the louder the
  * look. Each heat tier carries its own mark: nothing at 1–2 days, a
@@ -7,6 +5,17 @@ import { streakHeat, type StreakHeat } from "../../domain/usage/streak";
  * 30, and a white-hot core with rising sparks from 100. The component draws
  * the SVG and decides nothing.
  */
+
+/** How hot the streak burns — each tier unlocks a louder look. */
+export type StreakHeat = "none" | "ember" | "flame" | "blaze" | "inferno";
+
+function streakHeat(days: number): StreakHeat {
+  if (days >= 100) return "inferno";
+  if (days >= 30) return "blaze";
+  if (days >= 7) return "flame";
+  if (days >= 3) return "ember";
+  return "none";
+}
 
 /** One rising ember, with its own drift, tempo and phase. */
 export interface StreakSpark {
