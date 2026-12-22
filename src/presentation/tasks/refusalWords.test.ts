@@ -35,7 +35,7 @@ const RULES: OfKind<TaskRefusal> = {
   "transfer-closed": { kind: "transfer-closed", status: "cancelled" },
   "transfer-same-team": { kind: "transfer-same-team" },
   "not-yours-to-transfer": { kind: "not-yours-to-transfer" },
-  "transfer-linked": { kind: "transfer-linked", blockers: ["task-2"], dependants: ["task-3"] },
+  "transfer-linked": { kind: "transfer-linked", blockers: [{ member: null, other: "task-2" }], dependants: [{ member: "task-4", other: "task-3" }] },
   "bad-create-status": { kind: "bad-create-status", status: "in-progress", allowed: ["todo", "backlog"] },
   "bad-label": { kind: "bad-label", label: "a/b", max: 24 },
   "too-many-labels": { kind: "too-many-labels", max: 5 },

@@ -11,6 +11,7 @@ import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 
@@ -261,10 +262,17 @@ export function isPriority(word: string): word is TaskPriority {
  * must have a label. */
 export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
 
+/** How many links a sentence names before it counts the rest. */
+export const LINKS_NAMED = 5;
+
 /** The blocker links that keep a task on its team, as the person reads
- * them: what it waits on, then what waits on it. */
-export function blockerLinkWords(links: { blockers: readonly string[]; dependants: readonly string[] }): string[] {
-  return [...links.blockers.map((id) => `it waits on ${id}`), ...links.dependants.map((id) => `${id} waits on it`)];
+ * them: what it waits on, then what waits on it — or, of an epic, which of
+ * its tasks does. */
+export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {
+  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} of this epic`);
+  const links = [...blockers.map((tie) => `${own(tie)} waits on ${tie.other}`), ...dependants.map((tie) => `${tie.other} waits on ${own(tie)}`)];
+  const rest = links.length - LINKS_NAMED;
+  return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
 }
 
 /** A move along the ladder, after whoever made it: "moved it to Review" —

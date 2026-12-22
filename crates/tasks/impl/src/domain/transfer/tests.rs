@@ -27,6 +27,11 @@ fn line(field: impl Into<LogField>, was: Option<&str>, now: Option<&str>) -> (Lo
     (field.into(), was.map(str::to_owned), now.map(str::to_owned))
 }
 
+/// A link of the task handed over, or of its `member`, with `other`.
+fn tie(member: Option<&str>, other: &str) -> TeamTie {
+    TeamTie { member: member.map(Into::into), other: other.into() }
+}
+
 #[test]
 fn the_task_keeps_its_key_words_and_history_and_is_handed_over_unheld_back_at_todo() {
     let t = Task {
@@ -123,10 +128,10 @@ fn a_transfer_that_names_another_team_than_the_task_s_own_is_refused_and_writes_
 fn live_blocker_links_tie_it_to_its_team_and_the_ones_that_hold_nothing_go() {
     let mut b = board(vec![task("task-1"), in_status("task-2", TaskStatus::InProgress)], vec![blocks("task-2", "task-1")]);
     let before = b.clone();
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec!["task-2".into()], dependants: vec![] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(None, "task-2")], dependants: vec![] }));
     assert_eq!(b, before, "a refused transfer leaves the board as it was");
     let mut b = board(vec![task("task-1"), task("task-3")], vec![blocks("task-1", "task-3")]);
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec!["task-3".into()] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie(None, "task-3")] }));
     // A done blocker and a cancelled dependant hold nothing: it goes, the stale links with it.
     let closed_dependant = Task { status: TaskStatus::Cancelled, updated: 5, ..task("task-3") };
     let mut b = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done), closed_dependant], vec![blocks("task-2", "task-1"), blocks("task-1", "task-3")]);
@@ -182,7 +187,7 @@ fn an_epic_moves_with_every_task_under_it_open_work_back_to_the_start_closed_wor
 #[test]
 fn an_epic_whose_family_is_tied_by_live_links_to_what_stays_is_refused_naming_them() {
     let mut b = board(vec![epic("task-1"), task("task-2"), in_status("task-3", TaskStatus::InProgress)], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-3", "task-2")]);
-    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec!["task-3".into()], dependants: vec![] }));
+    assert_eq!(hand(&mut b, "task-1", &lead()), Err(TaskRefusal::TransferLinked { blockers: vec![tie(Some("task-2"), "task-3")], dependants: vec![] }));
     // Both ends inside the family: nothing ties it to what stays.
     let mut inside = board(
         vec![epic("task-1"), task("task-2"), in_status("task-3", TaskStatus::InProgress)],
@@ -218,7 +223,7 @@ fn a_task_moved_alone_leaves_its_epic_and_says_so() {
 fn a_task_is_transferable_by_the_person_when_nothing_live_ties_it() {
     let b = board(vec![task("task-1"), task("task-2"), in_status("task-3", TaskStatus::Done)], vec![blocks("task-1", "task-2")]);
     let at = |id: &str| Arc::clone(b.find(id).unwrap());
-    assert_eq!(transfer_problem(&b, &at("task-1"), &Actor::User), Some(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec!["task-2".into()] }));
+    assert_eq!(transfer_problem(&b, &at("task-1"), &Actor::User), Some(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie(None, "task-2")] }));
     assert_eq!(transfer_problem(&b, &at("task-3"), &Actor::User), Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
     let free = board(vec![task("task-1")], vec![link(RelationTag::Unknown("relates".into()), "uid-task-1", "uid-task-9")]);
     assert_eq!(transfer_problem(&free, &Arc::clone(free.find("task-1").unwrap()), &Actor::User), None);

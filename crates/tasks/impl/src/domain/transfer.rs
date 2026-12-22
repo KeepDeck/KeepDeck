@@ -13,7 +13,7 @@ use super::board::{keys, Board};
 use super::change::{entry, logged, manages_board, on_team};
 use super::log::joined;
 use super::model::{Actor, LogLink, Task, TaskField, TaskKind, TaskStatus};
-use super::refusal::TaskRefusal;
+use super::refusal::{TaskRefusal, TeamTie};
 
 /// A team as a transfer names it: its id, and its name as the log keeps it —
 /// a team id is used again once its team is gone, a name read back is what
@@ -91,13 +91,11 @@ pub fn transfer_plan(board: &Board, task: &Task) -> TransferPlan {
     }
 }
 
-/// Pushes each of `ids` not yet in `into` and not among `moving`, in order.
-fn gather(into: &mut Vec<String>, ids: Vec<String>, moving: &[String]) {
-    for id in ids {
-        if !moving.contains(&id) && !into.contains(&id) {
-            into.push(id);
-        }
-    }
+/// The links of `mover` with each of `others` that is not among `moving`;
+/// `task` is what is handed over.
+fn ties(task: &Task, mover: &Task, others: Vec<String>, moving: &[String]) -> Vec<TeamTie> {
+    let member = (mover.uid != task.uid).then(|| mover.id.clone());
+    others.into_iter().filter(|other| !moving.contains(other)).map(|other| TeamTie { member: member.clone(), other }).collect()
 }
 
 /// Why `task` may not be handed over by `actor` now, or nothing — everything
@@ -120,8 +118,8 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
     let moving: Vec<String> = movers.iter().map(|mover| mover.id.clone()).collect();
     let (mut blockers, mut dependants) = (Vec::new(), Vec::new());
     for mover in movers.iter().filter(|mover| mover.status.is_open()) {
-        gather(&mut blockers, keys(board.open_blockers_of(mover)), &moving);
-        gather(&mut dependants, keys(board.unblocks(mover).into_iter().filter(|other| other.status.is_open()).collect()), &moving);
+        blockers.extend(ties(task, mover, keys(board.open_blockers_of(mover)), &moving));
+        dependants.extend(ties(task, mover, keys(board.unblocks(mover).into_iter().filter(|other| other.status.is_open()).collect()), &moving));
     }
     (!blockers.is_empty() || !dependants.is_empty()).then_some(TaskRefusal::TransferLinked { blockers, dependants })
 }
