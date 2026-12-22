@@ -19,14 +19,14 @@ use keepdeck_vt::{
     WindowAction, WindowBoundary, WindowFacts, WindowOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, PackedReply, Step, WINDOW_ROWS};
+use super::{Feeder, Flow, Inbound, LinkAnswer, PackedReply, Step, WINDOW_ROWS};
 use crate::domain::clipboard::Turns;
-use crate::domain::display::{FrameSource, ScrollerStyle};
+use crate::domain::display::{Drawn, FrameSource, ScrollerStyle};
 use crate::domain::frame::{TextPoint, Thumb};
 use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Refusal};
 use crate::domain::keys::{Input, Writer};
-use crate::domain::layout::ViewId;
+use crate::domain::layout::{Listed, Measure, ViewId};
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
@@ -2231,6 +2231,73 @@ fn selections(heard: &Receiver<Heard>) -> Vec<Vec<(u16, u16, u16)>> {
         _ => None,
     };
     said(heard).into_iter().filter_map(spans).collect()
+}
+
+/// The scrollbar over the grid: a press and a click at its strip, over a link,
+/// go by the thumb of the frame on screen — whatever the last one made has.
+#[test]
+fn a_thumb_on_screen_keeps_a_press_and_a_click_from_the_link_under_it() {
+    let (mut feeder, _inbound, heard) = feeder();
+    // A hole of the same grid with no track beside it. The view is hidden
+    // while the style changes, so the terminal is never asked another size.
+    let over_grid = Listed {
+        measure: Measure::Rect {
+            width: 80.0,
+            height: 25.0,
+        },
+        ..listed(A)[0].listed()
+    };
+    for event in [
+        views::Event::Laid(Vec::new()),
+        views::Event::Scroller(ScrollerStyle::Overlay),
+        views::Event::Laid(vec![over_grid]),
+    ] {
+        feeder.handle(Inbound::View(event));
+    }
+    // The bottom row a link from edge to edge, with nothing above the view;
+    // then the same again, a row above it now.
+    let linked = "\x1b]8;;https://x.dev\x1b\\a link over the edge\x1b]8;;\x1b\\";
+    let mut printed_on = |before: &str| {
+        feeder.handle(printed(format!("{before}{linked}").into_bytes()));
+        feeder.shown.drawn(A, VIEW).expect("a frame on screen")
+    };
+    let bare = printed_on("\r\n\r\n\r\n\r\n");
+    let thumbed = printed_on("\r\n");
+    assert_eq!((bare.has_thumb(), thumbed.has_thumb()), (false, true));
+
+    // With `drawn` on screen: the link a click on the strip opens, and
+    // whether a drag along the row from there selects.
+    let mut tried = |drawn: &Drawn| {
+        let shown = Arc::clone(&feeder.shown);
+        let on_screen = || assert!(shown.show(VIEW, Arc::clone(&drawn.frame), drawn.source));
+        let at = |x| CssPoint { x, y: 22.5 };
+        on_screen();
+        let (tell, told) = mpsc::channel();
+        feeder.handle(Inbound::Link {
+            view: VIEW,
+            point: at(74.0),
+            answer: LinkAnswer::new(move |link| {
+                let _ = tell.send(link);
+            }),
+        });
+        let link = told.try_recv().expect("answered at once");
+        let _ = said(&heard);
+        for (action, x) in [(Action::Down, 74.0), (Action::Move, 2.0), (Action::Up, 2.0)] {
+            on_screen();
+            feeder.handle(Inbound::Input(Input::Pointer {
+                view: VIEW,
+                pointer: Pointer {
+                    at: at(x),
+                    ..bar_pointer(action, 22.5)
+                },
+            }));
+        }
+        let selects = selections(&heard).iter().any(|spans| !spans.is_empty());
+        (link.map(|link| link.target), selects)
+    };
+    assert_eq!(tried(&thumbed), (None, false), "the thumb's");
+    let target = "https://x.dev".to_string();
+    assert_eq!(tried(&bare), (Some(target), true), "the text's");
 }
 
 const SHIFT: Mods = Mods {
