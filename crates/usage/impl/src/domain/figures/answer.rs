@@ -96,7 +96,7 @@ impl<'a> Asked<'a> {
             Question::Menu { measure, .. } => {
                 let grouping = self.grouping(By::Workspace, groupings);
                 let workspaces = grouping.menu(*measure, |identity| self.workspace(identity))?;
-                Found::Menu { workspaces, amount: grouping.whole().amount(*measure) }
+                Found::Menu { workspaces, sum: grouping.whole().sum() }
             }
         };
         Some(Answer {
@@ -279,14 +279,16 @@ mod tests {
             workspace("ws-d", used(at(1, 9, 0), 1.0)),
         ]);
         let menu = |measure| {
-            let Found::Menu { workspaces, amount } = asked(&figures, Question::Menu { span: WEEK, measure }).found else { panic!() };
-            (workspaces.into_iter().map(|line| (line.workspace.name, line.amount, line.share)).collect::<Vec<_>>(), amount)
+            let Found::Menu { workspaces, sum } = asked(&figures, Question::Menu { span: WEEK, measure }).found else { panic!() };
+            (workspaces.into_iter().map(|line| (line.workspace.name, line.sum, line.share)).collect::<Vec<_>>(), sum)
         };
-        let line = |id: &str, amount, share| (format!("ws-{id} by name"), amount, share);
-        let spent = vec![line("b", Some(3.0), Some(0.75)), line("a", Some(1.0), Some(0.25)), line("c", None, None)];
-        assert_eq!(menu(Measure::Spend), (spent, Some(4.0)));
-        let (lines, amount) = menu(Measure::Tokens);
-        assert_eq!((lines[0].0.as_str(), lines.len(), amount), ("ws-c by name", 3, Some(13_000.0)));
+        let (lines, sum) = menu(Measure::Spend);
+        let spent = |id: &str, cost, share| (format!("ws-{id} by name"), cost, share);
+        let told: Vec<_> = lines.into_iter().map(|(name, sum, share)| (name, sum.all.cost_usd, share)).collect();
+        assert_eq!(told, [spent("b", Some(3.0), Some(0.75)), spent("a", Some(1.0), Some(0.25)), spent("c", None, None)]);
+        assert_eq!((sum.all.cost_usd, sum.all.unpriced), (Some(4.0), 9_000.0), "it says that it is not all of the money");
+        let (lines, sum) = menu(Measure::Tokens);
+        assert_eq!((lines[0].0.as_str(), lines.len(), sum.tokens), ("ws-c by name", 3, 13_000.0));
     }
 
     /// A grouping is worked out once for all who ask for it, but never for

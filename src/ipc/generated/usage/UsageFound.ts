@@ -6,4 +6,4 @@ import type { UsageRest } from "./UsageRest";
 import type { UsageStep } from "./UsageStep";
 import type { UsageSum } from "./UsageSum";
 
-export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, amount: number | null, };
+export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };

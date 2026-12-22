@@ -113,8 +113,8 @@ pub enum Found {
     Totals { sum: Sum, comparison: Option<Comparison> },
     Groups { groups: Vec<Group>, rest: Option<Rest> },
     Timeline { steps: Vec<StepSum> },
-    /// `amount` is that of all of them together.
-    Menu { workspaces: Vec<MenuLine>, amount: Option<f64> },
+    /// `sum` is that of all of them together.
+    Menu { workspaces: Vec<MenuLine>, sum: Sum },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -203,7 +203,7 @@ pub struct AgentAmount {
 #[ts(export, export_to = "usage/", rename = "UsageMenuLine")]
 pub struct MenuLine {
     pub workspace: UsedWorkspace,
-    pub amount: Option<f64>,
+    pub sum: Sum,
     pub share: Option<f64>,
 }
 

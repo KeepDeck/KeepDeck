@@ -95,11 +95,10 @@ impl<'a> Grouping<'a> {
         Some((groups, rest))
     }
 
-    /// Every workspace of a grouping by workspace, the largest first, with
-    /// its amount alone.
+    /// Every workspace of a grouping by workspace, the largest first.
     pub fn menu(&self, measure: Measure, known: impl Fn(&Identity) -> Option<UsedWorkspace>) -> Option<Vec<MenuLine>> {
         let line = |(key, held): (Key<'a>, &Held<'a>)| match key {
-            Key::Workspace(identity) => Some(MenuLine { workspace: known(identity)?, amount: held.tally.amount(measure), share: self.share(measure, &held.tally) }),
+            Key::Workspace(identity) => Some(MenuLine { workspace: known(identity)?, sum: held.tally.sum(), share: self.share(measure, &held.tally) }),
             Key::Agent(_) | Key::Model(_) => None,
         };
         self.ranked(measure).into_iter().map(line).collect()
