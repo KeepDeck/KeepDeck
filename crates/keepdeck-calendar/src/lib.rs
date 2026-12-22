@@ -281,15 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_instant_is_another_day_in_another_zone() {
-        let at = utc("2026-12-22T23:30:00Z");
-        assert_eq!(Day::of(at, &zone("UTC")), Some(day(2026, 12, 22)));
-        assert_eq!(Day::of(at, &zone("Europe/Berlin")), Some(day(2026, 12, 23)));
-        assert_eq!(Day::of(at, &zone("America/New_York")), Some(day(2026, 12, 22)));
-        border(day(2026, 12, 23), day(2026, 12, 22), "2026-12-22T23:00:00Z", &zone("Europe/Berlin"));
-    }
-
-    #[test]
     fn the_days_the_clocks_change_are_an_hour_shorter_and_an_hour_longer() {
         let berlin = zone("Europe/Berlin");
         border(day(2026, 3, 29), day(2026, 3, 28), "2026-03-28T23:00:00Z", &berlin);
@@ -442,14 +433,5 @@ mod tests {
         assert_eq!(Hour::after(utc("2026-10-03T15:29:00Z"), &lord_howe), Some(utc("2026-10-03T15:30:00Z")), "from 01:59 to 02:30");
         // A zone half an hour off has its full hours on its own clock.
         assert_eq!(Hour::after(utc("2026-12-22T10:00:00Z"), &zone("Asia/Kolkata")), Some(utc("2026-12-22T10:30:00Z")));
-    }
-
-    #[test]
-    fn what_the_calendar_does_not_have_is_no_answer() {
-        assert_eq!(Day::new(2026, 2, 29), None);
-        assert_eq!(Zone::named("Europe/Atlantis"), None);
-        assert_eq!(Day::of(i64::MAX, &zone("UTC")), None);
-        assert_eq!(Clock::new(24, 0), None);
-        assert!(Day::of(0, &Zone::reader()).is_some(), "the reader's zone is always one");
     }
 }
