@@ -209,3 +209,37 @@ fn a_shared_read_outlives_one_who_leaves_and_serves_it_only_if_it_comes_back() {
         assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
     }
 }
+
+/// The worker takes a read as the last need for it is given up, too late for
+/// the queue to bring it back. The read is asked back once if its start is not
+/// heard of yet, and not at all after. Either way it runs to its end, tells
+/// no one, and leaves the next read free to be issued.
+#[test]
+fn a_read_taken_as_its_last_need_leaves_runs_to_its_end_and_tells_no_one() {
+    let [leaves, comes] = [1, 2].map(|view| Source::Frame(ViewId(view)));
+    let whole = |frame| need(frame, ReadKind::Full, Priority::Visible);
+    let mut taken = Reads::new();
+    assert_eq!(tell(&mut taken, whole(leaves)), []);
+    let attempt = issued(&mut taken, ReadKind::Full, Priority::Visible);
+    let left = Event::Cancel {
+        source: leaves,
+        request: RequestId(1),
+    };
+    let started = Event::Started { attempt };
+    for heard in [
+        [(left, vec![Effect::Cancel { attempt }]), (started, vec![])],
+        [(started, vec![]), (left, vec![])],
+    ] {
+        let mut reads = taken.clone();
+        for (event, effects) in heard {
+            assert_eq!(tell(&mut reads, event), effects, "{event:?}");
+        }
+        let running = reads.attempt().map(|running| running.id);
+        assert_eq!(running, Some(attempt), "until the worker is done");
+        assert_eq!(tell(&mut reads, finished(attempt)), [], "no one to tell");
+        assert_eq!(reads.attempt(), None);
+        assert_eq!(tell(&mut reads, whole(comes)), []);
+        let next = issued(&mut reads, ReadKind::Full, Priority::Visible);
+        assert_ne!(next, attempt, "a read of its own");
+    }
+}
