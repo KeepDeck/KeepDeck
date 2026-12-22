@@ -2,8 +2,8 @@
 export function TipLines({ lines }: { lines: readonly string[] }) {
   return (
     <>
-      {lines.map((line) => (
-        <span key={line} className="kd-tip__line">
+      {lines.map((line, at) => (
+        <span key={at} className="kd-tip__line">
           {line}
         </span>
       ))}

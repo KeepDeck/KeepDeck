@@ -820,7 +820,7 @@
   }
 }
 
-/* A line of a tip of several. */
+/* A tip keeps its text on one line: a title takes the lines it needs. */
 .tasks__tip-title {
   white-space: normal;
 }

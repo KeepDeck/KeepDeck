@@ -154,7 +154,7 @@ describe("NotificationBell", () => {
         item.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
         vi.advanceTimersByTime(1_000);
       });
-      expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["web, impl-1", "moved task-12 to Blocked", "Draft", "just now"]);
+      expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["web, impl-1", "moved task-12 to Blocked", "Draft", "now"]);
     } finally {
       vi.useRealTimers();
     }
