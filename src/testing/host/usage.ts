@@ -4,10 +4,12 @@
 // this file, never them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { isJsonRecord, type TokenCounts } from "@keepdeck/plugin-api";
 import type { UsageHistorySnapshot } from "../../app/usageHistoryManager";
 import type { AppRuntime } from "../../app/runtime";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import { rowTeam, teamHistory, type RowTeam } from "../../domain/usage/stats/teams";
 import type { Host } from "./host";
 
 /** What a session spent, as the page has it: how many calls, and the tokens
@@ -40,6 +42,8 @@ export interface PageUsage {
   /** What `sessionId` has spent; no calls and no tokens for a session the
    * page knows nothing of. */
   spent(sessionId: string): Spent;
+  /** The teams `sessionId`'s usage is shown under, each once. */
+  teams(sessionId: string): RowTeam[];
   /** Where the window stands, or null for one the page does not have. */
   window(agent: string, which: WhichWindow): WindowStands | null;
   /** Whether the app has kept the window's newest reading: what the page has
@@ -51,7 +55,7 @@ const CLASSES = ["input", "cacheRead", "cacheWrite", "cacheWrite1h", "output", "
 
 export function pageUsage(
   host: Host,
-  runtime: Pick<AppRuntime, "limits">,
+  runtime: Pick<AppRuntime, "limits" | "deckStore">,
   history: () => UsageHistorySnapshot,
 ): PageUsage {
   const stands = (agent: string, which: WhichWindow): WindowStands | null => {
@@ -82,6 +86,14 @@ export function pageUsage(
         }
       }
       return spent;
+    },
+    teams(sessionId) {
+      const { journal, workspaces } = runtime.deckStore.getSnapshot();
+      const known = teamHistory(journal.records, new Map(workspaces.map(({ id, name }) => [id, name])));
+      const teams = history()
+        .ledger.events.filter((row) => row.sessionId === sessionId)
+        .map((row) => rowTeam(row, known));
+      return teams.filter((team, at) => teams.findIndex((other) => isDeepStrictEqual(other, team)) === at);
     },
     window: stands,
     windowKept(agent, which) {

@@ -7,7 +7,7 @@ import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
 import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
-import { holdUsageStore, keptSight } from "../testing/host/usageStore";
+import { forgetTeams, holdUsageStore, keptSight } from "../testing/host/usageStore";
 import { followed } from "../testing/host/tails";
 import type { Reading, Spent, WhichWindow } from "../testing/host/usage";
 
@@ -256,6 +256,33 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("its own call is counted", () => d.usage.spent("s-fork").calls > 0);
       expect(d.usage.spent("s-fork")).toEqual({ calls: 1, input: 5, output: 3 });
       expect(d.usage.spent(session)).toEqual({ calls: 1, input: 130, output: 24 });
+    });
+
+    /** Usage from before teams were recorded: only the session journal knows
+     * its team, and forgets the workspace when that is closed. */
+    it("keeps the team of old usage when its workspace is closed", async () => {
+      const d = await open();
+      const { ws, paneId, session } = await agentFollowed(d);
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await until("the call is counted", () => d.usage.spent(session).calls === 1);
+      const [recorded] = d.usage.teams(session);
+      if (recorded?.kind !== "member") throw new Error(`its team was not recorded: ${JSON.stringify(recorded)}`);
+      expect(recorded.source).toBe("recorded");
+      await d.closeAgent(paneId);
+      const next = await again(d, "quit", () => forgetTeams(host().home));
+      const consent = await next.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+      const workspace = { id: ws.id, instance: next.workspace().instance };
+      expect((await next.runtime.orchestrator.close({ kind: "workspace", workspace, consent })).kind).toBe("accepted");
+      await until("the workspace is gone, and its journal with it", () => {
+        const { journal, workspaces } = next.runtime.deckStore.getSnapshot();
+        return workspaces.length === 0 && !(ws.id in journal.records) && journal.tail.length === 0;
+      });
+      const kept = [{ kind: "member", name: recorded.name, source: "journal" }];
+      await until("the ledger has taken the team over", () => next.usage.teams(session)[0]?.kind === "member");
+      expect(next.usage.teams(session)).toEqual(kept);
+      const last = await again(next, "quit");
+      expect(last.usage.teams(session)).toEqual(kept);
+      expect(last.usage.spent(session)).toEqual({ calls: 1, input: 100, output: 20 });
     });
 
     it("counts a late call of the conversation a pane has left for that conversation", async () => {

@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::backups;
@@ -65,6 +66,15 @@ pub fn usage_subscribe(state: State<'_, UsageState>, on_ledger: Channel<LedgerTo
 pub fn usage_bound(state: State<UsageState>, agent: String, session_id: String, at: f64) {
     if let Some(usage) = &state.usage {
         usage.bound(agent, session_id, at);
+    }
+}
+
+/// What the deck and its session journal knew of teams at the page's start.
+/// Off the main thread, for it is every session the journal holds.
+#[tauri::command(async)]
+pub fn usage_teams_known(state: State<'_, UsageState>, known: KnownTeams) {
+    if let Some(usage) = &state.usage {
+        usage.teams_known(known);
     }
 }
 

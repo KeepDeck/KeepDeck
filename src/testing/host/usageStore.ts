@@ -16,6 +16,17 @@ export function holdUsageStore(home: string): () => void {
   };
 }
 
+/** Leave the store as a build that recorded no teams left it: no usage in it
+ * names one, and none was ever taken over. With the app down. */
+export function forgetTeams(home: string): void {
+  const store = open(home);
+  try {
+    store.exec("UPDATE bucket SET place = json_remove(place, '$.team'); DELETE FROM meta WHERE key = 'teams.filled'");
+  } finally {
+    store.close();
+  }
+}
+
 /** Whether the store holds when `sessionId` was first seen. */
 export function keptSight(home: string, sessionId: string): boolean {
   const store = open(home);

@@ -21,8 +21,12 @@ export interface UsagePlace {
 /** A team as a usage row remembers it: none, recorded as a fact so that it
  * is never mistaken for a gap to infer; or a member — the team's id, its
  * NAME AT THE TIME (a renamed or disbanded team must still read as what it
- * was called when the money was spent) and the pane's role on it. */
-export type UsageTeam = { kind: "none" } | { kind: "member"; id: string; name: string; role: string };
+ * was called when the money was spent) and the pane's role on it. For an old
+ * row the ledger took over from the journal it is the name alone, with what
+ * told it (`inferred`). */
+export type UsageTeam =
+  | { kind: "none" }
+  | { kind: "member"; id: string; name: string; role: string; inferred?: "journal" | "branch" };
 
 /** Where a pane's usage happens: its workspace, its name as the history
  * shows it (the user's name for it, else its own title, else its place in

@@ -14,6 +14,7 @@ use super::wire::CallReport;
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
 use crate::domain::ledger::{Event, Session};
+use crate::domain::places::teams::KnownTeams;
 use crate::domain::port::PriceList;
 
 pub struct Usage {
@@ -42,6 +43,11 @@ impl Usage {
     /// The deck accepted the session for a pane, at `at` by its clock.
     pub fn bound(&self, agent: String, session: String, at: f64) {
         self.ledger.send(Event::Bound { session: Session { agent, id: session }, at });
+    }
+
+    /// What the deck and its session journal knew of teams at the start.
+    pub fn teams_known(&self, known: KnownTeams) {
+        self.ledger.send(Event::TeamsKnown(Box::new(known)));
     }
 
     pub fn book(&self, report: CallReport) {

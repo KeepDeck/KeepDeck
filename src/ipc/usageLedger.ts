@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { UsageRow } from "../domain/usage/history/event";
 import type { CallReport } from "./generated/usage/CallReport";
+import type { KnownTeams } from "./generated/usage/KnownTeams";
 import type { LedgerChange } from "./generated/usage/LedgerChange";
 import type { LedgerTold } from "./generated/usage/LedgerTold";
 import type { UsageBackup } from "./generated/usage/UsageBackup";
@@ -22,6 +23,12 @@ export async function usageSubscribe(onTold: (told: UsageLedgerTold) => void): P
 /** The deck accepted `sessionId` for a pane of `agent`, `at` that instant. */
 export async function usageBound(agent: string, sessionId: string, at: number): Promise<void> {
   await invoke("usage_bound", { agent, sessionId, at });
+}
+
+/** What the deck and its session journal knew of teams at this start: the
+ * ledger takes over from it what old usage lacks. Once per start. */
+export async function usageTeamsKnown(known: KnownTeams): Promise<void> {
+  await invoke("usage_teams_known", { known });
 }
 
 /** Hand over calls the panes reported, in the order they came; the next only

@@ -37,6 +37,8 @@ import {
 } from "./downloadManager";
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
+import { handOverTeams } from "./teamsHandover";
+import { usageTeamsKnown } from "../ipc/usageLedger";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -418,6 +420,13 @@ export function createAppRuntime(
     deckStore,
     deckPersistence,
   );
+  void handOverTeams({
+    deckLoaded,
+    journalRead: journalPersistence.read,
+    workspaces: () => deckStore.getSnapshot().workspaces,
+    send: usageTeamsKnown,
+    warn: (message) => log.warn("web:usage", message),
+  });
   let sessionBinding: ReturnType<typeof createSessionBinding> | null = null;
   const spawnContext = createSpawnContextSource();
   // How the providers' limits stand, as the core tells it, and what the

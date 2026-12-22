@@ -5,7 +5,9 @@ import { usageSessionKey, type UsageRow } from "../history/event";
  * Which KeepDeck team a usage row belongs to — THE one chain, from the
  * surest source down:
  * - recorded: capture records the team the row was booked under, or that
- *   its pane was on NO team — a fact, never a gap to infer over;
+ *   its pane was on NO team — a fact, never a gap to infer over. What the
+ *   ledger took over for an old row stands in the same field, and says
+ *   which of the next two it came from;
  * - journal: the team the session journal bound the session to — the team
  *   at the session's LATEST binding, a name only;
  * - branch: the team the journal last saw on the row's worktree branch IN
@@ -75,7 +77,9 @@ export function teamHistory(journal: JournalRecords, workspaceNames: ReadonlyMap
 
 export function rowTeam(row: UsageRow, history: TeamHistory): RowTeam {
   if (row.team !== undefined) {
-    return row.team.kind === "member" ? { kind: "member", name: row.team.name, source: "recorded" } : { kind: "none" };
+    if (row.team.kind === "none") return { kind: "none" };
+    // The ledger took it over from the journal, and says from what.
+    return { kind: "member", name: row.team.name, source: row.team.inferred ?? "recorded" };
   }
   const named = history.bySession.get(usageSessionKey(row));
   if (named !== undefined && named !== null) return { kind: "member", name: named, source: "journal" };

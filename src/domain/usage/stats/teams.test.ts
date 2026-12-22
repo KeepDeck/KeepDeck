@@ -37,6 +37,13 @@ describe("a row's team", () => {
     expect(rowTeam(usageEvent({ agent: "claude", sessionId: "bound", team: { kind: "none" } }), history)).toEqual({ kind: "none" });
   });
 
+  it("is what the ledger took over for an old row, and from where, with no journal left to ask", () => {
+    const filled = (inferred: "journal" | "branch") =>
+      rowTeam(usageEvent({ team: { kind: "member", id: "", name: "statistics", role: "", inferred } }), teamHistory({}, new Map()));
+    expect(filled("journal")).toEqual({ kind: "member", name: "statistics", source: "journal" });
+    expect(filled("branch")).toEqual({ kind: "member", name: "statistics", source: "branch" });
+  });
+
   it("is the journal's team for a session booked before teams were recorded, by agent and session", () => {
     expect(rowTeam(usageEvent({ agent: "claude", sessionId: "bound" }), history)).toEqual({
       kind: "member", name: "statistics", source: "journal",

@@ -5,9 +5,11 @@ mod support;
 
 use std::path::Path;
 
+use keepdeck_usage::domain::ledger::Event;
+use keepdeck_usage::domain::places::teams::{Binding, DeckRead, KnownTeams, ReadJournal};
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{restore, NotRestored};
-use keepdeck_usage::model::CallTokens;
+use keepdeck_usage::model::{CallTokens, InferredBy, TeamPlace};
 use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
 use support::{call, session, App};
@@ -139,6 +141,75 @@ async fn what_a_restore_puts_back_is_the_older_builds_own_store() {
     assert_eq!(keepdeck_sqlite::compare(&dir.path().join(backup), &path), Ok(None));
     assert_eq!(older_shows(&older_opens(&path)), (100.0, 1));
     assert_eq!(older_shows(&older_opens(&restored.aside.unwrap())), (110.0, 2));
+}
+
+/// The journal bound the session to a team.
+fn teams_known(app: &App) {
+    let binding = Binding { agent: "claude".into(), session: "s".into(), workspace_id: "ws".into(), branch: None, at: Some(BOUND), team: Some("statistics".into()) };
+    let journal = Some(ReadJournal { bindings: vec![binding], foreign: false });
+    app.send(Event::TeamsKnown(Box::new(KnownTeams { deck: DeckRead::Loaded, workspaces: Default::default(), journal })));
+}
+
+async fn is_filled(app: &App) {
+    app.until(|state| state.contents().is_some_and(|contents| contents.teams_filled)).await;
+}
+
+/// The team of each of the session's buckets, by name; none of one that
+/// names none.
+fn teams(app: &App) -> Vec<Option<(String, Option<InferredBy>)>> {
+    let state = app.state();
+    let named = |team: &Option<TeamPlace>| match team {
+        Some(TeamPlace::Member { name, inferred, .. }) => Some((name.clone(), *inferred)),
+        Some(TeamPlace::None) | None => None,
+    };
+    state.contents().unwrap().sessions[&session("s")].buckets.values().map(|bucket| named(&bucket.place.team)).collect()
+}
+
+const QUARTER: f64 = 900_000.0;
+
+#[tokio::test(start_paused = true)]
+async fn a_store_whose_old_usage_got_its_teams_goes_back_and_forward_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let mut then = older_opens(&path);
+    older_books(&mut then, "a", AT, 100.0);
+    drop(then);
+    let app = App::start(&path).await;
+    teams_known(&app);
+    is_filled(&app).await;
+    let filled = Some(("statistics".to_string(), Some(InferredBy::Journal)));
+    assert_eq!((teams(&app), shows(&app)), (vec![filled.clone()], (100.0, 1)));
+    app.ends().await;
+
+    let mut then = older_opens(&path);
+    assert_eq!(older_shows(&then), (100.0, 1), "it reads a team that says from what it is known");
+    older_books(&mut then, "b", AT + QUARTER, 10.0);
+    assert_eq!(older_shows(&then), (110.0, 2));
+    drop(then);
+
+    let app = App::start(&path).await;
+    teams_known(&app);
+    app.reported("s", AT + 2.0 * QUARTER, vec![call("c", AT + 2.0 * QUARTER, tokens(1.0))]).await;
+    assert_eq!((teams(&app), shows(&app)), (vec![filled, None, None], (111.0, 3)), "done once is done");
+}
+
+/// A store that never was an older build's has no copy, and one may have been
+/// deleted.
+#[tokio::test(start_paused = true)]
+async fn a_copy_is_there_before_old_usage_gets_its_teams() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let app = App::start(&path).await;
+    app.reported("s", AT, vec![call("a", AT, tokens(100.0))]).await;
+    let copy = dir.path().join("usage.sqlite.v4.bak");
+    assert!(!copy.exists());
+    teams_known(&app);
+    is_filled(&app).await;
+    app.ends().await;
+    let place = |path: &Path| -> String { Connection::open(path).unwrap().query_row("SELECT place FROM bucket", [], |r| r.get(0)).unwrap() };
+    assert!(place(&path).contains("statistics"));
+    assert!(!place(&copy).contains("statistics"), "the store as it was before");
+    assert_eq!(older_shows(&older_opens(&copy)), (100.0, 1));
 }
 
 #[tokio::test(start_paused = true)]
