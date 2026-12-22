@@ -7,6 +7,7 @@ use keepdeck_vt::{
 };
 
 use super::*;
+use crate::domain::display::Drawn;
 use crate::domain::frame::Viewport;
 use crate::domain::links::{Link, LinkKind, LONGEST};
 use crate::domain::metrics::CellMetrics;
@@ -222,9 +223,9 @@ fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
     assert_eq!(past.map(|link| link.target), Some("https://x.dev".into()));
 }
 
-/// The oldest block of `em`'s history written as record `reserve` and let go
-/// of in memory: what reads it back.
-fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
+/// The oldest block of `em`'s history not written yet written as record
+/// `reserve`: what reads it back once it is let go of.
+fn written(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
     while let Some(job) = em.take_pack_job() {
         em.install_packed(pack(&job));
     }
@@ -234,14 +235,26 @@ fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator)
     let (prefix, geometry) = (parts.prefix().to_vec(), parts.geometry().to_vec());
     let body = parts.body().to_vec();
     assert_eq!(em.finish_spill(prepared.confirm()), Finished::Accepted);
-    let tail = em.protected_tail(0).expect("the history in memory");
-    let released = em.apply_window(WindowAction::Release { reserve }, 0, tail);
-    assert_eq!(released, WindowOutcome::Applied);
     move |em| {
         let job = em.take_read_job(reserve).expect("the record held");
         let read = load(job, &prefix, &geometry, &body).expect("the record reads");
         assert_eq!(em.finish_read(read), Finished::Installed);
     }
+}
+
+/// Lets go in memory of what is written as record `reserve`.
+fn release(em: &mut VtEmulator, reserve: Reserve) {
+    let tail = em.protected_tail(0).expect("the history in memory");
+    let released = em.apply_window(WindowAction::Release { reserve }, 0, tail);
+    assert_eq!(released, WindowOutcome::Applied);
+}
+
+/// The oldest block of `em`'s history not written yet written as record
+/// `reserve` and let go of in memory: what reads it back.
+fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
+    let read_back = written(em, reserve);
+    release(em, reserve);
+    read_back
 }
 
 #[test]
@@ -378,6 +391,93 @@ fn a_path_over_two_lines_is_told_by_the_width_it_was_printed_at_wherever_it_is()
                 let what = format!("{widths:?}, gone at {leaves:?} and read back");
                 assert_eq!(on_first_lines(&mut em, &what), expected, "{what}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_link_read_a_cell_from_the_pointer_stands_to_the_end_of_the_scheme_below_it_too() {
+    // 9 columns, both lines in the history and two rows in the frame. The
+    // scheme that ends the address ends on the second of them, or on the row
+    // below the frame.
+    for (indent, whole) in [(2, true), (3, false)] {
+        let bytes = format!("$http://a\r\n{:indent$}http://b", "");
+        let mut em = screen(9, 3, bytes.as_bytes());
+        feed(&mut em, "\r\nx".repeat(5).as_bytes());
+        assert!(em.view().live() > LineNo(1), "both in the history");
+        let top = RowId {
+            line: LineNo(0),
+            sub: 0,
+        };
+        let offset_px = 0.0;
+        let drawn = drawn(&mut em, 9, 2, Viewport::At { top, offset_px }, METRICS);
+        let place = Place::of(&drawn, at(1.0, 1.0)).expect("the first row");
+        let now = moment(&drawn);
+        // The `$` is in the text read around it and in no link: the cell
+        // beside it is looked at in the same text.
+        let under = LinkRead::over(&drawn, &place).step(&mut em, now);
+        assert_eq!(under, Ok(None));
+        let near = LinkRead::near(&drawn, &place).step(&mut em, now);
+        let near = near.expect("read").expect("a link beside it");
+        assert_eq!(near.found.link.target, "http://a");
+        assert_eq!(near.whole, whole, "indent {indent}");
+    }
+}
+
+#[test]
+fn a_link_read_on_through_two_records_stands_to_the_end_of_the_scheme_below_it() {
+    // 8 columns: the address is the last line of one record, and the first of
+    // the next takes two rows, of which the last is written anew once they are
+    // drawn. A scheme there ends the address: on that row, or before it.
+    let cases = [
+        ("  http:/xb", "/b", false, "another end of the scheme"),
+        ("  http://b", "/b", true, "the row as it was"),
+        (" http://b", "c", true, "the scheme ends before the row"),
+    ];
+    let reserve = |id| Reserve {
+        session: 1,
+        generation: 1,
+        id,
+    };
+    let (upper, lower) = (reserve(1), reserve(2));
+    let readings: [fn(&Drawn, &Place) -> LinkRead; 2] = [LinkRead::over, LinkRead::near];
+    for (text, anew, stands, why) in cases {
+        for reading in readings {
+            let lines = format!("{}http://a\r\n{text}", "x\r\n".repeat(255));
+            let mut em = screen(8, 4, lines.as_bytes());
+            let drawn = drawn(&mut em, 8, 4, Viewport::Bottom, METRICS);
+            let place = Place::of(&drawn, at(1.0, 6.0)).expect("the second row");
+            assert_eq!(place.cell, Some(point(255, 0)));
+            feed(&mut em, format!("\x1b[4;1H{anew}").as_bytes());
+            feed(&mut em, "\r\nx".repeat(300).as_bytes());
+            let now = Moment {
+                revision: drawn.source.revision + 1,
+                ..moment(&drawn)
+            };
+            let read_upper = written(&mut em, upper);
+            let read_lower = let_go(&mut em, lower);
+
+            let mut read = reading(&drawn, &place);
+            let needs = |told: Result<_, Untold>, reserve| {
+                let need = matches!(told, Err(Untold::Need(need)) if need.reserve == reserve);
+                assert!(need, "{why}: {told:?}");
+            };
+            // The line below is not in memory.
+            needs(read.step(&mut em, now), lower);
+            read_lower(&mut em);
+            release(&mut em, upper);
+            // It is read and kept, but the row above, drawn too, is not in
+            // memory to be compared.
+            needs(read.step(&mut em, now), upper);
+            read_upper(&mut em);
+            let told = read.step(&mut em, now);
+            let told = told.map(|told| told.map(|told| (told.found.link.target, told.whole)));
+            let expected = if stands {
+                Ok(Some(("http://a".to_string(), true)))
+            } else {
+                Err(Untold::Changed)
+            };
+            assert_eq!(told, expected, "{why}");
         }
     }
 }
