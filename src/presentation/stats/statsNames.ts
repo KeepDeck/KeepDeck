@@ -1,6 +1,7 @@
 import { modelLabel } from "../usage/format";
 import { modelProvider } from "../../domain/usage/history/event";
 import type { BreakdownRow } from "../../domain/usage/stats/fold";
+import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import { rowTeam, type TeamHistory, type TeamProvenance } from "../../domain/usage/stats/teams";
 
 /**
@@ -41,6 +42,18 @@ export function modelNames(rows: readonly BreakdownRow[]): Map<string, GroupName
       return [row.key, { name, source: twin ? (modelProvider(row.latest) ?? row.latest.agent) : null }];
     }),
   );
+}
+
+/** The same for the groups the core tells: what to call each. */
+export function groupModelNames(groups: readonly UsageGroup[]): (group: UsageGroup) => GroupName {
+  const nameOf = ({ of }: UsageGroup) => (of.kind === "model" ? modelLabel(of.key, of.name) : modelLabel(null));
+  const taken = groups.map(nameOf);
+  return (group) => {
+    const name = nameOf(group);
+    const twin = taken.filter((other) => other === name).length > 1;
+    if (!twin || (group.of.kind !== "model" && group.of.kind !== "unknownModel")) return { name, source: null };
+    return { name, source: (group.of.kind === "model" ? modelProvider({ model: group.of.key }) : null) ?? group.of.agent };
+  };
 }
 
 /** Workspace groups by the workspace's name. */

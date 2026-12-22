@@ -6,10 +6,10 @@ import {
   CHART_TEXT_SIZE,
   CHART_TICK_INK,
 } from "../../presentation/stats/chartPalette";
-import type { UsageStep } from "../../domain/usage/stats/fold";
 import {
   stepValue,
   usageTipView,
+  type ChartStep,
   type UsageChartView,
   type UsageTipView,
 } from "../../presentation/stats/usageChartView";
@@ -27,7 +27,7 @@ export function UsageChart({ view }: { view: UsageChartView }) {
     <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
       <BarChart data={view.steps} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="14%">
         <XAxis
-          dataKey="start"
+          dataKey="key"
           tickFormatter={view.tick}
           tick={{ fill: CHART_TICK_INK, fontSize: CHART_TEXT_SIZE }}
           axisLine={false}
@@ -46,8 +46,8 @@ export function UsageChart({ view }: { view: UsageChartView }) {
           cursor={{ fill: CHART_CURSOR_FILL }}
           isAnimationActive={false}
           wrapperStyle={{ zIndex: 1 }}
-          // The hovered step is found by the x value recharts reports — its
-          // own payload row is untyped.
+          // The hovered step is found by its key, the x value recharts
+          // reports — its own payload row is untyped.
           content={(props) => <StepTip tip={usageTipView(view, props.active === true, props.label)} />}
         />
         {/* The stack is rounded as ONE column — its cap's corners, whatever
@@ -57,7 +57,7 @@ export function UsageChart({ view }: { view: UsageChartView }) {
             <Bar
               key={agent}
               name={agent}
-              dataKey={(step: UsageStep) => stepValue(step, agent)}
+              dataKey={(step: ChartStep) => stepValue(step, agent)}
               fill={view.color(agent)}
               isAnimationActive={false}
             />
@@ -82,6 +82,12 @@ function StepTip({ tip }: { tip: UsageTipView | null }) {
           <span className="stats__chart-tip-total">{row.amount}</span>
         </span>
       ))}
+      {tip.cacheReads !== null && (
+        <span className="stats__chart-tip-row stats__chart-tip-row--apart">
+          <span className="stats__chart-tip-name">{tip.cacheReads.label}</span>
+          <span className="stats__chart-tip-total">{tip.cacheReads.amount}</span>
+        </span>
+      )}
       {tip.unpriced !== null && <small className="stats__chart-tip-note">{tip.unpriced}</small>}
     </div>
   );

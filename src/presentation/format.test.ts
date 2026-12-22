@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inZone } from "../domain/usage/time.testSupport";
-import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep, formatDays } from "./format";
+import { formatCountdown, formatAge, formatElapsed, formatTimestamp, formatMoment, formatStep, formatDays, formatToldStep } from "./format";
 
 describe("formatCountdown", () => {
   const NOW = 1_000_000_000_000;
@@ -151,5 +151,16 @@ describe("formatDays", () => {
     expect(days("2025-12-27", "2026-01-02", "2026-01-02")).toBe("27 Dec 2025 – 2 Jan 2026");
     expect(days("2025-12-01", "2025-12-09")).toBe("1 – 9 Dec 2025");
     expect(days("2025-11-30", "2025-12-09")).toBe("30 Nov – 9 Dec 2025");
+  });
+});
+
+describe("formatToldStep", () => {
+  it("says a day and an hour as the core tells them, whatever zone the page is in", () => {
+    for (const zone of ["Pacific/Honolulu", "Pacific/Auckland"]) {
+      inZone(zone, () => {
+        expect([formatToldStep("2026-12-08", null), formatToldStep("2026-12-08", null, "long")]).toEqual(["Dec 8", "Tue, Dec 8, 2026"]);
+        expect([formatToldStep("2026-12-08", 0), formatToldStep("2026-12-08", 14, "long")]).toEqual(["00:00", "Dec 8, 14:00"]);
+      });
+    }
   });
 });

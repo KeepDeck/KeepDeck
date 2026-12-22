@@ -1,32 +1,32 @@
+import type { StatsDimension } from "../../domain/usage/stats/dimensions";
+import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
+import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
+import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
+import { formatDays } from "../format";
 import { formatTokens } from "../usage/format";
-import type { UsageRow } from "../../domain/usage/history/event";
-import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
-import { breakdown, measureChange, rowsIn, rowsOf, statsTotals, usageTimeline, type BreakdownRow } from "../../domain/usage/stats/fold";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { seriesColorFor } from "../usagePalette";
-import { usageChartView, type UsageChartView } from "./usageChartView";
-import { changeView, displayAmount, measureNote, nothingToDraw, type ChangeView } from "./statsMeasures";
-import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
-import { periodPhrase } from "./statsPeriods";
-import { spanOf } from "./usageQuestions";
-import { agentName, modelNames, workspaceName, type GroupName } from "./statsNames";
+import { comparisonView, noUsageWords, type ComparedView } from "./comparisonWords";
+import { partCost, sumCoverage } from "./statsCost";
+import { nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
+import { groupModelNames, type GroupName } from "./statsNames";
+import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
+import { wholeName, workspaceKey, workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
 /**
- * The Overview tab, settled. It answers four questions and nothing else —
- * how much, how it went over the period, where and on what, how close the
- * limits are (limitsGlanceView) — and every figure on it reads without a
- * footnote; what needs one lives on a deeper tab (user review of the
- * concept, 2026-11-11: «овервью очень сильно переусложнён»).
+ * The Overview tab, settled: how much and of what, how it went over the
+ * period, where and on what, how close the limits are (limitsGlanceView).
+ * It says what the core answered and adds nothing up.
  */
 
-/** How many groups a short list names before folding the rest. */
-export const OVERVIEW_LIST_TOP = 4;
-
-export interface FigureView {
+/** One figure of the band. */
+export interface CellView {
   label: string;
   value: string;
-  caption: string;
+  /** In the small text under it; none while the period holds no usage. */
+  caption: string | null;
 }
 
 export interface TopListRowView extends GroupName {
@@ -49,13 +49,12 @@ export interface TopListView {
 }
 
 export interface OverviewView {
-  /** The headline band's accessible name. */
+  /** The band's accessible name. */
   label: string;
-  /** The headline in the reader's measure — the ONE comparison on the
-   * screen. */
-  headline: FigureView & { change: ChangeView | null };
-  figures: FigureView[];
-  chart: UsageChartView;
+  /** All of it in the reader's measure — the ONE comparison on the screen. */
+  headline: CellView & { change: ChangeView | null };
+  /** What it is made of. */
+  parts: CellView[];
   /** Said in place of the bars when there is nothing to draw: no usage in
    * the period, or — in money — none a price covers. The card keeps its
    * height. */
@@ -68,107 +67,122 @@ export interface OverviewView {
   chartError: string;
 }
 
-/** What the headline is compared with, by period. Exhaustive: a new period
- * names its comparison or fails to compile. */
-const COMPARED_WITH: Record<StatsPeriod, string> = {
-  1: "vs yesterday at this time",
-  7: "vs the 7 days before",
-  30: "vs the 30 days before",
-  90: "vs the 90 days before",
-  all: "all recorded usage",
-};
+/** What Overview's numbers cover, and how many sessions used it: of one
+ * answer with them, so that a new pick never stands beside an old number.
+ * Null while there is no such answer. */
+export function overviewRange(reply: UsageReply | null): string | null {
+  const totals = totalsOf(reply);
+  if (totals === null) return null;
+  const { first, last, used } = totals;
+  const { span } = totals.question;
+  const days = span.kind === "all" ? "All time" : `${span.kind === "today" ? "Today, " : ""}${formatDays(first, last, "–", last)}`;
+  if (!used) return days;
+  const { sessions } = totals.found.sum;
+  return `${days} · ${sessions.toLocaleString("en-US")} ${sessions === 1 ? "session" : "sessions"}`;
+}
 
 /** What the headline is called in each measure. */
-const HEADLINES: Record<StatsMeasure, string> = { spend: "Spent", tokens: "Tokens" };
+const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "Tokens" };
 
+/** What stands for each figure of a period without usage. */
+const NOTHING: Record<UsageMeasure, string> = { spend: "—", tokens: "0" };
+
+const TOKENS_NOTE = "Tokens count input, output and cache writes.";
+
+/** Null while the answer is not Overview's: it then still answers another
+ * tab. Every word goes by what the answer was asked, for the reader may have
+ * picked something else since. */
 export function overviewView(
-  ledgerRows: readonly UsageRow[],
-  input: {
-    period: StatsPeriod;
-    now: number;
-    colors: ReadonlyMap<string, string>;
-    workspace: WorkspaceIdentity | null;
-    measure: StatsMeasure;
-  },
-): OverviewView {
-  const { period, now, colors, workspace, measure } = input;
-  const rows = rowsOf(ledgerRows, workspace);
-  const spans = statsSpans(period, now);
-  const current = rowsIn(rows, spans.current);
-  const totals = statsTotals(current);
-  const prior = spans.prior === null ? null : statsTotals(rowsIn(rows, spans.prior));
-  const change = measureChange(totals, prior, measure);
-  const granularity = period === 1 ? "hour" : "day";
-  const agents = breakdown(current, [], (row) => dimensionKey("agent", row), Infinity, measure);
-  const workspaces = breakdown(current, [], (row) => dimensionKey("workspace", row), OVERVIEW_LIST_TOP, measure);
-  const agentsTop = breakdown(current, [], (row) => dimensionKey("agent", row), OVERVIEW_LIST_TOP, measure);
-  const models = breakdown(current, [], (row) => dimensionKey("model", row), OVERVIEW_LIST_TOP, measure);
-  const names = modelNames(models);
-  // A period with no usage — or, in money, with usage no price covers —
-  // has nothing to draw or compare: said in words, never as an empty chart
-  // or a "$0". Tokens are known for every row.
-  const idle = current.length === 0;
-  const unpriced = measure === "spend" && !idle && totals.pricedEvents === 0;
-  const noUsage = `no usage ${periodPhrase(spanOf(period))}`;
-  const empty = idle ? `No usage ${periodPhrase(spanOf(period))}` : null;
+  reply: UsageReply,
+  { deck, colors }: { deck: readonly DeckWorkspace[]; colors: ReadonlyMap<string, string> },
+): OverviewView | null {
+  const [totals, agents, models] = [totalsOf(reply), groupsOf(reply, "agent"), groupsOf(reply, "model")];
+  if (totals === null || agents === null || models === null) return null;
+  const { measure, span } = totals.question;
+  const { sum, comparison } = totals.found;
+  const noUsage = noUsageWords(span);
+  const empty = totals.used ? null : noUsage.replace(/^n/, "N");
+  const workspaces = groupsOf(reply, "workspace");
+  const names = workspaceNames(menuOf(reply)?.found.workspaces.map((line) => line.workspace) ?? [], deck, totals.last);
+  const list = { empty, measure };
   return {
     label: "Summary",
-    headline: {
-      label: HEADLINES[measure],
-      value: displayAmount(totals, measure),
-      change: change === null ? null : changeView(change, measure),
-      caption: idle
-        ? noUsage
-        : unpriced
-          ? "no model here has a known price"
-          : change === null && prior !== null
-            ? "no comparable period before"
-            : COMPARED_WITH[period],
-    },
-    figures: [
-      { label: "Sessions", value: String(totals.sessions), caption: "with usage in the period" },
-      { label: "Output tokens", value: formatTokens(totals.outputTokens), caption: "reasoning included" },
-    ],
-    chart: usageChartView(usageTimeline(rows, spans.current, granularity, measure), granularity, colors, measure),
-    chartNote: nothingToDraw(empty, totals, measure),
-    legend: [...agents]
-      .sort((left, right) => (left.key < right.key ? -1 : 1))
-      .map((row) => ({ agent: agentName(row).name, color: seriesColorFor(colors, row.key), amount: displayAmount(row, measure) })),
+    headline: totals.used
+      ? { label: HEADLINES[measure], value: sumAmount(sum, measure), ...headlineWords(comparison, sum, totals.question) }
+      : { label: HEADLINES[measure], value: NOTHING[measure], caption: noUsage, change: null },
+    parts: partViews(sum, measure, totals.used),
+    chartNote: nothingToDraw(empty, sum.all.costUsd !== null, measure),
+    legend: agents.found.groups
+      .map((group) => ({ agent: agentOf(group), sum: group.sum }))
+      .sort((left, right) => (left.agent < right.agent ? -1 : 1))
+      .map(({ agent, sum }) => ({ agent, color: seriesColorFor(colors, agent), amount: sumAmount(sum, measure) })),
     lists: [
-      // Inside one picked workspace a list of workspaces would only repeat
-      // the scope; its agents say something instead.
-      workspace === null
-        ? topList("Workspaces", "workspace", workspaces, workspaceName, empty, measure)
-        : topList("Agents", "agent", agentsTop, agentName, empty, measure),
-      topList("Models", "model", models, (row) => names.get(row.key) ?? { name: row.key, source: null }, empty, measure),
+      workspaces === null
+        ? topList("Agents", "agent", agents, (group) => ({ name: agentOf(group), source: null }), list)
+        : topList("Workspaces", "workspace", workspaces, (group) => names.get(keyOf(group)) ?? { name: keyOf(group), source: null }, list),
+      topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
-    coverage: measureNote(totals, measure),
+    coverage: measure === "spend" ? sumCoverage(sum) : TOKENS_NOTE,
     chartError: "The chart could not be loaded.",
   };
+}
+
+function headlineWords(comparison: UsageComparison | null, sum: UsageSum, { span, measure }: Answered<"totals">["question"]): ComparedView {
+  if (measure === "spend" && sum.all.costUsd === null) return { change: null, caption: "no model here has a known price" };
+  return comparison === null ? { change: null, caption: "" } : comparisonView(comparison, span, measure);
+}
+
+function partViews({ classes }: UsageSum, measure: UsageMeasure, used: boolean): CellView[] {
+  const parts: [string, UsagePart, string | null][] = [
+    ["Input", classes.input, null],
+    ["Output", classes.output, null],
+    ["Cache writes", classes.cacheWrites, null],
+    // Read back every turn: most of all tokens, and none of the work.
+    ["Cache reads", classes.cacheReads, "not in Tokens"],
+  ];
+  return parts.map(([label, part, aside]) => {
+    if (!used) return { label, value: NOTHING[measure], caption: null };
+    const tokens = formatTokens(part.tokens);
+    if (measure === "spend") return { label, value: partCost(part), caption: `${tokens} tokens` };
+    const said = [part.tokens > 0 ? partCost(part) : null, aside].filter((words) => words !== null);
+    return { label, value: tokens, caption: said.length === 0 ? null : said.join(" · ") };
+  });
+}
+
+/** One text per group, for a list's key. */
+function keyOf({ of }: UsageGroup): string {
+  switch (of.kind) {
+    case "workspace":
+      return workspaceKey(of.identity);
+    case "agent":
+      return of.agent;
+    case "model":
+      return of.key;
+    case "unknownModel":
+      return "";
+  }
+}
+
+/** The agent of a group by agent. */
+function agentOf(group: UsageGroup): string {
+  return group.of.kind === "agent" ? group.of.agent : "";
 }
 
 function topList(
   title: string,
   dimension: StatsDimension,
-  rows: readonly BreakdownRow[],
-  nameOf: (row: BreakdownRow) => GroupName,
-  empty: string | null,
-  measure: StatsMeasure,
+  { found }: Answered<"groups">,
+  nameOf: (group: UsageGroup) => GroupName,
+  { empty, measure }: { empty: string | null; measure: UsageMeasure },
 ): TopListView {
-  return {
-    title,
-    empty,
-    link: "Breakdown →",
-    dimension,
-    rows: rows.map((row) => {
-      const name = nameOf(row);
-      return {
-        key: row.key,
-        ...name,
-        title: name.source === null ? name.name : `${name.name} · ${name.source}`,
-        amount: displayAmount(row, measure),
-        folded: row.folded > 0,
-      };
-    }),
-  };
+  const rows = shortList(found).map((group): TopListRowView => {
+    const name = nameOf(group);
+    return { key: keyOf(group), ...name, title: wholeName(name), amount: sumAmount(group.sum, measure), folded: false };
+  });
+  const { rest } = found;
+  if (rest !== null) {
+    const name = `${rest.groups} more`;
+    rows.push({ key: "\0more", name, source: null, title: name, amount: sumAmount(rest.sum, measure), folded: true });
+  }
+  return { title, empty, link: "Breakdown →", dimension, rows };
 }

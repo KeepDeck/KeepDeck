@@ -1,14 +1,21 @@
+import type { StatsPeriod } from "../../domain/usage/stats/period";
+import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { TokenClasses } from "../../ipc/generated/usage/TokenClasses";
 import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
+import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
+import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import type { UsageRest } from "../../ipc/generated/usage/UsageRest";
+import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
-import type { Answered } from "./usageQuestions";
+import { tabQuestions, type Answered } from "./usageQuestions";
 
 /**
  * Answers as the core tells them, for tests of what the page makes of them.
@@ -73,3 +80,64 @@ export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMea
   });
   return { ...answerOf({ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }), found: { kind: "menu", workspaces, sum } };
 }
+
+export function workspaceGroup(workspace: UsedWorkspace, sum: UsageSum): UsageGroup {
+  return { of: { kind: "workspace", ...workspace }, sum, share: null };
+}
+
+export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
+  return { of: { kind: "agent", agent }, sum, share: null };
+}
+
+export function modelGroup(key: string, sum: UsageSum, name: string | null = null, agent = "claude"): UsageGroup {
+  return { of: { kind: "model", key, name, agent }, sum, share: null };
+}
+
+/** Everything Overview asks for, answered: `sum` in all, and its groups and
+ * steps as given. */
+export function overviewReply({
+  period = 7,
+  workspace = null,
+  measure = "tokens",
+  sum = sumOf({ input: 1_000 }),
+  comparison = { kind: "nothingBefore" },
+  groups = {},
+  rest = {},
+  steps = [],
+  answer = {},
+  reply = {},
+}: {
+  period?: StatsPeriod;
+  workspace?: WorkspaceIdentity | null;
+  measure?: UsageMeasure;
+  sum?: UsageSum;
+  comparison?: UsageComparison;
+  groups?: Partial<Record<UsageGrouping, UsageGroup[]>>;
+  rest?: Partial<Record<UsageGrouping, UsageRest>>;
+  steps?: UsageStep[];
+  answer?: Partial<UsageAnswer>;
+  reply?: Partial<UsageReply>;
+} = {}): UsageReply {
+  const found = (question: UsageQuestion): UsageFound => {
+    switch (question.kind) {
+      case "totals":
+        return { kind: "totals", sum, comparison };
+      case "groups":
+        return { kind: "groups", groups: groups[question.by] ?? [], rest: rest[question.by] ?? null };
+      case "timeline":
+        return { kind: "timeline", steps };
+      case "menu":
+        return { kind: "menu", workspaces: menuLines(groups.workspace ?? []), sum };
+      case "rhythm":
+        throw new Error("Overview asks for no rhythm");
+    }
+  };
+  return replyOf(tabQuestions("overview", { period, workspace, measure }).map((question) => answerOf(question, found(question), answer)), reply);
+}
+
+const menuLines = (groups: UsageGroup[]) =>
+  groups.flatMap(({ of, sum, share }) => {
+    if (of.kind !== "workspace") return [];
+    const { kind: _, ...workspace } = of;
+    return [{ workspace, sum, share }];
+  });

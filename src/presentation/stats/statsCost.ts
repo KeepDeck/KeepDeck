@@ -1,6 +1,7 @@
 import { formatUsd } from "../usage/format";
 import type { CostTally } from "../../domain/usage/history/event";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
+import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 
 /**
  * How the Statistics screen speaks of money: a cost figure, and the note
@@ -28,17 +29,25 @@ const COST_SOURCE =
  * says where the money figures come from and how much of the usage they
  * cover. */
 export function costCoverage(totals: CostTally & { totalTokens: number }): string {
-  if (totals.pricedEvents === 0) {
-    return totals.totalTokens === 0
+  return sumCoverage({
+    all: { tokens: totals.totalTokens, costUsd: totals.pricedEvents === 0 ? null : totals.costUsd, unpriced: totals.unpricedTokens },
+    approximate: totals.approximateEvents > 0,
+  });
+}
+
+/** The same of a sum the core tells. */
+export function sumCoverage({ all, approximate }: Pick<UsageSum, "all" | "approximate">): string {
+  if (all.costUsd === null || all.tokens === 0) {
+    return all.tokens === 0
       ? COST_SOURCE
       : "No model in this period has a known price. Token totals remain available.";
   }
   const notes = [COST_SOURCE];
-  if (totals.approximateEvents > 0) {
+  if (approximate) {
     notes.push("Some are approximate, priced by the nearest known rate.");
   }
-  if (totals.unpricedTokens > 0) {
-    const share = (totals.unpricedTokens / totals.totalTokens) * 100;
+  if (all.unpriced > 0) {
+    const share = (all.unpriced / all.tokens) * 100;
     notes.push(
       `${share < 1 ? "<1" : Math.round(share)}% of tokens ran on models without a known price and are not counted; a sum marked “+” leaves them out.`,
     );

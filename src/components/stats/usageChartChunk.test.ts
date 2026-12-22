@@ -2,7 +2,10 @@
 import { act, createElement, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { usageChartView } from "../../presentation/stats/usageChartView";
+import { timelineOf } from "../../presentation/stats/usageQuestions";
+import { overviewReply } from "../../presentation/stats/usageReply.testSupport";
 
 /** The chart's module: how often it was asked for, and whether it comes. */
 const chunk = vi.hoisted(() => ({ asked: 0, fails: false }));
@@ -26,7 +29,7 @@ const open = async (load: typeof import("./usageChartChunk").loadUsageChart) => 
   const root = createRoot(host);
   const Chart = lazy(load);
   await act(async () => {
-    root.render(createElement(Suspense, { fallback: null }, createElement(Chart, { view: usageChartView([], "day", new Map(), "spend") })));
+    root.render(createElement(Suspense, { fallback: null }, createElement(Chart, { view: usageChartView(present(timelineOf(overviewReply()), "a timeline"), new Map()) })));
     await vi.dynamicImportSettled();
   });
   const drawn = host.querySelector(".chart") !== null;

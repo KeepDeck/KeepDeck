@@ -1,29 +1,27 @@
-import { useEffect, useMemo, type ReactElement } from "react";
-import { useLimits } from "../../app/useLimits";
-import { useUsageHistorySnapshot } from "../../app/useUsageHistorySnapshot";
+import { useEffect, useMemo } from "react";
 import { useAgents } from "../../app/useAgents";
-import { usageSeriesColors } from "../../presentation/usagePalette";
+import { useLedgerStatus } from "../../app/useLedgerStatus";
+import { useLimits } from "../../app/useLimits";
+import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import { useUsageBackups } from "../../app/useUsageBackups";
 import { useUsageFigures } from "../../app/useUsageFigures";
-import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import type { TeamHistory } from "../../domain/usage/stats/teams";
-import { latestOccurredAt } from "../../domain/usage/history/ledger";
-import { backupsView } from "../../presentation/stats/backupsView";
-import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import type { StatsTab } from "../../domain/usage/statsTabs";
-import { STATS_DIALOG, statsHeaderView, statsPanelView, type LensView } from "../../presentation/stats/statsDialogView";
+import { backupsView } from "../../presentation/stats/backupsView";
+import { overviewRange } from "../../presentation/stats/overviewView";
+import { overviewPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
+import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
 import { menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
 import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
 import { useWallClock } from "../../ui/useWallClock";
-import { Achievements } from "./Achievements";
-import { Breakdown } from "./Breakdown";
-import { Weekly } from "./Weekly";
+import { LedgerTab } from "./LedgerTab";
 import { Overview } from "./Overview";
-import { Providers } from "./Providers";
+import { StatsPanel } from "./StatsPanel";
 import { StatsScope } from "./StatsScope";
 import { StreakBadge } from "./StreakBadge";
 import { UsageBackups } from "./UsageBackups";
@@ -86,13 +84,12 @@ export function StatsDialog({
   );
 }
 
-/** Detailed local usage analytics. Account-limit windows deliberately remain
- * in the top-bar popover; this view consumes the durable pane ledger plus
- * the live account snapshot for the Limits tab. The period switcher is
- * global; the Limits tab ignores it (subscription windows run on the
- * provider's clock) and achievements are all-time by definition. Period
- * aggregates are memoized on their inputs — a ledger append recomputes them
- * once, not once per render. What the shell shows is settled in
+/** Detailed local usage analytics: the header with its lenses, the tabs and
+ * the selected one's panel. The period switcher is global; the Limits tab
+ * ignores it (subscription windows run on the provider's clock) and
+ * achievements are all-time by definition. The figures are the core's
+ * answers, kept up to date by the feed; the tabs that still read the
+ * ledger's rows do so in LedgerTab. What the shell shows is settled in
  * presentation/stats/statsDialogView.ts. */
 export function UsageStats({
   tab,
@@ -109,120 +106,34 @@ export function UsageStats({
   teams: TeamHistory;
   sessions: StatsSessions;
 }) {
-  const history = useUsageHistorySnapshot();
+  const status = useLedgerStatus();
+  const { agents } = useAgents();
+  const backups = backupsView(useUsageBackups(status));
   // One map for every tab, so the chart, the weeks and the provider cards
   // can never disagree on a hue.
-  const { agents } = useAgents();
-  const { ledger } = history;
-  const backups = backupsView(useUsageBackups(history.status));
-  const backupsListed = backups !== null;
-  const seriesColors = useMemo(() => usageSeriesColors(ledger.events, agents), [ledger, agents]);
+  const colors = useMemo(() => catalogSeriesColors(agents), [agents]);
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
   const limits = useLimits();
-  const { period } = view;
-  // THE tab body's one clock: stable between 30s ticks, so it sits in every
-  // memo's deps — aggregates, captions and bars all agree on the same now,
-  // and a reset passing while the dialog idles demotes the whole card. The
-  // ledger's newest instant floors it, so an append seconds after a tick is
-  // inside the queries' `<= now` bound immediately.
-  const latest = useMemo(
-    () => latestOccurredAt(ledger.events),
-    [ledger],
-  );
-  const now = useWallClock(latest);
-  const header = statsHeaderView(tab, period, now, view.measure);
-  const { measure, workspace: picked, selectWorkspace } = view;
+  const { period, measure, workspace: picked, selectWorkspace } = view;
   const workspace = picked?.identity ?? null;
   const questions = useMemo(() => tabQuestions(tab, { period, workspace, measure }), [tab, period, workspace, measure]);
-  const { reply } = useUsageFigures(questions);
-  const menu = menuOf(reply);
+  const figures = useUsageFigures(questions);
+  const menu = menuOf(figures.reply);
   // Kept with the pick, for the tabs that ask for no menu.
   const known = pickedNow(menu, picked);
   useEffect(() => {
     if (known !== picked) selectWorkspace(known);
   }, [known, picked, selectWorkspace]);
   const scope = useMemo(() => statsScopeView(menu, { tab, picked, deck: workspaces }), [menu, tab, picked, workspaces]);
-  const panel = useMemo(
-    () =>
-      statsPanelView(
-        tab,
-        { ready: history.ready, status: history.status, rows: ledger.events },
-        { period, now, workspace, backups: backupsListed },
-      ),
-    [tab, history.ready, history.status, ledger, period, now, workspace, backupsListed],
-  );
-
-  /** The tab body. The switch is exhaustive — a new tab id fails to compile
-   * here until it brings a body. */
-  const tabBody = (current: StatsTab): ReactElement => {
-    switch (current) {
-      case "overview":
-        return (
-          <Overview
-            ledger={ledger}
-            period={period}
-            workspace={workspace}
-            measure={view.measure}
-            now={now}
-            colors={seriesColors}
-            agentIcons={agentIcons}
-            limits={limits}
-            onOpenLimits={() => onSelectTab("limits")}
-            onOpenBreakdown={(dimension) => {
-              view.selectDimension(dimension);
-              onSelectTab("breakdown");
-            }}
-          />
-        );
-      case "breakdown":
-        return (
-          <Breakdown
-            ledger={ledger}
-            period={period}
-            workspace={workspace}
-            now={now}
-            colors={seriesColors}
-            perModelSince={history.perModelSince}
-            teams={teams}
-            sessions={sessions}
-            dimension={view.dimension}
-            order={view.order}
-            measure={view.measure}
-            onSelectDimension={view.selectDimension}
-            onSelectOrder={view.selectOrder}
-          />
-        );
-      case "limits":
-        return (
-          <Providers
-            limits={limits}
-            ledger={ledger}
-            colors={seriesColors}
-            agentIcons={agentIcons}
-          />
-        );
-      case "weekly":
-        return (
-          <Weekly
-            ledger={ledger}
-            now={now}
-            week={view.week}
-            onSelectWeek={view.selectWeek}
-            teams={teams}
-            measure={view.measure}
-            onOpenGallery={() => onSelectTab("achievements")}
-          />
-        );
-      case "achievements":
-        return <Achievements ledger={ledger} />;
-    }
-  };
+  const header = statsHeaderView(tab, period, measure);
+  const now = useWallClock(0, tab === "breakdown");
+  const range = statsRange(tab, period, now, overviewRange(figures.reply));
 
   return (
     <div className="stats">
       <div className="stats__head">
-        <p className="stats__range">{header.range}</p>
+        <p className="stats__range">{range}</p>
         <div className="stats__filters">
           <Lens lens={header.measure} onPick={view.selectMeasure} />
           <StatsScope scope={scope} onPick={selectWorkspace} />
@@ -263,29 +174,36 @@ export function UsageStats({
           ))}
         </div>
       </div>
-      <div
-        id="stats-tabpanel"
-        role="tabpanel"
-        aria-labelledby={`stats-tab-${tab}`}
-        className={`stats__tabpanel${panel.kind === "tab" && panel.fills ? " stats__tabpanel--fill" : ""}`}
-      >
-        {panel.kind === "loading" ? (
-          <p className="stats__empty">{panel.text}</p>
-        ) : panel.kind === "unavailable" ? (
-          <p className="stats__empty kd-selectable" role="alert">
-            {panel.text}
-          </p>
-        ) : (
-          <>
-            {panel.warning !== null && <p className="stats__warning kd-selectable">{panel.warning}</p>}
-            {panel.kind === "empty" ? (
-              <p className="stats__empty">{panel.text}</p>
-            ) : (
-              tabBody(panel.tab)
-            )}
-          </>
-        )}
-      </div>
+      {tab === "overview" ? (
+        <StatsPanel tab={tab} view={overviewPanelView(figures, status, backups !== null)}>
+          {figures.reply && (
+            <Overview
+              reply={figures.reply}
+              deck={workspaces}
+              colors={colors}
+              agentIcons={agentIcons}
+              limits={limits}
+              onOpenLimits={() => onSelectTab("limits")}
+              onOpenBreakdown={(dimension) => {
+                view.selectDimension(dimension);
+                onSelectTab("breakdown");
+              }}
+            />
+          )}
+        </StatsPanel>
+      ) : (
+        <LedgerTab
+          tab={tab}
+          onSelectTab={onSelectTab}
+          view={view}
+          teams={teams}
+          sessions={sessions}
+          colors={colors}
+          agentIcons={agentIcons}
+          limits={limits}
+          backups={backups !== null}
+        />
+      )}
       {backups && <UsageBackups view={backups} />}
     </div>
   );

@@ -1,6 +1,7 @@
 import type { LedgerLimited } from "../../ipc/generated/usage/LedgerLimited";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
+import { formatMoment } from "../format";
 
 /** Why the usage history cannot be used at the moment, after a colon.
  * `backups`: whether copies of it are listed beside these words. */
@@ -42,6 +43,15 @@ const several = (count: number, one: string, many: string) => (count === 1 ? `1 
 export function waitingWords(status: LedgerStatus): string | null {
   return status.delayed > 0 ? `${several(status.delayed, "report is", "reports are")} waiting to be added.` : null;
 }
+
+/** Said while the figures on screen are those of `at`, for the newest could
+ * not be read at `failedAt`. */
+export function oldFiguresWords(at: number, failedAt: number): string {
+  return `The figures could not be updated and are those of ${formatMoment(at, failedAt)}. KeepDeck tries again by itself.`;
+}
+
+/** Said in place of figures that could not be read at all. */
+export const NO_FIGURES = "The usage figures could not be read. KeepDeck tries again by itself.";
 
 /** What a reader has to know beside the figures, or null for nothing. */
 export function ledgerNotice(status: LedgerStatus, backups: boolean): string | null {

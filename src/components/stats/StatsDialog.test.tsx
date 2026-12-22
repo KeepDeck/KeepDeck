@@ -9,11 +9,13 @@ import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
-import { menuAnswer, replyOf, sumOf, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { menuAnswer, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
 const history = vi.hoisted(() => ({
+  /** How often the ledger's rows were read. */
+  reads: 0,
   snapshot: {
     ready: true,
     ledger: { events: [] as readonly UsageRow[], version: 0 },
@@ -33,8 +35,12 @@ const ledger = (events: UsageRow[]) => ({
   perModelSince: null as number | null,
 });
 vi.mock("../../app/useUsageHistorySnapshot", () => ({
-  useUsageHistorySnapshot: () => history.snapshot,
+  useUsageHistorySnapshot: () => {
+    history.reads += 1;
+    return history.snapshot;
+  },
 }));
+vi.mock("../../app/useLedgerStatus", () => ({ useLedgerStatus: () => history.snapshot.status }));
 
 /** What the core answered last, and what the shell asks for. */
 const figures = vi.hoisted(() => ({
@@ -186,7 +192,8 @@ describe("UsageStats", () => {
   beforeEach(() => {
     vi.setSystemTime(NOW);
     history.snapshot = ledger([usageEvent()]);
-    figures.snapshot = { reply: null, current: true, failedAt: null };
+    history.reads = 0;
+    figures.snapshot = { reply: overviewReply(), current: true, failedAt: null };
     limits.standing = null;
     kept.backups = [];
     vi.clearAllMocks();
@@ -234,8 +241,8 @@ describe("UsageStats", () => {
 
     const dialog = present(document.body.querySelector('[role="dialog"]'), "the [role=\"dialog\"] element");
     expect(dialog.getAttribute("aria-label")).toBe("Statistics");
-    // The header names the calendar days the default 7 days cover.
-    expect(dialog.textContent).toContain("Jul 16 – Jul 22");
+    // The header names what the figures cover, in their own answer's words.
+    expect(dialog.textContent).toContain("16 – 22 Dec · 1 session");
     expect(dialog.closest(".modal-overlay")).not.toBeNull();
     expect(dialog.closest(".settings")).toBeNull();
 
@@ -255,15 +262,44 @@ describe("UsageStats", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("hands Overview and Breakdown the period and the whole ledger", () => {
+  it("hands Overview the answer and no row of the ledger, and Breakdown the period and the whole ledger", () => {
     act(() => root.render(createElement(Host)));
-
-    expect(overview().period).toBe(7);
-    expect(overview().ledger).toBe(history.snapshot.ledger);
+    expect(overview().reply).toBe(figures.snapshot.reply);
+    expect(overview().deck).toBe(DECK);
+    expect(history.reads, "Overview follows no booking").toBe(0);
 
     clickTab("Breakdown");
     expect(breakdown()).toMatchObject({ period: 7, dimension: "workspace", order: "amount" });
     expect(breakdown().ledger).toBe(history.snapshot.ledger);
+  });
+
+  it("keeps the figures of the earlier pick, marked, until the new one is answered", () => {
+    act(() => root.render(createElement(Host)));
+    const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
+    expect(panel().getAttribute("aria-busy")).toBe("false");
+    const before = figures.snapshot.reply;
+    figures.snapshot = { ...figures.snapshot, current: false };
+    clickPeriod("Today");
+    expect(overview().reply).toBe(before);
+    expect([panel().getAttribute("aria-busy"), panel().classList.contains("stats__tabpanel--old")]).toEqual(["true", true]);
+    // The days in the header are still those of the figures on screen.
+    expect(host.querySelector(".stats__range")?.textContent).toBe("16 – 22 Dec · 1 session");
+
+    figures.snapshot = { reply: overviewReply({ period: 1, answer: { first: "2026-12-22" } }), current: true, failedAt: null };
+    act(() => root.render(createElement(Host)));
+    expect(host.querySelector(".stats__range")?.textContent).toBe("Today, 22 Dec · 1 session");
+    expect(panel().getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("draws nothing before Overview's first answer, and not over the answer of another tab", () => {
+    figures.snapshot = { reply: null, current: false, failedAt: null };
+    act(() => root.render(createElement(Host)));
+    const panel = () => present(host.querySelector('[role="tabpanel"]'), "the tab panel");
+    expect(panel().textContent).toBe("");
+    figures.snapshot = { reply: replyOf([menuAnswer([])]), current: false, failedAt: null };
+    act(() => root.render(createElement(Host)));
+    expect(panel().textContent).toBe("");
+    expect(panels.overview).not.toHaveBeenCalled();
   });
 
   it("opens Breakdown on the dimension an Overview list names, and keeps the pick", () => {
@@ -275,8 +311,8 @@ describe("UsageStats", () => {
   });
 
   it("counts a just-appended event immediately, not after the next clock tick", () => {
-    act(() => root.render(createElement(Host)));
-    expect(overview().now).toBe(NOW);
+    act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
+    expect(breakdown().now).toBe(NOW);
 
     // An agent finishes a turn seconds AFTER the dialog's slow clock last
     // ticked: the appended event's instant is ahead of that clock, and the
@@ -290,19 +326,18 @@ describe("UsageStats", () => {
       }),
     ]);
     act(() => root.render(createElement(Host)));
-    expect(overview().now).toBe(NOW + 5_000);
+    expect(breakdown().now).toBe(NOW + 5_000);
   });
 
-  it("routes a new time range to Overview, which keeps the whole ledger", () => {
-    history.snapshot = ledger([usageEvent({ occurredAt: NOW - 2 * 24 * 60 * 60 * 1_000 })]);
+  it("asks for a new time range, and keeps Overview whole when it holds no usage", () => {
     act(() => root.render(createElement(Host)));
-    expect(overview().period).toBe(7);
+    expect(figures.asked[0]).toMatchObject({ kind: "totals", span: { kind: "last", days: 7 } });
 
+    figures.snapshot = { reply: overviewReply({ period: 1, answer: { used: false } }), current: true, failedAt: null };
     clickPeriod("Today");
-    // The period went empty, but Overview STAYS, handed the whole ledger:
-    // its comparison and its limits glance read past the period.
-    expect(overview().period).toBe(1);
-    expect(overview().ledger).toBe(history.snapshot.ledger);
+    // The period is empty, but Overview STAYS: its limits glance reads past it.
+    expect(figures.asked[0]).toMatchObject({ kind: "totals", span: { kind: "today" } });
+    expect(overview().reply).toBe(figures.snapshot.reply);
   });
 
   it("keeps Limits alive when the ledger failed to load", () => {
@@ -313,6 +348,7 @@ describe("UsageStats", () => {
       complete: false,
       perModelSince: null as number | null,
     };
+    figures.snapshot = { reply: null, current: true, failedAt: null };
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 34 }])]);
     act(() => root.render(createElement(Host)));
 
@@ -370,10 +406,9 @@ describe("UsageStats", () => {
     const selected = present(host.querySelector('[role="tab"][aria-selected="true"]'), "the selected tab");
     expect(selected.textContent).toBe("Overview");
     expect(document.activeElement).toBe(selected);
-    expect(overview().period).toBe(7);
   });
 
-  it("hands Overview the measure the reader picks, and idles the switch where a tab counts in neither", () => {
+  it("asks in the measure the reader picks, and idles the switch where a tab counts in neither", () => {
     act(() => root.render(createElement(Host)));
     const measure = (label: string) =>
       present(
@@ -381,10 +416,10 @@ describe("UsageStats", () => {
         label,
       );
     // Tokens until the reader picks money.
-    expect(overview().measure).toBe("tokens");
+    expect(figures.asked[0]).toMatchObject({ measure: "tokens" });
     expect(measure("Tokens").getAttribute("aria-pressed")).toBe("true");
     act(() => measure("Spend").click());
-    expect(overview().measure).toBe("spend");
+    expect(figures.asked[0]).toMatchObject({ measure: "spend" });
     expect(measure("Spend").getAttribute("aria-pressed")).toBe("true");
 
     clickTab("Achievements");
@@ -393,7 +428,7 @@ describe("UsageStats", () => {
     expect(measure("Spend").disabled).toBe(true);
     clickTab("Overview");
     // The pick outlives the idle tab.
-    expect(overview().measure).toBe("spend");
+    expect(figures.asked[0]).toMatchObject({ measure: "spend" });
   });
 
   it("disables the period switcher on the period-independent tabs", () => {
@@ -419,13 +454,14 @@ describe("UsageStats", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     limits.standing = limitsStanding([agentLimits("codex", [{ usedPct: 90 }])]);
-    act(() => root.render(createElement(Host)));
-    expect(overview().now).toBe(NOW);
+    act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
+    expect(breakdown().now).toBe(NOW);
     act(() => {
       vi.advanceTimersByTime(31_000);
     });
-    expect(overview().now).toBeGreaterThan(NOW);
+    expect(breakdown().now).toBeGreaterThan(NOW);
     // The limits' clock is their own: the instant they were judged at.
+    clickTab("Overview");
     expect(overview().limits).toBe(limits.standing);
     clickTab("Limits");
     expect(providers().limits).toBe(limits.standing);
@@ -436,24 +472,23 @@ describe("UsageStats", () => {
       usageEvent({ occurredAt: NOW - 400 * 24 * 60 * 60 * 1_000 }),
     ]);
     act(() => root.render(createElement(Host)));
-    // The default 7 days are empty: Overview keeps rendering, handed the
-    // whole ledger, while the period-LEDGER tabs still gate.
-    expect(overview().ledger).toBe(history.snapshot.ledger);
+    // The default 7 days are empty: a tab whose whole body is the period
+    // says so.
     clickTab("Breakdown");
     expect(host.textContent).toContain("No usage recorded");
-    clickTab("Overview");
-
     clickPeriod("All");
-    expect(overview().period).toBe("all");
+    expect(breakdown().period).toBe("all");
+    clickTab("Overview");
+    expect(figures.asked[0]).toMatchObject({ span: { kind: "all" } });
   });
 
   it("narrows Overview and Breakdown to a workspace picked from the menu, idles it on Limits, and clears it", () => {
-    const menuReply = (docs: UsedWorkspace) => replyOf([menuAnswer([[KEEPDECK, sumOf({ input: 9 })], [docs, sumOf({ input: 1 })]])]);
+    const menuReply = (docs: UsedWorkspace) => overviewReply({ groups: { workspace: [workspaceGroup(KEEPDECK, sumOf({ input: 9 })), workspaceGroup(docs, sumOf({ input: 1 }))] } });
     figures.snapshot = { reply: menuReply(DOCS), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
     const menu = () => present(host.querySelector<HTMLButtonElement>('button[aria-label="Workspaces"]'), "the workspace menu");
     expect(menu().textContent).toBe("All workspaces");
-    expect(overview().workspace).toBeNull();
+    expect(figures.asked[0]).toMatchObject({ scope: null });
 
     act(() => menu().click());
     const docs = present(
@@ -461,7 +496,7 @@ describe("UsageStats", () => {
       "the Docs option",
     );
     act(() => docs.click());
-    expect(overview().workspace).toEqual(DOCS.identity);
+    expect(figures.asked[0]).toMatchObject({ scope: DOCS.identity });
     expect(menu().textContent).toBe("Docs · closed");
     clickTab("Breakdown");
     expect(breakdown().workspace).toEqual(DOCS.identity);
@@ -480,7 +515,7 @@ describe("UsageStats", () => {
 
     clickTab("Overview");
     act(() => present(host.querySelector<HTMLButtonElement>('button[aria-label="Show every workspace"]'), "the way back").click());
-    expect(overview().workspace).toBeNull();
+    expect(figures.asked[0]).toMatchObject({ scope: null });
     expect(menu().textContent).toBe("All workspaces");
   });
 

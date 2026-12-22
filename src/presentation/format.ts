@@ -111,6 +111,17 @@ export function formatDays(first: string, last: string, joint: "–" | "to", tod
   return `${oneMonth ? new Date(first).getUTCDate() : formatDay(first, years && year(first) !== year(last))} ${joint} ${end}`;
 }
 
+/** The label of a step the core tells by its date and, within a day, by the
+ * hour its clock showed: worded as {@link formatStep} does, by the calendar
+ * alone. */
+export function formatToldStep(day: string, hour: number | null, form: "short" | "long" = "short"): string {
+  const said = (how: Intl.DateTimeFormatOptions) =>
+    new Date(day).toLocaleDateString("en-US", { month: "short", day: "numeric", ...how, timeZone: "UTC" });
+  if (hour === null) return form === "short" ? said({}) : said({ weekday: "short", year: "numeric" });
+  const time = `${two(hour)}:00`;
+  return form === "short" ? time : `${said({})}, ${time}`;
+}
+
 /** THE timeline step label, both granularities and both surfaces (axis tick
  * and hover card). Local, like the steps: a day is the reader's calendar
  * day and an hour their clock hour. The long (hover) form names the

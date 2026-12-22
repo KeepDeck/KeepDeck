@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { HOUR, LIMITS_NOW as NOW, MINUTE, windowStanding } from "../usage/limits.testSupport";
+import { agentLimits, HOUR, LIMITS_NOW as NOW, limitsStanding, MINUTE, windowStanding } from "../usage/limits.testSupport";
 import type { ProviderCardView, ProviderWindowView } from "./providersView";
-import { limitsGlanceView } from "./limitsGlanceView";
-
+import { limitsGlanceView, limitsNowView } from "./limitsGlanceView";
 
 const windowView = (over: Partial<ProviderWindowView> = {}): ProviderWindowView => ({
   id: "w",
@@ -50,18 +49,21 @@ describe("the limits glance", () => {
     ]);
   });
 
-  it("says a reading is old only when it is old enough to doubt — as its age, under the provider's name", () => {
-    const glance = (over: Partial<ProviderCardView>) => {
-      const [provider] = limitsGlanceView({ kind: "cards", title: "", cards: [card(over)] }, NOW).providers;
-      return { line: provider?.age, cells: provider?.windows.map((w) => w.age) };
-    };
-    const old = { updated: { text: "Updated 3h ago", className: "usage-level--warn" }, age: { text: "3h ago", className: "usage-level--warn" } };
-    expect(glance({})).toEqual({ line: null, cells: [null] });
-    // One window: the age takes a short line of its own under the name.
-    expect(glance(old)).toEqual({ line: old.age, cells: [null] });
-    // More windows: it fills the empty name cell of the second line, once.
-    const three = [windowView({ id: "a" }), windowView({ id: "b" }), windowView({ id: "c" })];
-    expect(glance({ ...old, windows: three })).toEqual({ line: null, cells: [null, old.age, null] });
+  it("says a report is old only when it is old enough to doubt — once, of the provider", () => {
+    const age = (over: Partial<ProviderCardView>) => limitsGlanceView({ kind: "cards", title: "", cards: [card(over)] }, NOW).providers[0]?.age;
+    const old = { age: { text: "3h ago", className: "usage-level--warn" } };
+    expect(age({})).toBeNull();
+    expect(age(old)).toEqual(old.age);
+    expect(age({ ...old, windows: [windowView({ id: "a" }), windowView({ id: "b" })] })).toEqual(old.age);
+  });
+
+  it("shows every window of every provider as the limits are told, and needs no usage for it", () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g"];
+    const standing = limitsStanding(names.map((agent) => agentLimits(agent, [{ usedPct: 10, resetsAt: NOW + HOUR }, { usedPct: 20, resetsAt: NOW + 24 * HOUR, windowMinutes: 10_080 }])));
+    const { providers } = limitsNowView(standing);
+    expect(providers.map((provider) => provider.windows.length)).toEqual(names.map(() => 2));
+    expect(providers[0]?.windows[0]?.reset).toBe("1h 0m");
+    expect(limitsNowView(null)).toMatchObject({ providers: [], empty: "Loading limits…" });
   });
 
   it("marks a window that is over, and says so when no provider has reported", () => {

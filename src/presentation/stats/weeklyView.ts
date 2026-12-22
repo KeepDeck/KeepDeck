@@ -200,7 +200,7 @@ export function weeklyView(
   const rhythm = weekRhythm(current, week.current);
   // A week with no usage says so in words, never as empty cards.
   const noUsage = current.length === 0 ? `No usage ${weekPhrase(week)}` : null;
-  const rhythmEmpty = nothingToDraw(noUsage, totals, measure);
+  const rhythmEmpty = nothingToDraw(noUsage, totals.pricedEvents > 0, measure);
   const provenance = teamProvenance(current, teams);
   const inferred = [...provenance.values()].some((p) => p !== "recorded");
   return {

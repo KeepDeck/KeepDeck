@@ -1,7 +1,8 @@
 import { formatCountdown } from "../format";
+import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import type { ToneText } from "../usage/limitWords";
-import type { ProviderCardView, ProvidersView } from "./providersView";
+import { accountLimitsView, type ProviderCardView, type ProvidersView } from "./providersView";
 
 /**
  * The Overview's glance at the limits: every provider window as one line —
@@ -16,9 +17,6 @@ export interface GlanceWindowView {
   id: string;
   /** The provider's name, on its first window's line only. */
   agent: string | null;
-  /** The provider's stale report age, in the name cell of its second
-   * window's line — the cell under its name that is empty anyway. */
-  age: ToneText | null;
   label: string;
   percent: ToneText;
   /** For the shared window bar, which colours itself, and whether it is
@@ -33,9 +31,8 @@ export interface GlanceWindowView {
 export interface GlanceProviderView {
   agent: string;
   windows: GlanceWindowView[];
-  /** The report age of a provider with ONE window, said on a short line
-   * under its name — only when it is old enough to doubt. With more
-   * windows it sits on the second line instead (GlanceWindowView.age). */
+  /** How old its report is, beside its name — only when it is old enough
+   * to doubt. */
   age: ToneText | null;
 }
 
@@ -48,6 +45,12 @@ export interface LimitsGlanceView {
   empty: string | null;
 }
 
+/** The glance at the limits as told. It draws no curve, so it reads no row of
+ * the ledger, and its bars colour themselves. */
+export function limitsNowView(limits: LimitsStanding | null): LimitsGlanceView {
+  return limitsGlanceView(accountLimitsView({ limits, rows: [], colors: new Map() }), limits?.at ?? 0);
+}
+
 /** `now` is the instant the cards were settled for. */
 export function limitsGlanceView(view: ProvidersView, now: number): LimitsGlanceView {
   const head = { title: "Limits now", link: "Limits →" };
@@ -58,12 +61,7 @@ export function limitsGlanceView(view: ProvidersView, now: number): LimitsGlance
   return { ...head, providers: cards.map((card) => glanceProvider(card, now)), empty: null };
 }
 
-/** The report age belongs to the provider, so it is said under the
- * provider's name: in the empty name cell of its second window's line, or
- * on a line of its own when there is no second window. */
 function glanceProvider(card: ProviderCardView, now: number): GlanceProviderView {
-  const stale = card.age.className === undefined ? null : card.age;
-  const ownLine = card.windows.length < 2;
   return {
     agent: card.agent,
     windows: card.windows.map((window, index) => {
@@ -72,7 +70,6 @@ function glanceProvider(card: ProviderCardView, now: number): GlanceProviderView
       return {
         id: window.id,
         agent: index === 0 ? card.agent : null,
-        age: index === 1 ? stale : null,
         label: window.label,
         percent: window.percent,
         window: window.window,
@@ -80,6 +77,6 @@ function glanceProvider(card: ProviderCardView, now: number): GlanceProviderView
         alarm: alarm === undefined ? null : { text: alarm.text, className: alarm.className },
       };
     }),
-    age: ownLine ? stale : null,
+    age: card.age.className === undefined ? null : card.age,
   };
 }
