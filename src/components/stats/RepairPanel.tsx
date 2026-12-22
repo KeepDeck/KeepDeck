@@ -25,10 +25,11 @@ export function RepairPanel({
   const title = useRef<HTMLHeadingElement>(null);
   const outcome = useRef<HTMLDivElement>(null);
   useEffect(() => title.current?.focus(), []);
-  // The button that was pressed can go with its lines.
+  // The button that was pressed can go with its lines, which go before the
+  // outcome is told or after it.
   useEffect(() => {
     if (last !== null && document.activeElement === document.body) outcome.current?.focus();
-  }, [last]);
+  }, [last, repairs]);
   const toggle = (key: string) =>
     setUnticked((held) => {
       const next = new Set(held);

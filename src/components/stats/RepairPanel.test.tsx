@@ -103,6 +103,16 @@ describe("the screen of what was counted twice", () => {
     expect(document.activeElement).toBe(status);
   });
 
+  it.each(["the outcome", "the list"])("keeps it too where %s comes first", (first) => {
+    show({});
+    act(() => button(REPAIR.keep).focus());
+    const last = { did: "keep" as const, outcome: { kind: "decided" as const, done: [1, 2], notDone: [], copy: null } };
+    const [before, after] = [repairsOf({ offered: [repairRow()] }), repairsOf()];
+    show(first === "the outcome" ? { repairs: before, last } : { repairs: after });
+    show({ repairs: after, last });
+    expect(document.activeElement).toBe(host.querySelector('[role="status"]'));
+  });
+
   it("names each table by its line, and says which line a button is for", () => {
     show({ repairs: repairsOf({ offered: [repairRow()], decided: [{ id: 2, decision: "applied", row: repairRow() }] }) });
     const said = (element: Element | null, attribute: string) =>

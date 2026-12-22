@@ -54,7 +54,7 @@ function harness() {
     },
     doors: {
       pageReads() {
-        steps.push("can read");
+        steps.push(askers.size > 0 ? "can read" : "can read, and does not hear");
         return Promise.resolve();
       },
       filesRead(attempt, files) {
