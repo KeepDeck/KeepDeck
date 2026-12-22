@@ -55,6 +55,7 @@ fn row(line: u64, text: &str) -> FrameRow {
         },
         start: 0,
         end: None,
+        continues: false,
         print: RowPrint::default(),
         own_widths: None,
         cells,

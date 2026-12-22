@@ -109,6 +109,9 @@ pub struct FrameRow {
     /// the line's last. Its cells may be more than it has of the line, or
     /// fewer.
     pub end: Option<u32>,
+    /// It went on from the row above it with no line break between, though
+    /// that one may be of the line before: a line may be held in parts.
+    pub continues: bool,
     /// What it read as it was painted.
     pub print: RowPrint,
     /// The widths of its own cells, when composed text is laid over some of

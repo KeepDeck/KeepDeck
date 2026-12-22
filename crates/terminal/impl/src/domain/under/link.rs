@@ -15,6 +15,10 @@
 //!   too when it may go on there: a row rewritten may have made the address
 //!   shorter. Where the scheme of another URL is what ends it, it stands on
 //!   every row to that scheme's end. All of them read as they were drawn.
+//! - **Of an address drawn longer no part is told.** Where the screen's own
+//!   wrap took the text over the edge of a line and does not any more, the
+//!   text ends there now: what is left of it is not what was seen, though the
+//!   rows may read the same.
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
@@ -180,6 +184,9 @@ impl LinkRead {
         let Some(bottom) = stretch.reach(screen, &mut self.lines, Toward::Newer)? else {
             return Ok(None);
         };
+        if stretch.torn(&top, &bottom, &self.seen) {
+            return Err(Untold::Changed);
+        }
         let (from, to) = stretch.stands(&top, &bottom, screen.view().cols());
         let under = self.seen.under;
         self.seen.check(
@@ -364,6 +371,17 @@ impl Stretch {
             alone,
             apart: None,
         }))
+    }
+
+    /// Whether the text from `top` to `bottom` ends at the edge of a line where
+    /// the screen's wrap took it on as it was `seen`. It does not now: the
+    /// text would go on past that edge.
+    fn torn(&self, top: &End, bottom: &End, seen: &Seen) -> bool {
+        let starts = self.parts[&top.line].part.cells.start == 0;
+        let above = starts && seen.continued(top.line);
+        let ends = self.parts[&bottom.line].part.last;
+        let next = beside(bottom.line, Toward::Newer).filter(|_| ends);
+        above || next.is_some_and(|next| seen.continued(next))
     }
 
     /// From where to where the text from `top` to `bottom` is, with the edge

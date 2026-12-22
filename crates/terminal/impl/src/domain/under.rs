@@ -64,6 +64,8 @@ struct Mark {
     id: RowId,
     start: u32,
     end: Option<u32>,
+    /// It went on from the row above it with no line break between.
+    continues: bool,
     print: RowPrint,
     /// It was found the same in the history, which keeps it so.
     kept: bool,
@@ -116,6 +118,7 @@ impl Seen {
                 id: row.id,
                 start: row.start,
                 end: row.end,
+                continues: row.continues,
                 print: row.print,
                 kept: false,
             });
@@ -127,6 +130,14 @@ impl Seen {
             under,
             revision: None,
         }
+    }
+
+    /// Whether line `line` was drawn from its start, and went on there from the
+    /// line before it with no line break between.
+    fn continued(&self, line: LineNo) -> bool {
+        let start = RowId { line, sub: 0 };
+        let row = self.rows.iter().find(|row| row.id == start);
+        row.is_some_and(|row| row.continues)
     }
 
     /// Whether no row past the frame's, of which it took all, is touched

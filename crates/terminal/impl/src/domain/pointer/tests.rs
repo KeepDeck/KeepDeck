@@ -13,7 +13,7 @@ use crate::domain::links::{Link, LinkKind, LONGEST};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::screen_for_tests::{drawn, feed, moment, screen, METRICS};
 use crate::domain::selection::LINE_END;
-use crate::domain::under::{LineRead, LinkRead, Moment, Untold, WordRead};
+use crate::domain::under::{LineRead, LinkRead, LinkTold, Moment, Untold, WordRead};
 use crate::domain::views::Metrics;
 
 fn point(line: u64, col: u32) -> TextPoint {
@@ -225,7 +225,7 @@ fn a_click_opens_the_link_under_it_or_a_cell_from_it() {
 
 /// The oldest block of `em`'s history not written yet written as record
 /// `reserve`: what reads it back once it is let go of.
-fn written(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
+fn written(em: &mut VtEmulator, reserve: Reserve) -> impl Fn(&mut VtEmulator) {
     while let Some(job) = em.take_pack_job() {
         em.install_packed(pack(&job));
     }
@@ -251,7 +251,7 @@ fn release(em: &mut VtEmulator, reserve: Reserve) {
 
 /// The oldest block of `em`'s history not written yet written as record
 /// `reserve` and let go of in memory: what reads it back.
-fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl FnOnce(&mut VtEmulator) {
+fn let_go(em: &mut VtEmulator, reserve: Reserve) -> impl Fn(&mut VtEmulator) {
     let read_back = written(em, reserve);
     release(em, reserve);
     read_back
@@ -480,6 +480,64 @@ fn a_link_read_on_through_two_records_stands_to_the_end_of_the_scheme_below_it()
             assert_eq!(told, expected, "{why}");
         }
     }
+}
+
+#[test]
+fn a_part_of_a_path_is_not_told_on_a_wider_screen_while_its_record_is_on_the_disk() {
+    // The last line of the record: 256 rows of 10 columns with the path's
+    // start on the last of them. The path's end is on the screen, and stays a
+    // line of its own as the screen widens with the record on the disk. At 30
+    // columns the start is alone on its row, which it does not fill.
+    let line = format!("{} /aa/bb/ccc/dd.ts", "w".repeat(2549));
+    let bytes = format!("{}{line}\r\ny\r\nz", "x\r\n".repeat(255));
+    let mut em = screen(20, 3, bytes.as_bytes());
+    em.resize(10, 3);
+    assert_eq!(em.view().live(), LineNo(256), "the start in the history");
+    let reserve = Reserve {
+        session: 1,
+        generation: 1,
+        id: 1,
+    };
+    let read_back = let_go(&mut em, reserve);
+    em.resize(30, 3);
+    read_back(&mut em);
+    assert_eq!(em.view().live(), LineNo(256), "the two apart");
+
+    let top = RowId {
+        line: LineNo(255),
+        sub: 84,
+    };
+    let offset_px = 0.0;
+    let view = |em: &mut VtEmulator| drawn(em, 30, 3, Viewport::At { top, offset_px }, METRICS);
+    let shown = view(&mut em);
+    let place = Place::of(&shown, at(1.0, 6.0)).expect("the second row");
+    assert_eq!(place.cell, Some(point(255, 2550)));
+    let target = |told: Result<Option<LinkTold>, Untold>| {
+        told.map(|told| told.map(|told| (told.found.link.target, told.whole)))
+    };
+    let path = |path: &str| Ok(Some((path.to_string(), true)));
+    let told = LinkRead::near(&shown, &place).step(&mut em, moment(&shown));
+    assert_eq!(target(told), path("/aa/bb/ccc/dd.ts"));
+
+    feed(&mut em, b"\x1b[1;1H\x1b[2Ke.ts");
+    let now = Moment {
+        revision: shown.source.revision + 1,
+        ..moment(&shown)
+    };
+    let told = LinkRead::near(&shown, &place).step(&mut em, now);
+    assert_eq!(target(told), Err(Untold::Changed));
+    // The same by a reading that waits for the record.
+    release(&mut em, reserve);
+    let mut read = LinkRead::near(&shown, &place);
+    let told = read.step(&mut em, now);
+    let needs = matches!(told, Err(Untold::Need(need)) if need.reserve == reserve);
+    assert!(needs, "{told:?}");
+    read_back(&mut em);
+    assert_eq!(target(read.step(&mut em, now)), Err(Untold::Changed));
+
+    let anew = view(&mut em);
+    let told = LinkRead::near(&anew, &place).step(&mut em, moment(&anew));
+    assert_eq!(target(told), path("/aa/bb/ccc"), "drawn anew");
 }
 
 #[test]

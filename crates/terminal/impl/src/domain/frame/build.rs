@@ -225,6 +225,7 @@ fn paint_rows(
                 id: shown.id(),
                 start: shown.start(),
                 end: shown.end(),
+                continues: shown.continues(),
                 print: shown.print(),
                 own_widths: None,
                 cells,

@@ -2300,6 +2300,59 @@ fn a_thumb_on_screen_keeps_a_press_and_a_click_from_the_link_under_it() {
     assert_eq!(tried(&bare), (Some(target), true), "the text's");
 }
 
+/// The link a click at `point` of [`VIEW`] opens, answered at once.
+fn clicked(feeder: &mut Feeder, point: CssPoint) -> Option<String> {
+    let (tell, told) = mpsc::channel();
+    feeder.handle(Inbound::Link {
+        view: VIEW,
+        point,
+        answer: LinkAnswer::new(move |link| {
+            let _ = tell.send(link);
+        }),
+    });
+    let link = told.try_recv().expect("answered at once");
+    link.map(|link| link.target)
+}
+
+/// An update held back: the screen has the rest of an address as a line of its
+/// own, of the same text, while the frame on screen shows them as one.
+#[test]
+fn a_click_in_a_held_update_opens_no_part_of_an_address_shown_longer() {
+    let (mut feeder, inbound, _heard) = feeder();
+    // The address starts on the 256th row of its line, the last the history
+    // takes as one; its end is the first row of the screen.
+    let (head, tail) = ("http://a.b/ccccccccc", "$/c.ts");
+    let before = "w".repeat(255 * 20 - 1);
+    let line = format!("{before} {head}{tail}");
+    feeder.handle(printed(format!("{line}{}", "\r\ny".repeat(4)).into_bytes()));
+    // Two rows up.
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 10.0,
+        at: Duration::ZERO,
+    }));
+    receive_all(&mut feeder, &inbound);
+    let on_screen = |feeder: &Feeder| {
+        let drawn = feeder.shown.drawn(A, VIEW).expect("a frame on screen");
+        text(&drawn.frame)
+    };
+    let shown = format!("{}\n{head}\n{tail}\ny\ny", "w".repeat(19));
+    assert_eq!(on_screen(&feeder), shown);
+    let on_head = CssPoint { x: 10.0, y: 7.5 };
+    assert_eq!(clicked(&mut feeder, on_head), Some(format!("{head}{tail}")));
+
+    feeder.handle(printed(OPEN.as_bytes().to_vec()));
+    feeder.handle(printed(format!("\x1b[1;1H\x1b[2K{tail}").into_bytes()));
+    assert_eq!(on_screen(&feeder), shown, "still held");
+    assert_eq!(clicked(&mut feeder, on_head), None);
+
+    // The frame after it reads the same, and shows two lines.
+    feeder.handle(printed(CLOSE.as_bytes().to_vec()));
+    receive_all(&mut feeder, &inbound);
+    assert_eq!(on_screen(&feeder), shown);
+    assert_eq!(clicked(&mut feeder, on_head), Some(head.to_string()));
+}
+
 const SHIFT: Mods = Mods {
     shift: true,
     alt: false,

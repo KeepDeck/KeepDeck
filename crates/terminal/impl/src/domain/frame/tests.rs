@@ -6,6 +6,7 @@ use keepdeck_terminal_api::Grid;
 use keepdeck_vt::{LineNo, RowId, ScrollExtent, Setup, VtEmulator};
 
 use super::contrast::readable;
+use super::shown::RowSource;
 use super::*;
 use crate::domain::attempt::Attempt;
 use crate::domain::links::LONGEST;
@@ -895,6 +896,16 @@ fn curly_underline_reaches_frame() {
     assert_eq!(style(1), Some(UnderlineStyle::Dotted));
     assert_eq!(style(2), Some(UnderlineStyle::Dashed));
     assert_eq!(style(3), None);
+}
+
+#[test]
+fn a_row_tells_that_it_goes_on_from_the_one_above_painted_again_too() {
+    let em = screen(4, 3, b"abcdef\r\ngh");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let read: Vec<bool> = f.rows.iter().map(|row| row.continues).collect();
+    assert_eq!(read, [false, true, false]);
+    let painted = f.rows.iter().map(|row| RowSource::Painted(row).continues());
+    assert_eq!(painted.collect::<Vec<bool>>(), read);
 }
 
 /// `text` written under an OSC 8 link to `uri`, the link closed after it.

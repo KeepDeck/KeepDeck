@@ -245,6 +245,13 @@ impl RowSource<'_> {
         }
     }
 
+    pub(super) fn continues(&self) -> bool {
+        match self {
+            Self::Read(read) => read.row.wrapped(),
+            Self::Painted(row) => row.continues,
+        }
+    }
+
     pub(super) fn print(&self) -> RowPrint {
         match self {
             Self::Read(read) => RowPrint::of(&read.row),

@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use keepdeck_vt::{LineNo, RowId, Toward, VtEmulator};
 
 use super::*;
+use crate::domain::display::Drawn;
 use crate::domain::frame::Viewport;
 use crate::domain::gesture::CssPoint;
 use crate::domain::pointer::Place;
@@ -438,6 +439,100 @@ fn an_address_the_screen_wraps_before_a_scheme_is_one_link() {
         assert_eq!((found.start, found.end), ends, "from row {row}");
         assert_eq!(found.link.target, whole, "from row {row}");
     }
+}
+
+/// A screen 10 wide whose history ends with the first row of `line`, which
+/// takes two: a taller screen took the second back as a line of its own.
+fn torn(line: &str) -> VtEmulator {
+    let mut em = screen(10, 2, format!("x\r\n{line}\r\ny\r\nz").as_bytes());
+    em.resize(10, 3);
+    assert_eq!(em.view().live(), LineNo(2), "the first row stayed");
+    em
+}
+
+/// The first three rows of `em`, drawn.
+fn from_top(em: &mut VtEmulator) -> Drawn {
+    let cols = em.view().cols() as u16;
+    let top = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let offset_px = 0.0;
+    drawn(em, cols, 3, Viewport::At { top, offset_px }, METRICS)
+}
+
+/// The address on cell `col` of row `row` of `drawn` and whether it is whole,
+/// read of `em` at `revision`: for a click there as for the pointer over it.
+fn read_on(
+    em: &mut VtEmulator,
+    drawn: &Drawn,
+    (row, col): (usize, usize),
+    revision: u64,
+) -> Result<Option<(String, bool)>, Untold> {
+    let at = CssPoint {
+        x: col as f64 * 4.0 + 1.0,
+        y: row as f64 * 5.0 + 1.0,
+    };
+    let place = Place::of(drawn, at).expect("a row");
+    let now = Moment {
+        revision,
+        ..moment(drawn)
+    };
+    let mut told = |mut read: LinkRead| {
+        let told = read.step(em, now);
+        told.map(|told| told.map(|told| (told.found.link.target, told.whole)))
+    };
+    let over = told(LinkRead::over(drawn, &place));
+    assert_eq!(told(LinkRead::near(drawn, &place)), over, "a click");
+    over
+}
+
+#[test]
+fn no_part_of_an_address_is_told_once_the_screen_s_wrap_in_it_is_gone() {
+    // The second one's end starts with no character of a link's token.
+    for (head, tail) in [("/aa/bb/ccc", "/dd.ts"), ("http://a.b", "$/c.ts")] {
+        let whole = format!("{head}{tail}");
+        // The second row written anew: as it was, or otherwise.
+        for anew in [tail, "e.ts"] {
+            let what = format!("{whole}, then {anew}");
+            let mut em = torn(&whole);
+            let drawn = from_top(&mut em);
+            for row in [1, 2] {
+                let told = read_on(&mut em, &drawn, (row, 3), 0);
+                assert_eq!(told, Ok(Some((whole.clone(), true))), "{what}: row {row}");
+            }
+            feed(&mut em, format!("\x1b[1;1H\x1b[2K{anew}").as_bytes());
+            for row in [1, 2] {
+                let told = read_on(&mut em, &drawn, (row, 3), 1);
+                assert_eq!(told, Err(Untold::Changed), "{what}: row {row}");
+            }
+            // Drawn anew, it is all there is.
+            let drawn = from_top(&mut em);
+            let told = read_on(&mut em, &drawn, (1, 3), 0);
+            assert_eq!(told, Ok(Some((head.to_string(), true))), "{what}");
+        }
+    }
+}
+
+#[test]
+fn an_address_the_screen_did_not_wrap_is_told_whatever_the_line_beside_it_became() {
+    let told = |target: &str| Ok(Some((target.to_string(), true)));
+    // The wrap is in the text after it, or before it.
+    let cases = [
+        ("/a/b.ts word", (1, 3), "e.ts", "/a/b.ts"),
+        ("aaaaaaaaaa b /c.ts", (2, 4), " b /c.ts", "/c.ts"),
+    ];
+    for (line, on, anew, target) in cases {
+        let mut em = torn(line);
+        let drawn = from_top(&mut em);
+        feed(&mut em, format!("\x1b[1;1H\x1b[2K{anew}").as_bytes());
+        assert_eq!(read_on(&mut em, &drawn, on, 1), told(target), "{line}");
+    }
+    // The next line is another.
+    let mut em = screen(20, 3, b"/aa/bb/ccc\r\nnext");
+    let drawn = from_top(&mut em);
+    feed(&mut em, b"\x1b[2;1H\x1b[2Ke.ts");
+    assert_eq!(read_on(&mut em, &drawn, (0, 3), 1), told("/aa/bb/ccc"));
 }
 
 /// Whether line `line` of `em` is told full.

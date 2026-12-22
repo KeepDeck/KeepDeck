@@ -71,6 +71,7 @@ mod support {
                     },
                     start: 0,
                     end: None,
+                    continues: false,
                     print: RowPrint::default(),
                     own_widths: None,
                     cells: vec![cell.clone(); columns],
