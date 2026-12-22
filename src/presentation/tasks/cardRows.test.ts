@@ -9,7 +9,6 @@ const view = (open: boolean) => ({
   comments: [comment(1), comment(2)],
   commentsEmpty: null,
   changes: [change("a"), change("b")],
-  changesEmpty: null,
   activity: { label: "Activity", open },
 });
 
@@ -31,15 +30,13 @@ describe("cardRows — the open task as rows of one list", () => {
     for (const open of [false, true]) expect(cardRows({ ...view(open), detailsRead: false }).map(cardRowKey)).toEqual(["story"]);
   });
 
-  it("keeps the heading and the toggle with no comments and no changes — they carry the word for none", () => {
-    const empty = { detailsRead: true, comments: [], commentsEmpty: "Nothing said yet", changes: [], changesEmpty: "Nothing changed yet" };
+  it("keeps the heading with no comments — it carries the word for none — and the toggle", () => {
+    const empty = { detailsRead: true, comments: [], commentsEmpty: "Nothing said yet", changes: [] };
     expect(cardRows({ ...empty, activity: { label: "Activity", open: true } })).toEqual([
       { kind: "story" },
       { kind: "comments", empty: "Nothing said yet" },
-      { kind: "activity", empty: "Nothing changed yet" },
+      { kind: "activity" },
     ]);
-    // Shut, the activity says nothing of what it holds.
-    expect(cardRows({ ...empty, activity: { label: "Activity", open: false } })[2]).toEqual({ kind: "activity", empty: null });
   });
 
   it("keys a row by what it shows, never its place: a new comment leaves every other key as it was", () => {
@@ -67,7 +64,7 @@ describe("cardRows — the open task as rows of one list", () => {
     const kinds: CardRow[] = [
       { kind: "story" },
       { kind: "comments", empty: null },
-      { kind: "activity", empty: null },
+      { kind: "activity" },
       { kind: "change", change: change("a") },
     ];
     for (const row of kinds) expect(cardRowEstimate(row)).toBeGreaterThan(0);

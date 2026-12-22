@@ -6,7 +6,8 @@
  * field under them stay put; everything between scrolls as one list, and
  * only what is in view is drawn.
  */
-import type { CommentItem, FeedChange, TaskDetailView } from "./taskDetailView";
+import type { FeedChange } from "./activity";
+import type { CommentItem, TaskDetailView } from "./taskDetailView";
 
 export type CardRow =
   /** The brief and the task's properties — one block, side by side when
@@ -15,22 +16,21 @@ export type CardRow =
   /** The comments' heading, and the word for none (null: some). */
   | { kind: "comments"; empty: string | null }
   | { kind: "comment"; comment: CommentItem }
-  /** The activity's toggle, and — opened with nothing in it — the word
-   * for none (null otherwise). */
-  | { kind: "activity"; empty: string | null }
+  /** The activity's toggle. It is never empty: a task was made. */
+  | { kind: "activity" }
   | { kind: "change"; change: FeedChange };
 
 /** The card's rows, in reading order: the story alone until the task's
  * details are read, the activity's changes only while it is open. */
 export function cardRows(
-  view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
+  view: Pick<TaskDetailView, "detailsRead" | "comments" | "commentsEmpty" | "changes" | "activity">,
 ): CardRow[] {
   if (!view.detailsRead) return [{ kind: "story" }];
   return [
     { kind: "story" },
     { kind: "comments", empty: view.commentsEmpty },
     ...view.comments.map((comment): CardRow => ({ kind: "comment", comment })),
-    { kind: "activity", empty: view.activity.open ? view.changesEmpty : null },
+    { kind: "activity" },
     ...(view.activity.open ? view.changes.map((change): CardRow => ({ kind: "change", change })) : []),
   ];
 }

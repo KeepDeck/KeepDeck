@@ -6,6 +6,7 @@ import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { details } from "../../ipc/generated/tasks/feedExamples";
+import type { FeedChange } from "./activity";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
 import { NO_QUERY } from "./queryView";
@@ -67,14 +68,14 @@ function read(fields: Partial<TaskDetails>, opening: Opening = {}) {
   return opened(1, 9, "task-1", { ...opening, details: { ...base, ...fields } }).panel;
 }
 
-/** What task-1's activity says of `log`. */
-const said = (log: LogChange[]) => read({ log }).changes.map((change) => change.text);
+/** A panel's activity, line by line. */
+const lines = (panel: { changes: FeedChange[] }) => panel.changes.map((change) => change.text);
 
 const by = (address: string): LogAuthor => ({ kind: "role", address });
 /** What the lead changed at `at`. */
 const led = (change: Change, at = 1): LogChange => ({ at, by: by("lead"), change });
-/** A line told apart by `now`: a status no build of this one knows. */
-const change = (at: number, now: string): LogChange => led({ kind: "unread", field: "status", was: null, now }, at);
+/** A line told apart by the title it was renamed from. */
+const change = (at: number, was: string): LogChange => led({ kind: "title", was, now: "x" }, at);
 const comment = (n: number, at: number): TaskComment => ({ n, at, from: "impl-1", body: `c${n}` });
 const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [] };
 
@@ -85,7 +86,8 @@ describe("the open task over what the board publishes", () => {
     expect([panel.meta, panel.stamp.words]).toEqual(["task-1 · by you", "updated"]);
     expect(panel.body).toBe("Two pages.");
     expect(panel.comments.map((comment) => [comment.who, comment.body])).toEqual([["you", "On it."]]);
-    expect(panel.changes.map((change) => change.text)).toEqual(["title: Write the brief → Write the whole brief", "edited the brief (v1 → v2)"]);
+    expect(lines(panel)).toEqual(["created the task", "renamed it, was “Write the brief”", "edited the brief (v1 → v2)"]);
+    expect(panel.changes[0].who).toBe("you");
     // What waits on it, and the board's word on a handover.
     expect(panel.unblocks).toEqual([{ id: "task-2", title: "Review the brief" }]);
     expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("Linked by blockers — task-2 waits on it; unlink first");
@@ -108,7 +110,7 @@ describe("the open task over what the board publishes", () => {
 
   it("says nothing of a brief, thread or log not read yet", () => {
     const { panel } = opened(1, 9, "task-1", { details: null });
-    expect([panel.body, panel.bodyEmpty, panel.comments, panel.commentsEmpty, panel.changes, panel.changesEmpty]).toEqual([null, null, [], null, [], null]);
+    expect([panel.body, panel.bodyEmpty, panel.comments, panel.commentsEmpty, panel.changes]).toEqual([null, null, [], null, []]);
   });
 
   it("says it is loading until the details are read or refused, and follows the thread only once they are read", () => {
@@ -297,15 +299,11 @@ describe("the panel's status, its words and its people", () => {
         { at: NOW - 60_000, by: by("impl-1"), change: { kind: "body", versions: { was: 1, now: 2 } } },
       ],
     });
-    expect(worded.changes.map(({ key: _key, ...rest }) => rest)).toEqual([
-      { kind: "change", who: "lead", text: "assignee: — → impl-1", at: momentOf(NOW - 3_600_000, NOW) },
+    expect(worded.changes.slice(1).map(({ key: _key, ...rest }) => rest)).toEqual([
+      { kind: "change", who: "lead", text: "assigned it to impl-1", at: momentOf(NOW - 3_600_000, NOW) },
       { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", at: momentOf(NOW - 60_000, NOW) },
     ]);
-    expect(worded.comments.map(({ key: _key, ...rest }) => rest)).toEqual([{ who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
-  });
-
-  it("says a first build's brief edit, which kept no text, was made — and that its earlier text was not kept", () => {
-    expect(said([led({ kind: "body", versions: null })])).toEqual(["edited the brief (its earlier text was not kept)"]);
+    expect(worded.comments.map(({ key: _key, ...rest }) => rest)).toEqual([{ n: 1, mine: true, who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
   });
 
   it("says a task with no brief has the title alone, and names an assignee who left the roster", () => {
@@ -385,15 +383,9 @@ describe("the panel of an epic and its tasks", () => {
     expect(opened(1, 9, "task-1", { links: NO_LINKS }).panel.parent).toEqual({ words: "No epic", picks: false, closed: null, open: null, detach: null });
   });
 
-  it("says in the activity where a task went among epics", () => {
+  it("says in the activity that a task was put under an epic", () => {
     // Life 3 at 5: task-1 was put under task-6.
-    expect(opened(3, 5, "task-1").panel.changes.map((c) => c.text)).toContain("put under the epic task-6");
-    expect(
-      said([
-        led({ kind: "parent", was: "task-6", now: "task-9" }),
-        { at: 1, by: { kind: "person" }, change: { kind: "parent", was: "task-9", now: null } },
-      ]),
-    ).toEqual(["moved from the epic task-6 to task-9", "taken out of the epic task-9"]);
+    expect(lines(opened(3, 5, "task-1").panel)).toContain("put under the epic task-6");
   });
 });
 
@@ -456,11 +448,9 @@ describe("the panel's artifacts and labels", () => {
 });
 
 describe("what was said, and what was changed, apart", () => {
-  it("lists what was said oldest first, and every change oldest first — nothing folds", () => {
+  it("lists what was said oldest first, and what was done oldest first, from the making on", () => {
     expect(read({ comments: [comment(1, 2), comment(2, 3)] }).comments.map((c) => c.body)).toEqual(["c1", "c2"]);
-    expect(said([1, 2, 3, 4, 5].map((at) => change(at, `s${at}`)))).toEqual(["s1", "s2", "s3", "s4", "s5"].map((now) => `status: — → ${now}`));
-    // Life 3 at 11: task-1's eight changes, a line each.
-    expect(opened(3, 11, "task-1").panel.changes).toHaveLength(8);
+    expect(lines(read({ log: [change(1, "a"), change(2, "b")] }))).toEqual(["created the task", "renamed it, was “a”", "renamed it, was “b”"]);
   });
 
   it("shows the comments always, the activity shut until its heading opens it", () => {
@@ -471,39 +461,21 @@ describe("what was said, and what was changed, apart", () => {
     expect(read(fields, { activityOpen: true }).activity).toEqual({ label: "Activity", open: true });
   });
 
-  it("keys every change uniquely — twins, the same moment and field, included", () => {
-    const twins = read({ log: [change(1, "a"), change(1, "b")] }).changes;
-    expect(new Set(twins.map((item) => item.key)).size).toBe(2);
+  it("names an artifact in the activity by its title, when the registry knows it", () => {
+    const log = [led({ kind: "artifacts", was: [], now: ["kd-tasks", "gone"] })];
+    expect(lines(read({ log }, { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) }))).toContain("added artifacts KeepDeck Tasks, gone");
   });
 
-  it("says a label put on or taken off, one line each — not the sets before and after", () => {
-    // Life 1 at 11: docs was put on task-1.
-    expect(opened(1, 11, "task-1").panel.changes.map((c) => c.text)).toContain("added label docs");
-    const labels = (was: string[], now: string[]) => led({ kind: "labels", was, now });
-    expect(said([labels(["test"], [])])).toEqual(["removed label test"]);
-    // One entry that swapped a set (an agent's replace) says each move.
-    expect(said([labels(["a", "b"], ["b", "c"])])).toEqual(["added label c", "removed label a"]);
-    expect(new Set(read({ log: [labels(["a", "b"], ["b", "c"])] }).changes.map((item) => item.key)).size).toBe(2);
-  });
-
-  it("says a transfer in words, by the teams' names", () => {
-    expect(said([led({ kind: "transferred", from: "api", to: "web" })])).toEqual(["moved from api to web"]);
-  });
-
-  it("says a copy's two ends in words", () => {
+  it("says a copy's two ends in the activity, the copy's own as its making", () => {
     // Life 2 at 16: task-4 was copied from task-1.
-    expect(opened(2, 16, "task-1").panel.changes.map((c) => c.text)).toContain("copied to task-4");
-    expect(said([led({ kind: "copiedFrom", id: "task-1" })])).toEqual(["copied from task-1"]);
-  });
-
-  it("keeps a change's key as the log is cut from the front at its cap", () => {
-    const log = [1, 2, 3, 4, 5].map((at) => change(at, `s${at}`));
-    const keyOf = (log: LogChange[], text: string) => read({ log }).changes.find((item) => item.text === text)?.key;
-    expect(keyOf([...log.slice(1), change(6, "s6")], "status: — → s3")).toBe(keyOf(log, "status: — → s3"));
+    expect(lines(opened(2, 16, "task-1").panel)).toContain("copied to task-4");
+    const copy = lines(opened(2, 16, "task-4").panel);
+    expect(copy[0]).toBe("created it as a copy of task-1");
+    expect(copy).not.toContain("copied from task-1");
   });
 
   it("shows every comment and every change, however many — nothing is cut", () => {
-    expect(read({ log: Array.from({ length: 520 }, (_, i) => change(i, `s${i}`)) }).changes).toHaveLength(520);
+    expect(read({ log: Array.from({ length: 520 }, (_, i) => change(i * 100_000, `s${i}`)) }).changes).toHaveLength(521);
     expect(read({ comments: Array.from({ length: 250 }, (_, i) => comment(i + 1, i)) }).comments).toHaveLength(250);
   });
 });

@@ -1527,9 +1527,10 @@
   background-color: var(--kd-seam-strong);
 }
 
+/* As a comment's author reads (.tasks__comment-who). */
 .tasks__log-who {
-  color: var(--kd-text-3);
-  font-family: var(--kd-font-mono);
+  color: var(--kd-text-2);
+  font-weight: 600;
 }
 
 .tasks__log-text {

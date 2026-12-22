@@ -1,0 +1,120 @@
+/**
+ * The open task's activity: what was done to it, oldest first, a sentence
+ * for each entry of its log, after the one that says who made it.
+ */
+import type { Change } from "../../ipc/generated/tasks/Change";
+import type { LogChange } from "../../ipc/generated/tasks/LogChange";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import { momentOf, type Moment } from "./moment";
+import { PRIORITY_LABEL, authorName, movedToWords, shownName } from "./words";
+
+/** One line of the activity. */
+export interface FeedChange {
+  kind: "change";
+  key: string;
+  who: string;
+  text: string;
+  at: Moment;
+}
+
+/** What a sentence names by something other than what the log holds. */
+export interface ChangeNames {
+  /** An attached artifact's title, or its slug when nothing knows it. */
+  artifact(slug: string): string;
+}
+
+/** The lines of `task`'s activity. A task made as a copy begins its log with
+ * the mark of it, at the moment it was made: one act, one line. */
+export function activityLines(
+  task: Pick<TaskHead, "author" | "created">,
+  log: readonly LogChange[],
+  names: ChangeNames,
+  person: string,
+  now: number,
+): FeedChange[] {
+  const first = log.length > 0 && log[0].at === task.created && log[0].change.kind === "copiedFrom" ? log[0].change : null;
+  const keyOf = changeKeys();
+  return [
+    {
+      kind: "change",
+      key: "created",
+      who: shownName(task.author, person),
+      text: first === null ? "created the task" : `created it as a copy of ${first.id}`,
+      at: momentOf(task.created, now),
+    },
+    ...(first === null ? log : log.slice(1)).map(
+      (entry): FeedChange => ({
+        kind: "change",
+        key: keyOf(entry),
+        who: authorName(entry.by),
+        text: changeWords(entry.change, names),
+        at: momentOf(entry.at, now),
+      }),
+    ),
+  ];
+}
+
+/** Keys for the entries of one log, asked in its order. A change's key is
+ * what it is — its moment and field, counted among its twins — never its
+ * place, so a line keeps its key whatever comes before it. */
+function changeKeys(): (entry: LogChange) => string {
+  const seen = new Map<string, number>();
+  return ({ at, change }) => {
+    const base = `change-${at}-${change.kind === "unread" ? change.field : change.kind}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return n === 0 ? base : `${base}-${n}`;
+  };
+}
+
+/** What one change says after its author's name. */
+export function changeWords(change: Change, names: ChangeNames): string {
+  switch (change.kind) {
+    case "status":
+      return movedToWords(change.now);
+    case "assignee":
+      return change.now === null ? "unassigned it" : `assigned it to ${change.now}`;
+    case "priority":
+      return `set the priority to ${PRIORITY_LABEL[change.now]}`;
+    case "title":
+      return `renamed it, was “${change.was}”`;
+    case "labels":
+      return setWords("label", change.was, change.now);
+    case "blockedBy":
+      return setWords("blocker", change.was, change.now);
+    case "artifacts":
+      return setWords("artifact", change.was, change.now, names.artifact);
+    case "body": {
+      // A brief edit from the first builds names no versions: its earlier
+      // text was never kept.
+      const { versions } = change;
+      return versions === null ? "edited the brief (its earlier text was not kept)" : `edited the brief (v${versions.was} → v${versions.now})`;
+    }
+    case "parent":
+      if (change.was === null) return `put under the epic ${change.now ?? "—"}`;
+      if (change.now === null) return `taken out of the epic ${change.was}`;
+      return `moved from the epic ${change.was} to ${change.now}`;
+    case "copiedFrom":
+      return `copied from ${change.id}`;
+    case "copiedTo":
+      return `copied to ${change.id}`;
+    case "transferred":
+      return `moved from ${change.from} to ${change.to}`;
+    case "unread":
+      // Values this build does not know: that something was done is all it
+      // can say.
+      return "changed the task";
+  }
+}
+
+/** What moved in a set of `noun`s — never the two sets side by side. With
+ * nothing put in or taken out, it is their order that changed. */
+function setWords(noun: string, was: readonly string[], now: readonly string[], named: (id: string) => string = (id) => id): string {
+  const moved = (verb: string, ids: readonly string[]) =>
+    ids.length === 0 ? [] : [`${verb} ${noun}${ids.length === 1 ? "" : "s"} ${ids.map(named).join(", ")}`];
+  const said = [
+    ...moved("added", now.filter((id) => !was.includes(id))),
+    ...moved("removed", was.filter((id) => !now.includes(id))),
+  ];
+  return said.length === 0 ? `reordered the ${noun}s` : said.join(", ");
+}

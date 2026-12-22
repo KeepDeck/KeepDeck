@@ -216,6 +216,12 @@ export function blockerLinkWords(links: { blockers: readonly string[]; dependant
   return [...links.blockers.map((id) => `it waits on ${id}`), ...links.dependants.map((id) => `${id} waits on it`)];
 }
 
+/** A move along the ladder, after whoever made it: "moved it to Review" —
+ * wherever one is told. */
+export function movedToWords(status: TaskStatus): string {
+  return `moved it to ${STATUS_LABEL[status]}`;
+}
+
 /** A status as it reads inside a sentence: "in progress". */
 export function statusInSentence(status: TaskStatus): string {
   return STATUS_LABEL[status].toLowerCase();

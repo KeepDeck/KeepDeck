@@ -429,7 +429,6 @@ export function TaskDetail({
                 <DisclosureChevron open={view.activity.open} />
               </button>
             </h4>
-            {row.empty && <p className="tasks__muted">{row.empty}</p>}
           </div>
         );
       case "change":
