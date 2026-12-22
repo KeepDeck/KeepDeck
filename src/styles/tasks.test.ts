@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { LIST_HEAD_ESTIMATE_PX } from "../presentation/tasks";
 import { appCss, readStyles, ruleBody } from "./testSupport";
 
@@ -241,6 +242,19 @@ describe("Tasks text never widens its box", () => {
     // And in the menu: an option longer than its list wraps, never cut — a field's list or a content-sized one at its limit.
     const option = ruleBody(readStyles("form.css"), ".dropdown__option");
     expect([option["white-space"], option["overflow-wrap"], option["text-overflow"]]).toEqual(["normal", "break-word", undefined]);
+  });
+});
+
+describe("a row's own controls", () => {
+  it("take no pointer while a row is dragged over them, and the row itself does", () => {
+    const row = '<div class="tasks__row"><span class="tasks__row-control"></span></div>';
+    const taken = (stage: string) => {
+      const host = mount(stage);
+      host.innerHTML = row;
+      return [".tasks__row", ".tasks__row-control"].map((selector) => getComputedStyle(present(host.querySelector(selector), selector)).pointerEvents === "none");
+    };
+    expect(taken("tasks")).toEqual([false, false]);
+    expect(taken("tasks tasks--dragging")).toEqual([false, true]);
   });
 });
 

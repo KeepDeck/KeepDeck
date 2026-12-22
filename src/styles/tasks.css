@@ -399,6 +399,12 @@
   flex: none;
 }
 
+/* A row carried over them: they take no pointer, so none opens its tip
+   over the list. The row under them still does, as the drop's place. */
+.tasks--dragging .tasks__row-control {
+  pointer-events: none;
+}
+
 /* The labels: as wide as their words while the row has the room. Past
    that they alone give way — each shrinks to one line and an ellipsis —
    and stay in their own box, never under the sign beside them. */
