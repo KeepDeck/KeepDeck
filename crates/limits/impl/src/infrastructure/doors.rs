@@ -15,7 +15,7 @@ use super::last_windows::{LastFile, LAST_FILE};
 use super::page::{Page, Told};
 use super::readings::{AlarmsHandler, ReadingsHandler};
 use super::wire::{AccountForm, ClaimForm};
-use super::{links, now, LimitPeaks, PeakForm};
+use super::{links, now, LimitPeaks, PeaksForm};
 use crate::domain::alarms;
 use crate::domain::port::{Calendar, JournalStore, LastStore, PeakStore};
 use crate::domain::readings::{self, Event};
@@ -127,7 +127,7 @@ impl Limits {
     }
 
     /// [`LimitPeaks::between`].
-    pub fn between(&self, from: &str, to: &str) -> Option<Vec<PeakForm>> {
+    pub fn between(&self, from: &str, to: &str) -> Option<PeaksForm> {
         self.peaks.between(from, to)
     }
 }

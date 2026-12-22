@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } fr
 import { join } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WindowPeak } from "../ipc/generated/limits/WindowPeak";
+import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
 import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
@@ -347,7 +347,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       };
       /** The agent's peaks over the days of `from` to `to`. */
       const peaks = async (from: number, to: number) =>
-        (await invoke<WindowPeak[] | null>("limits_peaks", { from: dayOf(from), to: dayOf(to) }))?.map(({ agent, windowMinutes, usedPct, at, coveredSince }) => ({ agent, windowMinutes, usedPct, at, coveredSince }));
+        (await invoke<LimitsPeaks | null>("limits_peaks", { from: dayOf(from), to: dayOf(to) }))?.peaks.map(({ agent, windowMinutes, usedPct, at, coveredSince }) => ({ agent, windowMinutes, usedPct, at, coveredSince }));
 
       const DAY = 24 * 3_600_000;
       /** Two readings of three days ago: a five-hour window's are kept for

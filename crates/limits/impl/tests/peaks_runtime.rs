@@ -10,7 +10,7 @@ use std::time::Duration;
 use keepdeck_calendar::Zone;
 use keepdeck_limits::domain::port::{Contents, Line, PeakStore, StoreError};
 use keepdeck_limits::infrastructure::file::{PeaksFile, PEAKS_FILE};
-use keepdeck_limits::infrastructure::LimitPeaks;
+use keepdeck_limits::infrastructure::{LimitPeaks, PeaksForm};
 use tempfile::TempDir;
 
 const HOUR: i64 = 3_600_000;
@@ -27,7 +27,7 @@ fn journal(readings: &[(i64, f64)]) -> Arc<Vec<String>> {
 }
 
 fn tops(peaks: &LimitPeaks, from: &str, to: &str) -> Vec<(f64, i64)> {
-    peaks.between(from, to).unwrap().iter().map(|top| (top.used_pct, top.covered_since)).collect()
+    peaks.between(from, to).unwrap().peaks.iter().map(|top| (top.used_pct, top.covered_since)).collect()
 }
 
 fn lines(home: &TempDir) -> usize {
@@ -197,5 +197,5 @@ async fn what_names_no_day_is_no_answer() {
     let peaks = start(&home, "UTC");
     assert_eq!(peaks.between("2026-02-30", "2026-03-01"), None);
     assert_eq!(peaks.between("monday", "2026-03-01"), None);
-    assert_eq!(peaks.between("2026-03-01", "2026-03-02"), Some(vec![]));
+    assert_eq!(peaks.between("2026-03-01", "2026-03-02"), Some(PeaksForm::default()));
 }

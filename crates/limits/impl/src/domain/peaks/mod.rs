@@ -175,6 +175,12 @@ impl State {
             .collect()
     }
 
+    /// Since when any window's readings are known. Days after it without a
+    /// peak had no reading; of days before it nothing is known.
+    pub fn known_since(&self) -> Option<i64> {
+        self.known.values().map(|known| known.since).min()
+    }
+
     /// The window `window`'s limit was filed under first. Where two moves
     /// lead to one window or from one, neither is followed; and where they
     /// lead back to `window`, none came first and each keeps its own name.

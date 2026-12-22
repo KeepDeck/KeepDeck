@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use keepdeck_fs::jsonl;
-use keepdeck_limits::infrastructure::{LimitPeaks, PeakForm};
+use keepdeck_limits::infrastructure::{LimitPeaks, PeaksForm};
 use tauri::State;
 
 const USAGE_REPORTS_FILE: &str = "usage-reports.jsonl";
@@ -65,6 +65,6 @@ pub fn usage_reports_compact(limits: State<LimitsState>, lines: Vec<String>) -> 
 /// reader's calendar named as "2026-12-22" and both included; null for what
 /// names no day.
 #[tauri::command]
-pub fn limits_peaks(limits: State<LimitsState>, from: String, to: String) -> Option<Vec<PeakForm>> {
-    limits.peaks.as_ref().map_or(Some(Vec::new()), |peaks| peaks.between(&from, &to))
+pub fn limits_peaks(limits: State<LimitsState>, from: String, to: String) -> Option<PeaksForm> {
+    limits.peaks.as_ref().map_or_else(|| Some(PeaksForm::default()), |peaks| peaks.between(&from, &to))
 }

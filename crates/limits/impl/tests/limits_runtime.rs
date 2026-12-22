@@ -95,7 +95,7 @@ async fn until(what: &str, holds: impl Fn() -> bool) {
 /// Since when the agent's peaks are known, asked over all the days there may
 /// be readings of.
 fn since(limits: &Limits, agent: &str) -> Option<i64> {
-    let peaks = limits.between("2000-01-01", "2100-01-01").unwrap();
+    let peaks = limits.between("2000-01-01", "2100-01-01").unwrap().peaks;
     peaks.iter().find(|peak| peak.window.agent == agent).map(|peak| peak.covered_since)
 }
 

@@ -63,6 +63,19 @@ pub struct PeakForm {
     pub covered_since: i64,
 }
 
+/// The limits' highest readings over the days asked for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "limits/", rename = "LimitsPeaks")]
+pub struct PeaksForm {
+    /// Only of limits read in those days.
+    pub peaks: Vec<PeakForm>,
+    /// Since when any limit's readings are known, null for none: days after
+    /// it without a peak had no reading, days before it are not known.
+    #[ts(type = "number | null")]
+    pub known_since: Option<i64>,
+}
+
 impl From<WindowPeak> for PeakForm {
     fn from(top: WindowPeak) -> PeakForm {
         PeakForm {
@@ -119,9 +132,13 @@ impl LimitPeaks {
 
     /// The peaks from `from` to `to`, both days included and named as
     /// "2026-12-22": [`State::between`]. None for what names no day.
-    pub fn between(&self, from: &str, to: &str) -> Option<Vec<PeakForm>> {
+    pub fn between(&self, from: &str, to: &str) -> Option<PeaksForm> {
         let (from, to) = (day_named(from)?, day_named(to)?);
-        let tops = self.machine.machine().state().borrow().value.between(from, to);
-        Some(tops.into_iter().map(PeakForm::from).collect())
+        let state = self.machine.machine().state();
+        let (tops, known_since) = {
+            let peaks = &state.borrow().value;
+            (peaks.between(from, to), peaks.known_since())
+        };
+        Some(PeaksForm { peaks: tops.into_iter().map(PeakForm::from).collect(), known_since })
     }
 }

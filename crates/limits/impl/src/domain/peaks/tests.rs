@@ -510,3 +510,11 @@ fn moves_in_a_ring_leave_each_meter_its_own_name() {
     run.send(Event::Handed { portion: 1, readings, moves, now: NOW });
     assert_eq!(told(&run), [(meter("a"), 40.0, 100), (meter("b"), 41.0, 200), (meter("c"), 42.0, 300)]);
 }
+
+#[test]
+fn a_week_without_a_reading_is_told_from_one_nothing_is_known_of() {
+    let mut run = Run::new();
+    assert_eq!(run.state.known_since(), None);
+    run.loaded(file(vec![covered(300), Line::Covered { window: window("codex"), since: 200 }]));
+    assert_eq!((run.state.between(day(21), day(27)), run.state.known_since()), (vec![], Some(200)));
+}
