@@ -1,0 +1,324 @@
+//! The ledger's part in what an older build counted twice: it is asked to
+//! look through a session, to take lines away, to keep them or to put them
+//! back. What a double count is, and what a decision changes, is
+//! [`super::super::repair`]'s.
+//!
+//! - EACH IS ONE OPERATION IN THE QUEUE, on the calls and buckets of one
+//!   moment. Nothing it goes by is older: a line is proven anew before it is
+//!   taken away.
+//! - A COPY OF THE STORE COMES FIRST, checked, and one is enough for all its
+//!   tries. Without one nothing is taken away.
+//! - WHERE ANOTHER BUILD WROTE IN BETWEEN it is worked out anew without
+//!   asking. After three tries in all nothing is done, and that is said.
+//! - A WRITE THAT LANDED UNHEARD is found by its decisions, and not repeated.
+//! - CALLS AND TOTALS OVER 90 DAYS OLD ARE THE PROOF, so they are kept until
+//!   every session named was looked through and nothing is left to decide. A
+//!   line that is decided can uncover another: its session is looked through
+//!   again first.
+
+use super::super::repair::decided::{apply, keep, left, undo, Correcting, NotNow, Offer, Outcome, Pick};
+use super::super::repair::listed::{listed, Listed};
+use super::super::repair::{check, sieve, Checked, Line, SessionFile, Stored};
+use super::*;
+use crate::domain::booking::SessionCall;
+
+/// How long until calls and totals that grew too old are looked for again.
+const FORGET_EVERY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+
+/// What is asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Job {
+    /// Which sessions may hold a double count: their files are to be read.
+    Suspects,
+    /// Look through one of them, by what its files say.
+    Check { session: Session, files: Vec<SessionFile> },
+    /// Take lines away. `files` are those of the sessions of the offered ones,
+    /// read anew.
+    Apply { picks: Vec<Pick>, files: BTreeMap<Session, Vec<SessionFile>> },
+    Keep(Vec<Offer>),
+    /// Put back what the decisions of these numbers took away.
+    Undo(Vec<i64>),
+}
+
+/// What is said to it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// From when a file is read again, unix ms.
+    ReadFrom(f64),
+    Suspects(Vec<Session>),
+    Checked,
+    Decided(Outcome),
+    NotNow(NotNow),
+}
+
+/// A job, and how far it got.
+#[derive(Clone, Debug)]
+pub(super) struct Asking {
+    ask: Ask,
+    job: Arc<Job>,
+    now: f64,
+    tries: u32,
+    copy: Option<String>,
+    /// What was decided and is to be written, or was, unheard.
+    written: Option<(Arc<Correcting>, Outcome)>,
+}
+
+/// A session that was named: what was found in it, once it was looked through.
+type Look = Option<Arc<Checked>>;
+
+#[derive(Clone, Debug)]
+pub(super) struct Repairs {
+    jobs: VecDeque<Asking>,
+    /// None before the sessions were named.
+    looks: Option<BTreeMap<Session, Look>>,
+    /// Those a line was decided in since they were looked through.
+    once_more: BTreeSet<Session>,
+    /// The latest the clock is known to have been.
+    today: f64,
+    /// Calls and totals from before this are to go.
+    forget: Option<f64>,
+    forgotten: f64,
+}
+
+impl Default for Repairs {
+    fn default() -> Repairs {
+        Repairs { jobs: VecDeque::new(), looks: None, once_more: BTreeSet::new(), today: f64::NEG_INFINITY, forget: None, forgotten: f64::NEG_INFINITY }
+    }
+}
+
+impl Repairs {
+    /// Every session named was looked through, and no line is undecided. One
+    /// that nothing can be proven of holds nothing up.
+    fn settled(&self) -> bool {
+        let settled = |look: &Look| look.as_ref().is_some_and(|checked| checked.lines.is_empty());
+        self.once_more.is_empty() && self.looks.as_ref().is_some_and(|looks| looks.values().all(settled))
+    }
+
+    pub(super) fn forget(&self) -> Option<f64> {
+        self.forget.filter(|_| self.settled())
+    }
+
+    pub(super) fn it_is(&mut self, now: f64) {
+        self.today = self.today.max(now);
+        let before = self.today - HORIZON_MS;
+        if self.settled() && before - self.forgotten >= FORGET_EVERY_MS {
+            self.forget = Some(before);
+        }
+    }
+
+    pub(super) fn forgot(&mut self, before: f64) {
+        self.forgotten = before;
+        self.forget = None;
+    }
+}
+
+impl State {
+    /// The double counts, to show; none before anything is loaded.
+    pub fn repairs(&self) -> Option<Listed> {
+        let looks = self.repairs.looks.as_ref();
+        let checked = looks.map(|looks| looks.iter().map(|(session, look)| (session.clone(), look.as_deref())).collect());
+        let listed = listed(self.contents.as_ref()?, checked.as_ref());
+        Some(Listed { checking: listed.checking || !self.repairs.once_more.is_empty(), ..listed })
+    }
+
+    pub(super) fn ask_repair(&mut self, ask: Ask, job: Arc<Job>, now: f64) {
+        self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None });
+    }
+
+    /// Nobody is left waiting for a store that takes no change.
+    pub(super) fn turn_repairs_away(&mut self) {
+        let why = match (&self.store, &self.limited, &self.trouble) {
+            (Store::Unusable { .. }, _, Some(trouble)) => NotNow::Trouble(trouble.clone()),
+            (Store::Ready { .. }, Some(_), _) => NotNow::Limited,
+            _ => return,
+        };
+        for asking in std::mem::take(&mut self.repairs.jobs) {
+            self.replies.push((asking.ask, Answer::NotNow(why.clone())));
+        }
+    }
+
+    /// The first step of the job that is next: the calls it goes by, each
+    /// session's from after an instant.
+    pub(super) fn next_repair(&self, contents: &Contents) -> Option<Step> {
+        let Asking { job, now, .. } = self.repairs.jobs.front()?;
+        let all = |session: &Session| (session.clone(), f64::NEG_INFINITY);
+        let of = match &**job {
+            Job::Suspects => {
+                let from = |suspects: &Vec<sieve::Suspect>| suspects.iter().map(|suspect| suspect.after).fold(f64::INFINITY, f64::min);
+                sieve::suspects(contents, *now).iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect()
+            }
+            Job::Check { session, .. } => BTreeMap::from([all(session)]),
+            Job::Apply { picks, .. } => {
+                let offered = picks.iter().filter_map(|pick| match pick {
+                    Pick::Offered(offer) => Some(all(&offer.session)),
+                    Pick::Decided { .. } => None,
+                });
+                offered.collect()
+            }
+            Job::Keep(_) | Job::Undo(_) => BTreeMap::new(),
+        };
+        Some(Step::Calls(Arc::new(of)))
+    }
+
+    /// The calls are here: the job is decided by them.
+    pub(super) fn heard_calls(&mut self, calls: &BTreeMap<Session, Vec<SessionCall>>) {
+        let Some(contents) = self.contents.clone() else { return };
+        let Some(asking) = self.repairs.jobs.pop_front() else { return };
+        let now = asking.now;
+        if asking.written.as_ref().is_some_and(|(written, _)| written.is_in(&contents)) {
+            return self.repaired(asking);
+        }
+        let look = |session: &Session, files: &[SessionFile]| {
+            let Some(held) = contents.held(session) else { return Checked::default() };
+            let calls = calls.get(session).map(Vec::as_slice).unwrap_or_default();
+            check(&Stored { session, held: &held, calls, left: &left(&contents, session) }, files, now)
+        };
+        let (correcting, outcome) = match &*asking.job {
+            Job::Suspects => {
+                let named = sieve::named(sieve::suspects(&contents, now), calls);
+                self.repairs.looks = Some(named.iter().map(|session| (session.clone(), None)).collect());
+                self.repairs.once_more.clear();
+                self.repairs.it_is(now);
+                return self.replies.push((asking.ask, Answer::Suspects(named.into_iter().collect())));
+            }
+            Job::Check { session, files } => {
+                self.looked_through(session, look(session, files));
+                self.repairs.it_is(now);
+                return self.replies.push((asking.ask, Answer::Checked));
+            }
+            Job::Apply { picks, files } => {
+                let sessions: BTreeSet<&Session> = picks.iter().filter_map(|pick| if let Pick::Offered(offer) = pick { Some(&offer.session) } else { None }).collect();
+                let files = |session: &Session| files.get(session).map(Vec::as_slice).unwrap_or_default();
+                let checked: BTreeMap<Session, Checked> = sessions.into_iter().map(|session| (session.clone(), look(session, files(session)))).collect();
+                let decided = apply(&contents, picks, &checked);
+                // Shown as they are now, whatever becomes of the change.
+                for (session, checked) in checked {
+                    self.looked_through(&session, checked);
+                }
+                decided
+            }
+            Job::Keep(offers) => {
+                let looks = &self.repairs.looks;
+                let offered = |session: &Session| -> &[Line] {
+                    let look = looks.as_ref().and_then(|looks| looks.get(session)?.as_deref());
+                    look.map(|checked| checked.lines.as_slice()).unwrap_or_default()
+                };
+                keep(&contents, offers, offered)
+            }
+            Job::Undo(ids) => undo(&contents, ids),
+        };
+        if correcting.corrections.is_empty() {
+            self.repairs.it_is(now);
+            return self.replies.push((asking.ask, Answer::Decided(outcome)));
+        }
+        let copies = asking.copy.is_none() && matches!(&*asking.job, Job::Apply { .. });
+        self.repairs.jobs.push_front(Asking { written: Some((Arc::new(correcting), outcome)), ..asking });
+        let step = if copies { Some(Step::Copy(CopyFor::Repair)) } else { self.correction(&contents) };
+        self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
+    }
+
+    /// Of a session that was named, or of one a line was chosen in.
+    fn looked_through(&mut self, session: &Session, checked: Checked) {
+        if let Some(looks) = &mut self.repairs.looks {
+            looks.insert(session.clone(), Some(Arc::new(checked)));
+            self.repairs.once_more.remove(session);
+        }
+    }
+
+    /// The write of the job under way.
+    fn correction(&self, contents: &Contents) -> Option<Step> {
+        let (written, _) = self.repairs.jobs.front()?.written.as_ref()?;
+        let write = Arc::new(Write::Correct(written.clone()));
+        Some(Step::Write { of: Origin::Repair, write, count_sum: self.sum(contents.counted()) })
+    }
+
+    pub(super) fn copied_for_a_repair(&mut self, kept: Result<String, NoBackup>) {
+        match kept {
+            Ok(name) => {
+                if let Some(asking) = self.repairs.jobs.front_mut() {
+                    asking.copy = Some(name);
+                }
+                // Nothing of ours came between, and whatever else did, the
+                // write notices.
+                let step = self.contents.as_ref().and_then(|contents| self.correction(contents));
+                self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
+            }
+            Err(why) => {
+                if let Some(asking) = self.repairs.jobs.pop_front() {
+                    self.replies.push((asking.ask, Answer::NotNow(NotNow::NoCopy(why))));
+                }
+            }
+        }
+    }
+
+    /// A step of the job under way did not succeed, as far as is known, and
+    /// the store is loaded again. `code` is what is said if that was its last
+    /// try.
+    pub(super) fn repair_failed(&mut self, code: TroubleCode) {
+        let Some(asking) = self.repairs.jobs.front_mut() else { return };
+        asking.tries += 1;
+        if asking.tries < TRIES {
+            return;
+        }
+        let ask = asking.ask;
+        self.repairs.jobs.pop_front();
+        self.replies.push((ask, Answer::NotNow(NotNow::Trouble(Trouble { code, why: String::new() }))));
+    }
+
+    /// The write of the job under way landed.
+    pub(super) fn repair_landed(&mut self) {
+        if let Some(asking) = self.repairs.jobs.pop_front() {
+            self.repaired(asking);
+        }
+    }
+
+    fn repaired(&mut self, Asking { ask, written, copy, now, .. }: Asking) {
+        let Some((written, outcome)) = written else { return };
+        for correction in written.corrections.values() {
+            let look = self.repairs.looks.as_mut().and_then(|looks| looks.get_mut(&correction.session)?.as_mut());
+            if let Some(checked) = look.filter(|checked| checked.lines.contains(&correction.line)) {
+                Arc::make_mut(checked).lines.retain(|line| *line != correction.line);
+                self.repairs.once_more.insert(correction.session.clone());
+            }
+        }
+        self.repairs.it_is(now);
+        self.replies.push((ask, Answer::Decided(Outcome { copy, ..outcome })));
+    }
+}
+
+impl Contents {
+    /// As the decisions leave it.
+    pub(super) fn correct(&mut self, correcting: &Correcting) {
+        for ((session, slot), tokens) in &correcting.buckets {
+            let spent = self.sessions.get_mut(session).map(Arc::make_mut);
+            if let Some(bucket) = spent.and_then(|spent| spent.buckets.get_mut(slot)) {
+                bucket.tokens = tokens.clone();
+            }
+        }
+        for (session, model) in &correcting.anew {
+            let Some(spent) = self.sessions.get_mut(session).map(Arc::make_mut) else { continue };
+            for account in spent.accounts.values_mut().filter(|account| account.model.as_ref() == Some(model)) {
+                account.amounts = None;
+            }
+        }
+        self.corrections.extend(correcting.corrections.iter().map(|(id, correction)| (*id, correction.clone())));
+    }
+
+    /// Without the calls and totals from before then. An account goes on
+    /// without its total, but for one the store has nothing else of.
+    pub(super) fn forget(&mut self, before: f64) {
+        for spent in self.sessions.values_mut() {
+            let is_old = |account: &Account| account.last.as_ref().is_some_and(|last| last.at < before);
+            let newest_is_old = spent.newest_call.is_some_and(|newest| newest < before);
+            if !newest_is_old && !spent.accounts.values().any(is_old) {
+                continue;
+            }
+            let spent = Arc::make_mut(spent);
+            spent.newest_call = spent.newest_call.filter(|_| !newest_is_old);
+            spent.accounts.retain(|_, account| !is_old(account) || account.model.is_some());
+            for account in spent.accounts.values_mut().filter(|account| is_old(account)) {
+                account.last = None;
+            }
+        }
+    }
+}

@@ -37,9 +37,12 @@
 //! - WHERE THE STORE COULD NOT BE BROUGHT TO THIS BUILD, accounts change in
 //!   memory only. Every batch then takes the sum away, so that the next start
 //!   works them out anew.
+//! - WHAT AN OLDER BUILD COUNTED TWICE leaves the figures only as the user
+//!   decides, in the queue like everything else: see [`repairs`].
 
 #[cfg(test)]
 pub(crate) mod disk;
+pub mod repairs;
 #[cfg(test)]
 mod tests;
 
@@ -48,15 +51,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::{to, Next, Owed};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::booking::account::{Account, Amounts};
-use super::booking::{decide, Batch, Changes, Facts, Held, Needs, Since, HORIZON_MS};
+use super::booking::{decide, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
 use super::key::Key;
 use super::model::Place;
 use super::places::teams::{filling, Filling, KnownTeams};
 use super::pricing::{Journal, PriceRow};
+use super::repair::decided::{Correcting, Correction};
+use self::repairs::{Answer, Job, Repairs};
 
 /// How long a read of facts or a write may take before its answer is given up
 /// on.
@@ -94,7 +101,8 @@ fn pause(troubles: u32) -> Duration {
 }
 
 /// A conversation of one agent.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageSession")]
 pub struct Session {
     pub agent: String,
     pub id: String,
@@ -155,6 +163,8 @@ pub struct Contents {
     pub held_back: u64,
     /// Old usage has all the teams it will ever get.
     pub teams_filled: bool,
+    /// What was decided of double counts, by its number.
+    pub corrections: BTreeMap<i64, Correction>,
 }
 
 impl Contents {
@@ -295,6 +305,10 @@ pub enum Write {
     /// Old usage gets its teams: each bucket's place alone changes, and only
     /// one that names no team.
     Teams(Arc<Filling>),
+    /// What the user decided of double counts, and what that changes.
+    Correct(Arc<Correcting>),
+    /// The calls and totals from before this instant go.
+    Forget { before: f64 },
 }
 
 /// A batch, decided: the changes, and each bucket they touch as it is then.
@@ -316,9 +330,10 @@ enum Chore {
     Prices,
     Prune,
     Teams,
+    Forget,
 }
 
-const CHORES: [Chore; 6] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune, Chore::Teams];
+const CHORES: [Chore; 7] = [Chore::Recount, Chore::SetBucketsAside, Chore::Seen, Chore::Prices, Chore::Prune, Chore::Teams, Chore::Forget];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Store {
@@ -384,14 +399,27 @@ enum Step {
     Facts { number: u64, session: Session, needs: Arc<Needs> },
     /// A batch's write, or a chore's.
     Write { of: Origin, write: Arc<Write>, count_sum: CountSum },
-    /// A copy of the store is seen to, before old usage gets its teams.
-    Copy,
+    /// A copy of the store is seen to, before it is changed.
+    Copy(CopyFor),
+    /// The calls of these sessions, each one's from after an instant.
+    Calls(Arc<BTreeMap<Session, f64>>),
+}
+
+/// What a copy of the store is made before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyFor {
+    /// Old usage gets its teams: any copy from before a change of ours will do.
+    Teams,
+    /// Double counts are taken away: it holds all that is booked by now.
+    Repair,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Origin {
     Batch(u64),
     Chore(Chore),
+    /// The first job of the repairs.
+    Repair,
 }
 
 #[derive(Clone, Debug)]
@@ -433,6 +461,9 @@ pub struct State {
     troubles: u32,
     /// How often in a row a write was refused.
     refusals: u32,
+    repairs: Repairs,
+    /// Not said yet.
+    replies: Vec<(Ask, Answer)>,
     /// The next ticket or number; never used twice.
     next: u64,
 }
@@ -459,6 +490,8 @@ impl Default for State {
             trouble: None,
             troubles: 0,
             refusals: 0,
+            repairs: Repairs::default(),
+            replies: Vec::new(),
             next: 1,
         }
     }
@@ -514,8 +547,12 @@ pub enum Event {
     /// The deck and its session journal were read: this is what they know of
     /// teams.
     TeamsKnown(Box<KnownTeams>),
-    /// There is a good copy of the store, or none can be made.
-    Copied { ticket: u64, kept: Result<(), NoBackup> },
+    /// There is a good copy of the store, of this name, or none can be made.
+    Copied { ticket: u64, kept: Result<String, NoBackup> },
+    /// Something about double counts is asked for, at `now`.
+    Repair { ask: Ask, job: Arc<Job>, now: f64 },
+    /// The calls that were asked for.
+    Calls { ticket: u64, calls: BTreeMap<Session, Vec<SessionCall>> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -531,11 +568,13 @@ pub enum Effect {
     ReadFacts { ticket: u64, session: Session, needs: Arc<Needs> },
     /// Write it if the store is still at `mark`.
     Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: CountSum },
-    /// See that there is a copy of the store as an older build had it, or make
-    /// one and check it. Answered whatever happens, as a load is.
-    KeepCopy { ticket: u64 },
-    /// The answer to [`Event::ReadAgain`], unix ms.
-    ReadFrom { ask: Ask, at: f64 },
+    /// See that there is such a copy of the store, or make one and check it.
+    /// Answered whatever happens, as a load is.
+    KeepCopy { ticket: u64, before: CopyFor },
+    /// Read each session's calls from after its instant.
+    ReadCalls { ticket: u64, of: Arc<BTreeMap<Session, f64>> },
+    /// The answer to [`Event::ReadAgain`], or to [`Event::Repair`].
+    Reply { ask: Ask, reply: Answer },
 }
 
 impl State {
@@ -639,6 +678,7 @@ impl State {
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Prune => self.prune.map(|before| Write::Prune { before }),
             Chore::Teams => self.filling.clone().map(Write::Teams),
+            Chore::Forget => self.repairs.forget().map(|before| Write::Forget { before }),
         }
     }
 
@@ -662,7 +702,7 @@ impl State {
             }
             if let Some(write) = self.chore(chore, contents) {
                 if matches!(&write, Write::Teams(filling) if !filling.teams.is_empty() && !self.copied) {
-                    return Some(Step::Copy);
+                    return Some(Step::Copy(CopyFor::Teams));
                 }
                 let count_sum = match write {
                     Write::Recount => CountSum::Set(contents.counted()),
@@ -673,6 +713,9 @@ impl State {
                 };
                 return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum });
             }
+        }
+        if let Some(step) = self.next_repair(contents) {
+            return Some(step);
         }
         // The later batches of a session wait behind one that waits: each is
         // decided on what the ones before it left.
@@ -704,6 +747,7 @@ impl State {
     /// is loaded, or cannot be.
     fn go_on(mut self) -> Next<State, Effect> {
         let mut effects = Vec::new();
+        self.turn_repairs_away();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
                 self.flight = Some(Flight { ticket: self.ticket(), step });
@@ -715,9 +759,10 @@ impl State {
         }
         if matches!(self.store, Store::Ready { .. } | Store::Unusable { .. }) {
             for asked in std::mem::take(&mut self.asked) {
-                effects.push(Effect::ReadFrom { ask: asked.ask, at: self.read_from(&asked) });
+                effects.push(Effect::Reply { ask: asked.ask, reply: Answer::ReadFrom(self.read_from(&asked)) });
             }
         }
+        effects.extend(std::mem::take(&mut self.replies).into_iter().map(|(ask, reply)| Effect::Reply { ask, reply }));
         effects.into_iter().fold(to(self), Next::run)
     }
 
@@ -784,6 +829,7 @@ impl State {
             Origin::Chore(chore) => {
                 self.turns.remove(&chore);
             }
+            Origin::Repair => {}
         }
         let Some(contents) = &mut self.contents else { return };
         contents.count_sum = match count_sum {
@@ -808,6 +854,7 @@ impl State {
                 if before > self.pruned {
                     self.prune = Some(before);
                 }
+                self.repairs.it_is(booking.captured_at);
             }
             Write::SetBatchAside(_) => contents.held_back += 1,
             Write::SetBucketsAside(slots) => {
@@ -841,6 +888,14 @@ impl State {
                 self.known = None;
                 self.filling = None;
             }
+            Write::Correct(correcting) => {
+                contents.correct(correcting);
+                self.repair_landed();
+            }
+            Write::Forget { before } => {
+                contents.forget(*before);
+                self.repairs.forgot(*before);
+            }
         }
     }
 
@@ -872,8 +927,9 @@ impl State {
                 return;
             }
             Step::Write { of: Origin::Batch(number), .. } | Step::Facts { number, .. } => number,
+            Step::Write { of: Origin::Repair, .. } | Step::Calls(_) => return self.repair_failed(TroubleCode::Refused),
             // It says itself how it ended.
-            Step::Copy => return,
+            Step::Copy(_) => return,
         };
         for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
             waiting.turn = waiting.turn.after_failure(wrote, may_go_aside, ticket);
@@ -933,7 +989,10 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::Refused { ticket } => {
-            if next.ended(ticket).is_some() {
+            if let Some(step) = next.ended(ticket) {
+                if matches!(step, Step::Write { of: Origin::Repair, .. }) {
+                    next.repair_failed(TroubleCode::Busy);
+                }
                 next.refusals += 1;
                 match next.refusals < TRIES {
                     true => next.load(),
@@ -980,12 +1039,19 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::Copied { ticket, kept } => {
-            if let Some(Step::Copy) = next.ended(ticket) {
-                match kept {
-                    Ok(()) => next.copied = true,
+            if let Some(Step::Copy(before)) = next.ended(ticket) {
+                match (before, kept) {
+                    (CopyFor::Teams, Ok(_)) => next.copied = true,
                     // The next start tries again.
-                    Err(_) => (next.known, next.filling) = (None, None),
+                    (CopyFor::Teams, Err(_)) => (next.known, next.filling) = (None, None),
+                    (CopyFor::Repair, kept) => next.copied_for_a_repair(kept),
                 }
+            }
+        }
+        Event::Repair { ask, job, now } => next.ask_repair(ask, job, now),
+        Event::Calls { ticket, calls } => {
+            if let Some(Step::Calls(_)) = next.ended(ticket) {
+                next.heard_calls(&calls);
             }
         }
         // Answers and timers of a ticket that is over.
@@ -1012,7 +1078,8 @@ fn at_the_store(state: &State) -> Owed<Effect, Event> {
         Store::Ready { mark } => {
             let Some(Flight { ticket, step }) = &state.flight else { return Owed::nothing() };
             let effect = match step {
-                Step::Copy => return Owed::nothing().run(Effect::KeepCopy { ticket: *ticket }),
+                Step::Copy(before) => return Owed::nothing().run(Effect::KeepCopy { ticket: *ticket, before: *before }),
+                Step::Calls(of) => Effect::ReadCalls { ticket: *ticket, of: of.clone() },
                 Step::Facts { session, needs, .. } => Effect::ReadFacts { ticket: *ticket, session: session.clone(), needs: needs.clone() },
                 Step::Write { write, count_sum, .. } => Effect::Write { ticket: *ticket, mark: *mark, write: write.clone(), count_sum: *count_sum },
             };

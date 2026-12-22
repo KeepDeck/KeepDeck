@@ -19,7 +19,8 @@ use keepdeck_sqlite::{Error, Result};
 use super::store::Store;
 use super::{schema, trouble, LOG};
 use crate::domain::catalogue;
-use crate::domain::ledger::{Ask, Effect, Event, NoBackup, Trouble, TroubleCode};
+use crate::domain::ledger::repairs::Answer;
+use crate::domain::ledger::{Ask, CopyFor, Effect, Event, NoBackup, Trouble, TroubleCode};
 use crate::infrastructure::now;
 
 /// How long preparing or loading may go unmentioned. A large store may take
@@ -28,7 +29,7 @@ const NOTICED: Duration = Duration::from_secs(60);
 
 pub struct Handler {
     held: Arc<Mutex<Held>>,
-    replies: PendingReplies<Ask, f64>,
+    replies: PendingReplies<Ask, Answer>,
 }
 
 /// The store's one connection.
@@ -84,7 +85,7 @@ impl Held {
 }
 
 impl Handler {
-    pub fn new(path: PathBuf, replies: PendingReplies<Ask, f64>) -> Handler {
+    pub fn new(path: PathBuf, replies: PendingReplies<Ask, Answer>) -> Handler {
         Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), replies }
     }
 
@@ -151,18 +152,27 @@ impl Effects<Effect, Event> for Handler {
                     }
                 });
             }
-            Effect::KeepCopy { ticket } => {
+            Effect::ReadCalls { ticket, of } => {
+                self.spawn(events, None, Event::Failed { ticket, store: None }, move |held| match held.on_store(|store| store.calls(&of)) {
+                    Ok(calls) => Event::Calls { ticket, calls },
+                    Err(error) => held.failed(ticket, error),
+                });
+            }
+            Effect::KeepCopy { ticket, before } => {
                 let died = NoBackup::Refused { why: "the work died".into() };
                 self.spawn(events, Some("copying"), Event::Copied { ticket, kept: Err(died) }, move |held| {
-                    let kept = schema::see_to_a_copy(&held.path);
+                    let kept = match before {
+                        CopyFor::Teams => schema::see_to_a_copy(&held.path),
+                        CopyFor::Repair => schema::copy_before_a_repair(&held.path),
+                    };
                     if let Err(why) = &kept {
-                        log::warn!(target: LOG, "there is no good copy of the store, so old usage gets no teams in this run: {why:?}");
+                        log::warn!(target: LOG, "there is no good copy of the store, so it is not changed ({before:?}): {why:?}");
                     }
                     Event::Copied { ticket, kept }
                 });
             }
-            Effect::ReadFrom { ask, at } => {
-                self.replies.complete(ask, at);
+            Effect::Reply { ask, reply } => {
+                self.replies.complete(ask, reply);
             }
         }
     }

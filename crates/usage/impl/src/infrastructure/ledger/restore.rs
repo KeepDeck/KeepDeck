@@ -18,7 +18,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::schema::{is_from_before_a_change, kept_beside, SCHEMA_VERSION};
+use super::schema::{is_from_before_a_change, is_from_before_a_repair, kept_beside, SCHEMA_VERSION};
 use super::store::has_table;
 use super::{LOG, STORE_FILE};
 use crate::domain::restore::{way, Way};
@@ -81,6 +81,8 @@ pub struct Backup {
 #[ts(export, export_to = "usage/", rename = "UsageBackupKind")]
 pub enum BackupKind {
     BeforeUpdate,
+    /// Before double counts were taken out.
+    BeforeRepair,
     ReplacedByRestore,
 }
 
@@ -178,6 +180,9 @@ pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
 fn kind_of(store: &Path, name: &str) -> Option<BackupKind> {
     if is_from_before_a_change(store, name) {
         return Some(BackupKind::BeforeUpdate);
+    }
+    if is_from_before_a_repair(store, name) {
+        return Some(BackupKind::BeforeRepair);
     }
     let replaced = format!("{STORE_FILE}.{ASIDE}.");
     name.starts_with(&replaced).then_some(BackupKind::ReplacedByRestore)

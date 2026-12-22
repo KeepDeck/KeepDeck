@@ -1,135 +1,16 @@
 //! What release 0.38.9 counted twice, on stores its own code made, and what
-//! is not offered because file and store do not prove it. Minutes are those
-//! after nine, when the deck first saw the session and its count began.
-//!
-//! In most histories a total of 100 stands at minute 20. The next process
-//! makes the call `b` at 40, then the old total is read again beside it, and
-//! the total at 60 books `b` once more.
+//! is not offered because file and store do not prove it.
 
 mod support;
 
 use keepdeck_usage::domain::booking::{Kept, SessionCall};
-use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
-use keepdeck_usage::domain::repair::{check, Checked, FileRow, FileStart, FileTotal, Left, SessionFile, Stored, Why};
-use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
+use keepdeck_usage::domain::repair::{check, Checked, FileRow, FileTotal, Left, SessionFile, Stored, Why};
+use keepdeck_usage::model::{CallTokens, TokenCounts};
 use keepdeck_usage::UsageCall;
+use support::claude_file::*;
 use support::files::*;
 use support::session;
-
-/// When everything is read and checked.
-const EVENING: f64 = TODAY + 23.0 * HOUR;
-
-fn minute(minute: f64) -> f64 {
-    NINE + minute * MINUTE
-}
-
-/// By the minute it begins.
-fn quarter(begins: i64) -> i64 {
-    (NINE / BUCKET_MS) as i64 + begins / 15
-}
-
-fn output(output: f64) -> CallTokens {
-    CallTokens { output, ..CallTokens::default() }
-}
-
-fn call(id: &str, at: f64, spent: f64) -> UsageCall {
-    support::call(id, minute(at), output(spent))
-}
-
-fn total_of(began: f64, at: f64, tokens: CallTokens) -> UsageCall {
-    UsageCall { tally: Some(Tally { began }), ..support::call(&format!("{began}:opus"), minute(at), tokens) }
-}
-
-fn total(at: f64, held: f64) -> UsageCall {
-    total_of(NINE, at, output(held))
-}
-
-/// A line of claude's file, by its minute.
-#[derive(Clone)]
-enum Line {
-    Start(&'static str, f64),
-    /// A message.
-    Said(f64),
-    /// Any other line with a date.
-    Dated(f64),
-    /// What the count held of each model, and how many minutes its processes
-    /// ran by then.
-    Total(Vec<CallTokens>, f64),
-}
-
-use Line::{Dated, Said, Start};
-
-#[allow(non_snake_case)] // It stands among the other lines.
-fn Total(held: f64, ran: f64) -> Line {
-    Line::Total(vec![output(held)], ran)
-}
-
-impl Line {
-    fn date(&self) -> Option<f64> {
-        match self {
-            Start(_, at) | Said(at) | Dated(at) => Some(minute(*at)),
-            Line::Total(..) => None,
-        }
-    }
-}
-
-fn file_of(began: f64, lines: &[Line]) -> SessionFile {
-    let row = |(n, line): (usize, &Line)| match line {
-        Said(_) | Dated(_) => None,
-        Start(name, at) => Some(FileRow::Start(FileStart { at: Some(minute(*at)), name: (*name).into() })),
-        Line::Total(held, ran) => {
-            // A message is no date to book by.
-            let booked_at = lines[..n].iter().rev().filter(|line| !matches!(line, Said(_))).find_map(Line::date).unwrap();
-            Some(FileRow::Total(FileTotal {
-                began,
-                counts: held.iter().map(|held| UsageCall { at: booked_at, ..total_of(began, 0.0, *held) }).collect(),
-                behind: lines[..n].iter().rev().find_map(Line::date),
-                next: lines[n..].iter().find_map(Line::date),
-                running: Some(ran * MINUTE),
-            }))
-        }
-    };
-    SessionFile { rows: lines.iter().enumerate().filter_map(row).collect() }
-}
-
-fn file(lines: &[Line]) -> SessionFile {
-    file_of(NINE, lines)
-}
-
-/// The file of the usual history.
-fn usual() -> Vec<Line> {
-    vec![
-        Start("startup", 0.0),
-        Said(10.0),
-        Dated(20.0),
-        Total(100.0, 20.0),
-        Start("resume", 30.0),
-        Said(40.0),
-        Dated(60.0),
-        Total(170.0, 50.0),
-        Start("resume", 65.0),
-    ]
-}
-
-/// What 0.38.9 is handed of it.
-fn usual_batches() -> Vec<Vec<UsageCall>> {
-    vec![first_total(), vec![call("b", 40.0, 30.0), total(20.0, 100.0)], vec![total(60.0, 170.0)]]
-}
-
-fn first_total() -> Vec<UsageCall> {
-    vec![call("a", 10.0, 100.0), total(20.0, 100.0)]
-}
-
-/// A store of 0.38.9 that booked the batches, each after a start of its own.
-fn booked(batches: Vec<Vec<UsageCall>>) -> Files {
-    let files = Files::new();
-    files.older(NINE - DAY, Vec::new());
-    for batch in batches {
-        files.older(EVENING, vec![("s", batch)]);
-    }
-    files
-}
 
 fn calls_of(files: &Files, id: &str) -> Vec<SessionCall> {
     let conn = files.sql();
@@ -283,33 +164,15 @@ async fn a_call_before_the_start_was_a_lost_process() {
     assert_eq!(refused(&checked(&files, &told).await), [Why::CallBeforeStart]);
 }
 
-/// The killed process made the call at 31. The next one's start is in no row:
-/// it began at 40, made the later calls, and left at 60, ten minutes after its
-/// last row.
-fn lost_and_followed(held: f64) -> Vec<Line> {
-    vec![
-        Start("startup", 0.0),
-        Said(10.0),
-        Dated(20.0),
-        Total(100.0, 20.0),
-        Start("resume", 30.0),
-        Said(31.0),
-        Said(45.0),
-        Dated(50.0),
-        Total(held, 40.0),
-        Start("resume", 61.0),
-    ]
-}
-
 #[tokio::test(start_paused = true)]
 async fn what_a_lost_process_may_have_made_stays() {
-    let files = booked(vec![first_total(), vec![call("b", 31.0, 30.0), call("c", 45.0, 20.0), total(20.0, 100.0)], vec![total(50.0, 160.0)]]);
+    let (files, told) = a_lost_process();
     assert_eq!(files.booked("s"), 210.0, "190 were spent");
-    let found = checked(&files, &lost_and_followed(160.0)).await;
+    let found = checked(&files, &told).await;
     assert_eq!(lines(&found), [(45, 20.0)]);
     assert_eq!((found.lines[0].run.first_at, found.lines[0].run.calls), (minute(45.0), 1));
     // Once it was applied the other 30 are the whole excess.
-    let after = checked_of(&files, "s", &[file(&lost_and_followed(160.0))], &[opus(quarter(45), 20.0)], EVENING).await;
+    let after = checked_of(&files, "s", &[file(&told)], &[opus(quarter(45), 20.0)], EVENING).await;
     assert_eq!(refused(&after), [Why::MayBeLost]);
 }
 
@@ -631,19 +494,6 @@ fn two_in_one_quarter_hour() -> (Files, Vec<Line>) {
     (files, told)
 }
 
-fn two_side_by_side() -> (Files, Vec<Line>) {
-    let files = booked(vec![
-        first_total(),
-        vec![call("b", 35.0, 30.0), total(20.0, 100.0)],
-        vec![total(61.0, 170.0)],
-        vec![call("d", 66.0, 20.0), total(61.0, 170.0)],
-        vec![total(70.0, 200.0)],
-    ]);
-    let mut told = usual();
-    told.splice(5.., [Said(35.0), Dated(61.0), Total(170.0, 51.0), Start("resume", 63.0), Said(66.0), Dated(70.0), Total(200.0, 58.0), Dated(71.0)]);
-    (files, told)
-}
-
 #[tokio::test(start_paused = true)]
 async fn an_excess_that_is_no_one_run_is_not_offered() {
     let (files, told) = two_in_one_quarter_hour();
@@ -789,11 +639,48 @@ async fn a_total_is_judged_beside_those_of_other_counts() {
     assert_eq!((lines(&found), found.refused[0].why), (vec![(60, 30.0)], Why::NotOneStart), "the start of the other count is before its interval");
 }
 
+/// Between the two a process of another count spent 5, which the later total
+/// of the first does not hold: it grew by less than all calls since.
+#[tokio::test(start_paused = true)]
+async fn a_total_is_set_against_the_last_one_of_its_own_count() {
+    let other = |held: f64| total_of(minute(25.0), 45.0, output(held));
+    let files = booked(vec![
+        first_total(),
+        vec![call("e", 35.0, 5.0), other(5.0)],
+        vec![call("b", 55.0, 70.0), total(20.0, 100.0)],
+        vec![total(60.0, 170.0)],
+    ]);
+    assert_eq!(files.booked("s"), 245.0, "175 were spent");
+    let mut told = file(&[
+        Start("startup", 0.0),
+        Said(10.0),
+        Dated(20.0),
+        Total(100.0, 20.0),
+        Start("startup", 25.0),
+        Said(35.0),
+        Dated(45.0),
+        Total(5.0, 20.0),
+        Start("resume", 48.0),
+        Said(55.0),
+        Dated(60.0),
+        Total(170.0, 32.0),
+        Start("resume", 65.0),
+    ]);
+    let mut totals = told.rows.iter_mut().filter_map(|row| if let FileRow::Total(total) = row { Some(total) } else { None });
+    let second = totals.nth(1).unwrap();
+    (second.began, second.counts) = (minute(25.0), vec![other(5.0)]);
+    assert_eq!(refused(&checked_of(&files, "s", &[told], &[], EVENING).await), [Why::GrewTooLittle]);
+}
+
 /// Which of the two an older build forgot nobody can say: they go together.
 #[tokio::test(start_paused = true)]
 async fn calls_of_one_moment_are_counted_twice_together() {
-    let files = booked(vec![first_total(), vec![call("b", 40.0, 20.0), call("c", 40.0, 10.0), total(20.0, 100.0)], vec![total(60.0, 170.0)]]);
-    let found = checked(&files, &usual()).await;
+    let of_a_moment = vec![call("b", 40.0, 15.0), call("c", 40.0, 15.0), total(20.0, 100.0)];
+    let files = booked(vec![first_total(), of_a_moment, vec![call("d", 41.0, 15.0)], vec![total(60.0, 175.0)]]);
+    assert_eq!(files.booked("s"), 205.0, "175 were spent");
+    let mut told = usual();
+    told[7] = Total(175.0, 50.0);
+    let found = checked(&files, &told).await;
     assert_eq!((lines(&found), found.lines[0].run.calls), (vec![(60, 30.0)], 2));
 }
 

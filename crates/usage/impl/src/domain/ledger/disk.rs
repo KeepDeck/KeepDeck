@@ -65,6 +65,7 @@ pub struct Disk {
     pub looked: Looked,
     pub pruned: Vec<f64>,
     pub teams_filled: bool,
+    pub corrections: BTreeMap<i64, Correction>,
     /// The sessions with a total that had the date of a call when its amounts
     /// were emptied: the next one then books nothing, a limit of the rule.
     pub waited: BTreeSet<Session>,
@@ -88,6 +89,7 @@ impl Default for Disk {
             looked: Looked::default(),
             pruned: Vec::new(),
             teams_filled: false,
+            corrections: BTreeMap::new(),
             waited: BTreeSet::new(),
         }
     }
@@ -114,6 +116,7 @@ impl Disk {
             totals_since: self.totals_since,
             per_model_since: None,
             teams_filled: self.teams_filled,
+            corrections: self.corrections.clone(),
             complete: true,
             held_back: self.aside.len() as u64 + self.rows_aside,
         }
@@ -144,6 +147,15 @@ impl Disk {
             }
         }
         facts
+    }
+
+    pub fn calls(&self, of: &BTreeMap<Session, f64>) -> BTreeMap<Session, Vec<SessionCall>> {
+        let known = |(key, call): (&Key, &Remembered)| SessionCall { key: *key, at: call.at, model: call.model.clone(), tokens: call.tokens.clone() };
+        let after = |(session, after): (&Session, &f64)| {
+            let calls = self.calls.iter().filter(|(_, call)| call.session == *session && call.at > *after);
+            (session.clone(), calls.map(known).collect())
+        };
+        of.iter().map(after).collect()
     }
 
     /// Whether the write landed.
@@ -194,6 +206,25 @@ impl Disk {
                     }
                 }
                 self.teams_filled |= filling.done;
+            }
+            Write::Correct(correcting) => {
+                for (at, tokens) in &correcting.buckets {
+                    self.buckets.get_mut(at).expect("it was there to be corrected").tokens = tokens.clone();
+                }
+                self.corrections.extend(correcting.corrections.clone());
+                for (session, account) in self.accounts.values_mut() {
+                    if account.model.as_ref().is_some_and(|model| correcting.anew.contains(&(session.clone(), model.clone()))) {
+                        account.amounts = None;
+                    }
+                }
+            }
+            Write::Forget { before } => {
+                self.calls.retain(|_, call| call.at >= *before);
+                for (_, account) in self.accounts.values_mut() {
+                    account.last = account.last.take().filter(|last| last.at >= *before);
+                }
+                // The older build kept nothing else of a count.
+                self.accounts.retain(|_, (_, account)| account.last.is_some() || account.model.is_some());
             }
         }
         true

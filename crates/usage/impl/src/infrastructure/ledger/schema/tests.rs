@@ -65,12 +65,28 @@ fn a_table_that_is_missing_is_added_and_the_others_keep_what_they_hold() {
     let path = path_in(&dir);
     let mut store = seen(&path);
     book(&mut store, vec![total(AT, 130.0)]);
-    store.conn.execute("DROP TABLE set_aside", []).unwrap();
+    store.conn.execute_batch("DROP TABLE set_aside; DROP TABLE correction;").unwrap();
+    let before = store.load().unwrap().1;
+    assert!(before.sessions[&session()].accounts.values().all(|account| account.amounts.is_some()));
     drop(store);
     let store = open(&path);
-    assert_eq!(missing(&store.conn), Ok(Vec::new()));
-    let accounts: i64 = store.conn.query_row("SELECT COUNT(*) FROM account", [], |r| r.get(0)).unwrap();
-    assert_eq!((accounts, output(&store.load().unwrap().1)), (1, 130.0));
+    assert_eq!((missing(&store.conn), copies(&dir)), (Ok(Vec::new()), vec!["usage.sqlite.v4.bak".into()]));
+    let now = store.load().unwrap().1;
+    assert_eq!((&now.sessions[&session()].accounts, output(&now)), (&before.sessions[&session()].accounts, 130.0));
+}
+
+/// It holds what this build changed, so it is none to go back to an older
+/// build with.
+#[test]
+fn a_copy_from_before_a_repair_is_none_from_before_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    let mut store = seen(&path);
+    assert_eq!(copy_before_a_repair(&path), Ok("usage.sqlite.before-repair.bak".into()));
+    assert_eq!(copy_before_a_repair(&path), Ok("usage.sqlite.before-repair.bak".into()), "it is the same still");
+    book(&mut store, vec![call("a", AT, 1.0)]);
+    assert_eq!(copy_before_a_repair(&path), Ok("usage.sqlite.before-repair.2.bak".into()));
+    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v4.bak".into()));
 }
 
 #[test]
@@ -174,13 +190,13 @@ fn a_copy_is_made_only_where_there_is_none_of_ours() {
     drop(seen(&path));
     // What a restore put aside is none.
     fs::write(dir.path().join("usage.sqlite.1.bak"), "put aside").unwrap();
-    assert_eq!(see_to_a_copy(&path), Ok(()));
+    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v4.bak".into()));
     let copy = dir.path().join("usage.sqlite.v4.bak");
     assert_eq!((copies(&dir), compare(&path, &copy)), (vec!["usage.sqlite.1.bak".into(), "usage.sqlite.v4.bak".into()], Ok(None)));
     // Any age will do, of an older schema too.
     fs::rename(&copy, dir.path().join("usage.sqlite.v3.bak")).unwrap();
     book(&mut open(&path), vec![call("a", AT, 1.0)]);
-    assert_eq!(see_to_a_copy(&path), Ok(()));
+    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v3.bak".into()));
     assert_eq!(copies(&dir), ["usage.sqlite.1.bak", "usage.sqlite.v3.bak"]);
 }
 

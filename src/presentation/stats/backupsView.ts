@@ -17,6 +17,8 @@ function kindWords(kind: UsageBackupKind): string {
   switch (kind) {
     case "beforeUpdate":
       return "before an update";
+    case "beforeRepair":
+      return "before a repair";
     case "replacedByRestore":
       return "replaced by a restore";
   }

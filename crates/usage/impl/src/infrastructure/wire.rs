@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::domain::ledger::{NoBackup, Status, Trouble, TroubleCode};
+use crate::domain::ledger::{NoBackup, Session, Status, Trouble, TroubleCode};
 use crate::domain::model::{LedgerRow, Place, UsageCall};
+use crate::domain::repair::decided::{NotDone, NotNow, Outcome, Pick};
+use crate::domain::repair::SessionFile;
 use crate::infrastructure::ledger::restore::BackupKind;
 use crate::infrastructure::LOG;
 
@@ -150,22 +152,94 @@ pub enum LimitedForm {
     Refused,
 }
 
-impl From<Status> for StatusForm {
-    fn from(status: Status) -> StatusForm {
-        let Status { loading, trouble, limited, waiting: _, delayed, held_back } = status;
-        let trouble = trouble.map(|Trouble { code, why }| match code {
+impl From<Trouble> for TroubleForm {
+    fn from(Trouble { code, why }: Trouble) -> TroubleForm {
+        match code {
             TroubleCode::Newer => TroubleForm::Newer,
             TroubleCode::Gone => TroubleForm::Gone { copies: why },
             TroubleCode::Full => TroubleForm::Full,
             TroubleCode::Busy => TroubleForm::Busy,
             TroubleCode::Refused => TroubleForm::Refused,
-        });
-        let limited = limited.map(|why| match why {
+        }
+    }
+}
+
+impl From<NoBackup> for LimitedForm {
+    fn from(why: NoBackup) -> LimitedForm {
+        match why {
             NoBackup::Space { needed, free } => LimitedForm::Space { needed, free },
             NoBackup::Unsound => LimitedForm::Unsound,
             NoBackup::Refused { .. } => LimitedForm::Refused,
-        });
-        StatusForm { loading, trouble, limited, delayed, held_back }
+        }
+    }
+}
+
+impl From<Status> for StatusForm {
+    fn from(status: Status) -> StatusForm {
+        let Status { loading, trouble, limited, waiting: _, delayed, held_back } = status;
+        StatusForm { loading, trouble: trouble.map(Into::into), limited: limited.map(Into::into), delayed, held_back }
+    }
+}
+
+/// The files of a session, read anew for the lines chosen in it.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageSessionFiles")]
+pub struct SessionFilesForm {
+    pub session: Session,
+    pub files: Vec<SessionFile>,
+}
+
+/// What became of a decision on double counts.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRepairOutcome")]
+pub enum RepairForm {
+    Decided {
+        /// The numbers of the lines that are as they were wanted.
+        #[ts(type = "Array<number>")]
+        done: Vec<i64>,
+        not_done: Vec<NotDoneForm>,
+        /// The copy of the history as it was before.
+        copy: Option<String>,
+    },
+    /// Nothing was changed.
+    NotNow { why: NotNowForm },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "usage/", rename = "UsageRepairLeft")]
+pub struct NotDoneForm {
+    pub pick: Pick,
+    pub why: NotDone,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "code", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRepairNotNow")]
+pub enum NotNowForm {
+    /// The store was left as it is: see its status.
+    Limited,
+    /// No copy of the history could be made first.
+    NoCopy { copy: LimitedForm },
+    Trouble { trouble: TroubleForm },
+    /// The ledger works no more until the app starts again.
+    Stopped,
+}
+
+impl From<Outcome> for RepairForm {
+    fn from(Outcome { done, not_done, copy }: Outcome) -> RepairForm {
+        RepairForm::Decided { done, not_done: not_done.into_iter().map(|(pick, why)| NotDoneForm { pick, why }).collect(), copy }
+    }
+}
+
+impl From<NotNow> for RepairForm {
+    fn from(why: NotNow) -> RepairForm {
+        let why = match why {
+            NotNow::Limited => NotNowForm::Limited,
+            NotNow::NoCopy(why) => NotNowForm::NoCopy { copy: why.into() },
+            NotNow::Trouble(trouble) => NotNowForm::Trouble { trouble: trouble.into() },
+        };
+        RepairForm::NotNow { why }
     }
 }
 

@@ -195,13 +195,14 @@ fn a_backup_is_as_old_as_its_file() {
 fn a_backup_says_how_it_came_to_be() {
     let dir = home();
     put(&dir, BACKUP).unwrap();
-    for name in ["usage.sqlite.v3.2.bak", "usage.sqlite.1.bak", "usage.sqlite.version-of-mine.bak"] {
+    for name in ["usage.sqlite.v3.2.bak", "usage.sqlite.before-repair.2.bak", "usage.sqlite.1.bak", "usage.sqlite.version-of-mine.bak"] {
         fs::write(dir.path().join(name), "a store").unwrap();
     }
     let kinds: Vec<_> = backups(dir.path()).unwrap().into_iter().map(|backup| (backup.name, backup.kind)).collect();
     let told = [
         ("usage.sqlite.1.bak", None),
         ("usage.sqlite.aside.1.bak", Some(BackupKind::ReplacedByRestore)),
+        ("usage.sqlite.before-repair.2.bak", Some(BackupKind::BeforeRepair)),
         ("usage.sqlite.v3.2.bak", Some(BackupKind::BeforeUpdate)),
         (BACKUP, Some(BackupKind::BeforeUpdate)),
         ("usage.sqlite.version-of-mine.bak", None),

@@ -30,6 +30,8 @@ use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
 use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, Spent, Write};
 use crate::domain::model::TeamPlace;
+use crate::domain::repair::decided::{Correcting, Correction, Decision};
+use crate::domain::repair::{Line, Run};
 use crate::infrastructure::migrations::{PER_MODEL_SINCE, TOTALS_SINCE};
 
 /// How long another opener may hold the store before it counts as busy.
@@ -181,6 +183,7 @@ impl Store {
             complete: meta(&tx, WITHHELD)?.is_none_or(|lines| lines == "0"),
             held_back,
             teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
+            corrections: corrections(&tx)?,
         };
         Ok((mark, contents))
     }
@@ -221,15 +224,25 @@ impl Store {
             for model in [Some(model), None] {
                 let calls = "SELECT key, at, model, tokens FROM call WHERE session = ?1 AND model IS ?2 AND at >= ?3";
                 let mut calls = tx.prepare_cached(calls)?;
-                let mut rows = calls.query(params![id, model, from])?;
-                while let Some(row) = rows.next()? {
-                    let key = Key::from(row.get::<_, [u8; 16]>(0)?);
-                    let tokens = readable(row, 3).map_or(Kept::Unreadable, Kept::Whole);
-                    facts.session_calls.push(SessionCall { key, at: row.get(1)?, model: row.get(2)?, tokens });
+                for call in calls.query_map(params![id, model, from], session_call)? {
+                    facts.session_calls.push(call?);
                 }
             }
         }
         Ok(facts)
+    }
+
+    /// Each session's calls dated after its instant.
+    pub fn calls(&self, of: &BTreeMap<Session, f64>) -> Result<BTreeMap<Session, Vec<SessionCall>>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut calls = BTreeMap::new();
+        for (session, after) in of {
+            let since = "SELECT key, at, model, tokens FROM call WHERE session = ?1 AND at > ?2";
+            let mut since = tx.prepare_cached(since)?;
+            let of_it = since.query_map(params![id_of(&tx, session)?, after], session_call)?;
+            calls.insert(session.clone(), of_it.collect::<rusqlite::Result<_>>()?);
+        }
+        Ok(calls)
     }
 
     /// Write it whole if the store is still at `mark`, and answer the mark it
@@ -280,6 +293,11 @@ impl Store {
                 if filling.done {
                     set_meta(&tx, TEAMS_FILLED, "1")?;
                 }
+            }
+            Write::Correct(correcting) => correct(&tx, correcting)?,
+            Write::Forget { before } => {
+                tx.execute("DELETE FROM call WHERE at < ?1", [before])?;
+                tx.execute("DELETE FROM tally WHERE at < ?1", [before])?;
             }
         }
         match count_sum {
@@ -378,6 +396,65 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
         Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))
     })?;
     Ok(accounts.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Of a row of its key, date, model and tokens.
+fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
+    let tokens = readable(row, 3).map_or(Kept::Unreadable, Kept::Whole);
+    Ok(SessionCall { key: Key::from(row.get::<_, [u8; 16]>(0)?), at: row.get(1)?, model: row.get(2)?, tokens })
+}
+
+/// One that cannot be read decides nothing.
+fn corrections(tx: &Transaction<'_>) -> Result<BTreeMap<i64, Correction>> {
+    if !has_table(tx, "correction")? {
+        return Ok(BTreeMap::new());
+    }
+    let all = "SELECT c.id, s.agent, s.session_id, c.model, c.start, c.tokens, c.first_at, c.last_at, c.calls, c.decision
+                 FROM correction c JOIN session s ON s.id = c.session";
+    let mut rows = tx.prepare(all)?;
+    let mut rows = rows.query([])?;
+    let mut corrections = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get(0)?;
+        let (Some(tokens), Some(decision)) = (readable(row, 5), decision(&row.get::<_, String>(9)?)) else {
+            log::warn!(target: LOG, "decision {id} on a double count cannot be read");
+            continue;
+        };
+        let run = Run { first_at: row.get(6)?, last_at: row.get(7)?, calls: row.get::<_, i64>(8)?.max(0) as usize };
+        let line = Line { model: row.get(3)?, quarter: (row.get::<_, f64>(4)? / BUCKET_MS).floor() as i64, tokens, run };
+        corrections.insert(id, Correction { session: Session { agent: row.get(1)?, id: row.get(2)? }, line, decision });
+    }
+    Ok(corrections)
+}
+
+const DECISIONS: [(Decision, &str); 3] = [(Decision::Applied, "applied"), (Decision::Kept, "kept"), (Decision::Undone, "undone")];
+
+fn decision(name: &str) -> Option<Decision> {
+    DECISIONS.into_iter().find(|(_, of)| *of == name).map(|(decision, _)| decision)
+}
+
+/// The buckets keep their counts and places, the running totals their dates.
+fn correct(tx: &Transaction<'_>, correcting: &Correcting) -> Result<()> {
+    for ((session, slot), tokens) in &correcting.buckets {
+        let set = "UPDATE bucket SET tokens = ?6 WHERE session = ?1 AND start = ?2 AND model = ?3 AND mode = ?4 AND tier = ?5";
+        let changed = tx.prepare_cached(set)?.execute(params![id_of(tx, session)?, slot.start(), slot.model, slot.mode, slot.tier as i64, json(tokens)?])?;
+        if changed != 1 {
+            return Err(Error::Other { detail: format!("{changed} buckets instead of one: {session:?}, {slot:?}") });
+        }
+    }
+    for (session, model) in &correcting.anew {
+        let empty = "UPDATE account SET level = NULL, unexplained = NULL, before_base = NULL WHERE session = ?1 AND model = ?2";
+        tx.prepare_cached(empty)?.execute(params![id_of(tx, session)?, model])?;
+    }
+    for (id, Correction { session, line, decision }) in &correcting.corrections {
+        let keep = "INSERT OR REPLACE INTO correction (id, session, model, start, tokens, first_at, last_at, calls, decision)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+        let name = DECISIONS.iter().find(|(of, _)| of == decision).map(|(_, name)| name);
+        let Run { first_at, last_at, calls } = line.run;
+        let row = params![id, id_of(tx, session)?, line.model, line.slot().start(), json(&line.tokens)?, first_at, last_at, calls as i64, name];
+        tx.prepare_cached(keep)?.execute(row)?;
+    }
+    Ok(())
 }
 
 fn bucket(row: &Row<'_>) -> Option<Bucket> {

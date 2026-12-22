@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::bucket::{Bucket, Slot};
 use super::ledger::{Session, Spent};
-use super::model::LedgerRow;
+use super::model::{LedgerRow, TokenKind, TOKEN_KINDS};
 use super::pricing::Usage;
 use super::snapshot::Snapshot;
 
@@ -18,8 +18,8 @@ pub fn rows(snapshot: &Snapshot) -> Vec<LedgerRow> {
 
 /// The rows a reader of `before` puts in the place of its own, by their ids,
 /// to have those of `now`; none when it has to read them all anew: a price
-/// changed, a row is gone, or an old number's workspaces are told apart
-/// otherwise.
+/// changed, a row is gone, a figure fell or was put right, or an old number's
+/// workspaces are told apart otherwise.
 pub fn changed(earlier: &Snapshot, later: &Snapshot) -> Option<Vec<LedgerRow>> {
     let (before, now) = (&earlier.contents, &later.contents);
     if before.same_rows(now) {
@@ -33,10 +33,10 @@ pub fn changed(earlier: &Snapshot, later: &Snapshot) -> Option<Vec<LedgerRow>> {
     }
     let mut rows = Vec::new();
     for (session, held) in &before.sessions {
-        let gone = |spent: &Spent| held.buckets.keys().any(|slot| !spent.buckets.contains_key(slot));
+        let gone_or_corrected = |spent: &Spent| held.buckets.iter().any(|(slot, held)| spent.buckets.get(slot).is_none_or(|now| corrected(held, now)));
         match now.sessions.get(session) {
             Some(spent) if Arc::ptr_eq(held, spent) => {}
-            Some(spent) if !gone(spent) => {}
+            Some(spent) if !gone_or_corrected(spent) => {}
             None if held.buckets.is_empty() => {}
             _ => return None,
         }
@@ -51,6 +51,13 @@ pub fn changed(earlier: &Snapshot, later: &Snapshot) -> Option<Vec<LedgerRow>> {
         rows.extend(new.map(|(slot, bucket)| row(session, slot, bucket, later)));
     }
     Some(rows)
+}
+
+/// Whether more than bookings changed the bucket: each raises its count, and
+/// none lowers a figure. What a reader adds up as it goes is wrong then.
+fn corrected(before: &Bucket, now: &Bucket) -> bool {
+    let fell = |kind: &TokenKind| now.tokens.get(*kind).unwrap_or(0.0) < before.tokens.get(*kind).unwrap_or(0.0);
+    (before.count == now.count && before.tokens != now.tokens) || TOKEN_KINDS.iter().any(fell)
 }
 
 /// Its id is the bucket's own: a row of the same id replaces the one before.
@@ -111,7 +118,8 @@ mod tests {
             team: None,
         };
         let tokens = TokenCounts { output: Some(output), ..TokenCounts::default() };
-        Bucket { tokens, count: 1, calls: 1, first_at: 1.0, last_at: 1.0, place }
+        // Every booking raises the count.
+        Bucket { tokens, count: output as i64, calls: 1, first_at: 1.0, last_at: 1.0, place }
     }
 
     fn snapshot(sessions: &[(&str, &[(i64, f64)])]) -> Snapshot {
@@ -130,6 +138,7 @@ mod tests {
             totals_since: 0.0,
             per_model_since: None,
             teams_filled: false,
+            corrections: BTreeMap::new(),
             complete: true,
             held_back: 0,
         };
@@ -183,6 +192,29 @@ mod tests {
         let journal = Arc::new(before.contents.journal.with(&[price]));
         let now = Snapshot::of(Contents { journal, ..before.contents.clone() }, 0.0);
         assert_eq!(changed(&before, &now), None);
+    }
+
+    /// A booking can land in the bucket between two readings: then the count
+    /// alone does not tell.
+    #[test]
+    fn a_reader_reads_all_of_it_again_when_a_figure_was_put_right() {
+        let with = |tokens: TokenCounts, count: i64| {
+            let mut contents = snapshot(&[("s", &[(1, 5.0)])]).contents;
+            let spent = contents.sessions.values_mut().next().map(Arc::make_mut).unwrap();
+            spent.buckets.insert(slot(1), Bucket { tokens, count, ..bucket(5.0) });
+            Snapshot::of(contents, 0.0)
+        };
+        let of = |output: f64, input: f64| TokenCounts { output: Some(output), input: Some(input), ..TokenCounts::default() };
+        let before = with(of(100.0, 10.0), 3);
+        for (now, why) in [
+            (with(of(70.0, 10.0), 3), "taken out"),
+            (with(of(130.0, 10.0), 3), "put back"),
+            (with(of(110.0, 9.0), 4), "taken out, and more booked than that in another kind"),
+            (with(TokenCounts { output: Some(110.0), ..TokenCounts::default() }, 4), "all of a kind"),
+        ] {
+            assert_eq!(changed(&before, &now), None, "{why}");
+        }
+        assert_eq!(changed(&before, &with(of(110.0, 10.0), 4)).unwrap().len(), 1, "only booked");
     }
 
     /// A row booked late, from while numbers were used again, can say that

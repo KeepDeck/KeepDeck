@@ -3,16 +3,20 @@
 
 #![allow(dead_code)] // Not every test file uses all of it.
 
+pub mod claude_file;
 pub mod files;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_usage::domain::booking::Batch;
+use keepdeck_usage::domain::ledger::repairs::{Answer, Job};
 use keepdeck_usage::domain::ledger::{work, Event, Session, State};
 use keepdeck_usage::infrastructure::ledger::{start, LedgerMachine};
 use keepdeck_usage::model::{CallTokens, Place, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
+use keepdeck_fsm_runtime::request::Response;
 use tokio::time::timeout;
 
 pub fn session(id: &str) -> Session {
@@ -92,6 +96,14 @@ impl App {
         // Answered behind it: from then on the batch is in the state read.
         self.0.request(|ask| Event::ReadAgain { ask, session, seen: at, now: at }).await;
         self.until(|state| state.status().waiting == 0).await;
+    }
+
+    /// Something about double counts, answered as the page hears it.
+    pub async fn asked(&self, job: Job, now: f64) -> Answer {
+        match self.0.request(|ask| Event::Repair { ask, job: Arc::new(job), now }).await {
+            Response::Replied(answer) => answer,
+            other => panic!("no answer: {other:?}"),
+        }
     }
 
     /// What the session spent, and on how many calls.

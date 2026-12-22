@@ -14,6 +14,7 @@ use keepdeck_fsm_runtime::request::{PendingReplies, Requester};
 use keepdeck_fsm_runtime::Runtime;
 use keepdeck_sqlite::Error;
 
+use crate::domain::ledger::repairs::Answer;
 use crate::domain::ledger::{update, work, Ask, Event, State, Trouble, TroubleCode};
 use crate::infrastructure::LOG;
 use handler::Handler;
@@ -22,8 +23,9 @@ use handler::Handler;
 pub(super) const STORE_FILE: &str = "usage.sqlite";
 
 /// The machine, for the doors: they tell it what happened, ask it from when
-/// a file is read again, and read what is booked off its state.
-pub type LedgerMachine = Requester<State, Event, Ask, f64>;
+/// a file is read again and about double counts, and read what is booked off
+/// its state.
+pub type LedgerMachine = Requester<State, Event, Ask, Answer>;
 
 /// Start the ledger on the store at `path`. Call it where a tokio runtime is
 /// entered.

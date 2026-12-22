@@ -2,6 +2,7 @@
 //! started and linked, and the doors to them. They tell the ledger what
 //! happened and decide nothing.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,13 +12,17 @@ use keepdeck_fsm_runtime::request::Response;
 
 use super::ledger::{self, LedgerMachine, STORE_FILE};
 use super::publisher::{publish, Page, Told};
-use super::wire::CallReport;
+use super::wire::{CallReport, NotNowForm, RepairForm};
 use super::{now, prices};
 use crate::domain::booking::{owner, Batch};
 use crate::domain::figures::ask::{Question, Reply};
+use crate::domain::ledger::repairs::{Answer, Job};
 use crate::domain::ledger::{Event, Session};
 use crate::domain::places::teams::KnownTeams;
 use crate::domain::port::PriceList;
+use crate::domain::repair::decided::{Offer, Pick};
+use crate::domain::repair::listed::Listed;
+use crate::domain::repair::SessionFile;
 
 pub struct Usage {
     ledger: LedgerMachine,
@@ -81,9 +86,58 @@ impl Usage {
     pub async fn since(&self, agent: String, session: String, seen: f64) -> Option<f64> {
         let session = Session { agent, id: session };
         match self.ledger.request(|ask| Event::ReadAgain { ask, session, seen, now: now() }).await {
-            Response::Replied(at) => Some(at),
-            Response::NotSent | Response::Unanswered => None,
+            Response::Replied(Answer::ReadFrom(at)) => Some(at),
+            Response::Replied(_) | Response::NotSent | Response::Unanswered => None,
         }
+    }
+
+    /// The double counts an older build made, as they are known by now; none
+    /// before anything is loaded.
+    pub fn repairs(&self) -> Option<Listed> {
+        self.ledger.machine().state().borrow().value.repairs()
+    }
+
+    /// The sessions that may hold one, by the store as it is now: whoever has
+    /// their files hands them to [`Usage::check`]. None in a store that takes
+    /// no change.
+    pub async fn suspects(&self) -> Vec<Session> {
+        match self.repair(Job::Suspects).await {
+            Response::Replied(Answer::Suspects(sessions)) => sessions,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Look through a session, by all that its files say.
+    pub async fn check(&self, session: Session, files: Vec<SessionFile>) {
+        self.repair(Job::Check { session, files }).await;
+    }
+
+    /// Take the lines out of the figures. `files` are those of the sessions of
+    /// the offered ones, read anew.
+    pub async fn apply(&self, picks: Vec<Pick>, files: BTreeMap<Session, Vec<SessionFile>>) -> RepairForm {
+        self.decide(Job::Apply { picks, files }).await
+    }
+
+    /// Leave the lines in the figures, and offer them no more.
+    pub async fn keep(&self, offers: Vec<Offer>) -> RepairForm {
+        self.decide(Job::Keep(offers)).await
+    }
+
+    /// Put back what the decisions of these numbers took out.
+    pub async fn undo(&self, ids: Vec<i64>) -> RepairForm {
+        self.decide(Job::Undo(ids)).await
+    }
+
+    async fn decide(&self, job: Job) -> RepairForm {
+        match self.repair(job).await {
+            Response::Replied(Answer::Decided(outcome)) => outcome.into(),
+            Response::Replied(Answer::NotNow(why)) => why.into(),
+            _ => RepairForm::NotNow { why: NotNowForm::Stopped },
+        }
+    }
+
+    async fn repair(&self, job: Job) -> Response<Answer> {
+        self.ledger.request(|ask| Event::Repair { ask, job: Arc::new(job), now: now() }).await
     }
 }
 

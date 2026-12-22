@@ -21,12 +21,13 @@ describe("the backups of the usage history", () => {
     ]);
   });
 
-  it("name one a restore replaced, and guess at none KeepDeck did not make", () => {
+  it("name one a restore replaced or a repair began from, and guess at none KeepDeck did not make", () => {
     const backup = { name: "a.bak", bytes: 1, at: 0, command: [] };
     const view = backupsView([
       { ...backup, kind: "replacedByRestore" },
+      { ...backup, kind: "beforeRepair" },
       { ...backup, kind: null },
     ]);
-    expect(view?.rows.map((row) => row.kind)).toEqual(["replaced by a restore", null]);
+    expect(view?.rows.map((row) => row.kind)).toEqual(["replaced by a restore", "before a repair", null]);
   });
 });

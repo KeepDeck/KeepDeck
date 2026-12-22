@@ -128,15 +128,34 @@ fn no_backup(why: NotKept) -> NoBackup {
 }
 
 /// See that a copy of the store at `path` from before a change of ours is
-/// beside it, of whatever age, or make one.
-pub fn see_to_a_copy(path: &Path) -> std::result::Result<(), NoBackup> {
+/// beside it, of whatever age, or make one. Its name.
+pub fn see_to_a_copy(path: &Path) -> std::result::Result<String, NoBackup> {
     let kept = kept_beside(path).map_err(|error| NoBackup::Refused { why: error.to_string() })?;
-    if kept.iter().any(|name| is_from_before_a_change(path, name)) {
-        return Ok(());
+    match kept.into_iter().find(|name| is_from_before_a_change(path, name)) {
+        Some(name) => Ok(name),
+        None => copied(path, &copy_of(SCHEMA_VERSION)),
     }
-    let copy = keep_copy(path, &copy_of(SCHEMA_VERSION)).map_err(no_backup)?;
-    log::info!(target: LOG, "a copy of the store is kept before old usage gets its teams: {}", copy.display());
-    Ok(())
+}
+
+/// Keep a copy of the store at `path` as it is now, before double counts are
+/// taken out of it. Its name.
+pub fn copy_before_a_repair(path: &Path) -> std::result::Result<String, NoBackup> {
+    copied(path, BEFORE_REPAIR)
+}
+
+fn copied(path: &Path, label: &str) -> std::result::Result<String, NoBackup> {
+    let copy = keep_copy(path, label).map_err(no_backup)?;
+    log::info!(target: LOG, "a copy of the store is kept: {}", copy.display());
+    Ok(copy.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+
+/// What the name of such a copy says. It is none from before an update: it
+/// holds what this build changed.
+const BEFORE_REPAIR: &str = "before-repair";
+
+/// Whether the file `name` beside the store is one, by its name.
+pub(super) fn is_from_before_a_repair(path: &Path, name: &str) -> bool {
+    name.starts_with(&format!("{}.{BEFORE_REPAIR}.", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 /// What the name of a copy says, of a store with that schema.
@@ -184,7 +203,10 @@ pub(super) fn missing(conn: &Connection) -> Result<Vec<&'static str>> {
 /// totals and calls apart, and are empty where they are to be worked out anew.
 ///
 /// `set_aside`: what could not be read or booked, as it came.
-const TABLES: [(&str, &str); 2] = [
+///
+/// `correction`: a double count the user decided about: the tokens that were
+/// taken out of the bucket, or left in it, and the calls they are of.
+const TABLES: [(&str, &str); 3] = [
     (
         "account",
         "CREATE TABLE account (
@@ -206,6 +228,20 @@ const TABLES: [(&str, &str); 2] = [
             at REAL NOT NULL,
             reason TEXT NOT NULL,
             raw TEXT NOT NULL
+        );",
+    ),
+    (
+        "correction",
+        "CREATE TABLE correction (
+            id INTEGER PRIMARY KEY,
+            session INTEGER NOT NULL REFERENCES session(id),
+            model TEXT NOT NULL,
+            start REAL NOT NULL,
+            tokens TEXT NOT NULL,
+            first_at REAL NOT NULL,
+            last_at REAL NOT NULL,
+            calls INTEGER NOT NULL,
+            decision TEXT NOT NULL
         );",
     ),
 ];

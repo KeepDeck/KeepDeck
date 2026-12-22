@@ -18,10 +18,14 @@
 //! time that the totals and the starts do not show. A line can then take away
 //! what was rightly booked.
 
+pub mod decided;
+pub mod listed;
+pub mod sieve;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::booking::amount::Amount;
@@ -103,7 +107,9 @@ pub struct Line {
 }
 
 /// The calls that were counted twice.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRepairRun")]
 pub struct Run {
     pub first_at: f64,
     pub last_at: f64,
@@ -120,7 +126,9 @@ pub struct Refused {
     pub why: Why,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageRepairWhy")]
 pub enum Why {
     /// No file holds the last totals the store remembers.
     NotInFile,

@@ -3,4 +3,4 @@
 /**
  * How a copy came to be.
  */
-export type UsageBackupKind = "beforeUpdate" | "replacedByRestore";
+export type UsageBackupKind = "beforeUpdate" | "beforeRepair" | "replacedByRestore";

@@ -1,4 +1,5 @@
 mod accounts;
+mod repairs;
 mod teams;
 
 use super::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
@@ -76,11 +77,12 @@ impl Run {
                 true => Event::Landed { ticket, mark: disk.mark() },
                 false => Event::Refused { ticket },
             },
-            Effect::KeepCopy { ticket } => {
+            Effect::ReadCalls { ticket, of } => Event::Calls { ticket, calls: disk.calls(&of) },
+            Effect::KeepCopy { ticket, .. } => {
                 self.copies += 1;
-                Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok(()), Err) }
+                Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok("a copy".into()), Err) }
             }
-            told @ Effect::ReadFrom { .. } => unreachable!("not work: {told:?}"),
+            told @ Effect::Reply { .. } => unreachable!("not work: {told:?}"),
         })
     }
 
@@ -753,7 +755,7 @@ fn read_from(run: &mut Run, id: &str, now: f64) -> Option<f64> {
     run.told.clear();
     run.send(Event::ReadAgain { ask: Ask(1), session: session(id), seen: AT, now });
     match run.told[..] {
-        [Effect::ReadFrom { ask: Ask(1), at }] => Some(at),
+        [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(at) }] => Some(at),
         _ => None,
     }
 }
@@ -825,7 +827,7 @@ fn a_file_is_read_again_only_once_the_store_answered() {
     run.send(Event::ReadAgain { ask: Ask(1), session: session("s"), seen: AT, now: AT });
     assert_eq!(run.told, []);
     run.settle(&mut disk);
-    assert_eq!(run.told, [Effect::ReadFrom { ask: Ask(1), at: MADE }]);
+    assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(MADE) }]);
 }
 
 #[test]
@@ -837,7 +839,7 @@ fn a_file_is_read_again_whole_while_the_store_was_never_read() {
     run.send(Event::NotLoaded { ticket: 0, trouble: refused() });
     let now = AT + 60.0 * MINUTE;
     run.send(Event::ReadAgain { ask: Ask(1), session: session("s"), seen: now, now });
-    assert_eq!(run.told, [Effect::ReadFrom { ask: Ask(1), at: now - HORIZON_MS }]);
+    assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(now - HORIZON_MS) }]);
     run.send(batch("s", now, vec![call("missed", AT, 100.0)]));
     assert!(run.timer());
     run.settle(&mut disk);
@@ -1009,7 +1011,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                         run.settle(&mut disk);
                     }
                     for told in std::mem::take(&mut run.told) {
-                        if let Effect::ReadFrom { ask, at } = told {
+                        if let Effect::Reply { ask, reply: Answer::ReadFrom(at) } = told {
                             let id = ids[ask.0 as usize];
                             let again: Vec<_> = files[id].iter().filter(|call| call.at >= at).cloned().collect();
                             run.send(batch(id, now, again));

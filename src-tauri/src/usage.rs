@@ -6,12 +6,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_usage::domain::figures::ask::{Question, Reply};
+use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::places::teams::KnownTeams;
 use keepdeck_usage::domain::port::PriceList;
+use keepdeck_usage::domain::repair::decided::{Offer, Pick};
+use keepdeck_usage::domain::repair::listed::Listed;
+use keepdeck_usage::domain::repair::SessionFile;
 use keepdeck_usage::infrastructure::doors::Usage;
 use keepdeck_usage::infrastructure::ledger::restore::{backups, Backup};
 use keepdeck_usage::infrastructure::publisher::Page;
-use keepdeck_usage::infrastructure::wire::{readable, BackupForm, LedgerTold};
+use keepdeck_usage::infrastructure::wire::{readable, BackupForm, LedgerTold, NotNowForm, RepairForm, SessionFilesForm};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -108,6 +112,56 @@ pub async fn usage_since(state: State<'_, UsageState>, agent: String, session_id
         Some(usage) => usage.since(agent, session_id, seen).await,
         None => None,
     })
+}
+
+/// What an older build counted twice, as far as it is known, and what was
+/// decided of it; none while the ledger is not loaded.
+#[tauri::command]
+pub fn usage_repairs(state: State<UsageState>) -> Option<Listed> {
+    state.usage.as_ref()?.repairs()
+}
+
+/// The sessions whose files are to be looked through for it.
+#[tauri::command]
+pub async fn usage_repair_suspects(state: State<'_, UsageState>) -> Result<Vec<Session>, ()> {
+    Ok(match &state.usage {
+        Some(usage) => usage.suspects().await,
+        None => Vec::new(),
+    })
+}
+
+/// What the files of one of them say; answered once it was looked through.
+#[tauri::command]
+pub async fn usage_repair_check(state: State<'_, UsageState>, session: Session, files: Vec<SessionFile>) -> Result<(), ()> {
+    if let Some(usage) = &state.usage {
+        usage.check(session, files).await;
+    }
+    Ok(())
+}
+
+/// Take the chosen lines out of the figures, a copy of the history first.
+#[tauri::command]
+pub async fn usage_repair_apply(state: State<'_, UsageState>, picks: Vec<Pick>, files: Vec<SessionFilesForm>) -> Result<RepairForm, ()> {
+    let Some(usage) = &state.usage else { return Ok(no_ledger()) };
+    Ok(usage.apply(picks, files.into_iter().map(|of| (of.session, of.files)).collect()).await)
+}
+
+/// Leave the lines as they are for good.
+#[tauri::command]
+pub async fn usage_repair_keep(state: State<'_, UsageState>, offers: Vec<Offer>) -> Result<RepairForm, ()> {
+    let Some(usage) = &state.usage else { return Ok(no_ledger()) };
+    Ok(usage.keep(offers).await)
+}
+
+/// Put back what was taken out, by the numbers of the decisions.
+#[tauri::command]
+pub async fn usage_repair_undo(state: State<'_, UsageState>, ids: Vec<i64>) -> Result<RepairForm, ()> {
+    let Some(usage) = &state.usage else { return Ok(no_ledger()) };
+    Ok(usage.undo(ids).await)
+}
+
+fn no_ledger() -> RepairForm {
+    RepairForm::NotNow { why: NotNowForm::Stopped }
 }
 
 /// The copies the history can go back to, each with the command that does it.
