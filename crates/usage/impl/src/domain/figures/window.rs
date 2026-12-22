@@ -164,7 +164,7 @@ mod tests {
     use super::super::state::Figures;
     use super::*;
     use crate::domain::booking::Kept;
-    use crate::domain::ledger::disk::{call, total, Disk, Remembered, DAY, MADE, MINUTE};
+    use crate::domain::ledger::disk::{call, session, total, Disk, Remembered, DAY, MADE, MINUTE};
     use crate::domain::model::{CallTokens, UsageCall};
     use keepdeck_calendar::{Clock, Day};
 
@@ -305,6 +305,19 @@ mod tests {
         let reply = asked(&disk, codex.clone(), at(13, 30), &utc());
         assert!(!reply.answers[0].used);
         assert_eq!(told(&disk, codex, at(13, 30), &utc())[0].tokens, 0.0);
+    }
+
+    #[test]
+    fn what_another_agent_used_before_the_window_is_not_taken_off() {
+        let mut disk = Disk::default();
+        disk.book("s", at(13, 10), vec![call("a", at(13, 5), 100.0), call("b", at(13, 10), 10.0)]);
+        disk.book("other", at(13, 10), vec![call("c", at(13, 5), 4.0), call("d", at(13, 10), 2.0)]);
+        let codex = Session { agent: "codex".into(), ..session("other") };
+        disk.buckets = std::mem::take(&mut disk.buckets).into_iter().map(|((of, slot), bucket)| ((if of == session("other") { codex.clone() } else { of }, slot), bucket)).collect();
+        disk.calls.values_mut().filter(|call| call.session == session("other")).for_each(|call| call.session = codex.clone());
+        assert_eq!(from(&disk, at(13, 7)), 10.0);
+        let of_codex = Window { agent: "codex".into(), ..window(at(13, 7), at(18, 0)) };
+        assert_eq!(told(&disk, of_codex, at(13, 30), &utc())[0].tokens, 2.0);
     }
 
     #[test]
