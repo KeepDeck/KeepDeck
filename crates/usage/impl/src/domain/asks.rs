@@ -160,5 +160,9 @@ mod tests {
         asks.answered(0);
         asks.overdue(0);
         assert_eq!(out(&asks), Some((1, "again")), "neither was about this one");
+        asks.overdue(1);
+        asks.answered(0);
+        asks.again_if_unanswered();
+        assert!(asks.is_due(), "the later one still had no answer");
     }
 }
