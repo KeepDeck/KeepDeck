@@ -98,12 +98,12 @@ impl Usage {
     }
 
     /// The sessions that may hold one, by the store as it is now: whoever has
-    /// their files hands them to [`Usage::check`]. None in a store that takes
-    /// no change.
-    pub async fn suspects(&self) -> Vec<Session> {
+    /// their files hands them to [`Usage::check`]. None while the store takes
+    /// no change: then it is to be asked again.
+    pub async fn suspects(&self) -> Option<Vec<Session>> {
         match self.repair(Job::Suspects).await {
-            Response::Replied(Answer::Suspects(sessions)) => sessions,
-            _ => Vec::new(),
+            Response::Replied(Answer::Suspects(sessions)) => Some(sessions),
+            _ => None,
         }
     }
 

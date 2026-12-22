@@ -121,12 +121,13 @@ pub fn usage_repairs(state: State<UsageState>) -> Option<Listed> {
     state.usage.as_ref()?.repairs()
 }
 
-/// The sessions whose files are to be looked through for it.
+/// The sessions whose files are to be looked through for it; none while that
+/// cannot be told.
 #[tauri::command]
-pub async fn usage_repair_suspects(state: State<'_, UsageState>) -> Result<Vec<Session>, ()> {
+pub async fn usage_repair_suspects(state: State<'_, UsageState>) -> Result<Option<Vec<Session>>, ()> {
     Ok(match &state.usage {
         Some(usage) => usage.suspects().await,
-        None => Vec::new(),
+        None => None,
     })
 }
 

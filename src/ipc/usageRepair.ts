@@ -13,9 +13,10 @@ export function usageRepairs(): Promise<UsageRepairs | null> {
   return invoke<UsageRepairs | null>("usage_repairs");
 }
 
-/** The sessions whose files are to be looked through for it. */
-export function repairSuspects(): Promise<UsageSession[]> {
-  return invoke<UsageSession[]>("usage_repair_suspects");
+/** The sessions whose files are to be looked through for it; null while the
+ * ledger cannot tell. */
+export function repairSuspects(): Promise<UsageSession[] | null> {
+  return invoke<UsageSession[] | null>("usage_repair_suspects");
 }
 
 /** What the files of one of them say; answers once it was looked through. */
