@@ -377,6 +377,7 @@ fn compose<R: tauri::Runtime>(
             // The role catalog, read at once: the page waits for it before
             // anything that reads roles starts.
             let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
+            let limits = tauri::async_runtime::block_on(async { usage_reports::LimitsState::start() });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
@@ -404,6 +405,7 @@ fn compose<R: tauri::Runtime>(
             app.manage(core);
             app.manage(sessions);
             app.manage(roles);
+            app.manage(limits);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
             // so it opens only now. The lock and the door live as managed
@@ -520,6 +522,7 @@ fn compose<R: tauri::Runtime>(
             usage_reports::usage_reports_load,
             usage_reports::usage_reports_append,
             usage_reports::usage_reports_compact,
+            usage_reports::limits_peaks,
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,

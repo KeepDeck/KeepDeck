@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { useHost, type Ending } from "../testing/host/host";
+import type { WindowPeak } from "../ipc/generated/limits/WindowPeak";
+import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
 import { followed } from "../testing/host/tails";
@@ -128,6 +130,24 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await hasSpent(next, paneId, session, { calls: 3, input: 105, cacheRead: 40, output: 25 });
     });
 
+    /** Nobody reads a closed agent's file again: only what the app kept can
+     * answer here. Where an agent comes back, its file fills a loss again. */
+    it.each<Ending>(["quit", "crash"])("has what a closed agent spent after a %s", async (how) => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      const began = now();
+      await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
+      await writes(d, paneId, line([{ id: "b", tokens: { cacheRead: 40, output: 2 } }]));
+      await until("both calls are counted", () => d.usage.spent(session).calls === 2);
+      await writes(d, paneId, line([{ id: "total", tokens: { input: 130, cacheRead: 40, output: 26 }, began }]));
+      await until("the total is set against them", () => d.usage.spent(session).input !== 100);
+      const spent = { calls: 2, input: 130, cacheRead: 40, output: 26 };
+      expect(d.usage.spent(session)).toEqual(spent);
+      await d.closeAgent(paneId);
+      const next = await again(d, how);
+      expect(next.usage.spent(session)).toEqual(spent);
+    });
+
     it("counts once what a running total holds beside its calls, also after a restart", async () => {
       const d = await open();
       const { paneId, session } = await agentFollowed(d);
@@ -221,7 +241,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
     it("counts no reading of a window that is over towards the one after it", async () => {
       const d = await open();
       const { paneId } = await d.agentUp();
-      const over = Date.now() + 1_500;
+      const over = Date.now() + 4_000;
       for (const usedPct of [60, 80]) await reports(d, paneId, { usedPct, resetsAt: over, windowMinutes: FIVE_HOURS });
       expect(pcts(d.usage.window(STUB_AGENT, fiveHours)?.run)).toEqual([60, 80]);
       await until("the window is over", () => Date.now() > over);
@@ -268,6 +288,61 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await reports(d, paneId, { usedPct: 60, resetsAt, windowMinutes: FIVE_HOURS });
       await until("the readings are in", () => (d.usage.window(STUB_AGENT, fiveHours)?.run.length ?? 0) > 1);
       expect(pcts(d.usage.window(STUB_AGENT, fiveHours)?.run)).toEqual([10, 20, 40, 50, 60]);
+    });
+
+    describe("and how high it ever stood", () => {
+      const dayOf = (at: number) => {
+        const day = new Date(at);
+        return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+      };
+      /** The agent's peaks over the days of `from` to `to`. */
+      const peaks = async (from: number, to: number) =>
+        (await invoke<WindowPeak[] | null>("limits_peaks", { from: dayOf(from), to: dayOf(to) }))?.map(({ agent, windowMinutes, usedPct, at, coveredSince }) => ({ agent, windowMinutes, usedPct, at, coveredSince }));
+
+      const DAY = 24 * 3_600_000;
+      /** Two readings of three days ago: a five-hour window's are kept for
+       * hours, so the page drops them as its first act. */
+      const old = Date.now() - 3 * DAY;
+      const oldLines = [95, 40].map((usedPct, i) => JSON.stringify({ agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct, reportedAt: old + i, resetsAt: null }));
+      const oldPeak = { agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct: 95, at: old, coveredSince: old };
+      const journal = () => readFileSync(join(host().home, "usage-reports.jsonl"), "utf8");
+      const writeOld = () => writeFileSync(join(host().home, "usage-reports.jsonl"), oldLines.map((said) => `${said}\n`).join(""));
+
+      it("has the peak of a reading after a restart", async () => {
+        const d = await open();
+        const { paneId } = await d.agentUp();
+        const resetsAt = inFiveHours();
+        for (const usedPct of [30, 70]) await reports(d, paneId, { usedPct, resetsAt, windowMinutes: FIVE_HOURS });
+        await kept(d, fiveHours);
+        const run = d.usage.window(STUB_AGENT, fiveHours)?.run ?? [];
+        await again(d, "crash");
+        expect(await peaks(run[0].at, run[1].at)).toEqual([
+          { agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct: 70, at: run[1].at, coveredSince: run[0].at },
+        ]);
+      });
+
+      it("has the peak of readings the page drops as it starts, then and after a restart", async () => {
+        await host().relaunch("quit", writeOld);
+        const d = await open();
+        await until("the page dropped them", () => journal() === "");
+        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+        await again(d, "quit");
+        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+        expect(await peaks(Date.now(), Date.now())).toEqual([]);
+      });
+
+      it("lets the page drop no reading whose peak could not be kept", async () => {
+        await host().relaunch("quit", () => {
+          writeOld();
+          mkdirSync(join(host().home, "usage-peaks.jsonl"));
+        });
+        await open();
+        const refusals = () => host().tape.filter((said) => JSON.stringify(said).includes("peaks-owed")).length;
+        await until("the page was refused", () => refusals() > 0);
+        expect(callsOf(host(), "usage_reports_compact").length).toBeGreaterThan(0);
+        expect(journal()).toBe(oldLines.map((said) => `${said}\n`).join(""));
+        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+      });
     });
   });
 });

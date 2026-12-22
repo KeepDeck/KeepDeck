@@ -9,6 +9,7 @@ members = [
     "crates/keepdeck-fsm-runtime",
     "crates/lifecycle/api",
     "crates/lifecycle/impl",
+    "crates/limits/impl",
     "crates/terminal/api",
     "crates/terminal/impl",
     "crates/keepdeck-pty",

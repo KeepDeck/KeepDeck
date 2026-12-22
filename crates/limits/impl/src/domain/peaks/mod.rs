@@ -1,0 +1,372 @@
+//! The peaks' machine: the one owner of every limit window's highest reading
+//! of every day. The readings themselves are kept for about one and a half
+//! of a window's lengths, so a week-old five-hour window has none left; its
+//! peak stays.
+//!
+//! The rules it holds:
+//!
+//! - A READING RAISES A DAY'S HIGHEST OR CHANGES NOTHING. So the same
+//!   readings may be handed in any number of times.
+//! - A WINDOW IS COVERED FROM ITS EARLIEST READING when it was first seen.
+//!   What came before is not known, and a week that began before says so.
+//! - THE FILE IS WRITTEN ANEW ONLY ONCE IT WAS READ. Every raise adds a
+//!   line, so at each start the file is brought back to one line per window
+//!   and day — from what it held and what the readings add. One that is
+//!   there and cannot be read is only added to, and read again later:
+//!   written anew, it would lose every peak whose readings are gone.
+//! - WHAT DID NOT LAND STAYS OWED, and is tried again. Whoever holds the
+//!   readings must not drop any while [`State::owes`] says so.
+//! - ONE WRITE AT A TIME, and no read beside it: a read would find the line
+//!   being written half there.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use keepdeck_fsm::{stay, to, Next, Owed};
+
+use super::port::{Contents, Line};
+use super::reading::{Day, LimitWindow, Peak, Reading};
+
+/// How far ahead of the clock a reading may be stamped and still be
+/// believed: beyond it, the stamp is wrong and so is the day.
+const AHEAD_MS: i64 = 60_000;
+
+/// How long to wait after the `tries`-th failure in a row.
+fn pause(tries: u32) -> Duration {
+    Duration::from_secs(match tries {
+        0 | 1 => 5,
+        2 => 15,
+        3 => 30,
+        _ => 60,
+    })
+}
+
+/// A caller waiting for its readings to be taken in, by a number of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Ask(pub u64);
+
+/// What is known of one window.
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    since: i64,
+    days: BTreeMap<Day, Peak>,
+}
+
+/// The file, as far as it was read.
+#[derive(Clone, Debug, PartialEq)]
+enum File {
+    Reading { attempt: u64, tries: u32 },
+    /// It is there and could not be read; it is tried again.
+    Unread { attempt: u64, tries: u32 },
+    /// Read, and still to be written anew once the readings are in.
+    Read,
+    /// One line per window and day was written since it was read.
+    Tidy,
+}
+
+/// What the file lacks.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Lacks {
+    Since(LimitWindow),
+    Highest(LimitWindow, Day),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Write {
+    Idle,
+    /// Under way, the `tries` before it in a row having failed.
+    Flight { attempt: u64, tries: u32, write: Save, covers: BTreeSet<Lacks> },
+    /// The last one failed; the next waits.
+    Failed { attempt: u64, tries: u32 },
+}
+
+/// One write of the file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Save {
+    Append(Vec<Line>),
+    Rewrite(Contents),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    known: BTreeMap<LimitWindow, Known>,
+    /// The file's lines this build cannot read.
+    foreign: Vec<String>,
+    file: File,
+    /// The readings kept were handed in since the start.
+    seeded: bool,
+    lacks: BTreeSet<Lacks>,
+    write: Write,
+    waiting: Vec<Ask>,
+    /// The next attempt; never used twice.
+    next: u64,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            known: BTreeMap::new(),
+            foreign: Vec::new(),
+            file: File::Reading { attempt: 0, tries: 0 },
+            seeded: false,
+            lacks: BTreeSet::new(),
+            write: Write::Idle,
+            waiting: Vec::new(),
+            next: 1,
+        }
+    }
+}
+
+/// A window's highest reading over some days.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowPeak {
+    pub window: LimitWindow,
+    pub peak: Peak,
+    /// Since when the window's readings are known: days before it may have
+    /// seen a higher one.
+    pub since: i64,
+}
+
+impl State {
+    /// Some peak is not in the file yet: dropped from where its reading is
+    /// kept, it would be in neither place if the app ended now.
+    pub fn owes(&self) -> bool {
+        !self.lacks.is_empty() || matches!(self.write, Write::Flight { .. })
+    }
+
+    /// Every window read from `from` to `to`, both days included, with its
+    /// highest reading of them.
+    pub fn between(&self, from: Day, to: Day) -> Vec<WindowPeak> {
+        if from > to {
+            return Vec::new();
+        }
+        let highest = |known: &Known| {
+            known.days.range(from..=to).map(|(_, peak)| *peak).reduce(|top, peak| {
+                if peak.used_pct > top.used_pct { peak } else { top }
+            })
+        };
+        self.known
+            .iter()
+            .filter_map(|(window, known)| {
+                Some(WindowPeak { window: window.clone(), peak: highest(known)?, since: known.since })
+            })
+            .collect()
+    }
+
+    fn attempt(&mut self) -> u64 {
+        let attempt = self.next;
+        self.next += 1;
+        attempt
+    }
+
+    /// Take the readings in, and note what the file lacks for it.
+    fn take(&mut self, readings: Vec<Reading>) {
+        let mut earliest: BTreeMap<LimitWindow, i64> = BTreeMap::new();
+        for Reading { window, peak, .. } in &readings {
+            let first = earliest.entry(window.clone()).or_insert(peak.at);
+            *first = peak.at.min(*first);
+        }
+        for (window, since) in earliest {
+            if !self.known.contains_key(&window) {
+                self.lacks.insert(Lacks::Since(window.clone()));
+                self.known.insert(window, Known { since, days: BTreeMap::new() });
+            }
+        }
+        for Reading { window, day, peak } in readings {
+            let Some(known) = self.known.get_mut(&window) else { continue };
+            if known.days.get(&day).is_some_and(|held| held.used_pct >= peak.used_pct) {
+                continue;
+            }
+            known.days.insert(day, peak);
+            self.lacks.insert(Lacks::Highest(window, day));
+        }
+    }
+
+    /// The file was read: what it holds comes first, and what was taken in
+    /// meanwhile is taken in again on top, so the file lacks just that.
+    fn read(&mut self, contents: Contents) {
+        self.foreign = contents.foreign;
+        self.lacks.clear();
+        let meanwhile = std::mem::take(&mut self.known);
+        let mut since: BTreeMap<LimitWindow, i64> = BTreeMap::new();
+        let mut held = Vec::new();
+        for line in contents.lines {
+            match line {
+                Line::Covered { window, since: at } => {
+                    let first = since.entry(window).or_insert(at);
+                    *first = at.min(*first);
+                }
+                Line::Highest { window, day, peak } => held.push(Reading { window, day, peak }),
+            }
+        }
+        for (window, since) in since {
+            self.known.insert(window, Known { since, days: BTreeMap::new() });
+        }
+        self.take(held);
+        // All of it came from the file, but for the start of a window whose
+        // line of it was lost.
+        self.lacks.retain(|lacks| matches!(lacks, Lacks::Since(_)));
+        for (window, Known { since, days }) in meanwhile {
+            if !self.known.contains_key(&window) {
+                self.lacks.insert(Lacks::Since(window.clone()));
+                self.known.insert(window.clone(), Known { since, days: BTreeMap::new() });
+            }
+            self.take(days.into_iter().map(|(day, peak)| Reading { window: window.clone(), day, peak }).collect());
+        }
+    }
+
+    fn line(&self, lacks: &Lacks) -> Option<Line> {
+        match lacks {
+            Lacks::Since(window) => {
+                let since = self.known.get(window)?.since;
+                Some(Line::Covered { window: window.clone(), since })
+            }
+            Lacks::Highest(window, day) => {
+                let peak = *self.known.get(window)?.days.get(day)?;
+                Some(Line::Highest { window: window.clone(), day: *day, peak })
+            }
+        }
+    }
+
+    /// One line per window for its start, and one for each of its days.
+    fn all(&self) -> Vec<Line> {
+        self.known
+            .iter()
+            .flat_map(|(window, known)| {
+                let days = known.days.keys().map(|day| Lacks::Highest(window.clone(), *day));
+                std::iter::once(Lacks::Since(window.clone())).chain(days)
+            })
+            .filter_map(|line| self.line(&line))
+            .collect()
+    }
+
+    /// The write that is due now, if one is.
+    fn due(&self) -> Option<Save> {
+        let append = || Save::Append(self.lacks.iter().filter_map(|lacks| self.line(lacks)).collect());
+        match self.file {
+            File::Reading { .. } => None,
+            File::Read if self.seeded => {
+                let contents = Contents { lines: self.all(), foreign: self.foreign.clone() };
+                (contents != Contents::default()).then_some(Save::Rewrite(contents))
+            }
+            File::Unread { .. } | File::Read | File::Tidy => (!self.lacks.is_empty()).then(append),
+        }
+    }
+
+    /// Start the write that is due, unless one is under way or waits, the
+    /// `tries` before it having failed; and answer whoever waited, once
+    /// their readings are in the file or it is plain they are not yet.
+    fn go_on(mut self, tries: u32) -> Next<State, Effect> {
+        if self.write == Write::Idle {
+            if let Some(write) = self.due() {
+                let covers = std::mem::take(&mut self.lacks);
+                self.write = Write::Flight { attempt: self.attempt(), tries, write, covers };
+            }
+        }
+        let first_read = matches!(self.file, File::Reading { tries: 0, .. });
+        let waits = first_read || matches!(self.write, Write::Flight { .. });
+        let answered = if waits { Vec::new() } else { std::mem::take(&mut self.waiting) };
+        answered.into_iter().fold(to(self), |next, ask| next.run(Effect::Taken(ask)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The file's read of the attempt named: what it holds, or that it is
+    /// there and could not be read.
+    Loaded { attempt: u64, contents: Option<Contents> },
+    /// The time to read again, of the attempt named.
+    ReadDue(u64),
+    /// Every reading still kept, at `now` by the clock.
+    Kept { ask: Ask, readings: Vec<Reading>, now: i64 },
+    /// The write of the attempt named landed, or did not.
+    Written { attempt: u64, landed: bool },
+    /// The time to write again, of the attempt named.
+    WriteDue(u64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Load { attempt: u64 },
+    Write { attempt: u64, write: Save },
+    /// The readings of the ask are in the file, or stay owed.
+    Taken(Ask),
+}
+
+pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    let mut next = state.clone();
+    match event {
+        Event::Loaded { attempt, contents } => {
+            let File::Reading { attempt: awaited, tries } = state.file else {
+                return stay();
+            };
+            if awaited != attempt {
+                return stay();
+            }
+            match contents {
+                Some(contents) => {
+                    next.read(contents);
+                    next.file = File::Read;
+                }
+                None => next.file = File::Unread { attempt: next.attempt(), tries: tries + 1 },
+            }
+            next.go_on(0)
+        }
+        Event::ReadDue(attempt) => match state.file {
+            File::Unread { attempt: awaited, tries } if awaited == attempt => {
+                next.file = File::Reading { attempt: next.attempt(), tries };
+                to(next)
+            }
+            _ => stay(),
+        },
+        Event::Kept { ask, readings, now } => {
+            next.take(readings.into_iter().filter(|reading| reading.peak.at <= now + AHEAD_MS).collect());
+            next.seeded = true;
+            next.waiting.push(ask);
+            next.go_on(0)
+        }
+        Event::Written { attempt, landed } => {
+            let Write::Flight { attempt: awaited, tries, write, covers } = &state.write else {
+                return stay();
+            };
+            if *awaited != attempt {
+                return stay();
+            }
+            if landed {
+                if matches!(write, Save::Rewrite(_)) {
+                    next.file = File::Tidy;
+                }
+                next.write = Write::Idle;
+            } else {
+                next.lacks.extend(covers.iter().cloned());
+                next.write = Write::Failed { attempt: next.attempt(), tries: tries + 1 };
+            }
+            next.go_on(0)
+        }
+        Event::WriteDue(attempt) => match state.write {
+            Write::Failed { attempt: awaited, tries } if awaited == attempt => {
+                next.write = Write::Idle;
+                next.go_on(tries)
+            }
+            _ => stay(),
+        },
+    }
+}
+
+pub fn work(state: &State) -> Owed<Effect, Event> {
+    let writing = matches!(state.write, Write::Flight { .. });
+    let owed = match state.file {
+        File::Reading { attempt, .. } => Owed::nothing().run(Effect::Load { attempt }),
+        File::Unread { .. } if writing => Owed::nothing(),
+        File::Unread { attempt, tries } => Owed::nothing().after(pause(tries), Event::ReadDue(attempt)),
+        File::Read | File::Tidy => Owed::nothing(),
+    };
+    match &state.write {
+        Write::Idle => owed,
+        Write::Flight { attempt, write, .. } => owed.run(Effect::Write { attempt: *attempt, write: write.clone() }),
+        Write::Failed { attempt, tries } => owed.after(pause(*tries), Event::WriteDue(*attempt)),
+    }
+}

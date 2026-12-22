@@ -3060,6 +3060,7 @@ dependencies = [
  "keepdeck-index",
  "keepdeck-lifecycle",
  "keepdeck-lifecycle-api",
+ "keepdeck-limits",
  "keepdeck-mcp-connections",
  "keepdeck-proc",
  "keepdeck-pty",
@@ -3204,6 +3205,23 @@ dependencies = [
  "keepdeck-purity",
  "serde",
  "serde_json",
+ "ts-rs",
+]
+
+[[package]]
+name = "keepdeck-limits"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-calendar",
+ "keepdeck-fs",
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-purity",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "ts-rs",
 ]
 

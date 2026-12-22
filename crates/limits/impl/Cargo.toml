@@ -1,0 +1,32 @@
+[package]
+name = "keepdeck-limits"
+version = "0.1.0"
+edition = "2021"
+description = "The providers' limits: the highest reading of every limit window on every day, kept for good, and its machine on keepdeck-fsm."
+
+[dependencies]
+# The machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The infrastructure only — the domain names none of these, and a test holds
+# it to that: the machine run with its handler, the reader's calendar, the
+# peaks' file, its form and the wire's, and what the log is told of a read or
+# a write that failed.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+keepdeck-calendar = { path = "../../keepdeck-calendar" }
+keepdeck-fs = { path = "../../keepdeck-fs" }
+serde = { version = "1", features = ["derive"] }
+# A figure written and read back is the same figure: a peak a hair lower than
+# its reading would be raised by it at every start.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+log = "0.4"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+# The TS side of the wire, written into the webview's source by `cargo test`
+# (TS_RS_EXPORT_DIR, .cargo/config.toml).
+ts-rs = "12"
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+tempfile = "3"
+# The machine run on the runtime under paused time, against a real file.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
