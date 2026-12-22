@@ -1,5 +1,5 @@
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import { formatAge } from "../../domain/usage";
+import { formatAge, isJustNow } from "../../domain/usage";
 import type { HeldBoard } from "./boardView";
 import { momentOf } from "./moment";
 import { STATUS_LABEL, authorName } from "./words";
@@ -40,7 +40,7 @@ export function taskAgeWords(task: TaskHead, lastMoves: LastMoves, now: number):
   const status = STATUS_LABEL[task.status];
   const under = task.kind === "epic" ? lastMoves.get(task.id) : undefined;
   const lines = [
-    text === "now" ? `${status} for less than a minute` : `${status} for ${text}`,
+    isJustNow(at, now) ? `${status} for less than a minute` : `${status} for ${text}`,
     `${created ? "created" : "moved"} by ${authorName(by)}, ${momentOf(at, now).date}`,
     under === undefined
       ? `last change ${momentOf(task.updated, now).said}`

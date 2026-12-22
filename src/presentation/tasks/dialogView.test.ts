@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { QUERY_WORDS } from "./queryView";
-import { NO_QUERY } from "./queryView";
+import { NO_QUERY, QUERY_WORDS } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
 import { IDLE, liftRow } from "./rowDrag";

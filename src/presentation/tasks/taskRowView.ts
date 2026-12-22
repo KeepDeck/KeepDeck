@@ -7,7 +7,7 @@ import { QUERY_WORDS, labelsUnder, type TaskQuery } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView, type StatusTone } from "./words";
+import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** One task as a list row says it, in columns: priority, status, id,
  * title, labels, what holds it, who has it, how long it has stood there. */
@@ -15,9 +15,8 @@ export interface TaskRowView {
   id: string;
   title: string;
   priority: PriorityMarkView | null;
-  tone: StatusTone;
-  /** The row's classes by the task alone — its status's tone, closed,
-   * cancelled — worn in the list and in flight. */
+  /** The row's classes by the task alone — closed, cancelled — worn in the
+   * list and in flight. */
   className: string;
   /** The task's labels, as words — no colour: colour is state. */
   labels: readonly RowLabel[];
@@ -29,7 +28,8 @@ export interface TaskRowView {
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
   /** What it waits on, in two signs at most however many the blockers:
-   * those that hold it, then those resolved. */
+   * those that hold it, then those resolved. A closed task is held by
+   * nothing, whatever became of its blockers. */
   blockerSigns: BlockerSign[];
   /** An epic's mark and how far it has come; null for work. */
   epic: EpicMarkView | null;
@@ -211,24 +211,16 @@ const ROW_SPARE = "tasks__row-spare";
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves }: RowContext): TaskRowView {
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
-  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open);
+  const closed = !board.facts.open.includes(task.status);
+  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open).filter((sign) => !closed || sign.kind === "resolved");
   const full = epic !== null && signs.length === 2;
-  const tone = statusTone(task.status);
   const labels = labelsUnder(task.labels, query);
   const more = labels.slice(1);
   return {
     id: task.id,
     title: task.title,
     priority: priorityMark(task.priority),
-    tone,
-    className: [
-      "tasks__row",
-      `tasks__row--${tone}`,
-      !board.facts.open.includes(task.status) && "tasks__row--closed",
-      task.status === "cancelled" && "tasks__row--cancelled",
-    ]
-      .filter(Boolean)
-      .join(" "),
+    className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
     labels: labels.map((name, at) => ({ name, className: at === 0 ? "kd-tag tasks__row-label" : "kd-tag tasks__row-label tasks__row-label--more" })),
     moreLabels: more.length === 0 ? null : { text: `+${more.length}`, label: QUERY_WORDS.moreLabels(more), names: more },
     holder: holderOf(task.assignee, board.facts.person),

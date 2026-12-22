@@ -186,6 +186,8 @@ describe("Tasks text never widens its box", () => {
     for (const lighter of [".tasks__row:hover", ".tasks__row--open"]) expect(ruleBody(css, lighter)["--tasks-row-quiet"], lighter).toBe("var(--kd-text-2)");
     const quiet = css.match(/([^{}]*)\{\s*color: var\(--tasks-row-quiet\);\s*\}/)?.[1] ?? "";
     for (const part of ["title", "who", "label"]) expect(quiet).toContain(`.tasks__row--closed .tasks__row-${part}`);
+    // A resolved blocker's sign too, over its own rule, which stands later.
+    expect(quiet).toContain(".tasks__row .kd-tag.tasks__tag--resolved");
     // The id and the age wear it on every row, and the priority's bars on a closed one.
     expect([ruleBody(css, ".tasks__row-id").color, ruleBody(css, ".tasks__row-age").color]).toEqual(["var(--tasks-row-quiet, var(--kd-text-3))", "var(--tasks-row-quiet)"]);
     expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");

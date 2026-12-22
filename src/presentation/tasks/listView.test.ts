@@ -77,7 +77,7 @@ describe("the list over what the board publishes", () => {
   it("draws the task in flight as its row, an epic with its fold", () => {
     const { board } = heldAt(3, 4);
     const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, targets: new Set<never>() };
-    expect(rowInFlightOf(drag, board, "team-1", NOW, NO_QUERY, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--none tasks__row--ghost" });
+    expect(rowInFlightOf(drag, board, "team-1", NOW, NO_QUERY, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
     expect(rowInFlightOf(drag, board, "team-2", NOW, NO_QUERY, NOTHING)).toBeNull();
     expect(rowInFlightOf({ kind: "idle" }, board, "team-1", NOW, NO_QUERY, NOTHING)).toBeNull();
   });

@@ -18,7 +18,7 @@ describe("a row over what the board publishes", () => {
     const waiting = taskByKey(board, "task-2");
     if (!waiting) throw new Error("task-2 on the board");
     const row = taskRowViewOf(waiting, board, NOW, PLAIN);
-    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", assignee: "unassigned", epic: null });
+    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", holder: { mark: "–", name: "unassigned" }, epic: null });
     expect(row.blockerSigns.map((sign) => sign.text)).toEqual(["waits on task-1"]);
   });
 
@@ -63,8 +63,7 @@ describe("a row's own fields", () => {
     expect(row(board, "task-7")).toMatchObject({
       id: "task-7",
       priority: { className: "tasks__priority tasks__priority--high", label: "High priority" },
-      tone: "none",
-      className: "tasks__row tasks__row--none",
+      className: "tasks__row",
       labels: [],
       moreLabels: null,
       holder: { mark: "–", name: "unassigned" },
@@ -74,9 +73,9 @@ describe("a row's own fields", () => {
     expect(row(board, "task-4")).toMatchObject({ priority: null, labels: [{ name: "docs", className: "kd-tag tasks__row-label" }], moreLabels: null });
     // The last life: task-4 is held by impl-1, blocked.
     const { board: last } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-    expect(row(last, "task-4")).toMatchObject({ holder: { mark: null, name: "impl-1" }, tone: "failed", ring: { barred: true } });
-    expect(row(last, "task-3")).toMatchObject({ className: "tasks__row tasks__row--none tasks__row--closed tasks__row--cancelled" });
-    expect(row(last, "task-8")).toMatchObject({ className: "tasks__row tasks__row--done tasks__row--closed" });
+    expect(row(last, "task-4")).toMatchObject({ holder: { mark: null, name: "impl-1" }, ring: { tone: "failed", barred: true } });
+    expect(row(last, "task-3")).toMatchObject({ className: "tasks__row tasks__row--closed tasks__row--cancelled" });
+    expect(row(last, "task-8")).toMatchObject({ className: "tasks__row tasks__row--closed" });
   });
 
   it("folds every label but the first behind their count", () => {
@@ -102,6 +101,12 @@ describe("a row's blockers, folded into two signs at most", () => {
 
   it("none for a task that waits on nothing", () => {
     expect(signs()).toEqual([]);
+  });
+
+  it("a closed task is held by nothing: no blocker still open is said, one resolved is", () => {
+    const closed = present(taskByKey(board, "task-3"), "task-3");
+    const row = taskRowViewOf({ ...closed, facts: { ...closed.facts, blockedBy: ["task-2", "task-8"] } }, board, NOW, PLAIN);
+    expect(row.blockerSigns.map((sign) => [sign.kind, sign.text])).toEqual([["resolved", "task-8"]]);
   });
 
   it("one open blocker: named, in the failed hue, opened by a press", () => {

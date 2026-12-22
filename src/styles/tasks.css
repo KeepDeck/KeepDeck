@@ -12,7 +12,8 @@
   /* What the row's own control keeps whatever stands beside it, so its
      title is always read in words. In a list too narrow for both (the
      window at its least) it leaves the 420px that the labels' count, two
-     blockers' signs, the assignee and the age take: the row is never wider than the list. */
+     blockers' signs, the assignee and the age take: the row is never wider
+     than the list. */
   --tasks-row-open: min(450px, 100% - 420px);
   /* The open task's card: what the dialog's head ends before. */
   --tasks-card: 440px;
@@ -408,7 +409,7 @@
 }
 
 /* A task in one line, in columns: priority, status, id, title, labels,
-   what holds it, who has it, how long since it moved. The row is not a
+   what holds it, who has it, how long it has stood there. The row is not a
    button — its labels and blockers are controls — so its open control
    lies under the rest, spanning it. */
 /* A row is one line while its title is, and grows a line for each line
@@ -682,9 +683,8 @@
 
 /* An epic with both blockers' signs carries more than the 420px kept
    beside its title (--tasks-row-open): some 522px with one label, the bar
-   and the
-   resolved sign's words. Where the row has no room for them and the
-   title's 450px, it leaves both out: the count and the ring stay. */
+   and the resolved sign's words. Where the row has no room for them and
+   the title's 450px, it leaves both out: the count and the ring stay. */
 @container tasks-row (max-width: 972px) {
   .tasks__row-spare {
     display: none;
@@ -770,7 +770,7 @@
   --tasks-priority: var(--tasks-row-quiet);
 }
 
-.tasks__row .tasks__tag--resolved,
+.tasks__row .kd-tag.tasks__tag--resolved,
 .tasks__row--closed .tasks__row-title,
 .tasks__row--closed .tasks__row-who,
 .tasks__row--closed .tasks__epic-progress,
