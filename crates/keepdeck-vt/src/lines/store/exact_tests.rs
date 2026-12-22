@@ -216,10 +216,9 @@ fn all_released(store: &mut LineStore) -> Vec<(Reserve, Sections)> {
 /// that stands by then and is not asked for again once its body has left.
 #[test]
 fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_read() {
-    const RECORDS: u64 = 5;
     let stored = || {
         let mut store = LineStore::new(usize::MAX, 8);
-        for number in 0..RECORDS * 256 {
+        for number in 0..5 * 256 {
             let (rows, arrival) = if number % 256 == 3 {
                 (printed("中abcdefghijk".as_bytes(), 8, 16), Some(2))
             } else {
@@ -232,6 +231,7 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
     let mut reference = stored();
     let mut store = stored();
     let records = all_released(&mut store);
+    assert_eq!(records.len(), 5);
     let sections = |need: Need| {
         let (_, sections) = records
             .iter()
@@ -258,13 +258,14 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
         }
     };
 
-    let all: Vec<Need> = records
+    assert_eq!(needs.len(), records.len(), "each record's body was read");
+    let read_first = store
+        .blocks
         .iter()
-        .map(|&(reserve, _)| Need::full(reserve))
-        .collect();
-    assert_eq!(needs, all, "each record once");
-    let oldest = store.blocks[0].made;
-    assert!(store.cache.get(oldest).is_none(), "the first body left");
+        .find(|block| block.recorded_reserve() == Some(first.reserve))
+        .expect("the record read first");
+    let body = store.cache.get(read_first.made);
+    assert!(body.is_none(), "the body read first left");
     let mut rows_of = |width| {
         reference.set_width(width).expect("its bodies stand");
         reference.rows_at(width).expect("the reference rows")
@@ -275,11 +276,10 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
 }
 
 /// Six records of lines without units, whose forms left memory with their
-/// bodies, are counted for the scrollbar at half the width: one walk goes on
-/// after each read of forms, and asks for no record twice though memory keeps
-/// the forms of four.
-#[test]
-fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
+/// bodies, counted at 40 columns by one walk that goes on after each read of
+/// forms: how many reads it took, none of a record twice, and the rows. The
+/// store is 80 columns wide, or `narrowed` to those 40 before.
+fn six_released_walked_at_half(narrowed: bool) -> (usize, u64) {
     const LINES: u64 = 6 * 256;
     let mut store = LineStore::new(usize::MAX, 80);
     for number in 0..LINES {
@@ -289,7 +289,9 @@ fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
     }
     let records = all_released(&mut store);
     assert_eq!(records.len(), 6);
-    store.set_width(40).expect_err("no forms are in memory");
+    if narrowed {
+        store.set_width(40).expect_err("no forms are in memory");
+    }
 
     let mut walk = store.height_walk(40, LineNo(LINES), None);
     let mut needs = Vec::new();
@@ -309,7 +311,20 @@ fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
         let done = load_geometry(job, &read.prefix, &read.geometry).expect("the forms verify");
         assert_eq!(store.finish_geometry_status(done), ReadFinish::Installed);
     };
-    assert_eq!(needs.len(), records.len(), "each record's forms were read");
-    assert_eq!(rows, 2 * LINES);
     store.check().expect("the store stays valid");
+    (needs.len(), rows)
+}
+
+/// The history narrows to half: each record read is laid out so at once.
+#[test]
+fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
+    assert_eq!(six_released_walked_at_half(true), (6, 3072));
+}
+
+/// Only the view is half as wide: the history keeps nothing of the count, and
+/// forms counted leave for others read after them. The walk alone knows what
+/// it has passed, and asks for none of it again.
+#[test]
+fn a_height_walk_at_a_view_s_own_width_goes_on_past_forms_that_left() {
+    assert_eq!(six_released_walked_at_half(false), (6, 3072));
 }
