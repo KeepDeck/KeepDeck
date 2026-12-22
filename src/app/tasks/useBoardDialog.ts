@@ -28,6 +28,7 @@ import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
   epicFoldsAfterOn,
   foundByKey,
@@ -50,6 +51,10 @@ import {
   teamPickOpen,
   spotlightText,
   isStep,
+  foundActsPick,
+  foundOn,
+  foundPickOf,
+  shownLayer,
   directValues,
   taskActs,
   spotlightView,
@@ -97,7 +102,7 @@ import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boar
 import { pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
-import { personCaller } from "./boardCaller";
+import { personCaller, teamRoster } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
 import type { BoardMemory } from "./boardMemory";
 import {
@@ -287,7 +292,7 @@ export function useBoardDialog(
     [step, note, owe],
   );
   const { chosenTeam, composing, hover } = screen;
-  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
+  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: transferring, send: sendTransfer } = useOneSend();
   const openArtifactAt = useArtifactOpener();
@@ -312,8 +317,7 @@ export function useBoardDialog(
   useEffect(() => {
     if (workspaceId !== null && teamId !== null) access.memory.lastTeam(workspaceId).keep(teamId);
   }, [access, workspaceId, teamId]);
-  const caller = useMemo(() => (workspace && teamId !== null ? personCaller(workspace, teamId) : null), [workspace, teamId]);
-  const roster = useMemo(() => caller?.roster ?? [], [caller]);
+  const roster = useMemo(() => (workspace && teamId !== null ? teamRoster(workspace, teamId) : []), [workspace, teamId]);
   const query = queryOn(screen, teamId);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
@@ -325,11 +329,22 @@ export function useBoardDialog(
   const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
   const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
 
+  /** Who asks about the task `id`, or with null about the team on screen: a
+   * task found may be another team's, and goes to that team's roles. */
+  const callerOf = useCallback(
+    (id: string | null) => {
+      const board = workspace && id !== null ? heldBoard(feed.view(workspace.id)) : null;
+      const team = (board && id !== null ? taskByKey(board, id)?.head.teamId : undefined) ?? teamId;
+      return workspace && team !== null ? personCaller(workspace, team) : null;
+    },
+    [feed, workspace, teamId],
+  );
   /** An intent asked as the person, from what they `touched`; what became of
    * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
+        const caller = callerOf(touched.taskId);
         if (caller === null) return notDone({ kind: "not-sent" });
         let asked: Asked;
         try {
@@ -343,7 +358,7 @@ export function useBoardDialog(
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, caller, doors],
+    [access, act, callerOf, doors],
   );
   /** A change of the task whose card, or row, the person has in hand. */
   const change = useCallback(
@@ -394,25 +409,30 @@ export function useBoardDialog(
 
   const open = viewOnScreen(held, focus, teamId);
   const opened = useOpenTask(access, workspaceId, open?.head ?? null);
-  const detail =
-    open && held
-      ? taskDetailViewOf(
-          open,
-          {
-            details: opened?.details() ?? null,
-            links: opened?.links() ?? null,
-            candidates: opened?.candidates() ?? {},
-            plan: opened?.plan() ?? null,
-            refused: opened?.refused() ?? null,
-          },
-          held,
-          roster,
-          now,
-          knownArtifacts,
-          screen.activityOpen,
-          teams,
-        )
-      : null;
+  const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
+    held &&
+    taskDetailViewOf(
+      task,
+      {
+        details: read?.details() ?? null,
+        links: read?.links() ?? null,
+        candidates: read?.candidates() ?? {},
+        plan: read?.plan() ?? null,
+        refused: read?.refused() ?? null,
+      },
+      held,
+      inTeam,
+      now,
+      knownArtifacts,
+      screen.activityOpen,
+      teams,
+    );
+  const detail = open ? cardOf(open, opened, roster) : null;
+  // One the spotlight found, changed without being opened.
+  const foundLayer = foundOn(screen);
+  const found = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const foundRead = useOpenTask(access, workspaceId, found?.head ?? null);
+  const foundCard = found && workspace ? cardOf(found, foundRead, teamRoster(workspace, found.head.teamId)) : null;
   // Stable by identity between renders that change nothing it shows: the
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
@@ -423,6 +443,9 @@ export function useBoardDialog(
   // A confirm says what its act would do as the board stands, all the while.
   const planned = plannedAct(layer);
   useEffect(() => opened?.planFor(planned), [opened, planned]);
+  const foundShown = foundCard && foundLayer?.layer ? shownLayer(foundLayer.layer, foundCard) : null;
+  const foundPlanned = plannedAct(foundShown);
+  useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
   const formPick = formPickOn(screen);
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
@@ -489,6 +512,8 @@ export function useBoardDialog(
     return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
   };
   const opensOn = spotlightText(screen);
+  /** `layer` of the found task, still a step from the spotlight. */
+  const openOnFound = (id: string, layer: CardLayer | null) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer }, back: screen.layer?.back });
 
   return {
     ladder,
@@ -546,6 +571,21 @@ export function useBoardDialog(
         case "goOn":
           return compose(null);
       }
+    },
+    /** The task found that is changed without being opened, while it is: what
+     * may be done with it, or the window open over it. */
+    found: foundCard && {
+      card: foundCard,
+      layer: foundShown,
+      acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
+      open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
+      pick: (value: string): Promise<Written> => {
+        const picked = foundPickOf(foundCard, value);
+        if (picked?.kind === "link" && openId !== null) return pick(foundCard.id, picked.side, openId, false);
+        if (picked?.kind === "layer") openOnFound(foundCard.id, picked.layer);
+        else if (picked?.kind === "open") run({ type: "row", id: foundCard.id, open: null, from: "card" });
+        return Promise.resolve({ ok: true });
+      },
     },
     detail,
     /** The comment being written on the open task; null with none open. */
@@ -696,7 +736,7 @@ export function useBoardDialog(
     copying,
     transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
-     * the panel closes. The confirm waits for the answer: a refusal is said
+     * its panel closes, and of one only found the confirm. The confirm waits for the answer: a refusal is said
      * in it. */
     transfer: (taskId: string, toTeam: string) => {
       const from = onBoard(taskId)?.head.teamId ?? teamId;
@@ -705,7 +745,7 @@ export function useBoardDialog(
         from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close", open: taskId })));
+      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run(taskId === openId ? { type: "close", open: taskId } : { type: "closeLayer" })));
     },
     /** The draft as the form shows it, put on the team on screen. Made, what
      * was sent goes from the draft, and what was typed since stays. One task

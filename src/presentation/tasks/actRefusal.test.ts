@@ -60,6 +60,10 @@ describe("where a refusal is said", () => {
     expect(refusalView(onTask(), card({ id: "task-2" }))).toEqual({ at: "panel", words });
     expect(refusalView(onTask(), { kind: "form" })).toEqual({ at: "panel", words });
     expect(refusalView(onTask(), null)).toEqual({ at: "head", words });
+    // One found and handed on: in the confirm that asked, over any panel.
+    const transfer = onTask({ field: "transfer" });
+    expect(refusalView(transfer, card({ id: "task-2" }), "task-1")).toEqual({ at: "confirm", words: WORDS });
+    expect(refusalView(onTask(), null, "task-1")).toEqual({ at: "head", words });
   });
 
   it("is the form for a task it could not make, and away from the form names it", () => {

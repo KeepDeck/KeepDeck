@@ -276,6 +276,38 @@ describe("the Tasks dialog, on the host", () => {
     await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.recentTasks?.join() === theirs.uid);
   });
 
+  it("gives a found task of another team to an agent of that team by ⌘K and Tab, the open card staying", async () => {
+    const { d, wsId, make } = await board();
+    const mine = await make("Read the limits");
+    const web = await d.teamUp("web", { kind: "root" });
+    await d.memberUp(web, "impl-1");
+    const theirs = await make("Limits of the site", { teamId: web });
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [], mine.id);
+    await answered("its card", () => document.querySelector(".tasks__detail") !== null);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+    const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
+    act(() => {
+      present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field, theirs.id);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+    const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.textContent === name);
+    await answered("what may be done with it", () => row("Assignee…") !== undefined);
+    act(() => present(row("Assignee…"), "its assignee").click());
+    await answered("its team's roles", () => row("impl-1") !== undefined);
+    act(() => present(row("impl-1"), "impl-1").click());
+    // The team on screen has a lead alone: by its roster the board refuses.
+    const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
+    const holder = () => {
+      const held = heldBoard(d.runtime.tasks.feed.view(wsId));
+      return held && taskByKey(held, theirs.id)?.head.assignee;
+    };
+    await answered("it theirs", () => holder() === "impl-1");
+    expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${mine.id}`);
+    expect(document.querySelector(".palette__field")).toBeNull();
+  });
+
   it("moves the open task by ⌘K, its new status typed and Enter", async () => {
     const { d, wsId, make } = await board();
     const task = await make("Read the limits");

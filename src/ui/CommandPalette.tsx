@@ -52,6 +52,8 @@ interface CommandPaletteProps {
    * it closes on the pick, and a press on the one chosen picks nothing. */
   several: boolean;
   onPick(item: PaletteItem): void;
+  /** Tab on a row that has `more`. */
+  onMore?(item: PaletteItem): void;
   onClose(): void;
   /** For a window opened from another: the steps that led to it, and the way
    * back, which Backspace in the empty field takes. */
@@ -66,7 +68,7 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onClose, step = null }: CommandPaletteProps) {
+export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The row the highlight is on, and in the list of which search: none yet
@@ -114,6 +116,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
   const cursor = held ?? first;
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);
+  const more = highlighted?.kind === "item" && highlighted.item.more && onMore ? highlighted.item : null;
 
   const press = (item: PaletteItem, pointed: boolean) => {
     if (!takesPress(item, waiting, pointed)) return;
@@ -129,6 +132,9 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
       event.preventDefault();
       const to = itemAt(listStep(event.key, cursor, count) ?? 0);
       if (to?.kind === "item") moveTo(to.item);
+    } else if (event.key === "Tab" && !event.shiftKey && more !== null && !composes(event.nativeEvent)) {
+      event.preventDefault();
+      if (!event.repeat && takesPress(more, waiting, held !== null)) onMore?.(more);
     } else if (event.key === "Backspace" && step !== null && text === "" && !event.repeat && !composes(event.nativeEvent)) {
       // Held down to clear the field, it goes no further than that.
       event.preventDefault();
@@ -235,7 +241,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
               {note}
             </p>
             <p className="palette__keys">
-              {paletteKeys(several, count, step !== null).map(({ keys, does }) => (
+              {paletteKeys(several, count, step !== null, more !== null).map(({ keys, does }) => (
                 <span key={does}>
                   {keys.map((key) => (
                     <kbd key={key}>{key}</kbd>

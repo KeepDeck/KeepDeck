@@ -1446,6 +1446,89 @@ describe("TasksDialog", () => {
       expect([field(), card(), rig.intents]).toEqual([null, "Task task-2", []]);
     });
 
+    describe("on a task found and not opened", () => {
+      const key = async (name: string) => {
+        act(() => void present(field(), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+        await flush();
+      };
+      const crumbs = () => [...document.querySelectorAll(".palette__crumb")].map((one) => one.textContent);
+      const names = () => [...document.querySelectorAll(".palette__item .palette__name")].map((one) => one.textContent);
+      const find = async (text: string) => {
+        await cmdK();
+        typeInto(present(field(), "the field"), text);
+        await key("Tab");
+      };
+
+      it("changes it with its own team's roles, and leads back step by step to the search", async () => {
+        focus = on("task-2");
+        const asked: string[][] = [];
+        const { rig } = await shown(
+          shownAt(4, 27),
+          boardRig({
+            intent: (_source, _asker, roster) => {
+              asked.push(roster);
+              return Promise.resolve(appliedAs(null));
+            },
+          }),
+        );
+        await find("6");
+        expect([crumbs(), card()]).toEqual([["task-6"], "Task task-2"]);
+        act(() => paletteOption("Assignee…").click());
+        await flush();
+        expect(crumbs()).toEqual(["task-6", "Assignee"]);
+        // web has a lead alone; impl-1 and impl-2 are of the team on screen.
+        expect(names().filter((name) => name?.startsWith("impl-"))).toEqual([]);
+        await key("Backspace");
+        await key("Backspace");
+        expect([crumbs(), field()?.value]).toEqual([[], "6"]);
+        await key("Tab");
+        act(() => paletteOption("Assignee…").click());
+        await flush();
+        act(() => paletteOption("lead").click());
+        await flush();
+        expect(rig.intents).toEqual([{ kind: "change", id: "task-6", changes: [{ kind: "assign", assignee: "lead" }] }]);
+        expect([asked, field(), card()]).toEqual([[["lead"]], null, "Task task-2"]);
+      });
+
+      it("links it with the open one", async () => {
+        focus = on("task-2");
+        const rig = boardRig({
+          task: (ws, id, read) =>
+            read.kind === "links"
+              ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [] } } })
+              : read.kind === "candidates"
+                ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: id === "task-9" ? ["task-2"] : [] } })
+                : exampleDetails(rig.feed, ws, id),
+        });
+        await shown(shownAt(4, 27), rig);
+        await find("9");
+        expect(sections()).toContain("With the open task-2");
+        act(() => paletteOption("It waits on task-2").click());
+        await flush();
+        expect(rig.intents).toEqual([{ kind: "change", id: "task-9", changes: [{ kind: "addBlocker", id: "task-2" }] }]);
+        expect([field(), card()]).toEqual([null, "Task task-2"]);
+      });
+
+      it("hands it to another team, the open card staying: a refusal is said in the confirm", async () => {
+        focus = on("task-2");
+        const answers: Asked[] = [{ kind: "refused", refusal: { kind: "self-blocker" } }, appliedAs(null)];
+        await shown(shownAt(4, 27), boardRig({ intent: () => Promise.resolve(present(answers.shift(), "an answer")) }));
+        await find("6");
+        act(() => paletteOption("Transfer").click());
+        await flush();
+        act(() => paletteOption("api").click());
+        await flush();
+        const confirm = () => document.querySelector<HTMLElement>(".confirm");
+        const go = () => present([...present(confirm(), "the confirm").querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Move"), "the confirm's Move");
+        act(() => go().click());
+        await flush();
+        expect(confirm()?.textContent).toContain("A task cannot block itself");
+        act(() => go().click());
+        await flush();
+        expect([confirm(), card()]).toEqual([null, "Task task-2"]);
+      });
+    });
+
     it("keeps a task that stayed open for a second, not one passed over", async () => {
       vi.useFakeTimers();
       onTestFinished(() => void vi.useRealTimers());

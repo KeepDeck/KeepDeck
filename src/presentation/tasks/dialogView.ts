@@ -11,6 +11,7 @@ import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
 import { plannedAct, type ShownLayer } from "./screenState";
+import type { TaskDetailView } from "./taskDetailView";
 import type { SavingBanner } from "./words";
 
 /** Words in place of the list. The backend's own refusal is read out
@@ -81,6 +82,9 @@ export function tasksDialogView(input: {
   detail: OpenCard | null;
   /** What is open over it. */
   layer: ShownLayer | null;
+  /** The task found that is changed without being opened, and what is open
+   * over it. */
+  found: { card: Pick<TaskDetailView, "id">; layer: ShownLayer | null } | null;
   wide: boolean;
   /** What narrows the list lets no task through: so said
    * (`nothingFoundOf`). */
@@ -107,7 +111,7 @@ export function tasksDialogView(input: {
     headCover,
     rowsCovered: staged && panel !== null,
     ghost: box && row ? { box, row } : null,
-    refusal: refusalView(input.refusal, drawn),
+    refusal: refusalView(input.refusal, drawn, input.found && plannedAct(input.found.layer) === "transfer" ? input.found.card.id : null),
     saving: input.saving === null ? null : { ...input.saving, at: drawn === null ? "head" : "panel" },
   };
 }

@@ -34,6 +34,13 @@ describe("the spotlight with nothing typed", () => {
     expect([shown.pending, shown.note]).toEqual([false, null]);
   });
 
+  it("leads from a task to what may be done with it, but from the open one, and back to the text", () => {
+    const shown = view({ text: "task-6", recent: ["uid-plan"] });
+    expect(row(shown, "task-6").more).toEqual({ kind: "step", open: { task: null, layer: { kind: "found", id: "task-6", layer: null }, back: "task-6" } });
+    expect(row(view({ text: "task-6", openId: "task-6" }), "task-6").more).toBeUndefined();
+    expect(row(view(), "New task…").more).toBeUndefined();
+  });
+
   it("offers a task in the open epic while it takes new work", () => {
     expect([epicForNew(board, "team-1", "task-1"), epicForNew(board, "team-1", "task-7"), epicForNew(board, "team-1", null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });

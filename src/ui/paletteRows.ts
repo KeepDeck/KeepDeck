@@ -25,6 +25,8 @@ export interface PaletteItem {
   /** It is what the text asks for, whatever rows are still on their way:
    * the highlight starts on it. */
   sure?: boolean;
+  /** Tab on it offers what else may be done with it. */
+  more?: boolean;
   /** Why it cannot be picked now, said under it; a press does nothing. */
   refusal?: string;
 }
@@ -139,8 +141,8 @@ export function pressOf(item: PaletteItem, several: boolean): { closes: boolean;
 
 /** The foot's line: the keys, and what each does here. With no row there
  * is nothing to walk or press. */
-export function paletteKeys(several: boolean, count: number, back: boolean): { keys: string[]; does: string }[] {
+export function paletteKeys(several: boolean, count: number, back: boolean, more: boolean): { keys: string[]; does: string }[] {
   const leave = [...(back ? [{ keys: ["⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
   if (count === 0) return leave;
-  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...leave];
+  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...(more ? [{ keys: ["tab"], does: "actions" }] : []), ...leave];
 }

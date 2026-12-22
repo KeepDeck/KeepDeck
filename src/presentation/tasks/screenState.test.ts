@@ -3,7 +3,7 @@ import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, foundOn, formPickOn, initialScreen, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -411,6 +411,18 @@ describe("screenState", () => {
       // The card's own window has no way there.
       const own = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: "task-1", layer: { kind: "duplicate" } }, null).state;
       expect(screenReducer(own, { type: "back" }, null)).toEqual({ state: own });
+    });
+
+    it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
+      const choice = { kind: "found", id: "task-6", layer: null } as const;
+      const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" } }, back: "sta" }, null).state;
+      expect([foundOn(window)?.layer, layerOpen(window, null)]).toEqual([{ kind: "palette", palette: "status" }, true]);
+      const first = screenReducer(window, { type: "back" }, null).state;
+      expect([foundOn(first), isStep(first)]).toEqual([choice, true]);
+      const second = screenReducer(first, { type: "back" }, null).state;
+      expect([foundOn(second), spotlightText(second)]).toEqual([null, "sta"]);
+      // Another task on screen leaves it: it is over none.
+      expect(foundOn(screenReducer(window, { type: "shown", task: { id: "task-2", uid: "uid-notes" }, teams: 2 }, null).state)).not.toBeNull();
     });
 
     it("sets a filter and puts the list in sight: a wide card narrows, the form goes; another team's board keeps the form", () => {

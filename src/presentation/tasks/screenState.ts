@@ -24,10 +24,19 @@ export type CardLayer =
   | { kind: "duplicate" }
   | { kind: "transfer"; team: string | null };
 
+/** What is open on the task `id`, found and not opened: a window of its
+ * card, or with null the choice of what to do with it. */
+export interface FoundLayer {
+  kind: "found";
+  id: string;
+  layer: CardLayer | null;
+}
+
 /** What opens over the dialog with no task of its own: a pick of the
  * new-task form, the pick of what the list is narrowed to, or of the team
- * whose board is shown, or the spotlight, with the text it opens on. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "spotlight"; text: string };
+ * whose board is shown, the spotlight, with the text it opens on, or what is
+ * done there with a task it found. */
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "spotlight"; text: string } | FoundLayer;
 
 /** What is open, and over which task: null for one that is over none. `back`
  * is on one opened from the spotlight: the text that stood in it, to go back
@@ -53,8 +62,8 @@ export interface ScreenState {
   wide: boolean;
   /** The one thing open over the dialog, and the task it was opened over —
    * read through [`layerOn`], over another task it is not open,
-   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`] and
-   * [`spotlightText`]. */
+   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`], [`spotlightText`] and
+   * [`foundOn`]. */
   layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
@@ -124,7 +133,8 @@ export type ScreenAction =
   /** Something opens over the dialog, in place of what was. */
   | ({ type: "openLayer" } & OpenLayer)
   | { type: "closeLayer" }
-  /** From a window opened there, back to the spotlight. */
+  /** From a window opened there, back to the spotlight; from one of a found
+   * task's, first to the choice of what to do with it. */
   | { type: "back" }
   /** The task the dialog shows now, or null, and how many teams there are
    * to choose from: what a link, the board or the deck may change, with no
@@ -225,8 +235,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "openLayer":
       return { state: { ...state, layer: openedBy(action) } };
     case "back":
-      if (state.layer?.back === undefined) return { state };
-      return { state: { ...state, layer: { task: null, layer: { kind: "spotlight", text: state.layer.back } } } };
+      return { state: { ...state, layer: backFrom(state) } };
     case "closeLayer":
       return { state: { ...state, layer: null }, focusOn: { at: "opener" } };
     case "shown": {
@@ -317,6 +326,15 @@ function openedBy({ back, ...opened }: Extract<ScreenAction, { type: "openLayer"
 /** Nothing over the list: no form, no window, no wide card. */
 const LIST_IN_SIGHT = { composing: false, composeOver: null, layer: null, wide: false } as const;
 
+/** What a step leads back to; what is open stays when it is none. */
+function backFrom(state: ScreenState): OpenLayer | null {
+  const back = state.layer?.back;
+  if (back === undefined) return state.layer;
+  const found = foundOn(state);
+  if (found !== null && found.layer !== null) return { task: null, layer: { ...found, layer: null }, back };
+  return { task: null, layer: { kind: "spotlight", text: back } };
+}
+
 /** The board on screen narrowed by `query`, with nothing shut in it. */
 function asking(state: ScreenState, query: TaskQuery): ScreenState {
   return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
@@ -333,7 +351,11 @@ export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, teamId:
  * one the task may still go to. */
 export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): ShownLayer | null {
   if (state.layer === null || state.layer.task === null || state.layer.task !== detail?.id) return null;
-  const { layer } = state.layer;
+  return shownLayer(state.layer.layer, detail);
+}
+
+/** `layer` as it is drawn over the task `detail`. */
+export function shownLayer(layer: CardLayer, detail: Pick<TaskDetailView, "transfer">): ShownLayer | null {
   if (layer.kind !== "transfer") return layer;
   if (layer.team === null) return detail.transfer.options.length === 0 ? null : { kind: "transfer", team: null };
   const team = detail.transfer.options.find((option) => option.value === layer.team);
@@ -366,6 +388,11 @@ export function teamPickOpen(state: Pick<ScreenState, "layer">): boolean {
 /** The text the spotlight opens on, while it is open; else null. */
 export function spotlightText(state: Pick<ScreenState, "layer">): string | null {
   return state.layer?.task === null && state.layer.layer.kind === "spotlight" ? state.layer.layer.text : null;
+}
+
+/** What is open on a task found and not opened, or null. */
+export function foundOn(state: Pick<ScreenState, "layer">): FoundLayer | null {
+  return state.layer?.task === null && state.layer.layer.kind === "found" ? state.layer.layer : null;
 }
 
 /** Whether what is open was opened from the spotlight. */

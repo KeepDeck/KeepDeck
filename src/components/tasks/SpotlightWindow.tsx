@@ -4,7 +4,7 @@ import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { useTaskSearch } from "../../app/tasks/useTaskSearch";
 import type { BoardAccess } from "../../app/tasks/useBoardDialog";
 import { SPOTLIGHT_WORDS, type SpotlightPick, type SpotlightView, type TextAnswer } from "../../presentation/tasks";
-import { CommandPalette } from "../../ui/CommandPalette";
+import { CommandPalette, type PaletteItem } from "../../ui/CommandPalette";
 import { Marked } from "./Marked";
 
 interface SpotlightWindowProps {
@@ -26,6 +26,7 @@ interface SpotlightWindowProps {
 export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, onPick, onClose }: SpotlightWindowProps) {
   const [text, setText] = useState(opensOn);
   const view = viewOf(text, useTaskSearch(tasks, workspaceId, text, board));
+  const rowOf = (item: PaletteItem) => view.sections.flatMap((section) => section.items).find((row) => row.value === item.value);
   return (
     <CommandPalette
       label={SPOTLIGHT_WORDS.label}
@@ -37,13 +38,14 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       read={!view.pending}
       sections={view.sections.map((section) => ({
         title: section.title,
-        items: section.items.map(({ value, name, key, aside, sure, ring, makes, marked, under, refusal }) => ({
+        items: section.items.map(({ value, name, key, aside, sure, ring, makes, marked, under, refusal, more }) => ({
           value,
           name,
           key,
           aside,
           sure,
           refusal,
+          more: more !== undefined,
           leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
           shown: marked && <Marked pieces={marked} />,
           under: under && (
@@ -59,8 +61,12 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       note={view.note}
       several={false}
       onPick={(item) => {
-        const row = view.sections.flatMap((section) => section.items).find((one) => one.value === item.value);
+        const row = rowOf(item);
         if (row) onPick(row.pick);
+      }}
+      onMore={(item) => {
+        const more = rowOf(item)?.more;
+        if (more) onPick(more);
       }}
       onClose={onClose}
     />

@@ -46,17 +46,15 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
 import { EpicChip } from "./EpicMarks";
-import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
 import { Holder, PriorityMark } from "./RowMarks";
-import { PickWindow } from "./PickWindow";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
 import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
-import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
+import { TaskWindows } from "./TaskWindows";
 import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
@@ -166,8 +164,6 @@ export function TaskDetail({
   const { reveal, show } = useReveal();
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
-  const transferTo = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
-  const pickIn = (palette: PaletteKind) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
   const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
   // Under a field at the card's edge a refusal would come out of sight: into
   // view as it arrives, and never as its row is drawn again by a scroll.
@@ -201,13 +197,11 @@ export function TaskDetail({
     else if (action.id === "rename") rename.start(view.id, view.title);
     else if (action.id === "copy-id") onCopyId(view.id);
   };
-  const transfer = layer?.kind === "transfer" && layer.team !== null ? { team: layer.team.value, words: view.transfer.confirm(layer.team.label) } : null;
   /** Its confirm put away, and with it why it was refused there. */
   const dropTransfer = () => {
     if (refusal?.at === "field" && refusal.field === "transfer") onDismissRefusal();
     onCloseLayer();
   };
-  const step = onBack && { of: view.id, onBack };
   const showComment = (n: number) => show(commentRowKey(n));
   const commentField = useRef<HTMLTextAreaElement>(null);
   const newsBox = useRef<HTMLDivElement>(null);
@@ -631,55 +625,20 @@ export function TaskDetail({
             {view.readRefusal}
           </p>
         )}
-        {layer?.kind === "palette" && layer.palette !== "label" && (
-          <PickWindow key={layer.palette} view={view.palette(layer.palette)} onPick={pickIn(layer.palette)} onClose={onCloseLayer} step={step} />
-        )}
-        {layer?.kind === "palette" && layer.palette === "label" && (
-          <LabelPickWindow
-            viewOf={(typed) => view.palette("label", typed)}
-            measure={measureLabel}
-            onPick={pickIn("label")}
-            onClose={onCloseLayer}
-            step={step}
-          />
-        )}
-        {layer?.kind === "duplicate" && (
-          <ConfirmDialog
-            title={view.duplicate.title}
-            message={view.duplicate.message}
-            confirmLabel={view.duplicate.confirm}
-            confirmDisabled={!view.duplicate.ready}
-            cancelLabel={view.duplicate.cancel}
-            onConfirm={() => onDuplicate(view.id)}
-            onCancel={onCloseLayer}
-          />
-        )}
-        {/* Where to first, then what it means there: the house confirm,
-            centred over everything. */}
-        {layer?.kind === "transfer" && layer.team === null && (
-          <PickWindow
-            view={view.transfer.pick}
-            onPick={(team) => {
-              transferTo(team);
-              return Promise.resolve({ ok: true });
-            }}
-            onClose={onCloseLayer}
-            step={step}
-          />
-        )}
-        {transfer && (
-          <ConfirmDialog
-            title={transfer.words.title}
-            message={transfer.words.message}
-            confirmLabel={transfer.words.confirm}
-            confirmDisabled={!transfer.words.ready || transferring}
-            cancelLabel={transfer.words.cancel}
-            onConfirm={() => onTransfer(view.id, transfer.team)}
-            onCancel={dropTransfer}
-          >
-            {refusedIn("transfer")}
-          </ConfirmDialog>
-        )}
+        <TaskWindows
+          view={view}
+          layer={layer}
+          onOpenLayer={onOpenLayer}
+          onCloseLayer={onCloseLayer}
+          onBack={onBack}
+          measureLabel={measureLabel}
+          onPick={onPick}
+          onDuplicate={onDuplicate}
+          onTransfer={onTransfer}
+          transferring={transferring}
+          onDropTransfer={dropTransfer}
+          transferRefusal={refusedIn("transfer")}
+        />
       </header>
 
       {/* Everything between the head and the comment field is ONE windowed

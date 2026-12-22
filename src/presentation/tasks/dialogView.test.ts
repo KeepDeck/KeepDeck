@@ -29,6 +29,7 @@ const base = {
   composing: false,
   detail: null as OpenCard | null,
   layer: null,
+  found: null,
   wide: false,
   nothingFound: null as string | null,
   refusal: null as ActRefusal | null,

@@ -8,6 +8,7 @@ export * from "./taskRowView";
 export * from "./taskAgeWords";
 export * from "./taskRef";
 export * from "./queryView";
+export * from "./foundActs";
 export * from "./foundView";
 export * from "./spotlightView";
 export * from "./taskActs";

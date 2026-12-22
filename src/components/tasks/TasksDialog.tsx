@@ -15,6 +15,7 @@ import { NewTaskForm } from "./NewTaskForm";
 import { PickWindow } from "./PickWindow";
 import { SpotlightWindow } from "./SpotlightWindow";
 import { TaskDetail } from "./TaskDetail";
+import { TaskWindows } from "./TaskWindows";
 import { RowLead, TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import type { RecentTasks } from "../../app/tasks/useRecentTasks";
@@ -106,6 +107,7 @@ function WorkspaceBoard({
     composing: board.composing,
     detail: board.detail,
     layer: board.layer,
+    found: board.found,
     wide: board.wide,
     nothingFound: board.nothingFound,
     refusal: board.refusal,
@@ -325,6 +327,28 @@ function WorkspaceBoard({
           />
         )}
         {board.spotlight !== null && <SpotlightWindow tasks={tasks} {...board.spotlight} onPick={board.pickInSpotlight} onClose={board.closeLayer} />}
+        {board.found?.acts && (
+          <PickWindow key={board.found.card.id} view={board.found.acts} onPick={board.found.pick} onClose={board.closeLayer} step={board.back && { of: null, onBack: board.back }} />
+        )}
+        {board.found && (
+          <TaskWindows
+            view={board.found.card}
+            layer={board.found.layer}
+            onOpenLayer={board.found.open}
+            onCloseLayer={board.closeLayer}
+            onBack={board.back}
+            measureLabel={board.measureLabel}
+            onPick={board.pick}
+            onDuplicate={board.duplicate}
+            onTransfer={board.transfer}
+            transferring={board.transferring}
+            onDropTransfer={() => {
+              if (view.refusal?.at === "confirm") board.dismissRefusal();
+              board.closeLayer();
+            }}
+            transferRefusal={view.refusal?.at === "confirm" && <BoardLine tone="field" words={view.refusal.words} onDismiss={board.dismissRefusal} />}
+          />
+        )}
         {board.filterPick !== null && (
           <PickWindow
             view={board.filterPick}

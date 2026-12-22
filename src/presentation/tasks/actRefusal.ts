@@ -80,9 +80,9 @@ export function refusalAfter(held: HeldRefusal, event: RefusalEvent): HeldRefusa
 const samePlace = (one: Place, other: Place) => one.task === other.task && one.team === other.team && one.composing === other.composing;
 
 /** Where a refusal is said: under the card's field, on the card's own line,
- * in the form; and away from what it is about, first in the panel drawn —
+ * in the form, in the confirm of a found task's transfer; and away from what it is about, first in the panel drawn —
  * which covers the head — or in the head. */
-export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "panel" | "head"; words: string };
+export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "confirm" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */
 export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
@@ -92,13 +92,15 @@ export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocks
 export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard; transferConfirm: boolean } | null;
 
 /** Where `refusal` is said over the panel that is open, and in what words:
- * away from what it is about, they name it. */
-export function refusalView(refusal: ActRefusal | null, panel: OpenPanel): RefusalView | null {
+ * away from what it is about, they name it. `confirming` is the task found,
+ * and not opened, whose transfer's confirm is up. */
+export function refusalView(refusal: ActRefusal | null, panel: OpenPanel, confirming: string | null = null): RefusalView | null {
   if (refusal === null) return null;
   const words = notAppliedWords(refusal.why, PERSON);
   const away = panel === null ? "head" : "panel";
   if (refusal.act === "create") return panel?.kind === "form" ? { at: "form", words } : { at: away, words: `New task: ${words}` };
   if (refusal.taskId === null) return { at: away, words };
+  if (refusal.taskId === confirming && refusal.field === "transfer") return { at: "confirm", words };
   if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: away, words: `${refusal.taskId}: ${words}` };
   return refusal.field !== null && showsField(panel, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
 }

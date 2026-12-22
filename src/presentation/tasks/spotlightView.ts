@@ -98,6 +98,8 @@ export interface SpotlightRow {
   sure: boolean;
   /** Why it cannot be picked now. */
   refusal?: string;
+  /** What Tab does on it: a task found is changed without opening it. */
+  more?: SpotlightPick;
 }
 
 export interface SpotlightView {
@@ -142,7 +144,7 @@ export function spotlightView(asked: {
   writing: string | null;
   answer: TextAnswer | null;
 }): SpotlightView {
-  const { board, teamId, teams, answer } = asked;
+  const { board, teamId, teams, answer, openId } = asked;
   const text = asked.text.trim();
   const matches = (text !== "" && answer?.matches) || { hits: [], more: false };
   const pending = text !== "" && answer?.text !== text;
@@ -160,6 +162,7 @@ export function spotlightView(asked: {
       aside: head.teamId === teamId ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
+      more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: asked.text } },
     };
   };
 
@@ -181,7 +184,6 @@ export function spotlightView(asked: {
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
     row(value, { kind: "compose", as, epic, title: text }, name, epic ?? teamNameIn(teams, teamId), true);
-  const { openId } = asked;
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
