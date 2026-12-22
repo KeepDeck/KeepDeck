@@ -1706,7 +1706,7 @@ mod tests {
         let rows: Vec<IndexRow> = ids.iter().enumerate().map(|(n, id)| row("claude", id, n as i64, if n % 3 == 0 { "about task-1" } else { "about nothing" })).collect();
         index.upsert(&rows).unwrap();
         // Six keys to an ask.
-        index.conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 13).unwrap();
+        index.conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 14).unwrap();
         let asked = keys(&ids.iter().map(String::as_str).collect::<Vec<_>>());
         let named: Vec<String> = mentioning(&index, "task-1", &asked).into_iter().map(|one| one.session_id).collect();
         assert_eq!(named, ["s00", "s03", "s06", "s09", "s12", "s15", "s18"]);
@@ -2234,7 +2234,7 @@ mod tests {
     // and the stitch, proving neither.
     //
     // The boundary is forced the honest way: LOWERING the engine's
-    // real variable limit on this test's own connection (13 → chunks
+    // real variable limit on this test's own connection (14 → chunks
     // of 6 keys), never a test-only budget in production code.
     #[test]
     fn search_snippets_survive_chunking_and_stitching_five_properties() {
@@ -2269,7 +2269,7 @@ mod tests {
 
         index
             .conn
-            .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 13)
+            .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 14)
             .unwrap();
 
         // Page wide enough to load the whole match set: 12 content
@@ -2484,14 +2484,14 @@ mod tests {
             // keys at the default limit) is beyond any honest page
             // width, so the widths above never left the FIRST chunk.
             // This axis lowers the engine's REAL variable limit on
-            // the measurement's own connection (101 → chunks of 50
+            // the measurement's own connection (102 → chunks of 50
             // keys), keeping N fixed: the same widths now cost 1 / 10
             // / 20 top-up passes — the multi-chunk price under the
             // same production mechanism, then the limit is restored.
-            println!("width axis, FORCED multi-chunk (limit 101 → 50-key chunks):");
+            println!("width axis, FORCED multi-chunk (limit 102 → 50-key chunks):");
             let prev_limit = index
                 .conn
-                .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 101)
+                .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 102)
                 .unwrap();
             for (width, offset) in [(50usize, 0usize), (500, 0), (1000, 0)] {
                 let (t_search, rows) = min_of(&|| {
