@@ -1155,7 +1155,10 @@ fn a_wheels_gesture_ends_after_a_silence_and_glides_its_view() {
 
 #[test]
 fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        input: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
@@ -2350,7 +2353,7 @@ fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks()
 
 #[test]
 fn a_steady_cursor_the_program_asks_for_shows_at_once_in_the_view_with_the_focus() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_of_waits(WAITS, Duration::from_millis(150), |_, _| ());
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("x"));

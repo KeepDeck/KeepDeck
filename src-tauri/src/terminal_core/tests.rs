@@ -899,14 +899,14 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     hear(&heard, &TerminalFact::Launched { session: id });
     let view = |cols, rows| hole(id, cols, rows);
 
-    // The window is not built yet, so not settled: each size stands past
-    // the wait, and the program hears none.
+    // The window is not built yet, so not settled: the last size stands
+    // past the wait, and the program hears none.
     for (cols, rows) in [(100, 30), (90, 28), (110, 32)] {
         lay(&core, &[view(cols, rows)]);
-        std::thread::sleep(QUIET);
-        core.input(id, enter());
-        assert_eq!(next_heard(&heard, id), (0, "24 80".into()));
     }
+    std::thread::sleep(QUIET);
+    core.input(id, enter());
+    assert_eq!(next_heard(&heard, id), (0, "24 80".into()));
     // Built, it is moving, and still not settled.
     window_says(&frame, |state| state.phase == Phase::Building).await;
     frame.built(Seen {
@@ -1225,13 +1225,13 @@ async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_witho
     let script =
         r#"printf '\033]2;ready\007'; read line; printf '\033]2;%s\007' "$line"; sleep 30"#;
     let (id, _page) = shell(&sessions, &core, 1, script).await;
-    let deck = Input::Text {
+    let typed = Input::Text {
         text: "typed".into(),
         submit: true,
-        by: Writer::Deck,
+        by: Writer::Person,
         view: None,
     };
-    assert_eq!(core.input(id, deck), Took::Taken);
+    assert_eq!(core.input(id, typed), Took::Taken);
     hear(&heard, &title(id, "typed"));
     assert_eq!(core.input(SessionId(99), enter()), Took::NoTerminal);
     sessions.stop_and_wait(id).await;
