@@ -3,7 +3,7 @@ use super::release::tests::accepted_store_sections;
 use super::release::ReleaseRefusal;
 use super::scan_protected_tests::install;
 use super::tests::{assert_same_rows_from, line_texts};
-use super::HeightStep;
+use super::{HeightStep, ProtectedTail, WindowOutcome};
 use crate::lines::tests::printed;
 use crate::lines::Need;
 use crate::{LineNo, Reserve};
@@ -158,7 +158,12 @@ fn counted_with(top: Option<(LineNo, u32)>, width: usize) -> (u64, Option<u64>, 
         },
         A,
     );
-    store.release_body(A, 0).expect("the record releases");
+    // As the window lets go of it: the lines' forms stay, as one has a unit and
+    // came in two rows.
+    assert_eq!(
+        store.release_recorded(A, ProtectedTail::Between { first: None }),
+        WindowOutcome::Applied
+    );
     let mut walk = store.height_walk(width, LineNo(256), top);
     let mut needs = Vec::new();
     loop {
