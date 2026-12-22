@@ -284,6 +284,55 @@ fn a_find_that_offers_the_selection_searches_it_when_it_lies_within_one_line() {
     assert_eq!(offer(Search::Older, &mut em, None), Search::Older);
 }
 
+/// The query of a Find that offers a rectangle between cells `anchor` and
+/// `head` of line 0, in a view 5 wide.
+fn offered_rectangle(em: &mut VtEmulator, anchor: u32, head: u32) -> String {
+    let at = |col| {
+        Unit::at(TextPoint {
+            line: LineNo(0),
+            col,
+        })
+    };
+    let rect = Selection::new(at(anchor), Kind::Cells, true).to(at(head));
+    let find = Search::Find {
+        query: "typed".to_string(),
+        options: PLAIN,
+        offered: true,
+        asked: 1,
+    };
+    match offer(find, em, Some((rect, 5))) {
+        Search::Find { query, .. } => query,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The two diagonals of columns 3 to 4 over both rows of a line 5 wide, each
+/// from either corner.
+const DIAGONALS: [(u32, u32); 4] = [(3, 9), (9, 3), (4, 8), (8, 4)];
+
+#[test]
+fn a_find_searches_an_offered_rectangle_whose_rows_below_the_first_are_blank() {
+    // `abcde` and `fg`: on the screen, and in the history, whose lines the
+    // view breaks at its own width.
+    let mut shown = screen(5, 4, b"abcdefg");
+    let mut history = screen(20, 2, &lines(&["abcdefg", "1", "2", "3"]));
+    assert!(history.view().live() > LineNo(0), "the line left the screen");
+    for em in [&mut shown, &mut history] {
+        for (anchor, head) in DIAGONALS {
+            assert_eq!(offered_rectangle(em, anchor, head), "d", "{anchor} to {head}");
+        }
+    }
+}
+
+#[test]
+fn a_find_keeps_its_query_when_an_offered_rectangle_has_text_in_two_rows() {
+    // `abcde` and `fghij`: "d" and "i" are two lines of text.
+    let mut em = screen(5, 4, b"abcdefghij");
+    for (anchor, head) in DIAGONALS {
+        assert_eq!(offered_rectangle(&mut em, anchor, head), "typed", "{anchor} to {head}");
+    }
+}
+
 #[test]
 fn a_chunk_stops_past_its_text_and_a_query_tried_at_every_char_costs_its_tries() {
     let mut em = emulator(1100, 2);

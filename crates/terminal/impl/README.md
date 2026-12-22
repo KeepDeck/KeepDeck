@@ -182,8 +182,10 @@ through the history's cache. `Terminals::search` takes what the page asks
 of a view's search — a Find, a step older or newer, the end — in the
 order it comes with the input; a Find that offers the selection is given
 its text by the feeder first, when it lies within one line and takes 4096
-bytes at most, once its word or line is read. Its own query stays otherwise,
-and a newer Find or the search's end drops it meanwhile. Then, on the feeder's thread:
+bytes at most, once its word or line is read; a rectangle within one line,
+when the text a copy of it takes is one line, the rows with none at its end
+left out. Its own query stays otherwise, and a newer Find or the search's end
+drops it meanwhile. Then, on the feeder's thread:
 
 - **A Find** reads the screen's lines at once, and the history from the
   screen's top toward the oldest line 4096 lines at a time — less, once a

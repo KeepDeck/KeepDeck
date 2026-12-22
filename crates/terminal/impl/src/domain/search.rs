@@ -72,6 +72,8 @@ pub use scan::{Chunk, Scanned, Wait};
 pub(crate) use tints::{live_text, Tints};
 pub use wire::{Findings, History, Search};
 
+use super::clipboard::{Clip, Refused};
+use super::copies::rectangle;
 use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
 use super::selection::{self, Selection, Unit};
 
@@ -309,9 +311,10 @@ impl Hit {
 }
 
 /// The Find a search runs: one that offers the selection searches the
-/// selection's text when it lies within one line — a rectangle, within one
-/// row of it, as its rows are lines of its text — and holds some text, all of
-/// it read and no more than [`OFFERED`]; else its own query stays.
+/// selection's text when it lies within one line — a rectangle's too, when
+/// that is one line: each of its rows is one, but those with no text at its
+/// end — and holds some text, all of it read and no more than [`OFFERED`];
+/// else its own query stays.
 pub fn offer(
     search: Search,
     screen: &mut VtEmulator,
@@ -325,10 +328,8 @@ pub fn offer(
             asked,
         } => {
             let text = selection
-                .and_then(|(selection, width)| one_line(screen, &selection, width))
-                .and_then(|stretch| selection::read(screen, stretch, OFFERED).ok().flatten())
-                .map(|clip| clip.text)
-                .filter(|text| !text.is_empty());
+                .and_then(|(selection, width)| one_line(screen, &selection, width).ok().flatten())
+                .map(|clip| clip.text);
             Search::Find {
                 query: text.unwrap_or(query),
                 options,
@@ -340,25 +341,22 @@ pub fn offer(
     }
 }
 
-/// The stretch `selection` is, in a view of `screen` `width` wide, when its
-/// text is one line; none for a rectangle whose row is not in memory to tell.
-/// Nothing is counted for it.
-fn one_line(screen: &VtEmulator, selection: &Selection, width: usize) -> Option<Unit> {
-    let (a, b) = selection.range();
-    if a.line != b.line {
-        return None;
+/// The text of `selection`, in a view of `screen` `width` wide, when it lies
+/// within one line and is one line; refused when it is not in memory, or past
+/// [`OFFERED`]. Nothing is counted for it.
+fn one_line(
+    screen: &mut VtEmulator,
+    selection: &Selection,
+    width: usize,
+) -> Result<Option<Clip>, Refused> {
+    let (start, end) = selection.range();
+    if start.line != end.line {
+        return Ok(None);
     }
     if selection.rect {
-        let view = screen.view_for_step(width);
-        let row = |point: TextPoint| view.row_holding(point.line, point.col).ok().flatten();
-        if row(a)?.id != row(b)?.id {
-            return None;
-        }
+        return rectangle::one_line(screen, selection, width, OFFERED);
     }
-    Some(Unit {
-        start: a.min(b),
-        end: a.max(b),
-    })
+    selection::read(screen, Unit { start, end }, OFFERED)
 }
 
 /// The rows below a view's top a hit may stand on for the view to stay: from

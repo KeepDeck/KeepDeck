@@ -269,6 +269,11 @@ impl Text {
         ControlFlow::Continue(())
     }
 
+    /// Whether it holds a line break: it is more than one line.
+    pub(super) fn breaks(&self) -> bool {
+        self.broken > 0
+    }
+
     /// The bytes it may still take.
     fn room(&self) -> usize {
         self.limit as usize - self.text.len()

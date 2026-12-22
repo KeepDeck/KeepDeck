@@ -25,7 +25,7 @@
 
 pub mod gathering;
 pub mod portion;
-mod rectangle;
+pub(super) mod rectangle;
 
 use keepdeck_fsm::{stay, to, Next};
 
