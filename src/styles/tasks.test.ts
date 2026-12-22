@@ -169,7 +169,7 @@ describe("Tasks text never widens its box", () => {
     const css = readStyles("tasks.css");
     expect(css).toMatch(/\.tasks__list-item,\s*\.tasks__ghost \{\s*container: tasks-row \/ inline-size;/);
     const wide = css.slice(css.indexOf("@container tasks-row (min-width: 900px)"));
-    expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row > \.tasks__row-who \{\s*width: 98px;\s*\}\s*\.tasks__row > \.tasks__row-age \{\s*width: 30px;\s*\}\s*\}/);
+    expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row > \.tasks__row-who \{\s*width: 98px;\s*\}\s*\.tasks__row > \.tasks__row-who--none \{\s*width: 1ch;\s*margin-right: calc\(98px - 1ch\);\s*\}\s*\.tasks__row > \.tasks__row-age \{\s*width: 30px;\s*\}\s*\}/);
     // The rest of the line is the title's at every width.
     expect([ruleBody(css, ".tasks__row").display, ruleBody(css, ".tasks__row-main").flex]).toEqual(["flex", "1"]);
     for (const part of [".tasks__row-control", ".tasks__epic-progress"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);

@@ -963,6 +963,13 @@ button.tasks__row-open::before {
     width: 98px;
   }
 
+  /* Over the row's press only as wide as the dash: the rest of its column is
+     the row's. */
+  .tasks__row > .tasks__row-who--none {
+    width: 1ch;
+    margin-right: calc(98px - 1ch);
+  }
+
   .tasks__row > .tasks__row-age {
     width: 30px;
   }
