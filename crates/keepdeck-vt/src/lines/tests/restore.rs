@@ -35,6 +35,7 @@ enum Diff {
     PackedCells,
     Width,
     Continues,
+    Filled,
 }
 
 fn text_diff(first: LineText<'_>, second: LineText<'_>) -> Option<Diff> {
@@ -149,6 +150,9 @@ fn restored_diff(original: &[Row], body: &[u8], index: usize, header: &LineHeade
     }
     if header.continues != header2.continues {
         return Some(Diff::Continues);
+    }
+    if header.filled != header2.filled {
+        return Some(Diff::Filled);
     }
     None
 }

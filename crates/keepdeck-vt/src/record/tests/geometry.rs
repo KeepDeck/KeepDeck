@@ -35,24 +35,28 @@ fn geometry_narrow_wide_and_wrapped() -> Vec<GeometryLine> {
             cells: 3,
             width: 20,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 5 | WIDE_BIT,
             width: 20,
             continues: false,
+            filled: true,
             arrival: 1,
         },
         GeometryLine {
             cells: 12,
             width: 7,
             continues: true,
+            filled: false,
             arrival: 3,
         },
         GeometryLine {
             cells: 0,
             width: 1,
             continues: false,
+            filled: false,
             arrival: u32::MAX,
         },
     ]
@@ -69,9 +73,14 @@ fn geometry_reads_a_section_without_a_body_and_keeps_arrival_apart() {
         "the first line is 12 LE bytes"
     );
     assert_eq!(
+        &bytes[12..24],
+        &[5, 0, 0, 0x80, 20, 0, 0, 1, 1, 0, 0, 0],
+        "filled is the byte after continues"
+    );
+    assert_eq!(
         &bytes[24..36],
         &[12, 0, 0, 0, 7, 0, 1, 0, 3, 0, 0, 0],
-        "continues and arrival follow the width and reserved byte"
+        "continues, filled and arrival follow the width"
     );
     let prefix = geometry_prefix(lines.len() as u16, &bytes);
     let read = read_geometry(&bytes, &prefix).expect("geometry alone is enough");
@@ -82,6 +91,7 @@ fn geometry_reads_a_section_without_a_body_and_keeps_arrival_apart() {
     assert_eq!(lines[1].cells(), 5);
     assert!(lines[1].has_unit());
     assert!(lines[2].continues);
+    assert!(lines[1].filled && !lines[2].filled);
     assert_eq!(lines[2].arrival, 3);
     assert_eq!(lines[3].cells(), 0);
     assert_eq!(lines[3].arrival, u32::MAX);
@@ -94,6 +104,7 @@ fn geometry_covers_one_to_256_lines() {
             cells: if at % 2 == 1 { 1 | WIDE_BIT } else { 0 },
             width: at + 1,
             continues: at % 3 == 0,
+            filled: at % 4 == 0,
             arrival: u32::from(at) + 1,
         })
         .collect();
@@ -128,6 +139,7 @@ fn geometry_covers_one_to_256_lines() {
             cells: 0,
             width: 1,
             continues: false,
+            filled: false,
             arrival: 1,
         };
         257
@@ -181,7 +193,7 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
         match patch {
             0 => patched[4..6].copy_from_slice(&0_u16.to_le_bytes()),
             1 => patched[6] = 2,
-            2 => patched[7] = 1,
+            2 => patched[7] = 2,
             3 => patched[8..12].copy_from_slice(&0_u32.to_le_bytes()),
             4 => patched[12 + 4..12 + 6].copy_from_slice(&0_u16.to_le_bytes()),
             _ => unreachable!(),
@@ -207,18 +219,21 @@ fn read_geometry_checks_lengths_crc_and_every_field_before_use() {
             cells: WIDE_BIT,
             width: 1,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 0,
             width: 0,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 0,
             width: 1,
             continues: false,
+            filled: false,
             arrival: 0,
         },
     ];
@@ -243,12 +258,14 @@ fn geometry_limits_cells_to_width_times_piece() {
             cells: limit,
             width,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: limit | WIDE_BIT,
             width,
             continues: false,
+            filled: false,
             arrival: 1,
         },
     ];
@@ -261,6 +278,7 @@ fn geometry_limits_cells_to_width_times_piece() {
         cells: limit + 1,
         width,
         continues: false,
+        filled: false,
         arrival: 1,
     };
     assert_eq!(write_geometry(&[over]), Err(Error::Geometry(0)));

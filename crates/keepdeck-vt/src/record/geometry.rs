@@ -33,10 +33,9 @@ fn check_line(line: GeometryLine, at: usize) -> Result<(), Error> {
 }
 
 /// Encodes one record's geometry section as 12-byte LE entries. Checks
-/// 1..=256 lines, positive width and arrival, the continues flag, zero
-/// reserved bits, `WIDE_BIT` only with a non-zero cell count, and cells
-/// without that bit at most `width * PIECE`. It does not serialize current
-/// rows, the hash or the compressed body.
+/// 1..=256 lines, positive width and arrival, `WIDE_BIT` only with a
+/// non-zero cell count, and cells without that bit at most `width * PIECE`.
+/// It does not serialize current rows, the hash or the compressed body.
 pub fn write_geometry(lines: &[GeometryLine]) -> Result<Vec<u8>, Error> {
     let len = checked_geometry_len(lines)?;
     Ok(encode_geometry(lines, len))
@@ -60,7 +59,7 @@ pub(super) fn encode_geometry(lines: &[GeometryLine], len: u16) -> Vec<u8> {
         bytes.extend_from_slice(&line.cells.to_le_bytes());
         bytes.extend_from_slice(&line.width.to_le_bytes());
         bytes.push(u8::from(line.continues));
-        bytes.push(0);
+        bytes.push(u8::from(line.filled));
         bytes.extend_from_slice(&line.arrival.to_le_bytes());
     }
     bytes
@@ -70,8 +69,8 @@ pub(super) fn encode_geometry(lines: &[GeometryLine], len: u16) -> Vec<u8> {
 /// ties the parsed lines to that prefix. Before allocating or decoding
 /// entries it checks 1..=256 lines, the section length through the record
 /// calculation, the exact slice length and its CRC32. It then checks each
-/// line's positive width and arrival, continues flag, zero reserved byte,
-/// `WIDE_BIT` only with cells, and cells without that bit at most
+/// line's positive width and arrival, continues and filled flags, each 0 or
+/// 1, `WIDE_BIT` only with cells, and cells without that bit at most
 /// `width * PIECE`. It does not read the compressed body or rebuild a
 /// `LineHeader`.
 pub fn read_geometry(bytes: &[u8], prefix: &Prefix) -> Result<Geometry, Error> {
@@ -97,15 +96,16 @@ pub fn read_geometry(bytes: &[u8], prefix: &Prefix) -> Result<Geometry, Error> {
         let cells = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let width = u16::from_le_bytes([chunk[4], chunk[5]]);
         let continues = chunk[6];
-        let reserved = chunk[7];
+        let filled = chunk[7];
         let arrival = u32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
-        if reserved != 0 || continues > 1 {
+        if continues > 1 || filled > 1 {
             return Err(Error::Geometry(at));
         }
         let line = GeometryLine {
             cells,
             width,
             continues: continues != 0,
+            filled: filled != 0,
             arrival,
         };
         check_line(line, at)?;

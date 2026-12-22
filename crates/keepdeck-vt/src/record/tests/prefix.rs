@@ -91,6 +91,7 @@ fn arrival_pair() -> [Record; 2] {
         cells: 4,
         width: 4,
         continues: false,
+        filled: false,
         arrival,
     };
     let raw_a = raw(1, 0, &[], &[], &[[4, 0, 0]], b"abcd", b"", b"");
@@ -126,12 +127,14 @@ fn line_pair() -> [Record; 2] {
             cells: 2,
             width: 20,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 2,
             width: 20,
             continues: false,
+            filled: false,
             arrival: 1,
         },
     ];

@@ -9,6 +9,7 @@ fn shapes() -> Box<[Shape]> {
         cells: 1,
         width: 1,
         continues: false,
+        filled: false,
         arrival: 1,
     })]
     .into_boxed_slice()

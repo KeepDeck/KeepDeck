@@ -39,6 +39,7 @@ fn unit_block(cells: u32, width: u16, unit: u64) -> RealBlock {
             cells: cells | WIDE_BIT,
             width,
             continues: false,
+            filled: false,
             arrival: 1,
         }],
     )
@@ -69,6 +70,7 @@ fn gap_cluster_block(gap: u64, width: u16) -> RealBlock {
             cells: 2 | WIDE_BIT,
             width,
             continues: false,
+            filled: false,
             arrival: 1,
         }],
     )
@@ -91,12 +93,14 @@ fn control_parts() -> (Vec<u8>, Vec<GeometryLine>) {
             cells: 1,
             width: 4,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 2 | WIDE_BIT,
             width: 4,
             continues: false,
+            filled: false,
             arrival: 1,
         },
     ];
@@ -185,12 +189,14 @@ fn read_body_validates_layout_against_geometry_and_reports_line() {
             cells: 1,
             width: 4,
             continues: false,
+            filled: false,
             arrival: 1,
         },
         GeometryLine {
             cells: 1,
             width: 4,
             continues: false,
+            filled: false,
             arrival: 1,
         },
     ];

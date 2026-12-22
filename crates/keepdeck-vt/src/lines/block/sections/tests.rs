@@ -308,6 +308,7 @@ fn geometry_for(lines: u16, raw_len: u32, packed_len: u32, body_crc: u32) -> Geo
             cells: 1,
             width: 1,
             continues: false,
+            filled: false,
             arrival: 1,
         };
         usize::from(lines)

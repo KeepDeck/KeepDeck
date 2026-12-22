@@ -7,8 +7,8 @@ use super::exceptions::{CLUSTER, EMPTY_RUN, GAP, UNIT};
 use super::items::Items;
 use super::runs::Runs;
 use super::{
-    carried_padding, head_gap, is_default_style, kept_len, pack_cells, same_style, unit_columns,
-    wrapped_len, Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
+    carried_padding, fills, head_gap, is_default_style, kept_len, pack_cells, same_style,
+    unit_columns, wrapped_len, Encoded, Fnv, LineHeader, LinePrefix, Palette, Sink,
 };
 use crate::{Cell, Row};
 
@@ -53,6 +53,11 @@ pub(super) fn encode_parts<'r>(
             shape.continues
         },
     );
+    // The line ends in the last of its rows, else where the stored one does.
+    let filled = match rows.last() {
+        Some(row) => fills(row),
+        None => prefix.is_some_and(|prefix| prefix.filled()),
+    };
     if let (Some(prefix), Some(first)) = (prefix, rows.first()) {
         let LinePrefix { shape, end } = prefix;
         debug_assert!(intern.is_none(), "combined encoding reads without intern");
@@ -81,11 +86,11 @@ pub(super) fn encode_parts<'r>(
     } else {
         encoder.rows(rows, cols, None);
     }
-    encoder.finish(text_start, cols, continues, arrival)
+    encoder.finish(text_start, cols, (continues, filled), arrival)
 }
 
 /// Encodes a stored line's bytes up to `prefix`'s boundary at the width and
-/// continues flag in its shape, without laying its rows out again.
+/// flags in its shape, without laying its rows out again.
 pub(in crate::lines) fn encode_stored<'a>(
     line: Encoded<'a>,
     prefix: LinePrefix,
@@ -299,7 +304,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
         mut self,
         text_start: usize,
         width: usize,
-        continues: bool,
+        (continues, filled): (bool, bool),
         arrival: u32,
     ) -> LineHeader {
         self.end_empties();
@@ -322,6 +327,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             arrival,
             rows: 0,
             continues,
+            filled,
             hash: hash.finish(),
         }
     }

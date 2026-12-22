@@ -4,7 +4,7 @@ use crate::lines::{
 
 pub const PREFIX_LEN: usize = 48;
 pub const MAGIC: [u8; 4] = *b"KDH1";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 const RESERVED: u16 = 0;
 pub const MAX_LINES: u16 = BLOCK_LINES as u16;
 pub const GEOMETRY_LINE_LEN: u16 = 12;

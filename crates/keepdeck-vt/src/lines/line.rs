@@ -64,9 +64,11 @@ pub(crate) struct LineHeader {
     /// Its first row continued the row above: it is a piece of a longer
     /// line, or its start was dropped.
     pub(crate) continues: bool,
+    /// Its last row was full ([`fills`]) when its rows were read.
+    pub(crate) filled: bool,
     /// FNV-1a 64 over its text, its runs with their styles, its layout but
     /// the gaps (which depend on the width) and `continues`: equal lines
-    /// have equal hashes.
+    /// have equal hashes, whatever `filled` says of them.
     pub(crate) hash: u64,
 }
 
@@ -83,14 +85,16 @@ pub(super) struct Shape {
     cells: u32,
     width: u16,
     continues: bool,
+    filled: bool,
 }
 
 impl Shape {
-    pub(super) fn of(cells: u32, width: u16, continues: bool) -> Self {
+    pub(super) fn of(cells: u32, width: u16, continues: bool, filled: bool) -> Self {
         Self {
             cells,
             width,
             continues,
+            filled,
         }
     }
 
@@ -108,6 +112,10 @@ impl Shape {
 
     pub(super) fn continues(&self) -> bool {
         self.continues
+    }
+
+    pub(super) fn filled(&self) -> bool {
+        self.filled
     }
 }
 
@@ -134,6 +142,12 @@ impl LinePrefix {
         self.shape.has_unit()
     }
 
+    /// Whether the line's last row was full. A head cut off the line is not
+    /// told so: what comes after it is the rest of the same line.
+    fn filled(&self) -> bool {
+        self.shape.filled && self.end == self.shape.cells()
+    }
+
     /// Whether its cells alone tell that it takes one row at `width`. At the
     /// width it arrived at they do not for a line with a unit: the unit may
     /// start a row again after the gap it left, though the row has room.
@@ -145,7 +159,7 @@ impl LinePrefix {
 
 impl LineHeader {
     pub(super) fn shape(&self) -> Shape {
-        Shape::of(self.cells, self.width, self.continues)
+        Shape::of(self.cells, self.width, self.continues, self.filled)
     }
 
     pub(crate) fn packed_cells(&self) -> u32 {
@@ -154,13 +168,15 @@ impl LineHeader {
 }
 
 /// One line's stored geometry: its cells with `WIDE_BIT`, the width it
-/// arrived at, whether it continues the line before, and the rows it
-/// arrived in. Current rows and the hash are not part of it.
+/// arrived at, whether it continues the line before, whether its last row
+/// was full, and the rows it arrived in. Current rows and the hash are not
+/// part of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeometryLine {
     pub cells: u32,
     pub width: u16,
     pub continues: bool,
+    pub filled: bool,
     pub arrival: u32,
 }
 
@@ -178,7 +194,7 @@ impl GeometryLine {
 
 impl From<GeometryLine> for Shape {
     fn from(line: GeometryLine) -> Self {
-        Shape::of(line.cells, line.width, line.continues)
+        Shape::of(line.cells, line.width, line.continues, line.filled)
     }
 }
 
@@ -188,6 +204,7 @@ impl From<&LineHeader> for GeometryLine {
             cells: header.packed_cells(),
             width: header.width,
             continues: header.continues,
+            filled: header.filled,
             arrival: header.arrival,
         }
     }
@@ -321,6 +338,13 @@ fn covered_len(row: &Row, cols: usize) -> usize {
             head if head.width() == 2 => (at + head.span(cols)).min(cols),
             _ => at + 1,
         })
+}
+
+/// Whether the row's last cluster, its padding included, ends at the row's
+/// last column.
+fn fills(row: &Row) -> bool {
+    let cols = row.cells().len();
+    cols > 0 && covered_len(row, cols) == cols
 }
 
 /// A cell that may pad a unit: empty, no head and no spacer.
@@ -857,6 +881,7 @@ pub struct LineText<'a> {
     end: u32,
     visible: usize,
     continues: bool,
+    filled: bool,
 }
 
 impl<'a> LineText<'a> {
@@ -879,6 +904,7 @@ impl<'a> LineText<'a> {
             end,
             visible,
             continues: shape.continues,
+            filled: prefix.filled(),
         }
     }
 
@@ -890,6 +916,12 @@ impl<'a> LineText<'a> {
     /// between: a piece of a longer line.
     pub fn continues(&self) -> bool {
         self.continues
+    }
+
+    /// Whether the line's last row was full: its last cluster ended at the
+    /// row's last column.
+    pub fn filled(&self) -> bool {
+        self.filled
     }
 
     /// The cell of the item holding byte `byte` of the text. At or past the

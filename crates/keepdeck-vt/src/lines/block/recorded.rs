@@ -196,12 +196,16 @@ impl HeldLines {
 /// they are laid out at.
 pub(super) struct Compact {
     width: u16,
-    /// Each line's cells, with `UNIT` when it holds a unit.
+    /// Each line's cells, with `UNIT` when it holds a unit and `FILLED` when
+    /// its last row was full.
     pub(super) cells: Box<[u16]>,
 }
 
 impl Compact {
     const UNIT: u16 = 1 << 15;
+    const FILLED: u16 = 1 << 14;
+    /// The most cells a line has beside the two.
+    const CELLS: u16 = Self::FILLED - 1;
 
     fn of(headers: &[LineHeader], laid: usize) -> Option<Self> {
         let width = headers.first()?.width;
@@ -222,13 +226,15 @@ impl Compact {
     fn pack(shape: Shape) -> Option<u16> {
         let cells = u16::try_from(shape.cells()).ok()?;
         let unit = if shape.has_unit() { Self::UNIT } else { 0 };
-        (cells < Self::UNIT).then_some(cells | unit)
+        let filled = if shape.filled() { Self::FILLED } else { 0 };
+        (cells <= Self::CELLS).then_some(cells | unit | filled)
     }
 
     fn shape(&self, at: usize) -> Shape {
         let word = self.cells[at];
-        let cells = u32::from(word & !Self::UNIT);
-        Shape::of(pack_cells(cells, word & Self::UNIT != 0), self.width, false)
+        let cells = u32::from(word & Self::CELLS);
+        let cells = pack_cells(cells, word & Self::UNIT != 0);
+        Shape::of(cells, self.width, false, word & Self::FILLED != 0)
     }
 
     fn rows(&self, at: usize, laid: usize) -> u32 {

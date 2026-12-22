@@ -421,6 +421,8 @@ fn geometry_is_encoded_from_real_line_headers() {
     assert!(!lines[0].has_unit());
     assert!(lines[1].has_unit());
     assert!(lines[2].continues);
+    let filled: Vec<bool> = lines.iter().map(|line| line.filled).collect();
+    assert_eq!(filled, [false, false, true], "at the width they came at");
 
     let bytes = write_geometry(&lines).expect("real headers");
     let geom_len = u16::try_from(bytes.len()).expect("section length");
@@ -443,6 +445,7 @@ fn geometry_is_encoded_from_real_line_headers() {
         assert_eq!(line.has_unit(), header.shape().has_unit());
         assert_eq!(line.width, header.width);
         assert_eq!(line.continues, header.continues);
+        assert_eq!(line.filled, header.filled);
         assert_eq!(line.arrival, header.arrival);
     }
 }

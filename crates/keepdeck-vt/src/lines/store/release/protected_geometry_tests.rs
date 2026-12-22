@@ -31,11 +31,12 @@ fn expected_shape(number: u64, variant: u64) -> (u32, u16, bool) {
 }
 
 #[test]
-fn geometry_line_shapes_keep_cells_unit_width_and_continues() {
+fn geometry_line_shapes_keep_cells_unit_width_and_flags() {
     let shape = Shape::from(GeometryLine {
         cells: pack_cells(5, true),
         width: 7,
         continues: true,
+        filled: true,
         arrival: 1,
     });
     assert_eq!(
@@ -43,9 +44,10 @@ fn geometry_line_shapes_keep_cells_unit_width_and_continues() {
             shape.cells(),
             shape.has_unit(),
             shape.width(),
-            shape.continues()
+            shape.continues(),
+            shape.filled()
         ),
-        (5, true, 7, true)
+        (5, true, 7, true, true)
     );
 }
 

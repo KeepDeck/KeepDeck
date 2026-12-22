@@ -465,6 +465,76 @@ fn line_text_prefix_keeps_expected_offsets_and_hides_the_tail() {
 }
 
 #[test]
+fn a_line_is_filled_when_a_cluster_ends_its_last_row_and_a_copy_of_it_stays_so() {
+    // At four columns; `कोः` takes three, the last of them empty.
+    let cases = [
+        ("abcd", true),
+        ("abc", false),
+        ("abcdefgh", true),
+        ("abcdef", false),
+        ("ab中", true),
+        ("a中", false),
+        ("abc中", false),
+        ("aकोः", true),
+        ("कोः", false),
+        ("ab\x1b[44m\x1b[K", false),
+        ("", false),
+    ];
+    for (bytes, filled) in cases {
+        let rows = printed(bytes.as_bytes(), 4, 8);
+        assert_eq!(Scratch::default().text(&rows).filled(), filled, "{bytes:?}");
+        let mut builder = Builder::default();
+        let shape = builder.push(Input::Rows(&rows, None)).shape();
+        let view = builder.view();
+        let whole = LinePrefix::all(shape);
+        let text = LineText::new(view.line(0), whole);
+        assert_eq!(text.filled(), filled, "{bytes:?} stored");
+
+        let copy = Builder::default().push(Input::Stored {
+            line: view.line(0),
+            prefix: whole,
+            palette: view.palette(),
+            arrival: 1,
+        });
+        assert_eq!(copy.filled, filled, "{bytes:?} stored again");
+        let encoded = builder.encode_prefix(0, shape, shape.cells(), 1);
+        let copy = Builder::default().push(Input::Encoded(&encoded));
+        assert_eq!(copy.filled, filled, "{bytes:?} encoded and stored");
+    }
+}
+
+#[test]
+fn a_head_cut_off_a_line_is_not_filled_and_with_rows_the_last_of_them_tells() {
+    let full = printed(b"abcdefgh", 4, 8);
+    let mut builder = Builder::default();
+    let shape = builder.push(Input::Rows(&full, None)).shape();
+    let view = builder.view();
+    let (line, palette) = (view.line(0), view.palette());
+    assert!(LineText::new(line, LinePrefix::all(shape)).filled());
+
+    // The first row alone, full too.
+    let head = LinePrefix::new(shape, 4);
+    assert!(!LineText::new(line, head).filled());
+    let stored = Builder::default().push(Input::Stored {
+        line,
+        prefix: head,
+        palette,
+        arrival: 1,
+    });
+    assert!(!stored.filled);
+    let encoded = builder.encode_prefix(0, shape, 4, 1);
+    assert!(!Builder::default().push(Input::Encoded(&encoded)).filled);
+
+    for (bytes, filled) in [("abcdefgh", true), ("abcdef", false)] {
+        let rows = printed(bytes.as_bytes(), 4, 8);
+        let mut scratch = Scratch::default();
+        let (_, text) = scratch.read_parts(Some((line, head, palette)), &rows[1..], 2);
+        assert_eq!(text.text(), bytes);
+        assert_eq!(text.filled(), filled, "{bytes:?}");
+    }
+}
+
+#[test]
 fn palette_style_access_reads_first_last_and_rejects_missing_ids() {
     let offsets = words(&[0, 2, 5]);
     let palette = Palette {

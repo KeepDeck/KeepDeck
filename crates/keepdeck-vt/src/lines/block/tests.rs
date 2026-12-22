@@ -521,7 +521,7 @@ fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
 /// of any one of them. Either way each reads as it did before the record.
 #[test]
 fn a_record_is_compact_only_when_that_loses_nothing_of_any_line() {
-    const WIDE: usize = 1 << 15;
+    const WIDE: usize = 1 << 14;
     let row = |cells: usize, width: usize, continues: bool| {
         let cell = |at| {
             let text = (at < cells).then_some('x');
@@ -529,30 +529,67 @@ fn a_record_is_compact_only_when_that_loses_nothing_of_any_line() {
         };
         vec![Row::of((0..width).map(cell).collect(), continues)]
     };
+    // The most cells, a unit the last of them: every bit has its say.
+    let full_with_unit = || {
+        let mut cells = row(WIDE - 1, WIDE - 1, false)[0].cells().to_vec();
+        let unit = printed("界".as_bytes(), 2, 20);
+        cells[WIDE - 3..].clone_from_slice(unit[0].cells());
+        vec![Row::of(cells, false)]
+    };
     let whole = size_of::<HeldLine>();
     let cases = [
         (
             "a unit with room",
             4,
             printed("x界".as_bytes(), 4, 20),
+            false,
             COMPACT,
         ),
         (
             "units whose gaps add a row",
             3,
             printed("界界界界".as_bytes(), 3, 20),
+            false,
             whole,
         ),
-        ("a continued line", 4, row(2, 4, true), whole),
-        ("the most cells", WIDE, row(WIDE - 1, WIDE, false), COMPACT),
-        ("a cell too many", WIDE, row(WIDE, WIDE, false), whole),
+        ("a continued line", 4, row(2, 4, true), false, whole),
+        ("a full row", 4, row(4, 4, false), true, COMPACT),
+        (
+            "the most cells",
+            WIDE,
+            row(WIDE - 1, WIDE, false),
+            false,
+            COMPACT,
+        ),
+        (
+            "the most cells, a unit and a full row",
+            WIDE - 1,
+            full_with_unit(),
+            true,
+            COMPACT,
+        ),
+        (
+            "a cell too many",
+            WIDE + 1,
+            row(WIDE, WIDE + 1, false),
+            false,
+            whole,
+        ),
+        (
+            "a cell too many in a full row",
+            WIDE,
+            row(WIDE, WIDE, false),
+            true,
+            whole,
+        ),
     ];
-    for (what, width, rows, kept) in cases {
+    for (what, width, rows, filled, kept) in cases {
         let mut block = Block::new(0, 0, width);
         block.push_line(Input::Rows(&row(1, width, false), None));
         block.push_line(Input::Rows(&rows, None));
         block.close();
         let plain = [reading(&block, 0), reading(&block, 1)];
+        assert_eq!(plain[1].0.filled(), filled, "{what}");
         accepted(&mut block);
         assert_eq!(block_memory(&block).held_lines, 2 * kept, "{what}");
         assert_eq!([reading(&block, 0), reading(&block, 1)], plain, "{what}");
