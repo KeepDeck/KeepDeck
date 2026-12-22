@@ -23,15 +23,33 @@ const told = ({ sections }: ReturnType<typeof view>) => sections.map(({ title, i
 const row = (shown: ReturnType<typeof view>, key: string) => present(shown.sections.flatMap(({ items }) => items).find((one) => (one.key ?? one.name) === key), key);
 
 describe("the spotlight with nothing typed", () => {
-  it("offers the tasks opened last, but the one on screen and those gone, then what can be created", () => {
+  it("offers what is around the open task, then the tasks opened last, but those named already and those gone, then what can be created", () => {
     const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-plan"], openId: "task-2" });
     expect(told(shown)).toEqual([
-      ["Recent", "task-6", "task-1"],
+      ["Around task-2", "task-1", "task-4"],
+      ["Recent", "task-6"],
       ["This list", "Switch team…", "Show only one agent's tasks…"],
       ["Create", "New task…", "New epic…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
+    // What each is to it, in place of who has it.
+    expect([row(shown, "task-1").aside, row(shown, "task-4").aside]).toEqual(["parent", "unblocks"]);
     expect([shown.pending, shown.note]).toEqual([false, null]);
+  });
+
+  it("shows six around the open task and five opened last beside them, and eight with none open", () => {
+    const plan = present(board.tasks["uid-plan"], "task-1");
+    const some = (from: number, count: number, epic: string | null) =>
+      Array.from({ length: count }, (_, i) => ({ head: { ...plan.head, id: `task-${from + i}`, uid: `uid-${from + i}` }, facts: { ...plan.facts, epic, epicTasks: null } }));
+    const [under, apart] = [some(100, 7, "task-1"), some(200, 9, null)];
+    const crowded = { ...board, tasks: { "uid-plan": plan, ...Object.fromEntries([...under, ...apart].map((task) => [task.head.uid, task])) } };
+    const uids = (tasks: typeof under) => tasks.map((task) => task.head.uid);
+    const shown = view({ board: crowded, openId: "task-1", recent: ["uid-plan", ...uids(under.slice(0, 6)), ...uids(apart)] });
+    expect(told(shown).slice(0, 2)).toEqual([
+      ["Around task-1", ...under.slice(0, 6).map((task) => task.head.id)],
+      ["Recent", ...apart.slice(0, 5).map((task) => task.head.id)],
+    ]);
+    expect(told(view({ board: crowded, recent: uids(apart) }))[0]).toEqual(["Recent", ...apart.slice(0, 8).map((task) => task.head.id)]);
   });
 
   it("leads from a task to what may be done with it, but from the open one, and back to the text", () => {
@@ -54,7 +72,7 @@ describe("the spotlight with nothing typed", () => {
   it("offers a task in the open epic while it takes new work", () => {
     expect([epicForNew(board, "task-1"), epicForNew(board, "task-7"), epicForNew(board, null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
-    expect(told(shown)[1]).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
+    expect(told(shown).pop()).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
     expect(row(shown, "New task in this epic…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", as: "task", epic: "task-1", title: "" } });
     expect(row(shown, "New epic…").pick).toEqual({ kind: "compose", as: "epic", epic: null, title: "" });
   });
@@ -66,11 +84,12 @@ describe("the spotlight over an open task", () => {
   const DONE: DirectValue = { field: "status", value: "done", label: "Status: Done", now: "now To do", refusal: null, whole: true };
   const over = { openId: "task-2", acts: [STATUS, TRANSFER] };
 
-  it("begins with what can be changed of it, and ends with the list and what can be created", () => {
-    const shown = view({ ...over, recent: ["uid-plan"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
+  it("puts what can be changed of it under the tasks to go to, and ends with the list and what can be created", () => {
+    const shown = view({ ...over, recent: ["uid-translate"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
     expect(told(shown)).toEqual([
+      ["Around task-2", "task-1", "task-4"],
+      ["Recent", "task-6"],
       ["Change task-2", "Status…", "Transfer"],
-      ["Recent", "task-1"],
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
       ["Create", "New task…", "New epic…"],
     ]);
@@ -158,6 +177,31 @@ describe("the spotlight over a text", () => {
     // As many as the list would show: those of this team.
     expect(row(shown, "Show “4” in the list")).toMatchObject({ aside: "4 tasks", pick: { kind: "list", text: "4" } });
     expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", as: "task", epic: null, title: "4" });
+  });
+
+  it("puts the subtasks of the open task, then of its parent, over the team's, each once and marked as the search found it", () => {
+    // task-9 and task-2 are under task-1.
+    const pieces = [{ text: present(board.tasks["uid-date"], "task-9").head.title, hit: true }];
+    const hits = answer("the", [titled("task-4"), { ...titled("task-9"), title: pieces }, titled("task-1")]);
+    const beside = view({ ...hits, openId: "task-2" });
+    expect(told(beside).slice(0, 2)).toEqual([
+      ["Around task-2", "task-9"],
+      ["Tasks of api", "task-4", "task-1"],
+    ]);
+    expect(row(beside, "task-9")).toMatchObject({ aside: "same parent", marked: pieces });
+    expect(row(view({ ...hits, openId: "task-1" }), "task-9").aside).toBe("subtask");
+    expect(told(view(hits)).map(([title]) => title)).not.toContain("Around task-2");
+    // One named by its number stands as that alone.
+    expect(told(view({ ...answer("9", [titled("task-9")]), openId: "task-2" })).slice(0, 2).map(([title]) => title)).toEqual(["Exact match", "This list"]);
+  });
+
+  it("puts the nearer relatives first, and the open before the closed", () => {
+    const plan = present(board.tasks["uid-plan"], "task-1");
+    const like = (n: number, epic: string, status: typeof plan.head.status = "todo") => ({ head: { ...plan.head, id: `task-${n}`, uid: `uid-${n}`, status }, facts: { ...plan.facts, epic, epicTasks: null } });
+    const family = [like(50, "task-1"), like(51, "task-1"), like(52, "task-50", "done"), like(53, "task-50")];
+    const held = { ...board, tasks: { "uid-plan": plan, ...Object.fromEntries(family.map((task) => [task.head.uid, task])) } };
+    const shown = view({ ...answer("the", ["task-51", "task-52", "task-53"].map(titled)), board: held, openId: "task-50" });
+    expect(told(shown)[0]).toEqual(["Around task-50", "task-53", "task-52", "task-51"]);
   });
 
   it("counts as many as the list will show with its label, and offers it for none", () => {
