@@ -117,8 +117,8 @@ describe("the screen of what was counted twice", () => {
     show({ repairs: repairsOf({ offered: [repairRow()], decided: [{ id: 2, decision: "applied", row: repairRow() }] }) });
     const said = (element: Element | null, attribute: string) =>
       (element?.getAttribute(attribute) ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
-    expect(said(host.querySelector("table"), "aria-labelledby")).toMatch(/^0a1b2c3d · Docs Jul 20, 2026/);
-    expect(said(button(REPAIR.undo), "aria-describedby")).toMatch(/^0a1b2c3d · Docs Jul 20, 2026/);
+    expect(said(host.querySelector("table"), "aria-labelledby")).toMatch(/^0a1b2c3d… · Docs Jul 20, 2026/);
+    expect(said(button(REPAIR.undo), "aria-describedby")).toMatch(/^0a1b2c3d… · Docs Jul 20, 2026/);
   });
 
   it("says what became of a decision until it is left", () => {

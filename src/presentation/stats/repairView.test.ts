@@ -46,7 +46,7 @@ describe("a line to decide on", () => {
   it("says where it is, what each class falls by, what it costs less and why", () => {
     const [line] = viewOf(repairsOf({ offered: [repairRow()] })).offered;
     expect(line).toMatchObject({
-      name: "0a1b2c3d · Docs",
+      name: "0a1b2c3d… · Docs",
       about: "Jul 20, 2026, 14:30–14:45 · Claude Opus 5.6",
       ticked: true,
       classes: [
@@ -66,7 +66,7 @@ describe("a line to decide on", () => {
 
   it("does without what is not known", () => {
     const [line] = viewOf(repairsOf({ offered: [repairRow({ costUsd: null, place: null, modelName: null, run: { firstAt: 1, lastAt: 1, calls: 1 } })] })).offered;
-    expect(line).toMatchObject({ name: "0a1b2c3d", cost: null, why: "This call was counted twice." });
+    expect(line).toMatchObject({ name: "0a1b2c3d…", cost: null, why: "This call was counted twice." });
     expect(line?.about).toContain("· Unknown model");
   });
 
@@ -127,7 +127,7 @@ describe("what became of the last decision", () => {
       text: "Nothing was changed.",
       failed: true,
       left: [
-        "0a1b2c3d: It changed in the meantime. What is still counted twice there is listed again.",
+        "0a1b2c3d…: It changed in the meantime. What is still counted twice there is listed again.",
         "The history no longer holds that much there.",
       ],
     });
