@@ -226,7 +226,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     let mut store = UsageStore::open(&today, started).unwrap();
     store.adopt_seed(&seed().unwrap(), started).unwrap();
     assert_eq!(app.state().status().limited, None);
-    same_rows(&today, &ours, f64::NEG_INFINITY);
+    same_rows(&today, &ours, 0.0);
     same_figures(store.ledger(started).unwrap().rows, rows(app.state().contents().unwrap()));
     let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
     let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
