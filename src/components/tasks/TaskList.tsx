@@ -273,7 +273,7 @@ export function TaskRowLine({
         <button
           type="button"
           className="tasks__row-open"
-          data-item-focus
+          data-item-focus={line.id}
           aria-pressed={open.pressed}
           onPointerDown={open.onPointerDown}
           onClick={open.onClick}

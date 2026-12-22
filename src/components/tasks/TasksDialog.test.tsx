@@ -377,6 +377,9 @@ describe("TasksDialog", () => {
     expect([focused(), focus?.taskId]).toEqual(["tasks__detail-body", ids[ids.length - 2]]);
     await press("Escape");
     expect([focused(), focus]).toEqual([ids[ids.length - 2], null]);
+    // The next step goes on from there, not from the top.
+    await press("ArrowDown");
+    expect([focused(), focus?.taskId]).toEqual([ids[ids.length - 1], ids[ids.length - 1]]);
   });
 
   it("starts on the card of the task it is opened on, and leaves a comment being typed the keyboard when the board changes", async () => {

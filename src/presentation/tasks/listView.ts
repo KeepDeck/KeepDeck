@@ -331,13 +331,16 @@ function listRow(
 
 /** The row the walk moves to from the open one, down (1) or up (-1), and
  * no further than the ends. With no open row in the list (none open, or it
- * is folded or filtered away), down starts at the first row and up at the
- * last.
+ * is folded or filtered away) it goes on from the `focused` one, where a
+ * card just closed left the keyboard; with neither, down starts at the
+ * first row and up at the last.
  * Headings are passed over: a key moves between tasks. */
-export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1): string | null {
+export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1, focused: string | null = null): string | null {
   const rows = items.filter((item): item is ListRow => item.kind === "row");
   if (rows.length === 0) return null;
-  const at = rows.findIndex((row) => row.key === openId);
+  const placeOf = (key: string | null) => rows.findIndex((row) => row.key === key);
+  const open = placeOf(openId);
+  const at = open < 0 ? placeOf(focused) : open;
   if (at < 0) return (step === 1 ? rows[0] : rows[rows.length - 1]).key;
   return rows[Math.min(Math.max(at + step, 0), rows.length - 1)].key;
 }

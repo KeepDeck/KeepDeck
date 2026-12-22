@@ -189,6 +189,13 @@ describe("stepRow — J and K walk the tasks", () => {
     expect(stepRow(items, "task-99", -1)).toBe("task-3");
   });
 
+  it("goes on from the row with the keyboard when no open row is in the list, and from the open one when there is", () => {
+    expect([stepRow(items, null, 1, "task-1"), stepRow(items, null, -1, "task-1")]).toEqual(["task-9", "task-5"]);
+    expect(stepRow(items, "task-99", 1, "task-1")).toBe("task-9");
+    expect(stepRow(items, "task-2", 1, "task-1")).toBe("task-7");
+    expect(stepRow(items, null, 1, "task-99")).toBe("task-4");
+  });
+
   const key = (code: string, over: Partial<Omit<WalkKey, "code">> = {}) =>
     rowStepOf({ code, metaKey: false, ctrlKey: false, altKey: false, inField: false, taken: false, inCard: false, ...over });
 

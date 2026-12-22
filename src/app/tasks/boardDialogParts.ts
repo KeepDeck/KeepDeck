@@ -177,7 +177,8 @@ export function useRowWalk(
         inCard,
       });
       if (step === null) return;
-      const next = stepRow(listItems, openId, step);
+      const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-item-focus]") : null;
+      const next = stepRow(listItems, openId, step, row?.dataset.itemFocus ?? null);
       if (next === null) return;
       event.preventDefault();
       run({ type: "row", id: next, open: null, ...(inCard && { from: "card" }) });
