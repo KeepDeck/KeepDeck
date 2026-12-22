@@ -145,7 +145,10 @@ fn a_month_read_around_the_clock_is_kept_whole_and_chatter_is_not() {
     let every = |count: i64, step: i64| (0..count).map(|index| Read { at: NOW - (count - 1 - index) * step, ..read(0, 1.0, 0) }).collect::<Vec<_>>();
     let mut month = every(12_960, HEARTBEAT_MS);
     month.extend(every(1_000, HEARTBEAT_MS / 2));
-    assert_eq!(pruned(&month, Some(30 * DAY_MS), NOW).len(), 13_960);
+    prune(&mut month, |read| read, Some(30 * DAY_MS), NOW);
+    assert_eq!(month.len(), 13_960);
     let chatter = every(5_000, 1_000);
-    assert_eq!(pruned(&chatter, Some(FIVE_HOURS), NOW), chatter[5_000 - 4_090..], "the newest stay");
+    let mut kept = chatter.clone();
+    prune(&mut kept, |read| read, Some(FIVE_HOURS), NOW);
+    assert_eq!(kept, chatter[5_000 - 4_090..], "the newest stay");
 }

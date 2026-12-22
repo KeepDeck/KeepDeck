@@ -141,10 +141,9 @@ pub fn alive(read: &Read, length_ms: Option<i64>, now: i64) -> bool {
     now - read.at <= kept_ms(length_ms) && read.at - now <= MINUTE_MS
 }
 
-/// The readings still kept at `now`, in the order given.
-pub fn pruned(reads: &[Read], length_ms: Option<i64>, now: i64) -> Vec<Read> {
-    let mut kept: Vec<Read> = reads.iter().filter(|read| alive(read, length_ms, now)).copied().collect();
-    let over = kept.len().saturating_sub(kept_at_most(length_ms));
-    kept.drain(..over);
-    kept
+/// Drop the readings no longer kept at `now`; `read` is an entry's reading.
+pub fn prune<T>(entries: &mut Vec<T>, read: impl Fn(&T) -> &Read, length_ms: Option<i64>, now: i64) {
+    entries.retain(|entry| alive(read(entry), length_ms, now));
+    let over = entries.len().saturating_sub(kept_at_most(length_ms));
+    entries.drain(..over);
 }
