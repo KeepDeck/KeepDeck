@@ -34,12 +34,11 @@ impl From<Error> for NotKept {
 /// never written over.
 pub fn keep_copy(path: &Path, label: &str) -> std::result::Result<PathBuf, NotKept> {
     for name in keepdeck_fs::kept_names(path, label) {
-        let taken = std::fs::symlink_metadata(&name);
-        match taken {
-            Ok(_) if is_copy_of(path, &name) => return Ok(name),
-            Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(refused(Step::PlaceCopy, &name, error).into()),
+        if keepdeck_fs::finish_placing(&name).map_err(|error| refused(Step::PlaceCopy, &name, error))? {
+            if is_copy_of(path, &name) {
+                return Ok(name);
+            }
+            continue;
         }
         room_for(path)?;
         let built = keepdeck_fs::building(&name);

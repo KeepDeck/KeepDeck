@@ -34,6 +34,17 @@ fn a_kept_copy_is_the_database_and_is_made_once() {
 }
 
 #[test]
+fn a_copy_named_by_an_attempt_that_was_killed_right_after_stands_there_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, path) = database(dir.path());
+    let kept = keep_copy(&path, "v4").unwrap();
+    fs::hard_link(&kept, dir.path().join("usage.sqlite.v4.bak.tmp")).unwrap();
+    assert_eq!(keep_copy(&path, "v4").unwrap(), kept);
+    assert_eq!(kept_in(dir.path()), ["usage.sqlite.v4.bak"]);
+    assert_eq!(compare(&path, &kept), Ok(None));
+}
+
+#[test]
 fn what_is_no_sound_copy_keeps_its_name_and_is_not_relied_on() {
     let dir = tempfile::tempdir().unwrap();
     let (_conn, path) = database(dir.path());

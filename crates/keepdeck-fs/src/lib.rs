@@ -15,7 +15,7 @@ pub mod jsonl;
 mod keep;
 
 pub use backup::{quarantine, snapshot};
-pub use keep::{building, keep_copy, kept_names, place_new};
+pub use keep::{building, finish_placing, keep_copy, kept_names, place_new};
 
 use std::fmt;
 use std::fs;

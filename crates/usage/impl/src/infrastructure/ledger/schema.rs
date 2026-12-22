@@ -116,7 +116,11 @@ fn no_backup(why: NotKept) -> NoBackup {
 pub fn see_to_a_copy(path: &Path) -> std::result::Result<String, NoBackup> {
     let kept = kept_beside(path).map_err(|error| NoBackup::Refused { why: error.to_string() })?;
     match kept.into_iter().find(|name| is_from_before_a_change(path, name)) {
-        Some(name) => Ok(name),
+        Some(name) => {
+            // The copy is there, whatever comes of that.
+            let _ = keepdeck_fs::finish_placing(&path.with_file_name(&name));
+            Ok(name)
+        }
         None => copied(path, &copy_of(SCHEMA_VERSION)),
     }
 }

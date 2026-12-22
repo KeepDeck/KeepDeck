@@ -89,6 +89,22 @@ fn a_copy_from_before_a_repair_is_none_from_before_an_update() {
     assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v4.bak".into()));
 }
 
+/// Killed between its name and the end: the copy lies there twice.
+#[test]
+fn a_copy_that_is_only_looked_for_is_rid_of_its_second_name_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    drop(seen(&path));
+    let name = see_to_a_copy(&path).unwrap();
+    let (copy, left) = (dir.path().join(&name), dir.path().join(format!("{name}.tmp")));
+    std::fs::copy(&copy, &left).unwrap();
+    assert_eq!(see_to_a_copy(&path), Ok(name.clone()));
+    assert_eq!((left.exists(), copies(&dir)), (false, vec![name.clone()]));
+    // One that cannot be removed does not make the copy none.
+    std::fs::create_dir(&left).unwrap();
+    assert_eq!(see_to_a_copy(&path), Ok(name));
+}
+
 #[test]
 fn a_store_written_to_after_its_copy_is_copied_again() {
     let dir = tempfile::tempdir().unwrap();

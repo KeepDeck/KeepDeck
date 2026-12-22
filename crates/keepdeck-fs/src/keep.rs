@@ -25,6 +25,22 @@ pub fn building(name: &Path) -> PathBuf {
     name.with_file_name(file)
 }
 
+/// End what a [`place_new`] killed between its two steps left beside `name`,
+/// and answer whether anything stands under that name. What is left there is
+/// the copy itself under a second name, and would hold its room on the disk
+/// after the copy is deleted. That it cannot be removed is no failure. Whoever
+/// finds a kept copy by its name calls this, also where it needs no other.
+pub fn finish_placing(name: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(name) {
+        Ok(_) => {
+            let _ = fs::remove_file(building(name));
+            Ok(true)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Give the finished file at `built` its `name`: flushed first, and refused
 /// (`AlreadyExists`) when anything stands under that name. A file refused is
 /// left at `built`.
@@ -60,13 +76,15 @@ pub fn place_new(built: &Path, name: &Path) -> io::Result<()> {
 /// bytes stays, and the new copy takes the next name.
 pub fn keep_copy(path: &Path, label: &str) -> io::Result<PathBuf> {
     for name in kept_names(path, label) {
-        if name.try_exists()? {
+        if finish_placing(&name)? {
             if name.is_file() && same_bytes(path, &name)? {
                 return Ok(name);
             }
             continue;
         }
         let built = building(&name);
+        // Never written into: it may be a copy, moved away from its name.
+        let _ = fs::remove_file(&built);
         let placed = fs::copy(path, &built).and_then(|_| {
             if same_bytes(path, &built)? {
                 place_new(&built, &name)
@@ -147,6 +165,38 @@ mod tests {
         let kept = keep_copy(&path, "v2").unwrap();
         assert_eq!(fs::read_to_string(kept).unwrap(), "whole");
         assert_eq!(names_in(dir.path()).len(), 2);
+    }
+
+    #[test]
+    fn what_a_killed_attempt_left_beside_a_named_copy_goes_with_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("digest.json");
+        fs::write(&path, "one").unwrap();
+        let kept = keep_copy(&path, "v2").unwrap();
+        let left = building(&kept);
+        // Whether the next attempt goes on with that copy or makes another.
+        for (content, copies) in [("one", 1), ("two", 2)] {
+            fs::write(&path, content).unwrap();
+            fs::copy(&kept, &left).unwrap();
+            keep_copy(&path, "v2").unwrap();
+            assert!(!left.exists(), "{content}");
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "one");
+            assert_eq!(names_in(dir.path()).len(), 1 + copies);
+        }
+        // Nor is it written into where the copy was given another name since.
+        // A disk without links has no second name of it.
+        if fs::hard_link(&kept, &left).is_ok() {
+            fs::write(&path, "three").unwrap();
+            let moved = dir.path().join("moved");
+            fs::rename(&kept, &moved).unwrap();
+            assert_eq!(keep_copy(&path, "v2").unwrap(), kept);
+            assert_eq!((fs::read_to_string(&moved).unwrap(), fs::read_to_string(&kept).unwrap()), ("one".into(), "three".into()));
+        }
+        // What cannot be removed holds nothing up.
+        fs::write(&path, "two").unwrap();
+        fs::create_dir(&left).unwrap();
+        assert_eq!(keep_copy(&path, "v2").unwrap(), dir.path().join("digest.json.v2.2.bak"));
+        assert!(left.is_dir());
     }
 
     #[test]

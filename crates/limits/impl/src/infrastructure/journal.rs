@@ -9,7 +9,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use keepdeck_fs::{jsonl, keep_copy, kept_names, write_atomic};
+use keepdeck_fs::{finish_placing, jsonl, keep_copy, kept_names, write_atomic};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -121,7 +121,9 @@ impl JournalStore for JournalFile {
     /// Asked at every start, it copies once: a name is given to a whole copy
     /// only, so whatever stands under it is one.
     fn keep_copy(&self) -> Result<(), StoreError> {
-        if kept_names(&self.path, BEFORE).next().is_some_and(|name| name.is_file()) {
+        if let Some(name) = kept_names(&self.path, BEFORE).next().filter(|name| name.is_file()) {
+            // The copy is there, whatever comes of that.
+            let _ = finish_placing(&name);
             return Ok(());
         }
         keep_copy(&self.path, BEFORE)?;
@@ -254,6 +256,9 @@ mod tests {
         std::fs::write(&path, WRITTEN_BEFORE).unwrap();
         at(&home).keep_copy().unwrap();
         at(&home).rewrite(&held()[..1]).unwrap();
+        // The start that made it was killed before its second name was gone.
+        let copy = home.path().join("usage-reports.jsonl.before-limits.bak");
+        std::fs::copy(&copy, keepdeck_fs::building(&copy)).unwrap();
         at(&home).keep_copy().unwrap();
         let mut files: Vec<_> = std::fs::read_dir(home.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         files.sort();

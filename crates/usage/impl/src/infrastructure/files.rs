@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use keepdeck_fs::{keep_copy, kept_names};
+use keepdeck_fs::{finish_placing, keep_copy, kept_names};
 
 use super::LOG;
 use crate::domain::files::Read;
@@ -33,7 +33,8 @@ pub fn keep_damaged(path: &Path) -> io::Result<String> {
 pub fn keep_way_back(path: &Path, version: u64) -> io::Result<()> {
     let label = format!("v{version}");
     for name in kept_names(path, &label).take(1) {
-        if name.try_exists()? {
+        // A link that leads nowhere is no copy.
+        if finish_placing(&name)? && name.try_exists()? {
             return Ok(());
         }
     }
@@ -43,4 +44,23 @@ pub fn keep_way_back(path: &Path, version: u64) -> io::Result<()> {
 /// What was done, or none and a line in the log.
 pub fn logged<T, E: std::fmt::Display>(done: Result<T, E>, what: &str) -> Option<T> {
     done.inspect_err(|why| log::warn!(target: LOG, "{what}: {why}")).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_way_back_is_kept_and_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("digest.json");
+        fs::write(&path, "old").unwrap();
+        keep_way_back(&path, 2).unwrap();
+        fs::write(&path, "new").unwrap();
+        // The start that made it was killed before its second name was gone.
+        fs::write(dir.path().join("digest.json.v2.bak.tmp"), "old").unwrap();
+        keep_way_back(&path, 2).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("digest.json.v2.bak")).unwrap(), "old");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 }
