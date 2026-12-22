@@ -1,5 +1,6 @@
 use super::{assert_same_rows_from, line_bytes, line_texts, pair_store, scanned_toward, SPILL};
 use crate::lines::pack::unpack_count;
+use crate::lines::style::compared_links;
 use crate::lines::tests::{printed, texts};
 use crate::lines::{pack, Closed, LineStore, Returned, Scratch, Toward};
 use crate::record::prepare_spill;
@@ -879,7 +880,7 @@ fn three_rows_split(bytes: &[u8]) -> (LineStore, Vec<Row>) {
 
 #[test]
 fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
-    let cases: [(&str, &[u8]); 6] = [
+    let cases: [(&str, &[u8]); 11] = [
         ("one colour", b"\x1b[31mabcdefghij"),
         (
             "empty cells with a background, at a row's end too",
@@ -898,19 +899,37 @@ fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
             "a link in the head alone",
             b"\x1b]8;;http://a\x07ab\x1b]8;;\x07cdefghij",
         ),
+        ("one link", b"\x1b]8;;http://a\x07abcdefghij"),
+        (
+            "a link over the rows' ends",
+            b"abc\x1b]8;;http://a\x07defghi\x1b]8;;\x07j",
+        ),
+        (
+            "two links in a row",
+            b"abcdefgh\x1b]8;;http://a\x07i\x1b]8;;http://b\x07j",
+        ),
+        ("wide signs", "界界界界界".as_bytes()),
+        (
+            "wide signs with a link",
+            "界界\x1b]8;;http://a\x07界界界".as_bytes(),
+        ),
     ];
     for (what, bytes) in cases {
         let untouched = three_rows(bytes);
-        for at_once in [true, false] {
-            let (mut store, tail) = three_rows_split(bytes);
-            let rest = if at_once {
-                &tail[..]
-            } else {
+        for way in ["at once", "row by row", "printed anew"] {
+            let what = format!("{what}, {way}");
+            let (mut store, mut tail) = three_rows_split(bytes);
+            if way == "printed anew" {
+                tail = printed(bytes, 4, 20).split_off(1);
+            }
+            let rest = if way == "row by row" {
                 let part = store.return_tail(&tail[..1], false);
                 assert_eq!(part, Some(Returned::Part), "{what}");
                 assert_eq!(store.clip.map(|clip| clip.k), Some(8), "{what}");
                 store.check().expect("the store is valid with one row back");
                 &tail[1..]
+            } else {
+                &tail[..]
             };
             assert_eq!(
                 store.return_tail(rest, true),
@@ -926,9 +945,9 @@ fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
 }
 
 #[test]
-fn a_tail_of_another_style_or_with_a_link_does_not_come_back() {
+fn a_tail_of_another_style_or_link_does_not_come_back() {
     // The line, and the one whose last two rows are on the screen now.
-    let cases: [(&str, &[u8], &[u8]); 8] = [
+    let cases: [(&str, &[u8], &[u8]); 12] = [
         (
             "a colour",
             b"\x1b[31mabcdefghij",
@@ -956,9 +975,29 @@ fn a_tail_of_another_style_or_with_a_link_does_not_come_back() {
         ),
         ("a letter", b"\x1b[31mabcdefghij", b"\x1b[31mabcdefghiJ"),
         (
-            "a link, the same",
+            "a mark put on",
+            b"abcdefghij",
+            "abcdefghij\u{301}".as_bytes(),
+        ),
+        (
+            "a link's address",
             b"abcdefgh\x1b]8;;http://a\x07ij",
+            b"abcdefgh\x1b]8;;http://b\x07ij",
+        ),
+        (
+            "the address of one cell",
             b"abcdefgh\x1b]8;;http://a\x07ij",
+            b"abcdefgh\x1b]8;;http://a\x07i\x1b]8;;http://b\x07j",
+        ),
+        (
+            "a link put on",
+            b"abcdefghij",
+            b"abcdefgh\x1b]8;;http://a\x07ij",
+        ),
+        (
+            "a link in the gap before a wide sign, the same",
+            "abcda界\x1b]8;;http://a\x07界".as_bytes(),
+            "abcda界\x1b]8;;http://a\x07界".as_bytes(),
         ),
         (
             "a link taken off",
@@ -976,6 +1015,23 @@ fn a_tail_of_another_style_or_with_a_link_does_not_come_back() {
         assert_same_rows_from(&store, &untouched, 4);
         store.check().expect("the store is valid after a refusal");
     }
+}
+
+#[test]
+fn a_link_is_compared_once_for_each_style_it_is_drawn_in() {
+    let mut line = "\x1b]8;;http://a\x07".to_string();
+    for (at, letter) in "abcdefghij".char_indices() {
+        line += &format!("\x1b[{}m{letter}", 31 + at % 2);
+    }
+    let (mut store, _) = three_rows_split(line.as_bytes());
+    // Printed anew, the six cells of the tail have one address in memory.
+    let tail = &printed(line.as_bytes(), 4, 20)[1..];
+    let before = compared_links();
+    assert_eq!(
+        store.return_tail(tail, true),
+        Some(Returned::Whole { number: 0 })
+    );
+    assert_eq!(compared_links() - before, 2);
 }
 
 #[test]

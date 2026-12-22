@@ -24,11 +24,12 @@
 //! the rows after it. Read back from such rows, those cells are the unit's
 //! padding again: a line holds the same cells and text at every width.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use super::numbers::read_u32;
-use super::style::{display_cell, style_cell};
+use super::style::{display_cell, links_to, style_cell};
 
 mod encoder;
 mod exceptions;
@@ -689,6 +690,44 @@ pub(super) fn layout_until(
         starts.push(start);
     }
     None
+}
+
+/// Whether each link on `rows` goes where the one `line` has at that cell
+/// does: the rows start at its cells `starts`, and the last ends before cell
+/// `end`. A link in the gap a unit left at a row's end is on no cell of the
+/// line and goes nowhere. An address is read through once for each style and
+/// each place in memory it is met at, however many cells have it.
+pub(super) fn same_links(
+    line: Encoded<'_>,
+    palette: Palette<'_>,
+    starts: &[u32],
+    end: u32,
+    rows: &[Row],
+) -> bool {
+    let mut runs = Runs::new(line.runs);
+    // The rows are borrowed throughout: a place holds one address.
+    let mut met = BTreeSet::new();
+    let ends = starts.iter().skip(1).copied().chain([end]);
+    for ((&start, end), row) in starts.iter().zip(ends).zip(rows) {
+        for (at, cell) in (start..).zip(row.cells()) {
+            let Some(address) = cell.hyperlink() else {
+                continue;
+            };
+            let Some(id) = runs.at(at).filter(|_| at < end) else {
+                return false;
+            };
+            // The first that differs ends it, so those met are the same.
+            if met.insert((id, address.as_ptr(), address.len())) {
+                let style = palette
+                    .style(id)
+                    .expect("a verified style id lies in the palette offsets");
+                if !links_to(style, address) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// How many rows `prefix`'s line takes at `width` (at least 1), read from its

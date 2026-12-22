@@ -125,6 +125,36 @@ impl Cell {
             .and_then(|extra| extra.hyperlink.as_deref())
     }
 
+    /// Whether `other` is this cell but for where their links go: both have
+    /// one or neither does, a display-only cell's marker telling it too.
+    pub(crate) fn same_but_address(&self, other: &Self) -> bool {
+        self.but_address() == other.but_address()
+    }
+
+    /// All the cell is made of but its link's address. No field is passed
+    /// over: one more of them does not compile until it is compared here.
+    fn but_address(&self) -> impl PartialEq + '_ {
+        let Self {
+            ch,
+            fg,
+            bg,
+            flags,
+            extra,
+        } = self;
+        let (joined, underline_color, link): (&[char], _, _) = match extra.as_deref() {
+            None => (&[], None, false),
+            Some(CellExtra {
+                joined,
+                underline_color,
+                hyperlink,
+            }) => (joined.as_slice(), *underline_color, hyperlink.is_some()),
+        };
+        let link = link || flags.contains(CellFlags::LINK_MARKER);
+        let mut flags = *flags;
+        flags.set(CellFlags::LINK_MARKER, false);
+        (*ch, *fg, *bg, flags, joined, underline_color, link)
+    }
+
     /// Whether the cell holds a cluster. A printed space does; an empty cell
     /// does not (xterm's `hasContent`).
     pub(crate) fn has_content(&self) -> bool {

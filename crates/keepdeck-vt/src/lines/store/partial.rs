@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 
 use super::super::block::count_line;
 use super::super::line::{
-    layout, layout_until, rows_at, Encoded, LinePrefix, LineText, Links, Shape,
+    layout, layout_until, rows_at, same_links, Encoded, LinePrefix, LineText, Links, Shape,
 };
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled, Returned};
@@ -76,8 +76,9 @@ impl LineStore {
     /// when they are the first rows of its tail as they were given: the same
     /// cells, wrapped the same. `ended` tells that their line ends with them,
     /// which only the line's end may do. None, with nothing changed, when no
-    /// boundary stands or they differ. A row with a link always differs: a
-    /// link is laid out by its presence, so that its URI is never copied.
+    /// boundary stands or they differ. The rows are laid out with a link's
+    /// presence alone and its address compared apart, so that no URI is
+    /// copied.
     pub(crate) fn return_tail(&mut self, rows: &[Row], ended: bool) -> Option<Returned> {
         self.clip?;
         let limit = NonZeroUsize::new(rows.len())?;
@@ -94,7 +95,7 @@ impl LineStore {
             let view = read.bytes.view();
             let (line, shape) = body::line(block, &view, read.shapes, index);
             let whole = LinePrefix::all(shape);
-            let mut tail = Vec::new();
+            let (mut tail, mut starts) = (Vec::new(), Vec::new());
             let next = layout_until(
                 line,
                 whole,
@@ -104,14 +105,23 @@ impl LineStore {
                 head,
                 Some(limit),
                 &mut tail,
-                &mut Vec::new(),
+                &mut starts,
             );
-            let same = tail.len() == rows.len()
-                && tail
-                    .iter()
-                    .zip(rows)
-                    .all(|(was, is)| was.wrapped() == is.wrapped() && was.cells() == is.cells());
-            if !same || ended != next.is_none() {
+            let same = |was: &Row, is: &Row| {
+                was.wrapped() == is.wrapped()
+                    && was.cells().len() == is.cells().len()
+                    && was
+                        .cells()
+                        .iter()
+                        .zip(is.cells())
+                        .all(|(was, is)| was.same_but_address(is))
+            };
+            let end = next.unwrap_or(shape.cells());
+            if ended != next.is_none()
+                || tail.len() != rows.len()
+                || !tail.iter().zip(rows).all(|(was, is)| same(was, is))
+                || !same_links(line, view.palette(), &starts, end, rows)
+            {
                 return None;
             }
             let clip = match next {

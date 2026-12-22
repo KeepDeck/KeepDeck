@@ -37,6 +37,15 @@ mod counters {
 
     thread_local! {
         static PUT_STYLES: Cell<usize> = const { Cell::new(0) };
+        static COMPARED_LINKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn enter_links_to() {
+        COMPARED_LINKS.with(|count| count.set(count.get() + 1));
+    }
+
+    pub(super) fn compared_links() -> usize {
+        COMPARED_LINKS.with(|count| count.get())
     }
 
     pub(super) fn enter_put_style() {
@@ -73,6 +82,11 @@ pub(super) fn put_style(out: &mut Vec<u8>, cell: &Cell) {
 #[cfg(test)]
 pub(super) fn put_style_count() -> usize {
     counters::put_style_count()
+}
+
+#[cfg(test)]
+pub(super) fn compared_links() -> usize {
+    counters::compared_links()
 }
 
 fn parse_color(bytes: &[u8], at: &mut usize) -> Result<TermColor, StyleError> {
@@ -168,6 +182,14 @@ pub(super) fn display_cell(bytes: &[u8]) -> Cell {
     let mut style = parse_style_with(bytes, |_| Ok(())).expect("a verified style is whole");
     style.flags.set(CellFlags::LINK_MARKER, style.link.is_some());
     style.cell(None)
+}
+
+/// Whether the style's link goes to `address`, compared where it is stored.
+pub(super) fn links_to(bytes: &[u8], address: &str) -> bool {
+    #[cfg(test)]
+    counters::enter_links_to();
+    let style = parse_style_with(bytes, Ok).expect("a verified style is whole");
+    style.link == Some(address.as_bytes())
 }
 
 #[cfg(test)]
