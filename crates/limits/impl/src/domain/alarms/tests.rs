@@ -109,6 +109,17 @@ fn a_reset_corrected_before_it_came_is_the_same_run() {
 }
 
 #[test]
+fn a_window_refilled_before_its_reset_sounds_its_own() {
+    // The new one is judged for the first time when it runs out itself.
+    assert_eq!(Run::sounded().claude(read(82.0, NOW, NEXT_RESET), CRITICAL), 1);
+    // Judged before that, it had already made the old one forgotten.
+    let mut run = Run::sounded();
+    run.claude(read(0.0, NOW, NEXT_RESET), Forecast::Unknown);
+    assert_eq!(run.state.told.len(), 0);
+    assert_eq!(run.claude(read(95.0, NOW, NEXT_RESET), CRITICAL), 1);
+}
+
+#[test]
 fn a_fall_counts_from_five_points_and_only_where_the_reset_does_not_tell() {
     let crossed = |used_pct| Read { flight_ms: Some(7_000), ..read(used_pct, RESET - 5_000, NEXT_RESET) };
     assert_eq!(Run::sounded().claude(crossed(83.0), CRITICAL), 0);

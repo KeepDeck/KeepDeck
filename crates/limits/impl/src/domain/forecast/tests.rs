@@ -116,7 +116,7 @@ fn the_pace_is_taken_from_the_last_readings_only() {
 
 #[test]
 fn a_hard_turn_weighs_more_than_one_long_past() {
-    let period = Period { resets_at: Some(NOW + 300 * MIN), ..FIVE_H };
+    let period = Period { resets_at: Some(NOW + 250 * MIN), ..FIVE_H };
     let tail = |pcts: [f64; 10]| {
         let points: Vec<_> = pcts.iter().zip(-9..).map(|(pct, step)| (f64::from(step) * 5.0, *pct)).collect();
         out(forecast(&reads(&period, &points), &period, NOW))
@@ -129,7 +129,7 @@ fn a_hard_turn_weighs_more_than_one_long_past() {
 
 #[test]
 fn a_point_of_rounding_at_both_ends_hardly_moves_the_pace() {
-    let period = Period { resets_at: Some(NOW + 600 * MIN), ..FIVE_H };
+    let period = Period { length_ms: Some(660 * MIN), resets_at: Some(NOW + 600 * MIN), ..FIVE_H };
     let points: Vec<_> = (0..21)
         .map(|index| f64::from(index) * 2.2)
         .map(|since| {

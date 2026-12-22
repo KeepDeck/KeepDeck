@@ -88,7 +88,9 @@ mod tests {
 
     #[test]
     fn a_long_run_is_thinned_out_and_keeps_its_ends() {
-        let run: Vec<Read> = (0..1_000).map(|index| read(1_000 - index, 1.0 + index as f64 / 20.0)).collect();
+        let run: Vec<Read> = (0..1_000)
+            .map(|index| Read { at: NOW - (1_000 - index) * 10_000, ..read(0, 1.0 + index as f64 / 20.0) })
+            .collect();
         let points = burn(&run, &PERIOD, &Forecast::Unknown, NOW).observed;
         assert_eq!(points.len(), POINTS);
         assert_eq!((points[0].at, points[POINTS - 1].at), (run[0].at, run[999].at));

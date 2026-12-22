@@ -70,8 +70,18 @@ fn turns(ms: i64, flight_ms: Option<i64>, used_pct: f64, reset: i64) -> bool {
 fn a_window_is_over_once_its_provider_looked_after_the_reset() {
     assert!(turns(0, Some(0), 45.0, 300), "no fall is needed");
     assert!(turns(MINUTE_MS, None, 45.0, 300));
-    assert!(!turns(-30_000, Some(0), 2.0, 300), "looked at before the reset, it was corrected");
-    assert!(!turns(-5_000, Some(3_000), 2.0, 300), "sent and answered before it");
+    assert!(!turns(-30_000, Some(0), 45.0, 300), "looked at before the reset, it was corrected");
+    assert!(!turns(-5_000, Some(3_000), 45.0, 300), "sent and answered before it");
+}
+
+#[test]
+fn a_window_refilled_before_its_reset_turned_over() {
+    let days = -3 * DAY_MS;
+    assert!(turns(days, Some(0), 0.0, WEEK / MINUTE_MS));
+    assert!(turns(days, None, 38.9, 300));
+    assert!(!turns(days, Some(0), 39.0, 300), "a point is rounding");
+    assert!(!turns(days, Some(0), 0.0, 1), "the same reset: a false figure");
+    assert!(!turns(days, Some(0), 0.0, -300), "a reset does not move back");
 }
 
 #[test]
@@ -92,8 +102,11 @@ fn a_reading_whose_flight_crossed_the_reset_turns_over_only_a_refilled_window() 
 #[test]
 fn a_reading_whose_flight_is_not_known_has_a_minute() {
     assert!(turns(-50_000, None, 2.0, 300));
-    assert!(!turns(-70_000, None, 2.0, 300));
     assert!(!turns(-50_000, None, 45.0, 300));
+    let empty = Stood { used_pct: 0.0, resets_at: Some(NOW) };
+    let after = |ms| turned_over(empty, &Read { at: NOW - ms, ..read(0, 0.0, 300) }, SERIES_REFILL);
+    assert!(after(50_000));
+    assert!(!after(70_000));
 }
 
 #[test]
@@ -114,6 +127,20 @@ fn a_window_that_states_its_start_owns_nothing_read_before_it() {
     let reads = [read(-5, 1.0, 0), early, read(0, 2.0, 44_640), read(20, 4.0, 44_640)];
     assert_eq!(present_run(&reads, &FIVE_H), reads);
     assert_eq!(present_run(&reads, &month), reads[2..]);
+}
+
+#[test]
+fn a_window_owns_nothing_read_before_it_began_though_no_fall_was_seen() {
+    let week = |ends: i64| Period { length_ms: Some(WEEK), starts_at: None, resets_at: Some(NOW + ends * MINUTE_MS) };
+    // Refilled an hour after the first reading, and used up again to where it
+    // was before anybody looked.
+    let ends = WEEK / MINUTE_MS - 1_000;
+    let unseen = [read(-1_060, 60.0, 5_000), read(-10, 62.0, ends), read(0, 63.0, ends)];
+    assert_eq!(present_run(&unseen, &week(ends)), unseen[1..]);
+    // Not used yet, it begins with each reading anew, and is one run.
+    let idle = |minutes: i64| read(minutes, 0.0, minutes + WEEK / MINUTE_MS);
+    let waiting = [idle(-240), idle(-120), idle(0)];
+    assert_eq!(present_run(&waiting, &week(WEEK / MINUTE_MS)), waiting);
 }
 
 #[test]

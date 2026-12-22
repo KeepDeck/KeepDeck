@@ -132,14 +132,6 @@ describe("the Limits chart", () => {
     expect([chart({ ...WEEK, usedPct: 97 }).now.low, chart(WEEK).now.low]).toEqual([true, false]);
   });
 
-  it("draws nothing read before the window began, when it was refilled before its time", () => {
-    const before = { at: WEEK_BEGAN - HOUR, usedPct: 60 };
-    const { geometry } = chart({ ...WEEK, usedPct: 13.2, observed: [before, ...climb(3.4)] }).current;
-    expect(geometry.observed.map((point) => point.at)).toEqual(climb(3.4).map((value) => value.at));
-    // With one report of its own it has one, whatever came before.
-    expect(chart({ ...WEEK, observed: [before, { at: NOW - HOUR, usedPct: 3 }] }).current.lone).not.toBeNull();
-  });
-
   it("stands a lone reading where it was read, not at now, and says it is the only one", () => {
     const readAt = NOW - 3 * HOUR;
     const view = chart({ ...WEEK, readAt });

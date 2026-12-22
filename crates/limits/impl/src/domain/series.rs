@@ -74,12 +74,14 @@ impl From<&Read> for Stood {
 /// series and the alarm alike.
 ///
 /// A run of a window is its reset instant. Where both readings name one, a
-/// fall in use is noise: one low figure between two honest ones would
-/// otherwise start a new run, and the climb back read as spending. The reset
-/// must have moved forward, and the old one be past: a window that waits for
-/// its first use reports an end that walks with the clock, and is not over.
-/// Within a reading's flight that cannot be told by the clock, so there it
-/// takes an empty window or a refilled one: a mere correction keeps its use.
+/// fall in use under the same reset is noise: one low figure between two
+/// honest ones would otherwise start a new run, and the climb back read as
+/// spending. The reset must have moved forward, and that alone is a
+/// correction, or a window that waits for its first use: its end walks with
+/// the clock. It turned over where the old reset is past too, or where use
+/// fell with the move: a provider can refill a window days before its reset.
+/// Whether the old reset is past cannot be told by the clock within a
+/// reading's flight, so there an empty window is taken for a new one.
 ///
 /// Where either names no reset, a fall is all there is to go by.
 pub fn turned_over(before: Stood, next: &Read, refill: Refill) -> bool {
@@ -90,22 +92,24 @@ pub fn turned_over(before: Stood, next: &Read, refill: Refill) -> bool {
     if new <= old + SAME_RESET_MS {
         return false;
     }
-    if old <= next.at {
+    if refilled || old <= next.at {
         return true;
     }
-    let fresh = refilled || next.used_pct < SIGNIFICANT_PCT;
-    old <= next.at + next.flight_ms.unwrap_or(UNKNOWN_FLIGHT_MS) && fresh
+    old <= next.at + next.flight_ms.unwrap_or(UNKNOWN_FLIGHT_MS) && next.used_pct < SIGNIFICANT_PCT
 }
 
 /// The readings of the window's present run, from its first use on: the only
 /// ones a pace may be taken from. `reads` are in order of time.
 ///
-/// A window that states its start owns nothing read before it. One not used
-/// yet keeps its whole run: that it is idle is what it says.
+/// A window owns nothing read before it began: a refill nobody read in time
+/// shows no fall. One not used yet keeps its whole run, unless it states its
+/// start: that it is idle is what it says, and its end walks with the clock.
 pub fn present_run(reads: &[Read], period: &Period) -> Vec<Read> {
+    let used = reads.last().is_some_and(|newest| newest.used_pct >= SIGNIFICANT_PCT);
+    let began = period.starts_at.or_else(|| period.bounds().filter(|_| used).map(|bounds| bounds.from));
     let own: Vec<Read> = reads
         .iter()
-        .filter(|read| period.starts_at.is_none_or(|from| read.at >= from))
+        .filter(|read| began.is_none_or(|from| read.at >= from))
         .copied()
         .collect();
     let start = own

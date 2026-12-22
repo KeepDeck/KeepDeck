@@ -84,11 +84,7 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
   const length = span.to - span.from;
   const x = (at: number) => clamp01((at - span.from) / length);
   const steps = windowSteps(span);
-  // The clock begins with the window. A provider can refill one before its
-  // time, and the run told of then still holds readings of the one before:
-  // at the plot's edge they drew a fall that never was in this window.
-  const observed = window.observed.filter(({ at }) => at >= span.from);
-  const { paceEnds } = window;
+  const { observed, paceEnds } = window;
   const newest = observed[observed.length - 1];
   const lone = observed.length <= 1;
   // The account's reading is this window's, so it stands no earlier than
