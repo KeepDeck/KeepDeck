@@ -2,11 +2,9 @@
 //! The plugin's own test holds it to the same calls
 //! (`plugins/claude/src/usageTail.test.ts`).
 
-mod support;
-
 use keepdeck_usage::UsageCall;
 use serde::Deserialize;
-use support::files::*;
+use crate::support::files::*;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +21,7 @@ struct PassedOn {
 
 #[tokio::test(start_paused = true)]
 async fn a_killed_process_is_seen_though_the_next_one_waited_long_before_it_ended() {
-    let session: Session = serde_json::from_str(include_str!("../../../../plugins/claude/conformance/killed.json")).unwrap();
+    let session: Session = serde_json::from_str(include_str!("../../../../../plugins/claude/conformance/killed.json")).unwrap();
     let rows: Vec<Vec<UsageCall>> = session.passed_on.into_iter().map(|row| row.calls).collect();
     for batches in [vec![rows.concat()], rows] {
         let files = Files::new();

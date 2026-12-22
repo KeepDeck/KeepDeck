@@ -41,7 +41,7 @@ describe("a claude session, as the app's reader passes it on", () => {
   });
 
   /** What the ledger books of these calls is held by its own test
-   * (`crates/usage/impl/tests/claude_plugin.rs`). */
+   * (`crates/usage/impl/tests/booked/claude_plugin.rs`). */
   it("is told of so that a killed process can be seen", () => {
     const { passedOn }: Read = JSON.parse(readFileSync(fileURLToPath(new URL("../conformance/killed.json", import.meta.url)), "utf8"));
     expect(passedOn.map(({ report }) => normalizeClaudeStatusline(report, HEARD_AT)?.calls)).toEqual(passedOn.map(({ calls }) => calls));

@@ -1,16 +1,14 @@
 //! What release 0.38.9 counted twice, on stores its own code made, and what
 //! is not offered because file and store do not prove it.
 
-mod support;
-
 use keepdeck_usage::domain::booking::{Kept, SessionCall};
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::repair::{check, Checked, FileRow, FileTotal, Left, SessionFile, Stored, Why};
 use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
-use support::claude_file::*;
-use support::files::*;
-use support::session;
+use crate::support::claude_file::*;
+use crate::support::files::*;
+use crate::support::session;
 
 fn calls_of(files: &Files, id: &str) -> Vec<SessionCall> {
     let conn = files.sql();
@@ -71,11 +69,11 @@ async fn every_kind_is_offered_as_it_was_counted_twice() {
     let held = |hidden: f64| CallTokens { output: 130.0 + hidden, ..spent };
     let files = booked(vec![
         first_total(),
-        vec![support::call("b", minute(40.0), spent), total(20.0, 100.0)],
+        vec![crate::support::call("b", minute(40.0), spent), total(20.0, 100.0)],
         vec![total_of(NINE, 60.0, held(40.0))],
     ]);
     let mut told = usual();
-    told[7] = Line::Total(vec![held(40.0)], 50.0);
+    told[7] = Totals(vec![held(40.0)], 50.0);
     let found = checked(&files, &told).await;
     assert_eq!(found.lines.len(), 1, "{found:?}");
     assert_eq!(found.lines[0].tokens, spent.counts());
@@ -575,9 +573,9 @@ async fn of_two_totals_in_a_quarter_hour_the_one_that_booked_the_run_is_judged()
 async fn a_run_that_is_not_held_in_every_kind_is_not_offered() {
     let spent = CallTokens { output: 1.0, cache_write: 10.0, cache_write_1h: 20.0, ..CallTokens::default() };
     let held = CallTokens { output: 106.0, cache_write: 30.0, ..CallTokens::default() };
-    let files = booked(vec![first_total(), vec![support::call("b", minute(40.0), spent), total(20.0, 100.0)], vec![total_of(NINE, 60.0, held)]]);
+    let files = booked(vec![first_total(), vec![crate::support::call("b", minute(40.0), spent), total(20.0, 100.0)], vec![total_of(NINE, 60.0, held)]]);
     let mut told = usual();
-    told[7] = Line::Total(vec![held], 50.0);
+    told[7] = Totals(vec![held], 50.0);
     assert_eq!(refused(&checked(&files, &told).await), [Why::NotHeld]);
 }
 

@@ -1,8 +1,6 @@
 //! The ledger as the app runs it, on a real file, and what a session spent
 //! by it.
 
-#![allow(dead_code)] // Not every test file uses all of it.
-
 pub mod claude_file;
 pub mod files;
 pub mod rows;
