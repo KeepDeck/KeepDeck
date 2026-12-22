@@ -3,6 +3,9 @@
 //!
 //! - [`reading`] — a limit window, a reading of it, and a day's highest;
 //! - [`peaks`] — the machine that keeps every day's highest for good;
+//! - [`account`] — what is known of an agent's account, and how a report
+//!   changes it;
+//! - [`activity`] — whether a pane's word on the limits is news;
 //! - [`window`] — where a window lies on the calendar;
 //! - [`series`] — its readings over time, and where one run of it ends;
 //! - [`slots`] — which windows are one limit, though its meter changed;
@@ -11,6 +14,8 @@
 //! - [`alarms`] — the machine that tells of a limit about to run out;
 //! - [`port`] — what the limits need from the world.
 
+pub mod account;
+pub mod activity;
 pub mod alarms;
 pub mod forecast;
 pub mod judgement;
