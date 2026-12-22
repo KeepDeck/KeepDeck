@@ -8,12 +8,12 @@ use crate::lines::pack::{pack, unpack, unpack_count, Unpacked};
 use crate::lines::tests::{feed, pack_all};
 use crate::lines::{numbered_emulator, Closed, Descriptor, LineStore, LineText};
 use crate::record::{
-    check_prepared_spill, load, prepare_spill, write_geometry, write_reservation, Error,
-    GeometryLine, PreparedSpill,
+    check_prepared_spill, load, load_geometry, prepare_spill, write_geometry, write_reservation,
+    Error, GeometryLine, PreparedSpill,
 };
 use crate::{
-    Finished, LineNo, ProtectedTail, Receipt, Reserve, RowId, SpillJob, SpillOutcome, Toward,
-    VtEmulator,
+    Finished, LineNo, ProtectedTail, ReadFinish, Receipt, Reserve, RowId, SpillJob, SpillOutcome,
+    Toward, VtEmulator,
 };
 
 pub(super) fn pack_emulator(emulator: &mut VtEmulator) {
@@ -937,6 +937,47 @@ fn finish_read_installs_a_verified_body_and_scan_reuses_it() {
         .filter(|(number, _)| *number < 256)
         .collect();
     assert_eq!(lines, expected);
+}
+
+/// The geometry of a record read alone frees the read cell, and is not taken
+/// for its body: the next attempt, given at once, is another, and brings it.
+#[test]
+fn a_geometry_read_ends_its_attempt_and_leaves_the_body_to_the_next() {
+    let reserve = Reserve {
+        session: 105,
+        generation: 106,
+        id: 107,
+    };
+    let (mut emulator, sections) = accepted_sections(reserve);
+    let made = emulator.store().blocks[0].made;
+    let first = emulator.take_read_job(reserve).expect("accepted record");
+    assert!(emulator.take_read_job(reserve).is_none(), "one at a time");
+    let done =
+        load_geometry(first, &sections.prefix, &sections.geometry).expect("the geometry verifies");
+    assert_eq!(emulator.finish_geometry_status(done), ReadFinish::Installed);
+    let cache = &emulator.store().cache;
+    let shapes = cache
+        .peek_shapes(made)
+        .expect("the shapes are kept")
+        .to_vec();
+    assert_eq!(shapes.len(), usize::from(sections.descriptor.lines));
+    assert!(cache.get(made).is_none(), "no body came with them");
+
+    let next = emulator
+        .take_read_job(reserve)
+        .expect("the completion frees the read cell");
+    assert_eq!(next.reserve(), reserve);
+    assert_eq!(next.descriptor(), sections.descriptor);
+    assert_eq!(next.identity.attempt, first.identity.attempt + 1);
+    assert!(!emulator.cancel_read(first), "the first is over already");
+    assert!(emulator.take_read_job(reserve).is_none(), "the next stands");
+
+    let done = load(next, &sections.prefix, &sections.geometry, &sections.body)
+        .expect("the record verifies");
+    assert_eq!(emulator.finish_read(done), Finished::Installed);
+    let cache = &emulator.store().cache;
+    assert!(cache.get(made).is_some(), "the body came with the next");
+    assert_eq!(cache.peek_shapes(made), Some(&shapes[..]));
 }
 
 #[test]
