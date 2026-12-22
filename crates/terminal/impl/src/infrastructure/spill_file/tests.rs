@@ -10,11 +10,13 @@ use keepdeck_vt::record::{self, prepare_spill, Descriptor, Loaded, PreparedSpill
 use keepdeck_vt::{pack, Finished, LineNo, Palette, ReadJob, Reserve, Setup, Toward, VtEmulator};
 
 use super::read::{full_at, geometry_at, Address, Source};
-use super::write::{attempt_through, measure, Attempt};
+use super::write::{attempt_through, measure, Attempt, Measured};
 use super::{
     block_file_name, session_dir_name, CloseOutcome, Error, FileKey, Quota, Removal, SpillDir,
     SpillFile, Usage, WriteError,
 };
+
+mod segment;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -639,13 +641,13 @@ fn put_back(root: &TemporaryDir, reserve: Reserve) {
 
 /// A record's file with `room` for that many bytes more: it takes what fits
 /// of a write, and fails the first one nothing fits of, `failing` done before.
-struct Short<F> {
-    file: File,
+struct Short<W, F> {
+    file: W,
     room: usize,
     failing: F,
 }
 
-impl<F: FnMut()> Write for Short<F> {
+impl<W: Write, F: FnMut()> Write for Short<W, F> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let fits = buf.len().min(self.room);
         if fits == 0 {

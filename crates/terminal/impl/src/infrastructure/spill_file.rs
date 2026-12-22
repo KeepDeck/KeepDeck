@@ -27,6 +27,7 @@ use keepdeck_vt::{ReadJob, Reserve};
 pub(crate) mod cost;
 mod quota;
 mod read;
+mod segment;
 mod write;
 pub(crate) use quota::Quota;
 pub(crate) use write::WriteError;

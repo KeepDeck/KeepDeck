@@ -12,7 +12,7 @@ use keepdeck_vt::ReadJob;
 use super::{checked_record_len, Error, SpillFile};
 
 /// Where a record lies in its file.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Address {
     pub(super) offset: u64,
     /// The length of the record, all its sections together.
