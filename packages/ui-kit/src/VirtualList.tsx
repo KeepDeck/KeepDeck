@@ -48,6 +48,9 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * it on every render would pull the list back from wherever the person
    * scrolled to. */
   revealKey?: string | null;
+  /** Which asking for `revealKey` this is, for a list that may be asked for
+   * the same item twice: another number reveals it again. */
+  revealNth?: number;
   /** Reveal an item by its start: its top at the view's top, for one that
    * may be taller than the view and is read from its first line. Absent,
    * the list scrolls just enough. */
@@ -137,6 +140,7 @@ export function VirtualList<T>({
   id,
   onReachEnd,
   revealKey = null,
+  revealNth,
   revealAt,
   sticky,
   easeKey,
@@ -183,8 +187,8 @@ export function VirtualList<T>({
   }, [atEnd, items.length, onReachEnd]);
 
   // The reveal's render inputs, read through a ref: the effect below is
-  // triggered by a CHANGE of revealKey alone (see the prop), and a render
-  // with the same key must never scroll even when its items changed.
+  // triggered by a CHANGE of revealKey or revealNth alone (see the props),
+  // and a render with the same two must never scroll even when its items changed.
   const revealRef = useRef({ fold, items, itemKey, reveal, revealAt });
   revealRef.current = { fold, items, itemKey, reveal, revealAt };
   // In the layout phase: the frame painted is already scrolled — a passive
@@ -201,7 +205,7 @@ export function VirtualList<T>({
       latest.fold.settle();
       latest.reveal(index, latest.revealAt);
     }
-  }, [revealKey]);
+  }, [revealKey, revealNth]);
 
   const frame = fold.frame;
   const pinned = usePinnedHeading(

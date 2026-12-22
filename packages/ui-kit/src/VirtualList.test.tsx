@@ -117,7 +117,7 @@ describe("VirtualList", () => {
   });
 
   describe("the item kept in view (revealKey)", () => {
-    const renderRevealing = (revealKey: string | null, list: readonly string[] = items) =>
+    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number) =>
       act(() =>
         root.render(
           createElement(VirtualList<string>, {
@@ -127,6 +127,7 @@ describe("VirtualList", () => {
             render: (item) => createElement("span", { className: "row" }, item),
             className: "list",
             revealKey,
+            revealNth,
           }),
         ),
       );
@@ -134,6 +135,18 @@ describe("VirtualList", () => {
     // The scroll event a browser sends after a script scrolls — happy-dom
     // sends none, and the list learns where it stands from that event.
     const scrolled = () => act(() => void list().dispatchEvent(new Event("scroll")));
+
+    it("shows the same item again when it is asked for once more, and not on a render between", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 30", items, 1);
+      const shown = list().scrollTop;
+      act(() => void (list().scrollTop = 0));
+      scrolled();
+      renderRevealing("row 30", [...items], 1);
+      expect(list().scrollTop).toBe(0);
+      renderRevealing("row 30", items, 2);
+      expect(list().scrollTop).toBe(shown);
+    });
 
     it("scrolls just enough to show it when it changes — to the foot from above, to the top from below", () => {
       restore = pinListViewport("list", 200, 300, ROW);
