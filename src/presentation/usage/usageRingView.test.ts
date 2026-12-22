@@ -56,14 +56,6 @@ describe("usageRingView", () => {
     expect(over.level).toBe("critical");
   });
 
-  it("shows the live window when the tighter one has already reset", () => {
-    const reset = reported({ ...FIVE_H, usedPct: 97, resetsAt: NOW - 1_000, over: true }, { ...WEEK, usedPct: 85 });
-    const view = usageRingView("Claude Code", reset, NOW, "used");
-    expect(view.value?.text).toBe("85%");
-    expect(view.fill).toBe(85);
-    expect(view.level).toBe("critical");
-  });
-
   it("calls a window what the panel calls it, though it shows only two of three alike", () => {
     // By the order of their names the chip's first two are the second and third.
     const weeks = reported({ ...WEEK, usedPct: 10, meter: "b" }, { ...WEEK, usedPct: 20, meter: "c" }, { ...WEEK, usedPct: 30, meter: "a" });

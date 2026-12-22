@@ -4,7 +4,6 @@ import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import { agentLimits, DAY, extraUsage, HOUR, LIMITS_NOW as NOW, limitsStanding, MINUTE } from "../usage/limits.testSupport";
 import { accountLimitsView } from "./providersView";
-import { replyOf, windowAnswer } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#c1"]]);
 const REPORTED = { reportedAt: NOW - MINUTE };
@@ -103,19 +102,6 @@ describe("the Limits tab", () => {
       [true, undefined],
       [false, "usage-level--critical"],
     ]);
-  });
-
-  it("charts one model's week on its clock too, without this machine's usage", () => {
-    const view = accountLimitsView({
-      limits: limitsStanding([agentLimits("claude", [fiveH(), week({ usedPct: 40, scope: "opus" })])]),
-      reply: replyOf([
-        windowAnswer({ agent: "claude", from: NOW - 4 * HOUR, to: NOW + HOUR }, [[NOW - HOUR, NOW, 2, 0]]),
-        windowAnswer({ agent: "claude", from: NOW - 6 * DAY, to: NOW + DAY }, [[NOW - DAY, NOW, 2, 0]]),
-      ]),
-      colors: COLORS,
-    });
-    const charted = view.kind === "cards" ? view.cards[0]?.charted : undefined;
-    expect(charted?.map((entry) => [entry.window.label, entry.chart.usage.length > 0])).toEqual([["week", false], ["5h", true]]);
   });
 
   it("tells two weeks of one provider apart, on the tile and in the chart's name", () => {

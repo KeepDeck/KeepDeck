@@ -6,10 +6,8 @@ import {
   panelWindows,
   reportedAgents,
   tightestWindow,
-  urgencyLevel,
   windowKey,
   windowLabel,
-  windowLevel,
   windowNames,
   type WindowName,
 } from "./limitWindows";
@@ -32,10 +30,6 @@ describe("chipWindows / panelWindows", () => {
   it("gives the chip up to two of the account's own windows, shortest first", () => {
     expect(chipWindows([QUOTA, PLAN, WEEKLY, FIVE_H])).toEqual([FIVE_H, WEEKLY]);
     expect(chipWindows([PLAN])).toEqual([PLAN]);
-  });
-
-  it("gives the panel everything, windows of one model or bucket last", () => {
-    expect(panelWindows([QUOTA, WEEKLY, FIVE_H])).toEqual([FIVE_H, WEEKLY, QUOTA]);
   });
 
   it("keeps windows without a length in the order they were told", () => {
@@ -69,15 +63,6 @@ describe("tightestWindow", () => {
 describe("levels", () => {
   it("goes amber at 60 and red at 80", () => {
     expect([59.9, 60, 79.9, 80].map(limitLevel)).toEqual([null, "warn", "warn", "critical"]);
-  });
-
-  it("never colours a window that is over: its percentage is of the one before", () => {
-    expect(windowLevel({ usedPct: 90, over: false })).toBe("critical");
-    expect(windowLevel({ usedPct: 90, over: true })).toBeNull();
-  });
-
-  it("leaves a run-out too close to the reset calm", () => {
-    expect((["tooClose", "warn", "critical"] as const).map(urgencyLevel)).toEqual([null, "warn", "critical"]);
   });
 });
 

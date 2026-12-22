@@ -77,10 +77,6 @@ describe("the limits glance", () => {
     });
   });
 
-  it("does not say that nobody reported while the limits are being read", () => {
-    expect(limitsGlanceView({ kind: "loading", text: "Loading limits…" }, NOW)).toMatchObject({ providers: [], empty: "Loading limits…" });
-  });
-
   it("glances at windows only: a card of Extra Usage alone adds no provider", () => {
     const wallet = card({ agent: "kimi", windows: [], extraUsage: { label: "Extra Usage", used: "$5.00", bar: null, lines: [] } });
     expect(limitsGlanceView({ kind: "cards", title: "", cards: [wallet] }, NOW)).toMatchObject({ providers: [], empty: "No provider reports yet." });

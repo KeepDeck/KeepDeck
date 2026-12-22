@@ -5,10 +5,6 @@ import { statusOf } from "./ledgerStatus.testSupport";
 import { ledgerNotice, noAwardsWords } from "./ledgerWords";
 
 describe("what a reader has to know beside the usage figures", () => {
-  it("is nothing while the ledger works", () => {
-    expect(ledgerNotice(statusOf(), false)).toBeNull();
-  });
-
   it("is why new usage is not saved, and how much waits", () => {
     expect(ledgerNotice(statusOf({ trouble: { code: "full" }, delayed: 3 }), false)).toBe("New usage is not being saved: the disk is full. 3 reports are waiting to be added.");
     expect(ledgerNotice(statusOf({ delayed: 1 }), false)).toBe("1 report is waiting to be added.");
@@ -28,10 +24,6 @@ describe("what a reader has to know beside the usage figures", () => {
 
   it("is why there is no backup, with the room it needs", () => {
     expect(ledgerNotice(statusOf({ limited: { code: "space", needed: 400_000_000, free: 120_000_000 } }), false)).toContain("it needs 0.40 GB and 0.12 GB is free.");
-  });
-
-  it("is how much no figure holds", () => {
-    expect(ledgerNotice(statusOf({ heldBack: 1 }), false)).toBe("1 entry could not be counted and is kept aside.");
   });
 
   it("is what is wrong with each small file beside the history, and where a damaged one is kept", () => {

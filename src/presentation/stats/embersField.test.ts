@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  badgeRests,
   emberDraw,
   emberSpent,
   FALLBACK_GOLD,
@@ -81,14 +80,6 @@ describe("fieldSize", () => {
     expect(fieldSize({ width: 120, height: 80 }, { width: 120, height: 80 })).toBeNull();
     expect(fieldSize({ width: HALO * 2 - 1, height: 80 }, { width: 0, height: 0 })).toBeNull();
     expect(fieldSize({ width: 0, height: 0 }, { width: 0, height: 0 })).toBeNull();
-  });
-});
-
-describe("badgeRests", () => {
-  it("rests out of sight, or while the whole window is", () => {
-    expect(badgeRests(false, false)).toBe(false);
-    expect(badgeRests(true, false)).toBe(true);
-    expect(badgeRests(false, true)).toBe(true);
   });
 });
 

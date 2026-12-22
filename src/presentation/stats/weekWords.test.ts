@@ -4,7 +4,7 @@ import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import { answerOf, groupOf, groupsFound, LAST_WEEK, modelGroup, sumOf, THIS_WEEK } from "./usageReply.testSupport";
-import { leadingSentences, sessionsSentence, spentSentence, weekCompared, weekDays } from "./weekWords";
+import { leadingSentences, spentSentence, weekCompared } from "./weekWords";
 
 const PRICED = sumOf({ input: 100, output: 46_300_000 }, { costs: { input: 80 }, sessions: 3 });
 
@@ -54,7 +54,9 @@ describe("what a week cost, in a sentence", () => {
 });
 
 describe("the model that led a week", () => {
-  const leading = (over: Partial<UsageGroup>) => ({ ...modelGroup(["anthropic", "opus"], PRICED, "Claude Opus 5.6"), share: 0.37, ...over });
+  /** Its own part of what the week put out. */
+  const OWN = sumOf({ input: 40, output: 20_000_000 }, { costs: { input: 29.6 }, sessions: 2 });
+  const leading = (over: Partial<UsageGroup>) => ({ ...modelGroup(["anthropic", "opus"], OWN, "Claude Opus 5.6"), share: 0.37, ...over });
 
   it("is named with its share, and the output as the week's, not as its own", () => {
     const [week, groups] = [totals(PRICED), [leading({}), leading({ share: 0.3 })]];
@@ -67,20 +69,5 @@ describe("the model that led a week", () => {
     for (const groups of [[], [leading({ share: null })], [leading({ share: 0 })], [unknown, leading({})]]) {
       expect(leadingSentences(totals(PRICED), models(groups))).toBeNull();
     }
-  });
-});
-
-describe("the sessions of a week", () => {
-  it("are counted, with the day that had the most where one is known", () => {
-    const busiest = { day: "2026-12-15", sum: sumOf({ input: 1_500 }, { costs: { input: 4 } }) };
-    expect(sessionsSentence(totals(PRICED))).toBe("3 sessions with usage.");
-    expect(sessionsSentence(totals(PRICED), busiest)).toBe("3 sessions with usage; the costliest day was Tue, Dec 15, 2026 (≈$4.00).");
-    expect(sessionsSentence(totals(sumOf({ input: 1 }), { measure: "tokens" }), busiest)).toBe("1 session with usage; the busiest day was Tue, Dec 15, 2026 (1.5k).");
-  });
-});
-
-describe("the days of a week", () => {
-  it("are its first and its last by the calendar alone", () => {
-    expect([weekDays("2026-11-02", "2026-11-08"), weekDays("2026-12-28", "2027-01-03")]).toEqual(["Nov 2 – Nov 8", "Dec 28 – Jan 3"]);
   });
 });

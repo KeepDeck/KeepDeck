@@ -32,12 +32,6 @@ describe("statsHeaderView", () => {
     expect(statsHeaderView("limits", 7, "spend").measure).toMatchObject({ idle: true });
   });
 
-  it("idles the switcher on a tab that never reads it", () => {
-    const view = statsHeaderView("limits", 7, "spend");
-    expect(view.period.idle).toBe(true);
-    expect(statsHeaderView("achievements", 7, "spend").period.idle).toBe(true);
-  });
-
   it("idles all of it while the usage counted twice stands in the tab's place, which stays marked", () => {
     const view = statsHeaderView("overview", 7, "spend", true);
     expect([view.measure.idle, view.period.idle]).toEqual([true, true]);

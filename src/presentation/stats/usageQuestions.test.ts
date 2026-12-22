@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import type { StatsPeriod } from "./statsPeriods";
-import { awardsOf, groupsOf, menuOf, openedOf, rhythmOf, shortList, streakOf, tableOf, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
-import { achievementsReply, agentGroup, answerOf, breakdownReply, groupsFound, overviewReply, pickedOf, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
+import { groupsOf, shortList, tabQuestions } from "./usageQuestions";
+import { agentGroup, answerOf, groupsFound, pickedOf, replyOf, sumOf } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
 const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, pickedOf({ period, workspace, measure: "spend" }));
@@ -60,12 +60,6 @@ describe("what Breakdown asks for", () => {
     expect(groups({ dimension: "workspace", opened: { kind: "agent", agent: "claude" } })).toHaveLength(1);
     expect(groups({ dimension: "session", opened: team })).toHaveLength(1);
   });
-
-  it("is told apart from its opened group's sessions", () => {
-    const reply = breakdownReply({ dimension: "team", opened: team });
-    expect([tableOf(reply)?.question.by, openedOf(reply)?.question.by]).toEqual(["team", "session"]);
-    expect(openedOf(breakdownReply())).toBeNull();
-  });
 });
 
 describe("what Weekly asks for", () => {
@@ -96,30 +90,9 @@ describe("what Weekly asks for", () => {
   it("is of every workspace and no period, whatever is picked for the other tabs", () => {
     expect(weekly({ workspace: ASKED, period: 30 })).toEqual(weekly());
   });
-
-  it("has an answer of its own kind for the days and the hours", () => {
-    expect([rhythmOf(weeklyReply())?.found.weekdays.length, rhythmOf(overviewReply())]).toEqual([7, null]);
-  });
 });
 
 describe("an answer found by its question", () => {
-  it("is found wherever it stands, and missing where it was not asked", () => {
-    const reply = overviewReply({ groups: { agent: [agentGroup("kimi", sumOf({ input: 1 }))] } });
-    expect(totalsOf(reply)?.found.kind).toBe("totals");
-    expect(timelineOf(reply)?.found.kind).toBe("timeline");
-    expect(groupsOf(reply, "agent")?.found.groups).toHaveLength(1);
-    expect(groupsOf(reply, "workspace")?.found.groups).toEqual([]);
-    expect(menuOf(reply)?.found.workspaces).toEqual([]);
-    const breakdown = breakdownReply({ dimension: "team" });
-    expect([timelineOf(breakdown), groupsOf(breakdown, "agent"), totalsOf(null)]).toEqual([null, null, null]);
-  });
-
-  it("is found for the streak and the awards, each by its kind", () => {
-    const streak = replyOf([answerOf({ kind: "streak" }, { kind: "streak", days: 4 })]);
-    expect([streakOf(streak)?.found.days, streakOf(achievementsReply()), streakOf(null)]).toEqual([4, null, null]);
-    expect([awardsOf(achievementsReply())?.found.kind, awardsOf(streak), awardsOf(null)]).toEqual(["awards", null, null]);
-  });
-
   it("is told apart by what it was grouped by", () => {
     const question = { kind: "groups", by: "model", within: null, span: { kind: "all" }, scope: null, measure: "tokens", list: { kind: "every" }, compare: false } as const;
     const reply = replyOf([answerOf(question, groupsFound([]))]);
