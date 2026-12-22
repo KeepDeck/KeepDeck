@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen,
-  teamPickOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 

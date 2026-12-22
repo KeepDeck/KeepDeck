@@ -191,6 +191,18 @@ describe("the board dialog over the feed", () => {
     await settle();
   });
 
+  it("keeps the board and its open card when the team chosen is gone", async () => {
+    const { feed, send } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().select("task-1"));
+    act(() => dialog().selectTeam("team-gone"));
+    expect([dialog().teamId, dialog().openId]).toEqual(["team-1", "task-1"]);
+    act(() => dialog().selectTeam("team-2"));
+    expect([dialog().teamId, dialog().openId]).toEqual(["team-2", null]);
+    await settle();
+  });
+
   it("asks every act as the person, on the team on screen, and says a refusal until an act lands", async () => {
     const refusal = { kind: "blank", field: "title" } as const;
     let refuse = true;

@@ -381,7 +381,11 @@ export function useBoardDialog(
     ladder,
     teams: teams.map((team) => ({ id: team.id, name: team.name })),
     teamId,
-    selectTeam: (id: string) => run({ type: "team", id }),
+    /** A team chosen in the palette. One disbanded while the palette held
+     * its row is no choice: what is on screen stays. */
+    selectTeam: (id: string) => {
+      if (teams.some((team) => team.id === id)) run({ type: "team", id });
+    },
     /** The choice of the team whose board is shown, while it is open. */
     teamPick: choosingTeam && workspace && teamId !== null ? teamPick(workspace.name, teamId, teams, held) : null,
     openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
