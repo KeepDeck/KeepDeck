@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { rowToFocus, tabAcross } from "./focusTarget";
 import { listViewOf } from "./listView";
-import { NO_QUERY } from "./queryView";
+import { NOT_NARROWED } from "./queryView";
 import { teamAt } from "./published.test-support";
 
 describe("the row the keyboard goes back to", () => {
   // The rows of a real list, in the order drawn, cut as each case needs.
   const { board, tasks } = teamAt(4, 27);
-  const all = listViewOf(tasks, board, "team-1", 0, NO_QUERY, new Set(), null, new Set());
+  const all = listViewOf(tasks, board, "team-1", 0, NOT_NARROWED, new Set(), null, new Set());
   const rows = all.filter((item) => item.kind === "row");
   const without = (...gone: number[]) => all.filter((item) => !gone.some((at) => rows[at].key === item.key));
   const [first, second, third] = rows.map((row) => row.key);

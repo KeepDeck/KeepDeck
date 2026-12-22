@@ -20,6 +20,8 @@ export interface PlaceholderView {
   hint: string | null;
   titleClassName: string;
   titleRole: "alert" | undefined;
+  /** The button that takes away what narrows the list to nothing. */
+  clear: string | null;
 }
 
 /** What the body shows under the head. */
@@ -80,8 +82,9 @@ export function tasksDialogView(input: {
   /** What is open over it. */
   layer: ShownLayer | null;
   wide: boolean;
-  /** The filter lets no task through (`findsNothing`). */
-  nothingFound: boolean;
+  /** What narrows the list lets no task through: so said
+   * (`nothingFoundOf`). */
+  nothingFound: string | null;
   refusal: ActRefusal | null;
   saving: SavingBanner | null;
 }): TasksDialogView {
@@ -117,13 +120,13 @@ function openPanel(composing: boolean, card: OpenCard | null, transferConfirm: b
 function stageMain(
   ladder: TasksLadder,
   wide: boolean,
-  nothingFound: boolean,
+  nothingFound: string | null,
 ): Extract<DialogBody, { kind: "stage" }>["main"] {
   // Wide: the open task fills the stage and the view is put away — not
   // hidden under it, gone until the person comes back.
   if (wide) return null;
   if (ladder.kind === "empty") return { kind: "empty", ...placeholder(LADDER_WORDS.empty) };
-  if (nothingFound) return { kind: "empty", ...placeholder(QUERY_WORDS.nothing) };
+  if (nothingFound !== null) return { kind: "empty", ...placeholder({ title: nothingFound, hint: "" }), clear: QUERY_WORDS.clear };
   return { kind: "list" };
 }
 
@@ -134,6 +137,7 @@ function rungWords(ladder: Exclude<TasksLadder, { kind: "board" | "empty" }>): P
       hint: null,
       titleClassName: "tasks__placeholder-title kd-selectable",
       titleRole: "alert",
+      clear: null,
     };
   }
   return placeholder(LADDER_WORDS[ladder.kind]);
@@ -141,5 +145,5 @@ function rungWords(ladder: Exclude<TasksLadder, { kind: "board" | "empty" }>): P
 
 /** Our own words, said quietly. */
 function placeholder(words: { title: string; hint: string }): PlaceholderView {
-  return { title: words.title, hint: words.hint || null, titleClassName: "tasks__placeholder-title", titleRole: undefined };
+  return { title: words.title, hint: words.hint || null, titleClassName: "tasks__placeholder-title", titleRole: undefined, clear: null };
 }

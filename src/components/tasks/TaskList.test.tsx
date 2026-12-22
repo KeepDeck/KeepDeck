@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { IDLE, NO_QUERY, listViewOf } from "../../presentation/tasks";
+import { IDLE, NOT_NARROWED, listViewOf } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
 import { taskRowViewOf } from "../../presentation/tasks/taskRowView";
@@ -38,7 +38,7 @@ function drawn(
   handlers: Partial<Parameters<typeof TaskList>[0]> = {},
   openId: string | null = null,
 ) {
-  const items = listViewOf(tasks, board, "team-1", 0, NO_QUERY, new Set(), openId, new Set());
+  const items = listViewOf(tasks, board, "team-1", 0, NOT_NARROWED, new Set(), openId, new Set());
   act(() =>
     root.render(
       createElement(TaskList, {
@@ -64,7 +64,7 @@ function drawn(
 }
 
 /** A list narrowed to nothing, no work moved under its epics. */
-const PLAIN = { query: NO_QUERY, lastMoves: new Map() };
+const PLAIN = { query: NOT_NARROWED, lastMoves: new Map() };
 
 describe("TaskList", () => {
   it("draws a heading per status and a line per task, with its labels and what holds it", () => {

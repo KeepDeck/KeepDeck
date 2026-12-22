@@ -8,7 +8,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { viewsOfTeam } from "../../presentation/tasks/boardView";
 import { DROP_ECHO_MS, listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
 import { heldAt } from "../../presentation/tasks/published.test-support";
-import { NO_QUERY } from "../../presentation/tasks/queryView";
+import { NOT_NARROWED } from "../../presentation/tasks/queryView";
 import { DRAG_THRESHOLD_PX } from "../../presentation/tasks/rowDrag";
 import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
@@ -62,7 +62,7 @@ const pointer = (type: string, x = 0, y = 0) => act(() => void window.dispatchEv
 describe("what the list says after a drop", () => {
   /** Task-1 on the board at 1@9, its group folded or not. */
   const { status } = present(viewsOfTeam(board, "team-1").find((task) => task.head.id === "task-1"), "task-1").head;
-  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NO_QUERY, new Set(folded ? [status] : []), null, new Set());
+  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NOT_NARROWED, new Set(folded ? [status] : []), null, new Set());
   function dropped(folded: boolean) {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
@@ -121,7 +121,7 @@ describe("the row drag", () => {
       useRowDrag(
         {
           movesOf: () => (targets === null ? null : { from: "todo", targets }),
-          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, NO_QUERY, new Set())),
+          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, NOT_NARROWED, new Set())),
           move: moved,
         },
         run,
@@ -317,7 +317,7 @@ describe("J and K", () => {
   /** The walk over team-1's rows, the dialog's surface being the test's host
    * with `html` beside the probe. */
   function walking(html = "") {
-    const items = listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NO_QUERY, new Set(), null, new Set());
+    const items = listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NOT_NARROWED, new Set(), null, new Set());
     const run = vi.fn();
     const surface = document.body.appendChild(document.createElement("div"));
     surface.innerHTML = html;

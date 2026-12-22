@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { NO_QUERY, QUERY_WORDS } from "./queryView";
+import { NOT_NARROWED, QUERY_WORDS } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
 import type { ActRefusal, OpenCard } from "./actRefusal";
@@ -30,7 +30,7 @@ const base = {
   detail: null as OpenCard | null,
   layer: null,
   wide: false,
-  nothingFound: false,
+  nothingFound: null as string | null,
   refusal: null as ActRefusal | null,
   saving: null as SavingBanner | null,
 };
@@ -39,7 +39,7 @@ const CARD: OpenCard = { id: "task-1", parent: null, epic: null, unblocksShown: 
 const view = (over: Partial<typeof base> = {}) => tasksDialogView({ ...base, ...over });
 
 /** How our own words stand in the list's place. */
-const QUIET = { titleClassName: "tasks__placeholder-title", titleRole: undefined };
+const QUIET = { titleClassName: "tasks__placeholder-title", titleRole: undefined, clear: null };
 
 describe("tasksDialogView", () => {
   it("over a board: the toolbar, the team pick, the list, nothing open", () => {
@@ -106,24 +106,24 @@ describe("tasksDialogView", () => {
   });
 
   it("says no task matches when the filter lets none through", () => {
-    expect(view({ nothingFound: true }).body).toEqual({ kind: "stage", main: { kind: "empty", ...QUERY_WORDS.nothing, ...QUIET } });
-    expect(view({ nothingFound: true }).toolbar).toBe(true);
+    expect(view({ nothingFound: "No task matches “zz”" }).body).toEqual({ kind: "stage", main: { kind: "empty", title: "No task matches “zz”", hint: null, ...QUIET, clear: QUERY_WORDS.clear } });
+    expect(view({ nothingFound: "No task matches “zz”" }).toolbar).toBe(true);
   });
 
   it("a row in flight is drawn as a ghost under its grip and dims the board; nothing in flight draws nothing", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
     expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
     const dragging = liftRow("task-1", 50, 50, grip, { from: "todo", targets: new Set(["done"]) });
-    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NO_QUERY, new Set()) });
+    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NOT_NARROWED, new Set()) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NO_QUERY, lastMoves: new Map() }), className: "tasks__row tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NOT_NARROWED, lastMoves: new Map() }), className: "tasks__row tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NO_QUERY, new Set()) }).ghost).toBeNull();
-    expect(rowInFlightOf(dragging, null, "team-1", 0, NO_QUERY, new Set())).toBeNull();
+    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, NOT_NARROWED, new Set()) }).ghost).toBeNull();
+    expect(rowInFlightOf(dragging, null, "team-1", 0, NOT_NARROWED, new Set())).toBeNull();
   });
 
   it("says what was refused, and what is not saved, on the panel drawn — else in the head", () => {

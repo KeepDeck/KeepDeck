@@ -114,6 +114,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
         return task ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "details", task } }) : new Promise(() => {});
       },
       newBlockers: () => new Promise(() => {}),
+      search: () => new Promise(() => {}),
       measure: (_field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: null }),
       measureLabel: (text) => Promise.resolve({ kept: text, problem: null }),
       status: () => Promise.resolve({ kind: "ready" }),

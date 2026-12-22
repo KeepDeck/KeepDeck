@@ -94,6 +94,33 @@
   min-width: 0;
 }
 
+/* The search gives way before the team's name and the filter do, down to
+   where its words still read. */
+.tasks__toolbar > .tasks__search {
+  flex: 0 1000 auto;
+  width: 240px;
+  min-width: 130px;
+  box-sizing: border-box;
+  height: 28px;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: var(--kd-font-small);
+}
+
+/* The system's ×, drawn for a dark ground. */
+.tasks__search {
+  color-scheme: dark;
+}
+
+.tasks__muted.tasks__search-note {
+  margin: 0 0 10px;
+}
+
+.tasks__placeholder > .kd-btn {
+  align-self: center;
+  margin-top: 6px;
+}
+
 /* The team: a compact pick when there is a choice, a word when there is
    not — never a control that offers one option. */
 .tasks__team-name {
@@ -616,10 +643,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tasks__row-title {
+.tasks__row-title,
+.tasks__row-text {
   flex: 1;
   min-width: 0;
   overflow-wrap: break-word;
+}
+
+.tasks__row-text > .tasks__row-title {
+  display: block;
+}
+
+/* Where a search found the task, when its title does not say: under it. */
+.tasks__row-found {
+  display: block;
+  color: var(--tasks-row-quiet);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__row-place {
+  margin-right: 4px;
+  color: var(--kd-text-2);
+}
+
+.tasks__mark {
+  border-radius: var(--kd-radius-mark);
+  background-color: color-mix(in srgb, var(--kd-focus) 30%, transparent);
+  color: var(--kd-text);
 }
 
 /* The ring stands in a line's height, centred on the first line. */

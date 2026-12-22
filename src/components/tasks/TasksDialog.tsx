@@ -1,12 +1,13 @@
 import { useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { PickField } from "../../ui/PickField";
+import { SearchField } from "../../ui/SearchField";
 import { useEscape } from "../../ui/useEscape";
 import { useWallClock } from "../../ui/useWallClock";
 import { BoardLine } from "./BoardLine";
@@ -205,6 +206,14 @@ function WorkspaceBoard({
                   <PickField name={FIELD_WORDS.team} value={view.team.name} look="field" onOpen={board.openTeams} />
                 )}
                 {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
+                <SearchField
+                  className="tasks__search"
+                  label={QUERY_WORDS.search}
+                  title={QUERY_WORDS.searchTip}
+                  value={board.searchText}
+                  onChange={board.search}
+                  onLeave={board.leaveSearch}
+                />
                 {board.filters.label && (
                   <Button size="sm" pressed className="tasks__filter" label={board.filters.label.clear} onClick={() => board.filterBy(null)}>
                     <span className="kd-one-line">{board.filters.label.text}</span>
@@ -247,13 +256,19 @@ function WorkspaceBoard({
           />
         )}
 
+        {view.toolbar &&
+          board.searchNotes.map((note) => (
+            <p key={note} className="tasks__muted tasks__search-note" role="status">
+              {note}
+            </p>
+          ))}
         {view.body.kind === "placeholder" ? (
           <Placeholder view={view.body} />
         ) : (
           <div className="tasks__stage">
             {view.body.main?.kind === "empty" && (
               <div className="tasks__main">
-                <Placeholder view={view.body.main} />
+                <Placeholder view={view.body.main} onClear={board.clearQuery} />
               </div>
             )}
             {view.body.main?.kind === "list" && (
@@ -311,14 +326,20 @@ function WorkspaceBoard({
   );
 }
 
-/** Words in place of the list: a title, and a line under it. */
-function Placeholder({ view }: { view: PlaceholderView }) {
+/** Words in place of the list: a title, a line under it, and what brings the
+ * list back. */
+function Placeholder({ view, onClear }: { view: PlaceholderView; onClear?(): void }) {
   return (
     <div className="tasks__placeholder">
       <span className={view.titleClassName} role={view.titleRole}>
         {view.title}
       </span>
       {view.hint && <span>{view.hint}</span>}
+      {view.clear !== null && onClear && (
+        <Button size="sm" onClick={onClear}>
+          {view.clear}
+        </Button>
+      )}
     </div>
   );
 }

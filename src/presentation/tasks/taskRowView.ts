@@ -1,9 +1,12 @@
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
+import type { Match } from "../../ipc/generated/tasks/Match";
+import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, type HeldBoard } from "./boardView";
-import { QUERY_WORDS, labelsUnder, type TaskQuery } from "./queryView";
+import { placeWords } from "./foundView";
+import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
@@ -14,6 +17,8 @@ import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, pri
 export interface TaskRowView {
   id: string;
   title: string;
+  /** What the search found of it, while the list is narrowed by a text. */
+  found: RowFound | null;
   priority: PriorityMarkView | null;
   /** The row's classes by the task alone — closed, cancelled — worn in the
    * list and in flight. */
@@ -37,6 +42,14 @@ export interface TaskRowView {
   barClassName: string;
 }
 
+export interface RowFound {
+  /** The title in pieces, the found words apart; null for none in it. */
+  title: readonly MatchPiece[] | null;
+  /** For a task its title does not say why it is here: where the words are,
+   * and what stands around them. */
+  text: { place: string; pieces: readonly MatchPiece[] } | null;
+}
+
 export interface RowLabel {
   name: string;
   /** All but the first leave a narrow row (tasks.css): a fixed number, so
@@ -54,7 +67,7 @@ export interface MoreLabels {
 
 /** What a list says to its rows beyond the task and its board. */
 export interface RowContext {
-  query: TaskQuery;
+  query: Narrowing;
   lastMoves: LastMoves;
 }
 
@@ -208,6 +221,17 @@ const ROW_SPARE = "tasks__row-spare";
  * blockers named by its facts, each found on `board` (one that is not is
  * neither named nor counted), and an epic's mark
  * from how its tasks stand. */
+/** A title renamed since the search answered is shown as it is now. */
+function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
+  if (hit === undefined) return null;
+  const inTitle = hit.title.length > 0;
+  const marked = hit.title.map((piece) => piece.text).join("") === title;
+  return {
+    title: inTitle && marked ? hit.title : null,
+    text: inTitle || hit.snippet === null ? null : { place: placeWords(hit.snippet.from), pieces: hit.snippet.pieces },
+  };
+}
+
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves }: RowContext): TaskRowView {
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
@@ -219,6 +243,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   return {
     id: task.id,
     title: task.title,
+    found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),
     className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
     labels: labels.map((name, at) => ({ name, className: at === 0 ? "kd-tag tasks__row-label" : "kd-tag tasks__row-label tasks__row-label--more" })),

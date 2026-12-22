@@ -8,6 +8,8 @@ export * from "./taskRowView";
 export * from "./taskAgeWords";
 export * from "./taskRef";
 export * from "./queryView";
+export * from "./foundView";
+export * from "./keys";
 export * from "./listView";
 export * from "./boardSettings";
 export * from "./palette";

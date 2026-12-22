@@ -3,6 +3,7 @@
  * and ONE order for the list. A filter is a reading posture: held for the
  * dialog's life, never stored.
  */
+import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { BOARD_ORDER } from "./words";
@@ -10,12 +11,24 @@ import { BOARD_ORDER } from "./words";
 export interface TaskQuery {
   /** Only the tasks carrying this label; null for any. */
   label: string | null;
+  /** Only the tasks the search finds for it, as typed; empty for any. */
+  text: string;
 }
 
-export const NO_QUERY: TaskQuery = { label: null };
+export const NO_QUERY: TaskQuery = { label: null, text: "" };
 
-export function matchesQuery(task: { labels: readonly string[] }, query: TaskQuery): boolean {
-  return query.label === null || task.labels.includes(query.label);
+/** What the query comes to on the board: its label, and what the search
+ * found for its text, by the task's key — null for no text, and until the
+ * search answers: the list stands as it was. */
+export interface Narrowing {
+  label: string | null;
+  found: ReadonlyMap<string, Match> | null;
+}
+
+export const NOT_NARROWED: Narrowing = { label: null, found: null };
+
+export function matchesQuery(task: { id: string; labels: readonly string[] }, { label, found }: Narrowing): boolean {
+  return (label === null || task.labels.includes(label)) && (found === null || found.has(task.id));
 }
 
 /**
@@ -45,24 +58,36 @@ function newestFirst(a: { updated: number; id: string }, b: { updated: number; i
 
 /** A task's labels as its row shows them: the one the list is narrowed to
  * first, where a narrow row still shows it. */
-export function labelsUnder(labels: readonly string[], query: TaskQuery): readonly string[] {
+export function labelsUnder(labels: readonly string[], query: Narrowing): readonly string[] {
   const { label } = query;
   return label === null || !labels.includes(label) ? labels : [label, ...labels.filter((other) => other !== label)];
 }
 
-/** Whether the query leaves anything out. */
-export function narrows(query: TaskQuery): boolean {
-  return query.label !== null;
+/** Whether the list leaves anything out. */
+export function narrows({ label, found }: Narrowing): boolean {
+  return label !== null || found !== null;
 }
 
-/** Whether the query narrows to nothing: something narrows, and no task
- * of the team gets through — said in words, not left as six zeros. */
-export function findsNothing(tasks: readonly { labels: readonly string[] }[], query: TaskQuery): boolean {
-  return narrows(query) && !tasks.some((task) => matchesQuery(task, query));
+/** Whether there is a query to clear, the search answered or not. */
+export function isQuery({ label, text }: TaskQuery): boolean {
+  return label !== null || text !== "";
+}
+
+/** What is said when something narrows and no task of the team gets through,
+ * not left as six zeros: the label looked for, and the `text` whose answer
+ * it is — the one typed since is not answered yet. Else null. */
+export function nothingFoundOf(tasks: readonly { id: string; labels: readonly string[] }[], query: Narrowing, text: string): string | null {
+  if (!narrows(query) || tasks.some((task) => matchesQuery(task, query))) return null;
+  return QUERY_WORDS.nothing(query.found === null ? null : text, query.label);
 }
 
 export const QUERY_WORDS = {
-  nothing: { title: "No task matches", hint: "Clear the filter in the toolbar to see every task" },
+  nothing: (text: string | null, label: string | null) =>
+    [text === null ? "No task" : `No task matches “${text}”`, label !== null && (text === null ? `has the label ${label}` : `with the label ${label}`)].filter(Boolean).join(" "),
+  /** Takes away both, the text and the label. */
+  clear: "Clear the filter",
+  search: "Search this list",
+  searchTip: "Search this list (⌘F)",
   add: "+ filter",
   /** The chip that narrows the view to a label, and clears it. */
   chip: (label: string) => `label: ${label} ✕`,

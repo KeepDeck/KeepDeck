@@ -250,6 +250,29 @@ describe("the Tasks dialog, on the host", () => {
     expect(step(`Forward to ${last.id}`).disabled).toBe(false);
   });
 
+  it("narrows by ⌘F to what the board finds in a title, a brief and a comment, folded groups too, and again as the board changes", async () => {
+    const { d, wsId, make, ask } = await board();
+    await make("Read the limits");
+    await make("Parked", { status: "backlog", body: "It waits for the limits of the plan" });
+    const said = await make("Write the notes");
+    await ask({ kind: "change", id: said.id, changes: [{ kind: "comment", body: "The limits first" }] });
+    await make("Something else");
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length === 3);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", metaKey: true, bubbles: true, cancelable: true })));
+    const field = document.activeElement;
+    if (!(field instanceof HTMLInputElement) || field.type !== "search") throw new Error("the search field has the keyboard");
+    act(() => {
+      present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field, "limits");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Backlog is folded unnarrowed; found, it stands open.
+    await answered("the three found", () => ["Parked", "Read the limits", "Write the notes"].every((title) => rowTitles().includes(title)) && !rowTitles().includes("Something else"));
+    expect([...document.querySelectorAll(".tasks__row-place")].map((place) => place.textContent)).toEqual(["in the brief", "in comment 1"]);
+    await make("Limits of the week");
+    await answered("the new one found", () => rowTitles().includes("Limits of the week"));
+  });
+
   it("makes a task with its labels, blockers and artifacts in one act, and keeps the form whole when an epic picked after a blocker clashes with it", async () => {
     const { d, wsId, make } = await board();
     d.updateSettings({ artifacts: true });

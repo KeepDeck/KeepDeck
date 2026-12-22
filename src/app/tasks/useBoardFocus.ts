@@ -28,6 +28,7 @@ const CARD = ".tasks__detail";
 const CARD_BODY = ".tasks__detail-body";
 const LIST = ".tasks__list";
 const FILTER = ".tasks__filter, .tasks__add-filter";
+const SEARCH = ".tasks__search";
 const OPEN_ROW = '.tasks__row-open[aria-pressed="true"]';
 
 /** What the person used last: the keyboard — then a ring shows where the
@@ -135,6 +136,12 @@ export function useFocusCarried(
       }
       case "filter":
         return take(at(box, FILTER));
+      case "search": {
+        // A window with no board to search has no field.
+        const field = box.querySelector<HTMLInputElement>(SEARCH);
+        if (take(field)) field?.select();
+        return true;
+      }
     }
   }
 

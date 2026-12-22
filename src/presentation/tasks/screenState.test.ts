@@ -244,7 +244,7 @@ describe("screenState", () => {
 
   it("narrows by a label, per team: another team's board shows unnarrowed, however it came up", () => {
     const labelled = screenReducer(INITIAL_SCREEN, { type: "label", label: "ui" }, "team-1").state;
-    expect(queryOn(labelled, "team-1")).toEqual({ label: "ui" });
+    expect(queryOn(labelled, "team-1")).toEqual({ label: "ui", text: "" });
     expect(queryOn(screenReducer(labelled, { type: "label", label: "ui" }, "team-1").state, "team-1").label).toBeNull();
     // A pick of another team, or a link that put its task on screen.
     expect(queryOn(screenReducer(labelled, { type: "team", id: "team-2" }, "team-1").state, "team-2")).toEqual(NO_QUERY);
@@ -253,7 +253,7 @@ describe("screenState", () => {
     expect(queryOn(labelled, "team-1").label).toBe("ui");
     // A filter set on the second team starts from nothing, not the first's.
     const there = screenReducer(labelled, { type: "label", label: "api" }, "team-2").state;
-    expect(queryOn(there, "team-2")).toEqual({ label: "api" });
+    expect(queryOn(there, "team-2")).toEqual({ label: "api", text: "" });
   });
 
   it("rests the history compact, and its heading toggles it whole, kept from task to task", () => {
@@ -323,6 +323,50 @@ describe("screenState", () => {
       { type: "openLayer", task: "task-1", layer: { kind: "duplicate" } },
     ])("stays where it is: $type", (action) => {
       expect(screenReducer(INITIAL_SCREEN, action, "team-1").focusOn).toBeUndefined();
+    });
+  });
+
+  describe("the search of the list", () => {
+    const typed = (text: string, from: ScreenState = INITIAL_SCREEN) => screenReducer(from, { type: "text", text }, "team-1").state;
+    const escape = { type: "escape", open: null, layerOpen: false } as const;
+
+    it("is the team's it was typed on, together with its label", () => {
+      const both = screenReducer(typed("bell"), { type: "label", label: "ui" }, "team-1").state;
+      expect(queryOn(both, "team-1")).toEqual({ label: "ui", text: "bell" });
+      expect(queryOn(both, "team-2")).toEqual(NO_QUERY);
+      expect(queryOn(typed("li", both), "team-1")).toEqual({ label: "ui", text: "li" });
+      // On another team it starts anew.
+      expect(queryOn(screenReducer(both, { type: "text", text: "x" }, "team-2").state, "team-2")).toEqual({ label: null, text: "x" });
+    });
+
+    it("goes by one Escape, label and text, after the card and before the dialog", () => {
+      const both = screenReducer(typed("bell"), { type: "label", label: "ui" }, "team-1").state;
+      expect(screenReducer(both, { ...escape, open: "task-1" }, "team-1").focus).toBeNull();
+      const cleared = screenReducer(both, escape, "team-1");
+      expect([queryOn(cleared.state, "team-1"), cleared.closeDialog, cleared.focusOn]).toEqual([NO_QUERY, undefined, { at: "list" }]);
+      expect(screenReducer(cleared.state, escape, "team-1").closeDialog).toBe(true);
+      // Another team's is not on screen: nothing to take away.
+      expect(screenReducer(both, escape, "team-2").closeDialog).toBe(true);
+    });
+
+    it("keeps what is shut in it until the query changes", () => {
+      const shut = screenReducer(typed("bell"), { type: "queryFold", key: "todo" }, "team-1").state;
+      expect([...shut.queryFolds]).toEqual(["todo"]);
+      expect([...screenReducer(shut, { type: "queryFold", key: "todo" }, "team-1").state.queryFolds]).toEqual([]);
+      expect(shut.queryFoldTurns).toBe(1);
+      for (const action of [{ type: "text", text: "bel" }, { type: "label", label: "ui" }, { type: "clearQuery" }] as const) {
+        const next = screenReducer(shut, action, "team-1").state;
+        // The turns count the person's folds alone: the list eases by them.
+        expect([next.queryFolds.size, next.queryFoldTurns]).toEqual([0, 1]);
+      }
+    });
+
+    it("⌘F narrows a wide card and asks for the field; under the form it does nothing", () => {
+      const wide = screenReducer({ ...INITIAL_SCREEN, wide: true }, { type: "find" }, null);
+      expect([wide.state.wide, wide.focus, wide.focusOn]).toEqual([false, undefined, { at: "search" }]);
+      const form = { ...INITIAL_SCREEN, composing: true };
+      expect(screenReducer(form, { type: "find" }, null)).toEqual({ state: form });
+      expect(screenReducer(INITIAL_SCREEN, { type: "leaveSearch" }, null).focusOn).toEqual({ at: "list" });
     });
   });
 

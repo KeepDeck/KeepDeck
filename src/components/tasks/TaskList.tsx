@@ -10,6 +10,7 @@ import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
+import { Marked } from "./Marked";
 import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
@@ -262,8 +263,15 @@ export function TaskRowLine({
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
       {line.epic && <EpicChip text={line.epic.chip} />}
-      <span className="tasks__row-title" dir="auto">
-        {line.title}
+      <span className="tasks__row-text">
+        <span className="tasks__row-title" dir="auto">
+          {line.found?.title ? <Marked pieces={line.found.title} /> : line.title}
+        </span>
+        {line.found?.text && (
+          <span className="tasks__row-found kd-one-line">
+            <span className="tasks__row-place">{line.found.text.place}</span> <bdi><Marked pieces={line.found.text.pieces} /></bdi>
+          </span>
+        )}
       </span>
     </>
   );

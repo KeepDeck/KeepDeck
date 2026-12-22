@@ -3,13 +3,16 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { heldAt } from "./published.test-support";
 import {
+  NOT_NARROWED,
   NO_QUERY,
   byGroupThenQueue,
   compareViewsInStatus,
-  findsNothing,
+  isQuery,
   matchesQuery,
+  nothingFoundOf,
   queryToolbarView,
   withLabel,
+  type Narrowing,
 } from "./queryView";
 import { BOARD_ORDER } from "./words";
 
@@ -40,8 +43,8 @@ describe("the order within a status, as the board publishes it", () => {
   it("filters a published task by its labels", () => {
     const { snapshot } = heldAt(1, 12 - 1);
     const labelled = snapshot.tasks.find((view) => view.head.labels.includes("docs"));
-    expect(labelled && matchesQuery(labelled.head, { label: "docs" })).toBe(true);
-    expect(findsNothing(snapshot.tasks.map((view) => view.head), { label: "nowhere" })).toBe(true);
+    expect(labelled && matchesQuery(labelled.head, { label: "docs", found: null })).toBe(true);
+    expect(nothingFoundOf(snapshot.tasks.map((view) => view.head), { label: "nowhere", found: null }, "")).toBe("No task has the label nowhere");
   });
 });
 
@@ -52,16 +55,16 @@ describe("the tracker's one set", () => {
       { id: "task-2", labels: ["ui", "docs"] },
       { id: "task-3", labels: [] },
     ];
-    const shown = (q: typeof NO_QUERY) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
-    expect(shown(NO_QUERY)).toEqual(["task-1", "task-2", "task-3"]);
-    expect(shown({ label: "ui" })).toEqual(["task-1", "task-2"]);
+    const shown = (q: Narrowing) => all.filter((t) => matchesQuery(t, q)).map((t) => t.id);
+    expect(shown(NOT_NARROWED)).toEqual(["task-1", "task-2", "task-3"]);
+    expect(shown({ label: "ui", found: null })).toEqual(["task-1", "task-2"]);
   });
 });
 
 describe("queryToolbarView — the filters as the toolbar draws them", () => {
   it("shows the narrowing label as a chip that clears it — nothing while none narrows", () => {
     expect(queryToolbarView(NO_QUERY, ["ui"]).label).toBeNull();
-    expect(queryToolbarView({ label: "ui" }, ["ui"]).label).toEqual({
+    expect(queryToolbarView({ label: "ui", text: "" }, ["ui"]).label).toEqual({
       text: "label: ui ✕",
       clear: "label: ui, show every label",
     });
@@ -69,22 +72,31 @@ describe("queryToolbarView — the filters as the toolbar draws them", () => {
 
   it("offers a filter while none narrows, on a team with a label to narrow to", () => {
     expect(queryToolbarView(NO_QUERY, ["ui"]).add).toBe("+ filter");
-    expect(queryToolbarView({ label: "ui" }, ["ui"]).add).toBeNull();
+    expect(queryToolbarView({ label: "ui", text: "" }, ["ui"]).add).toBeNull();
     expect(queryToolbarView(NO_QUERY, []).add).toBeNull();
   });
 
   it("narrows to a clicked label, and widens again on the same one or a clear", () => {
-    expect(withLabel(NO_QUERY, "ui")).toEqual({ label: "ui" });
-    expect(withLabel({ label: "ui" }, "ui")).toEqual({ label: null });
-    expect(withLabel({ label: "ui" }, "bell")).toEqual({ label: "bell" });
-    expect(withLabel({ label: "ui" }, null)).toEqual({ label: null });
+    expect(withLabel(NO_QUERY, "ui")).toEqual({ label: "ui", text: "" });
+    expect(withLabel({ label: "ui", text: "" }, "ui")).toEqual({ label: null, text: "" });
+    expect(withLabel({ label: "ui", text: "" }, "bell")).toEqual({ label: "bell", text: "" });
+    expect(withLabel({ label: "ui", text: "" }, null)).toEqual({ label: null, text: "" });
+    // The text stays: the two narrow together.
+    expect(withLabel({ label: null, text: "bell" }, "ui")).toEqual({ label: "ui", text: "bell" });
   });
 
-  it("finds nothing only when something narrows and no task gets through", () => {
-    const tasks = [{ labels: ["ui"] }];
-    expect(findsNothing(tasks, NO_QUERY)).toBe(false);
-    expect(findsNothing([], NO_QUERY)).toBe(false);
-    expect(findsNothing(tasks, { label: "ui" })).toBe(false);
-    expect(findsNothing(tasks, { label: "bell" })).toBe(true);
+  it("is something to clear once a label or a text is set, answered or not", () => {
+    expect([NO_QUERY, { label: "ui", text: "" }, { label: null, text: "l" }].map(isQuery)).toEqual([false, true, true]);
+  });
+
+  it("finds nothing only when something narrows and no task gets through, and says what was looked for", () => {
+    const tasks = [{ id: "task-1", labels: ["ui"] }];
+    const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
+    expect(nothingFoundOf(tasks, NOT_NARROWED, "")).toBeNull();
+    expect(nothingFoundOf([], NOT_NARROWED, "")).toBeNull();
+    expect(nothingFoundOf(tasks, { label: "ui", found: found("task-1") }, "bell")).toBeNull();
+    expect(nothingFoundOf(tasks, { label: "bell", found: null }, "")).toBe("No task has the label bell");
+    expect(nothingFoundOf(tasks, { label: null, found: found() }, "zz")).toBe("No task matches “zz”");
+    expect(nothingFoundOf(tasks, { label: "docs", found: found("task-1") }, "bell")).toBe("No task matches “bell” with the label docs");
   });
 });

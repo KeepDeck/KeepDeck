@@ -3,13 +3,14 @@ import { IDLE, dragOutlived, liftRow } from "./rowDrag";
 import { DIALOG_WORDS, backTo, cameFromAfter, escapeTarget, focusAfter, focusOn, selectionAfterClick, startingTeam, teamControlView } from "./dialogState";
 
 describe("dialogState", () => {
-  it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the dialog", () => {
-    expect(escapeTarget({ composing: true, layerOpen: true, wide: true, detailOpen: true })).toBe("layer");
-    expect(escapeTarget({ composing: true, layerOpen: false, wide: true, detailOpen: true })).toBe("form");
-    expect(escapeTarget({ composing: false, layerOpen: true, wide: true, detailOpen: true })).toBe("layer");
-    expect(escapeTarget({ composing: false, layerOpen: false, wide: true, detailOpen: true })).toBe("wide");
-    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: true })).toBe("detail");
-    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false })).toBe("dialog");
+  it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the filter, then the dialog", () => {
+    expect(escapeTarget({ composing: true, layerOpen: true, wide: true, detailOpen: true, narrowed: true })).toBe("layer");
+    expect(escapeTarget({ composing: true, layerOpen: false, wide: true, detailOpen: true, narrowed: true })).toBe("form");
+    expect(escapeTarget({ composing: false, layerOpen: true, wide: true, detailOpen: true, narrowed: true })).toBe("layer");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: true, detailOpen: true, narrowed: true })).toBe("wide");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: true, narrowed: true })).toBe("detail");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false, narrowed: true })).toBe("query");
+    expect(escapeTarget({ composing: false, layerOpen: false, wide: false, detailOpen: false, narrowed: false })).toBe("dialog");
   });
 
   describe("the team a board starts on", () => {

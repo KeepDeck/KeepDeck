@@ -10,7 +10,7 @@ import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
-import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
+import { NO_QUERY, isQuery, withLabel, type TaskQuery } from "./queryView";
 import type { FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
@@ -64,6 +64,12 @@ export interface ScreenState {
    * one of its tasks). */
   query: TaskQuery;
   queryTeam: string | null;
+  /** What is shut while the list is narrowed: status groups and, by uid,
+   * epics. All start open at each change of the query, and the person's kept
+   * folds are not touched. */
+  queryFolds: ReadonlySet<string>;
+  /** How many times one of these was shut or opened by hand. */
+  queryFoldTurns: number;
   /** The tasks opened from one another's cards — read through `trailOn`. It
    * is this chain's alone: any other way to a task ends it. */
   trail: Trail | null;
@@ -71,6 +77,8 @@ export interface ScreenState {
    * database — only a confirmed one does. */
   restoring: boolean;
 }
+
+const NOTHING_SHUT: ReadonlySet<string> = new Set();
 
 export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
@@ -81,6 +89,8 @@ export const INITIAL_SCREEN: ScreenState = {
   hover: null,
   query: NO_QUERY,
   queryTeam: null,
+  queryFolds: NOTHING_SHUT,
+  queryFoldTurns: 0,
   activityOpen: false,
   trail: null,
   restoring: false,
@@ -123,6 +133,16 @@ export type ScreenAction =
   /** A label to narrow to; null, or the one already narrowing, widens. By
    * the filter's own control when `from` says so, else by a row's label. */
   | { type: "label"; label: string | null; from?: "filter" }
+  /** What is typed in the search field. */
+  | { type: "text"; text: string }
+  /** The label and the text both go. */
+  | { type: "clearQuery" }
+  /** A group (its status) or an epic (its uid) of the narrowed list, shut or
+   * opened. */
+  | { type: "queryFold"; key: string }
+  /** The search field is to have the keyboard, or lets it go. */
+  | { type: "find" }
+  | { type: "leaveSearch" }
   /** The task sent from the form was made, under `epic` or none;
    * `typedOn`: the form holds more, typed since. */
   | { type: "created"; id: string; epic: string | null; typedOn: boolean }
@@ -211,7 +231,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "escape":
-      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null })) {
+      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, state.chosenTeam)) })) {
         case "form":
           return step(state, { type: "leaveCompose" });
         case "layer":
@@ -220,6 +240,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
           return step(state, { type: "narrow" });
         case "detail":
           return step(state, { type: "close", open: action.open });
+        case "query":
+          return step(state, { type: "clearQuery" });
         case "dialog":
           return { state, closeDialog: true };
       }
@@ -243,9 +265,23 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
       return {
-        state: { ...state, query: withLabel(queryOn(state, state.chosenTeam), action.label), queryTeam: state.chosenTeam },
+        state: asking(state, withLabel(queryOn(state, state.chosenTeam), action.label)),
         ...(action.from === "filter" && { focusOn: { at: "filter" } }),
       };
+    case "text":
+      return { state: asking(state, { ...queryOn(state, state.chosenTeam), text: action.text }) };
+    case "clearQuery":
+      return { state: asking(state, NO_QUERY), focusOn: { at: "list" } };
+    case "queryFold": {
+      const queryFolds = new Set(state.queryFolds);
+      if (!queryFolds.delete(action.key)) queryFolds.add(action.key);
+      return { state: { ...state, queryFolds, queryFoldTurns: state.queryFoldTurns + 1 } };
+    }
+    case "find":
+      // The form has the head under it. A wide card has too, and narrows.
+      return state.composing ? { state } : { state: { ...state, wide: false }, focusOn: { at: "search" } };
+    case "leaveSearch":
+      return { state: { ...state }, focusOn: { at: "list" } };
     case "askRestore":
       return { state: { ...state, restoring: true } };
     case "cancelRestore":
@@ -256,6 +292,11 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return state.restoring ? { state: { ...state, restoring: false }, restore: true, focusOn: { at: "list" } } : { state };
   }
   return { state };
+}
+
+/** The board on screen narrowed by `query`, with nothing shut in it. */
+function asking(state: ScreenState, query: TaskQuery): ScreenState {
+  return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
 }
 
 /** The query the board of `teamId` shows: the one set on it, or none — a

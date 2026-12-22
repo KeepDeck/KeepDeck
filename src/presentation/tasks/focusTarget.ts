@@ -15,7 +15,9 @@ export type FocusTarget =
   /** What opened the window or the confirm that closed. */
   | { at: "opener" }
   /** What the list is narrowed by: its chip, or the button that adds one. */
-  | { at: "filter" };
+  | { at: "filter" }
+  /** The field the list is searched by, its text selected. */
+  | { at: "search" };
 
 /**
  * The row to focus for `key`: its own while it is in the list `now`, in

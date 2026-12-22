@@ -3,12 +3,13 @@ import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { appliedAs, boardRig, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardRig, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { Published } from "../../ipc/generated/tasks/Published";
+import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
@@ -1176,6 +1177,123 @@ describe("TasksDialog", () => {
     act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await flush();
     expect(field().querySelector(".dropdown__label")?.textContent).toBe("task-4, task-1");
+  });
+
+  describe("the search of the list", () => {
+    const field = () => present(document.querySelector<HTMLInputElement>(".tasks__search"), "the search field");
+    const cmdF = () => {
+      const event = new KeyboardEvent("keydown", { key: "а", code: "KeyF", metaKey: true, bubbles: true, cancelable: true });
+      act(() => void window.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    const ids = () => [...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent);
+    const card = () => document.querySelector(".tasks__detail")?.getAttribute("aria-label") ?? null;
+    /** A board that finds `hits` for whatever is typed. */
+    const finding = (hits: readonly (Partial<Match> & { id: string })[], more = false) =>
+      boardRig({
+        search: () => Promise.resolve({ life: 3, version: 5, rev: 1, answer: { hits: hits.map((hit) => ({ number: false, title: [], snippet: null, ...hit })), more } }),
+      });
+    const search = async (text: string) => {
+      typeInto(field(), text);
+      await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+      await flush();
+    };
+
+    it("narrows by ⌘F and a text, marks what was found, and Escape takes the text, then the field, then the dialog", async () => {
+      const onClose = vi.fn();
+      await shown(
+        shownAt(3, 5),
+        finding([{ id: "task-1", title: [{ text: "Write", hit: true }, { text: " the whole brief", hit: false }] }, { id: "task-4", snippet: { from: { kind: "brief" }, pieces: [{ text: "…to ", hit: false }, { text: "write", hit: true }] } }]),
+        teamedWorkspaces()[0],
+        false,
+        onClose,
+      );
+      const all = ids();
+      expect(cmdF()).toBe(true);
+      expect(document.activeElement).toBe(field());
+      await search("write");
+      expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4", "task-6"].includes(id ?? "")));
+      expect([...document.querySelectorAll(".tasks__mark")].map((mark) => mark.textContent).sort()).toEqual(["Write", "write"]);
+      expect(document.querySelector(".tasks__row-found")?.textContent).toBe("in the brief …to write");
+      escapeOn(field());
+      await flush();
+      expect([field().value, ids(), onClose.mock.calls]).toEqual(["", all, []]);
+      escapeOn(field());
+      await flush();
+      expect([document.activeElement === field(), onClose.mock.calls]).toEqual([false, []]);
+      escapeOn();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets Escape take the card first, then the text, and a letter typed walks no row", async () => {
+      const onClose = vi.fn();
+      focus = on("task-1");
+      await shown(shownAt(3, 5), finding([{ id: "task-1" }]), teamedWorkspaces()[0], false, onClose);
+      await search("write");
+      act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", bubbles: true, cancelable: true })));
+      expect(card()).toBe("Task task-1");
+      escapeOn();
+      await flush();
+      expect([card(), field().value]).toEqual([null, "write"]);
+      escapeOn();
+      await flush();
+      expect([field().value, onClose.mock.calls]).toEqual(["", []]);
+    });
+
+    it("starts open whole, keeps no fold made in it, and gives the kept ones back", async () => {
+      await shown(shownAt(3, 5), finding([{ id: "task-1" }]));
+      const epicFold = () => present(document.querySelector<HTMLButtonElement>(".tasks__row-fold"), "the epic's fold");
+      act(() => epicFold().click());
+      await flush();
+      const folded = ids();
+      expect(folded).not.toContain("task-1");
+      await search("write");
+      expect(ids()).toEqual(["task-6", "task-1"]);
+      act(() => epicFold().click());
+      await flush();
+      expect(ids()).toEqual(["task-6"]);
+      act(() => epicFold().click());
+      await flush();
+      escapeOn(field());
+      await flush();
+      expect(ids()).toEqual(folded);
+    });
+
+    it("says what it looked for when nothing is found, with a press that brings the list back", async () => {
+      await shown(shownAt(3, 5), finding([]));
+      const all = ids();
+      await search("zzz");
+      expect(document.querySelector(".tasks__placeholder-title")?.textContent).toBe("No task matches “zzz”");
+      await press("Clear the filter");
+      expect([field().value, ids()]).toEqual(["", all]);
+      expect(document.activeElement?.classList.contains("tasks__list")).toBe(true);
+    });
+
+    it("says when only the best are shown", async () => {
+      await shown(shownAt(3, 5), finding([{ id: "task-1" }], true));
+      await search("w");
+      expect([...document.querySelectorAll(".tasks__search-note")].map((note) => note.textContent)).toEqual(["Only the best matches are shown. Type more to narrow."]);
+    });
+
+    it("⌘F narrows a wide card first, and does nothing under a window or the form", async () => {
+      focus = on("task-1");
+      await shown(shownAt(3, 5));
+      await press("Expand");
+      cmdF();
+      await flush();
+      expect([card(), document.querySelector(".tasks__detail--wide"), document.activeElement === field()]).toEqual(["Task task-1", null, true]);
+      field().blur();
+      act(() => present(pickerNamed("Assignee"), "the assignee").click());
+      await flush();
+      expect(cmdF()).toBe(false);
+      expect(document.activeElement).not.toBe(field());
+      escapeOn(present(document.querySelector(".palette__field"), "the palette's field"));
+      await flush();
+      await press("+ Task");
+      cmdF();
+      await flush();
+      expect(document.activeElement).not.toBe(field());
+    });
   });
 
   describe("the new task being written", () => {

@@ -12,7 +12,7 @@ import type { FeedChange, FeedRun } from "./activity";
 import { emptyDraft } from "./formDraft";
 import { newTaskFormViewOf, NEW_TASK_WORDS } from "./newTaskFormView";
 import { listViewOf } from "./listView";
-import { NO_QUERY } from "./queryView";
+import { NOT_NARROWED } from "./queryView";
 import { statusMark, statusRing, taskRowViewOf } from "./taskRowView";
 import {
   TASK_DETAIL_WORDS,
@@ -103,9 +103,9 @@ describe("the open task over what the board publishes", () => {
       const { board, panel } = opened(3, version, "task-6");
       const card = panel.epic?.progress;
       const epic = present(taskByKey(board, "task-6"), "the epic");
-      expect(taskRowViewOf(epic, board, NOW, { query: NO_QUERY, lastMoves: new Map() }).epic, `at ${version}`).toEqual(card);
+      expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map() }).epic, `at ${version}`).toEqual(card);
       // The list shows the epic over none of its tasks, and folded: it still counts all of them.
-      const shown = listViewOf([epic], board, "team-1", NOW, NO_QUERY, new Set(), null, new Set(["uid-epic"]));
+      const shown = listViewOf([epic], board, "team-1", NOW, NOT_NARROWED, new Set(), null, new Set(["uid-epic"]));
       const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
       expect(row?.kind === "row" && row.line.epic, `at ${version}`).toEqual(card);
     }

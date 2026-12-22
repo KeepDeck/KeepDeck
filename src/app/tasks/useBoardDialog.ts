@@ -30,7 +30,10 @@ import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   epicFoldsAfterOn,
-  findsNothing,
+  foundByKey,
+  narrows,
+  nothingFoundOf,
+  searchNotes,
   focusOn,
   groupFoldsAfterOn,
   listViewOf,
@@ -76,6 +79,7 @@ import type { Store } from "../../ipc/generated/tasks/Store";
 import { isNotRead, isStoreError } from "../../ipc/tasks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
+import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
@@ -93,6 +97,7 @@ import {
   useOneSend,
   useRowDrag,
   useRowWalk,
+  useWindowKeys,
   useTaskArtifacts,
   type BoardFolds,
 } from "./boardDialogParts";
@@ -100,6 +105,7 @@ import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
 import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
+import { useTaskSearch } from "./useTaskSearch";
 
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
@@ -111,6 +117,9 @@ export interface BoardDoors {
   /** What a task made now on `team`, under `epic` or none, could wait on;
    * refused with a `NotRead`. */
   newBlockers(ws: string, team: string, epic: string | null): Promise<Answered<string[]>>;
+  /** A person's search of the tasks of `ws`, every team's; refused with a
+   * `NotRead`. */
+  search(ws: string, query: string): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -278,7 +287,7 @@ export function useBoardDialog(
     chosenTeam,
     focused?.head.teamId ?? null,
   );
-  const { groups, folded, foldedEpics, folds } = useBoardPosture(boardFolds, teamId);
+  const posture = useBoardPosture(boardFolds, teamId);
   // The task they opened, by the router: a card gone while its board is read
   // again is not one put away.
   const { refusal, act, dismiss } = useActRefusal({ task: focus, team: teamId, composing });
@@ -293,6 +302,14 @@ export function useBoardDialog(
   const caller = useMemo(() => (workspace && teamId !== null ? personCaller(workspace, teamId) : null), [workspace, teamId]);
   const roster = useMemo(() => caller?.roster ?? [], [caller]);
   const query = queryOn(screen, teamId);
+  const searched = useTaskSearch(access, workspaceId, query.text, held);
+  const narrowing = useMemo(() => ({ label: query.label, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, searched]);
+  // Narrowed, the list starts open whole, and what is shut in it is not kept.
+  const narrowed = narrows(narrowing);
+  const folded = narrowed ? screen.queryFolds : posture.folded;
+  const foldedEpics = narrowed ? screen.queryFolds : posture.foldedEpics;
+  // The person's folds of either list, as one token.
+  const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
   const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
 
   /** An intent asked as the person, from what they `touched`; what became of
@@ -342,7 +359,7 @@ export function useBoardDialog(
         const task = viewOnScreen(held, id, teamId);
         return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, query, foldedEpics),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, narrowing, foldedEpics),
       move: (id, to) => {
         dropped.forget();
         void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
@@ -394,17 +411,18 @@ export function useBoardDialog(
   const planned = plannedAct(layer);
   useEffect(() => opened?.planFor(planned), [opened, planned]);
   const formPick = formPickOn(screen);
-  const narrowing = filterOpen(screen);
+  const pickingFilter = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
   const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teams.length }), [run, openId, openUid, teams.length]);
   const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(
-    () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, query, folded, openId, foldedEpics) : []),
-    [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
+    () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, narrowing, folded, openId, foldedEpics) : []),
+    [held, teamTasks, teamId, now, narrowing, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
+  useWindowKeys(surface, run);
   const onTab = useFocusCarried(surface, keyboard, listItems, openId);
   const dropped = useDropEcho(held, teamId, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
@@ -412,6 +430,7 @@ export function useBoardDialog(
   // The task being written outlives the form: it goes with Create or Cancel.
   const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
   const written = useSyncExternalStore(newTask.subscribe, newTask.read);
+  const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
   const draft = written ?? empty;
   /** The form comes up on the draft kept, in `epic` when it names one. */
@@ -430,7 +449,6 @@ export function useBoardDialog(
         return (await doors.newBlockers(workspaceId, teamId, epic)).answer;
       } catch (error: unknown) {
         if (!isNotRead(error)) access.warn(`tasks: what a new task of ${teamId} could wait on was not read — ${errorMessage(error)}`);
-  const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
         return null;
       }
     },
@@ -474,7 +492,7 @@ export function useBoardDialog(
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", open: openId, layerOpen: layer !== null || formPick !== null || narrowing || choosingTeam }),
+    escape: () => run({ type: "escape", open: openId, layerOpen: layer !== null || formPick !== null || pickingFilter || choosingTeam }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -493,17 +511,27 @@ export function useBoardDialog(
     /** A status group folded or unfolded; with no board held there is no
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
-      if (held && teamId !== null) boardFolds.onGroups(teamId, groupFoldsAfterOn(groups, status, held.facts.statuses));
+      if (narrowed) run({ type: "queryFold", key: status });
+      else if (held && teamId !== null) boardFolds.onGroups(teamId, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
     },
     foldEpic: (uid: string) => {
-      if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
+      if (narrowed) run({ type: "queryFold", key: uid });
+      else if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
     },
     folds,
     filters: queryToolbarView(query, teamLabels),
-    nothingFound: findsNothing(
+    nothingFound: nothingFoundOf(
       teamTasks.map((task) => task.head),
-      query,
+      narrowing,
+      searched?.text ?? "",
     ),
+    /** What is typed in the search field, on this team's board. */
+    searchText: query.text,
+    search: (text: string) => run({ type: "text", text }),
+    leaveSearch: () => run({ type: "leaveSearch" }),
+    /** What the search says of its answer, over the list. */
+    searchNotes: held && teamId !== null ? searchNotes(searched, held, teamId, teams) : [],
+    clearQuery: () => run({ type: "clearQuery" }),
     /** A label clicked on a row narrows the view to it; clicking the one
      * that already does, or clearing its chip, widens it again. */
     pickLabel: (label: string) => run({ type: "label", label }),
@@ -530,7 +558,7 @@ export function useBoardDialog(
     formPick,
     openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
     /** The pick of what the list is narrowed to, while it is open. */
-    filterPick: narrowing ? filterPick(query.label, teamLabels) : null,
+    filterPick: pickingFilter ? filterPick(query.label, teamLabels) : null,
     openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
     closeLayer: () => run({ type: "closeLayer" }),
     toggleActivity: () => run({ type: "toggleActivity" }),

@@ -32,6 +32,7 @@ import {
   rowStepOf,
   screenReducer,
   stepRow,
+  tasksKey,
   walksRows,
   type ArtifactsRegistry,
   type DragState,
@@ -195,6 +196,20 @@ export function useRowWalk(
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [surface, walks, listItems, openId, run]);
+}
+
+/** The keys that are the whole window's (`tasksKey`): ⌘F asks for the search
+ * field. Never under a layer that stands over the dialog's `surface`. */
+export function useWindowKeys(surface: RefObject<HTMLElement | null>, run: (action: ScreenAction) => unknown): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (tasksKey(event) !== "find" || isBehindModalLayer(surface.current)) return;
+      event.preventDefault();
+      run({ type: "find" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [surface, run]);
 }
 
 /** The status group whose heading or row is at `point` — each names it in

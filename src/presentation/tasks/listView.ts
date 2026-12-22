@@ -25,7 +25,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
-import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type TaskQuery } from "./queryView";
+import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
 import { BOARD_ORDER, DROP_ECHO_WORDS, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
@@ -100,7 +100,7 @@ export function listViewOf(
   board: HeldBoard,
   teamId: string,
   now: number,
-  query: TaskQuery,
+  query: Narrowing,
   folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
@@ -255,7 +255,7 @@ export function rowInFlightOf(
   board: HeldBoard | null,
   teamId: string | null,
   now: number,
-  query: TaskQuery,
+  query: Narrowing,
   foldedEpics: ReadonlySet<string>,
 ): RowInFlight | null {
   if (drag.kind !== "dragging") return null;

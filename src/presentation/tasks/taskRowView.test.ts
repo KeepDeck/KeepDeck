@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
+import type { Match } from "../../ipc/generated/tasks/Match";
 import type { EpicProgress } from "../../ipc/generated/tasks/EpicProgress";
 import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
 import { epicMarkOf, statusMark, statusRing, taskRowViewOf } from "./taskRowView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
-import { NO_QUERY } from "./queryView";
+import { NOT_NARROWED } from "./queryView";
 
 const NOW = 100_000;
 /** A list narrowed to nothing, no work moved under its epics. */
-const PLAIN = { query: NO_QUERY, lastMoves: new Map() };
+const PLAIN = { query: NOT_NARROWED, lastMoves: new Map() };
 
 describe("a row over what the board publishes", () => {
   it("says what it waits on while the board calls the blocker's status open", () => {
@@ -217,5 +218,28 @@ describe("statusRing — a task's place on the ladder as a ring", () => {
     expect(statusRing("done")).toMatchObject({ fill: 100, tone: "done" });
     expect(statusRing("blocked")).toMatchObject({ fill: 0, tone: "failed", barred: true });
     expect(statusRing("cancelled")).toMatchObject({ fill: 100, tone: "none", barred: false });
+  });
+
+  describe("a row a search found", () => {
+    const { board } = heldAt(3, 4);
+    const task = present(taskByKey(board, "task-1"), "task-1");
+    const { title } = task.head;
+    const pieces = [{ text: title.slice(0, 5), hit: true }, { text: title.slice(5), hit: false }];
+    const snippet = { from: { kind: "comment", n: 3 } as const, pieces: [{ text: "limits", hit: true }] };
+    const found = (hit: Partial<Match>) => {
+      const one: Match = { id: "task-1", number: false, title: [], snippet: null, ...hit };
+      return taskRowViewOf(task, board, NOW, { query: { label: null, found: new Map([["task-1", one]]) }, lastMoves: new Map() }).found;
+    };
+
+    it("marks its title, and says where else it was found only when the title does not", () => {
+      expect(found({ title: pieces, snippet })).toEqual({ title: pieces, text: null });
+      expect(found({ snippet })).toEqual({ title: null, text: { place: "in comment 3", pieces: snippet.pieces } });
+      expect(found({ number: true })).toEqual({ title: null, text: null });
+      expect(taskRowViewOf(task, board, NOW, PLAIN).found).toBeNull();
+    });
+
+    it("shows a title renamed since the answer as it is now", () => {
+      expect(found({ title: [{ text: "Another", hit: true }] })?.title).toBeNull();
+    });
   });
 });

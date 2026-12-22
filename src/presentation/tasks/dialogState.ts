@@ -9,7 +9,8 @@ import { NEW_TASK_LABEL } from "./words";
 /**
  * What one Escape press takes away: what is open over the dialog (a
  * palette, a confirm), then the form it may stand over, then the wide view
- * back to the list, then the open task, then the dialog.
+ * back to the list, then the open task, then what narrows the list, then the
+ * dialog.
  * Closing the whole dialog out from under a half-typed brief is the one
  * thing the key must never do.
  */
@@ -18,11 +19,14 @@ export function escapeTarget(state: {
   layerOpen: boolean;
   wide: boolean;
   detailOpen: boolean;
-}): "layer" | "form" | "wide" | "detail" | "dialog" {
+  /** A label or a text narrows the list. */
+  narrowed: boolean;
+}): "layer" | "form" | "wide" | "detail" | "query" | "dialog" {
   if (state.layerOpen) return "layer";
   if (state.composing) return "form";
   if (state.wide) return "wide";
   if (state.detailOpen) return "detail";
+  if (state.narrowed) return "query";
   return "dialog";
 }
 
