@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { FocusTarget } from "./focusTarget";
 import type { TaskDetailView } from "./taskDetailView";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, foundOn, formPickOn, initialScreen, justMade, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, foundOn, formPickOn, initialScreen, layerOn, layerOpen, plannedAct, queryOn, restoreConfirm, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -62,9 +63,14 @@ describe("screenState", () => {
   it("the card of a task just made says so until another opens: put away and opened again it still does", () => {
     const made = { ...open, made: "task-4" };
     const shown = (task: { id: string; uid: string } | null) => screenReducer(made, { type: "shown", task, teams: 2 }, null).state;
-    expect(justMade(shown({ id: "task-4", uid: "uid-4" }), "task-4")).toBe(true);
-    expect(justMade(shown(null), "task-4")).toBe(true);
-    expect(justMade(shown(null), null)).toBe(false);
+    const facts = { createStatuses: ["todo", "backlog"] satisfies TaskStatus[] };
+    const task = { id: "task-4", assignee: null, status: "backlog" } as const;
+    expect(toHandOver(shown({ id: "task-4", uid: "uid-4" }), task, facts)).toBe(true);
+    expect(toHandOver(shown(null), task, facts)).toBe(true);
+    expect(toHandOver(shown(null), null, facts)).toBe(false);
+    // Handed over, or under way.
+    expect(toHandOver(made, { ...task, assignee: "impl-1" }, facts)).toBe(false);
+    expect(toHandOver(made, { ...task, status: "in-progress" }, facts)).toBe(false);
     expect(shown({ id: "task-2", uid: "uid-2" }).made).toBeNull();
   });
 

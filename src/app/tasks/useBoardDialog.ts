@@ -33,12 +33,12 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
   epicFoldsAfterOn,
   foundByKey,
-  justMade,
   narrows,
   nothingFoundOf,
   searchNotes,
   agentAmong,
   tellText,
+  toHandOver,
   initialScreen,
   placeToOpen,
   focusOn,
@@ -658,8 +658,9 @@ export function useBoardDialog(
       ),
     telling,
     detail,
-    /** The open task was just made here: its card says what to do next. */
-    justMade: justMade(screen, openId),
+    /** The open task was just made here and nobody has it: its card says what
+     * to do next. */
+    toHandOver: held !== null && toHandOver(screen, open?.head ?? null, held.facts),
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,

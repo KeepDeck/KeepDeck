@@ -7,6 +7,8 @@
  * what this answers; it decides nothing.
  */
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
+import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
@@ -58,7 +60,7 @@ export interface ScreenState {
    * for none, or once another came on screen by itself. */
   composeOver: string | null;
   /** The task just made, whose card says what to do next, until another
-   * opens — read through [`justMade`]. */
+   * opens — read through [`toHandOver`]. */
   made: string | null;
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
@@ -369,9 +371,10 @@ function asking(state: ScreenState, query: TaskQuery): ScreenState {
   return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
 }
 
-/** Whether the card of `openId` is the one of the task just made. */
-export function justMade(state: Pick<ScreenState, "made">, openId: string | null): boolean {
-  return openId !== null && state.made === openId;
+/** Whether the open task was just made and waits to be handed over: once it
+ * has an assignee, or is past the statuses a task is made in, it was. */
+export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead, "id" | "assignee" | "status"> | null, facts: Pick<BoardFacts, "createStatuses">): boolean {
+  return open !== null && state.made === open.id && open.assignee === null && facts.createStatuses.includes(open.status);
 }
 
 /** The query the board of `teamId` shows: the one set on it, or none — a
