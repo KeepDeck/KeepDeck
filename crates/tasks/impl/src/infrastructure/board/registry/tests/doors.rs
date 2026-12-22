@@ -7,6 +7,7 @@ use super::*;
 use crate::domain::create::CopyPlan;
 use crate::domain::machine::{BoardRefusal, Op, Refusal};
 use crate::domain::matches::Matches;
+use crate::domain::mentions::Mention;
 use crate::domain::model::TaskStatus;
 use crate::domain::read::{Filters, Mark, Pick, Plan, PlannedAct};
 use crate::domain::refusal::TaskRefusal;
@@ -227,6 +228,11 @@ async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_re
     assert_eq!(plan, Ok(PageAnswer::Plan { plan: Plan::Copy(CopyPlan { lands: TaskStatus::Todo, epic: None, leaves_epic: None }) }));
     let Ok(PageAnswer::Plan { plan: Plan::Transfer(plan) }) = page("task-1", PageRead::Plan { act: PlannedAct::Transfer }).await.map(|read| read.answer) else { panic!("a plan") };
     assert_eq!(plan.movers.iter().map(|mover| mover.id.as_str()).collect::<Vec<_>>(), ["task-1"]);
+    intend(&world.registry, false, make("team-2", "after task-1", "uid-b")).await;
+    let mentions = page("task-1", PageRead::Mentions).await.unwrap();
+    let naming = Mention { uid: "uid-b".into(), at: 5_000, title: true, places: vec![] };
+    assert_eq!((mentions.life, mentions.rev, mentions.answer), (1, Some(2), PageAnswer::Mentions { mentions: vec![naming] }));
+    assert!(mentions.version > details.version, "of the board as it is now");
     assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(crate::domain::read::ReadRefusal::UnknownTask { id: "task-9".into() })));
 }
 

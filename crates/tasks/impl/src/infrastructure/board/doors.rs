@@ -5,15 +5,18 @@
 //! one `task.since` takes next. The rules are the domain's; this reads and
 //! hands on.
 
+use std::sync::Arc;
+
 use keepdeck_fsm_runtime::request::Response;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::registry::{Off, Reading, Registry, Unread};
+use super::registry::{blocking, on_base, Off, Reading, Registry, Unread};
 use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
 use crate::domain::matches::{matches, FoundText, Marked, Matches};
+use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
 use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
 use crate::infrastructure::store::{MarkedText, Store, StoreError};
@@ -178,6 +181,8 @@ pub enum PageRead {
     Candidates { pick: Pick },
     /// What an act on it would do.
     Plan { act: PlannedAct },
+    /// The tasks that name it.
+    Mentions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -189,6 +194,15 @@ pub enum PageAnswer {
     Links { links: Links },
     Candidates { candidates: Vec<String> },
     Plan { plan: Plan },
+    Mentions { mentions: Vec<Mention> },
+}
+
+/// What the board gives while it is held for a read of the page.
+enum Taken {
+    Answer(PageAnswer),
+    /// The tasks to look through for the ones that name `of`, once the board
+    /// is let go.
+    Tasks { of: Arc<Task>, tasks: Vec<Arc<Task>> },
 }
 
 impl Registry {
@@ -282,30 +296,33 @@ impl Registry {
 
     /// What `ask` reads of the store, off the runtime's threads.
     async fn in_store<T: Send + 'static>(&self, ask: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static) -> Result<T, StoreError> {
-        let base = self.base().clone();
-        match tokio::task::spawn_blocking(move || base.with_store(ask)).await {
-            Ok(read) => read,
-            Err(failed) => std::panic::resume_unwind(failed.into_panic()),
-        }
+        on_base(self.base(), move |base| base.with_store(ask)).await
     }
 
     /// What the page reads of the task `id` a person has open on the board
-    /// of `ws`.
+    /// of `ws`. Its mentions are looked for with the board let go: it holds
+    /// no change up for the time all its texts take.
     pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
         let read = self
             .read(ws, false, |reading| {
                 let board = &reading.held.data;
                 read::visible(board, &Actor::User, id)
                     .map(|task| match ask {
-                        PageRead::Details => PageAnswer::Details { task: Box::new(TaskDetails::of(task)) },
-                        PageRead::Links => PageAnswer::Links { links: Links::of(board, task) },
-                        PageRead::Candidates { pick } => PageAnswer::Candidates { candidates: read::candidates(board, task, pick) },
-                        PageRead::Plan { act } => PageAnswer::Plan { plan: Plan::of(board, task, act) },
+                        PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(task)) }),
+                        PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
+                        PageRead::Candidates { pick } => Taken::Answer(PageAnswer::Candidates { candidates: read::candidates(board, task, pick) }),
+                        PageRead::Plan { act } => Taken::Answer(PageAnswer::Plan { plan: Plan::of(board, task, act) }),
+                        PageRead::Mentions => Taken::Tasks { of: Arc::clone(task), tasks: board.tasks().to_vec() },
                     })
-                    .map(|answer| Answered::of(&reading, answer))
+                    .map(|taken| Answered::of(&reading, taken))
             })
             .await;
-        read_out(read)
+        let Answered { life, version, rev, answer } = read_out(read)?;
+        let answer = match answer {
+            Taken::Answer(answer) => answer,
+            Taken::Tasks { of, tasks } => PageAnswer::Mentions { mentions: blocking(move || mentions(&tasks, &of)).await },
+        };
+        Ok(Answered { life, version, rev, answer })
     }
 
     /// The keys a task the person makes now on `team`, under `epic` or none,

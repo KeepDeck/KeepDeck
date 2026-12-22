@@ -249,7 +249,7 @@ impl Registry {
     /// Turns the boards on. A turn-off under way is waited for first.
     pub async fn enable(&self) -> Result<(), Enabling> {
         let _switching = self.0.switching.lock().await;
-        blocking(&self.0.base, Base::enable).await
+        on_base(&self.0.base, Base::enable).await
     }
 
     /// Turns the boards off, whole: the switch goes off, every board is told
@@ -258,7 +258,7 @@ impl Registry {
     pub async fn disable(&self) {
         let shared = &self.0;
         let _switching = shared.switching.lock().await;
-        let generation = blocking(&shared.base, Base::retire).await;
+        let generation = on_base(&shared.base, Base::retire).await;
         // Collected once the switch is off: none starts for an ask from here,
         // the base giving no lease, and one started while the turn-off waited
         // for the store took its lease before — it is retired too.
@@ -405,9 +405,14 @@ impl Drop for Ending {
 
 /// `call` on the base, off the async threads: it waits on the store's lock,
 /// or on a database closing.
-async fn blocking<T: Send + 'static>(base: &Base, call: fn(&Base) -> T) -> T {
+pub(super) async fn on_base<T: Send + 'static>(base: &Base, call: impl FnOnce(&Base) -> T + Send + 'static) -> T {
     let base = base.clone();
-    match tokio::task::spawn_blocking(move || call(&base)).await {
+    blocking(move || call(&base)).await
+}
+
+/// `call` off the async threads: it waits, or is long to compute.
+pub(super) async fn blocking<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(call).await {
         Ok(value) => value,
         Err(failed) => std::panic::resume_unwind(failed.into_panic()),
     }

@@ -14,6 +14,7 @@ pub mod ladder;
 pub mod log;
 pub mod machine;
 pub mod matches;
+pub mod mentions;
 pub mod model;
 pub mod moves;
 pub mod news;

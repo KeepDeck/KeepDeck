@@ -5,4 +5,4 @@ import type { PlannedAct } from "./PlannedAct";
 /**
  * What the page reads of the task a person has open.
  */
-export type PageRead = { "kind": "details" } | { "kind": "links" } | { "kind": "candidates", pick: Pick, } | { "kind": "plan", act: PlannedAct, };
+export type PageRead = { "kind": "details" } | { "kind": "links" } | { "kind": "candidates", pick: Pick, } | { "kind": "plan", act: PlannedAct, } | { "kind": "mentions" };
