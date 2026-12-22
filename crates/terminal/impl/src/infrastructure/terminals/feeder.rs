@@ -759,11 +759,11 @@ impl Feeder {
         }
     }
 
-    /// What `view` shows on screen, while the screen and the view are still
-    /// as it was drawn of them.
-    fn seen(&mut self, view: ViewId) -> Option<views::Seen> {
+    /// What `view` shows with `drawn` on screen, while the screen and the view
+    /// are still as it was drawn of them.
+    fn seen(&mut self, view: ViewId, drawn: &Drawn) -> Option<views::Seen> {
         let screen = self.screen.as_ref()?;
-        let drawn = DrawnThumb::of(&self.on_screen(view)?)?;
+        let drawn = DrawnThumb::of(drawn)?;
         self.views.observe(seating::facts(screen));
         self.views.seen(view, drawn, screen.view().first())
     }

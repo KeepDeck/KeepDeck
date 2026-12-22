@@ -554,6 +554,7 @@ fn on_bar(action: Action, y: f64, seen: Option<views::Seen>) -> Inbound {
             link: None,
         }),
         tracking: false,
+        thumb: seen.is_some(),
         seen,
     })
 }
@@ -2212,6 +2213,7 @@ fn pointed(action: Action, mods: Mods, line: u64, col: u32) -> Inbound {
             link: None,
         }),
         tracking: false,
+        thumb: false,
         seen: None,
     })
 }

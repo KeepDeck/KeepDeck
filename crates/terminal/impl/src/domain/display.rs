@@ -82,6 +82,13 @@ pub struct FrameSource {
     pub metrics: Option<Metrics>,
 }
 
+impl Drawn {
+    /// Whether its scrollbar has a thumb, faded or not.
+    pub fn has_thumb(&self) -> bool {
+        self.frame.bar.thumb.is_some()
+    }
+}
+
 /// The thumb of a Frame as it was drawn, with where the Frame stood then.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawnThumb {

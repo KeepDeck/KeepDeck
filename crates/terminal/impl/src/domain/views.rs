@@ -762,13 +762,15 @@ pub enum Event {
         answer: jump::Answer,
     },
     /// The pointer over `view`, `hit` what lies under it, the program
-    /// hearing the mouse (`tracking`) or not; for a press, what the view
-    /// shows on screen, if that is known and still stands.
+    /// hearing the mouse (`tracking`) or not; for a press, whether the frame
+    /// on screen has a `thumb`, and what the view shows there, if that is
+    /// known and still stands.
     Pointer {
         view: ViewId,
         pointer: Pointer,
         hit: Box<Hit>,
         tracking: bool,
+        thumb: bool,
         seen: Option<Seen>,
     },
     /// The report of `button` going down in `view` is written
@@ -2791,8 +2793,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             pointer,
             hit,
             tracking,
+            thumb,
             seen,
-        } => press::pointer(state, view, pointer, hit, tracking, seen),
+        } => press::pointer(state, view, pointer, hit, tracking, thumb, seen),
         Event::Heard { view, button } => press::heard(state, view, button),
         Event::Under {
             view,

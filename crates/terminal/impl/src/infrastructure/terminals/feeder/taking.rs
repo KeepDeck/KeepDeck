@@ -30,7 +30,8 @@ impl Feeder {
     /// they take there — nothing, when they do without it
     /// ([`views::reads_text`]) or no frame can tell: the pointer is heard all
     /// the same — whether the program hears the mouse and, for a press, what
-    /// the view shows on screen. Nothing for a fallen screen.
+    /// the view shows on screen: all a press does goes by that one frame.
+    /// Nothing for a fallen screen.
     pub(super) fn touch(
         &mut self,
         view: ViewId,
@@ -41,7 +42,18 @@ impl Feeder {
         let Some(tracking) = self.tracking() else {
             return;
         };
-        let place = self.place(view, pointer, tracking, shows);
+        let pressed = match pointer.action {
+            Action::Down => shows(self, view),
+            Action::Move | Action::Up => None,
+        };
+        let thumb = pressed.as_ref().is_some_and(Drawn::has_thumb);
+        let seen = pressed.as_ref().and_then(|drawn| self.seen(view, drawn));
+        let drawn = match pointer.action {
+            _ if !views::reads_text(&self.views, view, pointer, tracking, thumb) => None,
+            Action::Down => pressed,
+            Action::Move | Action::Up => shows(self, view),
+        };
+        let place = drawn.and_then(|drawn| self.place(view, pointer, drawn));
         let mut text = place.as_ref().map(|(_, place)| TextHit::of(place));
         let mut waiting = None;
         if let (Some((drawn, place)), Some(text)) = (&place, &mut text) {
@@ -50,15 +62,12 @@ impl Feeder {
                 waiting = self.begin(ask, read, text);
             }
         }
-        let seen = match pointer.action {
-            Action::Down => self.seen(view),
-            Action::Move | Action::Up => None,
-        };
         let event = views::Event::Pointer {
             view,
             pointer,
             hit: Box::new(Hit { text, link: None }),
             tracking,
+            thumb,
             seen,
         };
         self.step_views(event, queue);
@@ -82,19 +91,8 @@ impl Feeder {
         self.tell_taken(view, ask, came, read, queue);
     }
 
-    /// Where `pointer` is in the text of the frame `shows` gives of `view`,
-    /// with that frame.
-    fn place(
-        &mut self,
-        view: ViewId,
-        pointer: Pointer,
-        tracking: bool,
-        shows: Shows,
-    ) -> Option<(Drawn, Place)> {
-        if !views::reads_text(&self.views, view, pointer, tracking) {
-            return None;
-        }
-        let drawn = shows(self, view)?;
+    /// Where `pointer` is in the text `drawn` shows of `view`, with it.
+    fn place(&mut self, view: ViewId, pointer: Pointer, drawn: Drawn) -> Option<(Drawn, Place)> {
         if !self.tells(view, &drawn) {
             return None;
         }

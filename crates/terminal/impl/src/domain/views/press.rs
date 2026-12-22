@@ -8,7 +8,9 @@
 //!   goes from there toward the ends of its track ([`Hold`]); back where it
 //!   was grabbed, the view stands where it did. On the track it pages toward
 //!   the pointer. A press on a scrollbar not known as it is seen does
-//!   nothing.
+//!   nothing. Whether there is a thumb, a press and a click are told by the
+//!   frame on screen; a move goes by the last one seated, which may not be
+//!   there yet.
 //! - **The program hears it** while it tracks the mouse in SGR, Shift is
 //!   not held as a press goes down, or a move goes with no button, and the
 //!   view takes input: each press it hears, its moves and its release are
@@ -179,13 +181,20 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
 /// press does, but on the scrollbar, and a move that selects. The scrollbar
 /// held, the rest of a press the program heard and every release go by the
 /// pointer alone, so they wait for no history; a move that holds nothing
-/// takes the link there alone ([`takes_link`]).
-pub(crate) fn reads_text(state: &Views, view: ViewId, pointer: Pointer, tracking: bool) -> bool {
+/// takes the link there alone ([`takes_link`]). For a press, `thumb` is
+/// whether the frame on screen has one.
+pub(crate) fn reads_text(
+    state: &Views,
+    view: ViewId,
+    pointer: Pointer,
+    tracking: bool,
+    thumb: bool,
+) -> bool {
     let (Some(cx), Some(row)) = (context(state, view, tracking), state.rows.get(&view)) else {
         return false;
     };
     match (pointer.action, pointer.button) {
-        (Action::Down, _) => !over_bar(&cx, row, pointer.at),
+        (Action::Down, _) => !over_bar(&cx, row.grid, thumb, pointer.at),
         (Action::Move, Button::None) | (Action::Up, _) => false,
         (Action::Move, _) => matches!(row.press, Some(Press::Select { .. })),
     }
@@ -242,7 +251,7 @@ pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking
         .zip(state.rows.get(&view))
         .is_some_and(|(cx, row)| {
             pointer.free()
-                && !over_bar(&cx, row, pointer.at)
+                && !over_bar(&cx, row.grid, row.thumb.is_some(), pointer.at)
                 && within(&cx, row.grid, pointer)
                 && row.glide.is_none()
                 && !row.claimed()
@@ -250,11 +259,17 @@ pub(crate) fn takes_link(state: &Views, view: ViewId, pointer: Pointer, tracking
 }
 
 /// Whether a click at `at` of `view`, shown, is for its text and not for the
-/// scrollbar over it.
-pub(crate) fn over_text(state: &Views, view: ViewId, at: CssPoint, tracking: bool) -> bool {
+/// scrollbar over it, the frame on screen with a `thumb` or not.
+pub(crate) fn over_text(
+    state: &Views,
+    view: ViewId,
+    at: CssPoint,
+    tracking: bool,
+    thumb: bool,
+) -> bool {
     context(state, view, tracking)
         .zip(state.rows.get(&view))
-        .is_some_and(|(cx, row)| !over_bar(&cx, row, at))
+        .is_some_and(|(cx, row)| !over_bar(&cx, row.grid, thumb, at))
 }
 
 /// The pointer over `view`: what it does there, the view drawn anew when
@@ -265,6 +280,7 @@ pub(super) fn pointer(
     pointer: Pointer,
     hit: Box<Hit>,
     tracking: bool,
+    thumb: bool,
     seen: Option<Seen>,
 ) -> Next<Views, Effect> {
     let Some(cx) = context(state, view, tracking) else {
@@ -275,7 +291,7 @@ pub(super) fn pointer(
     let Some(row) = next.rows.get_mut(&view) else {
         return stay();
     };
-    let done = handle(row, &mut last, &cx, pointer, *hit, seen);
+    let done = handle(row, &mut last, &cx, pointer, *hit, thumb, seen);
     next.last = last;
     let drawn = if done.redraw {
         next.drawn([view])
@@ -379,6 +395,7 @@ fn handle(
     cx: &Context,
     pointer: Pointer,
     hit: Hit,
+    thumb: bool,
     seen: Option<Seen>,
 ) -> Done {
     let mut attempt = || {
@@ -401,7 +418,13 @@ fn handle(
             row.press = None;
             row.taking = None;
             row.opening = None;
-            down(row, &mut attempt, cx, pointer, &hit, seen, &mut done);
+            let on_bar = over_bar(cx, row.grid, thumb, pointer.at);
+            if on_bar && pointer.button == Button::Left {
+                row.heard.set(pointer.button, false);
+                bar(row, &mut attempt, cx, pointer, seen, &mut done);
+            } else {
+                down(row, &mut attempt, cx, pointer, &hit, &mut done);
+            }
         }
         // The program heard the press: it hears the rest of it, whatever
         // Shift or another button does meanwhile.
@@ -475,7 +498,7 @@ fn share(row: &Row, height: f64, top: f64) -> f64 {
 /// scrollbar over the content is drawn anew as the pointer comes over it or
 /// leaves it.
 fn bar_under(row: &mut Row, cx: &Context, pointer: Pointer, done: &mut Done) -> bool {
-    let over = over_bar(cx, row, pointer.at);
+    let over = over_bar(cx, row.grid, row.thumb.is_some(), pointer.at);
     if row.over_bar != over {
         row.over_bar = over;
         done.redraw |= cx.style == ScrollerStyle::Overlay;
@@ -525,7 +548,7 @@ fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, link: Option<Found>, o
     };
 }
 
-/// A press: on the scrollbar, the program's while it hears the mouse — and
+/// A press off the scrollbar: the program's while it hears the mouse — and
 /// all of it then, kept as such — else a selection's start. One that is not
 /// the program's ends whatever press of its button was heard before.
 fn down(
@@ -534,14 +557,8 @@ fn down(
     cx: &Context,
     pointer: Pointer,
     hit: &Hit,
-    seen: Option<Seen>,
     done: &mut Done,
 ) {
-    if row.over_bar && pointer.button == Button::Left {
-        row.heard.set(pointer.button, false);
-        bar(row, attempt, cx, pointer, seen, done);
-        return;
-    }
     if reports(cx, pointer) {
         done.effects.push(report(cx, pointer));
         row.press = Some(Press::Report);
@@ -783,16 +800,16 @@ fn within(cx: &Context, grid: Grid, pointer: Pointer) -> bool {
     (0.0..grid_width(cx, grid)).contains(&x) && (0.0..height).contains(&y)
 }
 
-/// Whether `at` is over `row`'s scrollbar: its track beside the grid, or
-/// the strip along the grid's right edge it is drawn over — the strip is
-/// the text's while there is no thumb to take, or the program hears the
-/// mouse.
-fn over_bar(cx: &Context, row: &Row, at: CssPoint) -> bool {
-    let width = grid_width(cx, row.grid);
-    let height = f64::from(row.grid.rows) * cx.row_pt;
+/// Whether `at` is over the scrollbar of a view of `grid`'s cells: its track
+/// beside the grid, or the strip along the grid's right edge it is drawn
+/// over — the strip is the text's while there is no `thumb` to take, or the
+/// program hears the mouse.
+fn over_bar(cx: &Context, grid: Grid, thumb: bool, at: CssPoint) -> bool {
+    let width = grid_width(cx, grid);
+    let height = f64::from(grid.rows) * cx.row_pt;
     let along = match cx.style {
         ScrollerStyle::Legacy => width..width + cx.style.track(),
-        ScrollerStyle::Overlay if row.thumb.is_none() || cx.tracking => return false,
+        ScrollerStyle::Overlay if !thumb || cx.tracking => return false,
         ScrollerStyle::Overlay => (width - BAR_ZONE).max(0.0)..width,
     };
     along.contains(&at.x) && (0.0..height).contains(&at.y)

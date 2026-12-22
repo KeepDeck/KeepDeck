@@ -186,6 +186,7 @@ impl Feeder {
                 pointer,
                 hit,
                 tracking,
+                thumb: false,
                 seen: None,
             },
             Asked::Still => views::Event::Under {

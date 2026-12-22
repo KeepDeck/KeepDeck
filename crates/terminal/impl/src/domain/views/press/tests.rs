@@ -175,13 +175,25 @@ fn press(action: Action, button: Button, clicks: u32, mods: Mods, x: f64, y: f64
 /// `pointer` over `V`, over `text`, the program hearing the mouse or not;
 /// a press sees the thumb at [`THUMB`], the view at the bottom.
 fn over(pointer: Pointer, text: Option<TextHit>, tracking: bool) -> Event {
+    over_with(pointer, text, tracking, Some(THUMB))
+}
+
+/// The same, the frame on screen with its thumb at `thumb`, or with none.
+fn over_with(
+    pointer: Pointer,
+    text: Option<TextHit>,
+    tracking: bool,
+    thumb: Option<Thumb>,
+) -> Event {
+    let thumb = thumb.filter(|_| pointer.action == Action::Down);
     Event::Pointer {
         view: V,
         pointer,
         hit: Box::new(Hit { text, link: None }),
         tracking,
-        seen: (pointer.action == Action::Down).then_some(Seen {
-            thumb: THUMB,
+        thumb: thumb.is_some(),
+        seen: thumb.map(|thumb| Seen {
+            thumb,
             position: Position::Follow,
         }),
     }
@@ -679,6 +691,7 @@ fn hover(views: &mut Views, mods: Mods, x: f64, link: bool, tracking: bool) -> V
                 link: link.then_some(found),
             }),
             tracking,
+            thumb: false,
             seen: None,
         },
     )
@@ -1352,12 +1365,14 @@ fn thumbless() -> Views {
     views
 }
 
-/// A left press at `x`, 10 points down, over `text`.
-fn left_at(action: Action, x: f64, tracking: bool) -> Event {
-    over(
+/// The left button at `x`, 10 points down, over text, the frame on screen
+/// with its thumb at `thumb`, or with none.
+fn left_at(action: Action, x: f64, tracking: bool, thumb: Option<Thumb>) -> Event {
+    over_with(
         press(action, Button::Left, 1, NONE, x, 10.0),
         Some(text(2, 77, 0)),
         tracking,
+        thumb,
     )
 }
 
@@ -1371,13 +1386,14 @@ fn reported(effects: &[Effect]) -> bool {
 fn the_strip_over_the_grid_with_no_thumb_is_the_text_s() {
     // The program hears a press there.
     let mut views = thumbless();
-    let effects = on(&mut views, left_at(Action::Down, 310.0, true));
+    let effects = on(&mut views, left_at(Action::Down, 310.0, true, None));
     assert!(reported(&effects), "{effects:?}");
     written(&mut views, &effects);
-    assert!(reported(&on(&mut views, left_at(Action::Up, 310.0, true))));
+    let effects = on(&mut views, left_at(Action::Up, 310.0, true, None));
+    assert!(reported(&effects), "{effects:?}");
     // Without it, the press starts a selection.
     let mut views = thumbless();
-    on(&mut views, left_at(Action::Down, 310.0, false));
+    on(&mut views, left_at(Action::Down, 310.0, false, None));
     assert_eq!(
         selection_of(&views).map(|s| s.range().0),
         Some(point(2, 77))
@@ -1395,13 +1411,61 @@ fn the_strip_over_the_grid_with_no_thumb_is_the_text_s() {
 }
 
 #[test]
+fn a_thumb_not_on_screen_yet_leaves_the_strip_to_the_text() {
+    // The last frame seated has a thumb, the one on screen has none.
+    let views = shown(ScrollerStyle::Overlay);
+    let pointer = press(Action::Down, Button::Left, 1, NONE, 310.0, 10.0);
+    assert!(reads_text(&views, V, pointer, false, false), "a press");
+    assert!(over_text(&views, V, pointer.at, false, false), "a click");
+    let mut pressed = views.clone();
+    on(&mut pressed, left_at(Action::Down, 310.0, false, None));
+    let selection = selection_of(&pressed).expect("started on the text");
+    assert_eq!(selection.range().0, point(2, 77));
+    // With no frame on screen there is no text to start on either.
+    let mut pressed = views;
+    on(&mut pressed, over_with(pointer, None, false, None));
+    assert_eq!(selection_of(&pressed), None);
+    assert_eq!(pressed.rows[&V].press, None);
+}
+
+#[test]
+fn a_thumb_still_on_screen_takes_the_press_though_the_next_frame_has_none() {
+    let views = thumbless();
+    let pointer = press(Action::Down, Button::Left, 1, NONE, 310.0, 70.0);
+    assert!(!reads_text(&views, V, pointer, false, true), "a press");
+    assert!(!over_text(&views, V, pointer.at, false, true), "a click");
+    let on_thumb = left_over(Action::Down, (310.0, 70.0), false);
+    let mut pressed = views.clone();
+    on(&mut pressed, on_thumb.clone());
+    assert_eq!(selection_of(&pressed), None);
+    let press = pressed.rows[&V].press;
+    assert!(matches!(press, Some(Press::Thumb { .. })), "{press:?}");
+    // Where the view stood is not known any more: held, and nothing moves.
+    let mut unplaced = on_thumb;
+    if let Event::Pointer { seen, .. } = &mut unplaced {
+        *seen = None;
+    }
+    let mut pressed = views;
+    let dragged = left_over(Action::Move, (310.0, 40.0), false);
+    for event in [unplaced, dragged] {
+        let effects = on(&mut pressed, event);
+        let drawn = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Draw(_) | Effect::Refresh(_)));
+        assert!(!drawn, "{effects:?}");
+        assert_eq!(selection_of(&pressed), None);
+        assert_eq!(pressed.rows[&V].press, Some(Press::Track));
+    }
+}
+
+#[test]
 fn the_strip_over_the_grid_is_the_program_s_while_it_hears_the_mouse() {
     let mut views = shown(ScrollerStyle::Overlay);
     // On the thumb, the grid's lower half.
-    let effects = on(&mut views, left_at(Action::Down, 310.0, true));
+    let effects = on(&mut views, left_at(Action::Down, 310.0, true, Some(THUMB)));
     assert!(reported(&effects), "{effects:?}");
     written(&mut views, &effects);
-    let effects = on(&mut views, left_at(Action::Move, 310.0, true));
+    let effects = on(&mut views, left_at(Action::Move, 310.0, true, Some(THUMB)));
     assert!(reported(&effects), "{effects:?}");
     assert!(views.rows[&V].jump.is_none(), "no thumb dragged");
     // Beside the grid the track is the scrollbar's all the same, to the

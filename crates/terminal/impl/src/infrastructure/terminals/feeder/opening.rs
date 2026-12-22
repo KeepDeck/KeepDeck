@@ -89,10 +89,11 @@ impl Feeder {
     /// frame on screen; none over its scrollbar, when that frame cannot tell,
     /// or for a fallen screen.
     fn near(&mut self, view: ViewId, point: CssPoint) -> Option<LinkRead> {
-        if !views::over_text(&self.views, view, point, self.tracking()?) {
+        let tracking = self.tracking()?;
+        let drawn = self.on_screen(view)?;
+        if !views::over_text(&self.views, view, point, tracking, drawn.has_thumb()) {
             return None;
         }
-        let drawn = self.on_screen(view)?;
         if !self.tells(view, &drawn) {
             return None;
         }
