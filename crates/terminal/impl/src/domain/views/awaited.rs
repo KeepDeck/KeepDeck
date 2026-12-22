@@ -108,7 +108,7 @@ impl Views {
                     });
                     self.waits += 1;
                 }
-            } else if over || matches!(row.read, FrameRead::Failed(_)) || given_up() {
+            } else if over || matches!(row.read, FrameRead::Failed { .. }) || given_up() {
                 row.awaited = None;
             }
             let late = row.late();

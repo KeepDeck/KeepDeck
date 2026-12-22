@@ -508,8 +508,10 @@ enum FrameRead {
         walk: Option<Arc<seating::Walk>>,
     },
     /// A frame may still be drawn from memory, but this target owes no
-    /// more IO, even if a different missing record is encountered first.
-    Failed(Need),
+    /// more IO, even if a different missing record is encountered first —
+    /// unless `need` was only `dropped`, not failed, and its record has left
+    /// the history since ([`Views::reads_past`]).
+    Failed { need: Need, dropped: bool },
 }
 
 impl FrameRead {
@@ -522,7 +524,7 @@ impl FrameRead {
                 ..
             } => request > old && need != current,
             Self::Loaded { request: old, .. } => request > old,
-            Self::Failed(_) => false,
+            Self::Failed { .. } => false,
         }
     }
 
@@ -664,7 +666,8 @@ pub enum Event {
         request: RequestId,
     },
     /// The same, but no read failed: the record left the history, or the read
-    /// was cancelled.
+    /// was cancelled. Once that record has left, others are read for this
+    /// target again.
     Dropped {
         view: ViewId,
         attempt: Attempt,
@@ -1134,11 +1137,33 @@ impl Views {
             .is_some_and(|row| row.read.waiting().is_some())
     }
 
+    /// Let `view`'s target of `attempt` read record `other` if the one it
+    /// waited for was dropped and has `left` the history since, which is
+    /// looked up only then. A record that left never comes back, so each is
+    /// passed over once; while it is held, nothing is read for this target,
+    /// neither it nor `other`, or the two could be asked for in turns.
+    pub(crate) fn reads_past(
+        &mut self,
+        view: ViewId,
+        attempt: Attempt,
+        other: Reserve,
+        left: impl FnOnce(Reserve) -> bool,
+    ) {
+        let Some(row) = self.rows.get_mut(&view).filter(|row| row.attempt == attempt) else {
+            return;
+        };
+        if let FrameRead::Failed { need, dropped: true } = row.read {
+            if need.reserve != other && left(need.reserve) {
+                row.read = FrameRead::Idle;
+            }
+        }
+    }
+
     /// Whether a record of `view`'s frame was refused, and none is asked for.
     fn refused_frame(&self, view: ViewId) -> bool {
         self.rows
             .get(&view)
-            .is_some_and(|row| matches!(row.read, FrameRead::Failed(_)))
+            .is_some_and(|row| matches!(row.read, FrameRead::Failed { .. }))
     }
 
     /// The draw `view` owes, as it stands.
@@ -2023,7 +2048,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 moved.push(view);
                 row.wheel_up = turn;
                 // Rebasing a glide on output must not retry a refused read.
-                if !refresh || !matches!(row.read, FrameRead::Failed(_)) {
+                if !refresh || !matches!(row.read, FrameRead::Failed { .. }) {
                     row.read = FrameRead::Idle;
                 }
                 if !refresh {
@@ -2539,8 +2564,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete. The
                 // draws dropped while it waited are made up for by one.
-                row.read = FrameRead::Failed(need);
-                row.unreadable |= matches!(event, Event::Failed { .. });
+                let dropped = matches!(event, Event::Dropped { .. });
+                row.read = FrameRead::Failed { need, dropped };
+                row.unreadable |= !dropped;
                 row.tail = None;
                 row.gathering = None;
                 row.tinting.drop_begun();

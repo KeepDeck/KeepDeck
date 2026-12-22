@@ -2946,13 +2946,13 @@ const NEED: Need = Need {
     kind: keepdeck_vt::ReadKind::Full,
 };
 
-/// A record missing for `V`'s draw of `attempt`, asked for by `request`.
-fn waiting(attempt: Attempt, request: RequestId) -> Event {
+/// `need` missing for `V`'s draw of `attempt`, asked for by `request`.
+fn waiting(attempt: Attempt, request: RequestId, need: Need) -> Event {
     Event::Waiting {
         view: V,
         attempt,
         request,
-        need: NEED,
+        need,
         progress: None,
         laid: None,
     }
@@ -2966,7 +2966,7 @@ fn missing(views: &mut Views, effects: &[Effect]) -> Attempt {
         request: READ,
         need: NEED,
     };
-    assert!(on(views, waiting(attempt, READ)).contains(&read));
+    assert!(on(views, waiting(attempt, READ, NEED)).contains(&read));
     attempt
 }
 
@@ -3240,7 +3240,7 @@ fn a_view_whose_rows_were_refused_is_drawn_once_and_what_memory_lacks_only_refre
                 seated(&mut whole, &effects, pinned(9, 0.0));
                 assert_eq!(draw_of(&on(&mut whole, changed()), V).by, 0.0);
 
-                let again = on(&mut views, waiting(attempt, RequestId(1)));
+                let again = on(&mut views, waiting(attempt, RequestId(1), NEED));
                 assert!(again.is_empty(), "not read again: {again:?}");
                 let effects = on(&mut views, Event::Undrawn { view: V });
                 assert_eq!(refreshed(&effects), [V], "{effects:?}");
@@ -3254,6 +3254,87 @@ fn a_view_whose_rows_were_refused_is_drawn_once_and_what_memory_lacks_only_refre
             missing(&mut views, &effects);
             assert!(on(&mut views, ended(attempt)).is_empty(), "of the last one");
         }
+    }
+}
+
+/// What the feeder does with `need`, missing for `V`'s draw of `attempt`:
+/// the record it looks up, which has `left` or not, and whether `need` is
+/// asked for.
+fn asks_past(
+    views: &mut Views,
+    attempt: Attempt,
+    request: u64,
+    need: Need,
+    left: bool,
+) -> (Option<Reserve>, bool) {
+    let mut looked = None;
+    views.reads_past(V, attempt, need.reserve, |record| {
+        looked = Some(record);
+        left
+    });
+    let request = RequestId(request);
+    let effects = on(views, waiting(attempt, request, need));
+    let read = Effect::RequestRead {
+        view: V,
+        request,
+        need,
+    };
+    (looked, effects.contains(&read))
+}
+
+#[test]
+fn a_view_reads_past_a_dropped_record_only_once_it_left_and_never_past_a_failed_one() {
+    let [a, b, c] = [0, 1, 2].map(|id| Need {
+        reserve: Reserve {
+            id,
+            ..NEED.reserve
+        },
+        ..NEED
+    });
+    let scrolled = || Event::Scrolled {
+        view: V,
+        by: 5.0,
+        at: ms(0),
+    };
+    for fails in [false, true] {
+        let mut views = pinned_v();
+        let effects = on(&mut views, scrolled());
+        let attempt = missing(&mut views, &effects);
+        let ended = if fails { unread(attempt) } else { dropped(attempt) };
+        on(&mut views, ended);
+
+        let looked = |need: Need| (!fails).then_some(need.reserve);
+        for _ in 0..2 {
+            assert_eq!(asks_past(&mut views, attempt, 1, a, true), (None, false));
+            let held = asks_past(&mut views, attempt, 1, b, false);
+            assert_eq!(held, (looked(a), false), "failed: {fails}");
+            assert_eq!(drawn(&on(&mut views, changed())), [V]);
+        }
+        let stale = asks_past(&mut views, attempt.next(), 1, b, true);
+        assert_eq!(stale, (None, false), "not its target");
+
+        let left = asks_past(&mut views, attempt, 1, b, true);
+        assert_eq!(left, (looked(a), !fails), "failed: {fails}");
+        if !fails {
+            assert!(on(&mut views, dropped(attempt)).is_empty(), "the first one's");
+            let effects = on(
+                &mut views,
+                Event::Dropped {
+                    view: V,
+                    attempt,
+                    request: RequestId(1),
+                },
+            );
+            assert_eq!(drawn(&effects), [V]);
+            let held = asks_past(&mut views, attempt, 2, c, false);
+            assert_eq!(held, (looked(b), false), "the second in its place");
+            let left = asks_past(&mut views, attempt, 2, c, true);
+            assert_eq!(left, (looked(b), true));
+        }
+
+        // A new target reads the first again.
+        let effects = on(&mut views, scrolled());
+        missing(&mut views, &effects);
     }
 }
 

@@ -80,6 +80,12 @@ impl Feeder {
         let Some(id) = self.next_frame_request else {
             return;
         };
+        let screen = self.screen.as_ref();
+        self.views.reads_past(view, attempt, need.reserve, |dropped| {
+            screen.is_some_and(|screen| {
+                screen.read_availability(dropped, VtReadKind::Geometry) == ReadAvailability::Missing
+            })
+        });
         self.step_views(
             views::Event::Waiting {
                 view,

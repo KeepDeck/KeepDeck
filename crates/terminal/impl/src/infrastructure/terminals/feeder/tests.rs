@@ -3,6 +3,7 @@
 //! tells the machine it read, and the timers it arms for the machine, its
 //! own timer stepped by hand.
 
+use std::io;
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
@@ -2132,18 +2133,26 @@ fn anchored_on_disk(packer: &Arc<Packer>) -> OnDisk {
 }
 
 /// The inbox handed to A until it settles, each read answered by the disk, or
-/// `refused`: how many were answered.
-fn reads_answered(feeder: &mut Feeder, inbound: &Receiver<Inbound>, refused: bool) -> usize {
-    let mut reads = 0;
+/// with the `failure` told: the records read, in order, none twice the same.
+fn reads_answered(
+    feeder: &mut Feeder,
+    inbound: &Receiver<Inbound>,
+    failure: impl Fn() -> Option<SpillReadFailure>,
+) -> Vec<Reserve> {
+    let mut reads = Vec::new();
     for _ in 0..10_000 {
         worker_done(&feeder.packer);
         let Ok(mut message) = inbound.try_recv() else {
-            return reads;
+            let mut records: Vec<Reserve> = reads.iter().map(|&(record, _)| record).collect();
+            records.dedup();
+            return records;
         };
         if let Inbound::ReadFinished(result) = &mut message {
-            reads += 1;
-            if refused {
-                result.data = Err(SpillReadFailure::Panicked);
+            let read = (result.request.job.reserve(), result.request.kind);
+            assert!(!reads.contains(&read), "read again: {read:?}");
+            reads.push(read);
+            if let Some(failure) = failure() {
+                result.data = Err(failure);
             }
         }
         assert!(feeder.receive(message) == Flow::On);
@@ -2170,8 +2179,9 @@ fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_o
 
         feeder.handle(pointed(Action::Down, SHIFT, 5_998, 3));
         assert!(selections(&heard).is_empty(), "the corner's record is read first");
-        let reads = reads_answered(&mut feeder, &inbound, refused);
-        assert_eq!(reads, 1, "refused: {refused}");
+        let failure = || refused.then_some(SpillReadFailure::Panicked);
+        let reads = reads_answered(&mut feeder, &inbound, failure);
+        assert_eq!(reads.len(), 1, "refused: {refused}");
         // Its anchor stands in column 5 of its row.
         let covered = |rows: std::ops::Range<u16>, col| match refused {
             true => Vec::new(),
@@ -2231,8 +2241,84 @@ fn a_shift_click_while_rows_are_read_is_shown_once_as_the_read_is_refused() {
     assert!(missed.state.is_none(), "it waits as it did");
     assert!(missed.effects.is_empty(), "{:?}", missed.effects);
 
-    assert_eq!(reads_answered(&mut feeder, &inbound, true), 1, "not read again");
+    let failure = || Some(SpillReadFailure::Panicked);
+    let reads = reads_answered(&mut feeder, &inbound, failure);
+    assert_eq!(reads.len(), 1, "no other read");
     let shown = frames(&said(&heard));
     let bottom = "line 5996\nline 5997\nline 5998\nline 5999\n";
     assert_eq!(shown, [bottom], "the frame it had, once");
+}
+
+impl OnDisk {
+    /// Its oldest record held, on the disk alone.
+    fn oldest(&mut self) -> Reserve {
+        let first = self.first();
+        let screen = self.feeder.screen.as_mut().expect("the screen");
+        match screen.try_scan(first, Toward::Newer, |_, _| ControlFlow::Break(())) {
+            ControlFlow::Break(ScanStop::Need { need, .. }) => need.reserve,
+            other => panic!("the first line needs its record read, not {other:?}"),
+        }
+    }
+
+    /// The history cut in its second record, the first gone: the text of its
+    /// first rows now.
+    fn cut_in_the_second(&mut self) -> String {
+        self.feeder.handle(Inbound::HistoryLimit(5_620));
+        let first = self.first();
+        assert!(LineNo(256) < first && first < LineNo(512), "cut at {first:?}");
+        let rows: Vec<String> = (first.0..first.0 + 5).map(|n| format!("line {n}")).collect();
+        rows.join("\n")
+    }
+}
+
+/// A view goes to the history's top, and its record leaves the history while
+/// it is read: before the answer comes, or after the read was cancelled with
+/// the record still held. A read that failed is the last one all the same.
+#[test]
+fn a_view_whose_awaited_record_left_reads_the_oldest_one_held_and_shows_it() {
+    let cancelled = || io::Error::from(io::ErrorKind::NotConnected);
+    for (answered, fails) in [(false, false), (true, false), (true, true)] {
+        let dir = TemporaryDir::new();
+        let packer = Arc::new(
+            Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+        );
+        let mut terminal = on_disk_after(A, &packer, lines(0..256));
+        let gone = terminal.oldest();
+        terminal.feeder.handle(Inbound::View(views::Event::Scrolled {
+            view: VIEW,
+            by: 1_000_000.0,
+            at: Duration::ZERO,
+        }));
+        if answered {
+            let failure = || match fails {
+                true => Some(SpillReadFailure::Panicked),
+                false => Some(SpillReadFailure::Error(cancelled().into())),
+            };
+            let reads = reads_answered(&mut terminal.feeder, &terminal.inbound, failure);
+            assert_eq!(reads, [gone]);
+            // Output while the record is still held.
+            terminal.feeder.handle(printed(b"more".to_vec()));
+            let reads = reads_answered(&mut terminal.feeder, &terminal.inbound, || None);
+            assert!(reads.is_empty(), "nothing read while it is held: {reads:?}");
+        }
+        let _ = said(&terminal.heard);
+
+        // Not answered: its answer waits in the inbox behind the cut.
+        worker_done(&packer);
+        let top = terminal.cut_in_the_second();
+        let second = terminal.oldest();
+        assert_ne!(second, gone);
+        let reads = reads_answered(&mut terminal.feeder, &terminal.inbound, || None);
+        let shown = frames(&said(&terminal.heard));
+        let case = format!("answered: {answered}, failed: {fails}");
+        if fails {
+            assert!(reads.is_empty(), "{case}: {reads:?}");
+            assert!(!shown.contains(&top), "{case}");
+            continue;
+        }
+        let before = (!answered).then_some(gone);
+        let expected: Vec<Reserve> = before.into_iter().chain([second]).collect();
+        assert_eq!(reads, expected, "{case}");
+        assert_eq!(shown, [top], "{case}");
+    }
 }

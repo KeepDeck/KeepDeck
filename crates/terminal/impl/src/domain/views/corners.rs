@@ -156,7 +156,7 @@ impl Views {
             .filter_map(|(point, found)| found.err().map(|need| Missing { point, need }))
             .collect();
         if let Some(&first) = missing.first() {
-            let refused = matches!(row.read, FrameRead::Failed(_))
+            let refused = matches!(row.read, FrameRead::Failed { .. })
                 || missing.iter().any(|missing| row.corners.refuses(missing));
             return if refused { Ok(None) } else { Err(first) };
         }

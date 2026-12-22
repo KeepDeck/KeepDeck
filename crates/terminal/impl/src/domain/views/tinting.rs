@@ -111,7 +111,7 @@ impl Row {
         };
         let reads = !matches!(
             self.read,
-            FrameRead::Waiting { .. } | FrameRead::Failed(_)
+            FrameRead::Waiting { .. } | FrameRead::Failed { .. }
         );
         reads && !published.tinted(needle)
     }
@@ -127,7 +127,7 @@ impl Row {
             .filter(|(stamp, tints)| stamp.keeps(now, tints.start().line))
             .map(|(_, tints)| &**tints);
         let refused = || {
-            matches!(self.read, FrameRead::Failed(_)) || self.tinting.refused(needle).is_some()
+            matches!(self.read, FrameRead::Failed { .. }) || self.tinting.refused(needle).is_some()
         };
         let shown = self.published.as_ref().and_then(|published| published.tints());
         let shown = shown.filter(|tints| takes || !tints.lacks() || refused());
@@ -172,7 +172,7 @@ impl Views {
             .tints(needle, text.start, &seat.stamp, false)
             .cloned()
             .unwrap_or_else(|| Tints::new(needle.clone(), text.start));
-        let failed = matches!(row.read, FrameRead::Failed(_));
+        let failed = matches!(row.read, FrameRead::Failed { .. });
         let refused = row.tinting.refused(needle);
         let searched = tints.search(screen, text.end, |need| {
             failed || refused == Some(need.reserve)

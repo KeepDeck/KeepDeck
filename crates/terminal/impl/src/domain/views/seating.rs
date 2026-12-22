@@ -643,7 +643,7 @@ impl Views {
         match &mut row.read {
             FrameRead::Continuing(_) => row.read = FrameRead::Idle,
             FrameRead::Loaded { walk, .. } => *walk = None,
-            FrameRead::Idle | FrameRead::Waiting { .. } | FrameRead::Failed(_) => {}
+            FrameRead::Idle | FrameRead::Waiting { .. } | FrameRead::Failed { .. } => {}
         }
         true
     }
