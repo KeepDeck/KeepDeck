@@ -77,7 +77,6 @@ export function Weekly({
         ))}
         {view.badges && <NextBadges view={view.badges} onOpenGallery={onOpenGallery} />}
       </div>
-      {view.note !== null && <p className="stats__note">{view.note}</p>}
     </div>
   );
 }

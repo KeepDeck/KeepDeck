@@ -85,7 +85,6 @@ export interface WeeklyView {
   lists: { title: string; rows: WeeklyListRowView[]; empty: string | null }[];
   /** Of the running week alone: how near a badge is, is about now. */
   badges: BadgesView | null;
-  note: string | null;
 }
 
 export interface PeaksView {
@@ -104,8 +103,6 @@ export interface BadgesView {
   loading: string | null;
   rows: { id: string; title: string; pct: string }[];
 }
-
-const TEAM_NOTE = "Teams of usage booked before teams were recorded are inferred, and marked so.";
 
 /** Exhaustive: a new measure names its own or fails to compile. */
 const HEADLINES: Record<UsageMeasure, [thatWeek: string, thisWeek: string]> = {
@@ -148,7 +145,6 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     ],
     lists: [list("Teams", teams, deck, calendar.last, noUsage), list("Models", models, deck, calendar.last, noUsage)],
     badges: over || awards === null ? null : badgesView(awards.found.awards),
-    note: teams.found.someInferred ? TEAM_NOTE : null,
   };
 }
 

@@ -122,7 +122,6 @@ impl Disk {
             journal: Arc::new(self.journal.clone()),
             catalogue: self.looked.clone(),
             totals_since: self.totals_since,
-            per_model_since: None,
             teams_filled: self.teams_filled,
             corrections: self.corrections.clone(),
             unread_decision: self.unread_decision,

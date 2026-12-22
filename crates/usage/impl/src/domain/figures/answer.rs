@@ -120,13 +120,6 @@ impl<'a> Asked<'a> {
         self.figures.rows.first().map(|row| row.at)
     }
 
-    /// The day since when usage is booked per model, if some of what was
-    /// asked for is older.
-    fn per_model_since(&self) -> Option<i64> {
-        let first = self.rows(self.spans.current).next()?;
-        self.figures.per_model_since.filter(|since| first.at < *since)
-    }
-
     fn holds_until(&self) -> Option<i64> {
         let compares = matches!(self.question, Question::Totals { compare: true, .. } | Question::Groups { compare: true, .. });
         let (hourly, begins) = match self.question {
@@ -160,16 +153,10 @@ impl<'a> Asked<'a> {
                 let earlier = compares.then(|| self.grouping(*by, within, true, shared));
                 let before = earlier.as_deref().map(|groups| Before { spans: &self.spans, began: self.began(), groups });
                 let (groups, rest) = grouping.listed(*measure, *list, &shared.known, before)?;
-                let per_model_since = match self.per_model_since().filter(|_| *by == By::Model) {
-                    Some(since) => Some(shared.known.date(since)?),
-                    None => None,
-                };
                 Found::Groups {
                     groups,
                     rest,
                     comparable: is_comparable(&self.spans, self.began()),
-                    per_model_since,
-                    some_inferred: *by == By::Team && grouping.has_inferred(),
                 }
             }
             Question::Timeline { step, measure, .. } => {
@@ -434,22 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn a_grouping_by_team_says_that_one_is_inferred_also_when_it_is_not_shown() {
-        let row = |team, count| in_pane("", team, used(at(21, 9, 0), count));
-        let inferred = |last: Team, question| {
-            let rows = vec![row(recorded("a", "A"), 9.0), row(recorded("b", "B"), 8.0), row(recorded("c", "C"), 7.0), row(Team::None, 2.0), row(last, 1.0)];
-            match asked(&figures(rows), question).found {
-                Found::Groups { groups, some_inferred, .. } => (groups.len(), some_inferred),
-                other => panic!("{other:?}"),
-            }
-        };
-        assert_eq!(inferred(filled("D"), first_three(By::Team)), (3, true));
-        assert_eq!(inferred(filled("A"), first_three(By::Team)), (4, true), "it joined the recorded one");
-        assert_eq!(inferred(Team::Unknown, first_three(By::Team)), (3, false));
-        assert_eq!(inferred(filled("D"), first_three(By::Agent)), (1, false), "nothing is said of teams there");
-    }
-
-    #[test]
     fn weeks_of_days_have_each_day_once_also_where_the_clock_changes() {
         let berlin = Zone::named("Europe/Berlin").unwrap();
         for (today, changed, first, count) in [((2026, 12, 22), (2026, 10, 25), (2026, 8, 24), 121), ((2027, 4, 4), (2027, 3, 28), (2026, 11, 30), 126)] {
@@ -634,21 +605,6 @@ mod tests {
         let model = listed(&figures, groups(By::Model, WEEK, None)).remove(0);
         let amounts: Vec<_> = model.agents.iter().map(|of| (of.agent.as_str(), of.amount)).collect();
         assert_eq!((amounts, model.last_at), (vec![("claude", Some(1.0)), ("codex", Some(3.0))], at(21, 9, 30)));
-    }
-
-    #[test]
-    fn models_say_since_when_they_are_booked_if_some_usage_there_is_older() {
-        let rows = vec![workspace("ws-b", used(at(1, 9, 0), 1.0)), used(at(17, 9, 0), 1.0), used(now(), 1.0)];
-        let figures = Figures { per_model_since: Some(at(17, 8, 0)), ..figures(rows) };
-        let since = |by, span, scope| match asked(&figures, groups(by, span, scope)).found {
-            Found::Groups { per_model_since, .. } => per_model_since,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(since(By::Model, Period::All, None), Some(date(17)));
-        assert_eq!(since(By::Model, Period::All, of("ws-a")), None, "nothing of it is older");
-        assert_eq!(since(By::Model, WEEK, None), None, "the week begins earlier, but nothing was used then");
-        assert_eq!(since(By::Agent, Period::All, None), None);
-        assert_eq!(since(By::Model, Period::All, of("ws-c")), None);
     }
 
     #[test]

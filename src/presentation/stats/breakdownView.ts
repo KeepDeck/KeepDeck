@@ -6,7 +6,7 @@ import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
-import { formatAge, formatDays } from "../format";
+import { formatAge } from "../format";
 import { formatShare, formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
 import { noUsageLine } from "./comparisonWords";
@@ -44,10 +44,6 @@ const DIMENSION_LABELS: Record<UsageGrouping, string> = {
   session: "Session",
 };
 
-/** Said under team groups: history booked before teams were recorded has
- * its teams inferred, and the rows say so. */
-const TEAM_NOTE =
-  "Teams of usage booked before teams were recorded are inferred from the session journal or the worktree branch, and marked so.";
 const ORDER_LABELS: Record<UsageMeasure, Record<BreakdownOrder, string>> = {
   spend: { amount: "By cost", change: "By change" },
   tokens: { amount: "By tokens", change: "By change" },
@@ -127,7 +123,6 @@ export interface BreakdownView {
   /** The opened group whose sessions are among the rows. */
   opened: string | null;
   rows: BreakdownRowView[];
-  notes: string[];
 }
 
 /** What the core answered of the table, all of one reply. */
@@ -158,7 +153,7 @@ export function breakdownView(
 ): BreakdownView {
   const { workspace, deck, agents, colors, now } = input;
   const { measure, span, by } = table.question;
-  const { comparable, perModelSince, someInferred } = table.found;
+  const { comparable } = table.found;
   const today = totals.last;
   const naming = { workspaces: workspaceNames(menu.found.workspaces.map((line) => line.workspace), deck, today), agents, today };
   const order = comparable ? input.order : "amount";
@@ -226,10 +221,6 @@ export function breakdownView(
     // An opened group's sessions follow it: one list, which the table windows.
     rows: listView(inOrder(table.found.groups, order), null)
       .flatMap((row) => (row.open && opened !== null ? [row, ...listView(opened.found.groups, row.key)] : [row])),
-    notes: [
-      perModelSince === null ? null : perModelNote(formatDays(perModelSince, perModelSince, "–", today), measure),
-      someInferred ? TEAM_NOTE : null,
-    ].filter((note) => note !== null),
   };
 }
 
@@ -238,15 +229,6 @@ export function breakdownView(
 function readsAmount({ all, classes }: UsageSum, measure: UsageMeasure): string {
   if (measure === "tokens") return formatTokens(classes.cacheReads.tokens);
   return all.costUsd === null ? "—" : partCost(classes.cacheReads);
-}
-
-/** What a session books under one model, by measure. */
-const BOOKED: Record<UsageMeasure, string> = { spend: "cost", tokens: "token count" };
-
-/** Said under the model groups when some of the usage is older than booking
- * per model. */
-function perModelNote(day: string, measure: UsageMeasure): string {
-  return `Before ${day}, a session's whole ${BOOKED[measure]} is listed under one model, by the name shown at the time.`;
 }
 
 /** The share a list's bars are measured against: its widest own group's.

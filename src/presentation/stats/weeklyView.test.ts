@@ -192,14 +192,6 @@ describe("the teams and models of a week", () => {
   });
 });
 
-describe("the note under a week", () => {
-  it("says that teams are inferred when one is that no row names", () => {
-    const team = [teamGroup("Core", sumOf({ input: 1 }))];
-    expect(shown({ groups: { team } }).note).toBeNull();
-    expect(shown({ groups: { team }, found: { someInferred: true } }).note).toBe("Teams of usage booked before teams were recorded are inferred, and marked so.");
-  });
-});
-
 describe("the badges nearest to falling", () => {
   it("are the first four of the answer, nearest first, each by how far it is", () => {
     const { title, loading, rows } = badgesView(awardsTold({ tokens: 9e5, sessions: 3, spendUsd: 20, dayTokens: 5e5, sessionTokens: 1e6 }));

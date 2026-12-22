@@ -156,8 +156,6 @@ pub struct Contents {
     pub catalogue: Looked,
     /// Since when running totals are kept.
     pub totals_since: f64,
-    /// Since when usage is booked per model.
-    pub per_model_since: Option<f64>,
     /// How many rows and batches were set aside.
     pub held_back: u64,
     /// Old usage has all the teams it will ever get.

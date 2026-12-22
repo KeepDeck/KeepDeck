@@ -22,7 +22,7 @@ pub(super) const TOTALS_SINCE: &str = "tallies_since";
 
 /// The meta key of when it began to book per model (schema 2). Rows from
 /// before count every session as one sum, under the model its agent showed.
-pub(super) const PER_MODEL_SINCE: &str = "per_model_since";
+const PER_MODEL_SINCE: &str = "per_model_since";
 
 /// Bring a store of schema `from` to schema 4, inside `tx`. `now` is when
 /// that happens, for what counts from then on.

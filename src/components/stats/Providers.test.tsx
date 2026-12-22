@@ -150,7 +150,6 @@ describe("Providers", () => {
     expect(new Set([...present(chart.querySelector("svg"), "the drawing").children].map((mark) => mark.tagName.toLowerCase()))).toEqual(
       new Set(["line", "polyline"]),
     );
-    expect(host.querySelector(".stats__note")).toBeNull();
   });
 
   it("opens a dated card where the pointer is: reported or projected, and this machine's day", () => {

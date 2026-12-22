@@ -35,7 +35,7 @@ use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, 
 use crate::domain::model::TeamPlace;
 use crate::domain::repair::decided::{Correcting, Correction, Decision};
 use crate::domain::repair::{Line, Run};
-use crate::infrastructure::migrations::{PER_MODEL_SINCE, TOTALS_SINCE};
+use crate::infrastructure::migrations::TOTALS_SINCE;
 
 /// How long another opener may hold the store before it counts as busy.
 const BUSY: Duration = Duration::from_secs(5);
@@ -187,7 +187,6 @@ impl Store {
             journal: Arc::new(prices::journal(&tx)?),
             catalogue: Looked { etag: meta(&tx, CATALOGUE_ETAG)?, at: number(&tx, CATALOGUE_AT)? },
             totals_since: number(&tx, TOTALS_SINCE)?.unwrap_or(0.0),
-            per_model_since: number(&tx, PER_MODEL_SINCE)?,
             held_back,
             teams_filled: meta(&tx, TEAMS_FILLED)?.is_some(),
             corrections,

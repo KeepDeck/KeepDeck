@@ -23,7 +23,7 @@ impl Snapshot {
     /// Whether a reader of this one has nothing to learn from `contents`,
     /// told without reading them: a false may be wrong, as after a load.
     pub fn tells(&self, contents: &Contents) -> bool {
-        let beside = |of: &Contents| (of.held_back, of.per_model_since, of.totals_since);
+        let beside = |of: &Contents| (of.held_back, of.totals_since);
         self.contents.same_rows(contents) && beside(&self.contents) == beside(contents)
     }
 

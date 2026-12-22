@@ -98,7 +98,7 @@ export function groupOf(of: UsageGroupOf, sum: UsageSum, over: Partial<UsageGrou
 
 /** What a question for groups found, all of them. */
 export function groupsFound(groups: UsageGroup[], over: Partial<Answered<"groups">["found"]> = {}): Answered<"groups">["found"] {
-  return { kind: "groups", groups, rest: null, comparable: true, perModelSince: null, someInferred: false, ...over };
+  return { kind: "groups", groups, rest: null, comparable: true, ...over };
 }
 
 export function workspaceGroup(workspace: UsedWorkspace, sum: UsageSum): UsageGroup {

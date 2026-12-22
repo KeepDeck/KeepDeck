@@ -19,8 +19,6 @@ pub struct Figures {
     /// Of all these rows.
     pub workspaces: Workspaces,
     pub held_back: u64,
-    /// Since when usage is booked per model, unix ms; none when it always was.
-    pub per_model_since: Option<i64>,
 }
 
 impl Figures {
@@ -72,7 +70,6 @@ impl Figures {
             rows,
             workspaces: workspaces.clone(),
             held_back: contents.held_back,
-            per_model_since: contents.per_model_since.map(|since| since as i64),
         }
     }
 }
@@ -92,7 +89,7 @@ pub mod fixtures {
         };
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
         let workspaces = Workspaces::of(places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
-        Figures { rows, workspaces, held_back: 2, per_model_since: None }
+        Figures { rows, workspaces, held_back: 2 }
     }
 }
 
@@ -199,15 +196,6 @@ mod tests {
         let (id, folder) = ("ws-3".to_string(), "/w".to_string());
         let number = Identity::Number { id: id.clone(), folder: folder.clone() };
         assert_eq!(workspaces, [Identity::Earlier { id, folder, name: "A".into() }, number.clone(), number]);
-    }
-
-    #[test]
-    fn it_says_since_when_usage_is_booked_per_model() {
-        let since = |per_model_since| {
-            let contents = Contents { per_model_since, ..Disk::default().contents() };
-            Figures::of(&Snapshot::of(contents, AT)).per_model_since
-        };
-        assert_eq!((since(Some(MADE)), since(None)), (Some(MADE as i64), None));
     }
 
     #[test]

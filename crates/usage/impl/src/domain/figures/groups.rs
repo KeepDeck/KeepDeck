@@ -124,11 +124,6 @@ impl<'a> Grouping<'a> {
         &self.whole
     }
 
-    /// Whether the team of some of it is inferred.
-    pub fn has_inferred(&self) -> bool {
-        self.groups.values().any(|held| held.inferred)
-    }
-
     /// The groups `list` asks for, the largest first, and the rest. None when
     /// `known` cannot tell who one is.
     pub fn listed(&self, measure: Measure, list: List, known: &Known<'a>, before: Option<Before<'_, 'a>>) -> Option<(Vec<Group>, Option<Rest>)> {

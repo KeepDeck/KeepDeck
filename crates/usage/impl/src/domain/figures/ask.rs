@@ -165,12 +165,6 @@ pub enum Found {
         /// Whether the ledger holds a time before this one to compare with.
         /// A single group may have nothing to be compared with even so.
         comparable: bool,
-        /// By model, the day since when usage is booked per model, if some of
-        /// this is older: a session then stood under one model as a whole.
-        per_model_since: Option<Date>,
-        /// By team, whether that of some of this usage was inferred, the
-        /// rest's too.
-        some_inferred: bool,
     },
     Timeline { steps: Vec<StepSum> },
     Rhythm(Rhythm),

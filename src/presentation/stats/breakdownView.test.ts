@@ -199,21 +199,6 @@ describe("an opened group", () => {
   });
 });
 
-describe("the notes under the table", () => {
-  it("say under models since when they are booked, if the answer does", () => {
-    const notes = (measure: UsageMeasure, perModelSince: string | null) => view({ dimension: "model", measure, found: { perModelSince } }).notes;
-    expect(notes("spend", "2026-11-04")).toEqual(["Before 4 Nov, a session's whole cost is listed under one model, by the name shown at the time."]);
-    expect(notes("tokens", "2025-11-04")).toEqual(["Before 4 Nov 2025, a session's whole token count is listed under one model, by the name shown at the time."]);
-    expect(notes("tokens", null)).toEqual([]);
-  });
-
-  it("say under teams that some are inferred, if the answer does", () => {
-    const notes = (someInferred: boolean) => view({ dimension: "team", found: { someInferred } }).notes;
-    expect(notes(false)).toEqual([]);
-    expect(notes(true)).toEqual([expect.stringContaining("are inferred from the session journal")]);
-  });
-});
-
 describe("a Breakdown narrowed to one workspace", () => {
   const inside = { workspace: A.identity, dimension: "workspace" } as const;
 
