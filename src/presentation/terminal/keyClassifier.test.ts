@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Press } from "../../ipc/generated/terminal/Press";
-import { createKeyClassifier, isCopyChord, isFindChord, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
+import { isFindChord } from "../chords";
+import { createKeyClassifier, isCopyChord, type KeyEventFields, type KeyVerdict } from "./keyClassifier";
 
 /** A row of keepdeck-vt's key table: a physical key with the modifiers
  * held, the keydown WebKit gives the page and the `charCode` of the
