@@ -3,6 +3,7 @@ import { StatusRing } from "@keepdeck/ui-kit";
 import { ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit/icons";
 import { PATH_ROW_KEY, pathLines, type PathStep, type PathView } from "../../presentation/tasks";
 import { TipButton } from "../../ui/TipButton";
+import { TaskLink } from "./TaskLink";
 
 /** The parents of the open task, each a link to its card, and the steps to
  * the tasks beside it. */
@@ -10,13 +11,11 @@ export function CardPath({
   path,
   whole,
   onToggle,
-  onFollow,
   onStep,
 }: {
   path: PathView;
   whole: boolean;
   onToggle(): void;
-  onFollow(taskId: string, pressed: HTMLElement): void;
   onStep(taskId: string): void;
 }) {
   return (
@@ -30,21 +29,21 @@ export function CardPath({
               </button>
             )}
             {parent && (
-              <button type="button" className={parent.className} data-task={parent.id} onClick={(e) => onFollow(parent.id, e.currentTarget)}>
-                <StatusRing {...parent.ring} />
+              <TaskLink id={parent.id} className={parent.className}>
+                <StatusRing {...parent.ring} untitled />
                 <code className="tasks__row-id">{parent.id}</code>
                 <span className="tasks__path-name">
                   <bdi>{parent.title}</bdi>
                   {parent.count && (
                     <>
                       {" "}
-                      <span className="tasks__link-count" title={parent.count.label}>
+                      <span className="tasks__link-count" role="img" aria-label={parent.count.label}>
                         {parent.count.text}
                       </span>
                     </>
                   )}
                 </span>
-              </button>
+              </TaskLink>
             )}
           </div>
         ))}

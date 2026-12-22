@@ -856,6 +856,7 @@
 /* The box of a blockers' sign: a list the pointer goes to and presses,
    taller than the window it scrolls. */
 .kd-tip.tasks__blockers {
+  box-sizing: border-box;
   width: 380px;
   max-width: calc(100vw - 16px);
   padding: 6px;
@@ -878,9 +879,74 @@
   background-color: var(--kd-hover);
 }
 
-/* A tip keeps its text on one line: a title takes the lines it needs. */
-.tasks__tip-title {
+/* A linked task at a glance: read, never pressed. */
+.kd-tip.tasks__glance {
+  box-sizing: border-box;
+  width: 350px;
+  max-width: calc(100vw - 16px);
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.tasks__glance p {
+  margin: 0;
+}
+
+.tasks__glance .tasks__glance-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tasks__glance-head > b,
+.tasks__glance-comment > b {
+  color: var(--kd-text);
+  font-weight: 500;
+}
+
+.tasks__glance-head > b,
+.tasks__glance-head > .tasks__row-id {
+  flex: none;
+  min-width: 0;
+}
+
+.tasks__glance-facts {
+  flex: 1;
+  min-width: 0;
+}
+
+.tasks__glance .tasks__glance-title {
+  margin: 6px 0 2px;
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  font-weight: 600;
+  line-height: 19px;
+}
+
+.tasks__glance-waits {
+  color: var(--kd-err);
+}
+
+.tasks__glance-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.tasks__glance-text {
+  margin-top: 8px;
+}
+
+.tasks__glance-comment {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+.tasks__glance-comment > .tasks__glance-text {
+  margin-top: 2px;
 }
 
 /* A task's key in a text: a chip that opens the task, on one line. A text
@@ -1562,11 +1628,16 @@
   border-bottom-right-radius: var(--kd-radius-pop);
 }
 
-.tasks__link-row:has(> .tasks__link-open:hover) {
+.tasks__link-row:has(.tasks__link-open:hover) {
   background-color: var(--kd-hover);
 }
 
 /* All of the line but its × opens the task. */
+.tasks__link-place {
+  flex: 1;
+  border-radius: inherit;
+}
+
 .tasks__link-open {
   display: flex;
   flex: 1;
@@ -1669,7 +1740,7 @@
   line-height: 18px;
 }
 
-.tasks__link-chain > .tasks__link {
+.tasks__link-chain .tasks__link {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1811,11 +1882,14 @@
    which stays at their first line: a task's or an artifact's take the lines
    they need, whole; a label, 24 characters at most, has one. */
 .tasks__chips > .kd-tag,
+.tasks__chips > .kd-tip__anchor,
+.tasks__chips > .kd-tip__anchor > .kd-tag,
 .tasks__chips > .kd-tag > .tasks__link {
   min-width: 0;
   max-width: 100%;
 }
 
+.tasks__chips > .kd-tip__anchor > .kd-tag,
 .tasks__chips > .kd-tag {
   align-items: flex-start;
   white-space: normal;

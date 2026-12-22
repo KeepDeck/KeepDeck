@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, MenuButton, PlusIcon, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
+import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
@@ -60,7 +61,9 @@ import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
 import { HandOverWords, TellButton } from "./TellButton";
-import { TaskLine, TaskRefs } from "./TaskRef";
+import { TaskGlance } from "./TaskGlance";
+import { TaskLink, TaskRefs } from "./TaskLink";
+import { TaskLine } from "./TaskRef";
 import { TaskText } from "./TaskText";
 import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
@@ -149,6 +152,8 @@ interface TaskDetailProps {
   onPlace(place: CardPlace): void;
   /** A link to another task was pressed. */
   onFollow(taskId: string): void;
+  /** What a glance at a task linked from the card shows. */
+  glances: GlanceSource;
   /** A step to the task beside this one was pressed. */
   onStep(taskId: string): void;
   /** A row of a pick pressed, `chosen` as it stood — or the × of what one
@@ -207,6 +212,7 @@ export function TaskDetail({
   returnTo,
   onPlace,
   onFollow,
+  glances,
   onStep,
   onPick,
   onOpenArtifact,
@@ -314,8 +320,7 @@ export function TaskDetail({
     },
     [tellPlace, onFollow],
   );
-  const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow }), [view, follow]);
-  const epicSign = useRef<HTMLSpanElement>(null);
+  const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow, glance: (id: string) => <TaskGlance id={id} glances={glances} />, card }), [view, follow, glances]);
   const rowContent = (row: CardRow) => {
     switch (row.kind) {
       case "keys":
@@ -341,7 +346,7 @@ export function TaskDetail({
           />
         );
       case "link":
-        return <CardLinkRow link={row.link} onFollow={follow} onChoose={onChooseLinks} onRemove={takeOff} />;
+        return <CardLinkRow link={row.link} onChoose={onChooseLinks} onRemove={takeOff} />;
       case "story":
         return (
           <div className="tasks__card-story">
@@ -371,11 +376,9 @@ export function TaskDetail({
                       )}
                       {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
                       {epicDoor && (
-                        <span ref={epicSign} className="tasks__epic-door" data-task={epicDoor.id}>
-                          <TipButton variant="ghost" size="sm" tip={epicDoor.label} onClick={() => epicSign.current && follow(epicDoor.id, epicSign.current)}>
-                            <GoToIcon />
-                          </TipButton>
-                        </span>
+                        <TaskLink id={epicDoor.id} className="kd-btn kd-btn--ghost kd-btn--sm" placeClassName="tasks__epic-door" label={epicDoor.label}>
+                          <GoToIcon />
+                        </TaskLink>
                       )}
                       {detach && <RemoveButton label={detach.label} onClick={() => void onPick(view.id, "epic", detach.to, false)} />}
                     </dd>
@@ -402,7 +405,9 @@ export function TaskDetail({
                     <dt className="tasks__prop-label">{row.label}</dt>
                     <dd className="tasks__chips">
                       {row.tasks.map((other) => (
-                        <LinkedTaskTag key={other.id} task={other} onFollow={follow} />
+                        <TaskLink key={other.id} id={other.id} className="kd-tag kd-tag--outline">
+                          <LinkedTaskWords task={other} />
+                        </TaskLink>
                       ))}
                       {row.gone && <span className="tasks__muted">{row.gone}</span>}
                     </dd>
@@ -538,191 +543,191 @@ export function TaskDetail({
   };
   const renderRow = (row: CardRow) => <div data-row={cardRowKey(row)}>{rowContent(row)}</div>;
   return (
-    <aside ref={card} className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
-      <header className="tasks__detail-head">
-        {lead}
-        {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
-        <div className="tasks__detail-line">
-          <div className="tasks__detail-names">
-            {trail && (
-              <span className="tasks__trail">
-                <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
-                  <BackIcon />
-                </TipButton>
-                <TipButton size="sm" tip={trail.forward.tip} disabled={trail.forward.disabled} onClick={() => onWalk("forward")}>
-                  <ForwardIcon />
-                </TipButton>
-              </span>
-            )}
-            <StatusRing {...view.statusRing} />
-            {view.kindChip && <EpicChip text={view.kindChip} />}
-            <span className="tasks__detail-id kd-selectable">{view.id}</span>
-            {/* The task's own menu stands with what names the task — its id
-                and state, as Linear's beside the issue key — apart from the
-                window's controls at the line's end. Bordered, not ghost: a
-                ghost glyph went unseen. */}
-            <MenuButton
-              variant="secondary"
-              size="sm"
-              className="tasks__detail-menu"
-              ariaLabel={view.menu.label}
-              actions={view.menu.actions.map((action) => ({
-                id: action.id,
-                label: action.label,
-                disabled: menuActionDisabled(action, copying),
-                refusal: action.refusal ?? undefined,
-                onSelect: () => act(action),
-              }))}
-            />
-            {/* The line of a task to hand over has its own. */}
-            {handOver === null && tell}
-          </div>
-          <span className="tasks__detail-tools">
-            {/* An icon, explained by its tip — beside the close, its kin. */}
-            <TipButton
-              size="sm"
-              tip={DIALOG_WORDS.wideTip(wide)}
-              label={DIALOG_WORDS.expand}
-              expanded={wide}
-              onClick={onToggleWide}
-            >
-              {wide ? <RestoreIcon /> : <MaximizeIcon />}
-            </TipButton>
-            <TipButton size="sm" tip={DIALOG_WORDS.closeTip} label={TASK_DETAIL_WORDS.close} onClick={onClose}>
-              <CloseIcon />
-            </TipButton>
-          </span>
-        </div>
-        <p className="tasks__detail-meta kd-selectable">
-          {view.meta} · {view.stamp.words}
-          {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
-        </p>
-        {view.path && <CardPath path={view.path} whole={wholePath} onToggle={() => setWholePath(!wholePath)} onFollow={follow} onStep={onStep} />}
-        {rename.editing === view.id ? (
-          <TitleRename rename={rename} measure={measure} refusal={refusedIn("title")} />
-        ) : (
-          <>
-            <h3
-              className={view.titleClassName}
-              dir="auto"
-              onDoubleClick={() => rename.start(view.id, view.title)}
-            >
-              {view.title}
-            </h3>
-            {refusedIn("title")}
-          </>
-        )}
-        {view.handIn?.place === "head" && (
-          <p className="tasks__hand-in">
-            {view.handIn.words.label} <HandInLine words={view.handIn.words} onShowComment={showComment} />
-          </p>
-        )}
-        {view.readRefusal !== null && (
-          <p className="tasks__error kd-selectable" role="alert">
-            {view.readRefusal}
-          </p>
-        )}
-        <TaskWindows
-          view={view}
-          layer={layer}
-          onOpenLayer={onOpenLayer}
-          onCloseLayer={onCloseLayer}
-          onBack={onBack}
-          measureLabel={measureLabel}
-          agentAt={agentAt}
-          onPick={onPick}
-          onDuplicate={onDuplicate}
-          onTransfer={onTransfer}
-          transferring={transferring}
-          onDropTransfer={dropTransfer}
-          transferRefusal={refusedIn("transfer")}
-        />
-        {layer?.kind === "session" && (
-          <TranscriptWindow row={layer.row} transcript={transcript} back={TASK_SESSIONS_WORDS.back(view.id)} onClose={onCloseLayer} />
-        )}
-      </header>
-
-      {/* Everything between the head and the comment field is ONE windowed
-          list of rows of several kinds (task-280): only what is in view is
-          drawn, however long the thread grows. A new task starts at the
-          top, its thread read later than it opened or not; at the thread's
-          foot, a new comment keeps it in sight. */}
-      <TaskRefs value={refs}>
-        <VirtualList
-          key={view.id}
-          items={rows}
-          itemKey={cardRowKey}
-          estimate={cardRowEstimate}
-          render={renderRow}
-          className="tasks__detail-body"
-          item={{ className: "tasks__card-row" }}
-          easeKey={folds}
-          followEnd={view.detailsRead}
-          onFootChange={onFootChange}
-          revealKey={reveal.key}
-          revealNth={reveal.nth}
-          revealAt="start"
-          // Before it is read most of its rows are not there: no place to
-          // go to, nor one to keep.
-          goTo={view.detailsRead ? (returnTo?.at ?? null) : null}
-          onPlace={view.detailsRead ? onListPlace : undefined}
-        />
-      </TaskRefs>
-      <div className="tasks__detail-composer">
-        {/* On the seam, over the list's foot: it moves nothing. The box is
-            always there, so a reader hears the button arrive. */}
-        <div ref={newsBox} className="tasks__news" role="status">
-          {news && (
-            <Button
-              size="sm"
-              className="tasks__news-button"
-              onClick={() => {
-                // Pressed by key, it goes with the focus on it: the field
-                // under it is the next stop.
-                if (newsBox.current?.contains(document.activeElement)) commentField.current?.focus();
-                openNews();
-              }}
-            >
-              {news.words}
-            </Button>
-          )}
-        </div>
-        {handOver !== null && (
-          <div className="tasks__hand-over">
-            <p className="kd-selectable" role="status">
-              <HandOverWords taskId={view.id} assignee={handOver.assignee} seats={seats} />
-            </p>
-            <div className="tasks__hand-over-ways">
-              {tell}
-              <Button size="sm" onClick={() => onCopyId(view.id)}>
-                {TASK_DETAIL_WORDS.copyId(view.id)}
-              </Button>
+    <TaskRefs value={refs}>
+      <aside ref={card} className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
+        <header className="tasks__detail-head">
+          {lead}
+          {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
+          <div className="tasks__detail-line">
+            <div className="tasks__detail-names">
+              {trail && (
+                <span className="tasks__trail">
+                  <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
+                    <BackIcon />
+                  </TipButton>
+                  <TipButton size="sm" tip={trail.forward.tip} disabled={trail.forward.disabled} onClick={() => onWalk("forward")}>
+                    <ForwardIcon />
+                  </TipButton>
+                </span>
+              )}
+              <StatusRing {...view.statusRing} />
+              {view.kindChip && <EpicChip text={view.kindChip} />}
+              <span className="tasks__detail-id kd-selectable">{view.id}</span>
+              {/* The task's own menu stands with what names the task — its id
+                  and state, as Linear's beside the issue key — apart from the
+                  window's controls at the line's end. Bordered, not ghost: a
+                  ghost glyph went unseen. */}
+              <MenuButton
+                variant="secondary"
+                size="sm"
+                className="tasks__detail-menu"
+                ariaLabel={view.menu.label}
+                actions={view.menu.actions.map((action) => ({
+                  id: action.id,
+                  label: action.label,
+                  disabled: menuActionDisabled(action, copying),
+                  refusal: action.refusal ?? undefined,
+                  onSelect: () => act(action),
+                }))}
+              />
+              {/* The line of a task to hand over has its own. */}
+              {handOver === null && tell}
             </div>
-          </div>
-        )}
-        <div className="tasks__composer-row">
-          <div className="tasks__field tasks__field--grow">
-            <textarea
-              ref={commentField}
-              rows={1}
-              className="form__input tasks__comment-input"
-              placeholder={TASK_DETAIL_WORDS.commentPlaceholder}
-              aria-label={TASK_DETAIL_WORDS.comment}
-              aria-describedby={`${activityId}-count`}
-              value={composer.draft}
-              onChange={(e) => composer.type(e.target.value)}
-            />
-            <span id={`${activityId}-count`} className={composer.count?.className}>
-              {composer.count?.text}
+            <span className="tasks__detail-tools">
+              {/* An icon, explained by its tip — beside the close, its kin. */}
+              <TipButton
+                size="sm"
+                tip={DIALOG_WORDS.wideTip(wide)}
+                label={DIALOG_WORDS.expand}
+                expanded={wide}
+                onClick={onToggleWide}
+              >
+                {wide ? <RestoreIcon /> : <MaximizeIcon />}
+              </TipButton>
+              <TipButton size="sm" tip={DIALOG_WORDS.closeTip} label={TASK_DETAIL_WORDS.close} onClick={onClose}>
+                <CloseIcon />
+              </TipButton>
             </span>
           </div>
-          <Button onClick={composer.send} disabled={!composer.sendable}>
-            {TASK_DETAIL_WORDS.comment}
-          </Button>
+          <p className="tasks__detail-meta kd-selectable">
+            {view.meta} · {view.stamp.words}
+            {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
+          </p>
+          {view.path && <CardPath path={view.path} whole={wholePath} onToggle={() => setWholePath(!wholePath)} onStep={onStep} />}
+          {rename.editing === view.id ? (
+            <TitleRename rename={rename} measure={measure} refusal={refusedIn("title")} />
+          ) : (
+            <>
+              <h3
+                className={view.titleClassName}
+                dir="auto"
+                onDoubleClick={() => rename.start(view.id, view.title)}
+              >
+                {view.title}
+              </h3>
+              {refusedIn("title")}
+            </>
+          )}
+          {view.handIn?.place === "head" && (
+            <p className="tasks__hand-in">
+              {view.handIn.words.label} <HandInLine words={view.handIn.words} onShowComment={showComment} />
+            </p>
+          )}
+          {view.readRefusal !== null && (
+            <p className="tasks__error kd-selectable" role="alert">
+              {view.readRefusal}
+            </p>
+          )}
+          <TaskWindows
+            view={view}
+            layer={layer}
+            onOpenLayer={onOpenLayer}
+            onCloseLayer={onCloseLayer}
+            onBack={onBack}
+            measureLabel={measureLabel}
+            agentAt={agentAt}
+            onPick={onPick}
+            onDuplicate={onDuplicate}
+            onTransfer={onTransfer}
+            transferring={transferring}
+            onDropTransfer={dropTransfer}
+            transferRefusal={refusedIn("transfer")}
+          />
+          {layer?.kind === "session" && (
+            <TranscriptWindow row={layer.row} transcript={transcript} back={TASK_SESSIONS_WORDS.back(view.id)} onClose={onCloseLayer} />
+          )}
+        </header>
+
+        {/* Everything between the head and the comment field is ONE windowed
+            list of rows of several kinds (task-280): only what is in view is
+            drawn, however long the thread grows. A new task starts at the
+            top, its thread read later than it opened or not; at the thread's
+            foot, a new comment keeps it in sight. */}
+          <VirtualList
+            key={view.id}
+            items={rows}
+            itemKey={cardRowKey}
+            estimate={cardRowEstimate}
+            render={renderRow}
+            className="tasks__detail-body"
+            item={{ className: "tasks__card-row" }}
+            easeKey={folds}
+            followEnd={view.detailsRead}
+            onFootChange={onFootChange}
+            revealKey={reveal.key}
+            revealNth={reveal.nth}
+            revealAt="start"
+            // Before it is read most of its rows are not there: no place to
+            // go to, nor one to keep.
+            goTo={view.detailsRead ? (returnTo?.at ?? null) : null}
+            onPlace={view.detailsRead ? onListPlace : undefined}
+          />
+        <div className="tasks__detail-composer">
+          {/* On the seam, over the list's foot: it moves nothing. The box is
+              always there, so a reader hears the button arrive. */}
+          <div ref={newsBox} className="tasks__news" role="status">
+            {news && (
+              <Button
+                size="sm"
+                className="tasks__news-button"
+                onClick={() => {
+                  // Pressed by key, it goes with the focus on it: the field
+                  // under it is the next stop.
+                  if (newsBox.current?.contains(document.activeElement)) commentField.current?.focus();
+                  openNews();
+                }}
+              >
+                {news.words}
+              </Button>
+            )}
+          </div>
+          {handOver !== null && (
+            <div className="tasks__hand-over">
+              <p className="kd-selectable" role="status">
+                <HandOverWords taskId={view.id} assignee={handOver.assignee} seats={seats} />
+              </p>
+              <div className="tasks__hand-over-ways">
+                {tell}
+                <Button size="sm" onClick={() => onCopyId(view.id)}>
+                  {TASK_DETAIL_WORDS.copyId(view.id)}
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="tasks__composer-row">
+            <div className="tasks__field tasks__field--grow">
+              <textarea
+                ref={commentField}
+                rows={1}
+                className="form__input tasks__comment-input"
+                placeholder={TASK_DETAIL_WORDS.commentPlaceholder}
+                aria-label={TASK_DETAIL_WORDS.comment}
+                aria-describedby={`${activityId}-count`}
+                value={composer.draft}
+                onChange={(e) => composer.type(e.target.value)}
+              />
+              <span id={`${activityId}-count`} className={composer.count?.className}>
+                {composer.count?.text}
+              </span>
+            </div>
+            <Button onClick={composer.send} disabled={!composer.sendable}>
+              {TASK_DETAIL_WORDS.comment}
+            </Button>
+          </div>
+          {refusedIn("comment")}
         </div>
-        {refusedIn("comment")}
-      </div>
-    </aside>
+      </aside>
+    </TaskRefs>
   );
 }
 
@@ -817,14 +822,5 @@ function LinkedTaskWords({ task }: { task: { id: string; title: string } }) {
     <span>
       <span className="tasks__link-key">{task.id}</span> · {task.title}
     </span>
-  );
-}
-
-/** A linked task with nothing to take off: the whole tag opens it. */
-function LinkedTaskTag({ task, onFollow }: { task: { id: string; title: string }; onFollow(id: string, pressed: HTMLElement): void }) {
-  return (
-    <button type="button" className="kd-tag kd-tag--outline" data-task={task.id} title={task.title} onClick={(e) => onFollow(task.id, e.currentTarget)}>
-      <LinkedTaskWords task={task} />
-    </button>
   );
 }

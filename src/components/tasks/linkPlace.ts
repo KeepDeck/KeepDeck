@@ -20,6 +20,5 @@ export function focusLink(card: Element | null, { row, link, nth }: LinkPlace): 
   const drawn = Array.from(card?.querySelectorAll<HTMLElement>("[data-row]") ?? []).find((one) => one.dataset.row === row);
   const links = drawn ? linksTo(drawn, link) : [];
   const at: HTMLElement | undefined = links[Math.min(nth, links.length - 1)];
-  const button = at instanceof HTMLButtonElement ? at : at?.querySelector("button");
-  button?.focus({ preventScroll: true });
+  at?.focus({ preventScroll: true });
 }

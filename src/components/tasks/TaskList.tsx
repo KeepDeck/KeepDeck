@@ -380,12 +380,12 @@ function BlockersBox({ sign, onOpen }: { sign: BlockerSign; onOpen(id: string): 
       </p>
       {sign.rows.map((row) => (
         <button key={row.id} type="button" tabIndex={-1} className="tasks__link-open" onClick={() => onOpen(row.id)}>
-          <StatusRing {...row.ring} />
+          <StatusRing {...row.ring} untitled />
           <code className="tasks__row-id">{row.id}</code>
           <span className="tasks__row-title" dir="auto">
             {row.title}
           </span>
-          <Holder holder={row.holder} />
+          <Holder holder={row.holder} untitled />
         </button>
       ))}
     </div>

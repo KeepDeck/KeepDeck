@@ -2627,6 +2627,40 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-1"));
   });
 
+  it("shows a linked task at a glance where the pointer rests on its link — read once, with nothing in it to press — and a press of the link opens it", async () => {
+    focus = on("task-2");
+    const read: string[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        if (asked.kind !== "details") return new Promise(() => {});
+        read.push(id);
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (answered.answer.kind !== "details") return answered;
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, body: "It leans on task-2.", comments: [{ n: 1, at: 1_000, from: "lead", body: "The last word." }] } } };
+      },
+    });
+    await shown(shownAt(1, 9), rig);
+    await flush();
+    const link = () => present(document.querySelector<HTMLButtonElement>('.tasks__link-row [data-task="task-1"]'), "the blocker's link");
+    // One tip over a link, and it is this one.
+    expect(document.querySelectorAll("[data-task][title], [data-task] [title]")).toHaveLength(0);
+    read.length = 0;
+    vi.useFakeTimers();
+    act(() => void present(link().closest(".kd-tip__anchor"), "the link's place").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(500));
+    vi.useRealTimers();
+    const glance = () => document.querySelector(".tasks__glance");
+    expect(glance()?.textContent).toContain("Write the whole brief");
+    await flush();
+    expect(read).toEqual(["task-1"]);
+    expect(glance()?.textContent).toContain("It leans on task-2.");
+    expect(glance()?.textContent).toContain("The last word.");
+    expect(glance()?.querySelector("button")).toBeNull();
+    act(() => void link().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    act(() => link().click());
+    expect([glance(), focus]).toEqual([null, on("task-1")]);
+  });
+
   it("brings the links of the open card into view for its row's sign, wherever the card was scrolled to", async () => {
     // A card that shows five of its rows at a time.
     restoreCard();
@@ -3371,7 +3405,7 @@ describe("TasksDialog", () => {
     focus = on("task-2");
     await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, copies: ["task-1"] } }))));
     await flush();
-    const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips > .kd-tag')).map((tag) => {
+    const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips .kd-tag')).map((tag) => {
       const words = tag.querySelector<HTMLElement>(".tasks__link") ?? tag;
       return [words.textContent, tag.querySelector(".kd-one-line, .kd-two-lines") !== null];
     });

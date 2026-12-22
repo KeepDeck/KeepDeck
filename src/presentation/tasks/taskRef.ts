@@ -7,12 +7,10 @@ import { STATUS_LABEL, assigneeWords, shownName, teamNameIn } from "./words";
 /** A task named in a text of the open card: a door to it. */
 export interface TaskRefView {
   id: string;
-  /** A picture only: the facts say the status. */
+  /** A picture only: the label says the status. */
   ring: StatusRingProps;
-  /** Where it stands and with whom — and its team, when it is another's. */
-  facts: string;
-  title: string;
-  /** All of it in one line, for a reader. */
+  /** Where it stands and with whom, its team when it is another's, and its
+   * title: all in one line, for a reader. */
   label: string;
 }
 
@@ -31,6 +29,5 @@ export function taskRefOf(
   if (task === undefined) return null;
   const facts = [STATUS_LABEL[task.status], shownName(assigneeWords(task.assignee), board.facts.person)];
   if (task.teamId !== open.teamId) facts.push(teamNameIn(teams, task.teamId));
-  const said = facts.join(" · ");
-  return { id: task.id, ring: statusMark(task.status), facts: said, title: task.title, label: `${task.id} · ${said} · ${task.title}` };
+  return { id: task.id, ring: statusMark(task.status), label: [task.id, ...facts, task.title].join(" · ") };
 }

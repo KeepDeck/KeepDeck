@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
+import { useGlances } from "./useGlance";
 import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -497,6 +498,7 @@ export function useBoardDialog(
   useLayoutEffect(() => {
     openNow.current = openId;
   });
+  const glances = useGlances(access, workspaceId, held, open?.head.teamId ?? null, teams, now);
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
@@ -742,6 +744,8 @@ export function useBoardDialog(
     follow: (taskId: string) => {
       if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
     },
+    /** What a glance at a task linked from the open card shows. */
+    glances,
     /** A step to a task beside the open one, under the same parent: a step
      * of the walk, as one by the list's rows is. */
     stepTo: (taskId: string) => {

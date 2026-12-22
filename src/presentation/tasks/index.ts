@@ -9,6 +9,7 @@ export * from "./holderView";
 export * from "./tellView";
 export * from "./taskAgeWords";
 export * from "./taskRef";
+export * from "./glanceView";
 export * from "./queryView";
 export * from "./foundActs";
 export * from "./foundView";

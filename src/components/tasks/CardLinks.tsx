@@ -3,6 +3,7 @@ import { DisclosureChevron, MenuButton, PlusIcon, StatusBar, StatusRing } from "
 import type { LinkAdd, LinkRowView, LinksChoice, LinksLineView, PaletteKind } from "../../presentation/tasks";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { Holder } from "./RowMarks";
+import { TaskLink } from "./TaskLink";
 
 /** The kinds of tasks the open one is linked to, each opening its list under
  * the line, and the + that links more. */
@@ -48,12 +49,10 @@ export function CardLinksLine({
 /** A line of the open list. */
 export function CardLinkRow({
   link,
-  onFollow,
   onChoose,
   onRemove,
 }: {
   link: LinkRowView;
-  onFollow(taskId: string, pressed: HTMLElement): void;
   onChoose(choice: LinksChoice): void;
   onRemove(from: PaletteKind, taskId: string): void;
 }) {
@@ -72,19 +71,19 @@ export function CardLinkRow({
       const { remove } = link;
       return (
         <div className={link.className}>
-          <button type="button" className="tasks__link-open" data-task={link.id} onClick={(e) => onFollow(link.id, e.currentTarget)}>
-            <StatusRing {...link.ring} />
+          <TaskLink id={link.id} className="tasks__link-open" placeClassName="tasks__link-place">
+            <StatusRing {...link.ring} untitled />
             <code className="tasks__row-id">{link.id}</code>
             <span className="tasks__row-title" dir="auto">
               {link.title}
             </span>
             {link.count && (
-              <span className="tasks__link-count" title={link.count.label}>
+              <span className="tasks__link-count" role="img" aria-label={link.count.label}>
                 {link.count.text}
               </span>
             )}
-            <Holder holder={link.holder} />
-          </button>
+            <Holder holder={link.holder} untitled />
+          </TaskLink>
           {remove && <RemoveButton label={remove.label} onClick={() => onRemove(remove.from, link.id)} />}
         </div>
       );
@@ -103,9 +102,9 @@ export function CardLinkRow({
         <p className={`${link.className} tasks__link-chain`}>
           <span>{link.words}</span>
           {link.tasks.map((task) => (
-            <button key={task.id} type="button" className="tasks__link" data-task={task.id} onClick={(e) => onFollow(task.id, e.currentTarget)}>
+            <TaskLink key={task.id} id={task.id} className="tasks__link">
               <span className="tasks__link-key">{task.id}</span> · {task.title}
-            </button>
+            </TaskLink>
           ))}
         </p>
       );
