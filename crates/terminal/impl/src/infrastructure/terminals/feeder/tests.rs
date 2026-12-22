@@ -19,8 +19,8 @@ use keepdeck_vt::{
     WindowAction, WindowBoundary, WindowFacts, WindowOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, LinkAnswer, PackedReply, Step, WINDOW_ROWS};
-use crate::domain::clipboard::Turns;
+use super::{Copying, Feeder, Flow, Inbound, LinkAnswer, PackedReply, Step, WINDOW_ROWS};
+use crate::domain::clipboard::{Copied, Turns};
 use crate::domain::display::{Drawn, FrameSource, ScrollerStyle};
 use crate::domain::frame::{TextPoint, Thumb};
 use crate::domain::gesture::CssPoint;
@@ -38,7 +38,7 @@ use crate::domain::spilling::{AttemptId, Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
 use crate::domain::views;
-use crate::domain::window::{overload, Facts};
+use crate::domain::window::{overload, Facts, RESUME_BEYOND_WINDOW_BYTES};
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadData, SpillReadFailure, SpillWriteOutcome, SpillWriteResult,
 };
@@ -1549,11 +1549,14 @@ fn past_the_allowance(feeder: &mut Feeder) {
     noise_held(feeder, 80);
 }
 
+/// What the letters of [`noise_held`] are drawn from.
+const NOISE_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
 /// `pieces` of 256 KiB of [`noise`] more in A's history, numbered as after
 /// its first 6 000 lines, each block [`packed_here`].
 fn noise_held(feeder: &mut Feeder, pieces: usize) {
     feeder.handle(Inbound::HistoryLimit(2_000_000));
-    let mut seed = 0x9E37_79B9_7F4A_7C15;
+    let mut seed = NOISE_SEED;
     for piece in 0..pieces {
         feeder.handle(printed(noise(6_000 + piece * 128, 128, &mut seed)));
     }
@@ -1820,6 +1823,81 @@ fn held_output_stays_in_flight_until_the_holds_time_passes() {
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back once");
     sent(feeder, b"let in\r\n".to_vec());
     assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "out as it is handled");
+}
+
+/// The writing goes on while the output is held and lets it in by itself: the
+/// bodies written are let go of one after another until few enough wait, and
+/// only then is what the hold kept given back, with no timer stepped and no
+/// output to come. The output goes on, and the history has every line of
+/// before the hold, of it and of after it, in order: none was cut, and the
+/// page is told of none lost.
+#[test]
+fn writing_that_catches_up_lets_the_held_output_go_on_and_loses_no_line() {
+    let WriteWaiting {
+        _dir,
+        mut feeder,
+        inbound,
+        packer,
+        held,
+        _heard,
+        ..
+    } = output_held();
+    let lost = lost_told(&mut feeder);
+    let mut seed = NOISE_SEED;
+    let before = [lines(0..6_000), noise(6_000, 10_240, &mut seed)].concat();
+    let [kept, after] = [16_240, 16_368].map(|from| noise(from, 128, &mut seed));
+    let output = [before, kept.clone(), after.clone()].concat();
+    let flight = NOT_HANDED + kept.len();
+    assert!(flight >= OUTPUT_IN_FLIGHT, "the next piece has to wait");
+    sent(&mut feeder, kept);
+
+    // The other terminal lets every slot go: A's bodies are written.
+    packer.withdraw(PACKER_OF_ALL, Kind::Packing);
+    drop(held);
+    for _ in 0..10_000 {
+        if !feeder.window.holds_output() {
+            break;
+        }
+        assert_eq!(in_flight(&feeder.credit), flight, "kept until it is let in");
+        worker_done(&packer);
+        let message = inbound.try_recv().expect("the writing goes on");
+        assert!(!matches!(message, Inbound::Output(..)), "no output comes");
+        assert!(feeder.receive(message) == Flow::On);
+    }
+    assert!(!feeder.window.holds_output(), "let in by the writing");
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "given back then");
+    let screen = feeder.screen.as_ref().expect("the screen");
+    let facts = Facts::from_vt(screen.window_facts(WINDOW_ROWS));
+    let memory = facts.memory().expect("the tail is known");
+    assert!(
+        memory.waiting() + memory.in_flight <= RESUME_BEYOND_WINDOW_BYTES,
+        "let in for what was written, not for want of writing: {memory:?}"
+    );
+    assert_eq!(screen.view().first(), LineNo(0), "and for no cut");
+
+    sent(&mut feeder, after);
+    assert_eq!(in_flight(&feeder.credit), NOT_HANDED, "the output goes on");
+    settled(&mut feeder, &inbound, |_| ());
+
+    // All of it copied, its records read back from the disk.
+    let pasteboard = Arc::new(Pasteboard::default());
+    feeder.clipboard = Arc::new(OrderedClipboard::over(pasteboard.clone()));
+    let (done, copied) = mpsc::channel();
+    let answer = Box::new(move |answer: Copied| {
+        let _ = done.send(answer);
+    });
+    let copy = Inbound::Copy(Turns::default().next(), Copying::Buffer, answer);
+    assert!(feeder.receive(copy) == Flow::On);
+    settled(&mut feeder, &inbound, |_| ());
+    let answer = copied.try_recv().expect("the copy answers");
+    assert!(matches!(answer, Copied::Text { .. }), "{answer:?}");
+    let text = pasteboard.texts().pop().expect("the text copied");
+    let output = String::from_utf8(output).expect("letters alone");
+    let mut lines = text.lines().zip(output.lines());
+    let differs = lines.position(|(copied, printed)| copied != printed);
+    assert_eq!(differs, None, "the first line that is not as printed");
+    assert_eq!(text.lines().count(), output.lines().count());
+    assert_eq!(lost(), [], "nothing told lost");
 }
 
 /// A write answered after the hold's time passed gives nothing back again;
