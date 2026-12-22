@@ -2,9 +2,12 @@
 //! a journal that forgets.
 
 use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_calendar::Zone;
+use keepdeck_limits::domain::port::{Contents, Line, PeakStore, StoreError};
 use keepdeck_limits::infrastructure::file::{PeaksFile, PEAKS_FILE};
 use keepdeck_limits::infrastructure::LimitPeaks;
 use tempfile::TempDir;
@@ -83,6 +86,47 @@ async fn a_file_that_cannot_be_read_holds_nobody_up_and_stays_owed() {
     peaks.keep(&journal(&[(MONDAY, 30.0)])).await;
     assert!(peaks.owes());
     assert_eq!(tops(&peaks, "2026-12-14", "2026-12-14"), [(30.0, MONDAY)]);
+}
+
+/// The real file, on a disk that refuses the first write.
+struct RefusesOnce {
+    file: PeaksFile,
+    writes: AtomicU32,
+}
+
+impl RefusesOnce {
+    fn write(&self, write: impl FnOnce(&PeaksFile) -> Result<(), StoreError>) -> Result<(), StoreError> {
+        match self.writes.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(StoreError { why: "no space left".into() }),
+            _ => write(&self.file),
+        }
+    }
+}
+
+impl PeakStore for RefusesOnce {
+    fn load(&self) -> Result<Contents, StoreError> {
+        self.file.load()
+    }
+    fn append(&self, lines: &[Line]) -> Result<(), StoreError> {
+        self.write(|file| file.append(lines))
+    }
+    fn rewrite(&self, contents: &Contents) -> Result<(), StoreError> {
+        self.write(|file| file.rewrite(contents))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_write_is_tried_again_after_its_pause() {
+    let home = tempfile::tempdir().unwrap();
+    let file = PeaksFile::new(home.path().join(PEAKS_FILE));
+    let store = Arc::new(RefusesOnce { file, writes: AtomicU32::new(0) });
+    let peaks = LimitPeaks::start(store.clone(), Arc::new(Zone::named("UTC").unwrap()));
+    peaks.keep(&journal(&[(MONDAY, 30.0)])).await;
+    tokio::time::sleep(Duration::from_millis(4_900)).await;
+    assert_eq!((peaks.owes(), store.writes.load(Ordering::SeqCst)), (true, 1), "the pause is not over");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!((peaks.owes(), store.writes.load(Ordering::SeqCst)), (false, 2));
+    assert_eq!(lines(&home), 2, "since when, Monday");
 }
 
 #[tokio::test]

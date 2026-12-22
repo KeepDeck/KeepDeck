@@ -131,10 +131,11 @@ pub struct WindowPeak {
 }
 
 impl State {
-    /// Some peak is not in the file yet: dropped from where its reading is
-    /// kept, it would be in neither place if the app ended now.
+    /// Some peak is not in the file yet, or may not be: the readings kept
+    /// were not handed in since the start, so what they hold is not known.
+    /// Dropped from where its reading is kept, it would be in neither place.
     pub fn owes(&self) -> bool {
-        !self.lacks.is_empty() || matches!(self.write, Write::Flight { .. })
+        !self.seeded || !self.lacks.is_empty() || matches!(self.write, Write::Flight { .. })
     }
 
     /// Every window read from `from` to `to`, both days included, with its

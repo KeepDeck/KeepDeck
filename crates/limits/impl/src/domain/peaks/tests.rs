@@ -226,6 +226,17 @@ fn a_failed_write_is_owed_and_lands_later() {
 }
 
 #[test]
+fn readings_not_handed_in_are_owed() {
+    let mut run = Run::new();
+    assert!(run.state.owes());
+    run.loaded(file(vec![covered(100), highest(21, 40.0, 100)]));
+    assert!(run.state.owes(), "the readings kept may hold a higher one");
+    run.kept(1, vec![]);
+    run.written(true);
+    assert!(!run.state.owes());
+}
+
+#[test]
 fn a_raise_during_a_write_goes_into_the_next() {
     let mut run = Run::new();
     run.loaded(file(vec![]));
