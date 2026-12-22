@@ -113,21 +113,6 @@
   container-type: size;
 }
 
-/* The squares that turn under a card: as wide as the card is from corner to
-   corner, the least that covers it at every angle. Their colours go round the
-   centre, so their size is not seen, but every pixel of it is held in memory
-   for every badge. The two spare pixels keep the square's own soft edge off
-   the card. */
-.stats__achievement-dress::before,
-.stats__achievement-rim::before {
-  --square: calc(hypot(100cqw, 100cqh) + 2px);
-  top: 50%;
-  left: 50%;
-  width: var(--square);
-  height: var(--square);
-  margin: calc(var(--square) / -2) 0 0 calc(var(--square) / -2);
-}
-
 /* Content rides above the decoration. The decorative layers are named by ONE
    shared class rather than listed here: a list would silently miss the next
    layer added, and the ember canvas is what that cost — captured by this
@@ -295,6 +280,21 @@
     var(--rarity-rare)
   );
   animation: stats-achievement-spectrum 16s linear infinite;
+}
+
+/* The squares that turn under a card: as wide as the card is from corner to
+   corner, the least that covers it at every angle. Their colours go round the
+   centre, so their size is not seen, but every pixel of it is held in memory
+   for every badge. The two spare pixels keep the square's own soft edge off
+   the card. */
+.stats__achievement-dress::before,
+.stats__achievement-rim::before {
+  --square: calc(hypot(100cqw, 100cqh) + 2px);
+  top: 50%;
+  left: 50%;
+  width: var(--square);
+  height: var(--square);
+  margin: calc(var(--square) / -2) 0 0 calc(var(--square) / -2);
 }
 
 @keyframes stats-achievement-spectrum {
