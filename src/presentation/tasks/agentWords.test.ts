@@ -49,7 +49,7 @@ describe("the tools' texts", () => {
   it("say the board's rules as the board hands them over", () => {
     const words = toolWords(rules, 7);
     expect(words.update.args.status).toMatch(/^todo \| review \| done\. Your own task: todo → review\. /);
-    expect(words.update.args.assignee).toContain('"nobody" to unassign');
+    expect(words.update.args.assignee).toContain('"nobody", "none" or an empty string to unassign');
     expect(words.search.args.limit).toContain("7 by default");
     expect(words.create.args.title).toContain("≤11 characters");
     expect(words.create.args.body).toContain("≤22 characters");

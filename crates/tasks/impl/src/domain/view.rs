@@ -401,7 +401,7 @@ mod tests {
     fn a_view_is_spelled_for_the_page() {
         let b = board(vec![epic("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::CopiedFrom, "task-2", "task-9")]);
         let facts = to_value(b.facts(&b.tasks()[0])).unwrap();
-        let open = json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "todo" }] });
+        let open = json!({ "kind": "epic-has-open-work", "id": "task-1", "open": [{ "id": "task-2", "status": "todo" }] });
         assert_eq!(
             facts,
             json!({

@@ -66,7 +66,8 @@ async fn an_intent_is_answered_in_codes_and_a_read_with_its_life_and_the_store_s
     assert_eq!(intend(&world.registry, false, unknown).await, Asked::Refused { refusal: Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }) });
     let closing = intend(&world.registry, true, make("team-1", "b", "uid-b")).await;
     assert_eq!(closing, Asked::Refused { refusal: Refusal::Board(BoardRefusal::Closing) });
-    assert_eq!(read(&world.registry, &stranger(), list).await, Err(NotRead::Read(TaskRefusal::NotOnTeam.into())));
+    let theirs = read(&world.registry, &stranger(), AgentRead::Get { id: "task-1".into() }).await;
+    assert_eq!(theirs, Err(NotRead::Read(TaskRefusal::NotOnTeam.into())), "a task of another team, named by its key");
 }
 
 #[tokio::test(flavor = "multi_thread")]

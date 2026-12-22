@@ -130,7 +130,7 @@ fn an_entry_that_is_no_move_is_no_news_and_one_that_does_not_read_hides_the_move
     let mut edited = held(Todo, Some("impl-1"));
     apply(&mut edited, 1, &lead(), TaskChange::Title { to: "Renamed".into() });
     assert_eq!(news(&edited), None);
-    let mut moved = held(Todo, Some("impl-1"));
+    let mut moved = held(InProgress, Some("impl-1"));
     moves(&mut moved, 1, &impl1(), Blocked);
     let mut task = Task::clone(moved.find("task-1").unwrap());
     task.log.push(TaskLogEntry { at: 2, from: "lead".into(), field: LogField::Field(TaskField::Status), was: Some("blocked".into()), now: Some("later".into()) });

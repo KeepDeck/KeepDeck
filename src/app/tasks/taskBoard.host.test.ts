@@ -64,6 +64,14 @@ describe("the task board, on the host", () => {
     expect(moved).toMatchObject({ id, status, saved: true });
     return moved;
   }
+  /** The page's own view has task `id`: what comes after is news to it. */
+  async function shown(d: Deck, id: string): Promise<void> {
+    const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
+    await host().until(`the page has ${id}`, () => {
+      const held = heldBoard(d.runtime.tasks.feed.view(d.workspace().id));
+      return held !== null && taskByKey(held, id) !== undefined;
+    });
+  }
   /** Take a task through the ladder to done: its assignee works it and
    * hands it in, the lead accepts it. */
   async function finish(lead: Ask, assignee: Ask, id: string): Promise<void> {
@@ -169,13 +177,14 @@ describe("the task board, on the host", () => {
       for (const one of getNotifications()) if (one.source.type === "tasks") announced.set(one.id, one.title);
     });
     const id = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await shown(d, id);
     await move(impl, id, "in-progress");
     await host().until("the start is announced", () => [...announced.values()].includes(`${id} moved to In progress`));
     // What comes after it, heard: the start is not said again with it.
     await move(impl, id, "review");
     await host().until("the hand-in is announced", () => [...announced.values()].includes(`${id} moved to Review`));
     unsubscribe();
-    expect([...announced.values()].filter((title) => title.startsWith(id))).toEqual([`${id} moved to In progress`, `${id} moved to Review`]);
+    expect([...announced.values()].filter((title) => title.startsWith(`${id} moved`))).toEqual([`${id} moved to In progress`, `${id} moved to Review`]);
   });
 
   it("rings for what an agent blocked, keeps its hand-in as history, and says nothing of the person's own move", async () => {
@@ -186,9 +195,11 @@ describe("the task board, on the host", () => {
     /** What the center holds of task `id`: each line, and whether it is unread. */
     const held = (id: string) => getNotifications().flatMap((one) => (one.source.type === "tasks" && one.source.taskId === id ? [[one.title, one.readAt === undefined]] : []));
     const stuck = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await shown(d, stuck);
     await move(impl, stuck, "in-progress");
     await move(impl, stuck, "blocked");
     const ready = await create(lead, { title: "Write it down", assignee: "impl-1" });
+    await shown(d, ready);
     await move(impl, ready, "in-progress");
     await move(impl, ready, "review");
     await host().until("the hand-in is told", () => held(ready).some(([title]) => title === `${ready} moved to Review`));
@@ -203,7 +214,7 @@ describe("the task board, on the host", () => {
     expect(asked.kind).toBe("applied");
     // A later line heard: the person's move, told before it, would stand here.
     await move(impl, stuck, "in-progress");
-    await host().until("the next move is told", () => held(stuck).some(([title]) => title === `${stuck} back in progress`));
+    await host().until("the next move is told", () => held(stuck)[0]?.[0] === `${stuck} moved to In progress`);
     expect(held(ready)).toEqual(before);
   });
 

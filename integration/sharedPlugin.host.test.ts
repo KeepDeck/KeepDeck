@@ -91,7 +91,7 @@ describe("a fourth built-in shared agent", () => {
       const { pane: member, pid: memberPid } = await connect(role, team);
       expect(memberPid).toBe(pid);
       expect(await d.ask(member, "task.create", task)).toMatchObject({
-        ok: false, error: { message: expect.stringContaining("assignee is set by whoever runs") },
+        ok: false, error: { message: expect.stringContaining("assignee is set by lead") },
       });
       expect(await d.ask(member, "task.create", { title: "My task", assignee: role })).toMatchObject({ ok: true });
       await d.closeAgent(member);
