@@ -15,6 +15,16 @@ export interface PaneTaskView {
   label: string;
 }
 
+/** What each of `panes` is on, by pane id: those on a task alone. */
+export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: string; team: { teamId: string; role: string } }[]): ReadonlyMap<string, PaneTaskView> {
+  return new Map(
+    panes.flatMap((pane) => {
+      const task = paneTaskOf(board, pane.team);
+      return task === null ? [] : [[pane.id, task] as const];
+    }),
+  );
+}
+
 /**
  * What `role` of team `teamId` is on: of the tasks it holds under way, the
  * first by the ladder — being done, then held up, then in review — and

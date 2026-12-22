@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
 import type { FailedPlan } from "../app/agentOrchestrator";
@@ -47,7 +48,7 @@ import { useHeldBoard } from "../app/tasks/useHeldBoard";
 import { useWindowFocused } from "../app/useWindowFocused";
 import { useDividerDrag } from "../app/useDividerDrag";
 import { useHeaderMove } from "../app/useHeaderMove";
-import { paneTaskOf } from "../presentation/tasks/paneTaskView";
+import { paneTasksOf } from "../presentation/tasks/paneTaskView";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -313,6 +314,8 @@ export function DeckStage({
   // pane: a pane that asked for its own would open the boards of workspaces
   // nobody looks at.
   const frontBoard = useHeldBoard(useRuntimePart("tasks").feed, front?.id ?? null);
+  const frontPanes = front?.panes;
+  const paneTasks = useMemo(() => paneTasksOf(frontBoard, frontPanes ?? []), [frontBoard, frontPanes]);
   const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
   const frontName = nameIn(front?.panes ?? [], agents);
   const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
@@ -323,7 +326,6 @@ export function DeckStage({
           in it runs, so there is no terminal to keep mounted. */}
       {shown.map((ws) => {
         const isActive = ws.id === activeId;
-        const board = isActive && onOpenTask !== null ? frontBoard : null;
 
         const view = viewByWs[ws.id];
         // ── The slice. ────────────────────────────────────────────────────
@@ -485,7 +487,7 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
-              task={paneTaskOf(board, pane.team)}
+              task={onOpenTask === null ? null : (paneTasks.get(pane.id) ?? null)}
               onOpenTask={(taskId) => onOpenTask?.(ws.id, taskId)}
               visible={place.visible}
               focused={place.focused}

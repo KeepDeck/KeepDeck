@@ -200,8 +200,7 @@ export function createApplicationController({
   const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
   const openTask = (wsId: string, taskId: string | null) => {
-    // Asked first: with no board to show the person stays where they are,
-    // and is shown the switch.
+    // Asked first, before the workspace changes under the person.
     if (ui?.tasksOffered() !== true) {
       ui?.openSettings("general");
       return;
