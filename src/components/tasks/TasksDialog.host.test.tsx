@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { ArtifactMetaRow } from "../../app/artifacts/registryRead";
+import { useBoardFolds } from "../../app/tasks/useBoardFolds";
+import { useDeck } from "../../app/useDeck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -93,6 +95,8 @@ describe("the Tasks dialog, on the host", () => {
     const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
     unmount = await renderInPage(d, function Dialog() {
       const [open, setOpen] = useState(taskId);
+      // Its folds are the deck's, as the app hands them.
+      const boardFolds = useBoardFolds(useDeck(d.runtime.deckStore), wsId);
       return createElement(TasksDialog, {
         tasks: d.runtime.tasks,
         workspace,
@@ -105,7 +109,7 @@ describe("the Tasks dialog, on the host", () => {
         onBack: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
         onOpenUrl: () => {},
-        boardFolds: { epics: [], onEpics: () => {}, groups: {}, onGroups: () => {} },
+        boardFolds,
       });
     });
   }
@@ -125,6 +129,8 @@ describe("the Tasks dialog, on the host", () => {
     act(() => groupHeading("Cancelled").click());
     await flush();
     expect(rowTitles()).toEqual(["Stuck on review", "Ready to go", "Dropped"]);
+    // The fold is the team's, in the workspace's view: what deck.json keeps.
+    expect(Object.values(d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.foldedGroups ?? {})).toEqual([["backlog", "done"]]);
   });
 
   it("a drag survives its row scrolling out of the window: the ghost stays, and the drop lands where it was let go", async () => {

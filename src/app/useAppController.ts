@@ -22,6 +22,7 @@ import { useStatsSessions } from "./useStatsSessions";
 import { teamHistory } from "../domain/usage/stats/teams";
 import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
+import { useBoardFolds } from "./tasks/useBoardFolds";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -76,11 +77,6 @@ import { useArchiveFlow } from "./useArchiveFlow";
 import { useTeamSuspendFlow } from "./useTeamSuspendFlow";
 import { deckPresence } from "../presentation/deckPresence";
 import { errorMessage } from "@keepdeck/plugin-api";
-
-/** No epic folded, no team's groups: one value each, so the dialog's sets are
- * not rebuilt each render. */
-const NO_FOLDED_EPICS: readonly string[] = [];
-const NO_FOLDED_GROUPS: Readonly<Record<string, readonly string[]>> = {};
 
 /** Shell/application wiring kept separate from the rendered app tree. */
 export function useAppController(runtime: AppRuntime) {
@@ -245,6 +241,7 @@ export function useAppController(runtime: AppRuntime) {
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
+  const boardFolds = useBoardFolds(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render
   // and for the notification probe alike. The z-order reasoning lives there.
   const windows = layering({
@@ -631,12 +628,7 @@ export function useAppController(runtime: AppRuntime) {
     stageTeamId: openTeam?.id ?? null,
     /** What is folded on the active workspace's board — its view's — and
      * its writes; the Tasks dialog folds through it. */
-    boardFolds: {
-      epics: activeView.foldedEpics ?? NO_FOLDED_EPICS,
-      onEpics: (uids: readonly string[]) => active && deck.setFoldedEpics(active.id, uids),
-      groups: activeView.foldedGroups ?? NO_FOLDED_GROUPS,
-      onGroups: (teamId: string, groups: readonly string[]) => active && deck.setFoldedGroups(active.id, teamId, groups),
-    },
+    boardFolds,
     focusTask: modal.focusTask,
     openStats: modal.openStats,
     closeStats: modal.closeStats,
