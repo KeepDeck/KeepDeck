@@ -116,6 +116,11 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(readStyles("tasks.css"), ".tasks__row .kd-tag")["line-height"]).toBe("calc(var(--tasks-row-line) - 2px)");
   });
 
+  it("a task's id never breaks in two, in a column that fits task-99999 — a row's and an epic's list's alike", () => {
+    const id = getComputedStyle(mount("tasks__row-id"));
+    expect([id.whiteSpace, id.minWidth]).toEqual(["nowrap", `${"task-99999".length}ch`]);
+  });
+
   it("a row's age stays on one line", () => {
     expect(getComputedStyle(mount("tasks__row-age")).whiteSpace).toBe("nowrap");
   });

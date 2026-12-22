@@ -392,9 +392,12 @@
   width: 30px;
 }
 
+/* One line, always: ten characters are `task-99999`, in the id's own
+   monospace; a longer id widens its column rather than breaking. */
 .tasks__row-id {
   flex: none;
-  width: 58px;
+  min-width: 10ch;
+  white-space: nowrap;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
