@@ -6,6 +6,7 @@
  * the rows are measured and the list stands there.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { headingAt } from "./listHeading";
 import type { RowWindow } from "./useRowWindow";
 
 export interface ListPlace {
@@ -82,9 +83,8 @@ export function useListPlace<T>(input: ListPlaceInput<T>): void {
 
 /** The key of the heading item `index` stands under, its own when it is one. */
 function groupOf<T>({ items, itemKey, heads }: ListPlaceInput<T>, index: number): string | null {
-  if (!heads) return null;
-  for (let at = index; at >= 0; at -= 1) if (heads(items[at])) return itemKey(items[at]);
-  return null;
+  const heading = heads ? headingAt(items, index, heads) : null;
+  return heading === null ? null : itemKey(heading);
 }
 
 function placeAt<T>(input: ListPlaceInput<T>, top: number): ListPlace | null {
