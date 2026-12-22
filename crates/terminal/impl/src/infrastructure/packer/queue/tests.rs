@@ -1,6 +1,13 @@
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
 use keepdeck_lifecycle_api::SessionId;
 
 use super::*;
+
+/// The longest a test waits for another thread.
+const WAIT: Duration = Duration::from_secs(5);
 
 fn sender(session: u64, generation: u64) -> Sender {
     Sender {
@@ -128,4 +135,72 @@ fn a_read_is_cancelled_alone_and_not_once_it_is_taken() {
             "end"
         ]
     );
+}
+
+/// A read whose key waits already, in the background or raised, is handed
+/// back: the first one waits on and is taken once.
+#[test]
+fn a_read_by_a_key_that_waits_is_handed_back_and_the_first_is_taken_once() {
+    let queue = among_others("first");
+    let again = queue.push_keyed(Priority::Visible, key(), "second");
+    assert_eq!(again, Err("second"), "the first in the background");
+    queue.promote(key());
+    let again = queue.push_keyed(Priority::Background, key(), "third");
+    assert_eq!(again, Err("third"), "the first raised");
+    queue.close();
+    let taken: Vec<String> = (0..7).map(|_| next(&queue)).collect();
+    assert_eq!(
+        taken,
+        [
+            "first",
+            "another session's",
+            "another opening's",
+            "another attempt",
+            "packing",
+            "last",
+            "end"
+        ]
+    );
+}
+
+/// Whether the worker comes to sleep on `queue`: told under its lock, so by
+/// then the worker waits to be woken.
+fn falls_asleep(queue: &Queue<&'static str>) -> bool {
+    let end = Instant::now() + WAIT;
+    while !lock(&queue.gate).sleeping {
+        if Instant::now() >= end {
+            return false;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
+#[test]
+fn work_with_a_key_or_none_wakes_the_worker_asleep_which_takes_it() {
+    for keyed in [false, true] {
+        let queue = Queue::new();
+        let (taken, heard) = mpsc::channel();
+        let (asleep, woken) = thread::scope(|scope| {
+            let queue = &queue;
+            scope.spawn(move || taken.send(next(queue)));
+            let asleep = falls_asleep(queue);
+            let woken = asleep.then(|| {
+                let queued = if keyed {
+                    queue.push_keyed(Priority::Background, key(), "work") == Ok(())
+                } else {
+                    queue.push(Priority::Background, "work")
+                };
+                (queued, heard.recv_timeout(WAIT))
+            });
+            // The scope waits for the worker to end. `close` wakes only one it
+            // holds to be asleep, so one left asleep by mistake is woken here.
+            lock(&queue.gate).closed = true;
+            queue.wake.notify_all();
+            (asleep, woken)
+        });
+        assert!(asleep, "keyed: {keyed}");
+        let work = Ok("work".to_string());
+        assert_eq!(woken, Some((true, work)), "keyed: {keyed}");
+    }
 }
