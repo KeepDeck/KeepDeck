@@ -4,6 +4,7 @@ use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{ExactStep, LineNo, Palette, Setup, VtEmulator};
 
 use super::*;
+use crate::domain::frame::shown::Painted;
 use crate::domain::jumps::Refusal;
 use crate::domain::layout::{CssRect, Measure, Placed, ViewTerminal};
 use crate::domain::pointer::{Action, Button, TextHit};
@@ -1218,6 +1219,28 @@ fn a_row_that_left_takes_the_jump_to_the_oldest_one_held() {
         panic!("a row that left is no refusal");
     };
     assert_eq!(line_of(at.position), Some((screen.first().0, 0.0)));
+}
+
+#[test]
+fn a_view_with_fewer_rows_below_its_top_than_it_shows_shows_the_newest() {
+    // Lines 0 to 8 and the empty one after them: one row from line 9 on.
+    let mut em = emulator(100);
+    print(&mut em, 0..9);
+    em.close_frame();
+    let tall = Grid { cols: 4, rows: 3 };
+    let mut views = measured(tall);
+    let draw = draw_of(&on(&mut views, laid(vec![(V, tall)])), V);
+    let screen = em.view_for_step(4);
+    let seat = seating::Seat {
+        seated: draw.seated(pinned(9, 0.0)),
+        stamp: views.stamp(&screen, em.wipes()),
+    };
+    let (whole, _) = views
+        .gather(&screen, &draw, &seat, em.wipes(), &Painted::default())
+        .expect("every row is in memory");
+    let lines: Vec<u64> = whole.rows.iter().map(|row| row.id().line.0).collect();
+    assert_eq!(lines, [7, 8, 9]);
+    assert!(whole.placement.bottom, "it stands at the bottom");
 }
 
 #[test]

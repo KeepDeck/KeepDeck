@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use keepdeck_lifecycle_api::SessionId;
-use keepdeck_vt::{Palette, Setup, VtEmulator};
+use keepdeck_vt::{Palette, RenderView, Setup, VtEmulator};
 
 use super::display::{Drawn, FrameSource};
-use super::frame::{build, Bar, CursorLook, Overlay, Viewport};
+use super::frame::area::{row_holding, Area, Corner};
+use super::frame::shown::{self, Outcome, Painted};
+use super::frame::{prepare, Bar, Built, CursorLook, Overlay, Shape, Viewport};
 use super::metrics::CellMetrics;
 use super::theme::{Rgba, TerminalTheme};
 use super::under::Moment;
@@ -53,6 +55,36 @@ pub const METRICS: Metrics = Metrics {
     scale: 2.0,
 };
 
+/// The frame a view `rows` rows tall shows of `screen` through `viewport`, its
+/// rows found and read as the app does it: all of them are to be there. A
+/// rectangle of `overlay` is laid when both its corners are on them.
+pub fn build_frame(
+    screen: &RenderView<'_>,
+    viewport: Viewport,
+    rows: usize,
+    theme: &TerminalTheme,
+    overlay: &Overlay<'_>,
+) -> Built {
+    let mut range = match shown::start(screen, viewport, rows) {
+        Outcome::Ready(range) => range,
+        missed => panic!("{viewport:?} in {rows} rows: {missed:?}"),
+    };
+    let whole = range
+        .read(screen, &Painted::default())
+        .expect("every row of the view");
+    let mut laid = overlay.highlights.iter();
+    let rect = laid.find(|highlight| highlight.shape == Shape::Rect);
+    let area = rect.and_then(|rect| {
+        let corner = |point| {
+            let row = row_holding(&whole.rows, point)?;
+            Some(Corner::of(point, row, screen.width()))
+        };
+        Some(Area::between(corner(rect.start)?, corner(rect.end)?))
+    });
+    let placement = whole.placement;
+    prepare(screen, placement, rows, &whole.rows, theme, overlay, area).finish(&[], theme)
+}
+
 /// The frame a view `cols` × `rows` draws of `em` through `viewport`.
 pub fn drawn(
     em: &mut VtEmulator,
@@ -84,8 +116,8 @@ pub fn drawn(
         preedit: None,
         bar: Bar::default(),
     };
-    let view = em.view_at(usize::from(cols));
-    let built = build(view, viewport, usize::from(rows), &theme, &overlay);
+    let view = em.view_for_step(usize::from(cols));
+    let built = build_frame(&view, viewport, usize::from(rows), &theme, &overlay);
     Drawn {
         frame: Arc::new(built.frame),
         source: FrameSource {

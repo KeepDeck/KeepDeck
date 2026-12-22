@@ -1,6 +1,6 @@
-//! The Frame: what one pane shows at one moment, the inputs [`build()`]
-//! makes one from, the rows a viewport shows ([`window()`]), and what a
-//! gliding Frame shows at a moment of its glide ([`glide_at()`]).
+//! The Frame: what one pane shows at one moment, the inputs `prepare` makes
+//! one from, the rows a viewport shows (`shown`), and what a gliding Frame
+//! shows at a moment of its glide ([`glide_at()`]).
 
 pub(crate) mod area;
 mod build;
@@ -9,7 +9,7 @@ mod glide;
 mod print;
 pub(crate) mod shown;
 
-pub use build::{build, locate, window, Built, Located};
+pub use build::{locate, Built, Located};
 pub(crate) use build::{prepare, Prepared};
 pub use glide::{glide_at, shown_at};
 pub use print::RowPrint;

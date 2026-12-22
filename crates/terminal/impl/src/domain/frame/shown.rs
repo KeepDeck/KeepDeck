@@ -46,17 +46,17 @@ pub(crate) struct Placement {
 /// The unclipped distances to either end of the motion. The lower part
 /// includes the seated top and the height of the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Plan {
-    pub(super) top: Option<RowId>,
-    pub(super) rows: usize,
-    pub(super) above: usize,
-    pub(super) from_top: usize,
+struct Plan {
+    top: Option<RowId>,
+    rows: usize,
+    above: usize,
+    from_top: usize,
     offset_px: f32,
     glide: Option<Glide>,
 }
 
 impl Plan {
-    pub(super) fn of(viewport: Viewport, rows: usize) -> Self {
+    fn of(viewport: Viewport, rows: usize) -> Self {
         let rows = rows.max(1);
         let (top, offset_px, glide) = match viewport {
             Viewport::Bottom => (None, 0.0, None),
@@ -108,7 +108,7 @@ impl Plan {
     }
 
     /// Only rows actually reached above the anchor contribute to o0.
-    pub(super) fn place(self, above: usize, count: usize) -> Placement {
+    fn place(self, above: usize, count: usize) -> Placement {
         let glide = self.glide.map(|mut glide| {
             glide.segment.o0 = above as f64 * glide.row_px + f64::from(self.offset_px);
             glide

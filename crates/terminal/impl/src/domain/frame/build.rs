@@ -8,17 +8,17 @@ use std::iter;
 use std::ops::Range;
 
 use keepdeck_vt::{
-    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, DisplayRow, RenderView, RowId,
+    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId,
     ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
-use super::area::{column, Area, Corner};
+use super::area::{column, Area};
 use super::contrast::readable;
-use super::shown::{Placement, Plan, RowSource};
+use super::shown::{Placement, RowSource};
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
-    Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle, Viewport,
+    Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle,
 };
 use crate::domain::theme::{Rgba, TerminalTheme};
 
@@ -31,43 +31,6 @@ use crate::domain::theme::{Rgba, TerminalTheme};
 pub struct Built {
     pub frame: Frame,
     pub caret: Option<Caret>,
-}
-
-/// The Frame `screen` shows through `viewport` in a view `rows` rows tall,
-/// in the screen's colours, with `overlay` laid over in `theme`'s. Its
-/// rows are known by the ids keepdeck-vt gives the screen's; its columns
-/// are the view's: the history laid out at the view's width, the screen cut
-/// to it (`RenderView::width`). The text composed is laid over the cells
-/// from the cursor on, and the cursor is drawn after it. The search's hits
-/// on the lines of the Frame's rows are laid first, the found text and the
-/// one the search stands on, under the overlay's own highlights. The thumb
-/// stands where the view does among the rows held ([`thumb_at`]).
-pub fn build(
-    screen: RenderView<'_>,
-    viewport: Viewport,
-    rows: usize,
-    theme: &TerminalTheme,
-    overlay: &Overlay<'_>,
-) -> Built {
-    let Indexed {
-        start,
-        end,
-        standing,
-    } = Indexed::of(&screen, viewport, rows);
-    let display: Vec<_> = screen
-        .rows(start..end)
-        .map(|row| {
-            RowSource::Read(DisplayRow {
-                id: row.id,
-                start: row.start,
-                end: row.end,
-                row: row.row,
-            })
-        })
-        .collect();
-    let marks = marks(overlay, |rect| area_on(&screen, rect));
-    prepare_range(&screen, standing, rows, &display, theme, overlay, marks)
-        .finish(&[], theme)
 }
 
 /// Owned painting data. The screen may be borrowed again to find hits
@@ -121,8 +84,14 @@ fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
     Some(point(first, first.start)..point(last, end))
 }
 
-/// Paint the display rows of a whole frame, standing at `placement`, its
-/// overlay's rectangle covering `area`. The history is counted for nothing.
+/// Paint the display rows of a whole frame, standing at `placement` in a view
+/// `rows` rows tall, in the screen's colours, with `overlay` laid over in
+/// `theme`'s, its rectangle covering `area`. The rows are known by the ids
+/// keepdeck-vt gives the screen's, and the columns are the view's
+/// (`RenderView::width`). The text composed is laid over the cells from the
+/// cursor on, and the cursor is drawn after it. The thumb stands where the
+/// view does among the rows held ([`thumb_at`]). The history is counted for
+/// nothing.
 pub(crate) fn prepare(
     screen: &RenderView<'_>,
     placement: Placement,
@@ -133,19 +102,6 @@ pub(crate) fn prepare(
     area: Option<Area>,
 ) -> Prepared {
     let standing = Standing::read(screen, display, placement, rows.max(1));
-    let marks = marks(overlay, |_| area.clone());
-    prepare_range(screen, standing, rows, display, theme, overlay, marks)
-}
-
-fn prepare_range(
-    screen: &RenderView<'_>,
-    standing: Standing,
-    rows: usize,
-    display: &[RowSource<'_>],
-    theme: &TerminalTheme,
-    overlay: &Overlay<'_>,
-    marks: Vec<Mark>,
-) -> Prepared {
     let bar = FrameBar {
         track_px: overlay.bar.track_px,
         thumb: thumb_at(
@@ -166,7 +122,7 @@ fn prepare_range(
     };
     Prepared {
         built: paint_rows(display, paint, theme, overlay),
-        marks,
+        marks: marks(overlay, area.as_ref()),
     }
 }
 
@@ -281,27 +237,6 @@ pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
     down * (1.0 - height)
 }
 
-/// The rows `viewport` shows of `screen` in a view `rows` rows tall: the id
-/// of the first, and how many — the rows [`build`] makes a Frame of, which
-/// the history keeps unpacked while they are shown (keepdeck-vt's `show`).
-pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowId, usize) {
-    let shown = Indexed::of(screen, viewport, rows);
-    let top = screen
-        .rows(shown.start..shown.start + 1)
-        .next()
-        .expect("a viewport shows the screen's first row or one above it")
-        .id;
-    (top, shown.end - shown.start)
-}
-
-/// The screen's rows a Frame shows, `rows[start..end]`, counted from the
-/// first held one, and how they stand.
-struct Indexed {
-    start: usize,
-    end: usize,
-    standing: Standing,
-}
-
 /// How far the first row of a Frame is drawn above the pane's top edge, and
 /// the glide its rows are held for. `extent` is where the first stands for
 /// the scrollbar alone, and may be an estimate: no row is found by it.
@@ -309,32 +244,6 @@ struct Standing {
     extent: ScrollExtent,
     offset_px: f32,
     glide: Option<FrameGlide>,
-}
-
-impl Indexed {
-    /// A view of `rows` (one at least): `Bottom` shows the newest held rows.
-    /// `At` shows as many from `top`, clamped to the rows held (a row no
-    /// longer held gives way to the next held one, and a top past the
-    /// newest rows' first is that one), and one more when it is drawn a part
-    /// of a row up and a row is held below; with none below there is nothing
-    /// to offset by. `Glide` holds the rows `At` would show wherever the
-    /// glide passes — from its seated place to where it stops, clamped to
-    /// the rows held — with the glide counted from the first of them.
-    fn of(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> Self {
-        let plan = Plan::of(viewport, rows);
-        let held = screen.held();
-        let bottom = held.saturating_sub(plan.rows);
-        let top = plan.top.map_or(bottom, |id| screen.index_of(id).min(bottom));
-        let start = top.saturating_sub(plan.above);
-        let end = top.saturating_add(plan.from_top).min(held);
-        let extent = ScrollExtent { above: start, held };
-        let placement = plan.place(top - start, end - start);
-        Self {
-            start,
-            end,
-            standing: Standing::placed(extent, placement),
-        }
-    }
 }
 
 impl Standing {
@@ -747,29 +656,16 @@ impl Mark {
     }
 }
 
-/// `overlay`'s runs, each rectangle with what `area` says it covers, left
-/// out when it says nothing.
-fn marks(overlay: &Overlay<'_>, area: impl Fn(&Highlight) -> Option<Area>) -> Vec<Mark> {
+/// `overlay`'s runs, its rectangle covering `area`, left out with none.
+fn marks(overlay: &Overlay<'_>, area: Option<&Area>) -> Vec<Mark> {
     let mark = |run: &Highlight| match run.shape {
         Shape::Linear => Some(Mark::linear(run)),
         Shape::Rect => Some(Mark {
             kind: run.kind,
-            bounds: Bounds::Rect(area(run)?),
+            bounds: Bounds::Rect(area?.clone()),
         }),
     };
     overlay.runs().filter_map(mark).collect()
-}
-
-/// What `rect` covers on a `screen` whose records are all in memory; none
-/// when a line of its corners is not held.
-fn area_on(screen: &RenderView<'_>, rect: &Highlight) -> Option<Area> {
-    let corner = |point: TextPoint| {
-        let row = screen
-            .row_holding(point.line, point.col)
-            .expect("a frame is built of a screen whose records are in memory")?;
-        Some(Corner::of(point, row, screen.width()))
-    };
-    Some(Area::between(corner(rect.start)?, corner(rect.end)?))
 }
 
 /// Each highlight as one span per frame row it covers, in its kind's colour
@@ -781,9 +677,9 @@ fn area_on(screen: &RenderView<'_>, rect: &Highlight) -> Option<Area> {
 ///   line shows the cells from its own start. The rows go in line order:
 ///   the first the run covers is found by halving them.
 /// - **Rect:** each point stands on the row of its line that holds its cell
-///   at the view's width ([`Corner`]); every row from the upper one to the
-///   lower one spans the same columns, from the left point's to the right
-///   one's ([`Area`]).
+///   at the view's width; every row from the upper one to the lower one
+///   spans the same columns, from the left point's to the right one's
+///   ([`Area`]).
 fn spans(
     highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
