@@ -618,7 +618,7 @@ export function useAppController(runtime: AppRuntime) {
      * feature is off, so the bar shows no way into a refusal. */
     openTasks: tasksDoors.open,
     /** A team's board, from its card's line; null with no door, as above. */
-    openTeamBoard: tasksDoors.openTeam,
+    openTeamBoard: tasksDoors.openTeamBoard,
     tasksTarget: modal.tasksTarget,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,

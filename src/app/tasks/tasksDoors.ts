@@ -27,7 +27,7 @@ export function tasksDoorsOf(
     /** The bar's and the menu's. */
     open: offered ? () => void router.openTasks() : null,
     /** A team card's line. */
-    openTeam: offered ? (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }) : null,
+    openTeamBoard: offered ? (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }) : null,
     /** The workspace a notification took the person from, by name. */
     back: back?.name ?? null,
     /** Tasks closed, that workspace on screen. */

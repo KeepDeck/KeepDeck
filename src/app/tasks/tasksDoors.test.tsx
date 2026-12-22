@@ -68,7 +68,7 @@ describe("the doors of Tasks", () => {
 
   it("offers none before the settings are in or while Tasks is off", () => {
     for (const settings of [null, DEFAULT_SETTINGS]) {
-      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeam: null });
+      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null });
       act(() => root?.unmount());
     }
   });
@@ -78,7 +78,7 @@ describe("the doors of Tasks", () => {
     act(() => present(now().doors.open, "the bar's door")());
     expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: null });
     act(() => now().router.closeTasks());
-    act(() => present(now().doors.openTeam, "the line's door")("ws-1", "team-2"));
+    act(() => present(now().doors.openTeamBoard, "the line's door")("ws-1", "team-2"));
     expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: { workspaceId: "ws-1", teamId: "team-2" } });
   });
 });
