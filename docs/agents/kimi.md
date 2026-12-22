@@ -235,9 +235,11 @@ modified. Verified live on 2.2.0.
   `config.toml`, taken as Kimi takes them: the `overrides` block over the
   row's own fields, `max_input_size` as the window when set, cut to
   `max_context_size`. The plugin's `src/models.ts` keeps that table,
-  refreshed with each limits read. Kimi before 2.6.0 also wrote
-  `llm.request`, naming the bare model id a call ran on; calls are booked
-  under it where it is written, else under the alias. Its `maxTokens` was the
+  refreshed with each limits read. A call on one of Kimi's own models
+  (`kimi-code/<id>`) is booked under that bare id. Kimi before 2.6.0 also
+  wrote `llm.request`, naming the bare model id a request went to; a call
+  under a name from the user's own config is booked under the last one's
+  model, or under the name itself when there is none. Its `maxTokens` was the
   request's output cap, never the window. Records with
   `usageScope: "session"` are compaction: they count toward cost but are not
   the context size.
