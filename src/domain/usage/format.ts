@@ -1,99 +1,14 @@
-import { PERIOD_MINUTES } from "@keepdeck/plugin-api";
-import {
-  windowExpired,
-  type AccountUsage,
-  type UsageWindow,
-} from "./usage";
-
 /**
- * Presentation rules for usage data — pure, time-injected. The chips stay
- * calm by default: color appears only at the thresholds below.
+ * How usage data reads — pure, time-injected.
  */
 
 export type UsageLevel = "ok" | "warn" | "critical";
-
-/** Account-window thresholds: amber at 60% used, red at 80. */
-export function limitLevel(usedPct: number): UsageLevel {
-  if (usedPct >= 80) return "critical";
-  if (usedPct >= 60) return "warn";
-  return "ok";
-}
 
 /** Context-window thresholds: amber at 75% (autocompact territory), red at 90. */
 export function contextLevel(usedPct: number): UsageLevel {
   if (usedPct >= 90) return "critical";
   if (usedPct >= 75) return "warn";
   return "ok";
-}
-
-/** Account-wide windows for the CHIP: scoped windows stay in the panel,
- * shortest window first, at most `max` — the chip is a glance, not a
- * report. Product rules, so they live (and are tested) here, not in the
- * component. */
-export function chipWindows(account: AccountUsage, max = 2): UsageWindow[] {
-  if (account.kind !== "reported") return [];
-  return [...account.windows]
-    .filter((w) => w.scope === undefined)
-    .sort((a, b) => byWindowMinutes(a, b))
-    .slice(0, max);
-}
-
-/** The chip's windows folded to the one closest to its limit — what a
- * single glance (the top-bar ring) has to say. A window that has already
- * reset is not a limit any more: its last reading is history, so the live
- * windows are ranked, and only when every window has reset does the ring
- * fall back to them. A tie keeps the shorter window, the one that resets
- * sooner. */
-export function tightestWindow(account: AccountUsage, now: number): UsageWindow | null {
-  const windows = chipWindows(account);
-  const live = windows.filter((w) => !windowExpired(w, now));
-  return (live.length > 0 ? live : windows).reduce<UsageWindow | null>(
-    (tightest, w) => (tightest === null || w.usedPct > tightest.usedPct ? w : tightest),
-    null,
-  );
-}
-
-/** Shortest window first; duration-less windows last, as EQUALS — spelled
- * out, because `Infinity - Infinity` is NaN and the old subtraction only
- * kept insertion order by a SortCompare footnote (NaN coerces to +0). */
-function byWindowMinutes(a: UsageWindow, b: UsageWindow): number {
-  const left = a.windowMinutes ?? Infinity;
-  const right = b.windowMinutes ?? Infinity;
-  if (left === right) return 0;
-  return left - right;
-}
-
-/** Every window for the PANEL, scoped ones after account-wide. */
-export function panelWindows(account: AccountUsage): UsageWindow[] {
-  if (account.kind !== "reported") return [];
-  return [...account.windows].sort(
-    (a, b) =>
-      Number(a.scope !== undefined) - Number(b.scope !== undefined) ||
-      byWindowMinutes(a, b),
-  );
-}
-
-/** The label a window earns from its LENGTH — never from field position
- * (codex plans disagree about which window is primary). Unknown lengths
- * fall back to the scope name, else "plan" — the safety net for a window
- * whose duration no source reports. The chip abbreviates ("wk"/"mo"), the
- * panel has room to spell the word out ("week"/"month"). */
-export function windowLabel(
-  window: Pick<UsageWindow, "windowMinutes" | "scope">,
-  form: "short" | "long" = "short",
-): string {
-  switch (window.windowMinutes) {
-    case PERIOD_MINUTES.fiveHours:
-      return "5h";
-    case PERIOD_MINUTES.day:
-      return "day";
-    case PERIOD_MINUTES.week:
-      return form === "long" ? "week" : "wk";
-    case PERIOD_MINUTES.month:
-      return form === "long" ? "month" : "mo";
-    default:
-      return window.scope ?? "plan";
-  }
 }
 
 /** "2h 10m" / "45m" — the short countdown a chip tooltip carries; minutes
@@ -126,58 +41,10 @@ export function formatPct(usedPct: number, display: "used" | "left"): string {
   return display === "left" ? `${100 - pct}% left` : `${pct}%`;
 }
 
-/** How long a report stays trustworthy without a successor. Push data does
- * not age like polled data — windows only move when the account is USED —
- * but a reset passing (see `windowExpired`) or a very old report deserve a
- * visual demotion rather than confident color. */
-export const USAGE_STALE_AFTER_MS = 30 * 60 * 1000;
-
-export function usageStale(reportedAt: number, now: number): boolean {
-  return now - reportedAt > USAGE_STALE_AFTER_MS;
-}
-
-/** The threshold color a window may WEAR — null means none: an expired
- * window's percentage describes the previous window, so it never carries
- * confident color, and an ok-level window stays calm. THE one home of the
- * expired-suppression rule; every surface (chip value, fill bar, provider
- * card) asks here instead of re-deriving it. */
-export function windowLevel(
-  window: UsageWindow,
-  now: number,
-): Exclude<UsageLevel, "ok"> | null {
-  if (windowExpired(window, now)) return null;
-  const level = limitLevel(window.usedPct);
-  return level === "ok" ? null : level;
-}
-
-/** The caption under a window's percentage — the full window-kind semantics
- * in ONE place (its label sibling is [`windowLabel`]): a live countdown, a
- * rolling window whose reset the CLI didn't share, or a clockless plan BALANCE
- * (spent and topped up, never reset). An EXPIRED window
- * splits by surface, and both answers are deliberate: the chip popover
- * ("short") stays EMPTY — the dimmed percentage reads as stale and the extra
- * note was noise (field decision) — while the Stats card ("long") spells the
- * state out, because the gray bar alone read as a bug even to the tool's
- * author. */
-export function windowResetCaption(
-  window: UsageWindow,
-  now: number,
-  form: "short" | "long" = "short",
-): string {
-  if (windowExpired(window, now)) {
-    // Short and unqualified: WHY the number is stale belongs to the card,
-    // said once above its windows, not repeated under each of them.
-    return form === "long" ? "reset passed" : "";
-  }
-  const countdown = formatCountdown(window.resetsAt, now);
-  if (countdown) return `resets in ${countdown}`;
-  return window.windowMinutes !== null ? "reset unknown" : "plan allowance";
-}
-
-/** "now" / "3m ago" / "2h ago" — the popover's "Updated …" line. */
-/** THE relative-age formatter — the usage chips/tables and the
- * notification bell's tooltip are the two surfaces a user compares when
- * asking "when did this happen", so they share one set of thresholds.
+/** "now" / "3m ago" / "2h ago" — THE relative-age formatter: the usage
+ * chips/tables and the notification bell's tooltip are the two surfaces a
+ * user compares when asking "when did this happen", so they share one set of
+ * thresholds.
  * The thresholds and flooring never fork. */
 export function formatAge(
   reportedAt: number,

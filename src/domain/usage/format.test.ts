@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  chipWindows,
   contextLevel,
   modelLabel,
   formatAge,
@@ -13,115 +12,14 @@ import {
   formatTimestamp,
   formatTokens,
   formatUsd,
-  limitLevel,
-  panelWindows,
-  tightestWindow,
-  usageStale,
-  windowLabel,
-  windowLevel,
-  windowResetCaption,
 } from "./format";
-import type { AccountUsage, UsageWindow } from "./usage";
 import { inZone } from "./time.testSupport";
 
-const account = (windows: UsageWindow[]): AccountUsage => ({
-  kind: "reported",
-  windows,
-  reportedAt: 0,
-  sourcePaneId: "",
-});
-
-const FIVE_H = { usedPct: 10, resetsAt: null, windowMinutes: 300 };
-const WEEKLY = { usedPct: 20, resetsAt: null, windowMinutes: 10_080 };
-const PLAN = { usedPct: 30, resetsAt: null, windowMinutes: null };
-const QUOTA = { usedPct: 40, resetsAt: null, windowMinutes: null, scope: "quota" };
-
-describe("chipWindows / panelWindows", () => {
-  it("gives the chip up to two account-wide windows, shortest first", () => {
-    expect(chipWindows(account([QUOTA, PLAN, WEEKLY, FIVE_H]))).toEqual([
-      FIVE_H,
-      WEEKLY,
-    ]);
-    expect(chipWindows(account([PLAN]))).toEqual([PLAN]);
-  });
-
-  it("gives the panel everything, scoped windows last", () => {
-    expect(panelWindows(account([QUOTA, WEEKLY, FIVE_H]))).toEqual([
-      FIVE_H,
-      WEEKLY,
-      QUOTA,
-    ]);
-  });
-
-  it("yields nothing for a non-reported account", () => {
-    const unavailable: AccountUsage = {
-      kind: "unavailable",
-      reason: "api-key",
-      reportedAt: 0,
-    };
-    expect(chipWindows(unavailable)).toEqual([]);
-    expect(panelWindows(unavailable)).toEqual([]);
-  });
-});
-
-describe("tightestWindow", () => {
-  it("picks the chip window closest to its limit, ignoring scoped windows", () => {
-    expect(tightestWindow(account([FIVE_H, WEEKLY, QUOTA]), 0)).toBe(WEEKLY);
-    expect(tightestWindow(account([{ ...FIVE_H, usedPct: 70 }, WEEKLY]), 0)?.usedPct).toBe(70);
-  });
-
-  it("keeps the shorter window on a tie, and has nothing to say without a report", () => {
-    const tie = { ...WEEKLY, usedPct: 10 };
-    expect(tightestWindow(account([FIVE_H, tie]), 0)).toBe(FIVE_H);
-    const unavailable: AccountUsage = { kind: "unavailable", reason: "api-key", reportedAt: 0 };
-    expect(tightestWindow(unavailable, 0)).toBeNull();
-  });
-
-  it("ranks only the live windows: one that has reset is history, not a limit", () => {
-    // 5h at 97% has already reset; the week at 85% is live — the ring must
-    // show the week, in its warning colour, not a reading that is over.
-    const reset = { ...FIVE_H, usedPct: 97, resetsAt: 1_000 };
-    const live = { ...WEEKLY, usedPct: 85, resetsAt: 9_000 };
-    expect(tightestWindow(account([reset, live]), 2_000)).toBe(live);
-    // Before the reset, the 5h window is the tighter one.
-    expect(tightestWindow(account([reset, live]), 500)).toBe(reset);
-    // Every window reset: the last readings are all there is to show.
-    const oldWeek = { ...live, resetsAt: 1_500 };
-    expect(tightestWindow(account([reset, oldWeek]), 2_000)).toBe(reset);
-  });
-});
-
-describe("levels", () => {
-  it("account windows go amber at 60 and red at 80", () => {
-    expect(limitLevel(59.9)).toBe("ok");
-    expect(limitLevel(60)).toBe("warn");
-    expect(limitLevel(79.9)).toBe("warn");
-    expect(limitLevel(80)).toBe("critical");
-  });
-
-  it("context goes amber at 75 and red at 90", () => {
+describe("contextLevel", () => {
+  it("goes amber at 75 and red at 90", () => {
     expect(contextLevel(74)).toBe("ok");
     expect(contextLevel(75)).toBe("warn");
     expect(contextLevel(90)).toBe("critical");
-  });
-});
-
-describe("windowLabel", () => {
-  it("labels by length, falling back to scope", () => {
-    expect(windowLabel({ windowMinutes: 300 })).toBe("5h");
-    expect(windowLabel({ windowMinutes: 1440 })).toBe("day");
-    expect(windowLabel({ windowMinutes: 10_080 })).toBe("wk");
-    expect(windowLabel({ windowMinutes: 43_200 })).toBe("mo");
-    expect(
-      windowLabel({ windowMinutes: 10_080 }, "long"),
-    ).toBe("week");
-    expect(
-      windowLabel({ windowMinutes: 43_200 }, "long"),
-    ).toBe("month");
-    expect(
-      windowLabel({ windowMinutes: null, scope: "seven_day_fable" }),
-    ).toBe("seven_day_fable");
-    expect(windowLabel({ windowMinutes: null })).toBe("plan");
   });
 });
 
@@ -165,60 +63,8 @@ describe("formatPct", () => {
   });
 });
 
-describe("windowLevel", () => {
+describe("formatAge", () => {
   const NOW = 1_000_000_000_000;
-  it("grants threshold color only to live windows past the thresholds", () => {
-    expect(windowLevel({ usedPct: 59, resetsAt: null, windowMinutes: 300 }, NOW)).toBeNull();
-    expect(windowLevel({ usedPct: 65, resetsAt: null, windowMinutes: 300 }, NOW)).toBe("warn");
-    expect(windowLevel({ usedPct: 90, resetsAt: null, windowMinutes: 300 }, NOW)).toBe("critical");
-    // An expired window's % describes the PREVIOUS window: never colored.
-    expect(
-      windowLevel({ usedPct: 90, resetsAt: NOW - 1, windowMinutes: 300 }, NOW),
-    ).toBeNull();
-  });
-});
-
-describe("windowResetCaption", () => {
-  const NOW = 1_000_000_000_000;
-  it("splits the expired caption by surface, both on purpose", () => {
-    const expired = { usedPct: 1, resetsAt: NOW - 1, windowMinutes: 300 };
-    expect(windowResetCaption(expired, NOW)).toBe(""); // popover stays quiet
-    // Just the fact. WHY the percentage is stale is the card's to say, once
-    // above its windows — repeated under each of them it turned a card with
-    // nothing to report into several grey lines about the same absence.
-    expect(windowResetCaption(expired, NOW, "long")).toBe("reset passed");
-  });
-
-  it("covers all four window kinds", () => {
-    // An expired window has no caption — the dimmed % already reads as stale.
-    expect(
-      windowResetCaption({ usedPct: 1, resetsAt: NOW - 1, windowMinutes: 300 }, NOW),
-    ).toBe("");
-    expect(
-      windowResetCaption(
-        { usedPct: 1, resetsAt: NOW + 130 * 60_000, windowMinutes: 300 },
-        NOW,
-      ),
-    ).toBe("resets in 2h 10m");
-    expect(
-      windowResetCaption({ usedPct: 1, resetsAt: null, windowMinutes: 300 }, NOW),
-    ).toBe("reset unknown");
-    expect(
-      windowResetCaption(
-        { usedPct: 1, resetsAt: null, windowMinutes: null, scope: "quota" },
-        NOW,
-      ),
-    ).toBe("plan allowance");
-  });
-});
-
-describe("staleness and age", () => {
-  const NOW = 1_000_000_000_000;
-  it("demotes reports after the stale threshold", () => {
-    expect(usageStale(NOW - 29 * 60_000, NOW)).toBe(false);
-    expect(usageStale(NOW - 31 * 60_000, NOW)).toBe(true);
-  });
-
   it("formats coarse ages", () => {
     expect(formatAge(NOW - 5000, NOW)).toBe("now");
     expect(formatAge(NOW - 3 * 60_000, NOW)).toBe("3m ago");

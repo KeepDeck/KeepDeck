@@ -103,11 +103,13 @@ export const PERIOD_MINUTES = {
 } as const;
 
 /**
- * Where a window lies — the contract's one definition of it, read by the
- * host to place a window on the calendar and open to every plugin: from the
- * start the plugin stated, else its length back from the reset. None without
- * a reset, without a start or a length, or when the start is not before the
- * reset — a window of no time has nowhere to be drawn.
+ * Where a window lies — the contract's definition of it: from the start the
+ * plugin stated, else its length back from the reset. None without a reset,
+ * without a start or a length, or when the start is not before the reset — a
+ * window of no time has nowhere to be drawn.
+ *
+ * @deprecated The host places the windows itself and calls it no more. It
+ * stays for plugins built against it.
  */
 export function windowBounds(
   window: Pick<UsageWindow, "resetsAt" | "startsAt" | "windowMinutes">,

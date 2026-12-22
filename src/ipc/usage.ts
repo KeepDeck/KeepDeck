@@ -115,14 +115,3 @@ export function readStoreCold(
 ): Promise<ColdRead | null> {
   return invoke("usage_read_store_cold", { path, watches });
 }
-
-/** The persisted usage snapshot (last-known account windows), or null on
- * first run. Schema belongs to `src/domain/usage` (the deck.json rule). */
-export function loadUsageCache(): Promise<string | null> {
-  return invoke("usage_cache_load");
-}
-
-/** Persist the usage snapshot (already serialized by the domain). */
-export function saveUsageCache(json: string): Promise<void> {
-  return invoke("usage_cache_save", { json });
-}
