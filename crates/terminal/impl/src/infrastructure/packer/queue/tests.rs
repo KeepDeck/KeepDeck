@@ -54,3 +54,38 @@ fn no_opening_is_taken_once_the_queue_is_closed() {
     queue.open_session(sender(1, 1));
     assert_eq!(next(&queue), "end");
 }
+
+/// A read raised goes behind the visible work that waits by then, and raised
+/// again it stays there, ahead of what came after it. The background work it
+/// leaves keeps its order.
+#[test]
+fn a_read_raised_twice_goes_behind_the_visible_work_of_the_first_time() {
+    let queue = Queue::new();
+    let raised = (sender(1, 1), AttemptId(2));
+    for (key, read) in [
+        ((sender(2, 1), AttemptId(2)), "another session's"),
+        ((sender(1, 1), AttemptId(1)), "another attempt"),
+        (raised, "raised"),
+    ] {
+        assert_eq!(queue.push_keyed(Priority::Background, key, read), Ok(()));
+    }
+    assert!(queue.push(Priority::Background, "packing"));
+    assert!(queue.push(Priority::Visible, "visible before"));
+    queue.promote(raised);
+    assert!(queue.push(Priority::Visible, "visible after"));
+    queue.promote(raised);
+    queue.close();
+    let taken: Vec<String> = (0..7).map(|_| next(&queue)).collect();
+    assert_eq!(
+        taken,
+        [
+            "visible before",
+            "raised",
+            "visible after",
+            "another session's",
+            "another attempt",
+            "packing",
+            "end"
+        ]
+    );
+}
