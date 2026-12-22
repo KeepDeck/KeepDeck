@@ -398,7 +398,7 @@
    and stay in their own box, never under the sign beside them. */
 .tasks__row-labels {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 100000 auto;
   gap: 10px;
   min-width: 0;
   overflow: hidden;
@@ -442,12 +442,11 @@
   height: 18px;
 }
 
-
+/* Who has it, on one line (.kd-one-line). It gives way only once the
+   labels have given all they had: their shrink is 100000 to its 1, so
+   while they still stand it loses less than a drawn fraction of a pixel. */
 .tasks__row-who {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  white-space: nowrap;
+  flex: 0 1 auto;
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
 }
@@ -888,6 +887,11 @@
 .tasks__epic-task .status-ring-box {
   align-items: center;
   height: 18px;
+}
+
+/* In the card's narrow list a long address leaves the title its words. */
+.tasks__epic-task .tasks__row-who {
+  max-width: 33%;
 }
 
 .tasks__epic-task--done .tasks__row-title {

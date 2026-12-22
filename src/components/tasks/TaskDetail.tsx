@@ -379,7 +379,9 @@ export function TaskDetail({
                       <span className="tasks__row-title" dir="auto">
                         {task.title}
                       </span>
-                      <span className="tasks__row-who">{task.assignee}</span>
+                      <span className="tasks__row-who kd-one-line" title={task.assignee}>
+                        {task.assignee}
+                      </span>
                     </button>
                   ))}
                   <div className="tasks__epic-add">

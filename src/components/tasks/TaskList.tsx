@@ -278,7 +278,9 @@ export function TaskRowLine({
           {line.epic.count}
         </span>
       )}
-      <span className="tasks__row-who">{line.assignee}</span>
+      <span className="tasks__row-who kd-one-line" title={line.assignee}>
+        {line.assignee}
+      </span>
       <span className="tasks__row-age">{line.age}</span>
     </>
   );

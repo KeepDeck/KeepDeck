@@ -121,15 +121,15 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(css, ".tasks")["--tasks-row-open"]).toBe("min(450px, 100% - 420px)");
     expect(ruleBody(css, ".tasks__row-open")["min-width"]).toBe("var(--tasks-row-open)");
     // Every box down to the label's words shrinks (they are .kd-one-line).
-    for (const rule of [".tasks__row-labels", ".tasks__row-label"]) {
+    for (const [rule, shrinks] of [[".tasks__row-labels", "0 100000 auto"], [".tasks__row-label", "0 1 auto"]]) {
       const { flex, "min-width": min } = ruleBody(css, rule);
-      expect([flex, min], rule).toEqual(["0 1 auto", "0"]);
+      expect([flex, min], rule).toEqual([shrinks, "0"]);
     }
     expect(ruleBody(css, ".tasks__row-labels").overflow).toBe("hidden");
-    // What holds the task and who has it stand whole, on one line.
+    // What holds the task stands whole; who has it gives way after the labels.
     expect(ruleBody(css, ".tasks__row-control").flex).toBe("none");
-    const who = ruleBody(css, ".tasks__row-who");
-    expect([who.flex, who["white-space"]]).toEqual(["none", "nowrap"]);
+    expect(ruleBody(css, ".tasks__row-who").flex).toBe("0 1 auto");
+    expect(ruleBody(css, ".tasks__epic-task .tasks__row-who")["max-width"]).toBe("33%");
   });
 
   it("a tag of the open task is never wider than its row, and its words wrap to the two lines they are given", () => {
