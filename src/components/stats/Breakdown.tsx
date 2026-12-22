@@ -97,7 +97,7 @@ export function Breakdown({
             // The group whose sessions are here, not the one clicked: they
             // come with the next answer, and nothing folds before them.
             easeKey={view.opened}
-            sticky={{
+            sticky={[{
               className: "stats__bd-pinned",
               height: BREAKDOWN_ROW_ESTIMATE_PX,
               heads: isBreakdownGroup,
@@ -105,7 +105,7 @@ export function Breakdown({
                 const group = openGroupOf(view.rows, first);
                 return group && <Row row={group} pinned onToggle={() => selectOpened(group.toggle)} held={held} onReveal={reveal} />;
               },
-            }}
+            }]}
             render={row}
           />
         </div>

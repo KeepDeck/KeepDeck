@@ -25,9 +25,10 @@ export interface RowWindowInput<Row> {
   estimate: number | ((row: Row) => number);
   /** The scroll container: the list itself, or the panel around it. */
   scrollRef: RefObject<HTMLElement | null>;
-  /** Room at the top a layer covers (a pinned heading): a row revealed
-   * upward stops below it, not under it. */
-  coveredTop?: number;
+  /** Room at the top layers cover over row `index` (its pinned headings),
+   * by the rows' heights so far: revealed upward, it stops below them, not
+   * under. */
+  coveredTop?: (index: number, heightOf: (index: number) => number) => number;
   /** The row the person's own change of `rows` happened at, held in place
    * (`useRowAnchoring`'s `holdKey`). */
   holdKey?: string | null;
@@ -111,7 +112,7 @@ const writeScroll: VirtualizerOptions<HTMLElement, HTMLElement>["scrollToFn"] = 
  *
  * Measured, not assumed: `estimate` places the first paint and the
  * scrollbar; each mounted row reports its real box, and the offsets
- * settle. The first fully visible row is anchored by KEY, so rows landing
+ * settle. The row read (`pickAnchor`) is anchored by KEY, so rows landing
  * above it (a page, a publish, a status tick) do not slide it away —
  * `useRowAnchoring`. A row scrolled out of the window is UNMOUNTED;
  * what a consumer does about focus inside it is the consumer's policy.
@@ -121,11 +122,14 @@ export function useRowWindow<Row>({
   keyOf,
   estimate,
   scrollRef,
-  coveredTop = 0,
+  coveredTop,
   holdKey = null,
   holdWalk,
   onShift,
 }: RowWindowInput<Row>): RowWindow {
+  // Of the row revealed last: a reveal is corrected as rows are measured,
+  // over the renders after it.
+  const covered = useRef(0);
   /** The scroll in progress, none at rest: how many rows are kept spare
    * (`spareRows.ts`). Read as the window is drawn — the virtualizer draws it
    * again for every row that comes into reach, and once a scroll stops. */
@@ -147,7 +151,7 @@ export function useRowWindow<Row>({
         heard(offset, isScrolling);
       }),
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
-    scrollPaddingStart: coveredTop,
+    scrollPaddingStart: covered.current,
     scrollToFn: (heard, options, instance) => {
       writeScroll(heard, options, instance);
       movedItself();
@@ -172,8 +176,14 @@ export function useRowWindow<Row>({
     // The instance is stable for the mount, so the callback is too.
     [virtualizer],
   );
+  const latestCovered = useRef(coveredTop);
+  latestCovered.current = coveredTop;
   const reveal = useCallback(
-    (index: number, at?: "start") => virtualizer.scrollToIndex(index, { align: at ?? "auto" }),
+    (index: number, at?: "start") => {
+      covered.current = latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0;
+      virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
+      virtualizer.scrollToIndex(index, { align: at ?? "auto" });
+    },
     // The instance is stable for the mount, so the callback is too.
     [virtualizer],
   );

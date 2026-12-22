@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLD_MOTION_MS } from "./useFoldMotion";
+import { headingAt } from "./listHeading";
 import { VirtualList } from "./VirtualList";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -305,7 +306,7 @@ describe("VirtualList", () => {
               render: (item) => createElement("span", { className: "row" }, item),
               className: "list",
               revealKey,
-              sticky: { className: "pinned", height: 30, render: () => "pinned", heads: () => false },
+              sticky: [{ className: "pinned", height: 30, render: () => "pinned", heads: () => false }],
             }),
           ),
         );
@@ -908,7 +909,7 @@ describe("VirtualList as a grouped list", () => {
           estimate: H,
           render: (g) => createElement("span", { className: g.head ? "head" : "row" }, g.key),
           className: "list",
-          sticky: {
+          sticky: [{
             className: "pinned",
             height: H,
             render: (first) => {
@@ -916,7 +917,7 @@ describe("VirtualList as a grouped list", () => {
               return null;
             },
             heads: (g) => g.head,
-          },
+          }],
         }),
       ),
     );
@@ -1297,5 +1298,105 @@ describe("VirtualList as a grouped list", () => {
       await playedOut();
       expect(top("g13r7")).toBe(before);
     });
+  });
+});
+
+describe("VirtualList with headings of two levels", () => {
+  // Every item 20 tall, a 200 window. Each group: a loose row, then two
+  // works of twenty rows.
+  const H = 20;
+  const items = Array.from({ length: 6 }, (_, g) => [
+    `group ${g}`,
+    `loose ${g}`,
+    ...["a", "b"].flatMap((w) => [`work ${g}${w}`, ...Array.from({ length: 20 }, (_, r) => `row ${g}${w}${r}`)]),
+  ]).flat();
+  const isGroup = (item: string) => item.startsWith("group");
+  const isWork = (item: string) => item.startsWith("work");
+  /** Where the item starts, in pixels. */
+  const at = (item: string) => items.indexOf(item) * H;
+  let root: Root;
+  let host: HTMLElement;
+  let restore: () => void = () => {};
+
+  beforeEach(() => {
+    installResizeObserver();
+    document.body.innerHTML = "<div id='host'></div>";
+    host = present(document.getElementById("host"), "the #host element");
+    root = createRoot(host);
+    restore = pinListViewport("list", 200, 300, H);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    restore();
+  });
+
+  const render = (revealKey: string | null = null) =>
+    act(() =>
+      root.render(
+        createElement(VirtualList<string>, {
+          items,
+          revealKey,
+          itemKey: (item) => item,
+          estimate: H,
+          render: (item) => createElement("span", null, item),
+          className: "list",
+          sticky: [
+            { className: "outer", height: H, heads: isGroup, render: (first) => headingAt(items, first, isGroup) },
+            {
+              className: "inner",
+              heads: isWork,
+              render: (first) => {
+                const heading = headingAt(items, first, (item) => isGroup(item) || isWork(item));
+                return heading !== null && isWork(heading) ? heading : null;
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  const list = () => present(host.querySelector<HTMLElement>(".list"), "the .list element");
+  const layer = (name: string) => present(host.querySelector<HTMLElement>(`.${name}`), name);
+  const pinned = () => [layer("outer").textContent, layer("inner").textContent];
+  const scrollTo = async (px: number) => {
+    await act(async () => {
+      list().scrollTop = px;
+      list().dispatchEvent(new Event("scroll"));
+    });
+  };
+
+  it("pins each level's heading, the inner by the row right under the outer one", async () => {
+    render();
+    expect(pinned()).toEqual(["group 0", ""]);
+    await scrollTo(at("work 1a") - H - 1);
+    expect(pinned()).toEqual(["group 1", ""]);
+    await scrollTo(at("work 1a") - H + 1);
+    expect(pinned()).toEqual(["group 1", "work 1a"]);
+    await scrollTo(at("work 1b") + 3 * H);
+    expect(pinned()).toEqual(["group 1", "work 1b"]);
+  });
+
+  it("lets the next work push the inner heading out, and the next group too, from under the outer one", async () => {
+    render();
+    for (const next of ["work 1b", "group 2"]) {
+      // It reaches the inner heading's foot, two headings down.
+      await scrollTo(at(next) - 2 * H);
+      expect([layer("inner").style.transform, layer("outer").style.transform]).toEqual(["", ""]);
+      await scrollTo(at(next) - 2 * H + 7);
+      expect([layer("inner").style.transform, layer("outer").style.transform]).toEqual(["translateY(-7px)", ""]);
+    }
+    expect(Number(layer("outer").style.zIndex)).toBeGreaterThan(Number(layer("inner").style.zIndex));
+    // Then the group's heading pushes the outer one, with none under it.
+    await scrollTo(at("group 2") - H + 7);
+    expect(pinned()).toEqual(["group 1", ""]);
+    expect(layer("outer").style.transform).toBe("translateY(-7px)");
+  });
+
+  it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    render("row 2a4");
+    expect(list().scrollTop).toBe(at("row 2a4") - 2 * H);
+    render("loose 1");
+    expect(list().scrollTop).toBe(at("loose 1") - H);
   });
 });

@@ -46,7 +46,7 @@ const render = (items: readonly string[], { goTo = null, revealKey, tells = true
         estimate: ESTIMATE,
         render: (item) => createElement("span", { className: "row" }, item),
         className: "list",
-        sticky: { className: "pinned", height: 0, render: () => null, heads: (item) => item.startsWith("head") },
+        sticky: [{ className: "pinned", height: 0, render: () => null, heads: (item) => item.startsWith("head") }],
         goTo,
         revealKey,
         ...(tells && { onPlace: (place: ListPlace) => void (told = place) }),

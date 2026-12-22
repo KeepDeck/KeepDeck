@@ -6,7 +6,8 @@ import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pin
 import { useFoldMotion } from "./useFoldMotion";
 import { useFocusHandoff } from "./useFocusHandoff";
 import { useListPlace, type ListPlace } from "./useListPlace";
-import { usePinnedHeading } from "./usePinnedHeading";
+import { headingIndexAt } from "./listHeading";
+import { usePinnedHeadings } from "./usePinnedHeadings";
 import { useRowWindow } from "./useRowWindow";
 
 /** The elements a consumer's list is made of, when the defaults (plain
@@ -19,6 +20,18 @@ export interface VirtualListMarkup {
    * measures. Its class is the consumer's: padding inside it is part of
    * the measured height, a margin would not be. */
   item?: { as?: "div" | "li"; className?: string };
+}
+
+/** One level of a grouped list's headings, pinned over its top edge. */
+export interface StickyLevel<T> {
+  className: string;
+  /** The room it covers, its heading's real height. Absent, for a heading
+   * that wraps: as tall as it is. */
+  height?: number;
+  /** The heading drawn for the first row in view; null for none. */
+  render: (firstVisibleIndex: number) => ReactNode;
+  /** Which items start a group of this level. */
+  heads: (item: T) => boolean;
 }
 
 export interface VirtualListProps<T> extends VirtualListMarkup {
@@ -69,22 +82,15 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * measured, or the person scrolls. A new object is a new ask. */
   goTo?: ListPlace | null;
   onItemFocused?: () => void;
-  /** A heading pinned over the list's top edge, drawn from the first row
-   * in view — a grouped list's "which group am I in". Items are placed
-   * absolutely, so CSS `position: sticky` cannot reach one of them; this
-   * is the one sticky layer, over every item, taking no room of its own.
-   * Return null for no heading. `height` is the room it covers — a row
-   * revealed upward stops below it — and the distance the next group's
-   * heading pushes it out over, so it is the heading's real height. `heads`
-   * says which items start a group: the next one, reaching the top, pushes
-   * the pinned heading out ahead of it (`pinnedFrame`) instead of sliding
-   * under it. */
-  sticky?: {
-    className: string;
-    height: number;
-    render: (firstVisibleIndex: number) => ReactNode;
-    heads: (item: T) => boolean;
-  };
+  /** Headings pinned over the list's top edge, drawn from the first row
+   * in view — a grouped list's "which group am I in" — the outermost level
+   * first, each next one right under it. As many levels for the list's
+   * life. Items are placed absolutely, so CSS `position: sticky` cannot
+   * reach one of them; this is the one sticky layer, over every item, taking
+   * no room of its own. A row revealed upward stops below them, and the next
+   * heading of a level, or of one outside it, reaching its place pushes it
+   * out ahead of it (`pinnedFrame`) instead of sliding under it. */
+  sticky?: readonly StickyLevel<T>[];
   /** The consumer's token for a change the person made (a fold): when it
    * changes with the items, that change is played out as a fold
    * (`useFoldMotion`), and the item it happened after (the heading folded)
@@ -132,6 +138,8 @@ function useChangeMarks<T>(items: readonly T[], itemKey: (item: T) => string, ea
   return track.current.marks;
 }
 
+const NO_LEVELS: readonly never[] = [];
+
 const STILL: ChangeMarks = { eased: false, held: null };
 
 /**
@@ -160,7 +168,7 @@ export function VirtualList<T>({
   onItemFocused,
   onPlace,
   goTo = null,
-  sticky,
+  sticky = NO_LEVELS,
   easeKey,
   spacer,
   item,
@@ -178,7 +186,13 @@ export function VirtualList<T>({
     keyOf: itemKey,
     estimate,
     scrollRef,
-    coveredTop: sticky?.height,
+    coveredTop: (index, heightOf) =>
+      sticky.reduce((covered, { height }, at) => {
+        if (height !== undefined) return covered + height;
+        const heading = headingIndexAt(items, index, (one) => sticky.slice(0, at + 1).some(({ heads }) => heads(one)));
+        // Under a heading of this very level, and not that heading itself.
+        return heading >= 0 && heading < index && sticky[at].heads(items[heading]) ? covered + heightOf(heading) : covered;
+      }, 0),
     holdKey: marks.held,
     holdWalk: (from, to) => foldRef.current?.takeWalk(from, to) ?? false,
     onShift: (by) => foldRef.current?.shifted(by),
@@ -232,16 +246,18 @@ export function VirtualList<T>({
   });
 
   // The last of what scrolls the list: it tells where the others left it.
-  useListPlace({ scrollRef, items, itemKey, heads: sticky?.heads, rowWindow, goTo, onPlace, settle: fold.settle });
+  useListPlace({ scrollRef, items, itemKey, heads: sticky[0]?.heads, rowWindow, goTo, onPlace, settle: fold.settle });
 
   const frame = fold.frame;
-  const pinned = usePinnedHeading(
+  const pinned = usePinnedHeadings(
     scrollRef,
-    // During a fold the pinned heading reads what is DRAWN, ghosts and all.
+    // During a fold the pinned headings read what is DRAWN, ghosts and all.
     frame ? frame.occupancy : rowWindow.items,
-    sticky?.height ?? 0,
-    sticky ? (index) => sticky.heads(items[index]) : null,
+    sticky.map(({ height, heads }) => ({ height, heads: (index) => heads(items[index]) })),
   );
+
+  const { layerRef } = pinned;
+  const layerRefs = useMemo(() => Array.from({ length: sticky.length }, (_, at) => layerRef(at)), [layerRef, sticky.length]);
 
   const Spacer = spacer?.as ?? "div";
   const Item = item?.as ?? "div";
@@ -264,13 +280,16 @@ export function VirtualList<T>({
       // would answer both a second time.
       style={{ overflowAnchor: "none" }}
     >
-      {sticky && pinned.first >= 0 && (
+      {pinned.firsts.some((first) => first >= 0) && (
         // Zero tall, so it pushes nothing down; its content hangs over the
         // rows below it, pinned to the scroll box's top while they scroll.
         <div style={{ position: "sticky", top: 0, height: 0, zIndex: 1 }}>
-          <div className={sticky.className} ref={pinned.layerRef}>
-            {sticky.render(pinned.first)}
-          </div>
+          {sticky.map((level, at) => (
+            // One pushed out goes under those outside it.
+            <div key={level.className} className={level.className} ref={layerRefs[at]} style={{ position: "relative", zIndex: sticky.length - at }}>
+              {pinned.firsts[at] >= 0 && level.render(pinned.firsts[at])}
+            </div>
+          ))}
         </div>
       )}
       <Spacer

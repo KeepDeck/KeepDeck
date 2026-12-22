@@ -110,7 +110,7 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
       focusItem={focusRow}
       onItemFocused={onRowFocused}
       easeKey={folds}
-      sticky={{
+      sticky={[{
         className: "tasks__list-pinned",
         height: LIST_HEAD_ESTIMATE_PX,
         heads: isListHeading,
@@ -136,7 +136,7 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
             )
           );
         },
-      }}
+      }]}
       render={(item) =>
         item.kind === "head" ? (
           <GroupHeading

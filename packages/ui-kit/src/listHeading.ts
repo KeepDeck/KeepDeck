@@ -8,9 +8,12 @@
 export function headingAt<T, H extends T>(items: readonly T[], index: number, heads: (item: T) => item is H): H | null;
 export function headingAt<T>(items: readonly T[], index: number, heads: (item: T) => boolean): T | null;
 export function headingAt<T>(items: readonly T[], index: number, heads: (item: T) => boolean): T | null {
-  for (let i = Math.min(index, items.length - 1); i >= 0; i--) {
-    const item = items[i];
-    if (item !== undefined && heads(item)) return item;
-  }
-  return null;
+  return items[headingIndexAt(items, index, heads)] ?? null;
+}
+
+/** Where that heading stands among the items; -1 before the first. */
+export function headingIndexAt<T>(items: readonly T[], index: number, heads: (item: T) => boolean): number {
+  let at = Math.min(index, items.length - 1);
+  while (at >= 0 && !heads(items[at])) at--;
+  return at;
 }

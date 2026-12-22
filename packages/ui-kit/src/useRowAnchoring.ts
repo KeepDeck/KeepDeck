@@ -38,7 +38,7 @@ interface UseRowAnchoringInput<Row> {
   movedItself: () => void;
 }
 
-/** Keep the first visible row at its viewport offset when the list grows
+/** Keep the row being read at its viewport offset when the list grows
  * above it. The anchor is keyed by row identity, not by a virtual index
  * that an insertion can shift.
  *
@@ -76,7 +76,7 @@ export function useRowAnchoring<Row>({
   movedItself,
 }: UseRowAnchoringInput<Row>): (key: string) => void {
   // The insertion-above correction — TWO SEPARATE EFFECTS, never one:
-  // ARMING remembers the first fully visible row and its offset (it
+  // ARMING remembers the row being read (`pickAnchor`) and its offset (it
   // runs on RANGE changes — ordinary scrolling re-arms, that is the
   // point); COMPENSATION shifts the scroll and runs ONLY on QUEUE
   // changes (a landed page). The merged version armed rarely but
@@ -262,7 +262,7 @@ export function useRowAnchoring<Row>({
     // The trigger is the queue; the values are `latest.current` above.
   }, [queue]);
   // ARMING — on SCROLL POSITION, not the range's last index: a small
-  // scroll may change the first fully visible row while the last
+  // scroll may change the row being read while the last
   // index stands (the seam peer-4 found) — arming keyed on the index
   // would keep a STALE anchor through exactly the movements that
   // matter. CONTINUITY RULE: if the armed anchor's row is still in
