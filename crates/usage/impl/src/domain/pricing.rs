@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::domain::model::TokenCounts;
+use crate::domain::model::{Classes, TokenCounts};
 
 /// Catalogue prices are per this many tokens.
 pub const PER_TOKENS: f64 = 1_000_000.0;
@@ -101,6 +101,9 @@ pub enum CostBasis {
 /// cache reads saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Priced {
+    /// What each class of its tokens cost.
+    pub costs: Option<Classes<f64>>,
+    /// The sum of them.
     pub cost_usd: Option<f64>,
     pub basis: CostBasis,
     pub name: Option<String>,
@@ -249,10 +252,11 @@ impl Journal {
             return unpriced();
         };
         let (rates, stood_in) = rates_for(&row.price, usage.mode, usage.tier);
-        let (cost, class_stood_in) = cost_of(usage.tokens, &rates);
+        let (costs, class_stood_in) = costs_of(usage.tokens, &rates);
         let approximate = before_first || stood_in || class_stood_in;
         Priced {
-            cost_usd: Some(cost),
+            costs: Some(costs),
+            cost_usd: Some(costs.total()),
             basis: if approximate {
                 CostBasis::Approximate
             } else {
@@ -266,6 +270,7 @@ impl Journal {
 
 fn unpriced() -> Priced {
     Priced {
+        costs: None,
         cost_usd: None,
         basis: CostBasis::Unpriced,
         name: None,
@@ -276,7 +281,7 @@ fn unpriced() -> Priced {
 /// What the cache reads saved: each read token costs the cache-read rate
 /// instead of the input rate. Reads only — a cache write is spent ahead of a
 /// saving, not one. A model with no stated read rate bills reads at the
-/// input rate (see [`cost_of`]), so they save nothing.
+/// input rate (see [`costs_of`]), so they save nothing.
 fn cache_saving(tokens: &TokenCounts, rates: &Rates) -> f64 {
     let reads = tokens.cache_read.unwrap_or(0.0).max(0.0);
     let Some(read_rate) = rates.cache_read else {
@@ -326,7 +331,8 @@ fn scaled(rates: &Rates, factor: f64) -> Rates {
     }
 }
 
-/// Tokens × rates, and whether a class the tokens use had no stated rate.
+/// Tokens × rates, class by class, and whether a class the tokens use had no
+/// stated rate.
 ///
 /// The classes are the canonical ones every agent's usage is mapped into
 /// before it is booked: `input` is fresh input only, `output` is everything
@@ -334,30 +340,28 @@ fn scaled(rates: &Rates, factor: f64) -> Rates {
 /// and never priced again). A cache class the catalogue does not price is
 /// billed at the input rate, never at zero; the 1-hour write falls back to
 /// Anthropic's rule.
-fn cost_of(tokens: &TokenCounts, rates: &Rates) -> (f64, bool) {
+fn costs_of(tokens: &TokenCounts, rates: &Rates) -> (Classes<f64>, bool) {
     let mut stood_in = false;
     let mut class = |count: Option<f64>, rate: Option<f64>, fallback: f64, flags: bool| {
         let count = count.unwrap_or(0.0);
         if count <= 0.0 {
             return 0.0;
         }
-        count
-            * rate.unwrap_or_else(|| {
-                stood_in |= flags;
-                fallback
-            })
+        let rate = rate.unwrap_or_else(|| {
+            stood_in |= flags;
+            fallback
+        });
+        count * rate / PER_TOKENS
     };
-    let total = tokens.input.unwrap_or(0.0).max(0.0) * rates.input
-        + tokens.output.unwrap_or(0.0).max(0.0) * rates.output
-        + class(tokens.cache_read, rates.cache_read, rates.input, true)
-        + class(tokens.cache_write, rates.cache_write, rates.input, true)
-        + class(
-            tokens.cache_write_1h,
-            rates.cache_write_1h,
-            rates.input * ONE_HOUR_WRITE_FACTOR,
-            false,
-        );
-    (total / PER_TOKENS, stood_in)
+    let one_hour = rates.input * ONE_HOUR_WRITE_FACTOR;
+    let costs = Classes {
+        input: class(tokens.input, Some(rates.input), rates.input, false),
+        output: class(tokens.output, Some(rates.output), rates.output, false),
+        cache_writes: class(tokens.cache_write, rates.cache_write, rates.input, true)
+            + class(tokens.cache_write_1h, rates.cache_write_1h, one_hour, false),
+        cache_reads: class(tokens.cache_read, rates.cache_read, rates.input, true),
+    };
+    (costs, stood_in)
 }
 
 #[cfg(test)]
@@ -424,6 +428,20 @@ mod tests {
         assert_eq!(priced.cost_usd, Some(4.0 + 20.0 + 0.2 + 5.0));
         assert_eq!(priced.basis, CostBasis::Estimated);
         assert_eq!(priced.name.as_deref(), Some("name of anthropic/opus"));
+    }
+
+    #[test]
+    fn each_class_has_a_cost_of_its_own_and_they_add_up_to_the_whole() {
+        let j = journal(vec![row("anthropic/opus", 0.0, plain(rates(4.0, 20.0, 0.2, 5.0)))]);
+        let t = TokenCounts { reasoning: Some(400_000.0), ..tokens(1_000_000.0, 500_000.0, 3_000_000.0, 200_000.0, 250_000.0) };
+        let priced = j.price(usage("anthropic/opus", DAY, &t));
+        let costs = priced.costs.unwrap();
+        // Both kinds of write are one class, and reasoning is in the output.
+        let expected = Classes { input: 4.0, output: 10.0, cache_writes: 1.0 + 2.0, cache_reads: 0.6 };
+        let off = costs.with(expected, |is, should: f64| (is - should).abs());
+        assert!(off.total() < 1e-12, "{costs:?}");
+        assert_eq!(priced.cost_usd, Some(costs.total()));
+        assert_eq!(j.price(usage("anthropic/unknown", DAY, &t)).costs, None, "no price is no cost, not one of zero");
     }
 
     #[test]

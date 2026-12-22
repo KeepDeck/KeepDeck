@@ -122,6 +122,48 @@ impl TokenCounts {
     }
 }
 
+/// One of something for each class tokens are billed in and shown by:
+/// reasoning is a share of the output, and the two kinds of cache write are
+/// one class.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Classes<T> {
+    pub input: T,
+    pub output: T,
+    pub cache_writes: T,
+    pub cache_reads: T,
+}
+
+impl<T> Classes<T> {
+    /// Each class of this one with the same class of `other`.
+    pub fn with<U, V>(self, other: Classes<U>, each: impl Fn(T, U) -> V) -> Classes<V> {
+        Classes {
+            input: each(self.input, other.input),
+            output: each(self.output, other.output),
+            cache_writes: each(self.cache_writes, other.cache_writes),
+            cache_reads: each(self.cache_reads, other.cache_reads),
+        }
+    }
+}
+
+impl Classes<f64> {
+    pub fn total(&self) -> f64 {
+        self.input + self.output + self.cache_writes + self.cache_reads
+    }
+}
+
+impl From<&TokenCounts> for Classes<f64> {
+    /// A count below zero counts nothing, as it costs nothing.
+    fn from(tokens: &TokenCounts) -> Classes<f64> {
+        let count = |kind| tokens.get(kind).unwrap_or(0.0).max(0.0);
+        Classes {
+            input: count(TokenKind::Input),
+            output: count(TokenKind::Output),
+            cache_writes: count(TokenKind::CacheWrite) + count(TokenKind::CacheWrite1h),
+            cache_reads: count(TokenKind::CacheRead),
+        }
+    }
+}
+
 /// One provider API call's tokens, in the canonical classes (see
 /// [`TokenCounts`]). Every class is a count; an agent that does not report
 /// one sends 0.
