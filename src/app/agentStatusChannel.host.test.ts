@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { useHost } from "../testing/host/host";
+import { roundTrip, useHost } from "../testing/host/host";
 import { keys, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 
@@ -94,7 +94,7 @@ describe("the status channel, on the host", () => {
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;
-      await aWhile();
+      await roundTrip();
       expect(d.slot(paneId)).toBe("starting");
       expect(activity(d, paneId)).toBeUndefined();
       spawned.release();

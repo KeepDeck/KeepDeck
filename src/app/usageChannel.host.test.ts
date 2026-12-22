@@ -27,7 +27,6 @@ describe("the usage channel, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   const usage = (payload: Record<string, unknown>) => ({ type: "usage.report", payload });
   const paneUsage = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
   const account = (d: Deck) => d.runtime.usageManager.getSnapshot().accounts.get("stub");
@@ -108,7 +107,9 @@ describe("the usage channel, on the host", () => {
     it("follows nothing for an agent whose plugin declares no tail", async () => {
       const d = await open({ tailed: false });
       const { paneId } = await d.agentUp();
-      await aWhile();
+      await roundTrip();
+      // Nor the question its follow would begin with: from when to read.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
 
@@ -153,7 +154,7 @@ describe("the usage channel, on the host", () => {
       await d.closeAgent(paneId);
       // Its let-go waits its turn behind the follow, so the core never hears
       // the two the wrong way round.
-      await aWhile();
+      await roundTrip();
       expect(unwatches(paneId, mark)).toBe(0);
       landing.release();
       await until("the follow is let go of", () => unwatches(paneId, mark) > 0);
@@ -235,11 +236,14 @@ describe("the usage channel, on the host", () => {
       d.stub.lookupHeld = new Promise<void>((resolve) => (finish = resolve));
       const searches = d.stub.lookups;
       const teamId = d.pane(paneId).team.teamId;
-      await d.memberUp(teamId, "reviewer");
+      const reviewer = await d.memberUp(teamId, "reviewer");
       await until("its plugin searches again", () => d.stub.lookups > searches);
       await d.closeAgent(paneId);
       finish();
-      await aWhile();
+      // The search for the reviewer's, held with it and begun after it, is
+      // over: so is the one for the pane that left.
+      await until("the searches are over", () => tails.foundNothing(host(), reviewer) > 0);
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
   });
@@ -253,7 +257,7 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is in", () => account(d) !== undefined);
       expect(account(d)).toMatchObject({ kind: "reported", windows: [expect.objectContaining({ usedPct: 25 })] });
       await d.agentUp();
-      await aWhile();
+      await roundTrip();
       expect(reads).toBe(1);
     });
 
@@ -292,18 +296,18 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is out", () => answers.length === 1);
       // A live pane asks while the boot read is out: it waits for it.
       await d.agentUp();
-      await aWhile();
+      await roundTrip();
       expect(answers).toHaveLength(1);
       answers[0]?.reject(new Error("HTTP 401"));
       await until("the live read follows", () => answers.length === 2);
       // The page shown again while that read is out asks nothing more.
       document.dispatchEvent(new Event("visibilitychange"));
-      await aWhile();
+      await roundTrip();
       expect(answers).toHaveLength(2);
       const seen = Date.now() - 2_000;
       answers[1]?.resolve(limits(20, seen));
       await until("it is in", () => field(account(d), "reportedAt") === seen);
-      await aWhile();
+      await roundTrip();
       expect(answers).toHaveLength(2);
       expect(most).toBe(1);
     });
@@ -333,7 +337,7 @@ describe("the usage channel, on the host", () => {
       await d.runtime.plugins.pluginHost.setEnabled(STUB_PLUGIN_ID, false);
       await d.runtime.plugins.pluginHost.setEnabled(STUB_PLUGIN_ID, true);
       await until("its plugin is back", () => d.runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === "stub"));
-      await aWhile();
+      await roundTrip();
       expect(callsOf(host(), "usage_read_store_cold")).toHaveLength(1);
     });
 

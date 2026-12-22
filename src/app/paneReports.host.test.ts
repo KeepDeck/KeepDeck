@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useHost } from "../testing/host/host";
+import { roundTrip, useHost } from "../testing/host/host";
 import { startDeck, type AgentAsk, type Deck } from "../testing/host/deck";
 import type { StubAgentControl } from "../testing/host/stubPlugin";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -30,6 +30,8 @@ describe("a pane's reports through the bridge, on the host", () => {
   const usage = (usedPct: number) => ({ type: "usage.report", payload: { usedPct } });
   /** The pane's usage as the page holds it. */
   const usageOf = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
+  /** What the deck still owes the journal on disk. */
+  const unwritten = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.tail;
   /** A stub agent added to the deck's first workspace, its process running
    * — bound to nothing yet, when its agent reports nothing at start. */
   const live = async (d: Deck, ask: Partial<AgentAsk> = {}) => {
@@ -68,11 +70,13 @@ describe("a pane's reports through the bridge, on the host", () => {
       const first = d.pane(paneId).session?.boundAt;
       await d.report(paneId, usage(40));
       await new Promise((resolve) => setTimeout(resolve, 20));
+      await host().until("the first binding is in the journal", () => unwritten(d).length === 0);
       // A resume, a /clear, a compaction say the session again: nothing
       // about the binding changed — so nothing is written of it again.
       const mark = host().tape.length;
       expect(await d.report(paneId, bound(session, "resume"))).toBe(204);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await roundTrip();
+      expect(unwritten(d)).toEqual([]);
       expect(d.pane(paneId).session).toEqual({ id: session, boundAt: first });
       expect(usageOf(d, paneId)?.context?.usedPct).toBe(40);
       expect(host().tape.slice(mark).filter(({ way, line }) => way === "page →" && line.includes('"cmd":"journal_append"'))).toEqual([]);
@@ -359,7 +363,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       const runtime = createAppRuntime(undefined, createCommandRegistry(), () => Promise.resolve([]));
       runtime.start(styledDocument());
       runtime.dispose();
-      await aWhile();
+      await roundTrip();
       expect(host().tape.slice(mark).some(({ line }) => line.startsWith('{"cmd":"plugin:event|listen"'))).toBe(true);
       expect(stillHeard(mark)).toEqual([]);
     });
