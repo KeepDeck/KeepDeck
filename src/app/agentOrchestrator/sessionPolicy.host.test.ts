@@ -163,12 +163,20 @@ describe("how an agent comes up, on the host", () => {
     await host().relaunch("crash");
     // The next launch lands the team in the worktree it finds: held there.
     const landing = host().hold({ heard: '"kind":"settleTeam"' });
+    // The page hears nothing once the landing is held, and says its plugins
+    // have loaded only after it heard its first facts taken — unless they
+    // are among those. So its deck, which the handshake waits for, loads last.
+    const loading = host().hold({ request: "deck_state_load" });
     const mark = host().tape.length;
-    const d = await open();
+    const d = await open({}, { waitForOpen: false });
+    await host().until("the page's first facts are whole", () => {
+      const { catalogReady, contextReady } = d.runtime.orchestrator.startFacts.current();
+      return catalogReady && contextReady;
+    }, 15_000);
+    loading.release();
     await landing.caught;
-    // The page hears nothing more while the landing is held, so what the
-    // machine would have it do is read off the pipe: the plugins loaded, and
-    // the team's landing all it waits for.
+    // What the machine would have it do is read off the pipe: the team's
+    // landing is all it waits for.
     await host().until("the machine holds it for its place", () => d.cause(paneId) === "placement", 15_000);
     expect(commandsHeard(host(), "probeDir", mark)).toEqual([]);
     expect(d.pane(paneId).idle).toEqual(restoring);
