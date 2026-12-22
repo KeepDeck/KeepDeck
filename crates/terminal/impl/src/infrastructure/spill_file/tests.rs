@@ -821,3 +821,90 @@ fn a_close_removes_the_leftovers_and_one_refused_keeps_them_counted() {
     assert_eq!(dir.close().expect("closed already"), CloseOutcome::Closed);
     assert_left(&dir, &quota, 0, 0);
 }
+
+#[test]
+fn a_close_keeps_a_file_not_its_own_and_ends_once_that_is_gone() {
+    let root = TemporaryDir::new();
+    let (own, unknown) = (reserve(97), reserve(98));
+    let (mut dir, quota) = under_quota(&root, own);
+    let own = write_record(&mut dir, emulator_with_packed_block(0), own).file;
+    // Even one named as a record: the directory never registered it.
+    let foreign = dir.path.join(block_file_name(unknown.id));
+    let kept = b"not a record of this directory's";
+    fs::write(&foreign, kept).expect("a file of another's");
+
+    for _ in 0..2 {
+        match dir.close() {
+            Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::DirectoryNotEmpty),
+            other => panic!("the directory is not empty: {other:?}"),
+        }
+        assert!(!own.path.exists(), "its own record is removed");
+        assert_eq!(fs::read(&foreign).expect("the file still there"), kept);
+        assert_left(&dir, &quota, 0, 0);
+    }
+
+    fs::remove_file(&foreign).expect("the other's file taken away");
+    assert_eq!(dir.close().expect("the retried close"), CloseOutcome::Closed);
+    assert!(!dir.path.exists(), "the empty directory is gone too");
+    assert_left(&dir, &quota, 0, 0);
+}
+
+#[test]
+fn a_record_with_a_byte_past_its_end_is_not_read() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(99);
+    let mut dir = root.spill(reserve);
+    let written = write_record(&mut dir, emulator_with_packed_block(0), reserve);
+    let path = &written.file.path;
+    let good = fs::read(path).expect("the written file");
+    let mut long = good.clone();
+    long.push(0);
+    fs::write(path, &long).expect("a byte more in the file");
+
+    let whole = dir.read(written.job).read.map(drop);
+    let held = dir.take_read(written.job).expect("the record held");
+    let geometry = held.read_geometry().read.map(drop);
+    for told in [whole, geometry] {
+        match told {
+            Err(Error::Record(record::Error::Size)) => {}
+            other => panic!("a file too long is not read: {other:?}"),
+        }
+    }
+    assert!(!dir.has_holds(), "a refused read lets the record go");
+
+    fs::write(path, &good).expect("restore the record file");
+    let done = dir.read(written.job).read.expect("the restored record reads");
+    assert_eq!(done.loaded().as_bytes(), written.expected.as_bytes());
+}
+
+/// A whole record's file, then a leftover, gone before its removal is asked
+/// for, beside another record.
+#[test]
+fn a_registered_file_gone_already_is_let_go_of_once() {
+    let root = TemporaryDir::new();
+    let (kept, gone) = (reserve(100), reserve(101));
+    let (mut dir, quota) = under_quota(&root, kept);
+    let other = write_record(&mut dir, emulator_with_packed_block(0), kept);
+    let counted = |dir: &SpillDir| (dir.usage(), quota.used_bytes(), quota.reserved_bytes());
+    let without = counted(&dir);
+    for whole in [true, false] {
+        if whole {
+            write_record(&mut dir, emulator_with_packed_block(1000), gone);
+        } else {
+            left_over(&dir, &quota, gone, 5);
+        }
+        assert_ne!(counted(&dir), without);
+        fs::remove_file(dir.path.join(block_file_name(gone.id))).expect("the file taken away");
+
+        let removal = dir.remove(gone).expect("nothing is left to remove");
+        assert_eq!(removal, Removal::Removed);
+        assert_eq!(counted(&dir), without, "whole: {whole}");
+        match dir.remove(gone) {
+            Err(Error::Record(record::Error::WrongRecord)) => {}
+            other => panic!("it is known no longer: {other:?}"),
+        }
+        assert_eq!(counted(&dir), without, "whole: {whole}");
+    }
+    let done = dir.read(other.job).read.expect("the other record reads");
+    assert_eq!(done.loaded().as_bytes(), other.expected.as_bytes());
+}
