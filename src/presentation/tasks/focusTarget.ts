@@ -45,6 +45,44 @@ export function leftItsPlace(before: readonly ListItem[], now: readonly ListItem
   return then.length !== still.size || then.some((one) => !still.has(one));
 }
 
+/** The list `items`, known by `listedAs`, as it was drawn at some time. */
+interface ListSeen {
+  items: readonly ListItem[];
+  listedAs: string | null;
+}
+
+/** Where to look for the nearest row once a task is gone from its place. */
+export interface OldPlaces {
+  /** The task open over the list, or under the form opened over its card. */
+  task: string | null;
+  /** The list as that task last had its place in it. */
+  seen: ListSeen;
+  /** The same of each task that had left its place when the person went from
+   * its card to another: for the way back to it. */
+  left: ReadonlyMap<string, ListSeen>;
+}
+
+/** The old places once the list is drawn as `seen` with `task` open over it,
+ * come to by the way back or not (`back`). A task has the place it was last
+ * at before its status took it elsewhere, for as long as the person is at it
+ * or comes back to it; come to anew, the place it has now. With none open it
+ * is all over. */
+export function oldPlaces(old: OldPlaces, { seen, task, back }: { seen: ListSeen; task: string | null; back: boolean }): OldPlaces {
+  if (task === null) return { task, seen, left: new Map() };
+  const stands = (key: string) => {
+    const row = rowIn(seen.items, key);
+    return row !== undefined && row.mark === null;
+  };
+  const gone = (from: ListSeen, key: string) => !stands(key) || (from.listedAs === seen.listedAs && leftItsPlace(from.items, seen.items, key));
+  if (old.task === task) return { ...old, seen: gone(old.seen, task) ? old.seen : seen };
+  const left = new Map(old.left);
+  if (old.task !== null && gone(old.seen, old.task)) left.set(old.task, old.seen);
+  const before = back ? left.get(task) : undefined;
+  left.delete(task);
+  if (before !== undefined && gone(before, task)) return { task, seen: before, left };
+  return { task, seen: stands(task) ? seen : old.seen, left };
+}
+
 /** How many items of a tree right after the one at `at` are under it: they go
  * where it goes. None in a list by status. */
 function branchAfter(items: readonly ListItem[], at: number): number {

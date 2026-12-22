@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
-import { leftItsPlace, rowToFocus, tabAcross, type FocusTarget, type ListItem, type ScreenAction, type TabEdge } from "../../presentation/tasks";
+import { oldPlaces, rowToFocus, tabAcross, type OldPlaces, type FocusTarget, type ListItem, type ScreenAction, type TabEdge } from "../../presentation/tasks";
 import { tabStops } from "../../ui/focusTrap";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
@@ -88,20 +88,17 @@ export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: s
 /**
  * Gives the keyboard to what it is owed, once that is on the page — in the
  * layout phase, so no frame is painted without it. `listItems` and `openId`
- * are the list, known by `listedAs`, and the open task as drawn. Returns the
- * dialog's Tab.
+ * are the list and the open task as drawn; `stand` is what its places are
+ * remembered by (`oldPlaces`). Returns the dialog's Tab.
  */
 export function useFocusCarried(
   surface: RefObject<HTMLElement | null>,
   { owed, opener, named, byKey, setRowFocus }: ReturnType<typeof useBoardFocus>,
   listItems: readonly ListItem[],
-  listedAs: string | null,
   openId: string | null,
+  stand: { listedAs: string | null; task: string | null; back: boolean },
 ): (event: KeyboardEvent<HTMLElement>) => void {
-  // The list as the open task's row last had the place in it that the person
-  // opened it at, or came to: where to look for the nearest once it is gone
-  // from there.
-  const seen = useRef({ items: listItems, listedAs, openId });
+  const places = useRef<OldPlaces>({ task: null, seen: { items: listItems, listedAs: stand.listedAs }, left: new Map() });
   const how = (): FocusHow => ({ preventScroll: true, ...(byKey.current !== undefined && { focusVisible: byKey.current }) });
   const focusRow = (key: string) => setRowFocus({ key, how: how() });
 
@@ -114,9 +111,7 @@ export function useFocusCarried(
       else if (carry(box, ask.target)) owed.current = null;
       else ask.waits = true;
     }
-    const inPlace = openId === null || listItems.some((item) => item.kind === "row" && item.key === openId && item.mark === null);
-    const left = openId !== null && seen.current.openId === openId && seen.current.listedAs === listedAs && leftItsPlace(seen.current.items, listItems, openId);
-    if (inPlace && !left) seen.current = { items: listItems, listedAs, openId };
+    places.current = oldPlaces(places.current, { seen: { items: listItems, listedAs: stand.listedAs }, task: stand.task, back: stand.back });
   });
 
   /** Whether `target` was on the page, and has the keyboard. */
@@ -134,7 +129,7 @@ export function useFocusCarried(
     const takeBack = (from: HTMLElement | null) => (from !== null && box.contains(from) && from.closest("[aria-hidden]") === null && take(from)) || takeBoard();
     switch (target.at) {
       case "row": {
-        const key = at(box, LIST) ? rowToFocus(seen.current.items, listItems, target) : null;
+        const key = at(box, LIST) ? rowToFocus(places.current.seen.items, listItems, target) : null;
         if (key === null) return takeBoard();
         focusRow(key);
         return true;

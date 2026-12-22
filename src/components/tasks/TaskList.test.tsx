@@ -48,7 +48,7 @@ function drawn(
       createElement(TaskList, {
         label: "The team's tasks",
         items,
-        openId: null,
+        placedAt: null,
         stays: false,
         returnTo: null,
         onPlace: vi.fn(),

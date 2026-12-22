@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowToFocus, tabAcross } from "./focusTarget";
+import { oldPlaces, rowToFocus, tabAcross, type OldPlaces } from "./focusTarget";
 import { listViewOf } from "./listView";
 import { NOT_NARROWED } from "./queryView";
 import { teamAt } from "./published.test-support";
@@ -12,6 +12,8 @@ describe("the row the keyboard goes back to", () => {
   const without = (...gone: number[]) => all.filter((item) => !gone.some((at) => rows[at].key === item.key));
   const [first, second, third] = rows.map((row) => row.key);
   const last = rows[rows.length - 1].key;
+  /** The row at `at` with another status. */
+  const restated = (at: number) => ({ ...rows[at], line: { ...rows[at].line, status: rows[at].line.status === "cancelled" ? ("todo" as const) : ("cancelled" as const) } });
 
   it("is its own while it is in the list, whatever group it is in now", () => {
     expect(rowToFocus(all, all, { key: second })).toBe(second);
@@ -31,7 +33,6 @@ describe("the row the keyboard goes back to", () => {
   });
 
   describe("for a person who stays where the task was", () => {
-    const restated = (at: number) => ({ ...rows[at], line: { ...rows[at].line, status: rows[at].line.status === "cancelled" ? ("todo" as const) : ("cancelled" as const) } });
     /** The list once the tasks `moved` have another status, drawn over it all. */
     const after = (...moved: number[]) => [...moved.map(restated), ...without(...moved)];
     const to = (now: typeof all, key: string) => rowToFocus(all, now, { key, staysPut: true });
@@ -63,6 +64,37 @@ describe("the row the keyboard goes back to", () => {
       expect(to(after(0, 1), first)).toBe(third);
       expect(to(after(...rows.keys()), first)).toBe(second);
       expect(rowToFocus([rows[0]], [all[0], restated(0)], { key: first, staysPut: true })).toBe(first);
+    });
+  });
+
+  describe("by the list as the task last had its place in it", () => {
+    const moved = [restated(0), ...without(0)];
+    const list = (items: typeof all, listedAs = "team-1") => ({ items, listedAs });
+    const at = (task: string | null, items: typeof all, back = false, listedAs?: string) => ({ seen: list(items, listedAs), task, back });
+    const after = (...steps: ReturnType<typeof at>[]) => steps.reduce<OldPlaces>(oldPlaces, { task: null, seen: list(all), left: new Map() });
+
+    it("is the list now, until its status takes it elsewhere or it has no row of its own", () => {
+      const fewer = without(2);
+      expect(after(at(first, all), at(first, fewer)).seen.items).toBe(fewer);
+      expect(after(at(first, fewer), at(first, moved), at(first, [...moved])).seen.items).toBe(fewer);
+      expect(after(at(first, fewer), at(first, without(0))).seen.items).toBe(fewer);
+      expect(after(at(first, fewer), at(first, [{ ...rows[0], mark: "open now" }, ...without(0)])).seen.items).toBe(fewer);
+    });
+
+    it("is the old one for a task come back to, and the one now for one come to anew, in another view, or that did not leave", () => {
+      const away = [at(first, all), at(first, moved), at(second, moved)];
+      expect(after(...away).seen.items).toBe(moved);
+      expect(after(...away, at(first, moved, true)).seen.items).toBe(all);
+      expect(after(...away, at(first, moved)).seen.items).toBe(moved);
+      expect(after(...away, at(first, moved, true, "tree")).seen.items).toBe(moved);
+      expect(after(at(first, all), at(second, all), at(first, moved, true)).seen.items).toBe(moved);
+      // Come to anew, its old place is over for a later way back too.
+      expect(after(...away, at(first, moved), at(second, moved), at(first, moved, true)).seen.items).toBe(moved);
+    });
+
+    it("is over once none is open", () => {
+      expect(after(at(first, all), at(first, moved), at(second, moved), at(null, moved), at(first, moved, true)).seen.items).toBe(moved);
+      expect(after(at(first, all), at(first, moved), at(null, moved), at(first, moved)).seen.items).toBe(moved);
     });
   });
 

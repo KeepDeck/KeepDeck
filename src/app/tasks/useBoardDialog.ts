@@ -592,7 +592,9 @@ export function useBoardDialog(
     [run, searchable],
   );
   useWindowKeys(surface, onWindowKey);
-  const onTab = useFocusCarried(surface, keyboard, listItems, listedAs, openId);
+  // Under the form the task its card is left for is still the person's place.
+  const placedAt = openId ?? screen.composeOver;
+  const onTab = useFocusCarried(surface, keyboard, listItems, openId, { listedAs, task: placedAt, back: returned !== null });
   const dropped = useDropEcho(held, shown, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const formTeam = formTeamOf(screen, shown);
@@ -777,6 +779,8 @@ export function useBoardDialog(
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
+    /** The task the list is brought to as this becomes another. */
+    placedAt,
     /** The list stays where it is: the open task's name was pressed there. */
     listStays: listStays(screen, openId),
     /** A row was clicked: opened, or put away when it was the open one. */

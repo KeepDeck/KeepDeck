@@ -478,6 +478,38 @@ describe("TasksDialog", () => {
       expect([focus, document.activeElement instanceof HTMLElement && document.activeElement.dataset.itemFocus]).toEqual([null, "task-25"]);
     });
 
+    it.each(["another task and Back", "the new task's form and Escape"])("keeps the old place through %s", async (visit) => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      const next = keys()[keys().indexOf("task-25") + 1];
+      publish(board(11, "in-progress", 5));
+      await flush();
+      const list = present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
+      const scrolls = vi.spyOn(list, "scrollTo");
+      if (visit === "another task and Back") {
+        act(() => rowOpen("Part 9").click());
+        await flush();
+        expect(focus).toEqual(on("task-29"));
+        await walk("Back");
+      } else {
+        await press(NEW_TASK_LABEL);
+        await flush();
+        scrolls.mockClear();
+        escapeOn(present(document.activeElement, "the focus"));
+        await flush();
+        await flush();
+        // The list stands where it was left.
+        expect(scrolls).not.toHaveBeenCalled();
+      }
+      expect(focus).toEqual(on("task-25"));
+      expect(await close()).toBe(next);
+      // Closed, that is over: opened again, its place is where it stands.
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      expect(await close()).toBe("task-25");
+    });
+
     it("is on the row of the task walked to since, where the walk found it", async () => {
       const { publish } = await shown(board(9));
       act(() => rowOpen("Part 5").click());

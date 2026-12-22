@@ -68,8 +68,9 @@ interface TaskListProps {
   /** Row `id` pressed by `event`, held at `grip`. */
   onPress(event: PointerEvent, id: string, grip: RowGrip): void;
   onHover(status: TaskStatus | null): void;
-  /** The open task's row, kept in view as the walk moves it. */
-  openId: string | null;
+  /** The task open, or left for the form over its card: its row is brought
+   * into view as this becomes another. */
+  placedAt: string | null;
   /** …but not now: it was opened by its name in the list. */
   stays: boolean;
   /** Where the list was when the open task was left, on the way back to it:
@@ -108,7 +109,7 @@ interface TaskListProps {
 /** The tracker's list: a heading per status, in it one per piece of work —
  * both pinned while their rows scroll — and one line per task; or the tasks
  * under one another. Windowed. */
-export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, tree, onLabel, agentAt, glances, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ label, items, placedAt, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, tree, onLabel, agentAt, glances, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -130,7 +131,7 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
       item={{ as: "li", className: "tasks__list-item" }}
       role="list"
       ariaLabel={label}
-      revealKey={openId}
+      revealKey={placedAt}
       revealStays={stays}
       goTo={returnTo}
       onPlace={onPlace}

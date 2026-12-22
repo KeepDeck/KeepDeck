@@ -326,7 +326,7 @@ function WorkspaceBoard({
                   key={board.listedAs}
                   label={view.listLabel}
                   items={board.listItems}
-                  openId={board.openId}
+                  placedAt={board.placedAt}
                   stays={board.listStays}
                   returnTo={board.returned?.list ?? null}
                   onPlace={board.onListPlace}
