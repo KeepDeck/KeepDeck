@@ -128,7 +128,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
 const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
-const tick = () => new Promise((resolve) => realSetTimeout(resolve, 5));
+const tick = () => new Promise((resolve) => realSetTimeout(resolve, 1));
 
 describe("KeepDeck's plugin on opencode 2.x", () => {
   let dir: string;
@@ -162,6 +162,8 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    watchers.opened.length = 0;
+    watchers.closed.length = 0;
     // Resource JS — shipped to, and loaded by, the user's opencode
     // process; loaded fresh, as a new pane's process would.
     const { setupV2 } = await import("../resources/keepdeck-plugin/opencode-v2.js");
@@ -194,10 +196,27 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
   /** Every envelope the plugin posted, once everything pushed so far was
    * handled. */
   const posted = async () => {
-    for (let round = 0; round < 6; round++) await tick();
+    await deck.settled();
     await drained();
-    await deck.idle();
+    await deck.settled();
     return deck.envelopes;
+  };
+  /** Wait for `done` — something a real watcher, a timer or the deck brings.
+   * Its ceiling fails the case: a wait that runs it out is waiting for the
+   * wrong thing, and passing anyway would hide it. */
+  const until = async (done: () => boolean, rounds = 2_000) => {
+    for (let round = 0; round < rounds && !done(); round++) await tick();
+    if (!done()) throw new Error("until: waited out its ceiling for something that never came");
+  };
+  /** Ring, and have it heard before this returns, whatever the real
+   * watcher does with the write: it can drop the event, and the heartbeat
+   * that finds the file then is a second away, or moves the clock a case
+   * orders things by. How a ring is noticed is doorbell.test.ts's. */
+  const ring = () => {
+    const wake = join(dir, "mail.wake");
+    writeFileSync(wake, "");
+    for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
+    expect(existsSync(wake)).toBe(false);
   };
   /** What the plugin reported of the bus — the courier's asks and the
    * startup's own word that the agent is at its prompt set aside. */
@@ -258,7 +277,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       writeFileSync(join(dir, "mail.wake"), "");
       const { context, prompts } = createContext();
       await setup(context);
-      for (let round = 0; round < 60 && prompts.length === 0; round++) await tick();
+      await until(() => prompts.length > 0);
 
       expect(prompts).toEqual([{ sessionID: "ses_r", text: "while you were away" }]);
     });
@@ -331,13 +350,15 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, bus } = createContext();
       const answer = context.session.get;
       context.session.get = async (input: { sessionID: string }) => {
-        for (let round = 0; round < 3; round++) await tick();
+        await tick();
         return answer(input);
       };
       await setup(context);
       bus.push("session.execution.started", { sessionID: "ses_a" });
       bus.push("session.execution.succeeded", { sessionID: "ses_a" });
       bus.push("session.created", { sessionID: "ses_b" });
+      // The last of the three is reported, whatever became of the second.
+      await until(() => ofType(deck.envelopes, "session.bound").some((e) => e.payload.sessionId === "ses_b"));
 
       expect(ofType(await reported(), "agent.status").map((e) => e.payload.event.type)).toEqual([
         "session.execution.started",
@@ -590,8 +611,8 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("session.created", { sessionID: "ses_a" });
       await reported();
       pending.push({ v: 1, prompt: "rung" });
-      writeFileSync(join(dir, "mail.wake"), "");
-      for (let round = 0; round < 40 && prompts.length === 0; round++) await tick();
+      ring();
+      await until(() => prompts.length > 0);
 
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "rung" }]);
     });
@@ -662,8 +683,8 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("session.created", { sessionID: "ses_a" });
       await reported();
       pending.push({ v: 1, prompt: "rung" }, { v: 1, prompt: "should not ride" });
-      writeFileSync(join(dir, "mail.wake"), "");
-      for (let round = 0; round < 40 && prompts.length === 0; round++) await tick();
+      ring();
+      await until(() => prompts.length > 0);
       // The user can still send; what is waiting rides along with it.
       const mine = { sessionID: "ses_a", prompt: { text: "hi" } };
       await present(hooks["session.prompt"], "the session.prompt hook")(mine);
@@ -677,7 +698,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, prompts } = createContext();
       await setup(context);
       pending.push({ v: 1, prompt: "early" });
-      writeFileSync(join(dir, "mail.wake"), "");
+      ring();
       await reported();
 
       expect(prompts).toEqual([]);
@@ -691,8 +712,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     // The screen's watcher and the deck stay real.
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-      watchers.opened.length = 0;
-      watchers.closed.length = 0;
     });
     afterEach(() => {
       vi.clearAllTimers();
@@ -714,13 +733,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     const show = async (route: Record<string, unknown>, pid?: number) => {
       screen(route, pid);
       await advance(HEARTBEAT_MS);
-    };
-    /** Wait for `done` — something the real watcher or the deck brings. Its
-     * ceiling fails the case: a wait that runs it out is waiting for the
-     * wrong thing, and passing anyway would hide it. */
-    const until = async (done: () => boolean, rounds = 400) => {
-      for (let round = 0; round < rounds && !done(); round++) await tick();
-      if (!done()) throw new Error("until: waited out its ceiling for something that never came");
     };
     const posted = () => deck.envelopes.map((e) => (e.type === "agent.status" ? e.payload?.event?.type : e.type));
     const asks = () => asked.filter((a) => a.type === "mail.ask").length;
@@ -849,17 +861,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(asks()).toBe(1);
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "should wait" }]);
     });
-
-    /** Ring, and have it heard before this returns, whatever the real
-     * watcher does with the write: it can drop the event, and the heartbeat
-     * that finds the file then would move the clock these cases order things
-     * by. How a ring is noticed is doorbell.test.ts's. */
-    const ring = () => {
-      const wake = join(dir, "mail.wake");
-      writeFileSync(wake, "");
-      for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
-      expect(existsSync(wake)).toBe(false);
-    };
 
     it.each(["before", "after"])("opens the first conversation for a ring %s the first screen", async (when) => {
       const { context, created, prompts, synthetics } = createContext();
