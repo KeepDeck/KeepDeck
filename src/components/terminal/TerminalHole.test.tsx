@@ -10,6 +10,7 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Findings } from "../../ipc/generated/terminal/Findings";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Search } from "../../ipc/generated/terminal/Search";
+import { NOTICE_MS } from "../../presentation/terminal/holeStatus";
 import { TerminalHole, type HoleKeyboard } from "./TerminalHole";
 
 /** A surface that keeps what the holes did with it, in order, what each
@@ -145,6 +146,96 @@ describe("TerminalHole", () => {
     await act(async () => handed?.open({ kind: "path", target: "b.md" }, { x: 0, y: 0 }));
     expect(systemOpen).toHaveBeenLastCalledWith("/other/b.md");
     expect(said).toEqual(["hole 7"]);
+  });
+
+  describe("a history that lost lines behind a copy refused", () => {
+    const LOST = "Oldest history dropped to free space";
+    const REFUSED = "Couldn't copy — text too large";
+    const words = () => host.querySelector(".terminal-hole__status")?.textContent ?? null;
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    /** The hole of terminal 7, and what the surface calls on in the hole
+     * shown last. */
+    function shown() {
+      const { surface, calls } = recordingSurface();
+      render(surface, 7);
+      const last = () => present(calls[calls.length - 1], "a hole");
+      return {
+        surface,
+        lost: (lost: boolean) => act(() => last().lost(lost)),
+        copied: (refused: "tooLarge" | null) => act(() => last().copied(refused)),
+      };
+    }
+
+    it("is said for its whole while once the refusals told with it and after it are over", () => {
+      const { lost, copied } = shown();
+      act(() => {
+        lost(true);
+        copied("tooLarge");
+      });
+      pass(NOTICE_MS - 1);
+      copied("tooLarge");
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(REFUSED);
+      pass(1);
+      expect(words()).toBe(LOST);
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("goes on for what was left of its while when a refusal cuts in, and at once when a copy then succeeds", () => {
+      const { lost, copied } = shown();
+      lost(true);
+      pass(NOTICE_MS - 1000);
+      copied("tooLarge");
+      expect(words()).toBe(REFUSED);
+      pass(500);
+      copied(null);
+      expect(words()).toBe(LOST);
+      pass(999);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+    });
+
+    it("is never said once the history is wiped, and a loss after that is said for a whole while", () => {
+      const { lost, copied } = shown();
+      lost(true);
+      pass(NOTICE_MS - 1);
+      copied("tooLarge");
+      lost(false);
+      pass(NOTICE_MS);
+      expect(words()).toBe(null);
+      lost(true);
+      // Wiped and lost again while it is said.
+      pass(NOTICE_MS - 1);
+      act(() => {
+        lost(false);
+        lost(true);
+      });
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+    });
+
+    it("is never said of another terminal, nor of its own once it is shown again", () => {
+      const { surface, lost, copied } = shown();
+      lost(true);
+      copied("tooLarge");
+      render(surface, 8);
+      expect(words()).toBe(null);
+      render(surface, 7);
+      expect(words()).toBe(REFUSED);
+      pass(NOTICE_MS);
+      expect(words()).toBe(null);
+    });
   });
 
   describe("its find bar", () => {
