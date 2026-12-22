@@ -149,6 +149,18 @@ export function useBoardPosture(boardFolds: BoardFolds, key: string | null) {
   return { groups, folded };
 }
 
+/** The first row of the list seen whole, from under its pinned headings;
+ * null for a list at its very top. */
+function firstRowInView(surface: HTMLElement | null): string | null {
+  const list = surface?.querySelector<HTMLElement>(".tasks__list");
+  if (!list || list.scrollTop <= 0) return null;
+  const headings = [...list.querySelectorAll(".tasks__list-pinned, .tasks__work-pinned")].map((layer) => layer.getBoundingClientRect().bottom);
+  const edge = Math.max(list.getBoundingClientRect().top, ...headings);
+  const rows = [...list.querySelectorAll<HTMLElement>(".tasks__row-open[data-item-focus]")];
+  // Half a pixel off is where a scroll may stop.
+  return rows.find((row) => (row.closest(".tasks__row") ?? row).getBoundingClientRect().top >= edge - 1)?.dataset.itemFocus ?? null;
+}
+
 /** J / K and the arrows walk the list's rows, the open task following —
  * which press does, `rowStepOf` says. Never under a layer that stands over
  * the dialog's `surface`: a confirm's task must not change under it. */
@@ -189,8 +201,9 @@ export function useRowWalk(
         inCard,
       });
       if (step === null) return;
-      const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-item-focus]") : null;
-      const next = stepRow(listItems, openId, step, row?.dataset.itemFocus ?? null);
+      // A label or a blockers' sign stands beside its row's own control.
+      const row = event.target instanceof Element ? event.target.closest(".tasks__list-item")?.querySelector<HTMLElement>("[data-item-focus]") : null;
+      const next = stepRow(listItems, openId, step, row?.dataset.itemFocus ?? null, openId === null ? firstRowInView(surface.current) : null);
       if (next === null) return;
       event.preventDefault();
       run({ type: "row", id: next, open: null, step: true, ...(inCard && { from: "card" }) });

@@ -330,7 +330,8 @@ describe("J and K", () => {
       act(() => void target.dispatchEvent(event));
       return event;
     };
-    return { run, press, at: (selector: string) => present(surface.querySelector(selector), selector) };
+    const ids = items.flatMap((item) => (item.kind === "row" ? [item.key] : []));
+    return { ids, run, press, at: (selector: string) => present(surface.querySelector(selector), selector) };
   }
 
   it("walk the list's rows and keep the key from doing anything else, in any layout and case", () => {
@@ -342,6 +343,37 @@ describe("J and K", () => {
     press({ code: "KeyK", key: "Л", shiftKey: true });
     press({ code: "ArrowDown", key: "ArrowDown" });
     expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it("start in a list scrolled down from what is seen under its pinned headings, in one at its top from its ends", () => {
+    const { ids, run, press, at } = walking('<div class="tasks__list" tabindex="-1"><div class="tasks__list-pinned"></div><div class="tasks__work-pinned"></div></div>');
+    const list = at(".tasks__list");
+    const stands = (el: Element, top: number, bottom: number) => vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 100, bottom - top));
+    // The view starts at 100; the headings cover it to 160.
+    stands(list, 100, 500);
+    stands(at(".tasks__list-pinned"), 100, 130);
+    stands(at(".tasks__work-pinned"), 130, 160);
+    ids.forEach((id, n) => {
+      const item = list.appendChild(document.createElement("div"));
+      item.className = "tasks__list-item";
+      item.innerHTML = `<div class="tasks__row"><button class="tasks__row-open" data-item-focus="${id}"></button><button class="sign"></button></div>`;
+      const row = present(item.firstElementChild, "the row");
+      // The first row is under the headings: the second is the first seen.
+      stands(row, 126 + n * 34, 160 + n * 34);
+    });
+    expect(ids).toHaveLength(2);
+    const walked = (from: EventTarget = list) => {
+      run.mockClear();
+      press({ code: "KeyJ", key: "j" }, from);
+      press({ code: "KeyK", key: "k" }, from);
+      return run.mock.calls.map(([action]) => action.id);
+    };
+    expect(walked()).toEqual([ids[0], ids[1]]);
+    list.scrollTop = 40;
+    expect(walked()).toEqual([ids[1], ids[0]]);
+    // From a sign of a row, or a label, the walk goes on from that row.
+    list.scrollTop = 0;
+    expect(walked(at(".sign"))).toEqual([ids[1], ids[0]]);
   });
 
   it("do nothing under a layer over the dialog", () => {

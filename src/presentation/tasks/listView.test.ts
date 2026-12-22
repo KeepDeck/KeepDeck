@@ -198,6 +198,14 @@ describe("stepRow — J and K walk the tasks", () => {
     expect(stepRow(items, null, 1, "task-99")).toBe("task-4");
   });
 
+  it("starts from what is in view with the keyboard on no item: down at the first row seen, up at the one above it", () => {
+    expect([stepRow(items, null, 1, null, "task-2"), stepRow(items, null, -1, null, "task-2")]).toEqual(["task-2", "task-9"]);
+    expect(stepRow(items, null, -1, null, "task-4")).toBe("task-4");
+    // An open row, or one with the keyboard, says more.
+    expect([stepRow(items, "task-1", 1, null, "task-9"), stepRow(items, null, 1, "task-1", "task-9")]).toEqual(["task-7", "task-7"]);
+    expect(stepRow(items, null, 1, null, "task-99")).toBe("task-4");
+  });
+
   it("goes from a heading with the keyboard to the row beside it: the first under it, the last above, none past the ends", () => {
     for (const [at, item] of items.entries()) {
       if (item.kind === "row") continue;

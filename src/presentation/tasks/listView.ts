@@ -307,9 +307,11 @@ function listRow(line: TaskRowView, status: TaskStatus, open: boolean, edge: Gro
  * is folded or filtered away) it goes on from the `focused` item, where a
  * card just closed left the keyboard: a row, or a heading, whose neighbours
  * are the first row under it and the last above, null past the ends. With
- * neither, down starts at the first row and up at the last.
+ * neither, a list scrolled down goes on from what is read there: down starts
+ * at the row `inView`, the first one seen, and up at the one above it. One at
+ * its top has none to tell: down starts at the first row and up at the last.
  * Headings are passed over: a key moves between tasks. */
-export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1, focused: string | null = null): string | null {
+export function stepRow(items: readonly ListItem[], openId: string | null, step: 1 | -1, focused: string | null = null, inView: string | null = null): string | null {
   const rows = items.filter((item): item is ListRow => item.kind === "row");
   if (rows.length === 0) return null;
   const placeOf = (key: string | null) => rows.findIndex((row) => row.key === key);
@@ -320,6 +322,8 @@ export function stepRow(items: readonly ListItem[], openId: string | null, step:
     const beside = step === 1 ? items.slice(heading) : items.slice(0, heading).reverse();
     return beside.find((item) => item.kind === "row")?.key ?? null;
   }
+  const seen = at < 0 ? placeOf(inView) : -1;
+  if (seen >= 0) return rows[step === 1 ? seen : Math.max(seen - 1, 0)].key;
   if (at < 0) return (step === 1 ? rows[0] : rows[rows.length - 1]).key;
   return rows[Math.min(Math.max(at + step, 0), rows.length - 1)].key;
 }
