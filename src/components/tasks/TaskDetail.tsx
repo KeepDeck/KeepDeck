@@ -436,8 +436,12 @@ export function TaskDetail({
         <div className="tasks__detail-line">
           <StatusRing {...view.statusRing} />
           {view.kindChip && <EpicChip text={view.kindChip} />}
-          <span className="tasks__detail-meta kd-one-line kd-selectable">
-            {view.meta} <MomentText moment={view.updated} />
+          <span className="tasks__detail-meta kd-selectable">
+            <span className="kd-one-line">{view.meta}</span>
+            <span className="tasks__detail-age">
+              &nbsp;
+              <MomentText moment={view.updated} />
+            </span>
           </span>
           {/* The task's own menu stands with what names the task — its id
               and state, as Linear's beside the issue key — apart from the

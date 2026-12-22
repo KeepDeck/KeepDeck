@@ -811,11 +811,17 @@
      controls take the line's end (margin-left: auto). */
   flex: 0 1 auto;
   min-width: 0;
+  display: flex;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
 }
 
-
+/* The words before it give way, the age never: it is the part that changes,
+   and it holds the exact date. */
+.tasks__detail-age {
+  flex: none;
+  white-space: nowrap;
+}
 
 .tasks__section {
   margin-top: 10px;
