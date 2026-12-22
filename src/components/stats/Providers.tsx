@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { AgentIcon } from "../../domain/agents/agents";
-import type { UsageLedger } from "../../domain/usage/history/ledger";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { accountLimitsView, type ProviderCardView, type ProviderWindowView } from "../../presentation/stats/providersView";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import type { ExtraUsageView } from "../../presentation/usage/extraUsageView";
@@ -16,20 +16,20 @@ import { LimitsWindowChart } from "./LimitsWindowChart";
  * presentation/stats/providersView.ts. */
 export function Providers({
   limits,
-  ledger,
+  reply,
   colors,
   agentIcons,
 }: {
   /** How the providers' limits stand; null while that is not known. */
   limits: LimitsStanding | null;
-  /** The ledger view — derived values are keyed on it, not on its array. */
-  ledger: UsageLedger;
+  /** What this machine used in their windows, as far as it is known. */
+  reply: UsageReply | null;
   /** The dialog's series colours (presentation/usagePalette.ts). */
   colors: ReadonlyMap<string, string>;
   /** Each agent's mark, by agent id — a provider is named by its icon. */
   agentIcons: ReadonlyMap<string, AgentIcon | null>;
 }) {
-  const view = useMemo(() => accountLimitsView({ limits, rows: ledger.events, colors }), [limits, ledger, colors]);
+  const view = useMemo(() => accountLimitsView({ limits, reply, colors }), [limits, reply, colors]);
   if (view.kind !== "cards") {
     return <p className="stats__empty">{view.text}</p>;
   }

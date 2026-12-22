@@ -5,6 +5,7 @@ import { useLimits } from "../../app/useLimits";
 import type { StatsSessions, StatsView } from "../../app/useStatsView";
 import { useUsageBackups } from "../../app/useUsageBackups";
 import { useUsageFigures } from "../../app/useUsageFigures";
+import { useWindowQuestions } from "../../app/useWindowQuestions";
 import { useUsageRepair } from "../../app/useUsageRepair";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
@@ -136,7 +137,8 @@ export function UsageStats({
     () => tabQuestions(tab, { period, workspace, measure, dimension, opened, week }),
     [tab, period, workspace, measure, dimension, opened, week],
   );
-  const figures = useUsageFigures(questions);
+  const windows = useWindowQuestions(tab === "limits" ? limits : null);
+  const figures = useUsageFigures(tab === "limits" ? windows : questions);
   const menu = menuOf(figures.reply);
   // Kept with the pick, for the tabs that ask for no menu.
   const known = pickedNow(menu, picked);
@@ -225,6 +227,7 @@ export function UsageStats({
           colors={colors}
           agentIcons={agentIcons}
           limits={limits}
+          reply={figures.reply}
           backups={backups !== null}
         />
       )}

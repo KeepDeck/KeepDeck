@@ -49,9 +49,10 @@ export interface LimitsChartView {
      * not read as a line that failed to draw. */
     lone: (ChartPoint & { label: string; side: "after" | "before" }) | null;
   };
-  /** This machine's tokens less cache reads per day (per hour in a short
-   * window), as the hover card says them of the step under the point —
-   * never drawn: the user wants no usage bars on Limits (2026-11-15). None
+  /** What this machine used per day (per hour in a short window), as the
+   * hover card says it of the step under the point — never drawn: the user
+   * wants no usage bars on Limits (2026-11-15). On the clock of the window
+   * as it was asked for, seconds from the one drawn at most times. None
    * while the machine used nothing in the window. */
   usage: { x0: number; x1: number; note: string }[];
   /** Read in place of the drawing. */
@@ -78,7 +79,6 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
   // carries the new window's figure under the old window's clock.
   const readAt = Math.max(window.readAt, span.from);
   const reading = ({ at, usedPct }: BurnValue): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
-  const usage = row.usage ?? [];
   return {
     start: `started ${formatStep(span.from, "hour", "long")}`,
     end: `resets ${formatStep(span.to, "hour", "long")}`,
@@ -95,14 +95,19 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
       end: lone ? null : forecastEnd(window, x, now),
       lone: lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
     },
-    usage: usage.every((step) => step.tokensLessCacheReads === 0) ? [] : usage.flatMap((step) => {
-      const from = Math.max(step.start, span.from);
-      const to = Math.min(nextStep(step.start, steps), span.to);
-      if (to <= from) return [];
-      return [{ x0: x(from), x1: x(to), note: `This machine that ${steps}: ${formatTokens(step.tokensLessCacheReads)} tokens` }];
-    }),
+    usage: usedSteps(row, steps),
     summary: `${window.agent} ${row.name}: ${formatPct(window.usedPct, "used")} used, ${formatStep(span.from, "hour", "long")} to ${formatStep(span.to, "hour", "long")}${lone ? `; ${LONE}` : ""}`,
   };
+}
+
+function usedSteps({ used }: LimitRow, length: "day" | "hour"): LimitsChartView["usage"] {
+  if (used === null || used.found.steps.every((step) => step.tokens === 0 && step.cacheReads === 0)) return [];
+  const { from, to } = used.question;
+  const x = (at: number) => clamp01((at - from) / (to - from));
+  return used.found.steps.map((step) => {
+    const reads = step.cacheReads > 0 ? ` · cache reads ${formatTokens(step.cacheReads)}` : "";
+    return { x0: x(step.from), x1: x(step.to), note: `This machine that ${length}: ${formatTokens(step.tokens)} tokens${reads}` };
+  });
 }
 
 /** Where the dashed line stops, named: the limit and when — in the warning's

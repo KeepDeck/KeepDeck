@@ -138,6 +138,11 @@ export function rhythmOf(reply: UsageReply | null): Answered<"rhythm"> | null {
   return reply?.answers.find((answer): answer is Answered<"rhythm"> => answer.found.kind === "rhythm") ?? null;
 }
 
+/** What was used inside each window asked about. */
+export function windowsOf(reply: UsageReply | null): Answered<"window">[] {
+  return (reply?.answers ?? []).filter((answer): answer is Answered<"window"> => answer.found.kind === "window");
+}
+
 /** The groups of all that was used, not of what one group did. */
 export function groupsOf(reply: UsageReply | null, by: UsageGrouping): Answered<"groups"> | null {
   const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>

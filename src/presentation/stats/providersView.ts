@@ -1,8 +1,8 @@
 import { formatAge, formatMoment } from "../format";
 import { formatPct } from "../usage/format";
-import type { UsageRow } from "../../domain/usage/history/event";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { extraUsageView, type ExtraUsageView } from "../usage/extraUsageView";
 import { urgencyLevel, windowKey, windowLevel, type LimitLevel } from "../usage/limitWindows";
 import { readingAge, reportedAgeCaption, toned, windowPartsCaption, windowResetCaption, windowVerdict, type ToneText } from "../usage/limitWords";
@@ -159,15 +159,16 @@ export function providersView(
 /** Said until the limits kept by earlier launches are read. */
 const LOADING_LIMITS = "Loading limits…";
 
-/** THE Limits pipeline — the limits as told, joined with the ledger and
- * settled as cards — in one place, so the Limits tab and Overview's glance
+/** THE Limits pipeline — the limits as told, joined with what this machine
+ * used in their windows and settled as cards — in one place, so the Limits tab and Overview's glance
  * read the very same cards. Its clock is the instant they were judged at. */
 export function accountLimitsView(input: {
   limits: LimitsStanding | null;
-  rows: readonly UsageRow[];
+  /** The core's answer to `windowQuestions`; null where nobody asked. */
+  reply: UsageReply | null;
   colors: ReadonlyMap<string, string>;
 }): ProvidersView {
-  const { limits, rows, colors } = input;
+  const { limits, reply, colors } = input;
   if (limits === null) return { kind: "loading", text: LOADING_LIMITS };
-  return providersView(limitGroups(limits, rows), limits.at, colors);
+  return providersView(limitGroups(limits, reply), limits.at, colors);
 }

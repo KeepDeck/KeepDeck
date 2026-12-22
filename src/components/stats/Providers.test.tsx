@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatMoment } from "../../presentation/format";
-import type { UsageRow } from "../../domain/usage/history/event";
-import { usageEvent as baseEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
 import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { replyOf, windowAnswer } from "../../presentation/stats/usageReply.testSupport";
 import { agentLimits, DAY, HOUR, LIMITS_NOW as NOW, limitsStanding, MINUTE } from "../../presentation/usage/limits.testSupport";
 import { Providers } from "./Providers";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -19,17 +18,13 @@ const ICONS = new Map([["codex", { viewBox: "0 0 10 10", paths: [{ d: "M0 0h10v1
 const REPORTED = { reportedAt: NOW - MINUTE };
 const WEEK = { resetsAt: NOW + 3 * DAY, windowMinutes: 10_080 };
 
-const usageEvent = (over: UsageRowOverrides = {}): UsageRow =>
-  baseEvent({
-    occurredAt: NOW - HOUR,
-    capturedAt: NOW,
-    paneName: "auth-refactor",
-    sessionId: "session-123456789",
-    rootSessionId: "session-123456789",
-    tokens: { input: 1_000, output: 100, cacheRead: 500 },
-    costUsd: 0.25,
-    ...over,
-  });
+/** What codex used in the week of `WEEK`: something on each of its days. */
+const USED = replyOf([
+  windowAnswer(
+    { agent: "codex", from: NOW - 4 * DAY, to: NOW + 3 * DAY },
+    [4, 3, 2, 1].map((ago) => [NOW - ago * DAY, NOW - (ago - 1) * DAY, 1_100, 500]),
+  ),
+]);
 
 describe("Providers", () => {
   let root: Root;
@@ -47,10 +42,10 @@ describe("Providers", () => {
     vi.useRealTimers();
   });
 
-  const render = (agents: AgentLimits[], events: UsageRow[] = [usageEvent()]) =>
+  const render = (agents: AgentLimits[], reply: UsageReply | null = USED) =>
     act(() =>
       root.render(
-        createElement(Providers, { limits: limitsStanding(agents), ledger: ledgerOf(events), colors: new Map(), agentIcons: ICONS }),
+        createElement(Providers, { limits: limitsStanding(agents), reply, colors: new Map(), agentIcons: ICONS }),
       ),
     );
 
@@ -142,14 +137,14 @@ describe("Providers", () => {
   });
 
   it("draws no usage bars — the user wants none on Limits — and so no note about them", () => {
-    const drawnOver = (events: UsageRow[]) => {
-      render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], events);
+    const drawnOver = (reply: UsageReply | null) => {
+      render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], reply);
       return host.innerHTML;
     };
     // Whatever a bar were called, and wherever on the tab it stood, the tab
     // is the same without any usage; and its chart holds lines alone.
-    const unused = drawnOver([]);
-    expect(drawnOver([usageEvent({ occurredAt: NOW - DAY }), usageEvent()])).toBe(unused);
+    const unused = drawnOver(null);
+    expect(drawnOver(USED)).toBe(unused);
     const chart = present(host.querySelector(".stats__limits-chart"), "the chart");
     expect(new Set([...present(chart.querySelector("svg"), "the drawing").children].map((mark) => mark.tagName.toLowerCase()))).toEqual(
       new Set(["line", "polyline"]),
@@ -166,7 +161,7 @@ describe("Providers", () => {
     const card = present(document.querySelector<HTMLElement>("[role='tooltip']"), "the hover card");
     expect(card.textContent).toContain("Observed");
     expect(card.textContent).toContain("20% used");
-    expect(card.textContent).toMatch(/This machine that day: .+ tokens/);
+    expect(card.textContent).toContain("This machine that day: 1.1k tokens · cache reads 500");
     expect(area.querySelector(".stats__limits-cursor")).not.toBeNull();
     act(() => area.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
     expect(document.querySelector("[role='tooltip']")).toBeNull();
@@ -177,7 +172,7 @@ describe("Providers", () => {
   });
 
   it("says of a lone reading that it is one", () => {
-    render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], [usageEvent({ agent: "claude" })]);
+    render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], null);
     expect(host.querySelector(".stats__limits-lone")?.textContent).toBe("1 report so far");
   });
 

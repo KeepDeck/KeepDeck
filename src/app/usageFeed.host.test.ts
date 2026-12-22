@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
+import { windowQuestions } from "../presentation/stats/limitRows";
+import { accountLimitsView } from "../presentation/stats/providersView";
 import { groupKey } from "../presentation/stats/usageGroups";
 import { openedOf, rhythmOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import { localDayNamed } from "../domain/usage/time";
 import { weeklyView } from "../presentation/stats/weeklyView";
 import type { StatsPeriod } from "../domain/usage/stats/period";
+import { agentLimits, limitsStanding } from "../presentation/usage/limits.testSupport";
 import { startDeck, type Deck } from "../testing/host/deck";
+import { STUB_AGENT } from "../testing/host/stubPlugin";
 import { callsOf, useHost } from "../testing/host/host";
 import { followed } from "../testing/host/tails";
 
@@ -115,6 +119,22 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     };
     await until("that week is in", () => shown()?.headline.value === "100");
     expect(shown()).toMatchObject({ week: { over: true }, headline: { label: "Tokens that week" }, nav: { newer: { week: null } } });
+  });
+
+  it("names more in the hover card of a limit once a call comes in", async () => {
+    const { calls, feed } = await withAgent();
+    const now = Date.now();
+    const window = { resetsAt: now + 2 * 3_600_000, beginsAt: now - 3 * 3_600_000, readAt: now };
+    const limits = limitsStanding([agentLimits(STUB_AGENT, [window])], now);
+    feed.look(windowQuestions(limits, []));
+    const notes = () => {
+      const view = accountLimitsView({ limits, reply: feed.getSnapshot().reply, colors: new Map() });
+      return view.kind === "cards" ? view.cards[0]?.charted[0]?.chart.usage.map((step) => step.note) : undefined;
+    };
+    await calls("a", 100);
+    await until("the call is named", () => notes()?.includes("This machine that hour: 100 tokens") ?? false);
+    await calls("b", 20);
+    await until("so is the next", () => notes()?.includes("This machine that hour: 120 tokens") ?? false);
   });
 
   it("keeps the earlier answer, marked, while a new pick is answered, and drops one that comes too late", async () => {

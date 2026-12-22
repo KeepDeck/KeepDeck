@@ -13,7 +13,7 @@ import type { UsageRepairSnapshot } from "../../app/usageRepairFeed";
 import { repairRow, repairsOf } from "../../presentation/stats/repairView.testSupport";
 import { breakdownReply, overviewReply, sumOf, weeklyReply, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
-import { agentLimits, limitsStanding } from "../../presentation/usage/limits.testSupport";
+import { agentLimits, HOUR, LIMITS_NOW, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
 const history = vi.hoisted(() => ({
   /** How often the ledger's rows were read. */
@@ -444,6 +444,20 @@ describe("UsageStats", () => {
     // The period is empty, but Overview STAYS: its limits glance reads past it.
     expect(figures.asked[0]).toMatchObject({ kind: "totals", span: { kind: "today" } });
     expect(overview().reply).toBe(figures.snapshot.reply);
+  });
+
+  it("asks on Limits what was used in the windows, not again while a reset moves by seconds, and hands on what it knows", () => {
+    const resets = (ms: number) => limitsStanding([agentLimits("codex", [{ usedPct: 34, resetsAt: LIMITS_NOW + 2 * HOUR + ms }])]);
+    limits.standing = resets(0);
+    act(() => root.render(createElement(Host, { initialTab: "limits" })));
+    const asked = figures.asked;
+    expect(asked).toEqual([{ kind: "window", agent: "codex", from: LIMITS_NOW - 3 * HOUR, to: LIMITS_NOW + 2 * HOUR }]);
+    limits.standing = resets(3_000);
+    act(() => root.render(createElement(Host, { initialTab: "limits" })));
+    expect(figures.asked).toBe(asked);
+    expect(providers()).toMatchObject({ limits: limits.standing, reply: figures.snapshot.reply });
+    clickTab("Overview");
+    expect(figures.asked.map((question) => question.kind)).not.toContain("window");
   });
 
   it("keeps Limits alive when the ledger failed to load", () => {

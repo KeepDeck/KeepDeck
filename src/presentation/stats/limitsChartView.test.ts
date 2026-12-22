@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { usageEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
 import { inZone } from "../../domain/usage/time.testSupport";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import { agentLimits, DAY, HOUR, limitsStanding, MINUTE } from "../usage/limits.testSupport";
 import { limitGroups } from "./limitRows";
 import { limitsChartView, limitsTooltipView, type LimitsChartView } from "./limitsChartView";
+import { replyOf, windowAnswer } from "./usageReply.testSupport";
 
 const at = (iso: string) => new Date(iso).getTime();
 // Sunday 18:19 in Nicosia; the week began Saturday 17:00 and resets the next.
@@ -16,12 +16,22 @@ const WEEK: Partial<WindowStanding> = { usedPct: 3, resetsAt: WEEK_RESET, window
 const FIVE_H_RESET = at("2026-11-15T18:49:00+02:00");
 const FIVE_H: Partial<WindowStanding> = { usedPct: 17, resetsAt: FIVE_H_RESET, windowMinutes: 300 };
 
-/** The chart of one codex window, in Nicosia, or null where it has none. */
-function chartOf(window: Partial<WindowStanding>, { usage = [], now = NOW }: { usage?: UsageRowOverrides[]; now?: number } = {}) {
+type Steps = Parameters<typeof windowAnswer>[1];
+/** The two days of the week so far, by their tokens and cache reads. */
+const days = (saturday: [number, number], sunday: [number, number]): Steps => [
+  [WEEK_BEGAN, at("2026-11-15T00:00:00+02:00"), ...saturday],
+  [at("2026-11-15T00:00:00+02:00"), at("2026-11-16T00:00:00+02:00"), ...sunday],
+];
+
+/** The chart of one codex window, in Nicosia, or null where it has none;
+ * `asked` is how far the window it was answered for is from it. */
+function chartOf(window: Partial<WindowStanding>, { steps = [], now = NOW, asked = 0 }: { steps?: Steps; now?: number; asked?: number } = {}) {
   const drawn: (LimitsChartView | null)[] = [];
   inZone("Asia/Nicosia", () => {
     const standing = limitsStanding([agentLimits("codex", [window], { reportedAt: now - MINUTE })], now);
-    const [group] = limitGroups(standing, usage.map((row) => usageEvent({ agent: "codex", ...row })));
+    const to = (window.resetsAt ?? now) + asked;
+    const from = to - (window.windowMinutes ?? 0) * MINUTE;
+    const [group] = limitGroups(standing, replyOf([windowAnswer({ agent: "codex", from, to }, steps)]));
     drawn.push(limitsChartView(present(group?.rows[0], "the window's row"), now));
   });
   return drawn[0] ?? null;
@@ -53,20 +63,20 @@ describe("the Limits chart", () => {
     expect(view.ticks.map((tick) => tick.label)).toEqual(["14:00", "15:00", "16:00", "17:00", "18:00"]);
   });
 
-  it("knows this machine's usage on the same days, for the hover card to say", () => {
-    const view = chart(WEEK, {
-      usage: [
-        { occurredAt: at("2026-11-15T10:00:00+02:00"), costUsd: 1, tokens: { input: 4_000 } },
-        // Dear but small: money is not what is said.
-        { occurredAt: at("2026-11-14T20:00:00+02:00"), costUsd: 90, tokens: { input: 1_000, cacheRead: 50_000 } },
-        { occurredAt: at("2026-11-14T12:00:00+02:00"), tokens: { input: 50_000 } }, // before the week began
-      ],
-    });
-    // Tokens, not money: a limit counts work.
-    expect(view.usage.map((step) => step.note)).toEqual(["This machine that day: 1k tokens", "This machine that day: 4k tokens"]);
+  it("knows this machine's usage on the same days, tokens and cache reads apart, for the hover card to say", () => {
+    const view = chart(WEEK, { steps: days([1_200_000, 30_000_000], [4_000, 0]) });
+    expect(view.usage.map((step) => step.note)).toEqual(["This machine that day: 1.2M tokens · cache reads 30M", "This machine that day: 4k tokens"]);
     // Saturday's step starts where the week does, not at midnight.
     expect(view.usage[0]?.x0).toBe(0);
     expect(view.usage[1]?.x0).toBeCloseTo(7 / (7 * 24));
+  });
+
+  it("names a step that only read from the cache, and says nothing where no step used anything", () => {
+    expect(chart(WEEK, { steps: days([0, 0], [0, 700]) }).usage.map((step) => step.note)).toEqual([
+      "This machine that day: 0 tokens", "This machine that day: 0 tokens · cache reads 700",
+    ]);
+    expect(chart(WEEK, { steps: days([0, 0], [0, 0]) }).usage).toEqual([]);
+    expect(chart({ ...WEEK, scope: "opus" }, { steps: days([5, 5], [5, 5]) }).usage).toEqual([]);
   });
 
   it("draws the readings against the limit, and the pace from the newest of them", () => {
@@ -125,7 +135,7 @@ describe("the Limits chart", () => {
   });
 
   it("dates the instant under inspection, and says this machine's usage on that day while there is one", () => {
-    const view = chart(WEEK, { usage: [{ occurredAt: at("2026-11-15T10:00:00+02:00"), tokens: { input: 4_000 } }] });
+    const view = chart(WEEK, { steps: days([0, 0], [4_000, 0]) });
     inZone("Asia/Nicosia", () => {
       const sunday = { x: 0.15, y: 0.03, at: at("2026-11-15T12:00:00+02:00"), usedPct: 3, kind: "observed" as const };
       expect(limitsTooltipView(view, sunday)).toEqual({
@@ -139,12 +149,16 @@ describe("the Limits chart", () => {
 
   it("reads the last step at the plot's right edge, where it ends at the reset", () => {
     // Now is in the 5h window's last hour: its last step runs to the reset.
-    const view = chart(FIVE_H, { usage: [{ occurredAt: NOW - 10 * MINUTE, tokens: { input: 900 } }] });
-    expect(view.usage[view.usage.length - 1]?.x1).toBe(1);
-    inZone("Asia/Nicosia", () => {
-      const edge = { x: 1, y: 0.2, at: FIVE_H_RESET, usedPct: 20, kind: "projected" as const };
-      expect(limitsTooltipView(view, edge).note).toBe("This machine that hour: 900 tokens");
-    });
+    const lastHour = at("2026-11-15T18:00:00+02:00");
+    // The reset may have moved since it was asked for: its own end counts.
+    for (const asked of [0, -30_000]) {
+      const view = chart(FIVE_H, { asked, steps: [[lastHour - HOUR, lastHour, 5, 0], [lastHour, FIVE_H_RESET + asked, 900, 0]] });
+      expect(view.usage[view.usage.length - 1]?.x1).toBe(1);
+      inZone("Asia/Nicosia", () => {
+        const edge = { x: 1, y: 0.2, at: FIVE_H_RESET, usedPct: 20, kind: "projected" as const };
+        expect(limitsTooltipView(view, edge).note).toBe("This machine that hour: 900 tokens");
+      });
+    }
   });
 
   it("draws a calendar month from where it began, every day of it", () => {

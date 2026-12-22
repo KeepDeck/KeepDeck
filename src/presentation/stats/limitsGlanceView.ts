@@ -48,7 +48,7 @@ export interface LimitsGlanceView {
 /** The glance at the limits as told. It draws no curve, so it reads no row of
  * the ledger, and its bars colour themselves. */
 export function limitsNowView(limits: LimitsStanding | null): LimitsGlanceView {
-  return limitsGlanceView(accountLimitsView({ limits, rows: [], colors: new Map() }), limits?.at ?? 0);
+  return limitsGlanceView(accountLimitsView({ limits, reply: null, colors: new Map() }), limits?.at ?? 0);
 }
 
 /** `now` is the instant the cards were settled for. */

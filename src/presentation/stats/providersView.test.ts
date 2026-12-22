@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { formatMoment } from "../format";
-import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import { agentLimits, DAY, extraUsage, HOUR, LIMITS_NOW as NOW, limitsStanding, MINUTE } from "../usage/limits.testSupport";
 import { accountLimitsView } from "./providersView";
+import { replyOf, windowAnswer } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#c1"]]);
 const REPORTED = { reportedAt: NOW - MINUTE };
@@ -16,7 +16,7 @@ const month = (over: Partial<WindowStanding> = {}): Partial<WindowStanding> => (
 const over = fiveH({ usedPct: 40, resetsAt: NOW - HOUR, over: true });
 const out = (inMs: number, urgency: "tooClose" | "warn" | "critical") => ({ forecast: { kind: "out", outAt: NOW + inMs, urgency } }) as const;
 
-const viewOf = (...agents: AgentLimits[]) => accountLimitsView({ limits: limitsStanding(agents), rows: [], colors: COLORS });
+const viewOf = (...agents: AgentLimits[]) => accountLimitsView({ limits: limitsStanding(agents), reply: null, colors: COLORS });
 function cardsOf(...agents: AgentLimits[]) {
   const view = viewOf(...agents);
   if (view.kind !== "cards") throw new Error(`no cards, but ${view.kind}`);
@@ -30,7 +30,7 @@ function cardOf(windows: Partial<WindowStanding>[], account: Parameters<typeof a
 
 describe("the Limits tab", () => {
   it("says the limits are being read, then how the tab fills before any CLI reports", () => {
-    expect(accountLimitsView({ limits: null, rows: [], colors: COLORS })).toEqual({ kind: "loading", text: "Loading limits…" });
+    expect(accountLimitsView({ limits: null, reply: null, colors: COLORS })).toEqual({ kind: "loading", text: "Loading limits…" });
     expect(viewOf()).toEqual({
       kind: "empty",
       text: "No provider reports yet. Windows appear once a CLI reports its account limits.",
@@ -108,7 +108,10 @@ describe("the Limits tab", () => {
   it("charts one model's week on its clock too, without this machine's usage", () => {
     const view = accountLimitsView({
       limits: limitsStanding([agentLimits("claude", [fiveH(), week({ usedPct: 40, scope: "opus" })])]),
-      rows: [usageEvent({ agent: "claude", occurredAt: NOW - MINUTE, costUsd: 2 })],
+      reply: replyOf([
+        windowAnswer({ agent: "claude", from: NOW - 4 * HOUR, to: NOW + HOUR }, [[NOW - HOUR, NOW, 2, 0]]),
+        windowAnswer({ agent: "claude", from: NOW - 6 * DAY, to: NOW + DAY }, [[NOW - DAY, NOW, 2, 0]]),
+      ]),
       colors: COLORS,
     });
     const charted = view.kind === "cards" ? view.cards[0]?.charted : undefined;
