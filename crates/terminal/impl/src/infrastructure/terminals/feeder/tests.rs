@@ -663,10 +663,16 @@ fn a_refused_jump_shows_what_was_printed_while_it_waited_with_no_other_event() {
 /// An update that wipes the history and the screen, and prints 6 000 lines
 /// from line `from` on.
 fn reprinted(from: usize) -> Inbound {
-    let mut bytes = format!("{OPEN}\x1b[2J\x1b[H\x1b[3J").into_bytes();
-    bytes.extend(lines(from..from + 6_000));
+    let mut bytes = reprinting(from);
     bytes.extend(CLOSE.as_bytes());
     printed(bytes)
+}
+
+/// The same update, not closed.
+fn reprinting(from: usize) -> Vec<u8> {
+    let mut bytes = format!("{OPEN}\x1b[2J\x1b[H\x1b[3J").into_bytes();
+    bytes.extend(lines(from..from + 6_000));
+    bytes
 }
 
 /// [`VIEW`]'s thumb dragged halfway, and the history wiped and printed again
@@ -3449,5 +3455,84 @@ fn a_view_whose_awaited_record_left_reads_the_oldest_one_held_and_shows_it() {
         let expected: Vec<Reserve> = before.into_iter().chain([second]).collect();
         assert_eq!(reads, expected, "{case}");
         assert_eq!(shown, [top], "{case}");
+    }
+}
+
+/// The terminal's timers stepped, each at its time, until the open update's
+/// ends it.
+fn update_times_out(feeder: &mut Feeder) {
+    let open = |feeder: &Feeder| {
+        let screen = feeder.screen.as_ref().expect("the screen");
+        screen.modes().synchronized_output
+    };
+    assert!(open(feeder), "the update is open");
+    while open(feeder) {
+        let at = feeder.timers.next().expect("the update's timeout");
+        let passed = feeder.timers.due(at).expect("it passes at its time");
+        feeder.handle(Inbound::Event(passed));
+    }
+}
+
+/// A view goes to the history's top, and the disk answers with its record
+/// while an update that wiped the history is open: whether the record is in
+/// it still is not known, so the view is told nothing and waits on. The
+/// update's end by its timeout, with no output, is all it goes on by: the
+/// record printed again is read anew and shown, one that is not is given up,
+/// and one the view left meanwhile is not read.
+#[test]
+fn a_record_read_in_an_open_update_is_answered_for_once_the_update_ends() {
+    let rows = |numbers: std::ops::Range<usize>| -> String {
+        let rows: Vec<String> = numbers.map(|n| format!("line {n}")).collect();
+        rows.join("\n")
+    };
+    for (case, printed_from, left, shown) in [
+        ("printed again", 0, false, rows(0..5)),
+        ("not printed again", 6_000, false, rows(6_000..6_005)),
+        ("left by the view", 0, true, rows(5_996..6_000)),
+    ] {
+        let dir = TemporaryDir::new();
+        let packer =
+            Arc::new(Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"));
+        let mut terminal = on_disk_after(A, &packer, lines(0..256));
+        let record = terminal.oldest();
+        let OnDisk {
+            mut feeder,
+            inbound,
+            heard,
+            ..
+        } = terminal;
+        let scrolled = |by| {
+            Inbound::View(views::Event::Scrolled {
+                view: VIEW,
+                by,
+                at: Duration::ZERO,
+            })
+        };
+        feeder.handle(scrolled(1_000_000.0));
+        let answer = read_kept_back(&mut feeder, &inbound);
+        let source = reads::Source::Frame(VIEW);
+        let asked = feeder.reads.need(source);
+        assert_eq!(asked.map(|need| need.reserve), Some(record), "{case}");
+        let _ = said(&heard);
+
+        feeder.handle(printed(reprinting(printed_from)));
+        assert!(feeder.receive(answer) == Flow::On);
+        assert_eq!(feeder.reads.attempt(), None, "{case}: that read is over");
+        assert_eq!(feeder.reads.need(source), asked, "{case}: it waits on");
+        if left {
+            feeder.handle(scrolled(-1_000_000.0));
+            assert_eq!(feeder.reads.need(source), None, "{case}");
+        }
+        let held = frames(&said(&heard));
+        assert!(held.is_empty(), "{case}: {held:?}");
+
+        update_times_out(&mut feeder);
+        let again = asked.filter(|_| printed_from == 0 && !left);
+        assert_eq!(feeder.reads.need(source), again, "{case}");
+        let reads = reads_answered(&mut feeder, &inbound, || None);
+        let expected: Vec<Reserve> = again.map(|need| need.reserve).into_iter().collect();
+        assert_eq!(reads, expected, "{case}");
+        assert_eq!(feeder.reads.need(source), None, "{case}: answered");
+        assert_eq!(frames(&said(&heard)), [shown], "{case}: shown once");
     }
 }
