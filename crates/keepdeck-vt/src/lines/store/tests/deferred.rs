@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::{
     assert_same_rows, assert_same_rows_from, line_bytes, line_texts, pair_store, scanned_toward,
     SPILL,
@@ -7,7 +9,7 @@ use crate::lines::style::compared_links;
 use crate::lines::tests::{printed, texts};
 use crate::lines::{pack, Closed, LineStore, Returned, Scratch, Toward};
 use crate::record::prepare_spill;
-use crate::{Cell, Finished, Row};
+use crate::{Cell, Finished, LineNo, Row, RowId};
 
 #[test]
 fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
@@ -1062,12 +1064,75 @@ fn a_tail_of_another_style_or_link_does_not_come_back() {
     }
 }
 
+/// Each gap has the link of the sign that left it, which is not the first's.
+#[test]
+fn each_gap_that_comes_back_is_compared_by_its_own_link() {
+    let line = "abc\x1b]8;;http://a\x07界a\x1b]8;;http://b\x07界".as_bytes();
+    for by_row in [false, true] {
+        let mut store = three_rows(line);
+        let tail = store.split_last(2).expect("a deferrable boundary").rows;
+        assert_eq!(store.clip.map(|clip| clip.k), Some(3));
+        let mut rest = &tail[..];
+        if by_row {
+            let part = store.return_tail(&tail[..1], false);
+            assert_eq!(part, Some(Returned::Part));
+            assert_eq!(store.clip.map(|clip| clip.k), Some(6));
+            rest = &tail[1..];
+        }
+        let whole = store.return_tail(rest, true);
+        assert_eq!(whole, Some(Returned::Whole { number: 0 }), "{by_row}");
+        store.check().expect("the whole store is valid");
+    }
+}
+
+/// Ten letters, each after `on` for its place, even or odd.
+fn by_turns(on: [&str; 2]) -> String {
+    let letters = "abcdefghij".char_indices();
+    letters
+        .map(|(at, letter)| format!("{}{letter}", on[at % 2]))
+        .collect()
+}
+
+/// One link drawn in two colours by turns.
+fn two_coloured_link() -> String {
+    format!("\x1b]8;;http://a\x07{}", by_turns(["\x1b[31m", "\x1b[32m"]))
+}
+
+#[test]
+fn an_address_is_laid_out_once_for_each_style_it_is_drawn_in() {
+    let two_links = by_turns(["\x1b]8;;http://a\x07", "\x1b]8;;http://b\x07"]);
+    for line in [two_coloured_link(), two_links] {
+        let printed = printed(line.as_bytes(), 4, 20);
+        // Told apart by their place in memory while the rows are held.
+        let addresses = |rows: &[Row]| {
+            let cells = rows.iter().flat_map(Row::cells);
+            let places = cells.filter_map(|cell| cell.hyperlink().map(str::as_ptr));
+            places.collect::<BTreeSet<_>>().len()
+        };
+
+        let (_, tail) = three_rows_split(line.as_bytes());
+        assert_same_rows(&tail, &printed[1..], "the tail");
+        assert_eq!(addresses(&tail), 2, "the tail's 6 cells: {line:?}");
+
+        let store = three_rows(line.as_bytes());
+        let second = RowId {
+            line: LineNo(0),
+            sub: 1,
+        };
+        let mut read = Vec::new();
+        store
+            .full_from(second, 4)
+            .expect("a held line")
+            .visit_within(1, |_, _, _, row| read.push(row))
+            .expect("the body is available");
+        assert_same_rows(&read, &printed[1..2], "the row");
+        assert_eq!(addresses(&read), 2, "the row's 4 cells: {line:?}");
+    }
+}
+
 #[test]
 fn a_link_is_compared_once_for_each_style_it_is_drawn_in() {
-    let mut line = "\x1b]8;;http://a\x07".to_string();
-    for (at, letter) in "abcdefghij".char_indices() {
-        line += &format!("\x1b[{}m{letter}", 31 + at % 2);
-    }
+    let line = two_coloured_link();
     let (mut store, _) = three_rows_split(line.as_bytes());
     // Printed anew, the six cells of the tail have one address in memory.
     let tail = &printed(line.as_bytes(), 4, 20)[1..];

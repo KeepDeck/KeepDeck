@@ -24,7 +24,7 @@
 //! the rows after it. Read back from such rows, those cells are the unit's
 //! padding again: a line holds the same cells and text at every width.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -405,11 +405,15 @@ pub(super) enum Links {
     Presence,
 }
 
-/// Empty cells in each style, cached only within one layout and link mode.
+/// Empty cells in each style, kept only within one layout and link mode: the
+/// last one, and each with a link's address. An address may be long and its
+/// styles may take turns at every cell: it is copied out of the palette once
+/// for each style, and the cells share it.
 struct Styles<'a> {
     palette: Palette<'a>,
     links: Links,
     last: Option<(u32, Cell)>,
+    linked: BTreeMap<u32, Cell>,
 }
 
 impl Styles<'_> {
@@ -420,11 +424,23 @@ impl Styles<'_> {
         match &self.last {
             Some((last, cell)) if *last == id => cell.clone(),
             _ => {
-                let cell = self.palette.cell(id, self.links);
+                let cell = self.other(id);
                 self.last = Some((id, cell.clone()));
                 cell
             }
         }
+    }
+
+    /// The cell of a style other than the last.
+    fn other(&mut self, id: u32) -> Cell {
+        if let Some(cell) = self.linked.get(&id) {
+            return cell.clone();
+        }
+        let cell = self.palette.cell(id, self.links);
+        if cell.hyperlink().is_some() {
+            self.linked.insert(id, cell.clone());
+        }
+        cell
     }
 }
 
@@ -632,6 +648,7 @@ pub(super) fn layout_until(
         palette,
         links,
         last: None,
+        linked: BTreeMap::new(),
     };
     let mut cells: Vec<Cell> = if skip == 0 {
         Vec::with_capacity(width)
