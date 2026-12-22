@@ -40,7 +40,7 @@ describe("the order within a status, as the board publishes it", () => {
     const task = (id: string, status: TaskStatus, updated = 0) => ({ ...one, head: { ...one.head, id, status, updated } });
     const tasks = [...BOARD_ORDER].reverse().flatMap((status) => [task(`${status}-2`, status, 10), task(`${status}-1`, status, 20)]);
     const queue = BOARD_ORDER.flatMap((status) => [`${status}-1`, `${status}-2`]);
-    expect(tasks.sort(byGroupThenQueue(open, queue)).map((view) => view.head.id)).toEqual(queue);
+    expect(tasks.sort(byGroupThenQueue(BOARD_ORDER, open, queue)).map((view) => view.head.id)).toEqual(queue);
   });
 
   it("filters a published task by its labels", () => {

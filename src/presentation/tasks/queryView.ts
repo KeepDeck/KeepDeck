@@ -8,7 +8,7 @@ import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { BOARD_ORDER, POOL_LABEL } from "./words";
+import { POOL_LABEL } from "./words";
 
 /** Whose tasks a list is narrowed to: a role's, or with null nobody's. */
 export interface AssigneeFilter {
@@ -68,12 +68,11 @@ export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStat
   return (a, b) => at(a) - at(b) || a.head.id.localeCompare(b.head.id);
 }
 
-/** The order of an epic's tasks, in the list and on its card: by the list's
- * groups, then as within one status. */
-export function byGroupThenQueue(open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
-  const within = new Map(BOARD_ORDER.map((status) => [status, compareViewsInStatus(status, open, queue)]));
-  return (a, b) =>
-    BOARD_ORDER.indexOf(a.head.status) - BOARD_ORDER.indexOf(b.head.status) || (within.get(a.head.status)?.(a, b) ?? 0);
+/** The order of tasks of several statuses: by their status as `statuses` has
+ * them, then as within one. */
+export function byGroupThenQueue(statuses: readonly TaskStatus[], open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
+  const within = new Map(statuses.map((status) => [status, compareViewsInStatus(status, open, queue)]));
+  return (a, b) => statuses.indexOf(a.head.status) - statuses.indexOf(b.head.status) || (within.get(a.head.status)?.(a, b) ?? 0);
 }
 
 /** Newest first, the way a history reads; the key breaks a tie. */

@@ -110,7 +110,7 @@ export function listViewOf(
 ): ListItem[] {
   const counts = countsOf(board, shown);
   const { queue } = board;
-  const underEpic = byGroupThenQueue(board.facts.open, queue);
+  const underEpic = byGroupThenQueue(BOARD_ORDER, board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
   const epicHere = (task: TaskView) => {
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);

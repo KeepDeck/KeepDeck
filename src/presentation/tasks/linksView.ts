@@ -4,13 +4,14 @@
  * open. Which that is, what of it is folded, its order and its words are here.
  */
 import type { Links } from "../../ipc/generated/tasks/Links";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, viewsOf, type HeldBoard } from "./boardView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
-import { epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
-import { holderOf, type HolderView } from "./words";
+import { EPIC_ORDER, epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
+import { BOARD_ORDER, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks";
 
@@ -117,12 +118,13 @@ export interface InLinkOrder {
   closed: TaskView[];
 }
 
-/** `tasks` as the card lists them: the open ones first, each part in the order
- * the list draws an epic's tasks. */
+/** `tasks` as the card lists them: the open ones first, in the order the line
+ * over an epic's counts them, then the closed as the list groups them. */
 export function inLinkOrder(board: HeldBoard, tasks: readonly TaskView[]): InLinkOrder {
-  const ordered = [...tasks].sort(byGroupThenQueue(board.facts.open, board.queue));
-  const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
-  return { open: ordered.filter(isOpen), closed: ordered.filter((task) => !isOpen(task)) };
+  const { open } = board.facts;
+  const part = (isOpen: boolean, order: readonly TaskStatus[]) =>
+    tasks.filter((task) => open.includes(task.head.status) === isOpen).sort(byGroupThenQueue(order, open, board.queue));
+  return { open: part(true, EPIC_ORDER), closed: part(false, BOARD_ORDER) };
 }
 
 /** The tasks under the epic `id`. */

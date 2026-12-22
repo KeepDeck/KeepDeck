@@ -186,11 +186,11 @@ describe("epicMarkOf — what says a row is an epic", () => {
     });
   });
 
-  it("names the rest in the board's order from its finished end — blocked last", () => {
+  it("names the rest from what is closest to done: the stuck after the work under way, before what is not begun", () => {
     const one = mark({ backlog: 1, todo: 1, "in-progress": 1, blocked: 1, review: 1, done: 1, cancelled: 1 }, { done: 1, open: 5, cancelled: 1 });
     expect(one.count).toBe("1/6");
     expect(one.parts).toEqual([{ tone: "done", share: 100 / 6 }]);
-    expect(one.label).toBe("1 of 6 tasks done — 1 review, 1 in progress, 1 to do, 1 backlog, 1 blocked");
+    expect(one.label).toBe("1 of 6 tasks done — 1 review, 1 in progress, 1 blocked, 1 to do, 1 backlog");
   });
 
   it("leaves what is not done as bare track, the share the count's own", () => {

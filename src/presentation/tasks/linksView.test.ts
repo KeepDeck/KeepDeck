@@ -165,11 +165,11 @@ describe("the open list", () => {
     expect(viewOn(one, []).line?.closable).toBeNull();
   });
 
-  it("orders an epic's tasks as the list draws them under it", () => {
-    // By the list's groups, then by the queue.
-    const board = boardOf(task(2, "done", { epic: "task-1" }), task(3, "todo", { epic: "task-1" }), task(4, "blocked", { epic: "task-1" }), task(5, "todo", { epic: "task-1" }), task(6));
+  it("orders an epic's open tasks as the line over them counts them, and by the queue within", () => {
+    const under = (n: number, status: TaskStatus) => task(n, status, { epic: "task-1" });
+    const board = boardOf(under(2, "done"), under(3, "todo"), under(4, "backlog"), under(5, "todo"), task(6), under(7, "blocked"), under(8, "in-progress"), under(9, "review"));
     const { open, closed } = subtasksOf(board, "task-1");
-    expect([open, closed].map((part) => part.map((one) => one.head.id))).toEqual([["task-4", "task-3", "task-5"], ["task-2"]]);
+    expect([open, closed].map((part) => part.map((one) => one.head.id))).toEqual([["task-9", "task-8", "task-7", "task-3", "task-5", "task-4"], ["task-2"]]);
   });
 
   it("is one box: its first and its last line say so, whatever they are", () => {

@@ -12,7 +12,7 @@ import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import { isShown, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, teamNameIn, type HolderView, type PriorityMarkView } from "./words";
+import { BLOCKER_SIGN_WORDS, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, teamNameIn, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -111,10 +111,10 @@ export interface EpicMarkView {
   composition: string | null;
 }
 
-/** The order the rest of an epic's tasks is told in: the board's own, read
- * from its finished end. Done work is the bar's, and cancelled work is not
- * counted. */
-const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "done" && status !== "cancelled");
+/** The order the open tasks under one are told in, counted over its bar and
+ * listed on its card: what is under way first, the closest to done at the
+ * head of it, and what is stuck before what is not begun. */
+export const EPIC_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
 
 /** An epic's mark from how its tasks stand, as the board publishes it: the
  * one place that adds up the work it counts, done and open. The bar paints
