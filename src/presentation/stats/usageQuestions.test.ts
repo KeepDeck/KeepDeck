@@ -103,7 +103,7 @@ describe("what Weekly asks for", () => {
 });
 
 describe("an answer found by its question", () => {
-  it("is found wherever it stands, and missing while the reply is another tab's", () => {
+  it("is found wherever it stands, and missing where it was not asked", () => {
     const reply = overviewReply({ groups: { agent: [agentGroup("kimi", sumOf({ input: 1 }))] } });
     expect(totalsOf(reply)?.found.kind).toBe("totals");
     expect(timelineOf(reply)?.found.kind).toBe("timeline");

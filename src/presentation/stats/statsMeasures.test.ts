@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import { sumOf } from "./usageReply.testSupport";
-import { changeView, DEFAULT_STATS_MEASURE, displayAmount, formatAmount, measureNote } from "./statsMeasures";
-
-const tally = { costUsd: 1.5, pricedEvents: 3, approximateEvents: 0, unpricedTokens: 0, tokensLessCacheReads: 2_400 };
+import { changeView, DEFAULT_STATS_MEASURE, formatAmount, measureNote, sumAmount, usedAmount } from "./statsMeasures";
 
 describe("the measure Statistics opens on", () => {
   it("is tokens — work every row has — until the reader picks money", () => {
@@ -13,10 +11,13 @@ describe("the measure Statistics opens on", () => {
 });
 
 describe("an amount in a measure", () => {
-  it("says a tally as money — never free, marked when part is unpriced — or as tokens less cache reads", () => {
-    expect([displayAmount(tally, "spend"), displayAmount(tally, "tokens")]).toEqual(["≈$1.50", "2.4k"]);
-    expect(displayAmount({ ...tally, pricedEvents: 0 }, "spend")).toBe("—");
-    expect(displayAmount({ ...tally, unpricedTokens: 9 }, "spend")).toBe("≈$1.50+");
+  it("says a sum as money — never free, marked when part is unpriced — or as tokens less cache reads", () => {
+    const tokens = { input: 2_400, cacheReads: 90_000 };
+    const sum = sumOf(tokens, { costs: { input: 1, cacheReads: 0.5 } });
+    expect([sumAmount(sum, "spend"), sumAmount(sum, "tokens")]).toEqual(["≈$1.50", "2.4k"]);
+    expect([sumAmount(sumOf(tokens), "spend"), sumAmount(sumOf(tokens), "tokens")]).toEqual(["—", "2.4k"]);
+    expect(sumAmount(sumOf(tokens, { costs: { input: 1.5 }, unpriced: { cacheReads: 9 } }), "spend")).toBe("≈$1.50+");
+    expect([usedAmount(sumOf({}), "spend"), usedAmount(sumOf({}), "tokens")], "nothing used").toEqual(["—", "0"]);
     expect([formatAmount(2, "spend"), formatAmount(1_500_000, "tokens")]).toEqual(["≈$2.00", "1.5M"]);
   });
 

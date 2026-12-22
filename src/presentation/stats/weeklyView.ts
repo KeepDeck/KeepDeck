@@ -112,9 +112,9 @@ const HEADLINES: Record<UsageMeasure, [thatWeek: string, thisWeek: string]> = {
   tokens: ["Tokens that week", "Tokens this week"],
 };
 
-/** Null while the answer is not Weekly's: it then still answers another tab.
- * Every word goes by what the answer was asked, for the reader may have
- * picked something else since. */
+/** Null where one of the answers it is made of is missing. Every word goes by
+ * what the answer was asked, for the reader may have picked something else
+ * since. */
 export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): WeeklyView | null {
   const [totals, models, teams] = [totalsOf(reply), groupsOf(reply, "model"), groupsOf(reply, "team")];
   const [rhythm, calendar, awards] = [rhythmOf(reply), timelineOf(reply), awardsOf(reply)];

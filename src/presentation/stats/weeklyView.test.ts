@@ -44,7 +44,7 @@ describe("the week on show", () => {
     expect([nav.label, headline.label]).toEqual(["This week · Dec 21 – today", "Tokens this week"]);
   });
 
-  it("is none in the answer of another tab", () => {
+  it("is none where one of its answers is missing", () => {
     expect([weeklyView(overviewReply(), []), weeklyView(breakdownReply(), [])]).toEqual([null, null]);
   });
 });

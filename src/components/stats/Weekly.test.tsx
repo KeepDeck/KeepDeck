@@ -91,7 +91,7 @@ describe("Weekly", () => {
     expect(host.querySelector('[aria-label="Teams"] .stats__top-name')?.textContent).toMatch(/^CoreA/);
   });
 
-  it("draws nothing over the answer of another tab", async () => {
+  it("draws nothing where one of its answers is missing", async () => {
     await render(breakdownReply());
     expect(host.innerHTML).toBe("");
   });

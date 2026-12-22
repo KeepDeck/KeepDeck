@@ -1,12 +1,12 @@
 import { formatTokens, formatUsd } from "../usage/format";
-import type { StatsMeasure, UsageTally } from "../../domain/usage/stats/measure";
+import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
-import { displayCost, partCost, sumCoverage, type CoveredSum } from "./statsCost";
+import { partCost, sumCoverage, type CoveredSum } from "./statsCost";
 
 /**
  * How the Statistics screen speaks of an amount in the measure the reader
- * picked — the switch's words, a tally's figure, a bare value, and the note
+ * picked — the switch's words, a sum's figure, a bare value, and the note
  * on what the figures count. Money goes through statsCost, its one voice;
  * every Record here is exhaustive, so a new measure fails to compile until
  * it names itself everywhere.
@@ -22,13 +22,8 @@ export const MEASURE_LABELS: Record<StatsMeasure, string> = {
   tokens: "Tokens",
 };
 
-/** A tally in the measure: money as displayCost says it ("—" for nothing
- * priced, "+" beside unpriced usage), or its tokens less cache reads. */
-export function displayAmount(tally: UsageTally, measure: StatsMeasure): string {
-  return measure === "spend" ? displayCost(tally) : formatTokens(tally.tokensLessCacheReads);
-}
-
-/** What a sum the core tells adds up to, in the measure. */
+/** What a sum adds up to, in the measure: money as `partCost` says it, or
+ * its tokens less cache reads. */
 export function sumAmount(sum: UsageSum, measure: StatsMeasure): string {
   return measure === "spend" ? partCost(sum.all) : formatTokens(sum.tokens);
 }

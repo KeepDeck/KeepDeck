@@ -1,22 +1,16 @@
 import { formatShare, formatUsd } from "../usage/format";
-import type { CostTally } from "../../domain/usage/history/event";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 
 /**
  * How the Statistics screen speaks of money: a cost figure, and the note
- * on where the figures come from. Every money fold hands its CostTally
- * here; none phrases it itself.
+ * on where the figures come from. Every view of money asks here; none
+ * phrases it itself.
  */
 
-/** A cost aggregate: "—" until at least one event carried a price —
- * nothing priced must never read as "free" — and a "+" on a sum that has
- * unpriced usage in it, which the coverage note explains. */
-export function displayCost(cost: Pick<CostTally, "costUsd" | "pricedEvents" | "unpricedTokens">): string {
-  return partCost({ costUsd: cost.pricedEvents === 0 ? null : cost.costUsd, unpriced: cost.unpricedTokens });
-}
-
-/** The same of a part of a sum the core tells: all of it, or one class. */
+/** What a sum cost, or one class of it: "—" when none of it has a price —
+ * that must never read as "free" — and a "+" where some has none, which the
+ * coverage note explains. */
 export function partCost({ costUsd, unpriced }: Pick<UsagePart, "costUsd" | "unpriced">): string {
   if (costUsd === null) return "—";
   return `${formatUsd(costUsd, { approx: true })}${unpriced > 0 ? "+" : ""}`;
@@ -27,14 +21,6 @@ const COST_SOURCE =
 
 /** What the note on costs takes of a sum. */
 export type CoveredSum = Pick<UsageSum, "all" | "approximate">;
-
-/** That of a tally of rows. */
-export function tallySum(totals: CostTally & { totalTokens: number }): CoveredSum {
-  return {
-    all: { tokens: totals.totalTokens, costUsd: totals.pricedEvents === 0 ? null : totals.costUsd, unpriced: totals.unpricedTokens },
-    approximate: totals.approximateEvents > 0,
-  };
-}
 
 /** The one text that says where the money figures come from and how much of
  * the usage they cover. */

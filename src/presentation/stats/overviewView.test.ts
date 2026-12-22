@@ -134,6 +134,6 @@ describe("Overview's foot", () => {
   });
 });
 
-it("is nothing over the answer of another tab", () => {
+it("is nothing where one of its answers is missing", () => {
   expect(overviewView(replyOf([menuAnswer([])]), { deck: [], colors: COLORS })).toBeNull();
 });

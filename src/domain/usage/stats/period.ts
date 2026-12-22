@@ -11,7 +11,3 @@ export interface Span {
   from: number;
   to: number;
 }
-
-export function inSpan(at: number, span: Span): boolean {
-  return at >= span.from && at < span.to;
-}
