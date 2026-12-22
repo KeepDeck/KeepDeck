@@ -133,6 +133,10 @@ mod tests {
     fn money_is_not_compared_with_what_cost_nothing() {
         let mut free = input(100.0);
         free.cost = free.cost.map(|cost| super::super::sums::Cost { classes: Default::default(), ..cost });
-        assert_eq!(compared(Measure::Spend, &[input(1.0)], &[free]), Comparison::NothingBefore);
+        assert_eq!(compared(Measure::Spend, &[input(1.0)], std::slice::from_ref(&free)), Comparison::NothingBefore);
+        // Too much without a price is said ahead of that, and behind that
+        // there was no usage at all.
+        assert_eq!(compared(Measure::Spend, &[without_price(1.0)], &[free]), Comparison::TooMuchUnpriced);
+        assert_eq!(compared(Measure::Spend, &[without_price(1.0)], &[]), Comparison::NothingBefore);
     }
 }

@@ -211,8 +211,12 @@ mod tests {
         for (name, day) in days {
             let zone = zone(name);
             let begins = local(&zone, day, (0, 0));
-            let ends: Vec<i64> = (0..6 * 60).map(|minute| prior(WEEK, begins + minute * MINUTE, &zone).to).collect();
-            assert!(ends.is_sorted(), "{name} {day:?}");
+            // Of a day alone, what was before is the day before: its clock may
+            // have changed too.
+            for period in [WEEK, Period::Last { days: 1 }] {
+                let ends: Vec<i64> = (0..6 * 60).map(|minute| prior(period, begins + minute * MINUTE, &zone).to).collect();
+                assert!(ends.is_sorted(), "{name} {day:?} {period:?}");
+            }
         }
     }
 
