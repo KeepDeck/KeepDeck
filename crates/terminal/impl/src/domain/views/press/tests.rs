@@ -1492,10 +1492,26 @@ fn only_the_rest_of_a_press_heard_is_told_at_the_edge_of_the_screen_as_it_is_now
     // The size reaches the screen while the button is held.
     hear(&mut views);
     screen(&mut views, 80, 24);
-    let moved = told(&mut views, Action::Move, left, far);
-    assert_eq!(moved, (75, 20, 300, 100));
-    let released = told(&mut views, Action::Up, left, (400.0, 200.0));
-    assert_eq!(released, (79, 23, 319, 119), "the view's own edge");
+    for action in [Action::Move, Action::Up] {
+        assert_eq!(told(&mut views, action, left, far), (75, 20, 300, 100));
+    }
+    // Past the view, only an axis the screen is smaller along moves the
+    // point; the cell is on the screen and the view along both.
+    let past = (400.0, 200.0);
+    for (cols, rows, at) in [
+        (40, 24, (39, 23, 159, 200)),
+        (80, 12, (79, 11, 400, 59)),
+        (80, 24, (79, 23, 400, 200)),
+        (100, 30, (79, 23, 400, 200)),
+        (40, 30, (39, 23, 159, 200)),
+    ] {
+        hear(&mut views);
+        screen(&mut views, cols, rows);
+        for action in [Action::Move, Action::Up] {
+            let edge = told(&mut views, action, left, past);
+            assert_eq!(edge, at, "{action:?} on {cols} by {rows}");
+        }
+    }
 }
 
 // ---- a release lost ----

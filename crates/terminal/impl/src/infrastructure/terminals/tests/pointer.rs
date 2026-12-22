@@ -181,6 +181,26 @@ fn a_press_heard_is_let_go_at_the_edge_of_the_screen_of_a_frozen_size() {
 }
 
 #[test]
+fn a_drag_past_a_screen_of_the_view_s_size_is_told_at_its_own_pixels() {
+    let (terminals, mut ears) = shown(GRID);
+    // Moves with a button held (1002), in SGR at the pixel (1016).
+    terminals.output(A, bytes("x\x1b[?1002h\x1b[?1016h"));
+    let _ = ears.frame(A);
+    let at = |action, x| left(action, 1, Mods::default(), x, 7.0);
+    // The 20 columns end at 80: both moves past them are told.
+    for (action, x, report) in [
+        (Action::Down, 41.0, "\x1b[<0;41;7M"),
+        (Action::Move, 101.0, "\x1b[<32;101;7M"),
+        (Action::Move, 105.0, "\x1b[<32;105;7M"),
+        (Action::Up, 105.0, "\x1b[<0;105;7m"),
+    ] {
+        point(&terminals, at(action, x));
+        assert_eq!(ears.expect(A).said, wrote(report.as_bytes()));
+    }
+    ears.silent(A);
+}
+
+#[test]
 fn a_program_tracking_without_sgr_hears_nothing_and_a_drag_selects() {
     let (terminals, mut ears) = shown(GRID);
     // Presses and releases (1000), with no SGR.

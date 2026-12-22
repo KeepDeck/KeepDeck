@@ -17,9 +17,10 @@
 //!   a press it did not hear. It heard a press once its report is written
 //!   ([`heard`]): one the screen reports nothing of selects nothing either,
 //!   and leaves a press of the same button heard before as it was. The rest
-//!   of a press it heard is told on its screen, at the edge for a pointer
-//!   past it ([`onto_screen`]), so no release is lost there. A view without
-//!   input reads the pointer as if the program did not track it.
+//!   of a press it heard is told at the edge of a screen a larger size waits
+//!   to reach, for a pointer past it ([`onto_screen`]), so no release is
+//!   lost there. A view without input reads the pointer as if the program
+//!   did not track it.
 //! - **The left button selects**: a click starts at the nearest boundary —
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
@@ -69,8 +70,8 @@ struct Context {
     metrics: Metrics,
     row_pt: f64,
     size: Grid,
-    /// The part of `size` the terminal's screen has now: less of it while a
-    /// larger size waits to reach the screen.
+    /// The size the terminal's screen has now: another than `size` while
+    /// that waits to reach it.
     screen: Grid,
     style: ScrollerStyle,
     focused: bool,
@@ -160,17 +161,12 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
     let metrics = state.metrics?;
     let row_pt = metrics.row_pt().filter(|_| state.shown(view))?;
     let input = state.takes_input(view);
-    let size = state.size;
-    let screen = state.screen_size().map_or(size, |now| Grid {
-        cols: now.cols.min(size.cols),
-        rows: now.rows.min(size.rows),
-    });
     Some(Context {
         view,
         metrics,
         row_pt,
-        size,
-        screen,
+        size: state.size,
+        screen: state.screen_size().unwrap_or(state.size),
         style: state.style,
         focused: state.focused == Some(view),
         tracking: tracking && input,
@@ -760,17 +756,19 @@ fn report(cx: &Context, pointer: Pointer) -> Effect {
     }
 }
 
-/// `pointer` on the terminal's screen as it is now: on its last point, along
-/// each side it is past.
-fn onto_screen(cx: &Context, pointer: Pointer) -> Pointer {
-    let height = f64::from(cx.screen.rows) * cx.row_pt;
-    Pointer {
-        at: CssPoint {
-            x: pointer.at.x.min(grid_width(cx, cx.screen) - 1.0),
-            y: pointer.at.y.min(height - 1.0),
-        },
-        ..pointer
+/// `pointer` on the terminal's screen as it is now: on its last point along
+/// each axis a larger size waits for, where the pointer is past it. Along
+/// the others it stays where it is, as its cell is on the screen there
+/// ([`cell_at`]).
+fn onto_screen(cx: &Context, mut pointer: Pointer) -> Pointer {
+    if cx.screen.cols < cx.size.cols {
+        pointer.at.x = pointer.at.x.min(grid_width(cx, cx.screen) - 1.0);
     }
+    if cx.screen.rows < cx.size.rows {
+        let height = f64::from(cx.screen.rows) * cx.row_pt;
+        pointer.at.y = pointer.at.y.min(height - 1.0);
+    }
+    pointer
 }
 
 /// The width, in points, of a view of `grid`'s cells.
