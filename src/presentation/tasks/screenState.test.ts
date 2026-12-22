@@ -93,7 +93,7 @@ describe("screenState", () => {
     const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
 
     it("knows whether a window stands over the dialog or the task on screen", () => {
-      const isOpen = (layer: ScreenState["layer"], composing = false, id = "task-1") => layerOpen({ layer, composing }, { ...card, id });
+      const isOpen = (layer: ScreenState["layer"], composing = false, id = "task-1") => layerOpen({ layer, composing }, { ...card, id }, null);
       expect(isOpen(null)).toBe(false);
       for (const layer of [{ kind: "filter" }, { kind: "team" }, { kind: "spotlight", text: "" }] as const) expect(isOpen({ task: null, layer })).toBe(true);
       // A pick of the form goes with the form, a card's with its card.
@@ -316,6 +316,7 @@ describe("screenState", () => {
       { what: "a close with no card", action: { type: "close", open: null }, goes: { at: "list" } },
       { what: "the form left", action: { type: "leaveCompose" }, goes: { at: "list" } },
       { what: "a window closed", action: { type: "closeLayer" }, goes: { at: "opener" } },
+      { what: "the form asked for", action: { type: "compose", open: null }, goes: { at: "form" } },
       { what: "a filter set by its control", action: { type: "filter", by: { label: "ui" } }, goes: { at: "filter" } },
     ])("after $what", ({ action, goes }) => {
       expect(screenReducer(INITIAL_SCREEN, action, "team-1").focusOn).toEqual(goes);
@@ -330,7 +331,6 @@ describe("screenState", () => {
       // No act of the person's: a comment being typed keeps the keyboard.
       { type: "shown", task: to, teams: 2 },
       { type: "label", label: "ui" },
-      { type: "compose", open: null },
       { type: "narrow" },
       { type: "openLayer", task: "task-1", layer: { kind: "duplicate" } },
     ])("stays where it is: $type", (action) => {
@@ -415,8 +415,12 @@ describe("screenState", () => {
 
     it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
       const choice = { kind: "found", id: "task-6", layer: null } as const;
+      const card = { transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }) } };
       const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" } }, back: "sta" }, null).state;
-      expect([foundOn(window)?.layer, layerOpen(window, null)]).toEqual([{ kind: "palette", palette: "status" }, true]);
+      expect([foundOn(window)?.layer, layerOpen(window, null, card)]).toEqual([{ kind: "palette", palette: "status" }, true]);
+      // Handed to a team that is gone, or of a task that is, nothing stands.
+      const handed = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "transfer", team: "team-9" } } }, null).state;
+      expect([layerOpen(handed, null, card), layerOpen(window, null, null)]).toEqual([false, false]);
       const first = screenReducer(window, { type: "back" }, null).state;
       expect([foundOn(first), isStep(first)]).toEqual([choice, true]);
       const second = screenReducer(first, { type: "back" }, null).state;

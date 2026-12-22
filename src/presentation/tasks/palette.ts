@@ -109,11 +109,12 @@ function readAgain(rows: readonly PaletteSectionView[], text: string): { section
 
 /**
  * What the window shows of its `rows` under `text`: those it leaves — of
- * names, when there is none, those it leaves by the other layout — and the row that makes what was typed, unless it is there already. That row
- * is the last. With none left it is the FIRST, over the rows that come near
- * it, or that the other layout finds and does not name whole: the cursor
- * starts on the first, and Enter must not press a row that is only near what
- * was typed.
+ * names, when there is none, those it leaves by the other layout — and the
+ * row that makes what was typed, unless it is there already. That row is the
+ * last. With none left it is the FIRST, over the rows that come near it, or
+ * that the other layout finds and does not name whole: the cursor starts on
+ * the first, and Enter must not press a row that is only near what was
+ * typed.
  */
 export function shownRows(rows: readonly PaletteSectionView[], { search, made, names, of }: Pick<PaletteView, "search" | "made" | "names" | "of">, text: string): readonly PaletteSectionView[] {
   const found = matching(rows, search ?? text);

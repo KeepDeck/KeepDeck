@@ -22,6 +22,8 @@ describe("what may be done with a task found", () => {
     const view = foundActsPick(found, {}, null);
     expect([view.label, view.read, view.several]).toEqual(["task-6", true, false]);
     expect(told(view)).toHaveLength(1);
+    // It says which task it is: titles are what was searched by.
+    expect(told(view)[0][0]).toBe(`task-6 · To do · ${found.title}`);
     expect(told(view)[0].slice(1, 5)).toEqual(["Open", "Status…", "Assignee…", "Priority…"]);
     expect(view.sections[0].items.find((row) => row.name === "Status…")?.aside).toBe("To do");
     expect(foundPickOf(found, "open")).toEqual({ kind: "open" });

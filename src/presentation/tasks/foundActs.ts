@@ -12,7 +12,7 @@ import { STATUS_LABEL } from "./words";
 const WORDS = {
   prompt: (id: string) => `What to do with ${id}…`,
   nothing: (text: string) => `Nothing to do with it matches “${text}”`,
-  heading: (id: string, status: string) => `${id} · ${status}`,
+  heading: (id: string, status: string, title: string) => `${id} · ${status} · ${title}`,
   open: "Open",
   withOpen: (id: string) => `With the open ${id}`,
   waitsOn: (id: string) => `It waits on ${id}`,
@@ -43,7 +43,7 @@ export function foundActsPick(found: TaskDetailView, candidates: OpenRead["candi
     names: true,
     sections: [
       {
-        title: WORDS.heading(found.id, STATUS_LABEL[found.status]),
+        title: WORDS.heading(found.id, STATUS_LABEL[found.status], found.title),
         items: [
           { value: OPEN, name: WORDS.open },
           ...taskActs(found).map(({ id, label, now, refusal }) => ({ value: `act:${id}`, name: label, aside: now ?? undefined, refusal: refusal ?? undefined })),

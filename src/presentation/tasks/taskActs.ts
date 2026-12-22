@@ -39,7 +39,7 @@ const WORDS = {
 
 const count = (of: readonly unknown[]) => (of.length === 0 ? NONE : `${of.length}`);
 
-type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "parent" | "labels" | "blockers" | "unblocks" | "artifacts" | "attachEmpty" | "menu">;
+type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "parent" | "labels" | "blockers" | "unblocks" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
 
 const labelOf = <T extends string>(options: readonly { value: T; label: string }[], value: T) => options.find((option) => option.value === value)?.label ?? value;
 
@@ -53,17 +53,21 @@ export function taskActs(detail: ActsOf): TaskAct[] {
     refusal,
     opens: { kind: "palette", palette: id },
   });
+  // What it could be linked to is not known before the board says it.
+  const unlessUnread = (refusal: string | null) => (detail.linksRead ? refusal : null);
+  const linked = (acts: TaskAct[]) => acts.map((act) => ({ ...act, refusal: unlessUnread(act.refusal) }));
   const inMenu = (id: TaskAct["id"] & TaskAction["id"], now: string | null): TaskAct[] =>
     detail.menu.actions.flatMap((action) => (action.id === id && action.opens !== null ? [{ id, label: action.label, now, refusal: action.refusal, opens: action.opens }] : []));
   const { parent } = detail;
+  const noEpic = parent !== null && !parent.picks && parent.detach === null;
   return [
     field("status", FIELD_WORDS.status, labelOf(detail.statusOptions, detail.status)),
     field("assignee", FIELD_WORDS.assignee, detail.assignee),
     field("priority", FIELD_WORDS.priority, labelOf(detail.priorityOptions, detail.priority)),
-    ...(parent === null ? [] : [field("epic", FIELD_WORDS.epic, parent.open?.id ?? NONE, parent.picks || parent.detach !== null ? null : WORDS.noEpic)]),
+    ...(parent === null ? [] : [field("epic", FIELD_WORDS.epic, parent.open?.id ?? NONE, noEpic ? unlessUnread(WORDS.noEpic) : null)]),
     field("label", FIELD_WORDS.labels, count(detail.labels)),
-    ...inMenu("blocked-by", count(detail.blockers)),
-    ...inMenu("blocks", count(detail.unblocks)),
+    ...linked(inMenu("blocked-by", count(detail.blockers))),
+    ...linked(inMenu("blocks", count(detail.unblocks))),
     field("artifact", FIELD_WORDS.artifacts, count(detail.artifacts), nothingToAttach(detail.attachEmpty)),
     ...inMenu("transfer", null),
   ];

@@ -50,8 +50,7 @@ export interface TasksDialogView {
   /** How much of the dialog's head lies under the panel, and so is out of
    * reach — no Tab stop on a control nobody can see: its `trail` (+ Task and
    * the close) under the open task, `all` of it under a wide one, and while
-   * the form is up. Escape still
-   * peels the panel, then closes the dialog. */
+   * the form is up. Escape still peels the panel, then closes the dialog. */
   headCover: "none" | "trail" | "all";
   /** A panel lies over the rows' ends: what is there is no Tab stop. */
   rowsCovered: boolean;

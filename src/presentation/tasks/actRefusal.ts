@@ -80,8 +80,9 @@ export function refusalAfter(held: HeldRefusal, event: RefusalEvent): HeldRefusa
 const samePlace = (one: Place, other: Place) => one.task === other.task && one.team === other.team && one.composing === other.composing;
 
 /** Where a refusal is said: under the card's field, on the card's own line,
- * in the form, in the confirm of a found task's transfer; and away from what it is about, first in the panel drawn —
- * which covers the head — or in the head. */
+ * in the form, in the confirm of a found task's transfer; and away from what
+ * it is about, first in the panel drawn — which covers the head — or in the
+ * head. */
 export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "confirm" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */

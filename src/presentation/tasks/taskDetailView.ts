@@ -181,6 +181,8 @@ export interface TaskDetailView {
   artifacts: { slug: string; title: string; known: boolean; className: string; openTitle: string; detachLabel: string }[];
   /** The task's labels, each with the name of its × . */
   labels: { label: string; removeLabel: string }[];
+  /** Whether the board has said what the task could be linked to. */
+  linksRead: boolean;
   /** Whether any artifact is left to attach — the + is offered then. */
   canAttach: boolean;
   /** Said where nothing can be attached: artifacts are off or cannot be
@@ -476,7 +478,7 @@ export function taskDetailViewOf(
         case "label":
           return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
         case "epic":
-          return epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId);
+          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board, task.teamId), read: read.links !== null };
         case "status":
           return statusPick(task.id, task.status, statusOptions);
         case "priority":
@@ -513,6 +515,7 @@ export function taskDetailViewOf(
         detachLabel: `${TASK_DETAIL_WORDS.detach} ${slug}`,
       };
     }),
+    linksRead: read.links !== null,
     canAttach: attachable.length > 0,
     attachEmpty: attachEmptyOf(registry, task.artifacts),
     menu: {

@@ -33,6 +33,13 @@ describe("what can be changed of the open task", () => {
     expect(act(work, "transfer").opens).toEqual({ kind: "transfer", team: null });
   });
 
+  it("gives no reason against a link before the board has said what it could be linked to", () => {
+    const { board } = heldAt(3, 3);
+    const unread = taskDetailViewOf(present(taskByKey(board, "task-1"), "task-1"), { details: null, links: null, candidates: {}, refused: null, plan: null }, board, ["lead"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+    expect(["epic", "blocked-by", "blocks"].map((id) => act(unread, id).refusal)).toEqual([null, null, null]);
+    expect(unread.palette("epic").read).toBe(false);
+  });
+
   it("has no epic for an epic, and says why where nothing could be picked", () => {
     expect(taskActs(card(3, 4, "task-6")).some(({ id }) => id === "epic")).toBe(false);
     // Life 3 at 3: task-1 under none, and no epic open to it.

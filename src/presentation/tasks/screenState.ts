@@ -400,11 +400,17 @@ export function isStep(state: Pick<ScreenState, "layer">): boolean {
   return state.layer?.back !== undefined;
 }
 
-/** Whether a window stands over the dialog, or over `detail`, the task on
- * screen: Escape is its own then. */
-export function layerOpen(state: Pick<ScreenState, "layer" | "composing">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): boolean {
+/** Whether a window stands over the dialog, over `detail`, the task on
+ * screen, or over `found`, one not opened: Escape is its own then. */
+export function layerOpen(
+  state: Pick<ScreenState, "layer" | "composing">,
+  detail: Pick<TaskDetailView, "id" | "transfer"> | null,
+  found: Pick<TaskDetailView, "transfer"> | null,
+): boolean {
   if (state.layer?.task !== null) return layerOn(state, detail) !== null;
-  return state.layer.layer.kind !== "form-pick" || formPickOn(state) !== null;
+  const { layer } = state.layer;
+  if (layer.kind === "found") return found !== null && (layer.layer === null || shownLayer(layer.layer, found) !== null);
+  return layer.kind !== "form-pick" || formPickOn(state) !== null;
 }
 
 /** The restore's confirm to show: the offer, while it is asked about —

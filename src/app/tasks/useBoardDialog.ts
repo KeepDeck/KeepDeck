@@ -330,12 +330,13 @@ export function useBoardDialog(
   const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
 
   /** Who asks about the task `id`, or with null about the team on screen: a
-   * task found may be another team's, and goes to that team's roles. */
+   * task found may be another team's, and goes to that team's roles. Nobody
+   * while no team is on screen: there is no board to ask then. */
   const callerOf = useCallback(
     (id: string | null) => {
-      const board = workspace && id !== null ? heldBoard(feed.view(workspace.id)) : null;
-      const team = (board && id !== null ? taskByKey(board, id)?.head.teamId : undefined) ?? teamId;
-      return workspace && team !== null ? personCaller(workspace, team) : null;
+      if (workspace === null || teamId === null) return null;
+      const board = id === null ? null : heldBoard(feed.view(workspace.id));
+      return personCaller(workspace, (board && id !== null ? taskByKey(board, id)?.head.teamId : undefined) ?? teamId);
     },
     [feed, workspace, teamId],
   );
@@ -609,7 +610,7 @@ export function useBoardDialog(
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", open: openId, layerOpen: layerOpen(screen, detail) }),
+    escape: () => run({ type: "escape", open: openId, layerOpen: layerOpen(screen, detail, foundCard) }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -736,8 +737,8 @@ export function useBoardDialog(
     copying,
     transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
-     * its panel closes, and of one only found the confirm. The confirm waits for the answer: a refusal is said
-     * in it. */
+     * its panel closes, and of one only found the confirm. The confirm waits
+     * for the answer: a refusal is said in it. */
     transfer: (taskId: string, toTeam: string) => {
       const from = onBoard(taskId)?.head.teamId ?? teamId;
       if (from === null) return;
