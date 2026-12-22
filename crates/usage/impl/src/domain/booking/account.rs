@@ -501,13 +501,15 @@ impl<'a> Accounts<'a> {
         }
         let books = at > self.held.since.first_seen && !self.day().too_old(at);
         let base_at = if books { account.base_at } else { account.base_at.map(|base| base.max(at)) };
-        match books {
-            true => amounts.unexplained = amounts.unexplained.plus(&growth),
-            false => amounts.before_base = amounts.before_base.plus(&growth),
+        let booked = books && growth.billed() > 0.0;
+        if booked {
+            amounts.unexplained = amounts.unexplained.plus(&growth);
+        } else if !books {
+            amounts.before_base = amounts.before_base.plus(&growth);
         }
         let last = Some(KnownTotal { at: own_at.max(total.behind), tokens: Kept::Whole(tokens.clone()) });
         self.set(key, Account { last, own_at, base_at, amounts: Some(amounts), ..account }, true);
-        (books && growth.billed() > 0.0).then(|| Growth { tokens: growth.counts(), remembered: tokens })
+        booked.then(|| Growth { tokens: growth.counts(), remembered: tokens })
     }
 
     pub fn changes(self) -> Vec<AccountChange> {

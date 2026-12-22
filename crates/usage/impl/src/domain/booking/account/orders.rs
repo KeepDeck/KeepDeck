@@ -39,11 +39,15 @@ enum Happens {
     Anew,
     /// claude writes its last figure once more, whatever was spent since.
     Repeated,
+    /// claude writes all spent so far but the newest call, one the total
+    /// before did not hold either, and the figure still rises. The next total
+    /// holds it.
+    Lacking,
 }
 
 use Happens::*;
 
-const ALL: [Happens; 11] = [Call, UnreadCall, Late, Hidden, Total, TotalBehindANewerCall, Restart, RestartInOneBatch, Damaged, Anew, Repeated];
+const ALL: [Happens; 12] = [Call, UnreadCall, Late, Hidden, Total, TotalBehindANewerCall, Restart, RestartInOneBatch, Damaged, Anew, Repeated, Lacking];
 /// Of a count seen from its start, what books exactly what is known to be
 /// spent, in any order.
 const EXACT: [&[Happens]; 2] = [
@@ -59,6 +63,16 @@ struct Spend {
     hidden: bool,
 }
 
+/// Some of the spends, a bit for each.
+type Spends = u32;
+
+/// A total claude wrote: when, and what it holds.
+#[derive(Clone, Copy)]
+struct Written {
+    at: f64,
+    held: Spends,
+}
+
 /// The session, its files, and a small ledger that takes over what is
 /// decided.
 #[derive(Clone)]
@@ -66,11 +80,9 @@ struct World {
     began: f64,
     now: f64,
     spends: Vec<Spend>,
-    /// The totals claude wrote: each one's date, and how many of the spends
-    /// it holds.
-    totals: Vec<(f64, usize)>,
-    /// How many of the spends a total read so far holds.
-    held: usize,
+    totals: Vec<Written>,
+    /// What the totals read so far hold.
+    held: Spends,
     calls: BTreeMap<Key, (f64, TokenCounts)>,
     accounts: BTreeMap<Key, Account>,
     buckets: BTreeMap<Slot, Bucket>,
@@ -78,16 +90,19 @@ struct World {
     allowed: Allowed,
 }
 
-/// What two limits of the rule may book twice, told by their causes.
+/// What the limits of the rule may book twice, told by their causes: each
+/// call once.
 #[derive(Clone, Copy, Default)]
 struct Allowed {
     /// The late calls a total held already, read while the account waited.
-    late: f64,
-    /// What a figure said once more lacks although it is dated before it, if
-    /// that total ended a waiting and nothing readable was remembered. Given
-    /// to every total said once more it would hide that such a one must not
-    /// end a waiting. Of several the largest.
-    lacking: f64,
+    late: Spends,
+    /// The calls that a total lacks although they are dated before it, if
+    /// amounts were worked out from it.
+    lacking: Spends,
+    /// The total the ledger should remember. The judge keeps it by itself: a
+    /// figure said once more beside one that can be read is not taken, or
+    /// this would hide that it must not end a waiting.
+    remembered: Option<Written>,
 }
 
 impl World {
@@ -143,23 +158,69 @@ impl World {
         call(&format!("call {spend}"), self.spends[spend].at, EACH)
     }
 
-    fn total(&self, (at, held): (f64, usize)) -> UsageCall {
-        let before = if self.began < SEEN { BEFORE } else { 0.0 };
-        total(at, self.began, before + held as f64 * EACH)
+    fn before(&self) -> f64 {
+        if self.began < SEEN { BEFORE } else { 0.0 }
+    }
+
+    fn total(&self, written: &Written) -> UsageCall {
+        total(written.at, self.began, self.before() + figure(written.held))
+    }
+
+    /// Everything spent so far.
+    fn all(&self) -> Spends {
+        (1 << self.spends.len()) - 1
+    }
+
+    fn waits(&self) -> bool {
+        self.accounts.values().any(|account| account.amounts.is_none())
+    }
+
+    /// Before a batch is read: whether an account that has no amounts gets
+    /// them from the total remembered. If so it waits no longer.
+    fn works_amounts_out(&mut self) -> bool {
+        let Some(account) = self.accounts.values().next().filter(|account| account.amounts.is_none()) else { return false };
+        let reliable = account.last.as_ref().is_some_and(|last| last.tokens != Kept::Unreadable && !self.calls.values().any(|(at, _)| *at == last.at));
+        if reliable {
+            self.allow_what_it_lacks();
+        }
+        reliable
+    }
+
+    fn allow_what_it_lacks(&mut self) {
+        let Some(Written { at, held }) = self.allowed.remembered else { return };
+        let calls = self.spends.iter().enumerate().filter(|(_, spend)| !spend.hidden && spend.at < at);
+        self.allowed.lacking |= calls.fold(0, |calls, (n, _)| calls | 1 << n) & !held;
     }
 
     /// Totals of claude's file, in one batch behind `calls`.
-    fn reads_totals(&mut self, mut calls: Vec<UsageCall>, totals: &[(f64, usize)]) {
-        let ends = match self.accounts.values().next().map(|account| &account.last) {
-            None if self.began < SEEN => totals.first(),
-            Some(Some(last)) if last.tokens == Kept::Unreadable => totals.iter().find(|(at, _)| *at >= last.at),
-            _ => None,
+    fn reads_totals(&mut self, mut calls: Vec<UsageCall>, totals: &[Written]) {
+        let mut waits = match self.accounts.values().next() {
+            Some(account) => account.amounts.is_none() && !self.works_amounts_out(),
+            None => self.began < SEEN,
         };
-        if let Some((at, held)) = ends {
-            let lacking = self.spends[*held..].iter().filter(|spend| spend.at < *at).count() as f64 * EACH;
-            self.allowed.lacking = self.allowed.lacking.max(lacking);
+        let last = self.accounts.values().next().and_then(|account| account.last.clone());
+        let mut unreadable = last.as_ref().is_some_and(|last| last.tokens == Kept::Unreadable);
+        let dated = last.map_or(f64::NEG_INFINITY, |last| last.at);
+        for total in totals {
+            let ends = match self.allowed.remembered {
+                Some(_) if unreadable => {
+                    self.allowed.remembered = Some(*total);
+                    unreadable = total.at < dated;
+                    !unreadable
+                }
+                Some(known) if figure(total.held) <= figure(known.held) => total.held == known.held && total.at <= dated,
+                Some(_) | None => {
+                    self.allowed.remembered = Some(*total);
+                    true
+                }
+            };
+            if waits && ends {
+                self.allow_what_it_lacks();
+                waits = false;
+            }
+            self.held |= total.held;
         }
-        calls.extend(totals.iter().map(|total| self.total(*total)));
+        calls.extend(totals.iter().map(|total| self.total(total)));
         self.reads(calls);
     }
 
@@ -171,22 +232,23 @@ impl World {
         match happens {
             Call => {
                 self.spends.push(spend(now, true, false));
+                self.works_amounts_out();
                 self.reads(vec![self.call(self.spends.len() - 1)]);
             }
             UnreadCall => self.spends.push(spend(now, false, false)),
             Late => {
                 let Some(oldest) = self.spends.iter().position(|spend| !spend.shown && !spend.hidden) else { return false };
                 self.spends[oldest].shown = true;
+                self.works_amounts_out();
                 self.reads(vec![self.call(oldest)]);
-                if oldest < self.held && self.accounts.values().any(|account| account.amounts.is_none()) {
-                    self.allowed.late += EACH;
+                if self.waits() {
+                    self.allowed.late |= self.held & 1 << oldest;
                 }
             }
             Hidden => self.spends.push(spend(now, false, true)),
             Total | TotalBehindANewerCall => {
-                let total = (now, self.spends.len());
+                let total = Written { at: now, held: self.all() };
                 self.totals.push(total);
-                self.held = total.1;
                 let mut calls = Vec::new();
                 if happens == TotalBehindANewerCall {
                     self.spends.push(spend(now + 5_000.0, true, false));
@@ -215,9 +277,21 @@ impl World {
                 account.amounts = None;
             }
             Repeated => {
-                let Some((_, held)) = self.totals.last().copied() else { return false };
-                self.totals.push((now, held));
-                self.reads_totals(Vec::new(), &[(now, held)]);
+                let Some(last) = self.totals.last() else { return false };
+                let again = Written { at: now, ..*last };
+                self.totals.push(again);
+                self.reads_totals(Vec::new(), &[again]);
+            }
+            Lacking => {
+                let Some(newest) = self.spends.iter().rposition(|spend| !spend.hidden) else { return false };
+                let total = Written { at: now, held: self.all() & !(1 << newest) };
+                let last = self.totals.last().map_or(0, |last| last.held);
+                let figure_of_last = if self.totals.is_empty() { 0.0 } else { self.before() + figure(last) };
+                if last & 1 << newest != 0 || self.before() + figure(total.held) <= figure_of_last {
+                    return false;
+                }
+                self.totals.push(total);
+                self.reads_totals(Vec::new(), &[total]);
             }
         }
         true
@@ -226,16 +300,20 @@ impl World {
     /// What the ledger was told of: every spend that a call read so far shows
     /// or a total read so far holds, once.
     fn known_to_be_spent(&self) -> f64 {
-        let known = self.spends.iter().enumerate().filter(|(n, spend)| spend.shown || *n < self.held);
-        known.count() as f64 * EACH
+        let shown = self.spends.iter().enumerate().filter(|(_, spend)| spend.shown);
+        figure(shown.fold(self.held, |known, (n, _)| known | 1 << n))
     }
+}
+
+fn figure(spends: Spends) -> f64 {
+    f64::from(spends.count_ones()) * EACH
 }
 
 #[derive(Default)]
 struct Tried {
     orders: usize,
     exact: usize,
-    /// How many were allowed something for each of the two limits.
+    /// How many were allowed something for each of the two causes.
     late: usize,
     lacking: usize,
 }
@@ -251,11 +329,12 @@ fn goes_on(world: &World, order: &mut Vec<Happens>, longest: usize, tried: &mut 
             goes_on(&next, order, longest, tried);
         } else {
             // The shorter ones were judged before.
-            let (booked, spent, Allowed { late, lacking }) = (next.booked, next.known_to_be_spent(), next.allowed);
+            let (booked, spent, Allowed { late, lacking, .. }) = (next.booked, next.known_to_be_spent(), next.allowed);
             tried.orders += 1;
-            tried.late += usize::from(late > 0.0);
-            tried.lacking += usize::from(lacking > 0.0);
-            assert!(booked <= spent + late + lacking, "{order:?}: booked {booked}, spent {spent}, allowed {late} and {lacking}");
+            tried.late += usize::from(late != 0);
+            tried.lacking += usize::from(lacking != 0);
+            let allowed = figure(late | lacking);
+            assert!(booked <= spent + allowed, "{order:?}: booked {booked}, spent {spent}, allowed {allowed}");
             if next.began == SEEN && EXACT.iter().any(|exact| order.iter().all(|happens| exact.contains(happens))) {
                 tried.exact += 1;
                 assert_eq!(booked, spent, "{order:?}");

@@ -162,6 +162,17 @@ fn a_late_call_a_total_held_is_not_booked_again() {
     assert_eq!(story.amounts(NINE), Some([110.0, 0.0, 0.0]));
 }
 
+/// The total rose in nothing that is billed, so nobody booked its reasoning.
+#[test]
+fn a_late_call_keeps_its_reasoning_where_a_total_booked_none() {
+    let mut story = Story::new();
+    story.reads(vec![spent("a", 9.5, 50.0)]);
+    let reasoned = |output: f64, reasoning: f64| CallTokens { output, reasoning, ..CallTokens::default() };
+    assert_eq!(story.entries(vec![with(counted(10.0, 50.0), reasoned(50.0, 8.0))]), []);
+    let late = story.entries(vec![with(spent("late", 9.6, 5.0), reasoned(5.0, 3.0))]);
+    assert_eq!((late.len(), late[0].tokens.output, late[0].tokens.reasoning), (1, Some(5.0), Some(3.0)));
+}
+
 #[test]
 fn a_late_call_wholly_held_makes_no_entry_and_is_remembered() {
     let mut story = Story::new();
@@ -303,6 +314,14 @@ fn a_waiting_account_takes_no_part_in_a_call() {
 }
 
 /// Killed, a process leaves calls in no total: the level stays above it.
+#[test]
+fn what_a_killed_process_left_in_no_total_does_not_hold_back_amounts_worked_out_anew() {
+    let mut story = Story::new();
+    assert_eq!(story.reads(vec![spent("a", 9.5, 60.0), spent("lost", 9.75, 80.0), counted(10.0, 100.0)]), 140.0);
+    story.anew();
+    assert_eq!(story.reads(vec![counted(11.0, 110.0)]), 10.0);
+}
+
 #[test]
 fn an_old_total_read_again_after_lost_calls_books_nothing() {
     let mut story = Story::new();
