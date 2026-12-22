@@ -9,6 +9,7 @@
 //! board the same way.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -529,6 +530,29 @@ pub fn is_task_key(value: &str) -> bool {
     value.strip_prefix(TASK_KEY_PREFIX).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Where `text` names tasks: each key's bytes, in order. A key borders on no
+/// ASCII letter, digit, dash or underscore, and a word that is an address is
+/// one thing, whatever it has inside. The page's `taskKeysIn` answers the
+/// same (`keys_in_text.json`).
+pub fn task_keys_in(text: &str) -> Vec<Range<usize>> {
+    let glued = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    let bytes = text.as_bytes();
+    let mut keys = Vec::new();
+    for (from, prefix) in text.match_indices(TASK_KEY_PREFIX) {
+        let number = from + prefix.len();
+        let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+        let starts = !bytes[..from].last().is_some_and(glued);
+        let ends = to > number && !bytes[to..].first().is_some_and(glued);
+        let before = text[..from].rsplit(char::is_whitespace).next().unwrap_or_default();
+        let after = text[to..].split(char::is_whitespace).next().unwrap_or_default();
+        let addressed = before.contains("://") || after.contains("://");
+        if starts && ends && !addressed {
+            keys.push(from..to);
+        }
+    }
+    keys
+}
+
 /// Whether `value` has the shape of a task's uid: letters, digits and dashes,
 /// 1 to 64 of them — what the app mints, and anything like it.
 pub fn is_task_uid(value: &str) -> bool {
@@ -703,6 +727,11 @@ mod tests {
         assert!(!named.is_empty());
         for key in named {
             assert!(is_task_key(key), "{key}");
+        }
+        for case in &cases {
+            let text = case["text"].as_str().unwrap();
+            let found: Vec<&str> = task_keys_in(text).into_iter().map(|key| &text[key]).collect();
+            assert_eq!(serde_json::json!(found), case["keys"], "{}", case["name"]);
         }
         assert!(is_task_uid("0b6e-41c2") && is_task_uid(&"a".repeat(64)));
         for bad in ["", "a b", "a_b", "ü", &"a".repeat(65)] {
