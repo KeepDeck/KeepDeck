@@ -5,7 +5,7 @@ import { useTaskSearch } from "../../app/tasks/useTaskSearch";
 import type { BoardAccess } from "../../app/tasks/useBoardDialog";
 import { SPOTLIGHT_WORDS, type SpotlightPick, type SpotlightView, type TextAnswer } from "../../presentation/tasks";
 import { CommandPalette, type PaletteItem } from "../../ui/CommandPalette";
-import { Marked } from "./Marked";
+import { Marked } from "../../ui/Marked";
 
 interface SpotlightWindowProps {
   /** The boards' doors, and the workspace that is searched. */

@@ -1258,7 +1258,7 @@ describe("TasksDialog", () => {
       expect(document.activeElement).toBe(field());
       await search("write");
       expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4", "task-6"].includes(id ?? "")));
-      expect([...document.querySelectorAll(".tasks__mark")].map((mark) => mark.textContent).sort()).toEqual(["Write", "write"]);
+      expect([...document.querySelectorAll(".kd-mark")].map((mark) => mark.textContent).sort()).toEqual(["Write", "write"]);
       expect(document.querySelector(".tasks__row-found")?.textContent).toBe("in the brief …to write");
       escapeOn(field());
       await flush();

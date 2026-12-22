@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 
 use keepdeck_index::{
-    CarriedRef, FolderScope, IndexRow, IndexedRef, KeyedAnswer, LookupKind, SearchHit,
+    CarriedRef, FolderScope, IndexRow, IndexedRef, KeyedAnswer, LookupKind, Mention, SearchHit,
     SessionIndex, StoreMerge,
 };
 use serde::{Deserialize, Serialize};
@@ -265,15 +265,52 @@ pub fn index_lookup(
     state: State<'_, HistoryIndex>,
     keys: Vec<LookupKeyDto>,
 ) -> Result<Vec<KeyedAnswerDto>, String> {
+    let keys = pairs(keys);
     with_index(&state, |index| {
-        let keys: Vec<(String, String)> = keys
-            .into_iter()
-            .map(|k| (k.agent, k.session_id))
-            .collect();
         index
             .lookup(&keys)
             .map(|answers| answers.into_iter().map(KeyedAnswerDto::from).collect())
     })
+}
+
+fn pairs(keys: Vec<LookupKeyDto>) -> Vec<(String, String)> {
+    keys.into_iter().map(|key| (key.agent, key.session_id)).collect()
+}
+
+/// A session whose text names what was asked about.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionDto {
+    pub agent: String,
+    pub session_id: String,
+    pub reference: String,
+    pub title: Option<String>,
+    pub mtime: i64,
+    pub piece: String,
+}
+
+impl From<Mention> for MentionDto {
+    fn from(mention: Mention) -> Self {
+        MentionDto {
+            agent: mention.agent,
+            session_id: mention.session_id,
+            reference: mention.reference,
+            title: mention.title,
+            mtime: mention.mtime,
+            piece: mention.piece,
+        }
+    }
+}
+
+/// Which of the sessions `keys` name `token` in their text.
+#[tauri::command(async)]
+pub fn index_mentions(
+    state: State<'_, HistoryIndex>,
+    token: String,
+    keys: Vec<LookupKeyDto>,
+) -> Result<Vec<MentionDto>, String> {
+    let keys = pairs(keys);
+    with_index(&state, |index| Ok(index.mentions(&token, &keys)?.into_iter().map(MentionDto::from).collect()))
 }
 
 #[cfg(test)]

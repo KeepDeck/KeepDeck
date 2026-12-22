@@ -67,8 +67,29 @@ pub struct SearchHit {
     pub title: Option<String>,
     pub transcript_path: Option<String>,
     pub mtime: i64,
-    /// FTS snippet with `[` `]` highlight markers, when content matched.
+    /// The piece of the text around the match, when content matched, each
+    /// match between [`HIT_OPEN`] and [`HIT_CLOSE`].
     pub snippet: Option<String>,
+}
+
+/// What stands before and after a match in a piece of a session's text: two
+/// characters no text a person reads has, so the text's own brackets are
+/// never taken for them. The page's `snippetParts` reads them back.
+pub const HIT_OPEN: char = '\u{2}';
+pub const HIT_CLOSE: char = '\u{3}';
+
+/// A session whose text names something, asked about by its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mention {
+    pub agent: String,
+    pub session_id: String,
+    /// Where it is read, its title and when it last moved, as a lookup of
+    /// its key answers.
+    pub reference: String,
+    pub title: Option<String>,
+    pub mtime: i64,
+    /// The text around the match, marked as [`SearchHit::snippet`] is.
+    pub piece: String,
 }
 
 /// How much agent work one directory holds: its sessions, and the newest
@@ -212,6 +233,12 @@ impl FilterPlan {
 
 pub struct SessionIndex {
     conn: Connection,
+}
+
+/// `text` as one phrase of the MATCH grammar: its words, side by side.
+/// Quoted, whatever is in it is text and never query syntax.
+fn phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// One answer to a targeted (agent, session_id) lookup — the journal row's
@@ -469,7 +496,7 @@ impl SessionIndex {
     fn match_terms(q: &str) -> (String, String) {
         let fts_query = q
             .split_whitespace()
-            .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+            .map(|term| format!("{}*", phrase(term)))
             .collect::<Vec<_>>()
             .join(" ");
         let like = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
@@ -628,12 +655,14 @@ impl SessionIndex {
         )
     }
 
-    /// The snippet top-up, AFTER the cutoff: a batched FTS MATCH
-    /// over the page's content-found keys alone. It carries no agent
-    /// or folder conditions — the keys arrive already filtered by the
-    /// core — and the MATCH is load-bearing: a snippet may only be
-    /// computed for a row the content arm actually found, which is
-    /// also what makes a title-found row's NULL honest.
+    /// The piece of each session of `keys` around what `fts_query`
+    /// matches in it; a session it matches nothing in has none. A
+    /// batched FTS MATCH over the keys alone — for a page's snippets,
+    /// AFTER the cutoff, over its content-found keys. It carries no
+    /// agent or folder conditions — the keys are the filter — and the
+    /// MATCH is load-bearing: a piece may only be computed for a row
+    /// the content actually matched, which is also what makes a
+    /// title-found row's NULL honest.
     ///
     /// CHUNKED at the ENGINE'S OWN variable limit, read at runtime:
     /// each key binds two values beside the MATCH's one, and SQLite
@@ -642,9 +671,9 @@ impl SessionIndex {
     /// introduced the dependency on page width, and this is its
     /// bound. The chunk size is the engine's constraint, not a
     /// budget: no number here exists for tests.
-    fn snippet_topup(
+    fn pieces(
         &self,
-        q: &str,
+        fts_query: &str,
         keys: &[(String, String)],
     ) -> Result<Vec<(String, String, String)>, String> {
         let var_limit =
@@ -657,11 +686,10 @@ impl SessionIndex {
         // degrades to one key per ask rather than dividing by zero.
         let chunk = var_limit.saturating_sub(1) / 2;
         let chunk = chunk.max(1);
-        let (fts_query, _) = Self::match_terms(q);
         let mut out = Vec::new();
         for group in keys.chunks(chunk) {
             let mut params = Params::new();
-            let match_place = params.add(rusqlite::types::Value::Text(fts_query.clone()));
+            let match_place = params.add(rusqlite::types::Value::Text(fts_query.to_string()));
             let pairs: Vec<String> = group
                 .iter()
                 .map(|(agent, session_id)| {
@@ -671,7 +699,7 @@ impl SessionIndex {
                 })
                 .collect();
             let sql = format!(
-                "SELECT agent, session_id, snippet(fts, 0, '[', ']', '…', 12) FROM fts
+                "SELECT agent, session_id, snippet(fts, 0, '{HIT_OPEN}', '{HIT_CLOSE}', '…', 12) FROM fts
                  WHERE fts MATCH {match_place}
                    AND (agent, session_id) IN (VALUES {})",
                 pairs.join(", ")
@@ -751,7 +779,7 @@ impl SessionIndex {
                 .map(|(hit, _)| (hit.agent.clone(), hit.session_id.clone()))
                 .collect();
             if !keys.is_empty() {
-                let snippets = self.snippet_topup(core_query, &keys)?;
+                let snippets = self.pieces(&Self::match_terms(core_query).0, &keys)?;
                 let by_key: std::collections::HashMap<(String, String), String> =
                     snippets.into_iter().map(|(a, s, snip)| ((a, s), snip)).collect();
                 for (hit, _) in rows.iter_mut() {
@@ -762,6 +790,31 @@ impl SessionIndex {
             }
         }
         Ok(rows.into_iter().map(|(hit, _)| hit).collect())
+    }
+
+    /// Which of the sessions `keys` name `token` in their text, each with
+    /// the piece around it. The token is a whole one, as a task's key is:
+    /// its words side by side and none of them the start of a longer one,
+    /// so `task-1230` is found in neither `task-12301` nor `subtask-1230`.
+    /// In no order: the asker has one of its own.
+    pub fn mentions(&self, token: &str, keys: &[(String, String)]) -> Result<Vec<Mention>, String> {
+        // An empty phrase is no MATCH query at all, and names nothing.
+        if token.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut found: std::collections::HashMap<(String, String), String> =
+            self.pieces(&phrase(token), keys)?.into_iter().map(|(agent, id, piece)| ((agent, id), piece)).collect();
+        let named: Vec<(String, String)> = found.keys().cloned().collect();
+        Ok(self
+            .lookup(&named)?
+            .into_iter()
+            .filter_map(|KeyedAnswer { agent, session_id, kind }| {
+                let LookupKind::Hit { reference, title, mtime, .. } = kind else { return None };
+                let key = (agent, session_id);
+                let piece = found.remove(&key)?;
+                Some(Mention { agent: key.0, session_id: key.1, reference, title, mtime, piece })
+            })
+            .collect())
     }
 
     /// Answer each (agent, session_id) key EXACTLY — the journal join's
@@ -1551,6 +1604,74 @@ mod tests {
         assert_eq!(index.search_total("shared", None, None).unwrap(), 1);
     }
 
+    /// The sessions `token` is found in, in the order of their keys.
+    fn mentioning(index: &SessionIndex, token: &str, keys: &[(String, String)]) -> Vec<Mention> {
+        let mut found = index.mentions(token, keys).unwrap();
+        found.sort_by(|a, b| (&a.agent, &a.session_id).cmp(&(&b.agent, &b.session_id)));
+        found
+    }
+
+    fn keys(ids: &[&str]) -> Vec<(String, String)> {
+        ids.iter().map(|id| ("claude".to_string(), id.to_string())).collect()
+    }
+
+    #[test]
+    fn a_token_is_found_whole_wherever_it_stands_in_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
+        index
+            .upsert(&[
+                row("claude", "plain", 1, "start task-1230 now"),
+                row("claude", "ends", 2, "it was all about task-1230."),
+                row("claude", "bracketed", 3, "the fix [task-1230] is in"),
+                row("claude", "longer", 4, "task-12301 is another"),
+                row("claude", "inside", 5, "the subtask-1230 is no task"),
+                row("claude", "apart", 6, "task 7 took 1230 ms"),
+            ])
+            .unwrap();
+        let asked = keys(&["plain", "ends", "bracketed", "longer", "inside", "apart"]);
+        let found = mentioning(&index, "task-1230", &asked);
+        let named: Vec<&str> = found.iter().map(|one| one.session_id.as_str()).collect();
+        assert_eq!(named, ["bracketed", "ends", "plain"]);
+        assert_eq!(found[0].piece, "the fix [\u{2}task-1230\u{3}] is in", "the text's own brackets stay its own");
+        assert_eq!(
+            found[2],
+            Mention {
+                agent: "claude".into(),
+                session_id: "plain".into(),
+                reference: "/store/plain".into(),
+                title: Some("title plain".into()),
+                mtime: 1,
+                piece: "start \u{2}task-1230\u{3} now".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_token_is_looked_for_in_the_sessions_asked_about_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
+        index.upsert(&[row("claude", "ours", 1, "task-1"), row("claude", "theirs", 2, "task-1"), row("codex", "ours", 3, "task-1")]).unwrap();
+        let found = mentioning(&index, "task-1", &keys(&["ours", "never-indexed"]));
+        assert_eq!(found.iter().map(|one| (one.agent.as_str(), one.session_id.as_str())).collect::<Vec<_>>(), [("claude", "ours")]);
+        assert_eq!(index.mentions("task-1", &[]).unwrap(), []);
+        assert_eq!(index.mentions(" ", &keys(&["ours"])).unwrap(), [], "nothing asked, nothing named");
+    }
+
+    #[test]
+    fn more_sessions_than_one_ask_holds_are_all_looked_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
+        let ids: Vec<String> = (0..20).map(|n| format!("s{n:02}")).collect();
+        let rows: Vec<IndexRow> = ids.iter().enumerate().map(|(n, id)| row("claude", id, n as i64, if n % 3 == 0 { "about task-1" } else { "about nothing" })).collect();
+        index.upsert(&rows).unwrap();
+        // Six keys to an ask.
+        index.conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 13).unwrap();
+        let asked = keys(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let named: Vec<String> = mentioning(&index, "task-1", &asked).into_iter().map(|one| one.session_id).collect();
+        assert_eq!(named, ["s00", "s03", "s06", "s09", "s12", "s15", "s18"]);
+    }
+
     #[test]
     fn upsert_search_and_snippet() {
         let dir = tempfile::tempdir().unwrap();
@@ -1568,7 +1689,7 @@ mod tests {
 
         let hits = index.search("token refr", 10, 0, None, None).unwrap();
         assert_eq!(hits.len(), 1);
-        assert!(hits[0].snippet.as_deref().unwrap().contains("[token]"));
+        assert!(hits[0].snippet.as_deref().unwrap().contains("\u{2}token\u{3}"));
 
         // Title match without a content match still surfaces.
         let title = index.search("title b", 10, 0, None, None).unwrap();
@@ -1990,8 +2111,8 @@ mod tests {
             let snippet = |id: &str| {
                 page.iter().find(|h| h.session_id == id).unwrap().snippet.clone()
             };
-            assert!(snippet("s-content").unwrap().contains("[token]"));
-            assert!(snippet("s-double").unwrap().contains("[token]"));
+            assert!(snippet("s-content").unwrap().contains("\u{2}token\u{3}"));
+            assert!(snippet("s-double").unwrap().contains("\u{2}token\u{3}"));
             assert_eq!(snippet("s-title"), None);
             assert_eq!(
                 index.search_total("token", None, None).unwrap(),
@@ -2081,7 +2202,7 @@ mod tests {
         let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
         // Two agents share the SAME session ids, and every row carries
         // an OWNERSHIP token separate from the query term (the
-        // snippet's highlight wraps the MATCHED term in brackets and
+        // snippet's marks wrap the MATCHED term and
         // would tear a marker glued to it): a stitch that degenerated
         // to key-by-session-id would hand one agent the other's
         // snippet text, and the ownership token would name the thief.

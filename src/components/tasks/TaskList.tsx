@@ -11,7 +11,7 @@ import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
-import { Marked } from "./Marked";
+import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {

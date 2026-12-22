@@ -129,6 +129,13 @@ button {
   overflow-wrap: break-word;
 }
 
+/* What a search found in a text (ui/Marked). */
+.kd-mark {
+  border-radius: var(--kd-radius-mark);
+  background-color: color-mix(in srgb, var(--kd-focus) 30%, transparent);
+  color: var(--kd-text);
+}
+
 /* The opt-out, for chrome sitting INSIDE a .kd-selectable island: a diff's
    line-number gutter, a hunk header. Keeps them out of a copied selection, so
    a pasted hunk carries no line numbers, and keeps the cursor honest about

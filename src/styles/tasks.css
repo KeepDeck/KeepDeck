@@ -668,12 +668,6 @@
   color: var(--kd-text-2);
 }
 
-.tasks__mark {
-  border-radius: var(--kd-radius-mark);
-  background-color: color-mix(in srgb, var(--kd-focus) 30%, transparent);
-  color: var(--kd-text);
-}
-
 /* The ring stands in a line's height, centred on the first line. */
 .tasks__row .status-ring-box {
   align-items: center;
