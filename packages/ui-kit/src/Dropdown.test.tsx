@@ -379,8 +379,9 @@ describe("Dropdown", () => {
       const list = present(menu(), "the menu");
       expect([down(present(list.querySelector('[role="option"]'), "an option")), down(list)]).toEqual([true, false]);
       // Pressed there, the list takes the focus itself, and its keys go on.
+      // A browser gives it only to what can take one; happy-dom to anything.
+      expect(list.getAttribute("tabindex")).toBe("-1");
       act(() => list.focus());
-      expect(document.activeElement).toBe(list);
       press("Escape");
       expect([menu(), document.activeElement, heard]).toEqual([null, button(), []]);
     });

@@ -296,6 +296,8 @@ describe("MenuButton", () => {
     render({ actions: ACTIONS([]) });
     act(() => trigger().click());
     const heard = heardByThePage();
+    // Pressed on the list itself, a scrollbar's place, the focus stays in it.
+    expect(menu()?.getAttribute("tabindex")).toBe("-1");
     for (const key of ["j", "k", "ArrowDown", "Home", "F5"]) press(key);
     expect([heard, menu() !== null]).toEqual([[], true]);
     press("k", { metaKey: true });
