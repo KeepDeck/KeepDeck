@@ -110,6 +110,44 @@
 //! clipboard than it said — is printed so and is the terminal's fault, never
 //! a full copy.
 //!
+//! After each phase's memory come `kd-peak` lines: what the live allocations
+//! were made of near the phase's peak. The allocator takes a snapshot as they
+//! come to a new most, once 1 MiB (`step`) above the last one: the live bytes
+//! and, from every terminal, what its window last counted, whole. Only the
+//! last snapshot is told, never the most of one part beside another's.
+//! `live` is what it was taken at, `behind_peak` how far below the phase's
+//! peak: under a step, but for bytes freed again at once or snapshots
+//! skipped. `skipped_busy` counts the allocations that found another thread
+//! taking one, and `skipped_changing` those that found a terminal telling
+//! its facts, each terminal's own under `changing`: the next allocation
+//! tries again. `told` is how many of the terminals the snapshot has.
+//!
+//! Counted by each terminal, `age_ms` before the snapshot: `bodies`, the
+//! bytes of the packed and closed bodies in memory, which are those
+//! `beyond_window` (`in_flight` and `retained` among them) and those
+//! `protected`; `unwritten_blocks`, closed and not on the disk, with their
+//! lines; and `held_lines`. A terminal counts as its window decides, not as
+//! its output comes, and not at all while a frame is open or its width
+//! unsettled: what came or went since is not in its numbers, and a body the
+//! same decision let go of still is.
+//!
+//! Estimated from those: `headers_est`, 24 bytes a line of an unwritten
+//! block, and `records_est`, 21 bytes any other line — its hash 8, its form
+//! 12, its arrival 1. A block whose lines are all plain and of one row has
+//! no forms once its body is let go of, 8 bytes a line; one with a line of
+//! more than 256 rows has 3 more a line; and the open block's lines are
+//! counted as written ones. A change of how the lines are kept changes the
+//! constant, not the counted numbers: two builds are compared by `live` and
+//! by those.
+//!
+//! `rest` is `live` less the bodies and both estimates, with its sign: the
+//! blocks themselves, the screens, caches, files' registry, what the packer
+//! works on and the bench, and every error above. It is put down to none of
+//! them, and told only when the snapshot has every terminal; while it is
+//! large, the parts beside it do not explain the peak.
+//! `packer_bound` is the most the packer's budget lets jobs reserve, no
+//! bytes known to be taken, and in no sum.
+//!
 //! A `bench-window` build also writes one `kd-window-cut` line on the
 //! standard error for every trim, make-room and eviction the window policy
 //! chose and VT applied, with its reasons and bounds (see `trace_cut` in the
@@ -254,7 +292,9 @@ use keepdeck_terminal::domain::keys::{Input, Writer};
 use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
+use keepdeck_terminal::domain::packing::MAX_RESERVED_BYTES;
 use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
+use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::Trial;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took, HISTORY_WINDOW_ROWS};
@@ -269,13 +309,18 @@ static COUNTING: memory::Counting = memory::Counting;
 /// with their peak since a phase began — keepdeck-vt's history bench's
 /// counter, peak added, copied as benches of two crates share code only
 /// through a crate — and its RSS: now, its peak as sampled, and the
-/// process's maximum, which nothing resets.
+/// process's maximum, which nothing resets. Near the live allocations' peak
+/// it keeps what the terminals held ([`Snapshot`]).
 mod memory {
     use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+    use std::cell::UnsafeCell;
+    use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
     use std::sync::Arc;
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
+
+    use keepdeck_terminal::infrastructure::heap_facts::{self, HeapFacts, Reading, TERMINALS};
 
     /// The system allocator, counting the bytes allocated and not yet freed,
     /// and the most of them since [`reset_peak`].
@@ -287,6 +332,142 @@ mod memory {
     fn added(size: usize) {
         let live = LIVE.fetch_add(size, Relaxed) + size;
         PEAK.fetch_max(live, Relaxed);
+        if live >= NEXT.load(Relaxed) {
+            snap();
+        }
+    }
+
+    /// How far above the last snapshot the live allocations come before the
+    /// next one.
+    pub const STEP: usize = 1 << 20;
+
+    /// The live allocations at which the next snapshot is taken: none before
+    /// the first phase.
+    static NEXT: AtomicUsize = AtomicUsize::new(usize::MAX);
+    /// The allocations since [`reset_peak`] that took none, as another
+    /// thread was at it.
+    static BUSY: AtomicU64 = AtomicU64::new(0);
+    /// Those that took none as a terminal was telling its facts, by its slot.
+    static CHANGING: [AtomicU64; TERMINALS] = [const { AtomicU64::new(0) }; TERMINALS];
+
+    /// The live allocations at one moment, and what each terminal had last
+    /// told by then, by its slot.
+    #[derive(Clone, Copy)]
+    pub struct Snapshot {
+        pub live: usize,
+        /// When, on the terminals' clock.
+        pub at_ns: u64,
+        pub terminals: [Option<HeapFacts>; TERMINALS],
+    }
+
+    /// The last snapshot, for one thread at a time. A flag of its own, not a
+    /// `Mutex`, which may allocate as it is first taken.
+    struct Kept {
+        held: AtomicBool,
+        last: UnsafeCell<Option<Snapshot>>,
+    }
+
+    // SAFETY: `last` is reached only through a `Holding`, and `held` lets
+    // there be one at a time.
+    unsafe impl Sync for Kept {}
+
+    static KEPT: Kept = Kept {
+        held: AtomicBool::new(false),
+        last: UnsafeCell::new(None),
+    };
+
+    /// The last snapshot held by this thread, until dropped. Nothing may be
+    /// waited for meanwhile.
+    struct Holding(());
+
+    impl Holding {
+        /// None while another thread holds it. Made only once it is held:
+        /// one made for nothing would let go of the other's as it drops.
+        fn now() -> Option<Self> {
+            KEPT.held
+                .compare_exchange(false, true, Acquire, Relaxed)
+                .is_ok()
+                .then(|| Self(()))
+        }
+
+        /// Waits for it: never to be called by the allocator.
+        fn wait() -> Self {
+            loop {
+                if let Some(holding) = Self::now() {
+                    return holding;
+                }
+                thread::yield_now();
+            }
+        }
+
+        fn last(&self) -> Option<Snapshot> {
+            // SAFETY: this thread alone holds `KEPT`.
+            unsafe { *KEPT.last.get() }
+        }
+
+        fn keep(&mut self, snapshot: Option<Snapshot>) {
+            // SAFETY: this thread alone holds `KEPT`.
+            unsafe { *KEPT.last.get() = snapshot }
+        }
+    }
+
+    impl Drop for Holding {
+        fn drop(&mut self) {
+            KEPT.held.store(false, Release);
+        }
+    }
+
+    /// A snapshot taken in the last one's place, unless another thread is at
+    /// it or a terminal is telling its facts: then the last one stays, and
+    /// the next allocation tries. In the allocator: nothing here allocates,
+    /// waits or panics.
+    #[cold]
+    fn snap() {
+        let Some(mut holding) = Holding::now() else {
+            BUSY.fetch_add(1, Relaxed);
+            return;
+        };
+        // Read anew: another thread may have just taken one at more, and a
+        // phase begun meanwhile counts from less.
+        let live = live();
+        if live < NEXT.load(Relaxed) {
+            return;
+        }
+        let mut terminals = [None; TERMINALS];
+        for (at, (held, changing)) in terminals.iter_mut().zip(&CHANGING).enumerate() {
+            match heap_facts::read(at) {
+                Reading::Nothing => {}
+                Reading::Told(facts) => *held = Some(facts),
+                Reading::Changing => {
+                    changing.fetch_add(1, Relaxed);
+                    return;
+                }
+            }
+        }
+        holding.keep(Some(Snapshot {
+            live,
+            at_ns: heap_facts::now_ns(),
+            terminals,
+        }));
+        NEXT.store(live.saturating_add(STEP), Relaxed);
+    }
+
+    /// The last snapshot since [`reset_peak`], and the allocations that would
+    /// have taken one and did not.
+    pub struct NearPeak {
+        pub snapshot: Option<Snapshot>,
+        pub busy: u64,
+        /// By the slot of the terminal that was telling its facts.
+        pub changing: [u64; TERMINALS],
+    }
+
+    pub fn near_peak() -> NearPeak {
+        let snapshot = Holding::wait().last();
+        NearPeak {
+            snapshot,
+            busy: BUSY.load(Relaxed),
+            changing: std::array::from_fn(|at| CHANGING[at].load(Relaxed)),
+        }
     }
 
     // SAFETY: every call goes to the system allocator as it came; the
@@ -334,9 +515,18 @@ mod memory {
         PEAK.load(Relaxed)
     }
 
-    /// The peak starts again from what is live now.
+    /// The peak starts again from what is live now, and the snapshots with
+    /// it: the next allocation takes the first.
     pub fn reset_peak() {
-        PEAK.store(live(), Relaxed);
+        let mut holding = Holding::wait();
+        holding.keep(None);
+        BUSY.store(0, Relaxed);
+        for changing in &CHANGING {
+            changing.store(0, Relaxed);
+        }
+        let live = live();
+        PEAK.store(live, Relaxed);
+        NEXT.store(live, Relaxed);
     }
 
     /// The live allocations and the RSS, read together.
@@ -1014,8 +1204,11 @@ impl Phase {
     /// The phase over, its work done and settled (or not, as `settled`
     /// says): base, peak and settled value of the live allocations and of
     /// the RSS — its peak as sampled — and the process's maximum RSS so far,
-    /// which no phase resets.
-    fn end(self, settled: bool) {
+    /// which no phase resets. Then what the live allocations were made of
+    /// near their peak, by what `sessions` told.
+    fn end(self, settled: bool, sessions: &[SessionId]) {
+        // Before the peak: it is then no less than what a snapshot was at.
+        let near = memory::near_peak();
         let peak = memory::peak();
         let rss_peak = self.rss.stop();
         let after = memory::now();
@@ -1033,6 +1226,98 @@ impl Phase {
             mib(rss_peak),
             mib(after.rss),
             mib(memory::max_rss()),
+        );
+        tell_near_peak(self.name, peak, &near, sessions);
+    }
+}
+
+/// What a line of a block not on the disk yet takes beside its body: its
+/// `LineHeader` in keepdeck-vt.
+const UNWRITTEN_LINE: u64 = 24;
+/// What a line of a written block takes in memory: its hash, its form and
+/// its arrival there.
+const WRITTEN_LINE: u64 = 21;
+
+/// What a terminal's facts come to: its bodies as it counted them, and the
+/// estimates made of its lines.
+struct Parts {
+    bodies: u64,
+    headers: u64,
+    records: u64,
+}
+
+impl Parts {
+    fn of(facts: &HeapFacts) -> Self {
+        let written = facts.held_lines.saturating_sub(facts.unwritten_lines);
+        Self {
+            bodies: facts.beyond_window + facts.protected,
+            headers: facts.unwritten_lines * UNWRITTEN_LINE,
+            records: written * WRITTEN_LINE,
+        }
+    }
+}
+
+/// The `kd-peak` lines of a phase: its last snapshot below `peak`, all of
+/// it from that one snapshot, then each of `sessions` as it had last told.
+fn tell_near_peak(phase: &str, peak: usize, near: &memory::NearPeak, sessions: &[SessionId]) {
+    let phase = phase.replace(' ', "-");
+    let skipped = format!(
+        "skipped_busy={} skipped_changing={}",
+        near.busy,
+        near.changing.iter().sum::<u64>(),
+    );
+    let Some(snapshot) = &near.snapshot else {
+        println!("kd-peak phase={phase} peak={peak} live=- {skipped}");
+        return;
+    };
+    let told: Vec<_> = sessions
+        .iter()
+        .map(|session| {
+            let mut slots = snapshot.terminals.iter().zip(near.changing);
+            slots.find_map(|(facts, changing)| {
+                let facts = facts.as_ref().filter(|facts| facts.session == session.0)?;
+                Some((facts, changing, Parts::of(facts)))
+            })
+        })
+        .collect();
+    let heard = told.iter().flatten().count();
+    let sum = |part: fn(&Parts) -> u64| -> u64 {
+        told.iter().flatten().map(|(_, _, parts)| part(parts)).sum()
+    };
+    let (bodies, headers, records) =
+        (sum(|parts| parts.bodies), sum(|parts| parts.headers), sum(|parts| parts.records));
+    let rest = if heard == sessions.len() {
+        (snapshot.live as i128 - i128::from(bodies + headers + records)).to_string()
+    } else {
+        "-".to_string()
+    };
+    println!(
+        "kd-peak phase={phase} t={:.3} peak={peak} live={} behind_peak={} step={} {skipped} terminals={} told={heard} bodies={bodies} headers_est={headers} records_est={records} rest={rest} packer_bound={MAX_RESERVED_BYTES}",
+        snapshot.at_ns as f64 / 1e9,
+        snapshot.live,
+        peak.saturating_sub(snapshot.live),
+        memory::STEP,
+        sessions.len(),
+    );
+    for (session, told) in sessions.iter().zip(&told) {
+        let Some((facts, changing, parts)) = told else {
+            println!("kd-peak-terminal phase={phase} session={} told=false", session.0);
+            continue;
+        };
+        println!(
+            "kd-peak-terminal phase={phase} session={} told=true age_ms={:.1} changing={changing} bodies={} beyond_window={} in_flight={} retained={} protected={} unwritten_blocks={} unwritten_lines={} held_lines={} headers_est={} records_est={}",
+            session.0,
+            snapshot.at_ns.saturating_sub(facts.at_ns) as f64 / 1e6,
+            parts.bodies,
+            facts.beyond_window,
+            facts.in_flight,
+            facts.retained,
+            facts.protected,
+            facts.unwritten_blocks,
+            facts.unwritten_lines,
+            facts.held_lines,
+            parts.headers,
+            parts.records,
         );
     }
 }
@@ -2074,7 +2359,7 @@ fn run(options: &Options) -> Result<Run, String> {
         );
     }
     report(&filled);
-    phase.end(settled_fill);
+    phase.end(settled_fill, &sessions);
     println!("kd-worker over=fill {}", fed.fields_since(&idle));
     println!(
         "kd-worker over=fill+settle settled={settled_fill} last_change_ms={:.1} {}",
@@ -2106,7 +2391,7 @@ fn run(options: &Options) -> Result<Run, String> {
     let (_, _, settled_search) =
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     still &= settled_search;
-    phase.end(settled_search);
+    phase.end(settled_search, &sessions);
     if !rare_on_disk {
         searching.push("the rare mark was not certainly on the disk".into());
     }
@@ -2124,7 +2409,7 @@ fn run(options: &Options) -> Result<Run, String> {
     let (_, _, settled_copy) =
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     still &= settled_copy;
-    phase.end(settled_copy);
+    phase.end(settled_copy, &sessions);
 
     // The frequent query under output, after the copy, which reads the
     // history as the fill and the latencies left it.
@@ -2133,7 +2418,7 @@ fn run(options: &Options) -> Result<Run, String> {
     let (_, _, settled_loaded) =
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     still &= settled_loaded;
-    phase.end(settled_loaded);
+    phase.end(settled_loaded, &sessions);
 
     // ED3 in every terminal at once.
     let phase = Phase::start("ED3");
@@ -2149,7 +2434,7 @@ fn run(options: &Options) -> Result<Run, String> {
     still &= settled_wipe;
     println!("after ED3:");
     report(&wiped);
-    phase.end(settled_wipe);
+    phase.end(settled_wipe, &sessions);
 
     // An ED3 series during a search, on a history filled again for it — a
     // quarter of the depth, once, never between two ED3s — after the ED3
@@ -2170,7 +2455,7 @@ fn run(options: &Options) -> Result<Run, String> {
         settled(&terminals, &sessions, false, &mut watch, &heard, options.settle);
     watch.drain(&heard);
     still &= settled_series;
-    phase.end(settled_series);
+    phase.end(settled_series, &sessions);
 
     let mut clean = latency.is_empty() && searching.is_empty();
     if !latency.is_empty() {

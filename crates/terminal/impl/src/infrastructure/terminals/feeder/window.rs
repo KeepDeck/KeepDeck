@@ -28,6 +28,8 @@ use crate::domain::terminal;
 use crate::domain::window as policy;
 use crate::domain::window::overload::{self, Overload};
 use crate::domain::window::{BodyId, Decision, Facts, NoRoom, Room};
+#[cfg(feature = "bench-window")]
+use crate::infrastructure::heap_facts::{HeapFacts, Teller, Unwritten};
 use crate::infrastructure::terminals::Cleared;
 
 /// The cuts traced in a bench build ([`Feeder::trace_cut`]): their times
@@ -423,6 +425,9 @@ pub(super) struct WindowDriver {
     /// How the write requests passed so far ([`Feeder::tell_passage`]).
     #[cfg(feature = "bench-window")]
     passage: cut_trace::Passage,
+    /// Where the bench's allocator reads what the history holds.
+    #[cfg(feature = "bench-window")]
+    heap: Teller,
 }
 
 impl WindowDriver {
@@ -451,6 +456,8 @@ impl WindowDriver {
             cycle: cut_trace::Cycle::default(),
             #[cfg(feature = "bench-window")]
             passage: cut_trace::Passage::default(),
+            #[cfg(feature = "bench-window")]
+            heap: Teller::new(*cut_trace::START),
         }
     }
 
@@ -858,7 +865,11 @@ impl Feeder {
         };
         #[cfg(feature = "bench-window")]
         let bodies = raw.bodies.len();
+        #[cfg(feature = "bench-window")]
+        let mut unwritten = Unwritten::default();
         for body in &mut raw.bodies {
+            #[cfg(feature = "bench-window")]
+            unwritten.count(body);
             if self.window.no_job.contains(&body.id) {
                 body.executable = false;
             }
@@ -888,6 +899,10 @@ impl Feeder {
         }
         facts.room = self.no_room();
         let memory = facts.memory();
+        #[cfg(feature = "bench-window")]
+        if let Some(memory) = memory {
+            self.tell_heap(facts_started, memory, unwritten);
+        }
         if let Some(memory) = memory {
             self.window.protected = tail.and_then(|tail| tail.first());
             self.step_overload(if memory.overloaded() {
@@ -1398,6 +1413,27 @@ impl Feeder {
             per(prepare_ns, jobs),
             per(file_ns, jobs),
         );
+    }
+
+    /// What the history held as the facts begun at `at` were gathered, left
+    /// for the bench's allocator: their own sums, and the lines held.
+    #[cfg(feature = "bench-window")]
+    fn tell_heap(&self, at: Instant, memory: policy::Memory, unwritten: Unwritten) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let view = screen.view();
+        self.window.heap.tell(HeapFacts {
+            session: self.session.0,
+            at_ns: cut_trace::since_start(at),
+            beyond_window: memory.beyond_window,
+            in_flight: memory.in_flight,
+            retained: memory.retained,
+            protected: memory.protected,
+            unwritten_blocks: unwritten.blocks,
+            unwritten_lines: unwritten.lines,
+            held_lines: view.live().0.saturating_sub(view.first().0),
+        });
     }
 
     /// One line on the standard error for a cut the policy chose and VT

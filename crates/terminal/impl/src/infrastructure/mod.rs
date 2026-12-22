@@ -18,6 +18,8 @@ use std::time::Duration;
 
 #[cfg(feature = "bench-window")]
 pub(crate) mod bench_clock;
+#[cfg(feature = "bench-window")]
+pub mod heap_facts;
 pub mod macos;
 pub mod packer;
 pub mod paint;
