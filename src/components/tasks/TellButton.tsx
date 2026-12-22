@@ -2,7 +2,7 @@ import { useAgentReach } from "../../app/useAgentReach";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { useBoardRunner } from "../../app/useRosterAnswers";
 import type { TeamSeat } from "../../domain/mail";
-import { tellView, type AgentAt, type TellView } from "../../presentation/tasks";
+import { TASK_DETAIL_WORDS, tellView, type AgentAt, type TellView } from "../../presentation/tasks";
 import { TipButton } from "../../ui/TipButton";
 
 export interface TellButtonProps {
@@ -22,6 +22,13 @@ export function TellButton({ seats, ...rest }: TellButtonProps) {
   const runner = useBoardRunner(seats);
   if (runner === undefined) return null;
   return runner === null ? <Tell view={tellView(null, null, undefined, rest.held)} /> : <TellRunner role={runner.address} {...rest} />;
+}
+
+/** What to do next with a task just made: said once it is known whether it
+ * was made for whoever runs the board. */
+export function HandOverWords({ taskId, assignee, seats }: { taskId: string; assignee: string | null; seats: readonly TeamSeat[] }) {
+  const runner = useBoardRunner(seats);
+  return runner === undefined && assignee !== null ? null : TASK_DETAIL_WORDS.handOver(taskId, assignee, runner?.address ?? null);
 }
 
 function TellRunner({ role, agentAt, held, telling, onTell }: Omit<TellButtonProps, "seats"> & { role: string }) {

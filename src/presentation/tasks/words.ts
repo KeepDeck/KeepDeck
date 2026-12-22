@@ -158,11 +158,13 @@ export function savingBanner(saving: Saving): SavingBanner | null {
 
 /** What a person who puts work on the board has to know: agents are not
  * told of it — whoever leads them hands `task` over, or starts the
- * `assignee` it was made for. */
-export function boardTellsNoOne(task: string, assignee: string | null): string {
-  return `The board tells no one: ask the lead to ${assignee === null ? `hand ${task} over` : `start ${assignee} on ${task}`}`;
+ * `assignee` it was made for, themselves when they are the `runner` of the
+ * board. */
+export function boardTellsNoOne(task: string, assignee: string | null, runner: string | null): string {
+  const next = assignee === null ? `hand ${task} over` : assignee === runner ? `start on ${task}` : `start ${assignee} on ${task}`;
+  return `The board tells no one: ask the lead to ${next}`;
 }
-export const BOARD_TELLS_NO_ONE = boardTellsNoOne("it", null);
+export const BOARD_TELLS_NO_ONE = boardTellsNoOne("it", null, null);
 
 /** What an empty assignee is called wherever one is shown — the plain
  * word, not the board's internal "pool". */

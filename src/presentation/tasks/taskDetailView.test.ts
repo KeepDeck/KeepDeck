@@ -198,8 +198,9 @@ describe("the open task over what the board publishes", () => {
 describe("task panel and form words and classes", () => {
   it("names the panel after its task and widens only when it fills the stage", () => {
     expect(TASK_DETAIL_WORDS.panel("task-4")).toBe("Task task-4");
-    expect(TASK_DETAIL_WORDS.handOver("task-4", null)).toBe("The board tells no one: ask the lead to hand task-4 over");
-    expect(TASK_DETAIL_WORDS.handOver("task-4", "impl-1")).toBe("The board tells no one: ask the lead to start impl-1 on task-4");
+    expect(TASK_DETAIL_WORDS.handOver("task-4", null, "lead")).toBe("The board tells no one: ask the lead to hand task-4 over");
+    expect(TASK_DETAIL_WORDS.handOver("task-4", "impl-1", "lead")).toBe("The board tells no one: ask the lead to start impl-1 on task-4");
+    expect(TASK_DETAIL_WORDS.handOver("task-4", "lead", "lead")).toBe("The board tells no one: ask the lead to start on task-4");
     expect(taskDetailClassName(false)).toBe("tasks__detail");
     expect(taskDetailClassName(true)).toBe("tasks__detail tasks__detail--wide");
   });

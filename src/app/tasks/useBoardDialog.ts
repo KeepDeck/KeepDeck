@@ -39,7 +39,6 @@ import {
   agentAmong,
   tellText,
   toHandOver,
-  TASK_DETAIL_WORDS,
   initialScreen,
   placeToOpen,
   focusOn,
@@ -666,8 +665,9 @@ export function useBoardDialog(
       ),
     telling,
     detail,
-    /** What to do next with the open task, just made here and nobody told. */
-    handOver: held && open && toHandOver(screen, open.head, held.facts) ? TASK_DETAIL_WORDS.handOver(open.head.id, open.head.assignee) : null,
+    /** The open task when it was just made here and nobody was told: who
+     * it was made for. */
+    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee } : null,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,

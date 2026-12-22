@@ -50,7 +50,7 @@ import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
 import { HolderLine } from "./HolderDot";
-import { TellButton } from "./TellButton";
+import { HandOverWords, TellButton } from "./TellButton";
 import { Holder, PriorityMark } from "./RowMarks";
 import { TaskLine, TaskRefs } from "./TaskRef";
 import { TaskText } from "./TaskText";
@@ -83,8 +83,9 @@ interface TaskDetailProps {
   seats: readonly TeamSeat[];
   onTell(taskId: string, role: string, paneId: string): void;
   telling: boolean;
-  /** What to do next with a task just made that nobody was told of. */
-  handOver: string | null;
+  /** Whom a task just made is for, while nobody was told of it: what to do
+   * next is said. */
+  handOver: { assignee: string | null } | null;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -705,7 +706,7 @@ export function TaskDetail({
         {handOver !== null && (
           <div className="tasks__hand-over">
             <p className="kd-selectable" role="status">
-              {handOver}
+              <HandOverWords taskId={view.id} assignee={handOver.assignee} seats={seats} />
             </p>
             <div className="tasks__hand-over-ways">
               {tell}

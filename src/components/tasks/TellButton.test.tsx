@@ -6,7 +6,7 @@ import type { Seat } from "../../ipc/generated/roles/Seat";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createAgentStatusTracker } from "../../app/testing";
 import type { AgentReach } from "../../domain/deck";
-import { TellButton } from "./TellButton";
+import { HandOverWords, TellButton } from "./TellButton";
 
 /** Whoever the catalog says runs the board; undefined before it answers. */
 const catalog = vi.hoisted(() => ({ runner: undefined as Seat | null | undefined }));
@@ -14,6 +14,26 @@ vi.mock("../../app/useRosterAnswers", () => ({ useBoardRunner: () => catalog.run
 /** How the machine says their agent stands. */
 const machine = vi.hoisted(() => ({ reach: null as AgentReach | null }));
 vi.mock("../../app/useAgentReach", () => ({ useAgentReach: () => machine.reach }));
+
+describe("HandOverWords", () => {
+  it("wait for who runs the board when the task was made for somebody, who may be them", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const said = (assignee: string | null) => {
+      act(() => root.render(createElement(HandOverWords, { taskId: "task-4", assignee, seats: [] })));
+      return host.textContent;
+    };
+    catalog.runner = undefined;
+    expect(said("lead")).toBe("");
+    expect(said(null)).toBe("The board tells no one: ask the lead to hand task-4 over");
+    catalog.runner = { address: "lead", roleId: "chief" };
+    expect(said("lead")).toBe("The board tells no one: ask the lead to start on task-4");
+    expect(said("impl-1")).toBe("The board tells no one: ask the lead to start impl-1 on task-4");
+    catalog.runner = null;
+    expect(said("lead")).toBe("The board tells no one: ask the lead to start lead on task-4");
+    act(() => root.unmount());
+  });
+});
 
 describe("TellButton", () => {
   let host: HTMLElement;
