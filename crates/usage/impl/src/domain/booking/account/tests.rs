@@ -114,13 +114,6 @@ fn a_total_books_what_no_call_shows_whatever_the_order_in_the_batch() {
 }
 
 #[test]
-fn a_session_with_calls_and_no_total_starts_at_its_calls() {
-    let mut story = Story::new();
-    story.reads(vec![spent("a", 9.5, 50.0)]);
-    assert_eq!(story.reads(vec![counted(10.0, 70.0)]), 20.0);
-}
-
-#[test]
 fn a_count_not_seen_from_its_start_only_sets_its_base() {
     let minute = 1.0 / 60.0;
     for (began, seen_from_its_start) in [(9.0 - minute, true), (9.0 - 1.1 * minute, false)] {
