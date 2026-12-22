@@ -190,7 +190,8 @@ export interface TailWatch {
    * The host holds the latest such record of each file and attaches its
    * fields to every later `calls` record of the SAME file as their
    * `context` ([`carriedRecord`]), so a normalizer reading one call knows
-   * what it ran on without keeping state of its own. Reading a file again
+   * what it ran on without keeping state of its own. A record that states no
+   * time gets the first one after it too, as its `next`. Reading a file again
    * from `since`, the host first restores the last context record before
    * that point, so the first call read is qualified like any other.
    */

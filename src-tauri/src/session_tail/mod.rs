@@ -1208,7 +1208,7 @@ mod tests {
     fn reports_carry_the_agent_tag_and_the_catch_up_mark() {
         let watches = any_typed_record();
         let carry = |line: &[u8]| {
-            watched_events(line, &watches, &mut None)
+            watched_events(line, &watches, &mut Context::default())
                 .into_iter()
                 .next()
                 .expect("carried")

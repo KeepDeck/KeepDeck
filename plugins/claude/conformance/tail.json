@@ -34,7 +34,8 @@
       ],
       "keep": [
         "startTime",
-        "modelUsage"
+        "modelUsage",
+        "totalDuration"
       ],
       "lane": "calls"
     },

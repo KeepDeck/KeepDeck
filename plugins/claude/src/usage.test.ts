@@ -193,7 +193,7 @@ describe("normalizeClaudeStatusline", () => {
           output: 155_400,
           reasoning: 4_000,
         },
-        tally: { began: 1_793_222_062_165 },
+        tally: { began: 1_793_222_062_165, until: AT },
       },
       {
         id: "1793222062165:claude-haiku-5-5",
@@ -201,9 +201,36 @@ describe("normalizeClaudeStatusline", () => {
         provider: "anthropic",
         model: "claude-haiku-5-5",
         tokens: { input: 74_878, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 7_011, reasoning: 100 },
-        tally: { began: 1_793_222_062_165 },
+        tally: { began: 1_793_222_062_165, until: AT },
       },
     ]);
+  });
+
+  it("tells by when a total was written", () => {
+    const at = Date.parse("2026-11-08T20:41:17.000Z");
+    const until = (fields: Record<string, unknown>, event: Record<string, unknown>) =>
+      normalizeClaudeStatusline(
+        {
+          agent: "claude",
+          // The file's own time, which nobody checked: ahead of the clock.
+          sourceAt: at + 900_000,
+          event: {
+            type: CARRIED_RECORD,
+            lane: "calls",
+            record: { startTime: at - 5_000, modelUsage: { "claude-opus-5-5": OPUS_COUNTS }, ...fields },
+            context: { timestamp: new Date(at).toISOString() },
+            ...event,
+          },
+        },
+        at + 60_000,
+      )?.calls?.map((call) => call.tally?.until);
+    const next = { next: { timestamp: new Date(at + 2_000).toISOString() } };
+    expect(until({ totalDuration: 6_000 }, next), "when its processes had run so long").toEqual([at + 1_000]);
+    expect(until({ totalDuration: 5_000 }, next), "that is the row before it").toEqual([at]);
+    expect(until({ totalDuration: 4_999 }, next), "they paused: the row after it").toEqual([at + 2_000]);
+    expect(until({}, next), "it does not say how long").toEqual([at + 2_000]);
+    expect(until({}, {}), "nothing after it: the time the host reads it with").toEqual([at + 60_000]);
+    expect(until({}, { next: { timestamp: "not a time" } }), "a row after it without a time").toEqual([undefined]);
   });
 
   it("splits a cost-state write it does not split itself as all five-minute", () => {
@@ -225,8 +252,8 @@ describe("normalizeClaudeStatusline", () => {
     const first = (row: Record<string, unknown>) => claudeUsageWatches.find((watch) => watchMatches(watch, row));
     const assistant = { type: "assistant", timestamp: "2026-11-08T20:41:00.000Z", message: { id: "m", usage: {} } };
     expect(first(assistant)?.keep).toContain("message.usage");
-    const total = { type: "cost-state", sessionId: "s", startTime: 1, modelUsage: {}, totalCostUSD: 1 };
-    expect(watchProject(present(first(total), "the cost-state watch"), total)).toEqual({ startTime: 1, modelUsage: {} });
+    const total = { type: "cost-state", sessionId: "s", startTime: 1, totalDuration: 2, modelUsage: {}, totalCostUSD: 1 };
+    expect(watchProject(present(first(total), "the cost-state watch"), total)).toEqual({ startTime: 1, totalDuration: 2, modelUsage: {} });
     const bookkeeping = { type: "system", subtype: "turn_duration", timestamp: "2026-11-08T20:41:17.000Z", durationMs: 5 };
     const held = present(first(bookkeeping), "the dating watch");
     expect(held.context).toBe(true);

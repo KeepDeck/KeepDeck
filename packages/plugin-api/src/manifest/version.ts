@@ -7,6 +7,9 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   96 — `CarriedRecord.next`: the context record after a call that states no
+ *        time of its own. `UsageCall.tally.until`: up to when a call dated
+ *        after a running total may be in it. Additive.
  *   95 — `AgentUsage.proof`: how the host reads all of one session's running
  *        totals and process starts out of the agent's own files. Built-ins
  *        only. Additive.
@@ -47,7 +50,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 95;
+export const API_VERSION = 96;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

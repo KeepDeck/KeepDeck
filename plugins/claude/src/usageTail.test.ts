@@ -22,7 +22,8 @@ const { reads }: { reads: Read[] } = JSON.parse(
   readFileSync(fileURLToPath(new URL("../conformance/reads.json", import.meta.url)), "utf8"),
 );
 
-/** When the page hears a report: no call may be dated by it. */
+/** When the page hears a report: no call may be dated by it, only a total at
+ * the end of a file was written by then. */
 const HEARD_AT = Date.parse("2026-03-05T00:00:00Z");
 
 describe("a claude session, as the app's reader passes it on", () => {

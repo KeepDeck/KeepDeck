@@ -5,9 +5,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use serde_json::Value;
-
-use super::dialects::{watched_events, SourceRef, SourceTimestamp, TailWatch, TailedEvent};
+use super::dialects::{watched_events, Context, SourceRef, SourceTimestamp, TailWatch, TailedEvent};
 
 #[derive(Default)]
 pub(super) struct TailCursor {
@@ -18,7 +16,7 @@ pub(super) struct TailCursor {
     /// The latest `calls` context record read out of THIS file — what the
     /// calls after it ran on. Per file: a subagent's transcript names its
     /// own model, and a rewritten file starts over without one.
-    pub(super) context: Option<Value>,
+    pub(super) context: Context,
     /// (dev, ino) of the file last drained — a same-path REPLACEMENT (the
     /// CLI rewrote the transcript via rename) changes it even when the new
     /// file is longer than the old offset, which the shrink test alone
@@ -87,7 +85,7 @@ pub(super) fn drain_file(
         cursor.partial.clear();
         cursor.skipping = false;
         // A rewritten file has said nothing yet about what its calls run on.
-        cursor.context = None;
+        cursor.context = Context::default();
     }
     if identity.is_some() {
         cursor.identity = identity;
@@ -96,7 +94,7 @@ pub(super) fn drain_file(
         return (Vec::new(), rotated);
     }
 
-    let mut events = Vec::new();
+    let mut drained = Drained::default();
     let mut chunk = [0_u8; 64 * 1024];
     loop {
         match file.read(&mut chunk) {
@@ -120,12 +118,21 @@ pub(super) fn drain_file(
                         root,
                         file: path.to_string_lossy().as_ref(),
                     },
-                    &mut events,
+                    &mut drained,
                 );
             }
         }
     }
-    (events, rotated)
+    (drained.events, rotated)
+}
+
+/// What one read of a file gives.
+#[derive(Default)]
+struct Drained {
+    events: Vec<TailedEvent>,
+    /// Which of them are calls that state no time and wait for the context
+    /// record after them: it tells by when they were written.
+    undated: Vec<usize>,
 }
 
 /// What this FILE lends every record read out of it: its mtime, as the
@@ -145,7 +152,7 @@ fn parse_chunk(
     base: u64,
     watches: &[TailWatch],
     from: Provenance<'_>,
-    events: &mut Vec<TailedEvent>,
+    drained: &mut Drained,
 ) {
     let mut start = 0;
     if cursor.skipping {
@@ -156,7 +163,7 @@ fn parse_chunk(
         start = nl + 1;
     }
 
-    let mut context = cursor.context.take();
+    let mut context = std::mem::take(&mut cursor.context);
     while let Some(relative_nl) = chunk[start..].iter().position(|byte| *byte == b'\n') {
         let nl = start + relative_nl;
         let fragment = &chunk[start..nl];
@@ -165,10 +172,10 @@ fn parse_chunk(
         let line_at = (base + start as u64).saturating_sub(cursor.partial.len() as u64);
         if cursor.partial.len() + fragment.len() <= MAX_PARTIAL_BYTES {
             if cursor.partial.is_empty() {
-                push_event(watches, &mut context, fragment, from, line_at, events);
+                push_event(watches, &mut context, fragment, from, line_at, drained);
             } else {
                 cursor.partial.extend_from_slice(fragment);
-                push_event(watches, &mut context, &cursor.partial, from, line_at, events);
+                push_event(watches, &mut context, &cursor.partial, from, line_at, drained);
                 cursor.partial.clear();
             }
         } else {
@@ -189,11 +196,11 @@ fn parse_chunk(
 
 fn push_event(
     watches: &[TailWatch],
-    context: &mut Option<Value>,
+    context: &mut Context,
     line: &[u8],
     from: Provenance<'_>,
     line_at: u64,
-    events: &mut Vec<TailedEvent>,
+    drained: &mut Drained,
 ) {
     // The dialect's watches are the whole of it now. This used to run them
     // alongside a set of arms of our own, and a line satisfying both
@@ -202,6 +209,9 @@ fn push_event(
     for mut event in watched_events(line, watches, context) {
         event.source_mtime_ms = from.file_mtime_ms;
         if event.source_at.is_none() {
+            if event.is_call() {
+                drained.undated.push(drained.events.len());
+            }
             event.source_at = from.file_mtime_ms.map(SourceTimestamp::UnixMillis);
         }
         // Stamped by the FILE, not by the record: a subagent's abort is the
@@ -212,7 +222,12 @@ fn push_event(
             file: from.file.to_string(),
             offset: line_at,
         });
-        events.push(event);
+        drained.events.push(event);
+    }
+    if let (true, Some(next)) = (context.just_read, &context.latest) {
+        for undated in drained.undated.drain(..) {
+            drained.events[undated].payload["next"] = next.clone();
+        }
     }
 }
 
@@ -268,6 +283,43 @@ mod tests {
             events[0].source_ref.as_ref().map(|r| r.file.clone()),
             Some(path.to_string_lossy().into_owned())
         );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Rows that state a time and are no call qualify the calls, which state
+    /// none or their own.
+    fn dated_rows_and_calls() -> Vec<TailWatch> {
+        serde_json::from_value(serde_json::json!([
+            { "match": [{ "key": "type", "equals": "call" }], "keep": ["id"], "lane": "calls" },
+            { "match": [{ "key": "timestamp" }], "keep": ["timestamp"], "lane": "calls", "context": true }
+        ]))
+        .unwrap()
+    }
+
+    /// The first row behind it tells by when a record without a time was
+    /// written. One read later is too late: the record is on its way.
+    #[test]
+    fn a_call_that_states_no_time_gets_the_context_record_after_it() {
+        let dir = temp_dir();
+        let path = dir.join("session.jsonl");
+        let dated = |at: &str| format!("{{\"type\":\"note\",\"timestamp\":\"{at}\"}}\n");
+        let call = |id: &str| format!("{{\"type\":\"call\",\"id\":\"{id}\"}}\n");
+        let own = "{\"type\":\"call\",\"id\":\"own\",\"timestamp\":\"t2\"}\n";
+        // More than is read at once.
+        let between = format!("{{\"type\":\"other\",\"text\":\"{}\"}}\n", "x".repeat(100 * 1024));
+        let rows = [&dated("t1"), &call("a"), &call("b"), own, &between, &dated("t3"), &dated("t4"), &call("last")].concat();
+        fs::write(&path, rows).unwrap();
+        let (mut cursor, watches) = (TailCursor::default(), dated_rows_and_calls());
+        let told = |events: Vec<TailedEvent>| -> Vec<_> {
+            let of = |payload: &serde_json::Value, side: &str| payload[side]["timestamp"].as_str().map(str::to_string);
+            events.iter().map(|event| (event.payload["record"]["id"].as_str().unwrap().to_string(), of(&event.payload, "context"), of(&event.payload, "next"))).collect()
+        };
+        let row = |id: &str, context: &str, next: Option<&str>| (id.to_string(), Some(context.to_string()), next.map(str::to_string));
+        let read = told(drain_file(&path, &mut cursor, &watches, true).0);
+        assert_eq!(read, [row("a", "t1", Some("t3")), row("b", "t1", Some("t3")), row("own", "t1", None), row("last", "t4", None)]);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{}{}{}", dated("t5"), call("c"), dated("t6")).unwrap();
+        assert_eq!(told(drain_file(&path, &mut cursor, &watches, true).0), [row("c", "t5", Some("t6"))]);
         fs::remove_dir_all(&dir).ok();
     }
 

@@ -1,7 +1,7 @@
 use serde_json::json;
 use std::fs;
 
-use super::dialects::{last_of_each, watched_events, TailWatch};
+use super::dialects::{last_of_each, watched_events, Context, TailWatch};
 use super::reader::{drain_file, TailCursor};
 use super::route::{route, wrap, Origin, Routed};
 use super::test_support::temp_dir;
@@ -22,7 +22,7 @@ fn one_line_can_feed_both_lanes_without_duplicates_or_extra_fields() {
     let events = watched_events(
         br#"{"type":"context","model":"model","mode":"plan","time":100,"private":"secret"}"#,
         &watches(),
-        &mut None,
+        &mut Context::default(),
     );
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].payload["record"], json!({"model":"model"}));
@@ -61,7 +61,7 @@ fn a_cold_file_restores_only_latest_context_and_never_its_old_ending() {
     };
     assert_eq!(report.payload["contextOnly"], true);
     assert_eq!(report.payload["record"], json!({"mode":"plan","time":200}));
-    let old_end = watched_events(br#"{"type":"end"}"#, &watches, &mut None)
+    let old_end = watched_events(br#"{"type":"end"}"#, &watches, &mut Context::default())
         .pop()
         .unwrap();
     let Routed::Status(old) = route(wrap(&ORIGIN, old_end, true)) else {

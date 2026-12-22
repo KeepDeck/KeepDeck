@@ -79,7 +79,7 @@ export const CLAUDE_CALLS: TailWatch = {
  */
 export const CLAUDE_TOTALS: TailWatch = {
   match: [{ key: "type", equals: "cost-state" }, { key: "modelUsage" }],
-  keep: ["startTime", "modelUsage"],
+  keep: ["startTime", "modelUsage", "totalDuration"],
   lane: "calls",
 };
 
@@ -87,7 +87,9 @@ export const CLAUDE_TOTALS: TailWatch = {
  * The latest dated row, held for the count after it: a cost-state row carries
  * no time, and the work it closes ended at the row before it. An assistant row
  * is the call watch's, so this holds the turn's last bookkeeping row (its
- * duration, its stop hook) — the moment work ended.
+ * duration, its stop hook) — the moment work ended. The one after the count
+ * tells by when it was written: claude writes its last answers and the count
+ * in no order, so an answer dated between the two may be in it or not.
  */
 export const CLAUDE_DATES: TailWatch = {
   match: [{ key: "timestamp" }],
@@ -210,15 +212,15 @@ function costStateTokens(usage: Record<string, unknown>): CallTokens {
  * claude's running totals out of one `cost-state` row: one per model, the
  * count that began at the row's `startTime` (a session's line of processes —
  * resumed ones continue it, `/clear` starts a new one), dated by the latest
- * row before it. The main loop counts under `claude-opus-5-5[1m]`, a side job
+ * row before it. `until` is by when it was written ([`writtenBy`]). The
+ * main loop counts under `claude-opus-5-5[1m]`, a side job
  * under the bare id: one model, so one total.
  */
-export function claudeTotals(record: Record<string, unknown>, dated: Record<string, unknown> | null): UsageCall[] {
+export function claudeTotals(record: Record<string, unknown>, dated: Record<string, unknown> | null, until?: number): UsageCall[] {
   const began = asFiniteNumber(record.startTime);
   const models = record.modelUsage;
-  const stamp = dated ? asNonEmptyString(dated.timestamp) : undefined;
-  const at = stamp === undefined ? Number.NaN : Date.parse(stamp);
-  if (began === undefined || !isJsonRecord(models) || !Number.isFinite(at)) return [];
+  const at = dated ? dateOf(dated) : undefined;
+  if (began === undefined || !isJsonRecord(models) || at === undefined) return [];
   const totals = new Map<string, CallTokens>();
   for (const [name, usage] of Object.entries(models)) {
     if (!isJsonRecord(usage)) continue;
@@ -233,8 +235,26 @@ export function claudeTotals(record: Record<string, unknown>, dated: Record<stri
     provider: "anthropic",
     model,
     tokens,
-    tally: { began },
+    tally: { began, ...(until !== undefined ? { until } : {}) },
   }));
+}
+
+/**
+ * By when a `cost-state` row was written: an answer dated after the row before
+ * it and up to then may be in its counts. claude's processes ran for
+ * `totalDuration` since `startTime`; after a pause between two of them that
+ * lies too early, mostly before the row before it. Then the dated row after it
+ * tells, or, when the file ended there, the time it was `read` with.
+ */
+function writtenBy({ record, context, next }: CarriedRecord, read: number): number | undefined {
+  const written = (asFiniteNumber(record.startTime) ?? Number.NaN) + (asFiniteNumber(record.totalDuration) ?? Number.NaN);
+  if (context && written >= (dateOf(context) ?? Number.NaN)) return written;
+  return next ? dateOf(next) : read;
+}
+
+/** The date a row held by [`CLAUDE_DATES`] states, unix ms. */
+function dateOf(row: Record<string, unknown>): number | undefined {
+  return asFiniteNumber(Date.parse(asNonEmptyString(row.timestamp) ?? ""));
 }
 
 function sumTokens(a: CallTokens, b: CallTokens): CallTokens {
@@ -292,7 +312,10 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
   if (!isJsonRecord(payload)) return null;
   const carried = carriedRecord(payload);
   if (carried) {
-    const calls = "modelUsage" in carried.record ? claudeTotals(carried.record, carried.context) : claudeCalls(carried);
+    const calls =
+      "modelUsage" in carried.record
+        ? claudeTotals(carried.record, carried.context, writtenBy(carried, at))
+        : claudeCalls(carried);
     return { account: null, pane: null, calls };
   }
   const line = payload.statusline;

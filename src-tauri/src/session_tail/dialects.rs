@@ -69,7 +69,8 @@ pub struct TailWatch {
     pub replay_context: bool,
     /// A `calls` record that is no call but qualifies the calls after it in
     /// its file: held, not carried, and attached to every later `calls`
-    /// record of the same file as its `context`.
+    /// record of the same file as its `context`. One before it that states no
+    /// time of its own gets the first of them as its `next`.
     #[serde(default)]
     pub context: bool,
     /// A `calls` record naming another store of the same session: carried
@@ -100,6 +101,15 @@ impl TailLane {
     }
 }
 
+/// The `calls` context records of one file.
+#[derive(Default)]
+pub(super) struct Context {
+    /// The fields of the latest one.
+    pub(super) latest: Option<Value>,
+    /// The line just read was one.
+    pub(super) just_read: bool,
+}
+
 /// The payload type a carried record travels under. One name for every
 /// dialect: this side is not saying what happened, only that a record its
 /// watcher was told to carry has arrived.
@@ -112,14 +122,14 @@ pub(super) const CARRIED_RECORD: &str = "store.record";
 /// and then it travels twice — once as this side's reading of the numbers,
 /// once as the record the other side will read for itself.
 ///
-/// `context` is the file's latest `calls` context record: a context watch
-/// replaces it and carries nothing, and every `calls` record carried after
-/// it travels with a copy.
+/// A `calls` context watch carries nothing: it replaces the file's latest
+/// `context`, and every `calls` record carried after it travels with a copy.
 pub(super) fn watched_events(
     line: &[u8],
     watches: &[TailWatch],
-    context: &mut Option<Value>,
+    context: &mut Context,
 ) -> Vec<TailedEvent> {
+    context.just_read = false;
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Vec::new();
     };
@@ -139,10 +149,10 @@ pub(super) fn watched_events(
         };
         lanes.push(watch.lane);
         if watch.lane == TailLane::Calls && watch.context {
-            *context = Some(Value::Object(kept));
+            *context = Context { latest: Some(Value::Object(kept)), just_read: true };
             continue;
         }
-        events.push(carry(&value, watch, slot, kept, context.as_ref()));
+        events.push(carry(&value, watch, slot, kept, context.latest.as_ref()));
     }
     events
 }
@@ -315,7 +325,7 @@ pub(super) struct TailedEvent {
 }
 
 impl TailedEvent {
-    fn is_call(&self) -> bool {
+    pub(super) fn is_call(&self) -> bool {
         self.payload["lane"] == TailLane::Calls.wire()
     }
 }
@@ -505,7 +515,7 @@ mod tests {
     }
 
     fn carried(line: &[u8], watches: &[TailWatch]) -> Option<TailedEvent> {
-        watched_events(line, watches, &mut None)
+        watched_events(line, watches, &mut Context::default())
             .into_iter()
             .next()
     }
@@ -714,7 +724,7 @@ mod tests {
         context_watch.context = true;
         let call_watch = calls(vec![equals("payload.type", "token_count")], &["payload.type"]);
         let watches = vec![context_watch, call_watch];
-        let mut context = None;
+        let mut context = Context::default();
 
         let before = watched_events(TOKEN_COUNT_LINE.as_bytes(), &watches, &mut context);
         assert_eq!(before.len(), 1);
@@ -722,7 +732,7 @@ mod tests {
 
         let held = watched_events(TURN_CONTEXT_LINE.as_bytes(), &watches, &mut context);
         assert!(held.is_empty(), "a context record is not itself carried");
-        assert!(context.is_some());
+        assert!(context.latest.is_some());
 
         let after = watched_events(TOKEN_COUNT_LINE.as_bytes(), &watches, &mut context);
         assert_eq!(after[0].payload["lane"], "calls");
@@ -825,7 +835,7 @@ mod tests {
             TailLane::Usage,
         );
         let watches = vec![context, counts];
-        let mut held = None;
+        let mut held = Context::default();
 
         let old = watched_events(TURN_CONTEXT_LINE.as_bytes(), &watches, &mut held)
             .into_iter()
@@ -886,7 +896,7 @@ mod tests {
 
         for case in corpus.cases {
             let line = serde_json::to_vec(&case.record).unwrap();
-            let carried = watched_events(&line, &case.watches, &mut None)
+            let carried = watched_events(&line, &case.watches, &mut Context::default())
                 .into_iter()
                 .next();
             match (carried, case.carried) {

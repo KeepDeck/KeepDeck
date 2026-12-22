@@ -20,7 +20,6 @@ import { CLAUDE_CALLS, CLAUDE_DATES, CLAUDE_TOTALS, claudeTotals } from "./usage
  * with its date and nothing else, and a message is told from the rest.
  */
 const MESSAGE: TailWatch = { ...CLAUDE_CALLS, keep: ["timestamp"] };
-const TOTAL: TailWatch = { ...CLAUDE_TOTALS, keep: [...CLAUDE_TOTALS.keep, "totalDuration"] };
 /** A hook that ran, whatever came of it: a start whose hook failed is one. */
 const HOOK: TailWatch = {
   match: [{ key: "attachment.hookName" }],
@@ -29,7 +28,7 @@ const HOOK: TailWatch = {
 };
 const DATED: TailWatch = { match: CLAUDE_DATES.match, keep: CLAUDE_DATES.keep, lane: CLAUDE_DATES.lane };
 
-const WATCHES: readonly TailWatch[] = [MESSAGE, TOTAL, HOOK, DATED];
+const WATCHES: readonly TailWatch[] = [MESSAGE, CLAUDE_TOTALS, HOOK, DATED];
 
 const SESSION_START = "SessionStart";
 
@@ -49,7 +48,7 @@ function readRows(rows: readonly StoreRow[]): SessionRow[] {
   let last: SessionTotal[] = [];
   for (const { watch, record } of rows) {
     const kind = WATCHES[watch];
-    if (kind === TOTAL) {
+    if (kind === CLAUDE_TOTALS) {
       const began = asFiniteNumber(record.startTime);
       if (began === undefined) continue;
       const running = asFiniteNumber(record.totalDuration) ?? null;

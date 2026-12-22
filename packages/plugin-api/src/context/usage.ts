@@ -285,8 +285,13 @@ export interface UsageCall {
    * of one count. The host books what the total adds over the calls it
    * booked for the session in between, never less than nothing; a count
    * that began before the deck saw the session only sets where it stands.
+   *
+   * `until` (unix ms) is up to when a call dated after `at` may be in the
+   * total: an agent that ends writes its last calls and its total in no
+   * order. The host counts such a call as held if the total has room for it.
+   * Absent, no call dated after the total is in it.
    */
-  tally?: { began: number };
+  tally?: { began: number; until?: number };
 }
 
 /** What one bridge report normalizes into. `account: null` means the report
@@ -418,8 +423,8 @@ export interface StoreRow {
 export interface SessionTotal {
   /** When the count began, unix ms. */
   began: number;
-  /** One for each model: exactly the calls [`AgentUsage.normalize`] makes of
-   * this row. */
+  /** One for each model: the calls [`AgentUsage.normalize`] makes of this
+   * row, without `until`. */
   counts: UsageCall[];
   /** The date of the last dated row before it, of any kind; null when that
    * is missing or cannot be read. */
@@ -563,7 +568,11 @@ export interface CarriedRecord {
    * file (the model codex's calls run on, kimi's real model id) — null when
    * the file has shown none yet. */
   context: Record<string, unknown> | null;
-  /** The record's own time, unix ms, when it carries one. */
+  /** The fields of the first `context` watch record AFTER it in the same
+   * file, for a `calls` record that states no time of its own: it was written
+   * by then. Null when there was none yet as the file was read. */
+  next: Record<string, unknown> | null;
+  /** The record's own time, unix ms; for one that states none, the file's. */
   at: number | undefined;
   /** Where it sits in its store. */
   ref: RecordRef | null;
@@ -584,6 +593,7 @@ export function carriedRecord(payload: unknown): CarriedRecord | null {
     record: event.record,
     lane: lane === "status" || lane === "usage" || lane === "calls" ? lane : null,
     context: isJsonRecord(event.context) ? event.context : null,
+    next: isJsonRecord(event.next) ? event.next : null,
     at: instantOf(payload.sourceAt),
     ref: file !== undefined && offset !== undefined ? { file, offset } : null,
   };
