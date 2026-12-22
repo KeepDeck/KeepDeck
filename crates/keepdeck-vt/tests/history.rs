@@ -8,8 +8,8 @@
 use std::ops::ControlFlow;
 
 use keepdeck_vt::{
-    pack, Cell, CursorShape, LineNo, MouseTracking, RenderView, RowId, TermColor, Toward,
-    VtEmulator,
+    pack, Cell, CursorShape, LineNo, MouseTracking, RenderView, RowId, ShowError, TermColor,
+    Toward, VtEmulator,
 };
 
 use crate::support::{
@@ -743,4 +743,30 @@ fn a_view_forgotten_keeps_no_window_while_the_screen_is_silent() {
     em.forget_view(1);
     em.forget_view(7);
     assert!(em.take_pack_job().is_none());
+}
+
+/// The rows of a new frame begin with a held one and then skip a line: they
+/// are refused, and the view's window from before stands as it was, whole.
+#[test]
+fn a_frame_that_skips_a_line_is_refused_and_leaves_the_window_as_it_was() {
+    // Three closed blocks of 256 one-row lines, then the open one, above a
+    // screen of three rows.
+    let lines: Vec<String> = (0..3 * 256 + 20).map(|i| format!("l{i}")).collect();
+    let mut em = screen(8, 3, 10_000, &joined(&lines));
+    // The end of the first block and the start of the second.
+    let shown = (254..258).map(|line| row_id(line, 0));
+    assert_eq!(em.show_prepared(1, shown), Ok(()));
+    let before = em.window_signal();
+
+    // In the third block, line 602 left out.
+    let skipping = [600, 601, 603].map(|line| row_id(line, 0));
+    let refused = em.show_prepared(1, skipping);
+    assert_eq!(refused, Err(ShowError::Discontinuous));
+    assert_eq!(em.window_signal(), before, "the same lines shown");
+    let offered = std::iter::from_fn(|| em.take_pack_job()).count();
+    assert_eq!(offered, 1, "the third block alone, which nothing shows");
+
+    // The rows before the skipped line are a window of their own.
+    assert_eq!(em.show_prepared(1, skipping[..2].iter().copied()), Ok(()));
+    assert_ne!(em.window_signal(), before, "told apart");
 }
