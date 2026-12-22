@@ -14,13 +14,14 @@
 //!   leads ([`Link`]). Plain words and `and/or`, `n/a` are no links.
 //! - **Across a program's own wrap** ([`seam`]): a line's text goes on in
 //!   the next line's when the program wrapped a long token itself, as an
-//!   agent wraps a long path with a hanging indent — the line fills its last
-//!   row to the terminal's edge and ends in a link's character, and the next
-//!   line, past the spaces it is indented by, resumes with one.
-//!   The indent is not the link's. A line that starts with a URL's scheme
-//!   there is an address of its own, not the rest of one, unless the line
-//!   before ends in `=`, as a URL that takes another for a value. A line too
-//!   long to store whole goes on in the next, whatever that starts with.
+//!   agent wraps a long path with a hanging indent — the line filled its last
+//!   row to the terminal's edge as it was written, whatever the width is now,
+//!   and ends in a link's character, and the next line, past the spaces it is
+//!   indented by, resumes with one. The indent is not the link's. A line that
+//!   starts with a URL's scheme there is an address of its own, not the rest
+//!   of one, unless the line before ends in `=`, as a URL that takes another
+//!   for a value. A line too long to store whole goes on in the next, whatever
+//!   that starts with.
 //! - **By parts** ([`stretch`]): a link is read with no whole line held, as
 //!   far as its own characters go and in no more than [`LONGEST`] bytes — one
 //!   longer than that is none.
@@ -133,9 +134,11 @@ pub fn target(kind: LinkKind, text: &str) -> String {
 /// from the one before ([`seam`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Edges {
-    /// It fills its last row to the terminal's edge and ends in a link's
-    /// character.
-    brims: bool,
+    /// It ends in a link's character.
+    linked: bool,
+    /// Its last row was full as it was written. A part of a longer line cut
+    /// off the rest is told not to be.
+    filled: bool,
     /// It ends in `=`: a URL may come next as a value.
     asks: bool,
     continues: bool,
@@ -147,27 +150,34 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
-    /// Of `text`, a line's on a terminal `cols` wide.
-    pub(crate) fn of(text: &LineText<'_>, cols: usize) -> Edges {
+    /// Of `text`, a line's.
+    pub(crate) fn of(text: &LineText<'_>) -> Edges {
         let body = text.text();
-        let filled = body.trim_end_matches(' ');
-        let cells = text.cell_at(filled.len());
-        let full = u32::try_from(cols)
-            .is_ok_and(|cols| cols > 0 && cells > 0 && cells.is_multiple_of(cols));
+        let last = body.chars().next_back();
         let indent = body.len() - body.trim_start_matches(' ').len();
         let resumes = at(body, indent).is_some_and(linked);
         let scheme = scheme(&body[indent..]).map(|bytes| text.cell_at(indent + bytes - 1));
         Edges {
-            brims: full && filled.chars().next_back().is_some_and(linked),
-            asks: filled.ends_with('='),
+            linked: last.is_some_and(linked),
+            filled: text.filled(),
+            asks: last == Some('='),
             continues: text.continues(),
             resumes: u32::try_from(indent).ok().filter(|_| resumes),
             scheme,
         }
     }
 
-    pub(crate) fn brims(self) -> bool {
-        self.brims
+    /// Whether the program wrapped a token at its end, if the next line
+    /// resumes one.
+    fn brims(self) -> bool {
+        self.linked && self.filled
+    }
+
+    /// Whether a next line of another text may be what it went on into: the
+    /// program wrapped it, or it reaches the edge of the screen now, as
+    /// `full` tells, and may be a part whose rest was written over.
+    pub(crate) fn may_go_on(self, full: bool) -> bool {
+        self.linked && (self.filled || full)
     }
 
     pub(crate) fn continues(self) -> bool {
@@ -203,13 +213,13 @@ fn linked(ch: char) -> bool {
 }
 
 /// Where `lower`'s text goes on from that of `upper`, the line before it:
-/// from its start when it continues it; from past its indent when the program
-/// wrapped a token itself — `upper` fills its last row to the edge and ends in
-/// a link's character, and `lower`, past the spaces it is indented by, resumes
-/// with one, but with no URL's scheme unless `upper` ends in `=`; else it does
-/// not.
+/// from its start when it continues it, however full `upper` is; from past its
+/// indent when the program wrapped a token itself — `upper` filled its last row
+/// to the edge and ends in a link's character, and `lower`, past the spaces it
+/// is indented by, resumes with one, but with no URL's scheme unless `upper`
+/// ends in `=`; else it does not.
 pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
-    let wrapped = upper.brims && (upper.asks || lower.scheme.is_none());
+    let wrapped = upper.brims() && (upper.asks || lower.scheme.is_none());
     lower.entry().filter(|_| lower.continues || wrapped)
 }
 

@@ -1,7 +1,9 @@
 //! The rules of what is a link: the page's detection, ported case for case,
 //! and the terminal's cells it is read from.
 
-use keepdeck_vt::{LineNo, RowId, VtEmulator};
+use std::ops::ControlFlow;
+
+use keepdeck_vt::{LineNo, RowId, Toward, VtEmulator};
 
 use super::*;
 use crate::domain::frame::Viewport;
@@ -435,6 +437,80 @@ fn an_address_the_screen_wraps_before_a_scheme_is_one_link() {
         let ends = (point(0, before as u32), point(1, 13));
         assert_eq!((found.start, found.end), ends, "from row {row}");
         assert_eq!(found.link.target, whole, "from row {row}");
+    }
+}
+
+/// Whether line `line` of `em` is told full.
+fn filled(em: &mut VtEmulator, line: u64) -> bool {
+    let mut filled = None;
+    em.scan(LineNo(line), Toward::Newer, |_, text| {
+        filled = Some(text.filled());
+        ControlFlow::Break(())
+    });
+    filled.expect("a held line")
+}
+
+#[test]
+fn a_part_of_a_long_line_goes_on_in_the_next_though_no_row_of_it_was_the_last() {
+    // Printed at 36 columns, the line takes more than 256 rows at 18: the
+    // first of its parts ends in a row laid out anew.
+    let whole = "https://a.com/1234https://b.com";
+    let before = 255 * 18;
+    let line = format!("{} {whole} {}", "x".repeat(before - 1), "x".repeat(40));
+    let mut em = screen(36, 2, format!("{line}\r\nend").as_bytes());
+    em.resize(18, 2);
+    assert!(!filled(&mut em, 0));
+    for row in [255, 256] {
+        let found = on_cell(&mut em, row, 0, 0).expect("a link");
+        let ends = (point(0, before as u32), point(1, 13));
+        assert_eq!((found.start, found.end), ends, "from row {row}");
+        assert_eq!(found.link.target, whole, "from row {row}");
+    }
+}
+
+#[test]
+fn a_head_goes_on_in_its_tail_on_the_screen_until_that_is_written_over() {
+    // The path takes two rows; a taller screen takes the last of them.
+    let mut em = screen(10, 2, b"/aa/bb/ccc/dd.ts\r\ny\r\nz");
+    em.resize(10, 3);
+    assert!(!filled(&mut em, 0));
+    let target = |em: &mut VtEmulator, row| {
+        let found = on_cell(em, row, 0, 0);
+        found.map(|found| found.link.target)
+    };
+    for row in 0..=1 {
+        let whole = Some("/aa/bb/ccc/dd.ts".to_string());
+        assert_eq!(target(&mut em, row), whole, "from row {row}");
+    }
+
+    let drawn = drawn(&mut em, 10, 4, Viewport::Bottom, METRICS);
+    let place = Place::of(&drawn, CORNER).expect("the head");
+    feed(&mut em, b"\x1b[1;1H\x1b[2Ke.ts");
+    let now = Moment {
+        revision: drawn.source.revision + 1,
+        ..moment(&drawn)
+    };
+    for mut read in [
+        LinkRead::over(&drawn, &place),
+        LinkRead::near(&drawn, &place),
+    ] {
+        let told = read.step(&mut em, now);
+        assert_eq!(told, Err(Untold::Changed), "the tail drawn is gone");
+    }
+    // Drawn anew, what was cut off is not taken from the next line.
+    assert_eq!(target(&mut em, 0), Some("/aa/bb/ccc".into()));
+}
+
+#[test]
+fn a_path_cut_by_a_narrower_screen_goes_on_into_none() {
+    let mut em = screen(10, 3, b"/aa/bb/ccc\r\na.ts\x1b[1;1H");
+    assert_eq!(one(&mut em, 0).2, "/aa/bb/ccca.ts");
+    // The cursor's line is cut, never laid out anew.
+    for cols in [5, 10] {
+        em.resize(cols, 3);
+        let left = (point(0, 0), point(0, 5), "/aa/b".into());
+        assert_eq!(one(&mut em, 0), left, "at {cols}");
+        assert_eq!(in_line(&mut em, 1), [], "at {cols}");
     }
 }
 

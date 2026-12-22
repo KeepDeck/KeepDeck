@@ -180,7 +180,7 @@ impl LinkRead {
         let Some(bottom) = stretch.reach(screen, &mut self.lines, Toward::Newer)? else {
             return Ok(None);
         };
-        let (from, to) = stretch.stands(&top, &bottom);
+        let (from, to) = stretch.stands(&top, &bottom, screen.view().cols());
         let under = self.seen.under;
         self.seen.check(
             screen,
@@ -250,10 +250,10 @@ impl Stretch {
         if self.parts.contains_key(&line) {
             return Ok(());
         }
-        let (cols, live) = around(screen);
+        let live = screen.view().live();
         let mut own = None;
         let held = lines.follow(screen, line, Toward::Newer, |_, text| {
-            let part = Part::of(text, Edges::of(text, cols), At::Cell(col));
+            let part = Part::of(text, Edges::of(text), At::Cell(col));
             own = part.ok().flatten();
             ControlFlow::Break(())
         })?;
@@ -276,7 +276,7 @@ impl Stretch {
         lines: &mut Lines,
         toward: Toward,
     ) -> Result<Option<End>, Untold> {
-        let (cols, live) = around(screen);
+        let live = screen.view().live();
         let (mut bytes, mut mapped) = self.parts.values().fold((0, 0), |(bytes, mapped), read| {
             (bytes + read.part.bytes(), mapped + taken(&read.part))
         });
@@ -308,7 +308,7 @@ impl Stretch {
             let (mut end, mut long) = (None, false);
             let parts = &mut self.parts;
             let held = lines.follow(screen, next, toward, |at, text| {
-                let edges = Edges::of(text, cols);
+                let edges = Edges::of(text);
                 if !joined(near, edges, toward) {
                     end = Some((at, edges));
                     return ControlFlow::Break(());
@@ -369,8 +369,8 @@ impl Stretch {
     /// From where to where the text from `top` to `bottom` is, with the edge
     /// of the line beside it where what that one reads tells whether the text
     /// goes on: of the one after it, to the last cell of the scheme that tells
-    /// it does not.
-    fn stands(&self, top: &End, bottom: &End) -> (TextPoint, TextPoint) {
+    /// it does not. The screen is `cols` wide.
+    fn stands(&self, top: &End, bottom: &End, cols: usize) -> (TextPoint, TextPoint) {
         let next = |end: &End, toward| {
             let next = beside(end.line, toward);
             next.filter(|_| !end.alone)
@@ -387,7 +387,8 @@ impl Stretch {
             },
         };
         let part = &self.parts[&bottom.line].part;
-        let goes_on = part.last && part.edges.brims();
+        let full = (part.cells.end as usize).is_multiple_of(cols);
+        let goes_on = part.last && part.edges.may_go_on(full);
         let to = match next(bottom, Toward::Newer).filter(|_| goes_on) {
             Some(line) => TextPoint {
                 line,
@@ -400,13 +401,6 @@ impl Stretch {
         };
         (from, to)
     }
-}
-
-/// The columns a program on `screen` wraps at, and the live screen's first
-/// line.
-fn around(screen: &VtEmulator) -> (usize, LineNo) {
-    let view = screen.view();
-    (view.cols(), view.live())
 }
 
 /// Whether `part` reaches its line's edge toward `toward`, where the next

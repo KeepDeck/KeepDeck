@@ -312,6 +312,76 @@ fn a_row_drawn_live_and_gone_to_the_history_tells_the_same_beside_a_long_address
     assert_eq!(waiting(&mut em), whole, "once it is read");
 }
 
+/// What is under the pointer on the first two lines of `em`, by the text of
+/// each: its link's ends and where it leads, the same for a click there.
+fn on_first_lines(em: &mut VtEmulator, what: &str) -> Vec<(TextPoint, TextPoint, String)> {
+    let cols = em.view().cols() as u16;
+    let first = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let top = || Viewport::At {
+        top: first,
+        offset_px: 0.0,
+    };
+    // Cell 3 of either: past the second one's indent.
+    let on = [at(13.0, 1.0), at(13.0, 6.0)];
+    on.map(|at| {
+        let found = hit(em, cols, 3, top(), METRICS, at).link;
+        let found = found.unwrap_or_else(|| panic!("a link: {what}"));
+        let opened = link(em, cols, 3, top(), METRICS, at);
+        assert_eq!(opened.as_ref(), Some(&found.link), "a click: {what}");
+        (found.start, found.end, found.link.target)
+    })
+    .into()
+}
+
+#[test]
+fn a_path_over_two_lines_is_told_by_the_width_it_was_printed_at_wherever_it_is() {
+    let text = b"/aa/bb/ccc\r\n  dd/e.ts";
+    // The first line fills 10 columns, and the program wrapped the path there;
+    // at 20 they are two paths.
+    let whole = (point(0, 0), point(1, 9), "/aa/bb/cccdd/e.ts".to_string());
+    let upper = (point(0, 0), point(0, 10), "/aa/bb/ccc".to_string());
+    let lower = (point(1, 2), point(1, 9), "dd/e.ts".to_string());
+    let cases = [
+        ([10, 20, 10], vec![whole.clone(), whole]),
+        ([20, 10, 20], vec![upper, lower]),
+    ];
+    let reserve = Reserve {
+        session: 1,
+        generation: 1,
+        id: 1,
+    };
+    for (widths, expected) in cases {
+        // At which of the widths it leaves the screen, if it does, and whether
+        // its record is let go of there until the last of them.
+        let gone = (0..3).flat_map(|at| [(Some(at), false), (Some(at), true)]);
+        for (leaves, on_disk) in [(None, false)].into_iter().chain(gone) {
+            let mut em = screen(widths[0], 3, text);
+            let mut read_back = None;
+            for (step, cols) in widths.into_iter().enumerate() {
+                let what =
+                    format!("{widths:?}, gone at {leaves:?}, on disk {on_disk}, step {step}");
+                em.resize(cols, 3);
+                if leaves == Some(step) {
+                    feed(&mut em, "\r\nx".repeat(300).as_bytes());
+                    assert!(em.view().live() > LineNo(256), "{what}");
+                    read_back = on_disk.then(|| let_go(&mut em, reserve));
+                }
+                if read_back.is_none() {
+                    assert_eq!(on_first_lines(&mut em, &what), expected, "{what}");
+                }
+            }
+            if let Some(read_back) = read_back {
+                read_back(&mut em);
+                let what = format!("{widths:?}, gone at {leaves:?} and read back");
+                assert_eq!(on_first_lines(&mut em, &what), expected, "{what}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_view_with_no_row_or_no_measure_has_nothing_under_it() {
     let mut em = three();
