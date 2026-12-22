@@ -215,6 +215,51 @@ describe("notificationCenter", () => {
     ]);
   });
 
+  describe("by how loud an entry is", () => {
+    const about = (taskId: string) => ({ type: "tasks", workspace: paneSource.workspace, taskId }) as const;
+    const banners = () => notifyIpc.sendSystemNotification.mock.calls.map(([title]) => title);
+    const unread = () => getNotifications().filter((one) => one.readAt === undefined).map((one) => one.title);
+
+    it("history lands read, with no banner, beside the news of its task", () => {
+      notify({ title: "accepted", source: about("task-1"), tag: "task-1" });
+      vi.advanceTimersByTime(10_000);
+      notify({ title: "started", source: about("task-1"), tag: "task-1:history", weight: "history" });
+      expect(unread()).toEqual(["accepted"]);
+      expect(getNotifications().map((one) => one.title)).toEqual(["started", "accepted"]);
+      expect(banners()).toEqual(["accepted"]);
+    });
+
+    it("what is urgent has its banner right after another, and one for two of the same task", () => {
+      notify({ title: "sent back", source: about("task-1"), weight: "news" });
+      notify({ title: "blocked", source: about("task-2"), weight: "urgent" });
+      notify({ title: "blocked again", source: about("task-2"), weight: "urgent" });
+      notify({ title: "blocked too", source: about("task-3"), weight: "urgent" });
+      expect(banners()).toEqual(["sent back", "blocked", "blocked too"]);
+      expect(unread()).toHaveLength(4);
+    });
+
+    it("a series with a pause of its own has one banner in it, stays unread, and silences nothing else", () => {
+      const pause = { key: "made", ms: 60_000 };
+      for (let i = 0; i < 10; i += 1) {
+        notify({ title: `made ${i}`, source: about(`task-${i}`), pause });
+        vi.advanceTimersByTime(5_000);
+      }
+      notify({ title: "accepted", source: about("task-1") });
+      expect(banners()).toEqual(["made 0", "accepted"]);
+      expect(unread()).toHaveLength(11);
+      vi.advanceTimersByTime(10_000);
+      notify({ title: "made later", source: about("task-11"), pause });
+      expect(banners()).toHaveLength(3);
+    });
+
+    it("on screen in a focused window even what is urgent lands read", () => {
+      setWindowFocusForTest(true);
+      setSourceVisibilityProbe(() => true);
+      notify({ title: "blocked", source: about("task-1"), weight: "urgent" });
+      expect([unread(), banners()]).toEqual([[], []]);
+    });
+  });
+
   it("the cooldown memory is bounded: the coldest key is evicted, not leaked", () => {
     notify({ title: "first", source: paneSource, tag: "tag-first" });
     expect(notifyIpc.sendSystemNotification).toHaveBeenCalledTimes(1);

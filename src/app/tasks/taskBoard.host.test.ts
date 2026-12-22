@@ -177,6 +177,35 @@ describe("the task board, on the host", () => {
     expect([...announced.values()].filter((title) => title.startsWith(id))).toEqual([`${id} started`, `${id} is ready for review`]);
   });
 
+  it("rings for what an agent blocked, keeps its hand-in as history, and says nothing of the person's own move", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const { getNotifications } = await import("../notificationCenter");
+    const { tasksIntent } = await import("../../ipc/tasks");
+    /** What the center holds of task `id`: each line, and whether it is unread. */
+    const held = (id: string) => getNotifications().flatMap((one) => (one.source.type === "tasks" && one.source.taskId === id ? [[one.title, one.readAt === undefined]] : []));
+    const stuck = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await move(impl, stuck, "in-progress");
+    await move(impl, stuck, "blocked");
+    const ready = await create(lead, { title: "Write it down", assignee: "impl-1" });
+    await move(impl, ready, "in-progress");
+    await move(impl, ready, "review");
+    await host().until("the hand-in is told", () => held(ready).some(([title]) => title === `${ready} is ready for review`));
+    expect(held(stuck)).toContainEqual([`${stuck} is blocked`, true]);
+    // The news that it was made stands beside it, unread.
+    expect(held(ready)).toEqual([
+      [`${ready} is ready for review`, false],
+      [expect.stringContaining("put a task on"), true],
+    ]);
+    const before = held(ready);
+    const asked = await tasksIntent({ workspace: d.workspace().id }, { kind: "user" }, ["lead", "impl-1"], { kind: "change", id: ready, changes: [{ kind: "status", to: "done" }] });
+    expect(asked.kind).toBe("applied");
+    // A later line heard: the person's move, told before it, would stand here.
+    await move(impl, stuck, "in-progress");
+    await host().until("the next move is told", () => held(stuck).some(([title]) => title === `${stuck} back in progress`));
+    expect(held(ready)).toEqual(before);
+  });
+
   it("runs the board by what the role on a seat grants: a working role of the user's own that grants it sets the queue, a built-in working role does not", async () => {
     // Read by the app from the role catalog, off the caller's seat — the
     // page names where the agent sits and nothing about what it may do.

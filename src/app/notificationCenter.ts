@@ -1,15 +1,17 @@
 import {
   addNotification,
-  bannerCooldownKey,
+  bannerPause,
   bannerVerdict,
   clearNotifications,
   markAllRead,
   markRead,
   markReadWhere,
   seenInPlace,
+  type BannerPause,
   type Notification,
   type NotificationSeverity,
   type NotificationSource,
+  type NotificationWeight,
 } from "../domain/notifications";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { sendSystemNotification } from "../ipc/notify";
@@ -36,6 +38,10 @@ export interface NotifyInput {
   icon?: string;
   /** Defaults to `info`. */
   severity?: NotificationSeverity;
+  /** Defaults to `news`. */
+  weight?: NotificationWeight;
+  /** The pause between its banners, when it is not its source's own. */
+  pause?: BannerPause;
   source: NotificationSource;
   /** Replace-not-stack key; see [`Notification.tag`]. */
   tag?: string;
@@ -114,7 +120,8 @@ export function createNotificationCenter(): NotificationCenter {
       windowFocused: isWindowFocused(),
       sourceVisible: sourceVisible?.(input.source) ?? false,
     } as const;
-    const watched = seenInPlace(bannerCtx);
+    const weight = input.weight ?? "news";
+    const read = weight === "history" || seenInPlace(bannerCtx);
     seq += 1;
     const notification: Notification = {
       id: `ntf-${seq}`,
@@ -125,7 +132,7 @@ export function createNotificationCenter(): NotificationCenter {
       source: input.source,
       tag: input.tag,
       at: now,
-      ...(watched ? { readAt: now } : {}),
+      ...(read ? { readAt: now } : {}),
     };
     // Honest delivery accounting: the return value states whether the user
     // was actually reached, channel by channel — callers that PERSIST a
@@ -136,13 +143,14 @@ export function createNotificationCenter(): NotificationCenter {
       emit();
       delivered = true;
     }
-    if (prefs.mode !== "app") {
-      const cooldownKey = bannerCooldownKey(notification);
+    if (prefs.mode !== "app" && weight !== "history") {
+      const pause = input.pause ?? bannerPause(notification, weight);
       const verdict = bannerVerdict({
         ...bannerCtx,
         now,
         // A miss is undefined — exactly the verdict's "never bannered".
-        lastBannerAt: lastBannerAt.get(cooldownKey),
+        lastBannerAt: lastBannerAt.get(pause.key),
+        pauseMs: pause.ms,
       });
       if (verdict === "seen-in-place") {
         // The user is looking at the source surface: the event announced
@@ -152,8 +160,8 @@ export function createNotificationCenter(): NotificationCenter {
         delivered = true;
       }
       if (verdict === "banner") {
-        lastBannerAt.delete(cooldownKey); // re-set → back of the order
-        lastBannerAt.set(cooldownKey, now);
+        lastBannerAt.delete(pause.key); // re-set → back of the order
+        lastBannerAt.set(pause.key, now);
         if (lastBannerAt.size > BANNER_COOLDOWN_KEYS_MAX) {
           const oldest = lastBannerAt.keys().next();
           if (!oldest.done) lastBannerAt.delete(oldest.value);

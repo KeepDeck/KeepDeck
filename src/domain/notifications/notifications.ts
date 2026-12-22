@@ -54,6 +54,17 @@ export type NotificationSource =
 
 export type NotificationSeverity = "info" | "warning" | "error";
 
+/** How loud an entry is, as whoever raised it says: `history` is kept to be
+ * read back and calls nobody — it lands read, with no banner; `urgent` is
+ * never lost behind another entry's banner. */
+export type NotificationWeight = "urgent" | "news" | "history";
+
+/** The voice a banner belongs to, and how long it is quiet after one. */
+export interface BannerPause {
+  key: string;
+  ms: number;
+}
+
 /** Shadows the DOM global of the same name on purpose (user decision) —
  * always import it; the shapes are incompatible enough that a missed import
  * fails to typecheck. */
@@ -118,6 +129,15 @@ export function bannerCooldownKey(
     case "app":
       return "app";
   }
+}
+
+/** The pause after a banner of `notification`: its unit's own — but what is
+ * urgent about a task waits only for what is urgent about the same task. */
+export function bannerPause(notification: Pick<Notification, "tag" | "source">, weight: NotificationWeight): BannerPause {
+  const unit = bannerCooldownKey(notification);
+  const { source } = notification;
+  const key = weight === "urgent" && source.type === "tasks" ? `${unit}:urgent:${source.taskId ?? ""}` : unit;
+  return { key, ms: BANNER_COOLDOWN_MS };
 }
 
 /**
@@ -203,8 +223,10 @@ export interface BannerContext {
    * active and the pane is actually visible). Callers resolve this; pass
    * `false` when unknown — a spurious banner beats a swallowed one. */
   sourceVisible: boolean;
-  /** When this tag last produced a banner, if ever. */
+  /** When this voice last produced a banner, if ever. */
   lastBannerAt?: number;
+  /** How long it is quiet after one. */
+  pauseMs: number;
   now: number;
 }
 
@@ -238,7 +260,7 @@ export function bannerVerdict(ctx: BannerContext): BannerVerdict {
   if (seenInPlace(ctx)) return "seen-in-place";
   if (
     ctx.lastBannerAt !== undefined &&
-    ctx.now - ctx.lastBannerAt < BANNER_COOLDOWN_MS
+    ctx.now - ctx.lastBannerAt < ctx.pauseMs
   ) {
     return "cooldown";
   }
