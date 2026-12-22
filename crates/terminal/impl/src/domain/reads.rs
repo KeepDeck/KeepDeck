@@ -596,3 +596,6 @@ pub fn update(state: &Reads, event: Event) -> Next<Reads, Effect> {
 fn key(reserve: Reserve) -> (u64, u64, u64) {
     (reserve.session, reserve.generation, reserve.id)
 }
+
+#[cfg(test)]
+mod tests;
