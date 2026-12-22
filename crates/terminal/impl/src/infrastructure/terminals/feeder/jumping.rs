@@ -134,8 +134,13 @@ impl Feeder {
             return (None, Event::Impossible(pass));
         };
         let view = screen.view_for_step(usize::from(counted.cols));
+        let wanted = counted
+            .wanted(views)
+            .filter(|wanted| jumps.view(pass) == Some(wanted.view));
         if counted.height.is_none() {
-            match view.exact_height(None) {
+            // One gesture moves its share alone: the row stays the same while
+            // the pass lasts.
+            match view.exact_height(wanted.and_then(|wanted| wanted.top())) {
                 Ok(height) => counted.height = Some(height),
                 Err(NoHeight::Pending) => return (None, Event::Open(pass)),
                 Err(NoHeight::Alternate | NoHeight::Unknown) => {
@@ -143,9 +148,6 @@ impl Feeder {
                 }
             }
         }
-        let wanted = counted
-            .wanted(views)
-            .filter(|wanted| jumps.view(pass) == Some(wanted.view));
         let Some(height) = &mut counted.height else {
             return (None, Event::Impossible(pass));
         };

@@ -480,10 +480,39 @@ fn scrolled_up(feeder: &mut Feeder) {
 /// waits in the inbox.
 fn counting(feeder: &mut Feeder) -> views::jump::Wanted {
     feeder.handle(printed(lines(0..6_000)));
-    // The thumb is the lower 20 of the grid's 25 points, grabbed 15 below
-    // its top.
+    // Grabbed 15 points below its top.
+    feeder.handle(grabbed(20.0, 0.2, views::Position::Follow));
+    feeder.handle(on_bar(Action::Move, 17.5, None));
+    assert!(feeder.counted.is_some(), "more is left to count");
+    feeder.views.wanted(VIEW).expect("a height to wait for")
+}
+
+/// The left button `y` points down [`VIEW`]'s scrollbar, a press with what it
+/// saw there.
+fn on_bar(action: Action, y: f64, seen: Option<views::Seen>) -> Inbound {
+    Inbound::View(views::Event::Pointer {
+        view: VIEW,
+        pointer: Pointer {
+            at: CssPoint { x: 85.0, y },
+            button: Button::Left,
+            action,
+            clicks: 1,
+            mods: Mods::default(),
+        },
+        hit: Box::new(Hit {
+            text: None,
+            link: None,
+        }),
+        tracking: false,
+        seen,
+    })
+}
+
+/// A press `y` points down on a thumb seen from `top` of the grid, 20 of its
+/// 25 points tall, the view seen at `position`.
+fn grabbed(y: f64, top: f32, position: views::Position) -> Inbound {
     let thumb = Thumb {
-        top: 0.2,
+        top,
         height: 0.8,
         shown: true,
         color: Rgba {
@@ -493,27 +522,60 @@ fn counting(feeder: &mut Feeder) -> views::jump::Wanted {
             a: 255,
         },
     };
-    let position = views::Position::Follow;
-    for (action, y) in [(Action::Down, 20.0), (Action::Move, 17.5)] {
-        feeder.handle(Inbound::View(views::Event::Pointer {
-            view: VIEW,
-            pointer: Pointer {
-                at: CssPoint { x: 85.0, y },
-                button: Button::Left,
-                action,
-                clicks: 1,
-                mods: Mods::default(),
-            },
-            hit: Box::new(Hit {
-                text: None,
-                link: None,
-            }),
-            tracking: false,
-            seen: (action == Action::Down).then_some(views::Seen { thumb, position }),
-        }));
-    }
-    assert!(feeder.counted.is_some(), "more is left to count");
-    feeder.views.wanted(VIEW).expect("a height to wait for")
+    on_bar(Action::Down, y, Some(views::Seen { thumb, position }))
+}
+
+#[test]
+fn a_drag_goes_from_the_row_shown_through_output_and_once_that_row_left() {
+    let (mut feeder, inbound, heard) = feeder();
+    feeder.handle(printed(lines(0..6_000)));
+    // Line 5996 is at the top at the bottom.
+    let shown = |line: u64| -> String {
+        let rows: Vec<String> = (line..line + 5).map(|n| format!("line {n}")).collect();
+        rows.join("\n")
+    };
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: (5_996.0 - 1_000.0) * 5.0,
+        at: Duration::ZERO,
+    }));
+    receive_all(&mut feeder, &inbound);
+    assert_eq!(frames(&said(&heard)).last(), Some(&shown(1_000)));
+
+    // Seen halfway down the 5 points of its way, as an estimate may put it.
+    let position = views::Position::Pinned {
+        top: RowId {
+            line: LineNo(1_000),
+            sub: 0,
+        },
+        cell: Some(0),
+        into: 0.0,
+        wipes: 0,
+        revealed: false,
+    };
+    feeder.handle(grabbed(10.0, 0.1, position));
+    let moved = |feeder: &mut Feeder, y: f64, during: Option<Inbound>| {
+        let _ = said(&heard);
+        feeder.handle(on_bar(Action::Move, y, None));
+        if let Some(during) = during {
+            assert!(feeder.counted.is_some(), "more is left to count");
+            feeder.handle(during);
+        }
+        receive_all(feeder, &inbound);
+        assert!(feeder.counted.is_none(), "all is counted, or nothing");
+        frames(&said(&heard)).pop()
+    };
+    // A hundredth of the way: a fiftieth of the rows below the one shown, whatever is
+    // printed before the count ends.
+    let output = Some(printed(b"more\r\n".to_vec()));
+    assert_eq!(moved(&mut feeder, 10.05, output), Some(shown(1_100)));
+    assert_eq!(moved(&mut feeder, 10.0, None), Some(shown(1_000)));
+
+    // The row leaves with all before line 1997: the oldest is in its place.
+    feeder.handle(Inbound::HistoryLimit(4_000));
+    receive_all(&mut feeder, &inbound);
+    assert_eq!(moved(&mut feeder, 10.1, None), Some(shown(2_157)));
+    assert_eq!(moved(&mut feeder, 10.0, None), Some(shown(1_997)));
 }
 
 /// The Frames of `said`, each as its text.

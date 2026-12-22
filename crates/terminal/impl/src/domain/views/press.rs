@@ -4,9 +4,11 @@
 //!   the scrollbar is drawn over it, there only while it has a thumb and
 //!   the program does not hear the mouse — a press stops the view where it
 //!   is seen. On the thumb, as it is seen too, it drags it, and the view
-//!   stands as far down the rows above the bottom's as the thumb down its
-//!   track; on the track it pages toward the pointer. A press on a
-//!   scrollbar not known as it is seen does nothing.
+//!   goes from the row it showed toward the ends of the history as the thumb
+//!   goes from there toward the ends of its track ([`Hold`]); back where it
+//!   was grabbed, the view stands where it did. On the track it pages toward
+//!   the pointer. A press on a scrollbar not known as it is seen does
+//!   nothing.
 //! - **The program hears it** while it tracks the mouse in SGR, Shift is
 //!   not held as a press goes down, or a move goes with no button, and the
 //!   view takes input: each press it hears, its moves and its release are
@@ -43,10 +45,11 @@ use std::sync::Arc;
 use keepdeck_fsm::{stay, to, Next};
 use keepdeck_vt::{MouseAction, MouseButton, MouseEvent};
 
-use super::jump::Intent;
+use super::jump::{Grabbed, Intent};
 use super::taking::{Ask, Part};
 use super::{
-    cell_at, css_px, over, Attempt, Effect, Metrics, Press, Row, Seen, ViewId, Views, BAR_ZONE,
+    cell_at, css_px, over, Attempt, Effect, Metrics, Position, Press, Row, Seen, ViewId, Views,
+    BAR_ZONE,
 };
 use crate::domain::display::ScrollerStyle;
 use crate::domain::gesture::CssPoint;
@@ -68,6 +71,42 @@ struct Context {
     tracking: bool,
     /// The person's input through the view reaches the program.
     input: bool,
+    /// The screen's revision.
+    revision: u64,
+}
+
+/// A thumb as it was grabbed. A drag goes by it alone, whatever thumb the
+/// frames drawn meanwhile have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Hold {
+    /// Where the pointer grabbed it along the track.
+    y: f64,
+    /// The points its top had to go, along a track `height` tall.
+    span: f64,
+    height: f64,
+    /// Where the view stood, stopped by the press.
+    home: Position,
+    grabbed: Grabbed,
+}
+
+impl Hold {
+    /// Whether the track, the view's width and the screen are those it was
+    /// grabbed at.
+    fn holds(&self, height: f64, cols: u16, revision: u64) -> bool {
+        self.height == height && self.grabbed.holds(cols, revision)
+    }
+
+    /// Whether the thumb is where it was grabbed with the pointer at `y`: one
+    /// with no way to go always is.
+    fn rests(&self, y: f64) -> bool {
+        y == self.y || self.span <= 0.0
+    }
+
+    /// Where the thumb goes with the pointer at `y`, not at rest.
+    fn intent(&self, y: f64) -> Intent {
+        let down = self.grabbed.share() + (y - self.y) / self.span;
+        Intent::led(down.clamp(0.0, 1.0), self.grabbed)
+    }
 }
 
 /// The buttons the program heard go down and has not heard come up.
@@ -121,6 +160,7 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
         focused: state.focused == Some(view),
         tracking: tracking && input,
         input,
+        revision: state.geometry.revision,
     })
 }
 
@@ -359,25 +399,26 @@ fn handle(
         }
         // Only a move along the track drags: the view stays where the press
         // stopped it until then.
-        (Action::Move, Some(Press::Thumb { grab, y })) if pointer.at.y != y => {
-            row.press = Some(Press::Thumb {
-                grab,
-                y: pointer.at.y,
-            });
+        (Action::Move, Some(Press::Thumb { grab, y, hold })) if pointer.at.y != y => {
+            let y = pointer.at.y;
             let height = f64::from(row.grid.rows) * cx.row_pt;
-            let thumb = row.thumb.map_or(1.0, |thumb| f64::from(thumb.height));
-            let span = height * (1.0 - thumb);
-            let down = if span > 0.0 {
-                ((pointer.at.y - grab) / span).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            if row.jump.map(|intent| intent.down()) != Some(down) {
-                row.leave_hit();
-                row.jump = Some(Intent::to(down));
-                row.owed = 0.0;
-                row.glide = None;
+            let hold = hold.filter(|hold| hold.holds(height, row.grid.cols, cx.revision));
+            row.press = Some(Press::Thumb { grab, y, hold });
+            if let Some(hold) = hold.filter(|hold| hold.rests(y)) {
+                row.put_back(hold.home);
                 done.redraw = true;
+            } else {
+                let intent = match hold {
+                    Some(hold) => hold.intent(y),
+                    None => Intent::to(share(row, height, y - grab)),
+                };
+                if row.jump.map(|intent| intent.down()) != Some(intent.down()) {
+                    row.leave_hit();
+                    row.jump = Some(intent);
+                    row.owed = 0.0;
+                    row.glide = None;
+                    done.redraw = true;
+                }
             }
         }
         (Action::Up, Some(Press::Thumb { .. } | Press::Track)) => {
@@ -396,6 +437,18 @@ fn handle(
     hovered(row, cx, pointer, hit.link, over);
     done.redraw |= row.selection != before.0 || row.link != before.1;
     done
+}
+
+/// How far down its way `row`'s thumb, as it was last drawn, is with its top
+/// at `top` along a track `height` tall; at its start with no way to go.
+fn share(row: &Row, height: f64, top: f64) -> f64 {
+    let thumb = row.thumb.map_or(1.0, |thumb| f64::from(thumb.height));
+    let span = height * (1.0 - thumb);
+    if span > 0.0 {
+        (top / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Whether `pointer` is over `row`'s scrollbar, kept in the row: a
@@ -620,7 +673,20 @@ fn bar(
     let bottom = top + f64::from(thumb.height) * height;
     let y = pointer.at.y;
     if (top..=bottom).contains(&y) {
-        row.press = Some(Press::Thumb { grab: y - top, y });
+        let span = height * (1.0 - f64::from(thumb.height));
+        let share = if span > 0.0 { top / span } else { 0.0 };
+        let hold = Hold {
+            y,
+            span,
+            height,
+            home: row.position,
+            grabbed: Grabbed::new(position, share, row.grid.cols, cx.revision),
+        };
+        row.press = Some(Press::Thumb {
+            grab: y - top,
+            y,
+            hold: Some(hold),
+        });
     } else {
         row.press = Some(Press::Track);
         // A page: the view's rows less one, as the page keys go.

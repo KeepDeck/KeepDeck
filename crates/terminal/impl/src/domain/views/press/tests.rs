@@ -842,6 +842,141 @@ fn stand(views: &mut Views, draw: &Draw, position: Position) -> Vec<Effect> {
     on(views, seated)
 }
 
+/// The place `V` stands at in the drags below: into the second row of a line.
+const HOME: Position = Position::Pinned {
+    top: RowId {
+        line: LineNo(100),
+        sub: 1,
+    },
+    cell: Some(80),
+    into: 2.0,
+    wipes: 0,
+    revealed: false,
+};
+
+/// `V` at [`HOME`] on a screen `cols` wide, and its thumb, `height` of the
+/// grid tall, grabbed 50 points down, halfway down its track.
+fn grabbed(cols: usize, height: f32) -> Views {
+    let mut views = Views::new(SIZE);
+    on(&mut views, Event::Metrics(METRICS));
+    on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
+    observed(&mut views, cols, 0);
+    let effects = on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, SIZE)]));
+    stand(&mut views, &draw_of(&effects), HOME);
+    let mut event = bar_press(Action::Down, 50.0);
+    if let Event::Pointer { seen, .. } = &mut event {
+        let top = (1.0 - height) / 2.0;
+        *seen = Some(Seen {
+            thumb: Thumb {
+                top,
+                height,
+                ..THUMB
+            },
+            position: HOME,
+        });
+    }
+    let draw = refresh_of(&on(&mut views, event));
+    assert_eq!((draw.jump, draw.position, draw.by), (None, HOME, 0.0));
+    assert_eq!(views.wanted(V), None, "a grab counts nothing");
+    views
+}
+
+fn observed(views: &mut Views, cols: usize, wipes: u64) {
+    views.observe(seating::Screen {
+        alt: false,
+        wipes,
+        pending: false,
+        cols,
+        rows: 24,
+    });
+}
+
+#[test]
+fn a_thumb_back_where_it_was_grabbed_puts_the_view_back_and_drops_the_count() {
+    let mut views = grabbed(80, 0.5);
+    let placed = |wanted| Event::Jumped {
+        wanted,
+        answer: jump::Answer::Placed(jump::Place::Oldest),
+    };
+    // Once while the height is counted, once with the view already moved, and
+    // once after the count was refused.
+    for (y, down, ends) in [(56.0, 0.6, 0), (44.0, 0.4, 1), (56.0, 0.6, 2)] {
+        let draw = draw_of(&on(&mut views, bar_press(Action::Move, y)));
+        assert_eq!(draw.jump, Some(down));
+        let wanted = views.wanted(V).expect("a height to wait for");
+        assert_eq!(wanted.top(), Some((LineNo(100), 80)), "the row grabbed at");
+        let counting = views.clone();
+        match ends {
+            0 => {}
+            1 => {
+                let draw = draw_of(&on(&mut views, placed(wanted)));
+                stand(&mut views, &draw, pinned(40));
+            }
+            _ => {
+                let answer = jump::Answer::Refused;
+                let draw = draw_of(&on(&mut views, Event::Jumped { wanted, answer }));
+                assert_eq!((draw.jump, draw.position), (None, HOME));
+                let told = jump::told(&counting, &views);
+                assert_eq!(told, [jumps::Event::Unwanted(V)], "no count anew");
+            }
+        }
+
+        let before = views.clone();
+        let effects = on(&mut views, bar_press(Action::Move, 50.0));
+        // A refusal has put it back already.
+        let back = match ends {
+            2 => refresh_of(&effects),
+            _ => draw_of(&effects),
+        };
+        assert_eq!((back.jump, back.position, back.by), (None, HOME, 0.0));
+        assert_eq!(views.wanted(V), None, "nothing to count");
+        if ends == 0 {
+            let told = jump::told(&before, &views);
+            assert_eq!(told, [jumps::Event::Unwanted(V)], "its count is dropped");
+        }
+        assert!(on(&mut views, placed(wanted)).is_empty(), "a late height");
+        assert!(stand(&mut views, &draw, pinned(0)).is_empty(), "a late frame");
+        stand(&mut views, &back, HOME);
+    }
+    // The ends take no count.
+    for (y, down) in [(-500.0, 0.0), (500.0, 1.0)] {
+        let draw = draw_of(&on(&mut views, bar_press(Action::Move, y)));
+        assert_eq!((draw.jump, views.wanted(V)), (Some(down), None));
+    }
+}
+
+#[test]
+fn a_thumb_with_no_way_to_go_leaves_the_view_where_it_stood() {
+    let mut views = grabbed(80, 1.0);
+    let draw = refresh_of(&on(&mut views, bar_press(Action::Move, 90.0)));
+    assert_eq!((draw.jump, draw.position), (None, HOME));
+    assert_eq!(views.wanted(V), None);
+}
+
+#[test]
+fn a_drag_forgets_its_row_once_the_width_the_screen_or_the_history_is_another() {
+    let narrow = Grid { cols: 60, ..SIZE };
+    let changes: [fn(&mut Views, Grid); 3] = [
+        |views, narrow| {
+            on(views, laid(ScrollerStyle::Legacy, vec![(V, narrow)]));
+        },
+        |views, _| observed(views, 60, 0),
+        |views, _| observed(views, 80, 1),
+    ];
+    for change in changes {
+        let mut views = grabbed(80, 0.5);
+        on(&mut views, bar_press(Action::Move, 56.0));
+        change(&mut views, narrow);
+        let wanted = views.wanted(V).expect("it waits on");
+        assert_eq!((wanted.down, wanted.top()), (0.6, None));
+        // Where it was grabbed is a share of all the rows as any other now.
+        let draw = draw_of(&on(&mut views, bar_press(Action::Move, 50.0)));
+        assert_eq!(draw.jump, Some(0.5));
+        let wanted = views.wanted(V).expect("a height to wait for");
+        assert_eq!(wanted.top(), None);
+    }
+}
+
 fn page(toward: Page) -> Event {
     Event::Page {
         view: V,

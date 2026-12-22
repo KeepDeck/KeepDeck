@@ -2,6 +2,11 @@
 //! from the share and the rows held to the row at the view's top. A view put
 //! there stands at that row's top, with no part of it above the edge.
 //!
+//! The thumb is drawn by an estimate of the height, so the share it is
+//! grabbed at is not that of the row the view shows. A drag is led from that
+//! row ([`Grabbed`]): it stays at the share of the grab, and the ways from it
+//! to the ends of the track are those to the oldest row and to the bottom.
+//!
 //! The share stays with the view as its [`Intent`] until the view stands
 //! there, and with it what the exact height said of it, once it is counted.
 //! Whether a view waits for a height follows from its state alone
@@ -9,11 +14,17 @@
 //! told to the queue of counts ([`told`]).
 
 use keepdeck_fsm::{stay, Next};
-use keepdeck_vt::{ExactRows, ExactTarget, RenderView, RowId, SeekFrom, SeekResult, TargetRow};
+use keepdeck_vt::{
+    ExactRows, ExactTarget, LineNo, RenderView, RowId, SeekFrom, SeekResult, TargetRow,
+};
 
 use super::relative::{self, Progress, Walked};
 use super::{tinting, Attempt, Draw, Effect, FrameRead, Position, ViewId, Views};
+use crate::domain::frame::TextPoint;
 use crate::domain::jumps;
+
+#[cfg(test)]
+mod tests;
 
 /// How much of the history's height the share takes to be placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +63,15 @@ pub(crate) enum Landing {
     Row(u64),
 }
 
-/// Where `down` puts a view of `rows` rows over the `held` ones.
-pub(crate) fn land(down: f64, held: u64, rows: u16) -> Landing {
+/// Where `down` puts a view of `rows` rows over the `held` ones, its thumb
+/// grabbed at a share of its way with a row at the view's top, if `grabbed`
+/// tells them.
+pub(crate) fn land(down: f64, held: u64, rows: u16, grabbed: Option<(f64, u64)>) -> Landing {
     let bottom = bottom(held, rows);
-    let index = index(down, bottom);
+    let index = match grabbed {
+        Some((share, top)) => led(down, share, top, bottom),
+        None => index(down, bottom),
+    };
     if index < bottom {
         Landing::Row(index)
     } else {
@@ -74,11 +90,62 @@ pub(super) fn index(down: f64, bottom: u64) -> u64 {
     (down.clamp(0.0, 1.0) * bottom as f64).round() as u64
 }
 
+/// The row at `down` of the way when `top` is at `share` of it: evenly from
+/// the oldest to `top`, and evenly from there to `bottom`. It never goes back
+/// as `down` grows.
+fn led(down: f64, share: f64, top: u64, bottom: u64) -> u64 {
+    let down = down.clamp(0.0, 1.0);
+    let top = top.min(bottom) as f64;
+    let row = if down < share {
+        top * down / share
+    } else if down > share {
+        top + (bottom as f64 - top) * (down - share) / (1.0 - share)
+    } else {
+        top
+    };
+    row.round() as u64
+}
+
+/// The row a view showed at its top as its thumb was grabbed, and the share
+/// of the way the thumb was seen at. It holds for one width of the view and
+/// one revision of the screen; past them a share is one of all the rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grabbed {
+    /// By its first cell; none if the place seen did not tell it.
+    top: Option<TextPoint>,
+    share: f64,
+    cols: u16,
+    revision: u64,
+}
+
+impl Grabbed {
+    /// The thumb at `share` of its way over a view `cols` wide, seen at
+    /// `position` at `revision` of the screen.
+    pub(super) fn new(position: Position, share: f64, cols: u16, revision: u64) -> Self {
+        Self {
+            top: position.anchor(),
+            share: share.clamp(0.0, 1.0),
+            cols,
+            revision,
+        }
+    }
+
+    pub(super) fn share(&self) -> f64 {
+        self.share
+    }
+
+    pub(super) fn holds(&self, cols: u16, revision: u64) -> bool {
+        self.cols == cols && self.revision == revision
+    }
+}
+
 /// Where the person's thumb takes a view, until the view stands there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Intent {
-    /// How far down the rows above the bottom's, as a share of them.
+    /// How far down its way the thumb is, as a share of it.
     down: f64,
+    /// What it is dragged from, if that is known.
+    grabbed: Option<Grabbed>,
     /// What the exact height said of it.
     found: Option<Found>,
 }
@@ -104,8 +171,21 @@ pub(super) enum Landed {
 }
 
 impl Intent {
+    /// To the row `down` of all of them.
     pub(super) fn to(down: f64) -> Self {
-        Self { down, found: None }
+        Self {
+            down,
+            grabbed: None,
+            found: None,
+        }
+    }
+
+    /// To where a thumb `grabbed` so is at `down` of its way.
+    pub(super) fn led(down: f64, grabbed: Grabbed) -> Self {
+        Self {
+            grabbed: Some(grabbed),
+            ..Self::to(down)
+        }
     }
 
     pub(super) fn down(&self) -> f64 {
@@ -231,6 +311,17 @@ pub struct Wanted {
     pub cols: u16,
     /// The share to place by the height.
     pub down: f64,
+    /// What it is counted from, while that holds.
+    pub grabbed: Option<Grabbed>,
+}
+
+impl Wanted {
+    /// The row whose index is wanted with the height: a line and a cell of
+    /// it.
+    pub fn top(&self) -> Option<(LineNo, u32)> {
+        let top = self.grabbed?.top?;
+        Some((top.line, top.col))
+    }
 }
 
 impl Views {
@@ -239,14 +330,16 @@ impl Views {
     /// the screen has a history.
     pub(crate) fn wanted(&self, view: ViewId) -> Option<Wanted> {
         let row = self.rows.get(&view).filter(|_| self.shown(view))?;
-        let down = row.jump?.down;
+        let Intent { down, grabbed, .. } = row.jump?;
+        let (cols, revision) = (row.grid.cols, self.geometry.revision);
         let main = !self.buffer.is_some_and(|(alt, _)| alt);
         (main && Jump::to(down) == Jump::Counted).then_some(Wanted {
             view,
             attempt: row.attempt,
-            revision: self.geometry.revision,
-            cols: row.grid.cols,
+            revision,
+            cols,
             down,
+            grabbed: grabbed.filter(|grabbed| grabbed.holds(cols, revision)),
         })
     }
 
@@ -254,7 +347,8 @@ impl Views {
     /// as `wanted`, at the height it has now; none if the row cannot be told.
     pub(crate) fn place(&self, wanted: &Wanted, rows: &ExactRows<'_>) -> Option<Place> {
         let shown = self.rows.get(&wanted.view)?.grid.rows;
-        match land(wanted.down, rows.rows(), shown) {
+        let share = wanted.grabbed.map(|grabbed| grabbed.share);
+        match land(wanted.down, rows.rows(), shown, share.zip(rows.top())) {
             Landing::Follow => Some(Place::Follow),
             Landing::Row(index) => rows.target(index).map(Place::Row),
         }
@@ -289,6 +383,7 @@ pub(super) fn answered(state: &Views, wanted: Wanted, answer: Answer) -> Next<Vi
     };
     row.jump = Some(Intent {
         down: wanted.down,
+        grabbed: wanted.grabbed,
         found: Some(Found {
             revision: wanted.revision,
             place,

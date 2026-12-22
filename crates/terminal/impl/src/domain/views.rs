@@ -555,8 +555,13 @@ enum Press {
         alt: Option<Attempt>,
     },
     /// The thumb, grabbed `grab` points below its top, the pointer last at
-    /// `y` along the track.
-    Thumb { grab: f64, y: f64 },
+    /// `y` along the track; and what it was grabbed as, until a move finds
+    /// another track, width or screen.
+    Thumb {
+        grab: f64,
+        y: f64,
+        hold: Option<press::Hold>,
+    },
     /// The track: it paged once, if what it shows was known.
     Track,
     /// A press the program heard: its moves and its release are its too.
@@ -1891,6 +1896,16 @@ impl Row {
         self.glide = None;
         self.jump = None;
         self.reveal = None;
+    }
+
+    /// Its thumb is back where it was grabbed, and it at `position`, where it
+    /// stood then: whatever the drag asked for is dropped.
+    fn put_back(&mut self, position: Position) {
+        self.leave_hit();
+        self.position = position;
+        self.owed = 0.0;
+        self.glide = None;
+        self.jump = None;
     }
 
     /// The screen shows the alternate buffer or not from `at` on. Its place
