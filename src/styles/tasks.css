@@ -792,8 +792,6 @@
 
 .tasks__news > .tasks__news-button {
   border-radius: 999px;
-  background-color: var(--kd-float);
-  box-shadow: var(--kd-shadow-float);
 }
 
 .tasks__detail-main {
