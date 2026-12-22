@@ -1,7 +1,9 @@
 //! The links in a terminal's text, the rules of "what is a link":
 //!
 //! - **A hyperlink** the program wrote (OSC 8) with an `http(s)` URI: the
-//!   run of a row's cells written under it ([`hyperlink_at`]).
+//!   run of a row's cells written under it ([`hyperlink_at`]). One whose
+//!   address is not told or is too long ([`address`]) leads nowhere, whatever
+//!   its scheme, and no link in its text is taken for it.
 //! - **A URL or a path** in a line's text ([`detect`]). Detection is
 //!   conservative, to keep false links rare: a URL is `http(s)://` and what
 //!   follows up to a space, a quote or a bracket, less the punctuation that
@@ -31,7 +33,7 @@ pub(crate) use stretch::{find, At, Part};
 
 use std::ops::Range;
 
-use keepdeck_vt::{LineText, ShownRow};
+use keepdeck_vt::{Cell, LineText, ShownRow};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -86,7 +88,8 @@ pub const LONGEST: usize = 64 * 1024;
 /// The most bytes that tell where the cells of that text are.
 pub const MAPPED: usize = 64 * 1024;
 
-/// An address, or the text it would be in, past [`LONGEST`] or [`MAPPED`].
+/// An address, or the text it would be in, past [`LONGEST`] or [`MAPPED`]; or
+/// an address the cells were read without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TooLong;
 
@@ -194,13 +197,22 @@ pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
     lower.entry().filter(|_| lower.continues || upper.brims)
 }
 
+/// Where the hyperlink the program wrote on `cell` leads; none where there is
+/// no hyperlink. One the cell only says is there and one past [`LONGEST`] are
+/// the same: nothing more of them may be told.
+pub(crate) fn address(cell: &Cell) -> Option<Result<&str, TooLong>> {
+    cell.has_hyperlink().then(|| {
+        let told = cell.hyperlink().filter(|uri| uri.len() <= LONGEST);
+        told.ok_or(TooLong)
+    })
+}
+
 /// The hyperlink the program wrote on cell `cell` of the row's line, with an
 /// `http(s)` URI: the whole run of the row's cells written under it.
 pub(crate) fn hyperlink_at(row: &ShownRow<'_>, cell: u32) -> Result<Option<Found>, TooLong> {
     let mut written = written(row).into_iter();
     match written.find(|(cells, _)| cells.contains(&cell)) {
-        Some((_, uri)) if uri.len() > LONGEST => Err(TooLong),
-        Some((cells, uri)) => Ok(Some(hyperlink(row, cells, uri))),
+        Some((cells, address)) => Ok(Some(hyperlink(row, cells, address?))),
         None => Ok(None),
     }
 }
@@ -220,25 +232,29 @@ fn hyperlink(row: &ShownRow<'_>, cells: Range<u32>, uri: &str) -> Found {
     }
 }
 
-/// Each run's cells of the row's line, and its URI.
-fn written<'a>(row: &'a ShownRow<'_>) -> Vec<(Range<u32>, &'a str)> {
+/// Each run's cells of the row's line, and its address: one of a web page, or
+/// one that opens nothing.
+fn written<'a>(row: &'a ShownRow<'_>) -> Vec<(Range<u32>, Result<&'a str, TooLong>)> {
     let mut runs = Vec::new();
-    let mut open: Option<(u32, &str)> = None;
+    let mut open: Option<(u32, Result<&str, TooLong>)> = None;
     let cells = row.row.cells();
     // One past the last cell closes the run still open.
     for col in 0..=cells.len() {
-        let uri = match cells.get(col) {
+        let address = match cells.get(col) {
             // A wide character's spacer is its head's.
             Some(cell) if cell.flags().wide_char_spacer() => open.map(|(_, open)| open),
-            Some(cell) => cell.hyperlink().filter(|uri| web(uri)),
+            Some(cell) => match address(cell) {
+                Some(Ok(uri)) if !web(uri) => None,
+                address => address,
+            },
             None => None,
         };
         let col = row.start + col as u32;
-        if open.map(|(_, open)| open) != uri {
-            if let Some((start, uri)) = open.take() {
-                runs.push((start..col, uri));
+        if open.map(|(_, open)| open) != address {
+            if let Some((start, address)) = open.take() {
+                runs.push((start..col, address));
             }
-            open = uri.map(|uri| (col, uri));
+            open = address.map(|address| (col, address));
         }
     }
     runs

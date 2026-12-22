@@ -3,10 +3,14 @@
 
 use keepdeck_vt::{Cell, Row};
 
+use crate::domain::links::{address, TooLong};
+
 /// The print of a row's own cells, before anything is laid over them: their
 /// text, their widths and which of them a hyperlink is on, and its URI too
 /// where the row was read with it. The history's rows are painted from cells
-/// that only say there is one. Colours and styles are no part of it, and
+/// that only say there is one. A URI too long to open is told by that alone:
+/// a row may be read again without it, and it leads nowhere either way
+/// ([`address`]). Colours and styles are no part of it, and
 /// neither is whether a blank cell was printed or never written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowPrint {
@@ -31,7 +35,8 @@ impl RowPrint {
         sum(row, self.uris) == self.sum
     }
 
-    /// Whether a match says that its links lead where they did.
+    /// Whether a match says that its links lead where they did, those that
+    /// lead nowhere too.
     pub fn tells_uris(self) -> bool {
         self.uris
     }
@@ -43,10 +48,11 @@ const TAIL: u32 = 1 << 22;
 const LINKED: u32 = 1 << 23;
 const JOINED: u32 = 1 << 24;
 const URI: u32 = 1 << 25;
+const LONG: u32 = 1 << 26;
 
 /// The words of `row`'s cells summed in order: each cell's first code point
-/// with its width and its link, then those joined to it, then its URI when
-/// it is not the last one seen.
+/// with its width and its link, then those joined to it, then its URI, or that
+/// it opens nothing, when it is not the last one seen.
 fn sum(row: &Row, uris: bool) -> u64 {
     let mut sum = Sum::new();
     let mut last = None;
@@ -62,12 +68,13 @@ fn sum(row: &Row, uris: bool) -> u64 {
         for &joined in cell.joined() {
             sum.add(u32::from(joined) | JOINED);
         }
-        let uri = cell.hyperlink().filter(|_| uris);
-        if uri.is_some() && uri != last {
-            for byte in uri.unwrap_or_default().bytes() {
-                sum.add(u32::from(byte) | URI);
+        let address = address(cell).filter(|_| uris);
+        if let Some(leads) = address.filter(|_| address != last) {
+            match leads {
+                Ok(uri) => uri.bytes().for_each(|byte| sum.add(u32::from(byte) | URI)),
+                Err(TooLong) => sum.add(LONG),
             }
-            last = uri;
+            last = address;
         }
     }
     sum.0

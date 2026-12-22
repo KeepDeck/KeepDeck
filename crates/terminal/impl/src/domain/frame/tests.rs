@@ -8,6 +8,7 @@ use keepdeck_vt::{LineNo, RowId, ScrollExtent, Setup, VtEmulator};
 use super::contrast::readable;
 use super::*;
 use crate::domain::attempt::Attempt;
+use crate::domain::links::LONGEST;
 use crate::domain::scroll::{stops_after, Segment};
 use crate::domain::search::{Finding, Found, History, SearchOptions};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -899,6 +900,39 @@ fn curly_underline_reaches_frame() {
 /// `text` written under an OSC 8 link to `uri`, the link closed after it.
 fn linked(uri: &str, text: &str) -> String {
     format!("\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\")
+}
+
+#[test]
+fn a_print_tells_apart_the_addresses_that_open_and_no_others() {
+    // An address of `len` bytes that ends in `last`.
+    let sized = |len: usize, last: char| {
+        let width = len - 1;
+        format!("{:x<width$}{last}", "https://a.b/")
+    };
+    let live = |bytes: &str| screen(10, 2, bytes.as_bytes()).view().row(0).into_owned();
+    let under = |uri: &str| live(&linked(uri, "界b"));
+    // Painted from the history, whose cells only say that there is a link.
+    let em = screen(10, 1, (linked("https://a.b", "界b") + "\r\n").as_bytes());
+    let top = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let shown = em.view().display_rows(top, 1);
+    let untold = &*shown.rows[0].row;
+    let head = &untold.cells()[0];
+    assert!(head.has_hyperlink() && head.hyperlink().is_none());
+
+    let long = RowPrint::of(&under(&sized(LONGEST + 1, '1')));
+    assert!(long.tells_uris());
+    assert!(long.matches(&under(&sized(LONGEST + 1, '2'))), "as long");
+    assert!(long.matches(untold), "one not told");
+    assert!(!long.matches(&live("界b")), "no link");
+    assert!(!long.matches(&under(&sized(LONGEST, '1'))), "it opens");
+
+    let most = RowPrint::of(&under(&sized(LONGEST, '1')));
+    assert!(most.matches(&under(&sized(LONGEST, '1'))), "the same");
+    assert!(!most.matches(&under(&sized(LONGEST, '2'))), "another");
+    assert!(!most.matches(untold), "one not told");
 }
 
 #[test]

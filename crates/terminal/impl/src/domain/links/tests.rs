@@ -240,6 +240,36 @@ fn the_link_under_a_cell_is_exact_and_a_click_s_forgives_a_cell() {
     assert_eq!(on(1, 3, PAD), None);
 }
 
+#[test]
+fn a_link_with_an_address_too_long_opens_nothing_not_even_its_text() {
+    // The text is a link too, of 12 cells: its last character is wide.
+    let text = "https://a.界";
+    let web = |len: usize| format!("{:x<len$}", "https://x.dev/");
+    let file = |len: usize| format!("{:x<len$}", "file:///etc/");
+    let most = web(LONGEST);
+    let cases = [
+        (most.clone(), Some(most.as_str())),
+        (web(LONGEST + 1), None),
+        (file(20), Some(text)),
+        (file(LONGEST), Some(text)),
+        (file(LONGEST + 1), None),
+    ];
+    for (uri, opens) in cases {
+        let bytes = format!("\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\");
+        let mut em = screen(20, 2, bytes.as_bytes());
+        // On each of its cells, and a click a cell past them too.
+        let over = (0..12).map(|col| (col, 0));
+        for (col, pad) in over.chain((0..13).map(|col| (col, PAD))) {
+            let found = on_cell(&mut em, 0, col, pad).map(|found| found.link.target);
+            let (scheme, len) = (&uri[..5], uri.len());
+            assert!(
+                found.as_deref() == opens,
+                "{scheme} of {len} bytes, cell {col}, slack {pad}"
+            );
+        }
+    }
+}
+
 // ---- across a program's own wrap ----
 
 /// A path a program 10 wide wrapped itself with a hanging indent of two —
