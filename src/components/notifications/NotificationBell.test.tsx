@@ -146,7 +146,7 @@ describe("NotificationBell", () => {
       act(() => bellButton().click());
       const item = present(document.querySelector<HTMLElement>(".bell__item"), "the task's line");
       expect(item.querySelector(".bell__first")?.textContent).toBe("web, impl-1");
-      expect(item.querySelector(".bell__who")?.textContent).toBe(", impl-1");
+      expect(item.querySelector(".bell__who")?.textContent).toBe("impl-1");
       expect(item.querySelector(".bell__body")?.textContent).toBe("moved task-12 to Blocked · Draft");
       expect(item.querySelector(".bell__leading .status-ring")).not.toBeNull();
       expect(document.querySelector(".bell__list [title]")).toBeNull();

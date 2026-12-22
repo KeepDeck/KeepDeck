@@ -25,8 +25,10 @@
   /* Above every in-deck layer (the pane exit card sits at 11); below the
      resident plugin overlays (100). */
   z-index: 60;
-  width: 320px;
-  max-height: 420px;
+  /* The bar's buttons after the bell stand to its right: the window's width
+     less theirs is what there is. */
+  width: min(420px, calc(100vw - 240px));
+  max-height: min(560px, calc(100vh - 64px));
   display: flex;
   flex-direction: column;
   border-radius: var(--kd-radius-pop);
@@ -183,30 +185,27 @@
   display: contents;
 }
 
+/* Who did it goes under where it was when one line has no room for both. */
 .bell__first {
   display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
   min-width: 0;
 }
 
-/* Where it was gives way; who did it is whole, but for a name longer than
-   the line. */
 .bell__who {
-  flex: none;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--kd-font-small);
   line-height: 16px;
-  white-space: pre;
 }
 
+/* Clamped to two lines by .kd-two-lines. */
 .bell__item-title {
   min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--kd-font-small);
   line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bell__item--unread .bell__item-title,
@@ -218,14 +217,19 @@
   color: var(--kd-text-2);
 }
 
+/* Three lines at most; what is longer is whole in the row's tip. */
 .bell__body {
   grid-column: 2 / -1;
   grid-row: 2;
-  font-size: var(--kd-font-small);
-  color: var(--kd-text-3);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  font-size: var(--kd-font-small);
+  line-height: 16px;
+  color: var(--kd-text-3);
 }
 
 .bell__age {

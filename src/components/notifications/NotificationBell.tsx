@@ -149,7 +149,7 @@ export function NotificationBell({
                         <span className={`bell__dot bell__dot--${row.tone}`} />
                       </span>
                       <span className="bell__text">
-                        <span className="bell__item-title">{row.title}</span>
+                        <span className="bell__item-title kd-two-lines">{row.title}</span>
                         <span className="bell__body">
                           <span
                             className={`bell__reason bell__reason--${row.tone}`}
@@ -220,7 +220,7 @@ export function NotificationBell({
                         </span>
                         <span className="bell__text">
                           <span className="bell__first">
-                            <span className="bell__item-title">{first.text}</span>
+                            <span className="bell__item-title kd-two-lines">{first.text}</span>
                             {first.who !== null && <span className="bell__who">{first.who}</span>}
                           </span>
                           {second && (

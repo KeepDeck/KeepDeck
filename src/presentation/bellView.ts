@@ -26,9 +26,10 @@ export interface BellRow {
   unread: boolean;
   /** Null for routine news with nothing to show. */
   sign: BellSign | null;
-  /** `text` shortens when there is no room, `who` never does. */
+  /** Two pieces, `who` on a line of its own when one has no room for both. */
   first: { text: string; who: string | null };
-  /** `what` is what happened; `text` follows it. */
+  /** `what` is what happened; `text` follows it. Shortened past three
+   * lines. */
   second: { what: string | null; text: string } | null;
   age: string;
   /** Line by line, nothing shortened. */
@@ -48,7 +49,7 @@ export function bellRow(notification: Notification, places: BellPlaces, now: num
   const place = [elsewhere, task.team].filter((part) => part !== null).join(" · ");
   return {
     ...shared,
-    first: { text: place, who: place === "" ? task.who : `, ${task.who}` },
+    first: { text: place === "" ? "" : `${place}, `, who: task.who },
     second: { what: task.what, text: ` · ${task.title}` },
     tip: [[...(workspace === undefined ? [] : [workspace.name]), whereAndWho(task)].join(" · "), task.what, task.title, ago],
   };

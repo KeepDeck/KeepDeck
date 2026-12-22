@@ -16,7 +16,7 @@ const ofTask = (task: Partial<TaskLine> = {}, over: Partial<Notification> = {}, 
 describe("a line of the bell", () => {
   it("about a task says its team and who, then what and the title, with the status it came to", () => {
     const row = bellRow(ofTask(), places, NOW);
-    expect(row.first).toEqual({ text: "web", who: ", impl-1" });
+    expect(row.first).toEqual({ text: "web, ", who: "impl-1" });
     expect(row.second).toEqual({ what: "moved task-12 to Blocked", text: " · Draft" });
     expect(row.sign).toMatchObject({ kind: "ring", ring: { barred: true, decorative: true } });
     // The tip has all of it whole, and the workspace always.
@@ -24,10 +24,10 @@ describe("a line of the bell", () => {
   });
 
   it("names the workspace only when it is not the one on screen, and not one that is gone", () => {
-    expect(bellRow(ofTask({}, {}, site), places, NOW).first).toEqual({ text: "Site · web", who: ", impl-1" });
+    expect(bellRow(ofTask({}, {}, site), places, NOW).first).toEqual({ text: "Site · web, ", who: "impl-1" });
     // The same id, another lifetime.
     const gone = bellRow(ofTask({}, {}, { ...site, instance: createWorkspaceInstance() }), places, NOW);
-    expect(gone.first.text).toBe("web");
+    expect(gone.first.text).toBe("web, ");
     expect(gone.tip[0]).toBe("web, impl-1");
   });
 
