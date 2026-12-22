@@ -888,6 +888,24 @@ describe("VirtualList as a grouped list", () => {
       expect(top("g9r0") + list().scrollTop).toBe(100 * H);
     });
 
+    it("keeps the element of a row that stays, and so the focus on it, as a group opens and as it shuts", async () => {
+      const open = new Set<number>();
+      render(grouped(30, shut), shut);
+      await scrollTo(95 * H);
+      const itemOf = (key: string) => [...host.querySelectorAll<HTMLElement>("[data-index]")].find((el) => el.textContent === key);
+      const head = present(itemOf("head:9"), "the heading folded");
+      head.tabIndex = 0;
+      head.focus();
+      for (const [list, token] of [[grouped(30), open], [grouped(30, shut), shut]] as const) {
+        render(list, token);
+        expect(box()).not.toBeNull();
+        expect([itemOf("head:9") === head, document.activeElement === head]).toEqual([true, true]);
+        await frames(300);
+        expect(box()).toBeNull();
+        expect([itemOf("head:9") === head, document.activeElement === head]).toEqual([true, true]);
+      }
+    });
+
     it("rolls a shut group up into its heading, its rows drawn as ghosts until it is done", async () => {
       const open = new Set<number>();
       render(grouped(30), open);

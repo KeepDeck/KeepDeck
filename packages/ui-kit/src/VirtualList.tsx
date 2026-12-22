@@ -252,16 +252,18 @@ export function VirtualList<T>({
         }}
         {...(spacerIsList ? named : {})}
       >
+        {/* One list of keyed items, in a fold as out of it: a row that stays is
+            the same element, and the focus on it stays too. */}
         {frame ? (
-          <>
-            {frame.rows
+          [
+            ...frame.rows
               .filter((row) => row.box === null)
               .map((row) => (
                 <Item key={row.key} ref={rowWindow.measure} data-index={row.index} className={item?.className} style={placed(row.top)}>
                   <RowContent item={items[row.index]} index={row.index} render={render} />
                 </Item>
-              ))}
-            {frame.boxes.map((box) => (
+              )),
+            ...frame.boxes.map((box) => (
               // One clipping box per place the rows changed: the group
               // unrolls from under its heading, or rolls up into it. CLIP,
               // not hidden: a hidden box is a scroll container, and takes
@@ -288,8 +290,8 @@ export function VirtualList<T>({
                     );
                   })}
               </div>
-            ))}
-          </>
+            )),
+          ]
         ) : (
           rowWindow.items.map((slot) => (
             <Item key={slot.key} ref={rowWindow.measure} data-index={slot.index} className={item?.className} style={placed(slot.start)}>
