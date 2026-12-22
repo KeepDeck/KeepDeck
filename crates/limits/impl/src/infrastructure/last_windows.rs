@@ -327,6 +327,25 @@ mod tests {
     }
 
     #[test]
+    fn what_does_not_read_in_a_window_or_beside_it_leaves_the_window() {
+        let account = |extra: &str| {
+            let windows = r#"[{"usedPct":120,"windowMinutes":300,"parts":[{"name":"good","usedPct":3},{"name":"bad"},{"usedPct":4}]}]"#;
+            read(&format!(r#"{{"accounts":{{"a":{{"kind":"reported","reportedAt":900,"windows":{windows},"extraUsage":{extra}}}}}}}"#))
+        };
+        let whole = Extra { currency: "USD".into(), used_this_month: 1.5, monthly_cap: None, balance: None, read_at: 900 };
+        for (extra, expected) in [
+            (r#"{"currency":"USD","usedThisMonth":1.5,"monthlyCap":null}"#, Some(whole)),
+            (r#"{"currency":"","usedThisMonth":1.5,"monthlyCap":null}"#, None),
+            (r#"{"currency":"USD","usedThisMonth":1.5}"#, None),
+        ] {
+            let parts = vec![Part { name: "good".into(), used_pct: 3.0 }];
+            let windows = vec![AccountWindow { parts, ..window(100.0, 18_000_000) }];
+            let account_of = Account::Reported { windows, extra: expected, at: 900, pane: None };
+            assert_eq!(account(extra), Accounts::from([("a".into(), Known { account: account_of, stated_at: Some(900) })]), "{extra}");
+        }
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_is_not_taken_for_an_empty_one() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join(LAST_FILE)).unwrap();

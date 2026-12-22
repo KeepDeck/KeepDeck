@@ -142,15 +142,15 @@ describe("Providers", () => {
   });
 
   it("draws no usage bars — the user wants none on Limits — and so no note about them", () => {
-    const chartOver = (events: UsageRow[]) => {
+    const drawnOver = (events: UsageRow[]) => {
       render([agentLimits("codex", [{ ...WEEK, usedPct: 20 }], REPORTED)], events);
-      return present(host.querySelector(".stats__limits-chart"), "the chart");
+      return host.innerHTML;
     };
-    const unused = chartOver([]).outerHTML;
-    const chart = chartOver([usageEvent({ occurredAt: NOW - DAY }), usageEvent()]);
-    // Whatever a bar were called, the chart is the same without any usage,
-    // and holds lines alone.
-    expect(chart.outerHTML).toBe(unused);
+    // Whatever a bar were called, and wherever on the tab it stood, the tab
+    // is the same without any usage; and its chart holds lines alone.
+    const unused = drawnOver([]);
+    expect(drawnOver([usageEvent({ occurredAt: NOW - DAY }), usageEvent()])).toBe(unused);
+    const chart = present(host.querySelector(".stats__limits-chart"), "the chart");
     expect(new Set([...present(chart.querySelector("svg"), "the drawing").children].map((mark) => mark.tagName.toLowerCase()))).toEqual(
       new Set(["line", "polyline"]),
     );
