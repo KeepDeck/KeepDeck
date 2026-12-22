@@ -15,22 +15,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use super::super::pause::{pause, LONGEST};
+
 /// Between two reads, and how long an answer counts as fresh.
-const PACE: Duration = Duration::from_secs(60);
+const PACE: Duration = LONGEST;
 
 /// Longer than any read may take by its own bounds: 10 s for a plugin's
 /// request, about 21 s for one that must start its helper first.
 const DEADLINE: Duration = Duration::from_secs(45);
-
-/// After the `failed`-th failure in a row.
-fn pause(failed: u32) -> Duration {
-    match failed {
-        0 | 1 => Duration::from_secs(5),
-        2 => Duration::from_secs(15),
-        3 => Duration::from_secs(30),
-        _ => PACE,
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {

@@ -225,3 +225,30 @@ fn what_ends_after_its_attempt_is_over_changes_nothing() {
     kept.time_over(first);
     assert_eq!(kept, now);
 }
+
+#[test]
+fn a_read_whose_pause_ends_as_a_write_starts_waits_for_it() {
+    let mut kept = Kept::default();
+    load(&mut kept, None);
+    let (pause, _) = kept.times()[0];
+    kept.take(vec![line(10, 2.0)], NOW);
+    kept.time_over(pause);
+    assert_eq!(asked(&kept), append(vec![line(10, 2.0)]));
+    land(&mut kept, true);
+    wait(&mut kept);
+    assert_eq!(asked(&kept), Some(Ask::Load));
+}
+
+#[test]
+fn old_lines_that_gather_in_a_long_run_leave_the_journal_too() {
+    for (count, leaves) in [(OLD_LINES, true), (OLD_LINES - 1, false)] {
+        let mut kept = begun((0..count as i64).map(|ago| line(300 - ago, ago as f64 / 10.0)).collect());
+        assert_eq!(asked(&kept), None);
+        let later = NOW + OLD * MINUTE;
+        let read = Read { at: later, ..line(0, 50.0).read };
+        let portion = kept.take(vec![Line { read, ..line(0, 50.0) }], later).unwrap();
+        kept.settled(portion.number);
+        land(&mut kept, true);
+        assert_eq!(asked(&kept), leaves.then_some(Ask::Copy), "{count}");
+    }
+}

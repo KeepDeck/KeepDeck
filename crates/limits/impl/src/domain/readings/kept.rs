@@ -20,6 +20,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use super::super::pause::pause;
 use super::super::reading::LimitWindow;
 use super::super::series::{alive, prune, worth_keeping, Read};
 use super::super::slots;
@@ -43,15 +44,6 @@ pub struct Journal {
 
 /// How many old lines may gather in the journal before it is written anew.
 const OLD_LINES: usize = 256;
-
-fn pause(tries: u32) -> Duration {
-    Duration::from_secs(match tries {
-        0 | 1 => 5,
-        2 => 15,
-        3 => 30,
-        _ => 60,
-    })
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Filed {

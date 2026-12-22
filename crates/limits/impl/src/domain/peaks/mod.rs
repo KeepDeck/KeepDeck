@@ -23,26 +23,16 @@
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
+use super::pause::pause;
 use super::port::{Contents, Line};
 use super::reading::{Day, LimitWindow, Peak, Reading};
 
 /// How far ahead of the clock a reading may be stamped and still be
 /// believed: beyond it, the stamp is wrong and so is the day.
 const AHEAD_MS: i64 = 60_000;
-
-/// How long to wait after the `tries`-th failure in a row.
-fn pause(tries: u32) -> Duration {
-    Duration::from_secs(match tries {
-        0 | 1 => 5,
-        2 => 15,
-        3 => 30,
-        _ => 60,
-    })
-}
 
 /// A caller waiting for its readings to be taken in, by a number of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

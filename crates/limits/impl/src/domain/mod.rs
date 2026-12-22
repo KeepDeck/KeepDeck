@@ -13,6 +13,7 @@
 //! - [`forecast`] — whether it lasts until its reset;
 //! - [`judgement`] — what is said of every known limit at one instant;
 //! - [`alarms`] — the machine that tells of a limit about to run out;
+//! - [`pause`] — how long to wait before a failed step is tried again;
 //! - [`port`] — what the limits need from the world.
 
 pub mod account;
@@ -20,6 +21,7 @@ pub mod activity;
 pub mod alarms;
 pub mod forecast;
 pub mod judgement;
+pub mod pause;
 pub mod peaks;
 pub mod port;
 pub mod reading;
