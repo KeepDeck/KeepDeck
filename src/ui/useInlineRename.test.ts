@@ -70,12 +70,20 @@ describe("useInlineRename", () => {
     const elsewhere = document.body.appendChild(document.createElement("textarea"));
     elsewhere.focus();
     act(() => api.start("ws-1", "old"));
-    expect(api.takesFocus).toBe(true);
+    expect(api.focus).toBeGreaterThan(0);
     act(() => api.start("ws-1", "too long", "old"));
-    expect(api.takesFocus).toBe(false);
+    expect(api.focus).toBe(0);
     elsewhere.blur();
     act(() => api.start("ws-1", "too long", "old"));
-    expect(api.takesFocus).toBe(true);
+    expect(api.focus).toBeGreaterThan(0);
+  });
+
+  it("asked for again while it is open, it takes the keyboard and keeps what is typed", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    const before = api.focus;
+    act(() => api.start("ws-1", "old"));
+    expect(api.inputProps.value).toBe("too long");
+    expect(api.focus).toBeGreaterThan(before);
   });
 
   it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {

@@ -11,12 +11,14 @@ export interface InlineRename {
   /** The subject being edited, or null when the widget shows plain text. */
   editing: string | null;
   /** Enter edit mode on `key`, seeding the draft with the current name — or
-   * with a name typed for it before and refused, `from` the one it had. */
+   * with a name typed for it before and refused, `from` the one it had.
+   * Asked of the subject already under edit, its field takes the keyboard
+   * and keeps what is typed. */
   start(key: string, current: string, from?: string): void;
-  /** Whether the field takes the keyboard as it opens: always, but for one
-   * opened again by a refusal that came after the person went on to type
-   * elsewhere. */
-  takesFocus: boolean;
+  /** Another number each time the field is to take the keyboard: as it opens,
+   * and when it is asked for again. 0 for one opened again by a refusal that
+   * came after the person went on to type elsewhere. */
+  focus: number;
   /** The editable input's behavior: controlled value, blur/Enter commit,
    * Escape cancels without committing. Blur needs the node so it can tell a
    * user leaving the field from a modal layer taking the keyboard. */
@@ -69,7 +71,7 @@ export function useInlineRename(
   const [from, setFrom] = useState("");
   /** The name the field was opened again on, refused; null for a new edit. */
   const [refused, setRefused] = useState<string | null>(null);
-  const [takesFocus, setTakesFocus] = useState(true);
+  const [focus, setFocus] = useState(0);
 
   // A surface that may no longer hold the keyboard must not be left with an
   // edit in flight. A modal layer blurs the field itself, but a covering dock
@@ -88,12 +90,14 @@ export function useInlineRename(
 
   return {
     editing,
-    takesFocus,
+    focus,
     start(key, current, from) {
+      const takes = from === undefined || !isTypingTarget(document.activeElement);
+      setFocus((last) => (takes ? last + 1 : 0));
+      if (editing === key && from === undefined) return;
       setDraft(current);
       setFrom(from ?? current);
       setRefused(from === undefined ? null : current);
-      setTakesFocus(from === undefined || !isTypingTarget(document.activeElement));
       setEditing(key);
     },
     inputProps: {
