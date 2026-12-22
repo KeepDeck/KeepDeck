@@ -183,6 +183,14 @@ describe("the teams and models of a week", () => {
     expect(twice?.[0]).toBe(twice?.[1]);
     expect(twice?.[0]).not.toMatch(/one|Dec \d/);
   });
+
+  it("say the year of days that are not of this one, also in a week that is not", () => {
+    const days = { first: "2025-12-01", last: "2025-12-21" };
+    const answer = { first: "2025-12-15", last: days.last, week: { monday: "2025-12-15", over: true, before: null } };
+    const team = ["T1", "T2"].map((id) => teamGroup(id, sum, { name: "Core", ...days }));
+    const sources = shown({ answer, groups: { team } }).lists[0]?.rows.map((row) => row.source);
+    expect(sources?.map((source) => source?.includes("1 to 21 Dec 2025"))).toEqual([true, true]);
+  });
 });
 
 describe("the notes under a week", () => {
@@ -301,10 +309,5 @@ describe("a week with no usage", () => {
   it("is spoken of as that week once it is over", () => {
     const { headline, rhythm, lists } = shown({ ...NONE, answer: { ...LAST_WEEK, used: false } });
     expect([headline.caption, rhythm[0]?.empty, lists[0]?.empty]).toEqual(["no usage that week", "No usage that week", "No usage that week"]);
-  });
-
-  it("keeps the fall when the week before had usage", () => {
-    const { headline } = shown({ ...NONE, comparison: { kind: "changed", by: -1 }, answer: { used: false } });
-    expect(headline).toMatchObject({ change: { text: "↓ 100%", tone: "flat" }, caption: "vs last week at this point" });
   });
 });

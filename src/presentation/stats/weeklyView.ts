@@ -141,7 +141,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
       { title: "By day", bars: bars(rhythm.found.weekdays, (i) => DAYS[i] ?? "", measure), labelled: true, empty: undrawn },
       { title: "By hour, local time", bars: bars(rhythm.found.hours, (i) => `${i}:00`, measure), labelled: false, empty: undrawn },
     ],
-    lists: [list("Teams", teams, deck, last, noUsage), list("Models", models, deck, last, noUsage)],
+    lists: [list("Teams", teams, deck, calendar.last, noUsage), list("Models", models, deck, calendar.last, noUsage)],
     notes: [measureNote(sum, measure, { cacheReads: true }), ...(teams.found.someInferred ? [TEAM_NOTE] : [])],
   };
 }
@@ -230,6 +230,7 @@ const CALENDAR_CAPTIONS: Record<UsageMeasure, string> = {
 };
 
 /** The first groups, by the names Breakdown gives them, and the rest as one.
+ * `today` is the calendar's, not the last day of a week that is over.
  * No session stands in these lists, so no agent is needed to name one. */
 function list(title: string, { found, question: { measure } }: Answered<"groups">, deck: readonly DeckWorkspace[], today: string, empty: string | null): WeeklyView["lists"][number] {
   const groups = shortList(found);

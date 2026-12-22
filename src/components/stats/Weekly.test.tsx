@@ -156,7 +156,7 @@ describe("Weekly", () => {
       limitsPeaks.mockResolvedValue(peaksOf(40, [{ agent: "kimi", windowMinutes: 10_080, coveredSince: NOW - DAY }]));
       await render(LAST);
       expect(card().lastElementChild?.className).toBe("stats__top-empty");
-      expect(card().lastElementChild?.textContent).toMatch(/^Not recorded yet that week: kimi week \(from Nov \d+\)\.$/);
+      expect(card().lastElementChild?.textContent).toMatch(/^Not recorded yet that week: kimi week \(from Dec 21\)\.$/);
     });
   });
 });
