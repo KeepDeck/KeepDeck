@@ -1050,6 +1050,10 @@ mod tests {
         "TasksState",
         // `let roles = … roles::RolesState::start() …; app.manage(roles);`
         "RolesState",
+        // `let limits = … limits::LimitsState::start() …; app.manage(limits);`
+        "LimitsState",
+        // `let usage = … usage::UsageState::start(prices) …; app.manage(usage);`
+        "UsageState",
         // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
         "Arrangement",
         // `window_frame::start(app, …)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, …)`
