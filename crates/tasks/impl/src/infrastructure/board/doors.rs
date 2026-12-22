@@ -18,7 +18,7 @@ use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
 use crate::domain::matches::{matches, FoundText, Marked, Matches};
 use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
-use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
+use crate::domain::read::{self, Brief, Candidates, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
 use crate::infrastructure::store::{MarkedText, Store, StoreError};
 
 /// How many times more hits a search asks the store for than it keeps —
@@ -192,7 +192,7 @@ pub enum PageAnswer {
     /// Boxed: many times the size of the others.
     Details { task: Box<TaskDetails> },
     Links { links: Links },
-    Candidates { candidates: Vec<String> },
+    Candidates { candidates: Candidates },
     Plan { plan: Plan },
     Mentions { mentions: Vec<Mention> },
 }

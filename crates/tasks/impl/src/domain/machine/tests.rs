@@ -274,7 +274,7 @@ fn an_ask_the_board_does_not_take_is_refused_with_its_code_and_changes_nothing()
 #[test]
 fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     let state = ready(board(vec![task("task-1")], vec![]));
-    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into() };
+    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into(), blocks: None };
     let (made, _) = step(&state, ask(1, lead(), create));
     assert_eq!(held(&made).data.find("task-2").map(|task| task.uid.as_str()), Some("uid-new"));
     let (copied, _) = step(&made, ask(2, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
@@ -292,6 +292,55 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     );
 }
 
+/// A new task that the task `waiting` is to wait on.
+fn blocker_for(waiting: &str) -> Op {
+    let new = NewTask { team_id: Some("team-1".into()), title: "first this".into(), ..NewTask::default() };
+    Op::Create { task: new, uid: "uid-new".into(), blocks: Some(waiting.into()) }
+}
+
+#[test]
+fn a_task_is_made_with_the_one_that_waits_on_it_or_not_at_all() {
+    let state = ready(board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]));
+    let (made, _) = step(&state, ask(1, lead(), blocker_for("task-1")));
+    let data = &held(&made).data;
+    let waiting = data.find("task-1").unwrap();
+    assert_eq!(data.blockers_of(waiting).iter().map(|blocker| blocker.id.as_str()).collect::<Vec<_>>(), ["task-3"]);
+    let touched = &held(&made).waiting[0].tasks;
+    assert_eq!(touched.iter().map(|touched| touched.task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the one made, then the one that waits");
+    assert_eq!(flight(&made).change.tasks.len(), 2, "one write of both");
+    // Each refusal is the link's own, and leaves no task behind.
+    let refusal = |op: Op, actor: Actor| {
+        let (after, effects) = step(&state, ask(2, actor, op));
+        assert_eq!(held(&after).data, held(&state).data);
+        refused(&effects, 2)
+    };
+    assert_eq!(refusal(blocker_for("task-9"), lead()), Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }));
+    assert_eq!(refusal(blocker_for("task-2"), Actor::User), Refusal::Task(TaskRefusal::CrossTeamBlocker { ids: vec!["task-3".into()] }));
+}
+
+#[test]
+fn the_task_that_is_to_wait_is_followed_by_its_uid_and_gone_it_takes_the_new_one_with_it() {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let (state, _) = step(&state, ask(1, lead(), blocker_for("task-1")));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Another task stands under its key now.
+    let moved = board(vec![Task { uid: "uid-other".into(), ..task("task-1") }, Task { uid: "uid-task-1".into(), ..task("task-2") }], vec![]);
+    let (again, _) = reread(&state, read_back(moved, "elsewhere"));
+    let data = &held(&again).data;
+    let new = data.by_uid("uid-new").expect("made");
+    assert_eq!(data.unblocks(new).iter().map(|task| task.uid.as_str()).collect::<Vec<_>>(), ["uid-task-1"]);
+    let gone = board(vec![Task { uid: "uid-other".into(), ..task("task-1") }], vec![]);
+    let (again, effects) = reread(&state, read_back(gone, "elsewhere"));
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() }));
+    assert!(held(&again).data.by_uid("uid-new").is_none());
+}
+
+#[test]
+fn a_create_asked_as_before_links_nothing() {
+    let old = serde_json::json!({ "kind": "create", "task": { "title": "new" }, "uid": "uid-new" });
+    assert!(matches!(serde_json::from_value(old).unwrap(), Op::Create { blocks: None, .. }));
+}
+
 #[test]
 fn each_task_an_intent_touched_says_who_held_it_before() {
     let held_task = Task { assignee: Some("impl-1".into()), ..task("task-1") };
@@ -304,7 +353,7 @@ fn each_task_an_intent_touched_says_who_held_it_before() {
     assert_eq!(held(&moved).waiting[0].tasks[0].task.assignee, None);
     assert_eq!(holders(&moved, 0), [Some("impl-1".to_string())]);
     // A task made, and its copy, were held by nobody; the source still is.
-    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into() };
+    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into(), blocks: None };
     let (made, _) = step(&state, ask(2, lead(), create));
     assert_eq!(holders(&made, 0), [None]);
     let (copied, _) = step(&state, ask(3, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
@@ -371,7 +420,7 @@ fn a_taken_intent_freezes_a_write_of_the_change_from_the_confirmed_board() {
 #[test]
 fn a_board_the_store_holds_no_row_of_is_named_by_its_first_write_and_known_by_that_name_after() {
     let (state, _) = step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing });
-    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "first".into(), ..NewTask::default() }, uid: "uid-a".into() }));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "first".into(), ..NewTask::default() }, uid: "uid-a".into(), blocks: None }));
     let first = flight(&state).clone();
     assert_eq!((first.board.as_str(), first.expected_rev), ("run-1/ws-1/1/1", 0), "a new board, named once");
     // Sent again after a lost outcome: the same board, the same bytes.
@@ -1035,7 +1084,7 @@ fn a_retiring_board_still_reads_a_held_write_s_receipt_again() {
 #[test]
 fn an_intent_decided_again_follows_the_task_it_named_by_its_uid() {
     let state = ready(board(vec![], vec![]));
-    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "mine".into(), ..NewTask::default() }, uid: "uid-a".into() };
+    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "mine".into(), ..NewTask::default() }, uid: "uid-a".into(), blocks: None };
     let (state, _) = step(&state, ask(1, lead(), create));
     let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
@@ -1122,7 +1171,7 @@ fn what_an_intent_asked_for_is_said_in_a_word() {
     let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
     let ops = [
         change("task-1", vec![TaskChange::Comment { body: "Seen.".into() }]),
-        Op::Create { task: NewTask::default(), uid: "uid-new".into() },
+        Op::Create { task: NewTask::default(), uid: "uid-new".into(), blocks: None },
         Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() },
         Op::Transfer { id: "task-1".into(), teams },
     ];
@@ -1133,7 +1182,7 @@ fn what_an_intent_asked_for_is_said_in_a_word() {
 fn a_change_withdrawn_names_the_tasks_its_caller_heard_it_touched() {
     let state = ready(board(vec![task("task-1")], vec![]));
     let new = NewTask { team_id: Some("team-1".into()), title: "new".into(), blocked_by: Some(vec!["task-1".into()]), ..NewTask::default() };
-    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: new, uid: "uid-new".into() }));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: new, uid: "uid-new".into(), blocks: None }));
     // Another's write took the next key: decided again while its caller
     // still waits, the task made is task-3.
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
@@ -1174,9 +1223,9 @@ fn every_caller_behind_a_write_stuck_without_an_outcome_hears_so_and_what_it_ask
 fn an_epic_and_a_blocker_an_intent_named_are_followed_by_their_uids_too() {
     let made = |title: &str| NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() };
     let state = ready(board(vec![], vec![]));
-    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { kind: Some("epic".into()), ..made("epic") }, uid: "uid-a".into() }));
-    let (state, _) = step(&state, ask(2, lead(), Op::Create { task: NewTask { parent: Some("task-1".into()), ..made("child") }, uid: "uid-c".into() }));
-    let (state, _) = step(&state, ask(3, lead(), Op::Create { task: NewTask { blocked_by: Some(vec!["task-2".into()]), ..made("after") }, uid: "uid-d".into() }));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { kind: Some("epic".into()), ..made("epic") }, uid: "uid-a".into(), blocks: None }));
+    let (state, _) = step(&state, ask(2, lead(), Op::Create { task: NewTask { parent: Some("task-1".into()), ..made("child") }, uid: "uid-c".into(), blocks: None }));
+    let (state, _) = step(&state, ask(3, lead(), Op::Create { task: NewTask { blocked_by: Some(vec!["task-2".into()]), ..made("after") }, uid: "uid-d".into(), blocks: None }));
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
     // Other writes made task-1 and task-2 meanwhile: other tasks.
     let theirs = board(vec![Task { uid: "uid-b".into(), ..epic("task-1") }, Task { uid: "uid-x".into(), ..task("task-2") }], vec![]);

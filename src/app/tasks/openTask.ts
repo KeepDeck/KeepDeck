@@ -200,7 +200,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
           const was = offered.get(name);
           if (was && !before(was.life, was.version, answered.life, answered.version)) return;
           offered.set(name, { life: answered.life, version: answered.version });
-          candidates = { ...candidates, [name]: answered.answer.candidates };
+          candidates = { ...candidates, [name]: answered.answer.candidates.offered };
           changed();
         },
         (error: unknown) => {

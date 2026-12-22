@@ -24,7 +24,14 @@ use crate::domain::transfer::{transfer_task, TransferTeams};
 pub enum Op {
     /// Changes to the task `id`, each on the board the one before it left.
     Change { id: String, changes: Vec<TaskChange> },
-    Create { task: NewTask, uid: String },
+    /// A task made, and with `blocks` the task that is to wait on it: both
+    /// written, or neither.
+    Create {
+        task: NewTask,
+        uid: String,
+        #[ts(optional)]
+        blocks: Option<String>,
+    },
     Duplicate { id: String, uid: String },
     Transfer { id: String, teams: TransferTeams },
 }
@@ -218,7 +225,7 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
             }
             Op::Change { id: map(id, Role::Task)?, changes: mapped }
         }
-        Op::Create { task, uid } => {
+        Op::Create { task, uid, blocks } => {
             let blocked_by = match &task.blocked_by {
                 Some(ids) => Some(keys(ids, Role::Blocker, map)?),
                 None => None,
@@ -227,7 +234,11 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
                 Some(epic) => Some(map(epic, Role::Epic)?),
                 None => None,
             };
-            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone() }
+            let blocks = match blocks {
+                Some(waiting) => Some(map(waiting, Role::Task)?),
+                None => None,
+            };
+            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone(), blocks }
         }
         Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
         Op::Transfer { id, teams } => Op::Transfer { id: map(id, Role::Task)?, teams: teams.clone() },
@@ -295,9 +306,16 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             }
             Ok(decided(board, next, vec![task], Vec::new()))
         }
-        Op::Create { task, uid } => {
+        Op::Create { task, uid, blocks } => {
+            let waiting = blocks.as_deref().map(found).transpose()?;
             let made = create_task(&mut next, task, actor, ctx, uid)?;
-            Ok(decided(board, next, vec![made], Vec::new()))
+            let mut touched = vec![Arc::clone(&made)];
+            if let Some(waiting) = waiting {
+                // The change that links two tasks already there, asked after
+                // the create: the links the new one came with are seen.
+                touched.push(transition(&mut next, &waiting, &TaskChange::AddBlocker { id: made.id.clone() }, actor, ctx)?);
+            }
+            Ok(decided(board, next, touched, Vec::new()))
         }
         Op::Duplicate { id, uid } => {
             let source = found(id)?;

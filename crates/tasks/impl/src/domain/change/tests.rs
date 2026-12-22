@@ -752,13 +752,13 @@ fn no_loop_forms_between_an_epic_and_its_work_however_far() {
     for blocker in ["task-1", "task-3"] {
         assert_eq!(apply(&mut b.clone(), "task-2", TaskChange::AddBlocker { id: blocker.into() }, &lead()), Err(TaskRefusal::CyclicBlocker { ids: ids(&[blocker]) }));
     }
-    assert_eq!(keys(&blocker_candidates(&b, b.find("task-2").unwrap(), BlockerSide::BlockedBy)), ["task-4"]);
+    assert_eq!(keys(&blocker_candidates(&b, b.find("task-2").unwrap(), BlockerSide::BlockedBy).taken), ["task-4"]);
     // The other way: a task the epic already waits on goes under it in no way.
     assert_eq!(
         apply(&mut b.clone(), "task-3", TaskChange::Parent { to: Some("task-1".into()) }, &lead()),
         Err(TaskRefusal::CyclicEpic { id: "task-1".into(), ids: ids(&["task-3"]) })
     );
-    assert_eq!(keys(&epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap()))), ["task-4"], "nor under one that closes before it");
+    assert_eq!(keys(&epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap())).taken), ["task-4"], "nor under one that closes before it");
     assert!(apply(&mut b.clone(), "task-4", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).is_ok());
 }
 

@@ -1754,7 +1754,7 @@ describe("TasksDialog", () => {
             read.kind === "links"
               ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
               : read.kind === "candidates"
-                ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: id === "task-9" ? ["task-2"] : [] } })
+                ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: { offered: id === "task-9" ? ["task-2"] : [], refused: [] } } })
                 : exampleDetails(rig.feed, ws, id),
         });
         await shown(shownAt(4, 27), rig);
@@ -2919,7 +2919,7 @@ describe("TasksDialog", () => {
         read.kind === "links"
           ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
+            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on("task-5");
@@ -3167,7 +3167,7 @@ describe("TasksDialog", () => {
         read.kind === "links"
           ? Promise.resolve({ life, version, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [], admitsTask: true } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: [] } })
+            ? Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: { offered: [], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on(open);
@@ -3191,7 +3191,7 @@ describe("TasksDialog", () => {
         read.kind === "links"
           ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
+            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on("task-5");

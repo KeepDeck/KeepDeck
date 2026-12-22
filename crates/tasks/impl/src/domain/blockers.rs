@@ -11,6 +11,7 @@ use ts_rs::TS;
 use super::board::{keys, Board};
 use super::family::{parent_problem, Joining};
 use super::model::{Task, TaskStatus};
+use super::offer::Offer;
 use super::refusal::TaskRefusal;
 
 /// Why one task cannot be a blocker.
@@ -24,6 +25,21 @@ enum Fault {
     /// It already waits on the waiting task: the link would close a loop, a
     /// deadlock the board would never surface but as "nothing is issuable".
     Cyclic,
+}
+
+impl Fault {
+    /// Every fault, in the order they are named in.
+    const ALL: [Fault; 4] = [Fault::Itself, Fault::Unknown, Fault::Foreign, Fault::Cyclic];
+
+    /// The refusal of the blockers `ids`, each at this fault.
+    fn refusal(self, ids: Vec<String>) -> TaskRefusal {
+        match self {
+            Fault::Itself => TaskRefusal::SelfBlocker,
+            Fault::Unknown => TaskRefusal::UnknownBlocker { ids },
+            Fault::Foreign => TaskRefusal::CrossTeamBlocker { ids },
+            Fault::Cyclic => TaskRefusal::CyclicBlocker { ids },
+        }
+    }
 }
 
 /// What is wrong with `id` as a blocker of `waiting` (none for a task being
@@ -49,22 +65,8 @@ pub fn validate_blockers(board: &Board, task: Option<&Task>, team_id: &str, ids:
     let waits = |uid: &str| waiters.as_ref().is_some_and(|waiters| waiters.contains(uid));
     let faults: Vec<(&String, Option<Fault>)> = ids.iter().map(|id| (id, fault(board, task, team_id, id, waits))).collect();
     let of = |kind: Fault| -> Vec<String> { faults.iter().filter(|(_, found)| *found == Some(kind)).map(|(id, _)| (*id).clone()).collect() };
-    if !of(Fault::Itself).is_empty() {
-        return Err(TaskRefusal::SelfBlocker);
-    }
-    let unknown = of(Fault::Unknown);
-    if !unknown.is_empty() {
-        return Err(TaskRefusal::UnknownBlocker { ids: unknown });
-    }
-    let foreign = of(Fault::Foreign);
-    if !foreign.is_empty() {
-        return Err(TaskRefusal::CrossTeamBlocker { ids: foreign });
-    }
-    let cyclic = of(Fault::Cyclic);
-    if !cyclic.is_empty() {
-        return Err(TaskRefusal::CyclicBlocker { ids: cyclic });
-    }
-    Ok(())
+    let first = Fault::ALL.into_iter().map(|kind| (kind, of(kind))).find(|(_, ids)| !ids.is_empty());
+    first.map_or(Ok(()), |(kind, ids)| Err(kind.refusal(ids)))
 }
 
 /// Which side of a blocker link a task is to stand on: it waits on the other
@@ -77,20 +79,19 @@ pub enum BlockerSide {
     Blocks,
 }
 
-/// The tasks `task` could be linked to as `side` says, now: its team's open
-/// tasks the `blockedBy` change would take on the waiting end — not itself,
-/// no link twice, none closing a loop — in board order. A picker offers
-/// exactly these, so it never offers what the change refuses.
-pub fn blocker_candidates<'a>(board: &'a Board, task: &Task, side: BlockerSide) -> Vec<&'a Arc<Task>> {
+/// The tasks a picker shows of those `task` could be linked to as `side` says:
+/// its team's open ones but itself and those linked so already, in board order,
+/// each as the `blockedBy` change on the waiting end would take it or not.
+pub fn blocker_candidates<'a>(board: &'a Board, task: &Task, side: BlockerSide) -> Offer<'a> {
     let linker = Linker::new(board, task, side);
-    board.tasks_of_team(&task.team_id).filter(|other| linker.may_link(other)).collect()
+    Offer::of(board.tasks_of_team(&task.team_id).filter(|other| linker.shows(other)), |other| linker.problem(other))
 }
 
 /// Whether any task could be linked to `task` as `side` says — stopping at
 /// the first.
 pub fn has_blocker_candidate(board: &Board, task: &Task, side: BlockerSide) -> bool {
     let linker = Linker::new(board, task, side);
-    board.tasks_of_team(&task.team_id).any(|other| linker.may_link(other))
+    board.tasks_of_team(&task.team_id).any(|other| linker.shows(other) && linker.problem(other).is_none())
 }
 
 /// The team's open tasks a task made now under `epic` (none for one under no
@@ -139,22 +140,25 @@ impl<'a> Linker<'a> {
         Linker { board, task, side, walked, current: keys(board.blockers_of(task)) }
     }
 
-    fn may_link(&self, other: &Task) -> bool {
-        if !other.status.is_open() || other.uid == self.task.uid {
-            return false;
-        }
-        match self.side {
+    /// Whether a picker has anything to say of `other`: a closed task holds
+    /// nothing and waits on nothing, and a link is not made twice.
+    fn shows(&self, other: &Task) -> bool {
+        let linked = match self.side {
+            BlockerSide::BlockedBy => self.current.contains(&other.id),
+            BlockerSide::Blocks => self.board.blockers_of(other).iter().any(|blocker| blocker.id == self.task.id),
+        };
+        other.status.is_open() && other.uid != self.task.uid && !linked
+    }
+
+    /// Why the change would not link `other`, or nothing.
+    fn problem(&self, other: &Task) -> Option<TaskRefusal> {
+        let (blocker, found) = match self.side {
             // `task` waits on `other`: a loop if `other` already waits on `task`.
-            BlockerSide::BlockedBy => {
-                !self.current.contains(&other.id)
-                    && fault(self.board, Some(self.task), &self.task.team_id, &other.id, |uid| self.walked.contains(uid)).is_none()
-            }
+            BlockerSide::BlockedBy => (other, fault(self.board, Some(self.task), &self.task.team_id, &other.id, |uid| self.walked.contains(uid))),
             // `other` waits on `task`: a loop if `task` already waits on `other`.
-            BlockerSide::Blocks => {
-                !self.board.blockers_of(other).iter().any(|blocker| blocker.id == self.task.id)
-                    && fault(self.board, Some(other), &other.team_id, &self.task.id, |_| self.walked.contains(other.uid.as_str())).is_none()
-            }
-        }
+            BlockerSide::Blocks => (self.task, fault(self.board, Some(other), &other.team_id, &self.task.id, |_| self.walked.contains(other.uid.as_str()))),
+        };
+        found.map(|fault| fault.refusal(vec![blocker.id.clone()]))
     }
 }
 
@@ -205,10 +209,19 @@ mod tests {
             vec![blocks("task-2", "task-1"), blocks("task-1", "task-6"), blocks("task-8", "task-7"), blocks("task-1", "task-8")],
         );
         let one = &b.tasks()[0];
-        assert_eq!(keys(&blocker_candidates(&b, one, BlockerSide::BlockedBy)), ["task-3"]);
+        let shown = blocker_candidates(&b, one, BlockerSide::BlockedBy);
+        assert_eq!(keys(&shown.taken), ["task-3"]);
+        // Those that wait on it already, however far down, with the change's
+        // own words; the closed one and another team's are not shown.
+        let loops = |id: &str| validate_blockers(&b, Some(one), "team-1", &[id.to_string()]).expect_err("a loop");
+        let refused: Vec<_> = shown.refused.iter().map(|(task, refusal)| (task.id.as_str(), refusal.clone())).collect();
+        assert_eq!(refused, ["task-6", "task-7", "task-8"].map(|id| (id, loops(id))));
         // What could wait on task-1: not task-2, which it waits on, nor task-6
         // and task-8, which already do.
-        assert_eq!(keys(&blocker_candidates(&b, one, BlockerSide::Blocks)), ["task-3", "task-7"]);
+        let shown = blocker_candidates(&b, one, BlockerSide::Blocks);
+        assert_eq!(keys(&shown.taken), ["task-3", "task-7"]);
+        assert_eq!(keys(&shown.refused.iter().map(|(task, _)| *task).collect::<Vec<_>>()), ["task-2"]);
+        assert_eq!(shown.refused[0].1, TaskRefusal::CyclicBlocker { ids: vec!["task-1".into()] }, "it is the blocker there");
         assert!(has_blocker_candidate(&b, one, BlockerSide::BlockedBy));
         let alone = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done)], vec![]);
         assert!(!has_blocker_candidate(&alone, &alone.tasks()[0], BlockerSide::Blocks));
@@ -222,8 +235,8 @@ mod tests {
         let links = (1..length).map(|n| blocks(&format!("task-{}", n + 1), &format!("task-{n}"))).collect();
         let b = board(tasks, links);
         let middle = &b.tasks()[1000];
-        let waits_on = blocker_candidates(&b, middle, BlockerSide::BlockedBy);
-        let waited_by = blocker_candidates(&b, middle, BlockerSide::Blocks);
+        let waits_on = blocker_candidates(&b, middle, BlockerSide::BlockedBy).taken;
+        let waited_by = blocker_candidates(&b, middle, BlockerSide::Blocks).taken;
         // It may wait on nothing above it (they wait on it), and on everything
         // below but the one it already waits on.
         assert!(!keys(&waits_on).contains(&"task-1".to_string()));

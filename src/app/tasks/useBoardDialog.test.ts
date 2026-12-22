@@ -115,7 +115,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       task: (_ws, id, read) => {
         reads.push({ id, read });
         // Every picker is offered task-2, whatever it is.
-        if (read.kind === "candidates") return Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: ["task-2"] } });
+        if (read.kind === "candidates") return Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-2"], refused: [] } } });
         if (read.kind !== "details") return new Promise(() => {});
         const task = details.find((one) => one.life === 1 && one.version === 9 && one.task.id === id)?.task;
         return task ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "details", task } }) : new Promise(() => {});

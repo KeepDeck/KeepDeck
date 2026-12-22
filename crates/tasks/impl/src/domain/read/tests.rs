@@ -332,25 +332,28 @@ fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_link
     // task-2 may still wait on task-3 directly; nothing may wait on it
     // without a loop.
     let last = Links::of(&b, at("task-2"));
-    assert_eq!((last.can_add_blocker, last.can_add_dependant), (true, false));
-    assert_eq!(candidates(&b, at("task-2"), Pick::Blockers(BlockerSide::BlockedBy)), ["task-3"]);
-    assert!(candidates(&b, at("task-2"), Pick::Blockers(BlockerSide::Blocks)).is_empty());
+    let offered = |id: &str, pick: Pick| candidates(&b, at(id), pick).offered;
+    assert!(!last.can_add_dependant);
+    assert_eq!(offered("task-2", Pick::Blockers(BlockerSide::BlockedBy)), ["task-3"]);
+    assert!(offered("task-2", Pick::Blockers(BlockerSide::Blocks)).is_empty());
     let first = Links::of(&b, at("task-3"));
-    assert_eq!((first.can_add_blocker, first.can_add_dependant), (false, true));
-    assert_eq!(candidates(&b, at("task-3"), Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
+    assert!(first.can_add_dependant);
+    assert_eq!(offered("task-3", Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
     assert_eq!(last.chain_starts, ["task-3"], "past task-1, which waits itself");
     assert!(first.chain_starts.is_empty(), "nothing holds it");
     // A task closes before its parent: task-3, the first to close, may go under
     // either; the last may have either under it.
-    assert_eq!((last.epics.len(), last.admits_task), (0, true));
-    assert_eq!((first.epics, first.admits_task), (vec!["task-1".to_string(), "task-2".to_string()], false));
+    assert_eq!(offered("task-3", Pick::Parents), ["task-1", "task-2"]);
+    assert_eq!(offered("task-2", Pick::EpicTasks), ["task-1", "task-3"]);
+    let refused = |id: &str, by: &str| RefusedCandidate { id: by.into(), refusal: TaskRefusal::CyclicEpic { id: by.into(), ids: vec![id.into()] } };
+    assert_eq!(candidates(&b, at("task-2"), Pick::Parents), Candidates { offered: vec![], refused: vec![refused("task-2", "task-1"), refused("task-2", "task-3")] });
 
     let b = board(vec![task("task-1"), task("task-2"), epic("task-3"), Task { status: TaskStatus::Done, ..epic("task-4") }], vec![relation(RelationKind::ChildOf, "task-2", "task-3")]);
     let at = |id: &str| b.find(id).unwrap();
-    assert_eq!(Links::of(&b, at("task-1")).epics, ["task-2", "task-3"], "open work: not the closed one");
-    assert_eq!(Links::of(&b, at("task-2")).epics, ["task-1"], "not the one it is under");
-    assert!(Links::of(&b, at("task-3")).admits_task);
-    assert_eq!(candidates(&b, at("task-3"), Pick::EpicTasks), ["task-1", "task-4"]);
-    assert!(!Links::of(&b, at("task-4")).admits_task, "a closed one takes no open work");
-    assert!(candidates(&b, at("task-4"), Pick::EpicTasks).is_empty());
+    let offered = |id: &str, pick: Pick| candidates(&b, at(id), pick).offered;
+    assert_eq!(offered("task-1", Pick::Parents), ["task-2", "task-3"], "open work: not the closed one");
+    assert_eq!(offered("task-2", Pick::Parents), ["task-1"], "not the one it is under");
+    assert_eq!(offered("task-4", Pick::Parents), ["task-1", "task-2", "task-3"], "a closed task goes under any");
+    assert_eq!(offered("task-3", Pick::EpicTasks), ["task-1"], "nor a closed one under it");
+    assert!(offered("task-4", Pick::EpicTasks).is_empty(), "a closed one takes no open work");
 }

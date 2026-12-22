@@ -16,13 +16,14 @@ use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blocke
 use super::board::{keys, labels_of, Board, EpicProgress, LabelCount, StatusCounts};
 use super::change::{manages_board, on_team};
 use super::create::{copy_plan, CopyPlan};
-use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
+use super::family::{epic_candidates, epic_task_candidates, Joining};
 use super::hand_in::{hand_in_of, HandIn};
 use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
 use super::moves::log_from;
+use super::offer::Offer;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::normalize_label;
@@ -606,8 +607,8 @@ impl TaskDetails {
     }
 }
 
-/// What the task a person has open could be linked to, and where its wait
-/// starts. Each answer weighs the task against every other or walks the board
+/// Whether a task could be added to those that wait on the one a person has
+/// open, and where its own wait starts. Each answer weighs the task against every other or walks the board
 /// from it, so it is read for the open task alone, never published for every
 /// task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -631,9 +632,9 @@ impl Links {
     pub fn of(board: &Board, task: &Task) -> Links {
         Links {
             can_add_blocker: has_blocker_candidate(board, task, BlockerSide::BlockedBy),
+            epics: keys(epic_candidates(board, Joining::from(task)).taken),
+            admits_task: !epic_task_candidates(board, task).taken.is_empty(),
             can_add_dependant: has_blocker_candidate(board, task, BlockerSide::Blocks),
-            epics: keys(epic_candidates(board, Joining::from(task))),
-            admits_task: has_epic_task_candidate(board, task),
             chain_starts: keys(board.chain_starts(task)),
         }
     }
@@ -648,6 +649,25 @@ pub enum Pick {
     Blockers(BlockerSide),
     /// The tasks that could be put under it.
     EpicTasks,
+    /// The tasks it could be put under.
+    Parents,
+}
+
+/// What a picker of the open task shows, by key, in board order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct Candidates {
+    /// What the change would take.
+    pub offered: Vec<String>,
+    /// What it would not, and why. A task linked so already is in neither.
+    pub refused: Vec<RefusedCandidate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct RefusedCandidate {
+    pub id: String,
+    pub refusal: TaskRefusal,
 }
 
 /// An act on the open task the person is asked to confirm.
@@ -677,13 +697,16 @@ impl Plan {
     }
 }
 
-/// The keys `pick` offers for `task`, in board order: exactly what the
-/// change would take, so a picker never offers what is refused.
-pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Vec<String> {
-    keys(match pick {
+/// What `pick` shows for `task`: exactly what the change would take is
+/// offered, and what it would not says why.
+pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Candidates {
+    let Offer { taken, refused } = match pick {
         Pick::Blockers(side) => blocker_candidates(board, task, side),
         Pick::EpicTasks => epic_task_candidates(board, task),
-    })
+        Pick::Parents => epic_candidates(board, Joining::from(task)),
+    };
+    let refused = refused.into_iter().map(|(task, refusal)| RefusedCandidate { id: task.id.clone(), refusal }).collect();
+    Candidates { offered: keys(taken), refused }
 }
 
 /// The keys a picker offers a task of `team` not made yet, under `epic` or

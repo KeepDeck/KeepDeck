@@ -401,7 +401,7 @@ describe("an open task's pickers", () => {
     life,
     version,
     rev: null,
-    answer: { kind: "candidates", candidates: keys },
+    answer: { kind: "candidates", candidates: { offered: keys, refused: [] } },
   });
 
   it("are asked their candidates with the links, the tasks that could go under it too", async () => {

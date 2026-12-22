@@ -8,4 +8,4 @@ import type { TransferTeams } from "./TransferTeams";
  * today: changes to one task, applied in order; a task made, copied or
  * handed to another team. The uid a new task takes is drawn by the app.
  */
-export type Op = { "kind": "change", id: string, changes: Array<TaskChange>, } | { "kind": "create", task: NewTask, uid: string, } | { "kind": "duplicate", id: string, uid: string, } | { "kind": "transfer", id: string, teams: TransferTeams, };
+export type Op = { "kind": "change", id: string, changes: Array<TaskChange>, } | { "kind": "create", task: NewTask, uid: string, blocks?: string, } | { "kind": "duplicate", id: string, uid: string, } | { "kind": "transfer", id: string, teams: TransferTeams, };
