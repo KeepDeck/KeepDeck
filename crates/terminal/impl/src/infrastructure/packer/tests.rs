@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use keepdeck_vt::{Cell, LineNo, Palette, Setup, Toward, VtEmulator};
+use keepdeck_vt::{Cell, Finished, LineNo, Palette, Setup, Toward, VtEmulator};
 
 use super::*;
 use crate::domain::packing::MAX_RESERVED_BYTES;
@@ -156,6 +156,15 @@ fn opening(generation: u64) -> PackingSender {
     }
 }
 
+/// The first record of `sender`'s.
+fn first_record(sender: PackingSender) -> Reserve {
+    Reserve {
+        session: sender.session.0,
+        generation: sender.generation,
+        id: 1,
+    }
+}
+
 /// `packer`'s one worker kept busy until what this returns is dropped.
 fn keep_busy(packer: &Packer) -> mpsc::Sender<()> {
     let mut em = emulator();
@@ -177,13 +186,8 @@ fn write_queued(
     packer: &Packer,
     sender: PackingSender,
 ) -> (mpsc::Receiver<SpillWriteOutcome>, mpsc::Receiver<()>) {
-    let reserve = Reserve {
-        session: sender.session.0,
-        generation: sender.generation,
-        id: 1,
-    };
     let job = emulator_with_packed_block(0)
-        .take_spill_job(reserve, 0)
+        .take_spill_job(first_record(sender), 0)
         .expect("a packed block to spill");
     let reservation = packer
         .reserve(sender, Kind::Write, 1, WaitPriority::Background)
@@ -262,4 +266,64 @@ fn a_registration_taken_back_closes_its_pair() {
     packer.register(opening(1), |_| true);
     packer.unregister(opening(1));
     assert_refused(write_queued(&packer, opening(1)));
+}
+
+/// A read raised to the visible queue is its owner's to take back for as long
+/// as it waits. The whole of it comes back: the job that lets the record be
+/// read again, and the reservation, held until the owner drops the request.
+#[test]
+fn a_raised_read_taken_back_holds_its_reservation_until_its_owner_drops_it() {
+    let packer = Packer::start().expect("the packer's thread");
+    let _busy = keep_busy(&packer);
+    let (reader, other) = (opening(1), opening(2));
+    let (wake, woken) = mpsc::channel();
+    packer.register(other, move |kind| wake.send(kind).is_ok());
+
+    let record = first_record(reader);
+    let mut em = emulator_with_packed_block(0);
+    let spill = em
+        .take_spill_job(record, 0)
+        .expect("a packed block to spill");
+    let prepared = prepare_spill(&spill).expect("the job prepares");
+    assert_eq!(em.finish_spill(prepared.confirm()), Finished::Accepted);
+    let job = em.take_read_job(record).expect("the record's read job");
+
+    let ask =
+        |sender, kind| packer.reserve(sender, kind, MAX_RESERVED_BYTES, WaitPriority::Background);
+    let attempt = AttemptId(1);
+    let request = ReadRequest {
+        attempt,
+        kind: ReadKind::Full,
+        priority: ReadPriority::Background,
+        job,
+        reservation: ask(reader, Kind::Read).expect("an empty budget"),
+    };
+    let (tell, told) = mpsc::channel();
+    let started = tell.clone();
+    let queued = packer.read_spill(
+        request,
+        move || {
+            let _ = started.send("started");
+        },
+        move |_| {
+            let _ = tell.send("finished");
+        },
+    );
+    assert!(queued.is_ok(), "the worker takes work");
+    let refused = ask(other, Kind::Write).is_none();
+    assert!(refused, "the read holds all the room");
+
+    packer.promote_read(reader, attempt);
+    let request = packer.cancel_read(reader, attempt).expect("it waits still");
+    assert_eq!(request.attempt, attempt);
+    assert!(em.cancel_read(request.job), "the job taken of the record");
+    let again = packer.cancel_read(reader, attempt);
+    assert!(again.is_none(), "taken back already");
+    let never = Err(mpsc::TryRecvError::Disconnected);
+    assert_eq!(told.try_recv(), never, "nothing is left to tell of it");
+    assert_eq!(woken.try_iter().next(), None, "the request holds the room");
+
+    drop(request);
+    assert_eq!(woken.try_iter().collect::<Vec<_>>(), [Kind::Write]);
+    assert!(ask(other, Kind::Write).is_some(), "all the room is free");
 }
