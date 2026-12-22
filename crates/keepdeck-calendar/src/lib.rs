@@ -1,6 +1,8 @@
 //! Days on a person's calendar. A day is a date, not 24 hours: the day the
 //! clocks change is an hour longer or shorter, some days have no midnight,
-//! and a zone that moved across the date line has skipped one whole.
+//! and a zone that moved across the date line has skipped one whole. Nor is
+//! a clock time one instant: a clock put forward never shows some times, and
+//! one set back shows some twice.
 //!
 //! Every answer is for a zone the caller names; the reader's own is one way
 //! to get it (`Zone::reader`). Instants are milliseconds since the epoch.
@@ -87,22 +89,111 @@ impl Day {
         self.0.checked_add(jiff::Span::new().try_days(days).ok()?).ok().map(Day)
     }
 
-    /// The day's first moment in `zone`: midnight, the first of two where
-    /// the clock shows it twice, or where the clock jumps over midnight,
-    /// the moment it jumps. A day the zone skipped whole begins where the
-    /// next one does, so it lasts no time.
-    pub fn begins(self, zone: &Zone) -> Option<i64> {
-        let midnight = zone.0.to_ambiguous_timestamp(self.0.at(0, 0, 0, 0));
-        let jumped = matches!(midnight.offset(), AmbiguousOffset::Gap { .. });
-        let resolved = midnight.compatible().ok()?;
+    /// The instant a clock in `zone` shows `clock` on this day: the first of
+    /// two where it shows it twice, or where the clock jumps over it, the
+    /// moment it jumps.
+    pub fn at(self, clock: Clock, zone: &Zone) -> Option<i64> {
+        let shown = zone.0.to_ambiguous_timestamp(self.0.to_datetime(clock.0));
+        let jumped = matches!(shown.offset(), AmbiguousOffset::Gap { .. });
+        let resolved = shown.compatible().ok()?;
         if !jumped {
             return Some(resolved.as_millisecond());
         }
-        // Resolved, a midnight inside a jump lies as far after the jump as
-        // midnight was into it. The day begins at the jump itself.
-        let after = resolved.checked_add(jiff::SignedDuration::from_nanos(1)).ok()?;
-        zone.0.preceding(after).next().map(|jump| jump.timestamp().as_millisecond())
+        // Resolved, a time inside a jump lies as far after the jump as the
+        // time was into it. The answer is the jump itself.
+        change_up_to(resolved, zone).map(Timestamp::as_millisecond)
     }
+
+    /// The day's first moment in `zone`: its midnight, as [`Day::at`] finds
+    /// it. A day the zone skipped whole begins where the next one does, so it
+    /// lasts no time.
+    pub fn begins(self, zone: &Zone) -> Option<i64> {
+        self.at(Clock(civil::Time::midnight()), zone)
+    }
+}
+
+/// A time of day, as a clock shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Clock(civil::Time);
+
+impl Clock {
+    /// None for a time no clock shows.
+    pub fn new(hour: i8, minute: i8) -> Option<Clock> {
+        civil::Time::new(hour, minute, 0, 0).ok().map(Clock)
+    }
+
+    /// What a clock in `zone` shows at `at`.
+    pub fn of(at: i64, zone: &Zone) -> Option<Clock> {
+        Some(Clock(zone.0.to_datetime(Timestamp::from_millisecond(at).ok()?).time()))
+    }
+
+    /// While a clock in `zone` shows at `at` what it had shown before it was
+    /// set back: the day and time it had come to by then. None when it shows
+    /// its time for the first time.
+    pub fn had_come_to(at: i64, zone: &Zone) -> Option<(Day, Clock)> {
+        let at = Timestamp::from_millisecond(at).ok()?;
+        let reached = set_back_from(at, zone)?;
+        (zone.0.to_datetime(at) < reached).then(|| (Day(reached.date()), Clock(reached.time())))
+    }
+}
+
+/// An hour as a clock shows it. Where the clock is set back it shows some
+/// hours twice, and each is an hour of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hour {
+    pub day: Day,
+    /// 0 to 23.
+    pub hour: i8,
+    /// The clock shows it for the second time.
+    pub again: bool,
+}
+
+impl Hour {
+    /// The hour `at` falls in.
+    pub fn of(at: i64, zone: &Zone) -> Option<Hour> {
+        let at = Timestamp::from_millisecond(at).ok()?;
+        let shown = zone.0.to_datetime(at);
+        let began = shown.date().at(shown.hour(), 0, 0, 0);
+        let again = set_back_from(at, zone).is_some_and(|reached| began < reached);
+        Some(Hour { day: Day(shown.date()), hour: shown.hour(), again })
+    }
+
+    /// The first moment after `at` that falls in another hour: the clock's
+    /// next full hour, or the moment the clock is changed to another one
+    /// before that.
+    pub fn after(at: i64, zone: &Zone) -> Option<i64> {
+        let hour = Hour::of(at, zone)?;
+        let mut from = Timestamp::from_millisecond(at).ok()?;
+        loop {
+            let shown = zone.0.to_datetime(from);
+            let into = i64::from(shown.minute()) * 60_000 + i64::from(shown.second()) * 1_000 + i64::from(shown.millisecond());
+            let full = from.as_millisecond() + 3_600_000 - into;
+            match zone.0.following(from).next().map(|change| change.timestamp()) {
+                Some(change) if change.as_millisecond() < full => {
+                    if Hour::of(change.as_millisecond(), zone)? != hour {
+                        return Some(change.as_millisecond());
+                    }
+                    from = change;
+                }
+                _ => return Some(full),
+            }
+        }
+    }
+}
+
+const INSTANT: jiff::SignedDuration = jiff::SignedDuration::from_nanos(1);
+
+/// The last change of the zone's clock up to and including `at`.
+fn change_up_to(at: Timestamp, zone: &Zone) -> Option<Timestamp> {
+    zone.0.preceding(at.checked_add(INSTANT).ok()?).next().map(|change| change.timestamp())
+}
+
+/// What the clock had come to when it was last changed before `at`, if that
+/// change set it back.
+fn set_back_from(at: Timestamp, zone: &Zone) -> Option<civil::DateTime> {
+    let change = change_up_to(at, zone)?;
+    let before = zone.0.to_offset(change.checked_sub(INSTANT).ok()?);
+    (before > zone.0.to_offset(change)).then(|| before.to_datetime(change))
 }
 
 #[cfg(test)]
@@ -203,11 +294,110 @@ mod tests {
         assert_eq!((day(2026, 12, 22).year(), day(2026, 12, 22).month(), day(2026, 12, 22).day()), (2026, 12, 22));
     }
 
+    fn clock(hour: i8, minute: i8) -> Clock {
+        Clock::new(hour, minute).unwrap()
+    }
+
+    /// Every hour from the first moment of the day to its last.
+    fn hours_of(of: Day, zone: &Zone) -> Vec<(i8, bool)> {
+        let mut at = of.begins(zone).unwrap();
+        let end = of.plus(1).unwrap().begins(zone).unwrap();
+        let mut hours = Vec::new();
+        while at < end {
+            let hour = Hour::of(at, zone).unwrap();
+            assert_eq!(hour.day, of);
+            hours.push((hour.hour, hour.again));
+            let next = Hour::after(at, zone).unwrap();
+            assert_eq!(Hour::of(next - 1, zone), Some(hour), "it is the same hour to its last moment");
+            at = next;
+        }
+        assert_eq!(at, end);
+        hours
+    }
+
+    #[test]
+    fn a_clock_time_is_found_on_its_day() {
+        let berlin = zone("Europe/Berlin");
+        assert_eq!(day(2026, 12, 22).at(clock(14, 50), &berlin), Some(utc("2026-12-22T13:50:00Z")));
+        assert_eq!(day(2026, 7, 22).at(clock(14, 50), &berlin), Some(utc("2026-07-22T12:50:00Z")));
+        let at = utc("2026-12-22T13:50:07.123Z");
+        assert_eq!(day(2026, 12, 21).at(Clock::of(at, &berlin).unwrap(), &berlin), Some(at - 24 * HOUR), "to the millisecond");
+    }
+
+    #[test]
+    fn a_time_the_clock_jumps_over_is_the_moment_it_jumps() {
+        let berlin = zone("Europe/Berlin");
+        let jump = Some(utc("2026-03-29T01:00:00Z"));
+        for (hour, minute) in [(2, 0), (2, 30), (2, 59), (3, 0)] {
+            assert_eq!(day(2026, 3, 29).at(clock(hour, minute), &berlin), jump, "{hour}:{minute}");
+        }
+        assert_eq!(day(2026, 3, 29).at(clock(1, 59), &berlin), jump.map(|at| at - MINUTE));
+        // By half an hour: 02:00 became 02:30.
+        let lord_howe = zone("Australia/Lord_Howe");
+        let jump = Some(utc("2026-10-03T15:30:00Z"));
+        assert_eq!(day(2026, 10, 4).at(clock(2, 10), &lord_howe), jump);
+        assert_eq!(day(2026, 10, 4).at(clock(2, 30), &lord_howe), jump);
+        assert_eq!(day(2026, 10, 4).at(clock(2, 40), &lord_howe), jump.map(|at| at + 10 * MINUTE));
+    }
+
+    #[test]
+    fn a_time_shown_twice_is_the_first_of_the_two() {
+        let berlin = zone("Europe/Berlin");
+        assert_eq!(day(2026, 10, 25).at(clock(2, 30), &berlin), Some(utc("2026-10-25T00:30:00Z")));
+        assert_eq!(day(2026, 10, 25).at(clock(3, 0), &berlin), Some(utc("2026-10-25T02:00:00Z")));
+        // By half an hour: 02:00 became 01:30.
+        let lord_howe = zone("Australia/Lord_Howe");
+        assert_eq!(day(2026, 4, 5).at(clock(1, 45), &lord_howe), Some(utc("2026-04-04T14:45:00Z")));
+        assert_eq!(day(2026, 4, 5).at(clock(2, 0), &lord_howe), Some(utc("2026-04-04T15:30:00Z")));
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_knows_what_it_had_come_to() {
+        let berlin = zone("Europe/Berlin");
+        let three = Some((day(2026, 10, 25), clock(3, 0)));
+        for (at, had) in [
+            ("2026-10-25T00:59:59.999Z", None),
+            ("2026-10-25T01:00:00Z", three),
+            ("2026-10-25T01:59:59.999Z", three),
+            ("2026-10-25T02:00:00Z", None),
+            ("2026-03-29T01:00:00Z", None),
+        ] {
+            assert_eq!(Clock::had_come_to(utc(at), &berlin), had, "{at}");
+        }
+        let lord_howe = zone("Australia/Lord_Howe");
+        assert_eq!(Clock::had_come_to(utc("2026-04-04T15:10:00Z"), &lord_howe), Some((day(2026, 4, 5), clock(2, 0))));
+        assert_eq!(Clock::had_come_to(utc("2026-04-04T15:30:00Z"), &lord_howe), None);
+        // Midnight became 23:00: it had come to the next day.
+        let sao_paulo = zone("America/Sao_Paulo");
+        assert_eq!(Clock::had_come_to(utc("2018-02-18T02:30:00Z"), &sao_paulo), Some((day(2018, 2, 18), clock(0, 0))));
+        // By two hours: 03:00 became 01:00.
+        let troll = zone("Antarctica/Troll");
+        assert_eq!(Clock::had_come_to(utc("2026-10-25T01:10:00Z"), &troll), Some((day(2026, 10, 25), clock(3, 0))));
+        assert_eq!(Clock::had_come_to(utc("2026-10-25T01:10:00Z"), &zone("UTC")), None);
+    }
+
+    #[test]
+    fn an_hour_shown_twice_is_two_and_a_skipped_one_is_none() {
+        let once = |hours: std::ops::Range<i8>| hours.map(|hour| (hour, false)).collect::<Vec<_>>();
+        let berlin = zone("Europe/Berlin");
+        assert_eq!(hours_of(day(2026, 12, 22), &berlin), once(0..24));
+        assert_eq!(hours_of(day(2026, 3, 29), &berlin), [once(0..2), once(3..24)].concat());
+        assert_eq!(hours_of(day(2026, 10, 25), &berlin), [once(0..3), vec![(2, true)], once(3..24)].concat());
+        // Half an hour of it is an hour of its own too.
+        let lord_howe = zone("Australia/Lord_Howe");
+        assert_eq!(hours_of(day(2026, 4, 5), &lord_howe), [once(0..2), vec![(1, true)], once(2..24)].concat());
+        assert_eq!(hours_of(day(2026, 10, 4), &lord_howe), once(0..24));
+        assert_eq!(Hour::after(utc("2026-10-03T15:29:00Z"), &lord_howe), Some(utc("2026-10-03T15:30:00Z")), "from 01:59 to 02:30");
+        // A zone half an hour off has its full hours on its own clock.
+        assert_eq!(Hour::after(utc("2026-12-22T10:00:00Z"), &zone("Asia/Kolkata")), Some(utc("2026-12-22T10:30:00Z")));
+    }
+
     #[test]
     fn what_the_calendar_does_not_have_is_no_answer() {
         assert_eq!(Day::new(2026, 2, 29), None);
         assert_eq!(Zone::named("Europe/Atlantis"), None);
         assert_eq!(Day::of(i64::MAX, &zone("UTC")), None);
+        assert_eq!(Clock::new(24, 0), None);
         assert!(Day::of(0, &Zone::reader()).is_some(), "the reader's zone is always one");
     }
 }

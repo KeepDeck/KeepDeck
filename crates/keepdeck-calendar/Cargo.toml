@@ -2,7 +2,7 @@
 name = "keepdeck-calendar"
 version = "0.1.0"
 edition = "2021"
-description = "Days on a person's calendar: which day an instant falls on in a zone, and when that day begins there, clock changes included."
+description = "Days on a person's calendar: which day and hour an instant falls in in a zone, and when a day or a time of it comes there, clock changes included."
 
 [dependencies]
 # Already in the tree through the MCP client. Zones are read from the system's
