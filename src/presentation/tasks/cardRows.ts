@@ -172,7 +172,8 @@ export function cardRowEstimate(row: CardRow): number {
     case "links":
       return 38;
     case "link":
-      return row.link.kind === "progress" ? 44 : 34;
+      if (row.link.kind === "progress") return 44;
+      return row.link.kind === "task" && row.link.where !== null ? 50 : 34;
     case "story":
       return 260;
     case "comments":

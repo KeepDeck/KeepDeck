@@ -4,20 +4,27 @@
  * open. Which that is, what of it is folded, its order and its words are here.
  */
 import type { Links } from "../../ipc/generated/tasks/Links";
+import type { Mention } from "../../ipc/generated/tasks/Mention";
+import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, viewsOf, type HeldBoard } from "./boardView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
+import { PERSON, notReadWords } from "./refusalWords";
 import { EPIC_ORDER, epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
 import { BOARD_ORDER, holderOf, type HolderView } from "./words";
 
-export type LinkKind = "subtasks" | "waits" | "unblocks";
+export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
 
 /** What of a card it is opened to show: a list of its links, its brief, or a
  * comment. */
 export type CardShown = { kind: "links"; of: LinkKind } | { kind: "brief" } | { kind: "comment"; n: number };
+
+/** The tasks that name the open one, newest first, as the board last answered
+ * — or why it did not: null for no code. */
+export type MentionsRead = { kind: "read"; mentions: readonly Mention[] } | { kind: "failed"; why: NotRead | null };
 
 /** What the person chose of the open card's links: which list is open, and
  * what of the lists is unfolded. One value, so a card is left and come back to
@@ -83,17 +90,26 @@ export type LinkRowView =
       holder: HolderView;
       /** Its ×: takes the link off, and the pick that holds it. */
       remove: { label: string; from: PaletteKind } | null;
+      /** Where it names the open task; null for a link. */
+      where: string | null;
+      /** What a press shows of it; null for its top. */
+      show: CardShown | null;
     }
+  /** Why the list could not be read. */
+  | { kind: "failed"; key: string; className: string; words: string }
   /** What is folded, in one line; the one of the open tasks goes once they
    * are all shown. */
   | { kind: "fold"; key: string; className: string; words: string; open: boolean; press: LinksChoice }
   | { kind: "chain"; key: string; className: string; words: string; tasks: { id: string; title: string }[] };
 
+type TaskLinkRow = Extract<LinkRowView, { kind: "task" }>;
+
 export interface LinksView {
   /** Null when there is nothing to say and nothing to add. */
   line: LinksLineView | null;
   rows: LinkRowView[];
-  /** How many tasks it has of each kind. */
+  /** How many tasks it has of each kind; of the mentions none while they are
+   * not read. */
   counts: Record<LinkKind, number>;
   choice: LinksChoice;
   /** The choice that keeps this list open whatever becomes of the links: what
@@ -106,7 +122,7 @@ export interface LinksView {
 const SHOWN_WHOLE = 8;
 const SHOWN_FIRST = 6;
 
-const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Waits on", unblocks: "Unblocks" };
+const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Waits on", unblocks: "Unblocks", mentions: "Mentions" };
 
 const WORDS = {
   add: "Add a link",
@@ -122,6 +138,13 @@ const WORDS = {
   closed: (tasks: number) => `${tasks} closed`,
   noneHolds: (blockers: number) => `0 of ${blockers}`,
   chain: "The chain starts with",
+  unread: "?",
+  mentionsUnread: "The mentions were not read",
+  more: (tasks: number) => `${tasks} more`,
+  inTitle: "in the title",
+  inBrief: "in the brief",
+  inComment: (n: number) => `comment ${n}`,
+  morePlaces: (places: number) => ` and ${places} more ${places === 1 ? "place" : "places"}`,
 };
 
 /** Linked tasks in the order the card lists them. */
@@ -167,29 +190,34 @@ export function subtasksOf(board: HeldBoard, id: string): InLinkOrder {
   return childrenOn(board).get(id) ?? NO_TASKS;
 }
 
-/** The links of `task`. `links`: what the board answered for the open one,
- * null while it has not. */
-export function linksViewOf(task: TaskView, links: Links | null, board: HeldBoard, choice: LinksChoice): LinksView {
+/** The links of `task`. `links` and `mentions`: what the board answered for the
+ * open one, null while it has not. */
+export function linksViewOf(task: TaskView, links: Links | null, mentions: MentionsRead | null, board: HeldBoard, choice: LinksChoice): LinksView {
   const { head, facts } = task;
-  const linked: Record<LinkKind, InLinkOrder> = {
+  const linked: Record<Exclude<LinkKind, "mentions">, InLinkOrder> = {
     subtasks: facts.epicTasks === null ? NO_TASKS : subtasksOf(board, head.id),
     waits: inLinkOrder(board, viewsOf(board, facts.blockedBy)),
     unblocks: inLinkOrder(board, viewsOf(board, facts.unblocks)),
   };
-  const total = (kind: LinkKind) => linked[kind].open.length + linked[kind].closed.length;
-  const counts = { subtasks: total("subtasks"), waits: total("waits"), unblocks: total("unblocks") };
+  const naming = mentions?.kind === "read" ? namingTasks(mentions.mentions, board) : [];
+  const total = (kind: keyof typeof linked) => linked[kind].open.length + linked[kind].closed.length;
+  const counts = { subtasks: total("subtasks"), waits: total("waits"), unblocks: total("unblocks"), mentions: naming.length };
   const isOpen = board.facts.open.includes(head.status);
   // A closed task is held by nothing, whatever became of its blockers.
   const holding = isOpen ? linked.waits.open.length : 0;
   const progress = facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks);
 
-  const kinds = (["subtasks", "waits", "unblocks"] as const).filter((kind) => counts[kind] > 0);
+  const mentionsFailed = mentions?.kind === "failed";
+  const kinds = (["subtasks", "waits", "unblocks", "mentions"] as const).filter((kind) => counts[kind] > 0 || (kind === "mentions" && mentionsFailed));
   const byItself = holding > 0 ? "waits" : counts.subtasks > 0 ? "subtasks" : null;
-  // A list whose last link went is chosen no more.
-  const chosen = choice.tab === "none" || (choice.tab !== null && counts[choice.tab] > 0) ? choice.tab : byItself;
+  // A list whose last link went is chosen no more. One not read yet still is:
+  // another in its place would go again as it comes.
+  const awaited = choice.tab === "mentions" && mentions === null;
+  const chosen = choice.tab === "none" || awaited || (choice.tab !== null && kinds.includes(choice.tab)) ? choice.tab : byItself;
   const open = chosen === "none" ? null : chosen;
 
   const countOf = (kind: LinkKind) => {
+    if (kind === "mentions" && mentionsFailed) return WORDS.unread;
     if (kind === "subtasks" && progress !== null) return progress.count;
     if (kind === "waits") return holding > 0 ? `${holding}` : WORDS.noneHolds(counts.waits);
     return `${counts[kind]}`;
@@ -222,7 +250,7 @@ export function linksViewOf(task: TaskView, links: Links | null, board: HeldBoar
         : [
             ...(open === "subtasks" && progress !== null ? [progressRow(progress)] : []),
             ...boxed([
-              ...listRows(open, linked[open], choice, board),
+              ...(open === "mentions" ? mentionRows(naming, mentions, choice, board) : listRows(open, linked[open], choice, board)),
               ...(open === "waits" && holding > 0 ? chainRows(facts.openBlockers, links?.chainStarts ?? [], board) : []),
             ]),
           ],
@@ -239,19 +267,12 @@ function progressRow({ summary, composition, parts, label }: EpicMarkView): Link
 /** The list `kind` with what is folded in it. To unfold it is to read it: a
  * list open by itself is chosen by that, and stays when what holds the task
  * comes or goes. */
-function listRows(kind: LinkKind, { open, closed }: InLinkOrder, choice: LinksChoice, board: HeldBoard): LinkRowView[] {
+function listRows(kind: Exclude<LinkKind, "mentions">, { open, closed }: InLinkOrder, choice: LinksChoice, board: HeldBoard): LinkRowView[] {
   const whole = open.length <= SHOWN_WHOLE || choice.whole.has(kind);
   const shown = whole ? open : open.slice(0, SHOWN_FIRST);
   const closedShown = choice.closed.has(kind);
   const row = (task: TaskView) => taskRow(kind, task, board);
-  const fold = (of: "open" | "closed", words: string, unfolded: boolean, press: LinksChoice): LinkRowView => ({
-    kind: "fold",
-    key: `links:${kind}:${of}`,
-    className: "",
-    words,
-    open: unfolded,
-    press,
-  });
+  const fold = (of: "open" | "closed", words: string, unfolded: boolean, press: LinksChoice) => foldRow(kind, of, words, unfolded, press);
   return [
     ...shown.map(row),
     ...(whole ? [] : [fold("open", WORDS.moreOpen(open.length - shown.length), false, { ...choice, tab: kind, whole: toggled(choice.whole, kind) })]),
@@ -260,13 +281,58 @@ function listRows(kind: LinkKind, { open, closed }: InLinkOrder, choice: LinksCh
   ];
 }
 
+function foldRow(kind: LinkKind, of: string, words: string, open: boolean, press: LinksChoice): LinkRowView {
+  return { kind: "fold", key: `links:${kind}:${of}`, className: "", words, open, press };
+}
+
+/** A task that names the open one, and where. */
+interface NamingTask {
+  task: TaskView;
+  mention: Mention;
+}
+
+/** The tasks of `mentions` the board still holds: they are not read again at
+ * each change of it. */
+function namingTasks(mentions: readonly Mention[], board: HeldBoard): NamingTask[] {
+  return mentions.flatMap((mention) => {
+    const task = board.tasks[mention.uid];
+    return task === undefined ? [] : [{ task, mention }];
+  });
+}
+
+/** The tasks that name the open one, the open and the closed as they come: the
+ * newest first. */
+function mentionRows(naming: readonly NamingTask[], read: MentionsRead | null, choice: LinksChoice, board: HeldBoard): LinkRowView[] {
+  if (read?.kind === "failed") {
+    return [{ kind: "failed", key: "links:mentions:failed", className: "", words: read.why === null ? WORDS.mentionsUnread : notReadWords(read.why, PERSON) }];
+  }
+  const whole = naming.length <= SHOWN_WHOLE || choice.whole.has("mentions");
+  const shown = whole ? naming : naming.slice(0, SHOWN_FIRST);
+  return [
+    ...shown.map(({ task, mention }) => ({ ...taskRow("mentions", task, board), ...placeIn(mention) })),
+    ...(whole ? [] : [foldRow("mentions", "more", WORDS.more(naming.length - shown.length), false, { ...choice, tab: "mentions", whole: toggled(choice.whole, "mentions") })]),
+  ];
+}
+
+/** Where a task names the open one: its newest place, which a press shows, and
+ * how many more there are. The title is named only when it is the one. */
+function placeIn({ title, places }: Mention): Pick<TaskLinkRow, "where" | "show"> {
+  if (places.length === 0) return { where: WORDS.inTitle, show: null };
+  const [newest] = places;
+  const more = places.length - 1 + (title ? 1 : 0);
+  return {
+    where: `${newest.kind === "brief" ? WORDS.inBrief : WORDS.inComment(newest.n)}${more === 0 ? "" : WORDS.morePlaces(more)}`,
+    show: newest,
+  };
+}
+
 function toggled(kinds: ReadonlySet<LinkKind>, kind: LinkKind): ReadonlySet<LinkKind> {
   const next = new Set(kinds);
   if (!next.delete(kind)) next.add(kind);
   return next;
 }
 
-function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): LinkRowView {
+function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): TaskLinkRow {
   const mark = facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks);
   // A blocker resolved holds nothing: its key is struck.
   const letGo = kind === "waits" && !board.facts.open.includes(head.status);
@@ -281,17 +347,20 @@ function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): L
     count: mark && { text: mark.count, label: mark.label },
     holder: holderOf(head.assignee, board.facts.person),
     remove: removeOf(kind, head.id),
+    where: null,
+    show: null,
   };
 }
 
-/** What waits on this task is let go from its own card. */
-function removeOf(kind: LinkKind, id: string): Extract<LinkRowView, { kind: "task" }>["remove"] {
+/** What waits on this task is let go from its own card; a mention is text. */
+function removeOf(kind: LinkKind, id: string): TaskLinkRow["remove"] {
   switch (kind) {
     case "subtasks":
       return { label: WORDS.takeOut(id), from: "epic-task" };
     case "waits":
       return { label: WORDS.letGo(id), from: "blocked-by" };
     case "unblocks":
+    case "mentions":
       return null;
   }
 }

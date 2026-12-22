@@ -15,7 +15,7 @@ import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { artifactsNamedIn } from "./artifactsNamed";
 import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
-import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView } from "./linksView";
+import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { agentOn } from "./holderView";
 import { momentOf, type Moment } from "./moment";
 import { pathViewOf, type PathView } from "./pathView";
@@ -360,6 +360,8 @@ export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind:
 export interface OpenRead {
   details: TaskDetails | null;
   links: Links | null;
+  /** The tasks that name it; null while they are not read. */
+  mentions: MentionsRead | null;
   /** Why the board would not be read for the task; null while it is. */
   refused: NotRead | null;
   /** The keys the board answered each open picker with. */
@@ -457,7 +459,7 @@ export function taskDetailViewOf(
     parent: board.facts.underEpic.includes(task.kind)
       ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
       : null,
-    links: linksViewOf(view, read.links, board, linksChoice),
+    links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
     refOf: (key) => taskRefOf(key, task, board, teams),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind, typed = NO_LABEL_TYPED) => {

@@ -7,6 +7,7 @@ import type { PageRead } from "../../ipc/generated/tasks/PageRead";
 import type { Plan } from "../../ipc/generated/tasks/Plan";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
+import type { MentionsRead } from "../../presentation/tasks/linksView";
 import { createBoardFeed } from "./boardFeed";
 import { openTask } from "./openTask";
 
@@ -63,6 +64,10 @@ function answered(life: number, version: number, task: TaskDetails | undefined):
 
 function linked(life: number, version: number, links: Links): Answered<PageAnswer> {
   return { life, version, rev: null, answer: { kind: "links", links } };
+}
+
+function named(...uids: string[]): Answered<PageAnswer> {
+  return { life: 1, version: 3, rev: null, answer: { kind: "mentions", mentions: uids.map((uid) => ({ uid, at: 1, title: false, places: [{ kind: "brief" }] })) } };
 }
 
 const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
@@ -322,6 +327,55 @@ describe("an open task's links", () => {
     send(heard[heardAt(2, 1)]);
     await settle();
     expect(of("links")).toHaveLength(2);
+  });
+});
+
+describe("where an open task is mentioned", () => {
+  const uids = (read: MentionsRead | null) => (read?.kind === "read" ? read.mentions.map((one) => one.uid) : read);
+  const off = { kind: "board" as const, refusal: { kind: "off" as const } };
+
+  it("is read when it is asked for, on no Delta, and the newest ask's answer stands", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    send(heard[heardAt(1, 4)]);
+    await settle();
+    expect([of("mentions"), open.mentions()]).toEqual([[], null]);
+    open.readMentions();
+    open.readMentions();
+    of("mentions")[1].answer(named("uid-2"));
+    await settle();
+    of("mentions")[0].answer(named("uid-3"));
+    await settle();
+    expect(uids(open.mentions())).toEqual(["uid-2"]);
+  });
+
+  it("not read, says why beside the card's own refusal, which it is not, till there is an answer, and never in place of one", async () => {
+    const { open, of, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.readMentions();
+    of("mentions")[0].refuse(off);
+    await settle();
+    expect([open.mentions(), open.refused()]).toEqual([{ kind: "failed", why: off }, null]);
+    open.readMentions();
+    of("mentions")[1].refuse(new Error("the bridge is down"));
+    await settle();
+    expect(open.mentions()).toEqual({ kind: "failed", why: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is down"));
+    open.readMentions();
+    of("mentions")[2].answer(named("uid-2"));
+    await settle();
+    open.readMentions();
+    of("mentions")[3].refuse(off);
+    await settle();
+    expect(uids(open.mentions())).toEqual(["uid-2"]);
+  });
+
+  it("is asked again under the key the task has now, when refused under one it has since left", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(2, 16) + 1), "task-4");
+    open.readMentions();
+    send(heard[heardAt(2, 18)], heard[heardAt(2, 19)]);
+    of("details")[0].answer(answered(2, 16, detailsAt(2, 16, "uid-copy")));
+    of("mentions")[0].refuse({ kind: "read", refusal: { kind: "unknown-task", id: "task-4" } });
+    await settle();
+    expect([of("mentions").map((ask) => ask.id), open.mentions()]).toEqual([["task-4", "task-5"], null]);
   });
 });
 

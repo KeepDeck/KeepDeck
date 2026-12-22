@@ -245,18 +245,24 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
   });
   const uid = task?.uid ?? null;
   const { feed, warn } = access;
+  const { memory } = access;
   const read = access.doors.task;
   useEffect(() => {
     if (ws === null || uid === null || key.current === null) return;
-    const opened = openTask({ feed, task: read, warn }, ws, key.current);
+    const places = memory.places(ws);
+    let known = places.read(uid)?.mentions ?? null;
+    const opened = openTask({ feed, task: read, warn }, ws, key.current, known);
     setOpen({ ws, uid, task: opened });
-    const unsubscribe = opened.subscribe(() => setRead((n) => n + 1));
+    const unsubscribe = opened.subscribe(() => {
+      if (opened.mentions() !== known) places.keep(uid, { mentions: (known = opened.mentions()) });
+      setRead((n) => n + 1);
+    });
     return () => {
       unsubscribe();
       opened.close();
       setOpen((now) => (now?.task === opened ? null : now));
     };
-  }, [feed, read, warn, ws, uid]);
+  }, [feed, read, warn, memory, ws, uid]);
   // Until its effect opens the task asked for now, the one opened before
   // is another task's: nothing of it is handed out.
   return open !== null && open.ws === ws && open.uid === uid ? open.task : null;
@@ -496,6 +502,8 @@ export function useBoardDialog(
   const openTeam = open?.head.teamId ?? null;
   const seats = useMemo(() => (workspace && openTeam !== null ? seatsOnTeam(workspace, openTeam) : []), [workspace, openTeam]);
   const opened = useOpenTask(access, workspaceId, open?.head ?? null);
+  // Of the card alone: one the spotlight found shows no links.
+  useEffect(() => opened?.readMentions(), [opened]);
   const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
     held &&
     taskDetailViewOf(
@@ -503,6 +511,7 @@ export function useBoardDialog(
       {
         details: read?.details() ?? null,
         links: read?.links() ?? null,
+        mentions: read?.mentions() ?? null,
         candidates: read?.candidates() ?? {},
         plan: read?.plan() ?? null,
         refused: read?.refused() ?? null,
@@ -904,7 +913,12 @@ export function useBoardDialog(
     back: isStep(screen) ? () => void run({ type: "back" }) : null,
     toggleActivity: () => run({ type: "toggleActivity" }),
     /** A line of the open card's links was pressed: what is chosen now. */
-    chooseLinks: (choice: LinksChoice) => openUid !== null && void run({ type: "links", task: openUid, choice }),
+    chooseLinks: (choice: LinksChoice) => {
+      if (openUid === null) return;
+      // Opened, the list is read anew: the board may have changed since.
+      if (choice.tab === "mentions" && linksOn(screen, openUid).tab !== "mentions") opened?.readMentions();
+      run({ type: "links", task: openUid, choice });
+    },
     narrow: () => run({ type: "narrow" }),
     form,
     /** The task being written, as it is kept. */

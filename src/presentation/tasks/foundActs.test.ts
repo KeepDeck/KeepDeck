@@ -13,7 +13,7 @@ const TEAMS = [
 ];
 const links = { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [] };
 const card = (key: string, roster: string[]) =>
-  taskDetailViewOf(present(taskByKey(board, key), key), { details: null, links, candidates: {}, refused: null, plan: null }, board, roster, 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+  taskDetailViewOf(present(taskByKey(board, key), key), { details: null, links, mentions: null, candidates: {}, refused: null, plan: null }, board, roster, 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 const found = card("task-6", ["lead"]);
 const told = (view: ReturnType<typeof foundActsPick>) => view.sections.map(({ title, items }) => [title, ...items.map((row) => row.name)]);
 

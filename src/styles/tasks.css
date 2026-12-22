@@ -1754,8 +1754,33 @@ button.tasks__row-open::before {
   min-width: 0;
 }
 
-.tasks__link-open > .tasks__row-title {
+.tasks__link-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tasks__link-words > .tasks__row-title {
+  flex: none;
+}
+
+.tasks__link-open .tasks__row-title {
   overflow-wrap: anywhere;
+}
+
+/* Where a task names the open one, under its title. */
+.tasks__link-where {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__link-failed {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
 }
 
 /* A long address leaves the title its words, on the lines it needs. */

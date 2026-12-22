@@ -7,9 +7,11 @@ import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { details, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { SessionMention } from "../../ipc/history";
+import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
+import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -219,6 +221,16 @@ function shownWith(life: number, version: number, edit: (tasks: TaskView[]) => T
   const shown = shownAt(life, version);
   if (shown.kind !== "board" || shown.stage.kind !== "ready") throw new Error(`a ready board at ${life}@${version}`);
   return { ...shown, stage: { ...shown.stage, board: { ...shown.stage.board, tasks: edit(shown.stage.board.tasks) } } };
+}
+
+/** The uid the task `id` has on the board shown at `(1, 9)`. */
+function uidOf(id: string): string {
+  let uid: string | undefined;
+  shownWith(1, 9, (tasks) => {
+    uid = tasks.find((task) => task.head.id === id)?.head.uid;
+    return tasks;
+  });
+  return present(uid, id);
 }
 
 /** heard[n], which must be the Delta of `life` from `from`. */
@@ -3414,6 +3426,81 @@ describe("TasksDialog", () => {
     await flush();
   };
   const leads = (way: "Back" | "Forward") => (arrow(way).disabled ? null : arrow(way).getAttribute("aria-label"));
+
+  it("opens a task that names the open one at the comment that does, its thread read late, once; and Back stands on the row pressed before the mentions are read again", async () => {
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    const comments = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let asked = 0;
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, read) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (read.kind === "mentions") {
+          // The first two times: as the card opens, and as the list does.
+          if (id !== "task-1" || ++asked > 2) return new Promise(() => {});
+          return { ...answered, answer: { kind: "mentions", mentions: [{ uid: uidOf("task-2"), at: 1, title: false, places: [{ kind: "comment", n: 40 }, { kind: "brief" }] }] } };
+        }
+        if (read.kind !== "details" || answered.answer.kind !== "details") return new Promise(() => {});
+        if (id === "task-2") await gate;
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+      },
+    });
+    focus = on("task-1");
+    const { render } = await shown(shownAt(1, 9), rig);
+    await flush();
+    await press("Mentions 1");
+    const row = () => document.querySelector<HTMLButtonElement>('.tasks__link-row button[data-task="task-2"]');
+    expect(present(row(), "the task that names it").textContent).toContain("comment 40 and 1 more place");
+    const card = () => present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    // The page's own word that it scrolled.
+    const scrolled = () => act(() => void card().dispatchEvent(new Event("scroll")));
+    act(() => present(row(), "it").click());
+    await flush();
+    expect([focus, card().scrollTop]).toEqual([on("task-2"), 0]);
+    release();
+    await flush();
+    await flush();
+    scrolled();
+    const said = () => [...document.querySelectorAll(".tasks__comment-body")].map((one) => one.textContent);
+    expect(said()).toContain("note 40");
+    // Drawn anew, it starts at its top as any other.
+    act(() => button("+ Task").click());
+    await flush();
+    act(() => button("+ Task").click());
+    await flush();
+    render();
+    await flush();
+    scrolled();
+    expect([focus, card().scrollTop]).toEqual([on("task-2"), 0]);
+
+    await walk("Back");
+    expect([focus, asked]).toEqual([on("task-1"), 3]);
+    expect(document.activeElement).toBe(present(row(), "the row pressed"));
+  });
+
+  it("says why the mentions were not read in their list, and asks again as it is opened", async () => {
+    const answers: (() => Promise<Answered<PageAnswer>>)[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: (ws, id, read) => {
+        if (read.kind !== "mentions") return exampleDetails(rig.feed, ws, id);
+        return answers.shift()?.() ?? new Promise(() => {});
+      },
+    });
+    answers.push(() => Promise.reject(new Error("the bridge is down")));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    answers.push(() => gate.then(async () => ({ ...(await exampleDetails(rig.feed, "ws-1", "task-1")), answer: { kind: "mentions", mentions: [{ uid: uidOf("task-2"), at: 1, title: true, places: [] }] } })));
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
+    await press("Mentions ?");
+    expect(document.querySelector(".tasks__link-failed")?.textContent).toBe("The mentions were not read");
+    release();
+    await flush();
+    await flush();
+    expect([document.querySelector(".tasks__link-failed"), document.querySelector(".tasks__link-where")?.textContent]).toEqual([null, "in the title"]);
+  });
 
   it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row opened is a stop too", async () => {
     await shownSaying("After task-2.", "Which one?");

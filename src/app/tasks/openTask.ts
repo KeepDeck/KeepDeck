@@ -19,6 +19,10 @@
  * have the pickers' candidates, asked with them: a picker opened shows what
  * the board offered at the newest state it answered for. So has the plan of
  * an act, asked only while its confirm is up.
+ *
+ * Where the task is mentioned is read from every text of the board, so it is
+ * asked for only when it is wanted (`readMentions`), not on a Delta. The
+ * answer of the newest ask wins, and stays until another comes.
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import { isNotRead } from "../../ipc/tasks";
@@ -34,6 +38,7 @@ import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
+import type { MentionsRead } from "../../presentation/tasks/linksView";
 import type { OpenRead } from "../../presentation/tasks/taskDetailView";
 import type { BoardFeed } from "./boardFeed";
 
@@ -71,13 +76,18 @@ export interface OpenTask {
   /** What that act would do, as the newest answer says; null before the
    * first. */
   plan(): Plan | null;
+  /** Reads where the task is mentioned, now. */
+  readMentions(): void;
+  /** Where it is, as the newest answer says, or why the first was not given;
+   * null before either. */
+  mentions(): MentionsRead | null;
   /** Why the board would not be read for the task: the details' last
    * refusal until they are read, else the links' until newer links are.
    * A refusal under a key the task has since left is asked again under the
    * key it has now, not said. */
   refused(): NotRead | null;
-  /** Called when the details, the links, the pickers' candidates, the plan
-   * or the refusal change. */
+  /** Called when the details, the links, the pickers' candidates, the plan,
+   * the mentions or the refusal change. */
   subscribe(listener: () => void): () => void;
   /** The person closed the task: nothing is asked or followed any more. */
   close(): void;
@@ -93,7 +103,8 @@ function spliced<T>(list: T[], tail: Tail<T> | null | undefined): T[] {
   return tail ? [...list.slice(0, tail.from), ...tail.entries] : list;
 }
 
-export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
+/** `known`: where the task was mentioned when that was last read, if it was. */
+export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: MentionsRead | null = null): OpenTask {
   let key = id;
   /** The task followed: the one the view holds under `id` when it is
    * opened, else the one the first answer names. */
@@ -114,6 +125,10 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   /** The act whose confirm is up, and the newest plan of it taken. */
   let planned: PlannedAct | null = null;
   let plan: { life: number; version: number; plan: Plan } | null = null;
+  let mentions = known;
+  let mentionAsks = 0;
+  /** The ask that brought them. */
+  let mentionsOf = 0;
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -244,6 +259,30 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     );
   }
 
+  /** A failure is said until there is an answer, and never in place of one. */
+  function readMentions(): void {
+    const ask = ++mentionAsks;
+    const asked = keyNow();
+    const took = (read: MentionsRead) => {
+      mentionsOf = ask;
+      mentions = read;
+      changed();
+    };
+    deps.task(ws, asked, { kind: "mentions" }).then(
+      (answered) => {
+        if (closed || answered.answer.kind !== "mentions" || ask < mentionsOf) return;
+        took({ kind: "read", mentions: answered.answer.mentions });
+      },
+      (error: unknown) => {
+        if (closed) return;
+        const why = isNotRead(error) ? error : null;
+        if (why === null) warned(error, "mentions");
+        else if (keyNow() !== asked) return readMentions();
+        if (mentions?.kind !== "read" && ask > mentionsOf) took({ kind: "failed", why });
+      },
+    );
+  }
+
   /** The details voided, and asked again unless an ask is out: its answer
    * is weighed against the view as it stands then. */
   function askAgain(): void {
@@ -315,6 +354,8 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
       askPlan(keyNow());
     },
     plan: () => plan?.plan ?? null,
+    readMentions,
+    mentions: () => mentions,
     refused: () => detailsRefused ?? linksRefused?.why ?? null,
     subscribe(listener) {
       listeners.add(listener);

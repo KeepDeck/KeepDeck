@@ -330,6 +330,28 @@ describe("the Tasks dialog, on the host", () => {
     expect(step(`Forward to ${last.id}`).disabled).toBe(false);
   });
 
+  it("lists the tasks that name the open one, the newest first, opens one at the comment that does, and comes back to its row", async () => {
+    const { d, wsId, make, ask } = await board();
+    const contract = await make("The contract");
+    const brief = await make("Read the contract", { body: `Start from ${contract.id}.` });
+    const thread = await make("Ship it");
+    for (const body of ["Nothing yet.", `Waits for ${contract.id}.`]) await ask({ kind: "change", id: thread.id, changes: [{ kind: "comment", body }] });
+    await make("Unrelated", { body: `See ${contract.id}0.` });
+    await dialogOver(d, wsId, [], contract.id);
+    const tab = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__link-tab")).find((one) => one.textContent === "Mentions 2");
+    await answered("the mentions counted", () => tab() !== undefined);
+    act(() => present(tab(), "the mentions").click());
+    await flush();
+    const rows = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__link-row .tasks__link-words"));
+    expect(rows().map((row) => row.textContent)).toEqual(["Ship itcomment 2", "Read the contractin the brief"]);
+    const row = (id: string) => document.querySelector<HTMLElement>(`.tasks__link-row button[data-task="${id}"]`);
+    act(() => present(row(thread.id), "the newest").click());
+    await answered("its comment", () => Array.from(document.querySelectorAll(".tasks__comment-body")).some((one) => one.textContent === `Waits for ${contract.id}.`));
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__trail button[aria-label^="Back"]'), "Back").click());
+    await answered("back on the row pressed", () => row(thread.id) !== null && document.activeElement === row(thread.id));
+    expect(row(brief.id)).not.toBeNull();
+  });
+
   it("says where an open task's wait starts, past the blocker it names, and follows it as a blocker is done", async () => {
     const { d, wsId, make, ask } = await board();
     const first = await make("Check the details");

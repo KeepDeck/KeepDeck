@@ -15,7 +15,7 @@ const TEAMS = [
  * unless `links` say so. */
 function card(life: number, version: number, key: string, links: Partial<Links> = {}) {
   const { board } = heldAt(life, version);
-  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [], ...links }, candidates: {}, refused: null, plan: null };
+  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
   return taskDetailViewOf(present(taskByKey(board, key), key), read, board, ["lead", "impl-1", "impl-2"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 }
 const act = (of: Parameters<typeof taskActs>[0], id: string) => present(taskActs(of).find((one) => one.id === id), id);
@@ -35,7 +35,7 @@ describe("what can be changed of the open task", () => {
 
   it("gives no reason against a link before the board has said what it could be linked to", () => {
     const { board } = heldAt(3, 3);
-    const unread = taskDetailViewOf(present(taskByKey(board, "task-1"), "task-1"), { details: null, links: null, candidates: {}, refused: null, plan: null }, board, ["lead"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+    const unread = taskDetailViewOf(present(taskByKey(board, "task-1"), "task-1"), { details: null, links: null, mentions: null, candidates: {}, refused: null, plan: null }, board, ["lead"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
     expect(["epic", "blocked-by", "blocks"].map((id) => act(unread, id).refusal)).toEqual([null, null, null]);
     expect(unread.palette("epic").read).toBe(false);
   });

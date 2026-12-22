@@ -76,7 +76,7 @@ describe("the trail", () => {
 describe("where a task is come back to", () => {
   const at = { key: "task-1", by: 3, group: "head", top: 90 };
   const card = { at, openLines: new Set<string>(), wholePath: false, links: NOTHING_CHOSEN, pressed: null };
-  const left: TaskPlace = { card, list: { at, key: "team-1", query: { ...NO_QUERY, label: "ui" } } };
+  const left: TaskPlace = { card, list: { at, key: "team-1", query: { ...NO_QUERY, label: "ui" } }, mentions: null };
 
   it("is its card and its list as they were left", () => {
     expect(returnPlace(left, "team-1", { ...NO_QUERY, label: "ui" })).toEqual({ card, list: at });

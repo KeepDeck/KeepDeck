@@ -153,7 +153,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
       read: (uid) => places.get(ws)?.get(uid) ?? null,
       keep(uid, part) {
         const of = places.get(ws) ?? new Map<string, TaskPlace>();
-        of.set(uid, { ...(of.get(uid) ?? { card: null, list: null }), ...part });
+        of.set(uid, { ...(of.get(uid) ?? { card: null, list: null, mentions: null }), ...part });
         places.set(ws, of);
       },
     }),

@@ -71,11 +71,14 @@ export function CardLinkRow({
       const { remove } = link;
       return (
         <div className={link.className}>
-          <TaskLink id={link.id} className="tasks__link-open" placeClassName="tasks__link-place">
+          <TaskLink id={link.id} className="tasks__link-open" placeClassName="tasks__link-place" show={link.show ?? undefined}>
             <StatusRing {...link.ring} untitled />
             <code className="tasks__row-id">{link.id}</code>
-            <span className="tasks__row-title" dir="auto">
-              {link.title}
+            <span className="tasks__link-words">
+              <span className="tasks__row-title" dir="auto">
+                {link.title}
+              </span>
+              {link.where !== null && <span className="tasks__link-where">{link.where}</span>}
             </span>
             {link.count && (
               <span className="tasks__link-count" role="img" aria-label={link.count.label}>
@@ -88,6 +91,8 @@ export function CardLinkRow({
         </div>
       );
     }
+    case "failed":
+      return <p className={`${link.className} tasks__link-failed`}>{link.words}</p>;
     case "fold":
       return (
         <div className={link.className}>

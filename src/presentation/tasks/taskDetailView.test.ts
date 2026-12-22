@@ -57,7 +57,7 @@ function opened(life: number, version: number, key: string, opening: Opening = {
   const { board } = heldAt(life, version);
   const view = present(taskByKey(board, key), `${key} at ${life}@${version}`);
   const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
-  const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, plan: null, ...read };
+  const open: OpenRead = { details: task, links: null, mentions: null, candidates: {}, refused: null, plan: null, ...read };
   return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, registry, activityOpen, teams) };
 }
 
@@ -93,7 +93,7 @@ describe("the open task over what the board publishes", () => {
     expect(lines(panel)).toEqual(["created the task", "renamed it, was “Write the brief”", "edited the brief (v1 → v2)"]);
     expect(panel.changes[0].who).toBe("you");
     // What waits on it, and the board's word on a handover.
-    expect(panel.links.counts).toEqual({ subtasks: 0, waits: 0, unblocks: 1 });
+    expect(panel.links.counts).toEqual({ subtasks: 0, waits: 0, unblocks: 1, mentions: 0 });
     expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A task linked by blockers stays on its team — task-2 waits on it; unlink first (blockers do not cross teams)");
   });
 
@@ -244,7 +244,7 @@ describe("the panel's status, its words and its people", () => {
     const line = (status: TaskStatus, by: LogAuthor, created = false) => {
       // Closed an hour ago, commented on a minute ago.
       const closed = { ...two, head: { ...two.head, status, updated: NOW - 60_000, moved: { at: NOW - 3_600_000, by, created } } };
-      const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
+      const open: OpenRead = { details: null, links: null, mentions: null, candidates: {}, refused: null, plan: null };
       const { stamp } = taskDetailViewOf(closed, open, board, ROSTER, NOW, published(), false, TEAMS);
       return [stamp.words, stamp.who, stamp.at.age].filter((part) => part !== null).join(" ");
     };
@@ -262,7 +262,7 @@ describe("the panel's status, its words and its people", () => {
     const card = (status: TaskStatus, then: HandIn["then"]) => {
       const view = { ...two, head: { ...two.head, status, moved: { at: moved, by: by("lead"), created: false } } };
       const base: TaskDetails = { uid: "uid-2", id: "task-2", body: "", bodyV: 1, comments: [], briefs: [], log: [], handIn: { by: by("impl-1"), at: handedIn, round: 1, comment: null, then } };
-      const open: OpenRead = { details: base, links: null, candidates: {}, refused: null, plan: null };
+      const open: OpenRead = { details: base, links: null, mentions: null, candidates: {}, refused: null, plan: null };
       const { handIn } = taskDetailViewOf(view, open, board, ROSTER, NOW, published(), false, TEAMS);
       return [handIn?.place, handIn?.words.then];
     };

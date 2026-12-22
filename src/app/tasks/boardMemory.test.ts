@@ -137,7 +137,9 @@ describe("the way back", () => {
     expect(memory.treeTop(WS).read()).toBeNull();
     memory.places(WS).keep("uid-1", { list });
     memory.places(WS).keep("uid-1", { card });
-    expect([memory.places(WS).read("uid-1"), memory.places(WS).read("uid-2"), memory.places("ws-3").read("uid-1")]).toEqual([{ card, list }, null, null]);
+    const mentions = { kind: "read" as const, mentions: [] };
+    memory.places(WS).keep("uid-1", { mentions });
+    expect([memory.places(WS).read("uid-1"), memory.places(WS).read("uid-2"), memory.places("ws-3").read("uid-1")]).toEqual([{ card, list, mentions }, null, null]);
   });
 
   it("loses the place of a task that left the board, told by a Delta or by a Board without it", () => {

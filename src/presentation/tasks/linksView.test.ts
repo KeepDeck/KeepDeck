@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Links } from "../../ipc/generated/tasks/Links";
+import type { Mention } from "../../ipc/generated/tasks/Mention";
 import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView } from "./linksView";
+import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { as, boardOf, epic, task } from "./madeBoard.test-support";
 import { LAST_LIFE, heldAt } from "./published.test-support";
+import { PERSON, notReadWords } from "./refusalWords";
 
 const published = heldAt(LAST_LIFE.life, LAST_LIFE.version);
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -18,7 +20,7 @@ const waiting = (blockers: TaskView[], facts: Partial<TaskFacts> = {}, status: T
   const open = blockers.filter((one) => published.board.facts.open.includes(one.head.status));
   return task(1, status, { blockedBy: blockers.map((one) => one.head.id), openBlockers: open.map((one) => one.head.id), ...facts });
 };
-const viewOn = (one: TaskView, others: TaskView[], choice: LinksChoice = NOTHING_CHOSEN, links: Links | null = LINKS) => linksViewOf(one, links, boardOf(one, ...others), choice);
+const viewOn = (one: TaskView, others: TaskView[], choice: LinksChoice = NOTHING_CHOSEN, links: Links | null = LINKS, mentions: MentionsRead | null = null) => linksViewOf(one, links, mentions, boardOf(one, ...others), choice);
 
 const tabs = (view: LinksView) => (view.line?.tabs ?? []).map((tab) => `${tab.label} ${tab.count}${tab.open ? "*" : ""}`);
 /** The rows in short: a task by its key, a line by its words. */
@@ -30,6 +32,7 @@ const said = (view: LinksView) =>
       case "task":
         return row.id;
       case "fold":
+      case "failed":
         return row.words;
       case "chain":
         return `${row.words} ${row.tasks.map(({ id }) => id).join(", ")}`;
@@ -187,6 +190,58 @@ describe("the open list", () => {
     expect(edges(viewOn(waiting([task(2)]), [task(2)]))).toEqual([[true, true]]);
     const blockers = [task(2), task(3, "done")];
     expect(edges(viewOn(waiting(blockers), blockers))).toEqual([[true, false], [false, true]]);
+  });
+});
+
+describe("the tasks that name it", () => {
+  const named = (n: number, places: Mention["places"] = [{ kind: "brief" }], title = false): Mention => ({ uid: task(n).head.uid, at: 1_000, title, places });
+  const read = (...mentions: Mention[]): MentionsRead => ({ kind: "read", mentions });
+  const chosen: LinksChoice = { ...NOTHING_CHOSEN, tab: "mentions" };
+  const one = task(1, "in-progress");
+  const view = (mentions: MentionsRead | null, others: TaskView[], choice = chosen, of = one) => viewOn(of, others, choice, LINKS, mentions);
+
+  it("are the last kind, never opened by themselves, and none while not read or with no task", () => {
+    const both = task(1, "todo", { unblocks: ["task-2"] });
+    expect(tabs(view(read(named(3), named(2)), [task(2), task(3)], NOTHING_CHOSEN, both))).toEqual(["Unblocks 1", "Mentions 2"]);
+    for (const none of [null, read()]) expect(tabs(view(none, [task(2)], NOTHING_CHOSEN, both))).toEqual(["Unblocks 1"]);
+    // A task that left the board since is not counted.
+    expect(tabs(view(read(named(3), named(2)), [task(2)]))).toEqual(["Mentions 1*"]);
+  });
+
+  it("chosen and not read yet, let no other list open in their place; read and none, they do", () => {
+    const held = waiting([task(2)]);
+    expect([tabs(view(null, [task(2)], chosen, held)), view(null, [task(2)], chosen, held).rows]).toEqual([["Waits on 1"], []]);
+    expect(view(null, [task(2)], chosen, held).asShown.tab).toBe("mentions");
+    expect(tabs(view(read(), [task(2)], chosen, held))).toEqual(["Waits on 1*"]);
+  });
+
+  it("stand as the board answered, the closed among the open, eight whole and of nine the first six", () => {
+    const closed = task(3, "done");
+    expect(said(view(read(named(3), named(2)), [task(2), closed]))).toEqual(["task-3", "task-2"]);
+    const list = (n: number, choice = chosen) => view(read(...range(2, n + 1).map((at) => named(at))), range(2, n + 1).map((at) => task(at)), choice);
+    expect(said(list(8))).toEqual(range(2, 9).map(key));
+    expect(said(list(9))).toEqual([...range(2, 7).map(key), "3 more"]);
+    expect(said(list(9, unfolded(list(9), "3 more")))).toEqual(range(2, 10).map(key));
+  });
+
+  it("say where each names it, the newest place first, which a press shows; the title is named when it is alone", () => {
+    const comment = (n: number) => ({ kind: "comment" as const, n });
+    const where = (...of: Parameters<typeof named>) => {
+      const row = view(read(named(...of)), [task(2)]).rows[0];
+      return row.kind === "task" ? [row.where, row.show, row.remove] : row;
+    };
+    expect(where(2)).toEqual(["in the brief", { kind: "brief" }, null]);
+    expect(where(2, [comment(4)])).toEqual(["comment 4", comment(4), null]);
+    expect(where(2, [comment(9), comment(4), { kind: "brief" }])).toEqual(["comment 9 and 2 more places", comment(9), null]);
+    expect(where(2, [comment(9)], true)).toEqual(["comment 9 and 1 more place", comment(9), null]);
+    expect(where(2, [], true)).toEqual(["in the title", null, null]);
+  });
+
+  it("not read by the board's refusal, stand with no number, and their list says why", () => {
+    const off: MentionsRead = { kind: "failed", why: { kind: "board", refusal: { kind: "off" } } };
+    expect(tabs(view(off, [], NOTHING_CHOSEN))).toEqual(["Mentions ?"]);
+    expect(said(view(off, []))).toEqual([notReadWords({ kind: "board", refusal: { kind: "off" } }, PERSON)]);
+    expect(said(view({ kind: "failed", why: null }, []))).toEqual(["The mentions were not read"]);
   });
 });
 
