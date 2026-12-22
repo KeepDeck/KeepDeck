@@ -9,6 +9,7 @@
 //! - [`key`] — how a call and a running total are remembered;
 //! - [`booking`] — what a batch of calls adds to the ledger;
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
+//! - [`digest`] — when the user is told how last week went, and what of it;
 //! - [`figures`] — what the ledger adds up to, as its readers ask;
 //! - [`files`] — what the machines of the small files have in common;
 //! - [`ledger`] — the machine that books, and holds what was booked;
@@ -27,6 +28,7 @@ pub mod awards;
 pub mod booking;
 pub mod bucket;
 pub mod catalogue;
+pub mod digest;
 pub mod figures;
 pub mod files;
 pub mod key;

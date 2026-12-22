@@ -1,9 +1,11 @@
 //! The machines at work: their handlers and what lies between them, the store
 //! and the way old stores are brought to its schema, the price list, and the
-//! files of the awards.
+//! small files of the awards and the digest.
 
 pub mod awards;
+pub mod digest;
 pub mod doors;
+mod files;
 pub mod ledger;
 mod legacy_migration;
 mod migrations;

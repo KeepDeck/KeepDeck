@@ -132,7 +132,7 @@ fn what_is_damaged_is_kept_each_under_a_name_of_its_own() {
     let files = AwardsFiles::in_home(home.path());
     let damaged = |name: &str, which, text: &str| {
         fs::write(home.path().join(name), text).unwrap();
-        files.keep_damaged(which).unwrap()
+        keep_damaged(files.path(which)).unwrap()
     };
     assert_eq!(damaged(AWARDS_FILE, Which::File, "one"), "achievements.json.unreadable.bak");
     assert_eq!(damaged(AWARDS_FILE, Which::File, "two"), "achievements.json.unreadable.2.bak");

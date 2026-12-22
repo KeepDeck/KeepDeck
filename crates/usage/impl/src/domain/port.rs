@@ -1,5 +1,6 @@
 //! What the machines need of the world beside their files.
 
+use super::digest::Digest;
 use super::prices::Answer;
 
 /// The makers' prices, where they are published.
@@ -13,4 +14,11 @@ pub trait AwardNotices: Send + Sync + 'static {
     /// Tell of each of these. What was shown comes back later, under the same
     /// attempt. False where nobody is there to do it.
     fn won(&self, attempt: u64, ids: &[String]) -> bool;
+}
+
+/// Whoever tells the user how the last week went.
+pub trait DigestNotices: Send + Sync + 'static {
+    /// Tell of it. Whether it was shown comes back later, under the same
+    /// attempt. False where nobody is there to do it.
+    fn week_over(&self, attempt: u64, digest: &Digest) -> bool;
 }

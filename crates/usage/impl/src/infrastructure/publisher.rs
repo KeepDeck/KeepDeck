@@ -36,6 +36,9 @@ struct Held {
     /// Of the store, as it was when it was last told.
     revision: Option<i64>,
     page: Option<Arc<dyn Page>>,
+    /// Whether some usage waits to be booked for longer than usual; none
+    /// before anything is loaded.
+    late: watch::Sender<Option<bool>>,
 }
 
 /// How often the calls from before a window are read, when each time the store
@@ -131,10 +134,17 @@ impl Told {
         Some((self.lock().published.clone()?, Overcounted::default()))
     }
 
+    /// Whether usage is late, as it changes. Whoever hears that none is, and
+    /// asks then, gets figures that have all of it.
+    pub fn late(&self) -> watch::Receiver<Option<bool>> {
+        self.lock().late.subscribe()
+    }
+
     /// `contents` are none only until the ledger is loaded; `revision` is that
     /// of the store they are in, none while it cannot be used.
-    fn tell(&self, status: StatusForm, contents: Option<Contents>, revision: Option<i64>) {
+    pub(super) fn tell(&self, status: StatusForm, contents: Option<Contents>, revision: Option<i64>) {
         let mut held = self.lock();
+        let late = contents.is_some().then_some(status.delayed > 0);
         held.revision = revision;
         let before = held.published.clone();
         let new = contents.filter(|contents| !before.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
@@ -149,6 +159,7 @@ impl Told {
             held.status = Some(status);
             held.send(change);
         }
+        held.late.send_if_modified(|held| std::mem::replace(held, late) != late);
     }
 
     fn stop(&self) {
@@ -238,6 +249,23 @@ mod tests {
         told.tell(StatusForm::default(), Some(disk.contents()), Some(1));
         assert_eq!(spent(&told, 2), Some((2, vec![Some(2.0), Some(2.0)])));
         assert_eq!(*page.0.lock().unwrap(), [(0, false), (1, true), (2, true)]);
+    }
+
+    /// Whoever hears that nothing is late, and asks then, has what was.
+    #[test]
+    fn that_usage_is_late_is_known_once_the_ledger_is_loaded_and_over_only_with_it_in_the_figures() {
+        let told = Told::default();
+        let mut late = told.late();
+        told.tell(StatusForm { loading: true, delayed: 1, ..StatusForm::default() }, None, None);
+        assert!(!late.has_changed().unwrap(), "nobody can tell yet");
+        let mut disk = Disk::default();
+        told.tell(StatusForm { delayed: 1, ..StatusForm::default() }, Some(disk.contents()), Some(1));
+        assert_eq!(*late.borrow_and_update(), Some(true));
+        disk.book("s", MADE, vec![call("a", AT, 1e6)]);
+        told.tell(StatusForm::default(), Some(disk.contents()), Some(2));
+        assert_eq!((*late.borrow_and_update(), spent(&told, 1).map(|(rev, _)| rev)), (Some(false), Some(2)));
+        told.tell(StatusForm::default(), Some(disk.contents()), Some(2));
+        assert!(!late.has_changed().unwrap());
     }
 
     #[test]

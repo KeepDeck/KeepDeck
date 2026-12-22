@@ -20,12 +20,13 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keepdeck_fs::{keep_copy, kept_names, write_atomic};
+use keepdeck_fs::write_atomic;
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{kept_beside, LOG};
+use super::files::{keep_damaged, keep_way_back, logged, read};
+use super::kept_beside;
 use crate::domain::awards::filed::Filed;
 use crate::domain::awards::machine::{update, work, Effect, Event, Older, State, Which};
 use crate::domain::files::Read;
@@ -49,24 +50,24 @@ impl Effects<Effect, Event> for Handler {
         match effect {
             Effect::Read { ticket } => events.spawn(async move {
                 let read = supervised(move || Ok((files.read(Which::File), files.read(Which::Copy)))).await;
-                let (file, copy) = logged(read, "were not read").unwrap_or((Read::Refused, Read::Refused));
+                let (file, copy) = logged(read, "the awards were not read").unwrap_or((Read::Refused, Read::Refused));
                 Some(Event::Read { ticket, file, copy })
             }),
             Effect::ReadOlder { ticket } => events.spawn(async move {
                 let read = supervised(move || files.older().map_err(|error| error.to_string())).await;
-                Some(Event::OlderRead { ticket, older: logged(read, "have copies that were not read") })
+                Some(Event::OlderRead { ticket, older: logged(read, "the awards have copies that were not read") })
             }),
             Effect::KeepDamaged { which, ticket } => events.spawn(async move {
-                let kept = supervised(move || files.keep_damaged(which).map_err(|error| error.to_string())).await;
-                Some(Event::DamagedKept { which, ticket, kept_as: logged(kept, "are in a file that is not understood, and no copy of it could be made") })
+                let kept = supervised(move || keep_damaged(files.path(which)).map_err(|error| error.to_string())).await;
+                Some(Event::DamagedKept { which, ticket, kept_as: logged(kept, "the awards are in a file that is not understood, and no copy of it could be made") })
             }),
             Effect::KeepWayBack { ticket, version } => events.spawn(async move {
-                let kept = supervised(move || files.keep_way_back(version).map_err(|error| error.to_string())).await;
-                Some(Event::WayBackKept { ticket, kept: logged(kept, "were not written: no copy of the file as it was could be made").is_some() })
+                let kept = supervised(move || keep_way_back(&files.file, version).map_err(|error| error.to_string())).await;
+                Some(Event::WayBackKept { ticket, kept: logged(kept, "the awards were not written: no copy of the file as it was could be made").is_some() })
             }),
             Effect::Write { which, ticket, content } => events.spawn(async move {
                 let written = supervised(move || files.write(which, &content).map_err(|error| error.to_string())).await;
-                Some(Event::Written { which, ticket, landed: logged(written, "were not written").is_some() })
+                Some(Event::Written { which, ticket, landed: logged(written, "the awards were not written").is_some() })
             }),
             Effect::Ask { attempt, ids } => {
                 if !self.notices.won(attempt, &ids) {
@@ -75,10 +76,6 @@ impl Effects<Effect, Event> for Handler {
             }
         }
     }
-}
-
-fn logged<T>(done: Result<T, String>, what: &str) -> Option<T> {
-    done.inspect_err(|why| log::warn!(target: LOG, "the awards {what}: {why}")).ok()
 }
 
 struct AwardsFiles {
@@ -104,15 +101,7 @@ impl AwardsFiles {
     }
 
     fn read(&self, which: Which) -> Read<Filed> {
-        let path = self.path(which);
-        match fs::read(path) {
-            Ok(bytes) => decode(&bytes).map_or(Read::NotUnderstood, Read::Held),
-            Err(error) if error.kind() == ErrorKind::NotFound => Read::Missing,
-            Err(error) => {
-                log::warn!(target: LOG, "{} cannot be read: {error}", path.display());
-                Read::Refused
-            }
-        }
+        read(self.path(which), decode)
     }
 
     /// Beside the file and the copy written with it.
@@ -129,24 +118,6 @@ impl AwardsFiles {
             }
         }
         Ok(older)
-    }
-
-    /// Its name.
-    fn keep_damaged(&self, which: Which) -> io::Result<String> {
-        let kept = keep_copy(self.path(which), "unreadable")?;
-        Ok(kept.file_name().unwrap_or_default().to_string_lossy().into_owned())
-    }
-
-    /// One from that version is enough: whatever the file came to hold since
-    /// was won, and is in every file written from now on.
-    fn keep_way_back(&self, version: u64) -> io::Result<()> {
-        let label = format!("v{version}");
-        for name in kept_names(&self.file, &label).take(1) {
-            if name.try_exists()? {
-                return Ok(());
-            }
-        }
-        keep_copy(&self.file, &label).map(|_| ())
     }
 }
 
