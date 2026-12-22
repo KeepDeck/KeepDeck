@@ -95,18 +95,18 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
       end: lone ? null : forecastEnd(window, x, now),
       lone: lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
     },
-    usage: usedSteps(row, steps),
+    usage: usedSteps(row),
     summary: `${window.agent} ${row.name}: ${formatPct(window.usedPct, "used")} used, ${formatStep(span.from, "hour", "long")} to ${formatStep(span.to, "hour", "long")}${lone ? `; ${LONE}` : ""}`,
   };
 }
 
-function usedSteps({ used }: LimitRow, length: "day" | "hour"): LimitsChartView["usage"] {
+function usedSteps({ used }: LimitRow): LimitsChartView["usage"] {
   if (used === null || used.found.steps.every((step) => step.tokens === 0 && step.cacheReads === 0)) return [];
   const { from, to } = used.question;
   const x = (at: number) => clamp01((at - from) / (to - from));
   return used.found.steps.map((step) => {
     const reads = step.cacheReads > 0 ? ` · cache reads ${formatTokens(step.cacheReads)}` : "";
-    return { x0: x(step.from), x1: x(step.to), note: `This machine that ${length}: ${formatTokens(step.tokens)} tokens${reads}` };
+    return { x0: x(step.from), x1: x(step.to), note: `This machine that ${used.found.step}: ${formatTokens(step.tokens)} tokens${reads}` };
   });
 }
 

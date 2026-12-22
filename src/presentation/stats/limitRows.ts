@@ -47,8 +47,10 @@ export interface LimitGroup {
   rows: LimitRow[];
 }
 
-/** A window of two days or more is told by the reader's calendar days, a
- * shorter one by the hour. */
+/** What the chart's grid is cut in: days of the reader's calendar for a window
+ * of two days or more, hours for a shorter one. By the page itself, for the
+ * grid is drawn before the core has answered what was used; what the hover
+ * card says of a step goes by the answer. */
 export function windowSteps(span: Span): UsageStepLength {
   return span.to - span.from >= 2 * DAY_MS ? "day" : "hour";
 }

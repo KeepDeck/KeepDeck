@@ -177,7 +177,8 @@ impl<'a> Asked<'a> {
             }
             Question::Rhythm { measure, .. } => Found::Rhythm(rhythm(*measure, self.rows(current), self.zone)?),
             Question::Window(window) => {
-                Found::Window { steps: window::steps(window, self.now, self.rows(current), &self.beside.over, self.zone)? }
+                let steps = window::steps(window, self.now, self.rows(current), &self.beside.over, self.zone)?;
+                Found::Window { step: window.step(), steps }
             }
             Question::Menu { measure, .. } => {
                 let grouping = self.grouping(By::Workspace, None, false, shared);

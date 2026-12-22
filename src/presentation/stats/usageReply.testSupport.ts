@@ -14,6 +14,7 @@ import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageRest } from "../../ipc/generated/usage/UsageRest";
 import type { UsageRhythm } from "../../ipc/generated/usage/UsageRhythm";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsageWindow } from "../../ipc/generated/usage/UsageWindow";
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
@@ -211,11 +212,11 @@ export function times(count: number, used: Record<number, UsageSum> = {}): Usage
   return Array.from({ length: count }, (_, index) => used[index] ?? sumOf({}));
 }
 
-/** What one agent used inside a window, step by step: from, to, the tokens
- * and the cache reads of each. */
-export function windowAnswer(window: UsageWindow, steps: [from: number, to: number, tokens: number, cacheReads: number][]): Answered<"window"> {
+/** What one agent used inside a window, day by day or hour by hour: from, to,
+ * the tokens and the cache reads of each. */
+export function windowAnswer(window: UsageWindow, steps: [from: number, to: number, tokens: number, cacheReads: number][], step: UsageStepLength = "day"): Answered<"window"> {
   const question = { kind: "window", ...window } as const;
-  const found = { kind: "window", steps: steps.map(([from, to, tokens, cacheReads]) => ({ from, to, tokens, cacheReads })) } as const;
+  const found = { kind: "window", step, steps: steps.map(([from, to, tokens, cacheReads]) => ({ from, to, tokens, cacheReads })) } as const;
   return { ...answerOf(question, found), question, found: { ...found, steps: [...found.steps] } };
 }
 

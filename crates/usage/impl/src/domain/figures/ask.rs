@@ -173,7 +173,7 @@ pub enum Found {
     Rhythm(Rhythm),
     /// Days of a window of two days or more, else hours. None are told while
     /// it has not begun.
-    Window { steps: Vec<WindowStep> },
+    Window { step: Step, steps: Vec<WindowStep> },
     /// `sum` is that of all of them together.
     Menu { workspaces: Vec<MenuLine>, sum: Sum },
     /// None while the file of the days with a report is not read.
@@ -414,8 +414,8 @@ mod tests {
         );
         let steps = vec![WindowStep { from: 1_000, to: 2_000, tokens: 3.0, cache_reads: 4.0 }];
         assert_eq!(
-            serde_json::to_value(Found::Window { steps }).unwrap(),
-            json!({ "kind": "window", "steps": [{ "from": 1_000, "to": 2_000, "tokens": 3.0, "cacheReads": 4.0 }] })
+            serde_json::to_value(Found::Window { step: Step::Day, steps }).unwrap(),
+            json!({ "kind": "window", "step": "day", "steps": [{ "from": 1_000, "to": 2_000, "tokens": 3.0, "cacheReads": 4.0 }] })
         );
         assert_eq!(serde_json::to_value(Comparison::LedgerTooYoung).unwrap(), json!({ "kind": "ledgerTooYoung" }));
         let empty = Reply { rev: 1, now: 2, holds_until: 3, ledger_since: None, held_back: 0, answers: Vec::new() };

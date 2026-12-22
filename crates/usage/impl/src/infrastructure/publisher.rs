@@ -495,7 +495,7 @@ mod tests {
             read(times.get(), cuts)
         };
         let reply = told.ask(&[window()], AT as i64 + 10, &Zone::named("UTC").unwrap(), read).expect("it is answered whatever the store says");
-        let Found::Window { steps } = &reply.answers[0].found else { panic!("{reply:?}") };
+        let Found::Window { steps, .. } = &reply.answers[0].found else { panic!("{reply:?}") };
         (reply.rev, steps.iter().map(|step| step.tokens).sum(), times.get())
     }
 

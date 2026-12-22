@@ -297,7 +297,7 @@ mod tests {
             let read = |cuts: &[Cut]| earlier::read(&usage.store, cuts);
             let reply = usage.told.ask(&[Question::Window(window)], AT as i64 + 2, &Zone::named("UTC").unwrap(), read).unwrap();
             match &reply.answers[0].found {
-                Found::Window { steps } => steps[0].tokens,
+                Found::Window { steps, .. } => steps[0].tokens,
                 other => panic!("{other:?}"),
             }
         };

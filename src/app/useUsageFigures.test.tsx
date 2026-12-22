@@ -36,7 +36,7 @@ describe("the figures of a tab, as it renders", () => {
       ask: async (questions) => {
         asks.push(questions);
         return replyOf(
-          questions.map((question) => answerOf(question, question.kind === "window" ? { kind: "window", steps: [] } : { kind: "totals", sum: sumOf({ input: 1 }), comparison: null })),
+          questions.map((question) => answerOf(question, question.kind === "window" ? { kind: "window", step: "hour", steps: [] } : { kind: "totals", sum: sumOf({ input: 1 }), comparison: null })),
           { holdsUntil: Date.now() + 3_600_000 },
         );
       },

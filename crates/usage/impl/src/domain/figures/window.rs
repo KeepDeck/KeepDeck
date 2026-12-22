@@ -207,7 +207,7 @@ mod tests {
 
     fn told(disk: &Disk, window: Window, now: f64, zone: &Zone) -> Vec<WindowStep> {
         match asked(disk, window, now, zone).answers.remove(0).found {
-            Found::Window { steps } => steps,
+            Found::Window { steps, .. } => steps,
             other => panic!("{other:?}"),
         }
     }
@@ -263,7 +263,7 @@ mod tests {
         let over = Overcounted::of(&cuts, &earlier(&disk, &cuts));
         let reply = answer(&Figures::of(&snapshot), &questions, &Beside { over, ..Beside::default() }, at(14, 0) as i64, &utc()).unwrap();
         let tokens = |found: &Found| match found {
-            Found::Window { steps } => steps.iter().map(|step| step.tokens).sum::<f64>(),
+            Found::Window { steps, .. } => steps.iter().map(|step| step.tokens).sum::<f64>(),
             other => panic!("{other:?}"),
         };
         assert_eq!(reply.answers.iter().map(|answer| tokens(&answer.found)).collect::<Vec<_>>(), [100.0, 90.0, 100.0]);
@@ -352,6 +352,11 @@ mod tests {
         assert_eq!(bounds(two_days, at(20, 0) + DAY), [(hour(13, 7), hour(24, 0)), (hour(24, 0), hour(48, 0))]);
         assert_eq!(bounds(two_days - MINUTE, at(14, 20)).len(), 2, "hours again");
         assert_eq!(bounds(at(18, 0), at(13, 6)), [], "it has not begun");
+        let step = |to: f64| match asked(&disk, window(at(13, 7), to), at(13, 6), &utc()).answers.remove(0).found {
+            Found::Window { step, .. } => step,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!([two_days, two_days - MINUTE].map(step), [Step::Day, Step::Hour], "told before it has begun too");
     }
 
     #[test]

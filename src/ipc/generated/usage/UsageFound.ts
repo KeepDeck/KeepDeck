@@ -7,6 +7,7 @@ import type { UsageMenuLine } from "./UsageMenuLine";
 import type { UsageRest } from "./UsageRest";
 import type { UsageRhythm } from "./UsageRhythm";
 import type { UsageStep } from "./UsageStep";
+import type { UsageStepLength } from "./UsageStepLength";
 import type { UsageSum } from "./UsageSum";
 import type { UsageWindowStep } from "./UsageWindowStep";
 
@@ -25,4 +26,4 @@ perModelSince: CalendarDate | null,
  * By team, whether that of some of this usage was inferred, the
  * rest's too.
  */
-someInferred: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "window", steps: Array<UsageWindowStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, } | { "kind": "streak", days: number | null, } | { "kind": "awards", awards: UsageAwards | null, };
+someInferred: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "window", step: UsageStepLength, steps: Array<UsageWindowStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, } | { "kind": "streak", days: number | null, } | { "kind": "awards", awards: UsageAwards | null, };

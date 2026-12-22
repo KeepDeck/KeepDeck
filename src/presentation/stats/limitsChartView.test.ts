@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { inZone } from "./calendar.testSupport";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import { agentLimits, DAY, HOUR, limitsStanding, MINUTE } from "../usage/limits.testSupport";
 import { limitGroups } from "./limitRows";
 import { limitsChartView, limitsTooltipView, type LimitsChartView } from "./limitsChartView";
@@ -24,14 +25,15 @@ const days = (saturday: [number, number], sunday: [number, number]): Steps => [
 ];
 
 /** The chart of one codex window, in Nicosia, or null where it has none;
- * `asked` is how far the window it was answered for is from it. */
-function chartOf(window: Partial<WindowStanding>, { steps = [], now = NOW, asked = 0 }: { steps?: Steps; now?: number; asked?: number } = {}) {
+ * `asked` is how far the window it was answered for is from it, `step` how
+ * the answer tells it. */
+function chartOf(window: Partial<WindowStanding>, { steps = [], step = "day", now = NOW, asked = 0 }: { steps?: Steps; step?: UsageStepLength; now?: number; asked?: number } = {}) {
   const drawn: (LimitsChartView | null)[] = [];
   inZone("Asia/Nicosia", () => {
     const standing = limitsStanding([agentLimits("codex", [window], { reportedAt: now - MINUTE })], now);
     const to = (window.resetsAt ?? now) + asked;
     const from = to - (window.windowMinutes ?? 0) * MINUTE;
-    const [group] = limitGroups(standing, replyOf([windowAnswer({ agent: "codex", from, to }, steps)]));
+    const [group] = limitGroups(standing, replyOf([windowAnswer({ agent: "codex", from, to }, steps, step)]));
     drawn.push(limitsChartView(present(group?.rows[0], "the window's row"), now));
   });
   return drawn[0] ?? null;
@@ -69,6 +71,12 @@ describe("the Limits chart", () => {
     // Saturday's step starts where the week does, not at midnight.
     expect(view.usage[0]?.x0).toBe(0);
     expect(view.usage[1]?.x0).toBeCloseTo(7 / (7 * 24));
+  });
+
+  it("calls a step what the answer told it as, whatever the grid is cut in", () => {
+    const view = chart(WEEK, { step: "hour", steps: days([5, 0], [4_000, 0]) });
+    expect(view.grid).toHaveLength(7);
+    expect(view.usage.map((step) => step.note)).toEqual(["This machine that hour: 5 tokens", "This machine that hour: 4k tokens"]);
   });
 
   it("names a step that only read from the cache, and says nothing where no step used anything", () => {
@@ -152,7 +160,7 @@ describe("the Limits chart", () => {
     const lastHour = at("2026-11-15T18:00:00+02:00");
     // The reset may have moved since it was asked for: its own end counts.
     for (const asked of [0, -30_000]) {
-      const view = chart(FIVE_H, { asked, steps: [[lastHour - HOUR, lastHour, 5, 0], [lastHour, FIVE_H_RESET + asked, 900, 0]] });
+      const view = chart(FIVE_H, { asked, step: "hour", steps: [[lastHour - HOUR, lastHour, 5, 0], [lastHour, FIVE_H_RESET + asked, 900, 0]] });
       expect(view.usage[view.usage.length - 1]?.x1).toBe(1);
       inZone("Asia/Nicosia", () => {
         const edge = { x: 1, y: 0.2, at: FIVE_H_RESET, usedPct: 20, kind: "projected" as const };
