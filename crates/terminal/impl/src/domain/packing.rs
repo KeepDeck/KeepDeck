@@ -36,11 +36,12 @@
 //!
 //! A request that fits is granted directly when it is made, with no wake,
 //! including a visible read that overtakes waiting background work. A
-//! response to a wake is the next `Reserve` or `Withdraw`; a repeated
-//! `Reserve` clears the notification first, so a late wake cannot create a
-//! second reservation. The machine is pure and has no ports, channels,
-//! threads or timers: it owes no work, and every effect follows from the
-//! event that makes it due.
+//! response to a wake is the next `Reserve` or `Withdraw`: a request granted
+//! or withdrawn leaves the queue with its notification, and one refused loses
+//! the notification alone. A wake may reach its sender after that. An answer
+//! to it would be a new request here, so the sender gives none. The machine
+//! is pure and has no ports, channels, threads or timers: it owes no work,
+//! and every effect follows from the event that makes it due.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -109,13 +110,6 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn queue(&self, priority: Priority) -> &VecDeque<Wait> {
-        match priority {
-            Priority::Background => &self.background,
-            Priority::Visible => &self.visible,
-        }
-    }
-
     fn queue_mut(&mut self, priority: Priority) -> &mut VecDeque<Wait> {
         match priority {
             Priority::Background => &mut self.background,
@@ -139,11 +133,6 @@ impl Waiting {
             .iter()
             .position(|wait| wait.sender == sender && wait.kind == kind)
             .map(|index| (Priority::Background, index))
-    }
-
-    fn get(&self, sender: Sender, kind: Kind) -> Option<&Wait> {
-        let (priority, index) = self.locate(sender, kind)?;
-        self.queue(priority).get(index)
     }
 
     fn get_mut(&mut self, sender: Sender, kind: Kind) -> Option<&mut Wait> {

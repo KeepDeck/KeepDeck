@@ -777,14 +777,6 @@ fn trim_through(
     trim_before: Option<LineNo>,
     excess: u64,
 ) -> Option<LineNo> {
-    if excess == 0 {
-        return bodies
-            .iter()
-            .filter(|body| outside(body, first))
-            .flat_map(|body| body.refs.iter().map(|line| line.last))
-            .filter(|last| trim_before.is_none_or(|barrier| *last < barrier))
-            .min();
-    }
     let freed = bodies
         .iter()
         .filter(|body| waits(body, busy) && body.trimmable)
