@@ -117,6 +117,26 @@ describe("the Limits chart", () => {
     expect(chart({ ...FIVE_H, resetsAt: NOW + 10 * MINUTE }).now.side).toBe("before");
   });
 
+  it("names now at the foot of its line where the forecast or the only report is named at the top", () => {
+    const outIn = (ms: number) => {
+      const end = { at: NOW + ms, usedPct: 100 };
+      return chart({ ...WEEK, usedPct: 99, observed: climb(32), forecast: { kind: "out", outAt: end.at, urgency: "critical" }, paceEnds: end }).now.low;
+    };
+    expect([outIn(30 * MINUTE), outIn(2 * DAY), outIn(5 * DAY)]).toEqual([true, true, false]);
+    // What is left at the reset is named low in the plot: the top is free.
+    const lasts = { ...WEEK, resetsAt: NOW + DAY, usedPct: 30, observed: climb(9) };
+    expect(chart({ ...lasts, forecast: { kind: "lasts", outAt: NOW + 9 * DAY, endPct: 40 }, paceEnds: { at: NOW + DAY, usedPct: 40 } }).now.low).toBe(false);
+    expect([chart({ ...WEEK, usedPct: 97 }).now.low, chart(WEEK).now.low]).toEqual([true, false]);
+  });
+
+  it("draws nothing read before the window began, when it was refilled before its time", () => {
+    const before = { at: WEEK_BEGAN - HOUR, usedPct: 60 };
+    const { geometry } = chart({ ...WEEK, usedPct: 13.2, observed: [before, ...climb(3.4)] }).current;
+    expect(geometry.observed.map((point) => point.at)).toEqual(climb(3.4).map((value) => value.at));
+    // With one report of its own it has one, whatever came before.
+    expect(chart({ ...WEEK, observed: [before, { at: NOW - HOUR, usedPct: 3 }] }).current.lone).not.toBeNull();
+  });
+
   it("stands a lone reading where it was read, not at now, and says it is the only one", () => {
     const readAt = NOW - 3 * HOUR;
     const view = chart({ ...WEEK, readAt });

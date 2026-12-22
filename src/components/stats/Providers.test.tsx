@@ -93,6 +93,18 @@ describe("Providers", () => {
     expect(host.querySelector(".stats__limits-projection")).not.toBeNull();
   });
 
+  it("moves now's name to the foot of its line when the limit is named beside it", () => {
+    const outAt = NOW + 30 * MINUTE;
+    const nearly = {
+      usedPct: 99,
+      resetsAt: NOW + 155 * MINUTE,
+      observed: [{ at: NOW - 40 * MINUTE, usedPct: 90 }, { at: NOW, usedPct: 99 }],
+      paceEnds: { at: outAt, usedPct: 100 },
+    };
+    render([agentLimits("claude", [{ ...nearly, forecast: { kind: "out", outAt, urgency: "critical" } }])]);
+    expect(host.querySelector(".stats__limits-now-label--low")?.textContent).toMatch(/^now · /);
+  });
+
   it("says when there is no pace to read yet, and draws no projection", () => {
     render([agentLimits("claude", [{ usedPct: 62 }])]);
     expect(host.textContent).toContain("No forecast yet — too few recent reports");

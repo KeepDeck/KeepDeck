@@ -31,8 +31,9 @@ export interface LimitsChartView {
   /** The window's start and reset, named. */
   start: string;
   end: string;
-  /** Its name goes after the line, or before it in the right part of the plot. */
-  now: { x: number; label: string; side: "after" | "before" };
+  /** Its name goes after the line, or before it in the right part of the plot;
+   * `low`, at the line's foot, where another name has its place at the top. */
+  now: { x: number; label: string; side: "after" | "before"; low: boolean };
   /** Local midnights (or hours) inside the window. */
   grid: number[];
   /** A label per day (or hour) wide enough to carry one, at its middle. */
@@ -61,6 +62,14 @@ export interface LimitsChartView {
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 
+/** A point above this many percent is named in the strip at the plot's top
+ * where now has its name. */
+const TOP_STRIP_PCT = 70;
+
+/** Names whose points are closer than this share of the plot can meet: both
+ * may stand between their points, and the plot can be narrow. */
+const NAMES_MEET = 0.4;
+
 /** Said of a window with a single report so far. */
 const LONE = "1 report so far";
 
@@ -71,7 +80,11 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
   const length = span.to - span.from;
   const x = (at: number) => clamp01((at - span.from) / length);
   const steps = windowSteps(span);
-  const { observed, paceEnds } = window;
+  // The clock begins with the window. A provider can refill one before its
+  // time, and the run told of then still holds readings of the one before:
+  // at the plot's edge they drew a fall that never was in this window.
+  const observed = window.observed.filter(({ at }) => at >= span.from);
+  const { paceEnds } = window;
   const newest = observed[observed.length - 1];
   const lone = observed.length <= 1;
   // The account's reading is this window's, so it stands no earlier than
@@ -79,10 +92,17 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
   // carries the new window's figure under the old window's clock.
   const readAt = Math.max(window.readAt, span.from);
   const reading = ({ at, usedPct }: BurnValue): BurnPoint => ({ x: x(at), y: usedPct / 100, at, usedPct });
+  const alone = lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? ("before" as const) : ("after" as const) } : null;
+  const end = lone ? null : forecastEnd(window, x, now);
   return {
     start: `started ${formatStep(span.from, "hour", "long")}`,
     end: `resets ${formatStep(span.to, "hour", "long")}`,
-    now: { x: x(now), label: `now · ${formatStep(now, "hour", steps === "day" ? "long" : "short")}`, side: x(now) > 0.6 ? "before" : "after" },
+    now: {
+      x: x(now),
+      label: `now · ${formatStep(now, "hour", steps === "day" ? "long" : "short")}`,
+      side: x(now) > 0.6 ? "before" : "after",
+      low: takesTheTop(end ?? alone, x(now)),
+    },
     grid: cuts(span, steps).map(x),
     ticks: ticks(span, steps).map((tick) => ({ x: x(tick.at), label: tick.label })),
     current: {
@@ -92,12 +112,17 @@ export function limitsChartView(row: LimitRow, now: number): LimitsChartView | n
         observed: lone ? [reading({ at: readAt, usedPct: window.usedPct })] : observed.map(reading),
         projected: !lone && newest !== undefined && paceEnds !== null ? [reading(newest), reading(paceEnds)] : null,
       },
-      end: lone ? null : forecastEnd(window, x, now),
-      lone: lone ? { x: x(readAt), pct: window.usedPct, label: LONE, side: x(readAt) > 0.6 ? "before" : "after" } : null,
+      end,
+      lone: alone,
     },
     usage: usedSteps(row),
     summary: `${window.agent} ${row.name}: ${formatPct(window.usedPct, "used")} used, ${formatStep(span.from, "hour", "long")} to ${formatStep(span.to, "hour", "long")}${lone ? `; ${LONE}` : ""}`,
   };
+}
+
+/** Whether the name at `point` has its place where now's name would be. */
+function takesTheTop(point: ChartPoint | null, now: number): boolean {
+  return point !== null && point.pct > TOP_STRIP_PCT && Math.abs(point.x - now) < NAMES_MEET;
 }
 
 function usedSteps({ used }: LimitRow): LimitsChartView["usage"] {

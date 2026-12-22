@@ -90,7 +90,11 @@ export function LimitsWindowChart({ view, color }: { view: LimitsChartView; colo
               </span>
             </>
           )}
-          <span className={`stats__limits-now-label stats__limits-now-label--${view.now.side}`} style={{ left: at(view.now.x) }} aria-hidden="true">
+          <span
+            className={`stats__limits-now-label stats__limits-now-label--${view.now.side}${view.now.low ? " stats__limits-now-label--low" : ""}`}
+            style={{ left: at(view.now.x) }}
+            aria-hidden="true"
+          >
             {view.now.label}
           </span>
           {sample && (
