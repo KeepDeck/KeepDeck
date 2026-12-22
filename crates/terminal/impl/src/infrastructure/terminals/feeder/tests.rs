@@ -2597,12 +2597,7 @@ impl OnDisk {
         let feeder = &mut self.feeder;
         laid(feeder, &[view(A, grid).as_view(VIEW.0)]);
         laid(feeder, &[]);
-        while terminal::unsettled(&feeder.machine) {
-            let at = feeder.timers.next().expect("the size's wait");
-            if let Some(passed) = feeder.timers.due(at) {
-                feeder.handle(Inbound::Event(passed));
-            }
-        }
+        size_settles(feeder);
         let screen = feeder.screen.as_ref().expect("the screen");
         assert_eq!(screen.view().cols(), usize::from(grid.cols), "the size taken");
     }
@@ -2714,6 +2709,16 @@ fn laid(feeder: &mut Feeder, listed: &[Hole]) {
     lay(&feeder.shown, listed);
     let listed = listed.iter().map(Hole::listed).collect();
     feeder.handle(Inbound::View(views::Event::Laid(listed)));
+}
+
+/// The wait of a new size passes: the terminal takes it.
+fn size_settles(feeder: &mut Feeder) {
+    while terminal::unsettled(&feeder.machine) {
+        let at = feeder.timers.next().expect("the size's wait");
+        if let Some(passed) = feeder.timers.due(at) {
+            feeder.handle(Inbound::Event(passed));
+        }
+    }
 }
 
 /// A terminal hidden while its oldest record on the disk, cut at its start by
@@ -3652,4 +3657,81 @@ fn a_record_gone_while_its_read_waits_for_the_budget_lets_the_next_one_be_read_a
     assert_eq!(reads, [next, oldest]);
     let second = "line 600\nline 601\nline 602\nline 603\nline 604";
     assert_eq!(frames(&said(&terminal.heard)), [second, top.as_str()]);
+}
+
+/// A view narrower than the terminal goes down from the history's first line,
+/// and each record on its way is read to tell how many rows its lines take.
+/// The line it left goes from the history while the last one is read. On the
+/// same screen the view goes on from where it stopped, to the line it went
+/// for. Once the terminal has another width, it does not, though the view is
+/// as wide as it was and asks for the same record: it goes the whole way anew,
+/// from the oldest line held, as its own is gone.
+#[test]
+fn a_way_down_read_in_parts_goes_on_from_the_last_one_until_the_terminal_s_width_changes() {
+    const SECOND: ViewId = ViewId(2);
+    const SOURCE: reads::Source = reads::Source::Frame(SECOND);
+    let at = |cols| Grid { cols, ..GRID };
+    let both = |first, second| {
+        [
+            view(A, at(first)).as_view(VIEW.0),
+            view(A, at(second)).as_view(SECOND.0),
+        ]
+    };
+    for resized in [false, true] {
+        let case = format!("the terminal's width changed: {resized}");
+        let dir = TemporaryDir::new();
+        let packer =
+            Arc::new(Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"));
+        let mut terminal = on_disk_after(A, &packer, lines(0..256));
+        let OnDisk {
+            feeder, inbound, ..
+        } = &mut terminal;
+        // Up at the terminal's width, at which the records' heights are known.
+        laid(feeder, &both(GRID.cols, GRID.cols));
+        feeder.handle(scrolled_by(SECOND, 1_000_000.0));
+        settled(feeder, inbound, |_| ());
+        laid(feeder, &both(GRID.cols, 6));
+        settled(feeder, inbound, |_| ());
+
+        // At 6 columns lines 0 to 9 take a row each, and those on to 999 two:
+        // line 600 is 1190 rows down.
+        feeder.handle(scrolled_by(SECOND, -1_190.0 * 5.0));
+        let read = |answer: &Inbound| match answer {
+            Inbound::ReadFinished(result) => result.request.job.descriptor().base,
+            _ => panic!("a read's answer"),
+        };
+        let passed = read_kept_back(feeder, inbound);
+        assert_eq!(read(&passed), 256, "{case}: the record on its way");
+        assert!(feeder.receive(passed) == Flow::On);
+        let last = read_kept_back(feeder, inbound);
+        assert_eq!(read(&last), 512, "{case}: the record it goes to");
+        let asked = feeder.reads.need(SOURCE);
+        let revision = feeder.views.revision();
+
+        terminal.cut_in_the_second();
+        let feeder = &mut terminal.feeder;
+        if resized {
+            laid(feeder, &both(10, 6));
+            size_settles(feeder);
+        }
+        assert_eq!(feeder.views.revision() != revision, resized, "{case}");
+        assert!(asked.is_some(), "{case}");
+        assert_eq!(feeder.reads.need(SOURCE), asked, "{case}: asked for still");
+        let _ = said(&terminal.heard);
+
+        assert!(feeder.receive(last) == Flow::On);
+        reads_answered(feeder, &terminal.inbound, || None);
+        let top = if resized {
+            // Each line on its way takes two rows.
+            terminal.first().0 + 1_190 / 2
+        } else {
+            600
+        };
+        let rows: Vec<String> = (top..top + 3)
+            .flat_map(|line| [format!("line {}", line / 100), format!("{:02}", line % 100)])
+            .take(5)
+            .collect();
+        let shown = frames(&said(&terminal.heard));
+        assert_eq!(shown.last(), Some(&rows.join("\n")), "{case}");
+    }
 }
