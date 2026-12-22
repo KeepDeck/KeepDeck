@@ -43,6 +43,12 @@ describe("the task a pane's agent is on", () => {
     expect([two?.id, two?.more]).toEqual(["task-2", "+1"]);
   });
 
+  it("is an epic only when that is all it has: any task goes before it, whatever their statuses", () => {
+    const both = paneTaskOf(holding({ "task-1": "in-progress", "task-9": "review" }), impl);
+    expect([both?.id, both?.more]).toEqual(["task-9", "+1"]);
+    expect(paneTaskOf(holding({ "task-1": "in-progress" }), impl)?.id).toBe("task-1");
+  });
+
   it("is within one status the first by the queue", () => {
     // The queue: task-9, then task-2, then task-5.
     expect(paneTaskOf(holding({ "task-2": "review", "task-5": "review", "task-9": "review" }), impl)?.id).toBe("task-9");

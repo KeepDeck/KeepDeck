@@ -28,7 +28,8 @@ export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: strin
 /**
  * What `role` of team `teamId` is on: of the tasks it holds under way, the
  * first by the ladder — being done, then held up, then in review — and
- * within a status by the queue. Null while it holds none, or no board is
+ * within a status by the queue. Its epics come after every task: work is
+ * done on a task, and an epic is named only when it is all the role holds. Null while it holds none, or no board is
  * held.
  */
 export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: string; role: string }): PaneTaskView | null {
@@ -38,7 +39,7 @@ export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: 
   const held = viewsOfTeam(board, teamId)
     .map((task) => task.head)
     .filter((task) => task.assignee === role && underWay.includes(task.status))
-    .sort((a, b) => underWay.indexOf(a.status) - underWay.indexOf(b.status) || inQueue(a.id, b.id));
+    .sort((a, b) => Number(a.kind === "epic") - Number(b.kind === "epic") || underWay.indexOf(a.status) - underWay.indexOf(b.status) || inQueue(a.id, b.id));
   if (held.length === 0) return null;
   const [{ id, title, status }] = held;
   const rest = held.length - 1;

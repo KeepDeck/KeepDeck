@@ -123,7 +123,7 @@ export function AgentPaneHeader({
     (_key, name) => onRename(name),
     keyboardFocusEnabled,
   );
-  const windowView = paneWindowView({ title, focused, solo, minimize, keep, renaming: rename.editing !== null });
+  const windowView = paneWindowView({ title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null });
   const { controls } = windowView;
   // Where a right click opened the menu, while it is open.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -251,7 +251,7 @@ export function AgentPaneHeader({
         <PaneHeaderMenu
           view={windowView}
           at={menuAt}
-          acts={{ maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
+          acts={{ openTask: () => task && onOpenTask(task.id), maximize: onToggleFocus, minimize: onMinimize, close: onClose }}
           onClose={() => setMenuAt(null)}
         />
       )}

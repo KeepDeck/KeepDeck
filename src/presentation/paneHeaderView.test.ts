@@ -70,7 +70,7 @@ describe("paneHeaderView", () => {
 });
 
 describe("paneWindowView", () => {
-  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false, renaming: false };
+  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false, task: null, renaming: false };
   const LAST = { kind: "lastVisible" } as const;
 
   it("offers each act in the menu, with the controls of today", () => {
@@ -114,6 +114,12 @@ describe("paneWindowView", () => {
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
   });
 
+  it("opens the task its agent is on from the menu's first line", () => {
+    const view = paneWindowView({ ...base, task: "task-7" });
+    expect(view.menu[0]).toEqual({ act: "openTask", label: "Open task-7", refusal: null });
+    expect(view.menu.slice(1)).toEqual(paneWindowView(base).menu);
+  });
+
   it("opens no menu while its title is being renamed — the rename's field holds the bar — and the same controls and lines", () => {
     const renaming = paneWindowView({ ...base, renaming: true });
     expect(renaming.menuOpens).toBe(false);
@@ -138,7 +144,7 @@ describe("paneWindowView", () => {
 
 describe("paneWindowView of a pane on loan to the maximize", () => {
   it("offers Keep on the stage as a control, beside Restore, and adds no line to the menu", () => {
-    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true, renaming: false };
+    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true, task: null, renaming: false };
     const view = paneWindowView(loan);
     expect(view.controls.keep).toEqual({ tip: "Keep api on the stage once the maximize ends", label: "Keep on the stage" });
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
@@ -146,7 +152,7 @@ describe("paneWindowView of a pane on loan to the maximize", () => {
   });
 
   it("offers it to no pane on no loan", () => {
-    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false, renaming: false }).controls.keep).toBeNull();
+    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false, task: null, renaming: false }).controls.keep).toBeNull();
   });
 });
 

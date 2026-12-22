@@ -231,6 +231,15 @@ describe("AgentPaneHeader", () => {
       expect(items().map((item) => item.textContent)).toEqual(["Maximize", "Minimize", "Close"]);
     });
 
+    it("opens the task its agent is on, as its chip does", () => {
+      const onOpenTask = vi.fn();
+      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, more: null, tip: "", label: "" } });
+      rightClick();
+      expect(items()[0].textContent).toBe("Open task-7");
+      act(() => items()[0].click());
+      expect(onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
+    });
+
     it("is the one act of a Control-click on a control — the control's own act not done as well", () => {
       const acts = { onToggleFocus: vi.fn(), onMinimize: vi.fn(), onClose: vi.fn() };
       render({ solo: false, ...acts });
