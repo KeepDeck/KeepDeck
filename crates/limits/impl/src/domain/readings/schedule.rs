@@ -1,0 +1,310 @@
+//! When each agent's limits are read from its provider.
+//!
+//! - Once when its source is declared; then every minute while the agent
+//!   runs, and at once when it starts, unless an answer is under a minute
+//!   old.
+//! - A read that failed is tried again after 5, 15 and 30 seconds, then with
+//!   the next minute: an agent that has just started often cannot answer yet.
+//!   For an agent that does not run it is not tried again.
+//! - Not while the page is hidden. What fell due meanwhile is read when it is
+//!   shown, once.
+//! - An answer to a run that ended, or of a source since replaced, is
+//!   dropped: the agent may have started anew under another login.
+//! - One that stays out past its deadline has failed.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// Between two reads, and how long an answer counts as fresh.
+const PACE: Duration = Duration::from_secs(60);
+
+/// Longer than any read may take by its own bounds: 10 s for a plugin's
+/// request, about 21 s for one that must start its helper first.
+const DEADLINE: Duration = Duration::from_secs(45);
+
+/// After the `failed`-th failure in a row.
+fn pause(failed: u32) -> Duration {
+    match failed {
+        0 | 1 => Duration::from_secs(5),
+        2 => Duration::from_secs(15),
+        3 => Duration::from_secs(30),
+        _ => PACE,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Stage {
+    /// Nothing to do until the agent starts.
+    Rest,
+    /// To be read as soon as the page is shown.
+    Due,
+    /// Read, and not answered yet.
+    Out(u64),
+    /// Not to be read before the time is over: after an answer, or a failure.
+    Pause { attempt: u64, lasts: Duration },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Source {
+    runs: bool,
+    /// Failures in a row since the agent started or last answered.
+    failed: u32,
+    stage: Stage,
+}
+
+/// How a read ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Answered,
+    Failed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Schedule {
+    sources: BTreeMap<String, Source>,
+    hidden: bool,
+    /// The next attempt; never used twice.
+    next: u64,
+}
+
+impl Schedule {
+    /// The agent has a source, whether its first or one in place of another:
+    /// whatever was asked of the one before is no longer waited for.
+    pub fn declared(&mut self, agent: &str) {
+        let runs = self.sources.get(agent).is_some_and(|source| source.runs);
+        self.sources.insert(agent.into(), Source { runs, failed: 0, stage: Stage::Due });
+        self.go_on();
+    }
+
+    pub fn gone(&mut self, agent: &str) {
+        self.sources.remove(agent);
+    }
+
+    pub fn started(&mut self, agent: &str) {
+        let Some(source) = self.sources.get_mut(agent).filter(|source| !source.runs) else { return };
+        source.runs = true;
+        source.failed = 0;
+        if source.stage == Stage::Rest {
+            source.stage = Stage::Due;
+        }
+        self.go_on();
+    }
+
+    pub fn stopped(&mut self, agent: &str) {
+        let Some(source) = self.sources.get_mut(agent).filter(|source| source.runs) else { return };
+        source.runs = false;
+        // An answer stays fresh; a failure's pause was the run's own.
+        let fresh = source.failed == 0 && matches!(source.stage, Stage::Pause { .. });
+        if !fresh {
+            source.stage = Stage::Rest;
+        }
+    }
+
+    pub fn hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+        self.go_on();
+    }
+
+    /// The read of the attempt named ended. Whether it still counts: the
+    /// answer of one that does not is dropped.
+    pub fn ended(&mut self, attempt: u64, how: Ended) -> bool {
+        let next = self.next;
+        let Some(source) = self.sources.values_mut().find(|source| source.stage == Stage::Out(attempt)) else {
+            return false;
+        };
+        source.failed = match how {
+            Ended::Answered => 0,
+            Ended::Failed => source.failed + 1,
+        };
+        source.stage = match how {
+            Ended::Answered => Stage::Pause { attempt: next, lasts: PACE },
+            Ended::Failed if source.runs => Stage::Pause { attempt: next, lasts: pause(source.failed) },
+            Ended::Failed => Stage::Rest,
+        };
+        self.next += 1;
+        true
+    }
+
+    /// The time of the attempt named is over: its pause, or its deadline.
+    pub fn time_over(&mut self, attempt: u64) {
+        if self.ended(attempt, Ended::Failed) {
+            return;
+        }
+        let paused = |source: &&mut Source| matches!(source.stage, Stage::Pause { attempt: of, .. } if of == attempt);
+        let Some(source) = self.sources.values_mut().find(paused) else { return };
+        source.stage = if source.runs { Stage::Due } else { Stage::Rest };
+        self.go_on();
+    }
+
+    /// The reads that are out: attempt and agent.
+    pub fn out(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.sources.iter().filter_map(|(agent, source)| match source.stage {
+            Stage::Out(attempt) => Some((attempt, agent.as_str())),
+            _ => None,
+        })
+    }
+
+    /// The times running, each with the attempt [`Schedule::time_over`] is to
+    /// hear of.
+    pub fn times(&self) -> impl Iterator<Item = (u64, Duration)> + '_ {
+        self.sources.values().filter_map(|source| match source.stage {
+            Stage::Out(attempt) => Some((attempt, DEADLINE)),
+            Stage::Pause { attempt, lasts } => Some((attempt, lasts)),
+            Stage::Rest | Stage::Due => None,
+        })
+    }
+
+    /// Send what is due, if the page is shown.
+    fn go_on(&mut self) {
+        if self.hidden {
+            return;
+        }
+        for source in self.sources.values_mut().filter(|source| source.stage == Stage::Due) {
+            source.stage = Stage::Out(self.next);
+            self.next += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODEX: &str = "codex";
+
+    fn declared() -> Schedule {
+        let mut schedule = Schedule::default();
+        schedule.declared(CODEX);
+        schedule
+    }
+
+    fn running() -> Schedule {
+        let mut schedule = declared();
+        schedule.started(CODEX);
+        schedule
+    }
+
+    /// The one read that is out.
+    fn out(schedule: &Schedule) -> Option<u64> {
+        let out: Vec<_> = schedule.out().collect();
+        assert!(out.len() <= 1, "{out:?}");
+        out.first().map(|(attempt, _)| *attempt)
+    }
+
+    /// The one time that runs, in seconds.
+    fn time(schedule: &Schedule) -> Option<u64> {
+        schedule.times().next().map(|(_, lasts)| lasts.as_secs())
+    }
+
+    fn end(schedule: &mut Schedule, how: Ended) {
+        let attempt = out(schedule).expect("a read is out");
+        assert!(schedule.ended(attempt, how));
+    }
+
+    fn wait(schedule: &mut Schedule) {
+        let (attempt, _) = schedule.times().next().expect("a time runs");
+        schedule.time_over(attempt);
+    }
+
+    #[test]
+    fn a_source_is_read_once_and_then_every_minute_while_its_agent_runs() {
+        let mut idle = declared();
+        end(&mut idle, Ended::Answered);
+        wait(&mut idle);
+        assert_eq!((out(&idle), time(&idle)), (None, None), "it does not run");
+        let mut schedule = running();
+        for _ in 0..3 {
+            end(&mut schedule, Ended::Answered);
+            assert_eq!((out(&schedule), time(&schedule)), (None, Some(60)));
+            wait(&mut schedule);
+            assert!(out(&schedule).is_some());
+        }
+    }
+
+    #[test]
+    fn a_start_reads_at_once_unless_an_answer_is_fresh() {
+        let mut schedule = declared();
+        end(&mut schedule, Ended::Answered);
+        schedule.started(CODEX);
+        assert_eq!(out(&schedule), None, "answered under a minute ago");
+        wait(&mut schedule);
+        assert!(out(&schedule).is_some());
+        let mut schedule = declared();
+        end(&mut schedule, Ended::Failed);
+        assert_eq!(time(&schedule), None, "not tried again while it does not run");
+        schedule.started(CODEX);
+        assert!(out(&schedule).is_some());
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_soon_and_then_with_the_pace() {
+        let mut schedule = running();
+        for seconds in [5, 15, 30, 60, 60] {
+            end(&mut schedule, Ended::Failed);
+            assert_eq!(time(&schedule), Some(seconds));
+            wait(&mut schedule);
+        }
+        end(&mut schedule, Ended::Answered);
+        wait(&mut schedule);
+        end(&mut schedule, Ended::Failed);
+        assert_eq!(time(&schedule), Some(5), "an answer starts the count anew");
+        schedule.stopped(CODEX);
+        schedule.started(CODEX);
+        assert!(out(&schedule).is_some(), "the pause was the ended run's");
+    }
+
+    #[test]
+    fn hidden_for_long_and_shown_it_reads_each_source_once() {
+        let mut schedule = running();
+        end(&mut schedule, Ended::Answered);
+        schedule.hidden(true);
+        wait(&mut schedule);
+        assert_eq!((out(&schedule), time(&schedule)), (None, None));
+        schedule.hidden(false);
+        let first = out(&schedule);
+        assert!(first.is_some());
+        schedule.hidden(false);
+        assert_eq!(out(&schedule), first);
+    }
+
+    #[test]
+    fn the_answer_of_a_run_that_ended_or_a_source_replaced_is_dropped() {
+        for change in [
+            (|schedule| schedule.declared(CODEX)) as fn(&mut Schedule),
+            |schedule| {
+                schedule.stopped(CODEX);
+                schedule.started(CODEX);
+            },
+            |schedule| schedule.gone(CODEX),
+        ] {
+            let mut schedule = running();
+            let old = out(&schedule).unwrap();
+            change(&mut schedule);
+            let now = schedule.clone();
+            assert!(!schedule.ended(old, Ended::Answered));
+            schedule.time_over(old);
+            assert_eq!(schedule, now);
+            assert_ne!(out(&schedule), Some(old));
+        }
+    }
+
+    #[test]
+    fn a_read_without_an_answer_has_failed() {
+        let mut schedule = running();
+        let silent = out(&schedule).unwrap();
+        assert_eq!(time(&schedule), Some(45));
+        wait(&mut schedule);
+        assert_eq!((out(&schedule), time(&schedule)), (None, Some(5)));
+        assert!(!schedule.ended(silent, Ended::Answered), "too late");
+    }
+
+    #[test]
+    fn one_agent_changes_nothing_for_another() {
+        let mut schedule = running();
+        let codex = out(&schedule).unwrap();
+        schedule.declared("kimi");
+        schedule.started("kimi");
+        schedule.gone("kimi");
+        assert_eq!(out(&schedule), Some(codex));
+    }
+}

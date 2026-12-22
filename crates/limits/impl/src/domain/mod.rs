@@ -6,6 +6,7 @@
 //! - [`account`] — what is known of an agent's account, and how a report
 //!   changes it;
 //! - [`activity`] — whether a pane's word on the limits is news;
+//! - [`readings`] — when the limits are read, and what is kept of it;
 //! - [`window`] — where a window lies on the calendar;
 //! - [`series`] — its readings over time, and where one run of it ends;
 //! - [`slots`] — which windows are one limit, though its meter changed;
@@ -22,6 +23,7 @@ pub mod judgement;
 pub mod peaks;
 pub mod port;
 pub mod reading;
+pub mod readings;
 pub mod series;
 pub mod slots;
 pub mod window;
