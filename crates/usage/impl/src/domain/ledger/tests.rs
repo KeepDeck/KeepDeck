@@ -513,6 +513,34 @@ fn a_full_disk_counts_against_no_batch() {
     assert_eq!((disk.output("s"), disk.aside.len(), status.trouble, status.delayed), (100.0, 0, None, 0));
 }
 
+/// Whoever waits for the end of it would else have figures without the rest.
+#[test]
+fn what_was_late_counts_until_it_is_booked_and_not_until_the_trouble_is_over() {
+    let (mut run, mut disk) = bound("s");
+    let full = Trouble { code: TroubleCode::Full, why: "database or disk is full".into() };
+    for session in ["s", "t", "u"] {
+        run.send(batch(session, AT, vec![call(session, AT, 1.0)]));
+    }
+    run.settle_but(&mut disk, Some(full), writes(|_| true));
+    assert_eq!(run.state.status().delayed, 3);
+    run.send(batch("v", AT, vec![call("v", AT, 1.0)]));
+    let mut after = Vec::new();
+    assert!(run.timer(), "it is tried again");
+    while !run.todo.is_empty() {
+        let answer = run.carry_out(&mut disk).unwrap();
+        run.send(answer);
+        let status = run.state.status();
+        if status.trouble.is_none() && after.last() != Some(&status.delayed) {
+            after.push(status.delayed);
+        }
+    }
+    // The first write that lands may be no batch's.
+    assert!(after.ends_with(&[3, 2, 1, 0]), "the one that came during the trouble was late too: {after:?}");
+    run.hear(batch("w", AT, vec![call("w", AT, 1.0)]));
+    let status = run.state.status();
+    assert_eq!((status.waiting, status.delayed), (1, 0), "one that comes after it is not");
+}
+
 #[test]
 fn a_write_that_stays_silent_every_time_does_not_hold_up_the_others() {
     let (mut run, mut disk) = bound("s");

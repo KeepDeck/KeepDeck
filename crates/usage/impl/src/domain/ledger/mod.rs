@@ -374,6 +374,8 @@ struct Waiting {
     turn: Turn,
     /// It adds to a bucket that can be neither read nor set aside.
     stuck: bool,
+    /// It waits, or waited, for longer than a booking takes.
+    late: bool,
 }
 
 impl Waiting {
@@ -500,8 +502,9 @@ pub struct Status {
     pub limited: Option<NoBackup>,
     /// Batches not booked yet, the one gathering among them.
     pub waiting: usize,
-    /// Those of them that wait for longer than a booking takes: the store is
-    /// in trouble, or one of their session used up its tries.
+    /// Those of them that wait for longer than a booking takes: the store was
+    /// in trouble, or one of their session used up its tries. Each counts
+    /// until it is booked or set aside, and not only until that is over.
     pub delayed: usize,
     pub held_back: u64,
 }
@@ -592,19 +595,24 @@ impl State {
             trouble: self.trouble.clone(),
             limited: self.limited.clone(),
             waiting: self.queue.len(),
-            delayed: self.delayed(),
+            delayed: self.queue.iter().filter(|waiting| waiting.late).count(),
             held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
         }
     }
 
-    fn delayed(&self) -> usize {
+    /// What is late now stays late until it has left the queue: once the way
+    /// is free again, the batches behind the first are not booked yet.
+    fn see_what_is_late(&mut self) {
         if self.trouble.is_some() {
-            return self.queue.len();
+            self.queue.iter_mut().for_each(|waiting| waiting.late = true);
+            return;
         }
         let recount_failed = matches!(self.turns.get(&Chore::Recount), Some(Turn::Rest(_) | Turn::OnceMore));
         let failed = |waiting: &&Waiting| waiting.failed() || (recount_failed && self.waits_for_the_recount(&waiting.batch));
         let failed: BTreeSet<Session> = self.queue.iter().filter(failed).map(|waiting| Session::of(&waiting.batch)).collect();
-        self.queue.iter().filter(|waiting| failed.contains(&Session::of(&waiting.batch))).count()
+        for waiting in &mut self.queue {
+            waiting.late |= failed.contains(&Session::of(&waiting.batch));
+        }
     }
 
     fn ticket(&mut self) -> u64 {
@@ -750,6 +758,7 @@ impl State {
     /// is loaded, or cannot be.
     fn go_on(mut self) -> Next<State, Effect> {
         let mut effects = Vec::new();
+        self.see_what_is_late();
         self.turn_repairs_away();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
@@ -913,7 +922,7 @@ impl State {
             return;
         }
         let (number, ticket) = (self.ticket(), self.ticket());
-        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false });
+        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false, late: false });
     }
 
     /// The step was tried and did not succeed, as far as is known: it counts

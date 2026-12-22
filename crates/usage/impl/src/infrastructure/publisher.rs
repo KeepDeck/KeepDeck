@@ -134,8 +134,8 @@ impl Told {
         Some((self.lock().published.clone()?, Overcounted::default()))
     }
 
-    /// Whether usage is late, as it changes. Whoever hears that none is, and
-    /// asks then, gets figures that have all of it.
+    /// Whether usage is late, as it changes. Whoever hears that none is any
+    /// more, and asks then, gets figures that have what was.
     pub fn late(&self) -> watch::Receiver<Option<bool>> {
         self.lock().late.subscribe()
     }
