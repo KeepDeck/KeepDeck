@@ -173,19 +173,18 @@ fn a_journal_that_could_not_be_read_is_added_to_and_read_again() {
     assert!(!kept.begun());
     assert_eq!(load(&mut kept, None), None);
     assert!(kept.begun());
-    let portion = kept.take(vec![line(10, 2.0)], NOW).unwrap();
-    kept.settled(portion.number);
+    assert_eq!(kept.take(vec![line(10, 2.0)], NOW), None, "the peaks hear of nothing yet");
     assert_eq!(asked(&kept), append(vec![line(10, 2.0)]));
-    assert_eq!(kept.times(), [], "not read beside the write");
     land(&mut kept, true);
-    for _ in 0..2 * OLD_LINES as i64 {
-        assert!(!matches!(asked(&kept), Some(Ask::Copy | Ask::Save(Save::Rewrite(_)))));
-        wait(&mut kept);
+    for pause in [5, 15, 30, 60, 60] {
+        assert_eq!(asked(&kept), None);
+        assert_eq!(wait(&mut kept), pause);
         load(&mut kept, None);
     }
     wait(&mut kept);
     let portion = load(&mut kept, journal(vec![line(20, 1.0), line(10, 2.0)])).unwrap();
-    assert_eq!((portion.lines.len(), uses(&kept)), (2, vec![1.0, 2.0]), "both, and the one in both once");
+    assert_eq!((portion.number, &portion.lines), (1, &vec![line(20, 1.0), line(10, 2.0)]), "the one in both once");
+    assert_eq!(uses(&kept), [1.0, 2.0]);
     kept.settled(portion.number);
     assert_eq!(asked(&kept), None);
 }
@@ -233,10 +232,9 @@ fn a_read_whose_pause_ends_as_a_write_starts_waits_for_it() {
     let (pause, _) = kept.times()[0];
     kept.take(vec![line(10, 2.0)], NOW);
     kept.time_over(pause);
-    assert_eq!(asked(&kept), append(vec![line(10, 2.0)]));
+    assert_eq!(asked(&kept), append(vec![line(10, 2.0)]), "not read beside the write");
     land(&mut kept, true);
-    wait(&mut kept);
-    assert_eq!(asked(&kept), Some(Ask::Load));
+    assert_eq!(asked(&kept), Some(Ask::Load), "and right after it");
 }
 
 #[test]
@@ -251,4 +249,62 @@ fn old_lines_that_gather_in_a_long_run_leave_the_journal_too() {
         land(&mut kept, true);
         assert_eq!(asked(&kept), leaves.then_some(Ask::Copy), "{count}");
     }
+}
+
+#[test]
+fn a_journal_not_read_is_not_written_anew_however_much_of_it_is_old() {
+    let mut kept = Kept::default();
+    load(&mut kept, None);
+    for ago in (0..=OLD_LINES as i64).rev() {
+        kept.take(vec![line(ago, ago as f64 / 10.0)], NOW - ago * MINUTE);
+        land(&mut kept, true);
+    }
+    let later = NOW + OLD * MINUTE;
+    let new = Line { read: Read { at: later, ..line(0, 50.0).read }, ..line(0, 50.0) };
+    kept.take(vec![new.clone()], later);
+    assert_eq!(uses(&kept), [50.0], "the journal has the old ones");
+    assert_eq!(asked(&kept), append(vec![new]));
+    land(&mut kept, true);
+    assert_eq!(asked(&kept), None);
+}
+
+#[test]
+fn what_no_file_has_yet_is_not_dropped_for_age_before_the_peaks_have_it() {
+    let mut kept = Kept::default();
+    load(&mut kept, None);
+    kept.take(vec![line(0, 90.0)], NOW);
+    land(&mut kept, false);
+    let later = NOW + OLD * MINUTE;
+    let new = Line { read: Read { at: later, ..line(0, 1.0).read }, ..line(0, 1.0) };
+    kept.take(vec![new.clone()], later);
+    let (read_again, _) = kept.times()[0];
+    kept.time_over(read_again);
+    let (attempt, _) = ask(&kept).unwrap();
+    let portion = kept.loaded(attempt, journal(vec![]), later).unwrap();
+    assert_eq!(portion.lines, [line(0, 90.0), new]);
+    assert_eq!(uses(&kept), [1.0], "then it is");
+}
+
+#[test]
+fn a_line_that_landed_though_its_write_failed_is_there_once() {
+    let mut kept = Kept::default();
+    load(&mut kept, None);
+    let (read_again, _) = kept.times()[0];
+    kept.take(vec![line(10, 2.0)], NOW);
+    land(&mut kept, false);
+    kept.time_over(read_again);
+    let portion = load(&mut kept, journal(vec![line(10, 2.0)])).unwrap();
+    assert_eq!((portion.lines, uses(&kept)), (vec![line(10, 2.0)], vec![2.0]));
+    kept.settled(1);
+    assert_eq!(asked(&kept), None, "the journal has it");
+}
+
+#[test]
+fn what_came_in_before_the_journal_was_read_goes_out_with_it() {
+    let mut kept = Kept::default();
+    let told_less = Read { flight_ms: None, ..line(20, 1.0).read };
+    assert_eq!(kept.take(vec![Line { read: told_less, ..line(20, 1.0) }], NOW), None);
+    assert_eq!(kept.take(vec![line(10, 2.0)], NOW), None);
+    let portion = load(&mut kept, journal(vec![line(30, 3.0), line(20, 1.0)])).unwrap();
+    assert_eq!((portion.number, portion.lines), (1, vec![line(30, 3.0), line(20, 1.0), line(10, 2.0)]));
 }

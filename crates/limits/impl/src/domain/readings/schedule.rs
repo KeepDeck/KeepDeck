@@ -250,6 +250,11 @@ mod tests {
         schedule.stopped(CODEX);
         schedule.started(CODEX);
         assert!(out(&schedule).is_some(), "the pause was the ended run's");
+        end(&mut schedule, Ended::Failed);
+        assert_eq!(time(&schedule), Some(5), "and so was the count");
+        schedule.declared(CODEX);
+        end(&mut schedule, Ended::Failed);
+        assert_eq!(time(&schedule), Some(5), "another source counts its own");
     }
 
     #[test]

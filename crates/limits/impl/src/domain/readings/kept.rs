@@ -13,6 +13,10 @@
 //!   only added to.
 //! - One that is there and could not be read is not taken for an empty one.
 //!   It is added to, and read again later.
+//! - The peaks hear of nothing before the journal was read: they say since
+//!   when a limit is known by the first they hear. What came in meanwhile
+//!   goes to them together with what the journal held, so until then nothing
+//!   that is not in the journal is dropped.
 
 #[cfg(test)]
 mod tests;
@@ -71,6 +75,8 @@ enum Try {
 #[derive(Clone, Debug, PartialEq)]
 enum File {
     Unread(Try),
+    /// To be read again as soon as no write is under way.
+    Due { tries: u32 },
     Read,
 }
 
@@ -169,8 +175,9 @@ impl Kept {
     }
 
     /// Take in what was read of the windows, at `now`. What of it is new goes
-    /// to the peaks.
+    /// to the peaks, once the journal was read.
     pub fn take(&mut self, readings: Vec<Line>, now: i64) -> Option<Portion> {
+        let was_read = self.file == File::Read;
         let mut new = Vec::new();
         for line in readings {
             let Line { window, read, pane } = &line;
@@ -184,17 +191,21 @@ impl Kept {
                 continue;
             }
             entries.push(Entry { read: *read, pane: pane.clone(), filed: Filed::No });
-            self.old += drop_old(entries, window.length_ms, now);
+            self.old += match was_read {
+                true => drop_old(entries, window.length_ms, now),
+                false => drop_old_in_file(entries, window.length_ms, now),
+            };
             new.push(line);
         }
-        let portion = (!new.is_empty()).then(|| self.hand(new));
+        let portion = (was_read && !new.is_empty()).then(|| self.hand(new));
         self.go_on();
         portion
     }
 
     /// The journal's read ended: with what it holds, or without an answer.
-    /// All it held goes to the peaks, before any of it is dropped for age;
-    /// also when that is nothing, for then they know there is nothing.
+    /// All it held goes to the peaks, with what came in before, and before any
+    /// of it is dropped for age; also when that is nothing, for then they know
+    /// there is nothing.
     pub fn loaded(&mut self, attempt: u64, journal: Option<Journal>, now: i64) -> Option<Portion> {
         let File::Unread(Try::Out { attempt: awaited, tries }) = self.file else { return None };
         if awaited != attempt {
@@ -208,8 +219,9 @@ impl Kept {
         };
         self.file = File::Read;
         self.untidy = journal.torn;
-        let lines = journal.lines.clone();
+        self.old = 0;
         self.merge(journal.lines);
+        let lines = self.lines(|_| true);
         for (window, entries) in &mut self.series {
             self.old += drop_old(entries, window.length_ms, now);
         }
@@ -223,8 +235,12 @@ impl Kept {
 
     /// The journal's lines beside what was taken in before it could be read.
     /// What was appended meanwhile is in both, and so is a line of a write
-    /// that failed half way.
+    /// that failed half way. What of it the journal has is told by the journal
+    /// alone.
     fn merge(&mut self, lines: Vec<Line>) {
+        for entry in self.series.values_mut().flatten() {
+            entry.filed = Filed::No;
+        }
         for Line { window, read, pane } in lines {
             self.series.entry(window).or_default().push(Entry { read, pane, filed: Filed::Yes });
         }
@@ -233,7 +249,12 @@ impl Kept {
             entries.sort_by_key(|entry| (entry.read.at, entry.filed != Filed::Yes));
             let mut in_file = 0;
             entries.dedup_by(|later, earlier| {
-                let same = later.read == earlier.read;
+                // What came in at the instant of a journal's line is that line,
+                // told less exactly.
+                let same = match later.filed {
+                    Filed::Yes => later.read == earlier.read,
+                    Filed::No | Filed::Sent => later.read.at == earlier.read.at,
+                };
                 in_file += usize::from(same && later.filed == Filed::Yes);
                 same
             });
@@ -287,10 +308,9 @@ impl Kept {
             Try::Failed { attempt: of, tries } if *of == attempt => Some(*tries),
             _ => None,
         };
-        let writing = self.writing();
         if let File::Unread(tried) = &self.file {
-            if let Some(tries) = failed(tried).filter(|_| !writing) {
-                self.file = File::Unread(Try::Out { attempt: self.attempt(), tries });
+            if let Some(tries) = failed(tried) {
+                self.file = File::Due { tries };
             }
         }
         if let Copy::Asked(tried) = &self.copy {
@@ -314,7 +334,7 @@ impl Kept {
         };
         let load = match &self.file {
             File::Unread(tried) => out(tried, Ask::Load),
-            File::Read => None,
+            File::Due { .. } | File::Read => None,
         };
         let copy = match &self.copy {
             Copy::Asked(tried) => out(tried, Ask::Copy),
@@ -335,9 +355,8 @@ impl Kept {
             Try::Out { .. } => None,
         };
         let load = match &self.file {
-            // No read beside a write: it would find a line half there.
-            File::Unread(tried) if !self.writing() => failed(tried),
-            File::Unread(_) | File::Read => None,
+            File::Unread(tried) => failed(tried),
+            File::Due { .. } | File::Read => None,
         };
         let copy = match &self.copy {
             Copy::Asked(tried) => failed(tried),
@@ -366,6 +385,11 @@ impl Kept {
 
     /// Ask for what is due and may be asked for now.
     fn go_on(&mut self) {
+        // No read beside a write: it would find a line half there.
+        if let (File::Due { tries }, false) = (&self.file, self.writing()) {
+            let tries = *tries;
+            self.file = File::Unread(Try::Out { attempt: self.attempt(), tries });
+        }
         let reading = matches!(self.file, File::Unread(Try::Out { .. }));
         let copying = matches!(self.copy, Copy::Asked(Try::Out { .. }));
         let Write::Idle { tries } = self.write else { return };
@@ -401,6 +425,14 @@ impl Kept {
             .map(|(window, entry)| Line { window: window.clone(), read: entry.read, pane: entry.pane.clone() })
             .collect()
     }
+}
+
+/// Drop of what the journal has what is kept no longer, and answer how many
+/// lines that is.
+fn drop_old_in_file(entries: &mut Vec<Entry>, length_ms: Option<i64>, now: i64) -> usize {
+    let before = entries.len();
+    entries.retain(|entry| entry.filed != Filed::Yes || alive(&entry.read, length_ms, now));
+    before - entries.len()
 }
 
 /// Drop what is kept no longer, and answer how many lines that leaves in the
