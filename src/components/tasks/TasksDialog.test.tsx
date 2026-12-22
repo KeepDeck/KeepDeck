@@ -350,6 +350,46 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-2"));
   });
 
+  it("keeps the keyboard on the side where the person is: the list, a row, its card, and back", async () => {
+    const rig = boardRig();
+    const { render } = await shown(shownAt(1, 9), rig);
+    const focused = () => document.activeElement?.closest(".tasks__row")?.querySelector(".tasks__row-id")?.textContent ?? document.activeElement?.className;
+    const press = async (key: string, code = key, init: KeyboardEventInit = {}) => {
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true, ...init })));
+      await flush();
+      render();
+      await flush();
+    };
+    // Not on the ×: an Enter would close what was just opened.
+    expect(focused()).toBe("tasks__list");
+    const ids = Array.from(document.querySelectorAll(".tasks__row .tasks__row-id")).map((id) => id.textContent);
+    expect(ids.length).toBeGreaterThan(1);
+    for (const id of ids) {
+      await press("ArrowDown");
+      expect([focused(), focus?.taskId]).toEqual([id, id]);
+    }
+    await press("Tab");
+    expect(focused()).toBe("tasks__detail-body");
+    await press("Tab", "Tab", { shiftKey: true });
+    expect(focused()).toBe(ids[ids.length - 1]);
+    await press("Tab");
+    await press("k", "KeyK");
+    expect([focused(), focus?.taskId]).toEqual(["tasks__detail-body", ids[ids.length - 2]]);
+    await press("Escape");
+    expect([focused(), focus]).toEqual([ids[ids.length - 2], null]);
+  });
+
+  it("starts on the card of the task it is opened on, and leaves a comment being typed the keyboard when the board changes", async () => {
+    focus = on("task-1");
+    const { publish } = await shown(shownAt(2, 14));
+    expect(document.activeElement?.className).toBe("tasks__detail-body");
+    const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail textarea"), "the comment field");
+    act(() => composer.focus());
+    publish(heardDelta(23, 2, 14));
+    await flush();
+    expect(document.activeElement).toBe(composer);
+  });
+
   it("keeps the keys in an open picker: K leaves the open task, Escape the form and its draft", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));

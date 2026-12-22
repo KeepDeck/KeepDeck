@@ -89,7 +89,9 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
       // After the overlay has let the background go: until then the
       // opener is inert and takes no focus.
       queueMicrotask(() => {
-        if (opener?.isConnected) opener.focus();
+        // And while nothing nearer has it: the page may know a better
+        // place, what the pick put where the opener was.
+        if (opener?.isConnected && document.activeElement?.contains(opener)) opener.focus();
       });
     };
   }, [opener]);

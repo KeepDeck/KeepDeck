@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
+import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
@@ -43,6 +44,8 @@ import {
   teamPick,
   teamPickOpen,
   type BoardTarget,
+  type ScreenAction,
+  type ScreenOutcome,
   plannedAct,
   formPickOn,
   restoreConfirm,
@@ -240,7 +243,7 @@ export function useBoardDialog(
   const offer = restoreView(useStoreRecovery(access), now);
 
   const teams = workspace ? teamsOf(workspace) : [];
-  const { screen, run, onScreen } = useBoardScreen(
+  const { screen, run: step, onScreen } = useBoardScreen(
     () =>
       startingTeam(
         { ...openedOn, last: workspaceId === null ? null : access.memory.lastTeam(workspaceId).read() },
@@ -249,6 +252,17 @@ export function useBoardDialog(
       ),
     focusHere,
     onClose,
+  );
+  const keyboard = useBoardFocus(surface, focus);
+  const { note, owe } = keyboard;
+  const run = useCallback(
+    (action: ScreenAction): ScreenOutcome => {
+      note(action);
+      const outcome = step(action);
+      owe(outcome.focusOn);
+      return outcome;
+    },
+    [step, note, owe],
   );
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
@@ -392,6 +406,7 @@ export function useBoardDialog(
     [held, teamTasks, teamId, now, query, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
+  const onTab = useFocusCarried(surface, keyboard, listItems, openId);
   const dropped = useDropEcho(held, teamId, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, screen.composeEpic, knownArtifacts) : null;
@@ -446,9 +461,9 @@ export function useBoardDialog(
       const target = trail && held ? trailTarget(trail, step, held) : null;
       if (target) run({ type: "walk", at: target.at, id: target.id });
     },
-    close: () => run({ type: "close" }),
+    close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
-    escape: () => run({ type: "escape", detailOpen: detail !== null, layerOpen: layer !== null || formPick !== null || narrowing || choosingTeam }),
+    escape: () => run({ type: "escape", open: openId, layerOpen: layer !== null || formPick !== null || narrowing || choosingTeam }),
     drag: rowDrag.drag,
     inFlight: rowDrag.inFlight,
     hover,
@@ -457,6 +472,11 @@ export function useBoardDialog(
     /** The pointer is over a status group, or over none. */
     hoverGroup: rowDrag.hover,
     listItems,
+    /** The row owed the keyboard, until the list has given it. */
+    rowFocus: keyboard.rowFocus,
+    onRowFocused: keyboard.onRowFocused,
+    /** Tab, between the open row and its card. */
+    onTab,
     /** Where the row dropped last went, while its group's heading says so. */
     dropEcho: dropped.echo,
     /** A status group folded or unfolded; with no board held there is no
@@ -475,7 +495,10 @@ export function useBoardDialog(
     ),
     /** A label clicked on a row narrows the view to it; clicking the one
      * that already does, or clearing its chip, widens it again. */
-    pickLabel: (label: string | null) => run({ type: "label", label }),
+    pickLabel: (label: string) => run({ type: "label", label }),
+    /** The same by the filter's own controls: its pick, and its chip's
+     * clearing. */
+    filterBy: (label: string | null) => run({ type: "label", label, from: "filter" }),
     composing,
     compose: () => run({ type: "compose" }),
     /** The form, opened in an epic: the epic picked for the new task. */
@@ -548,7 +571,7 @@ export function useBoardDialog(
       void sendCopy(() =>
         intend(onTask(taskId, null), { kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
-          if (made) run({ type: "row", id: made.id, open: null });
+          if (made) run({ type: "row", id: made.id, open: null, from: "card" });
         }),
       );
     },
@@ -564,7 +587,7 @@ export function useBoardDialog(
         from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" })));
+      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close", open: taskId })));
     },
     /** The form's draft, put on the team on screen; the task made opens.
      * One task per press (`useOneSend`). */

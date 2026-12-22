@@ -51,6 +51,7 @@ describe("tasksDialogView", () => {
       body: { kind: "stage", main: { kind: "list" } },
       panel: null,
       headCover: "none",
+      rowsCovered: false,
       place: { words: "· KeepDeck", tip: "KeepDeck" },
       back: null,
       ghost: null,
@@ -88,6 +89,8 @@ describe("tasksDialogView", () => {
 
   it("only what lies under a panel is out of reach: + Task and the close under the card, the whole head under a wide one and under the form", () => {
     expect(view().headCover).toBe("none");
+    // What lies under a panel is no Tab stop.
+    expect([view(), view({ detail: CARD }), view({ composing: true })].map((one) => one.rowsCovered)).toEqual([false, true, true]);
     expect(view({ detail: CARD })).toMatchObject({ headCover: "trail", className: "form tasks tasks--beside-card" });
     expect(view({ detail: CARD, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
     expect(view({ composing: true })).toMatchObject({ headCover: "all", className: "form tasks" });

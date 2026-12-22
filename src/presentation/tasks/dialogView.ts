@@ -50,6 +50,8 @@ export interface TasksDialogView {
    * the form, whose draft is of the team it was opened for. Escape still
    * peels the panel, then closes the dialog. */
   headCover: "none" | "trail" | "all";
+  /** A panel lies over the rows' ends: what is there is no Tab stop. */
+  rowsCovered: boolean;
   /** The task in flight, drawn as its row, where it is held — null while
    * nothing is. */
   ghost: {
@@ -100,6 +102,7 @@ export function tasksDialogView(input: {
     body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : { kind: "placeholder", ...rungWords(ladder) },
     panel,
     headCover,
+    rowsCovered: staged && panel !== null,
     ghost: box && row ? { box, row } : null,
     refusal: refusalView(input.refusal, drawn),
     saving: input.saving === null ? null : { ...input.saving, at: drawn === null ? "head" : "panel" },

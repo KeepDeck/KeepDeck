@@ -387,6 +387,27 @@
   opacity: 0.45;
 }
 
+/* The two boxes a key may stand on itself, to scroll them: the ring inside,
+   for they reach the edge of what holds them. */
+.tasks__list:focus-visible,
+.tasks__detail-body:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+/* The rows, a list for a reader. */
+.tasks__list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A heading for a reader, around the one that is drawn. */
+.tasks__group-box {
+  margin: 0;
+  font: inherit;
+}
+
 /* A status heading. It IS the fold's toggle. */
 .tasks__group {
   display: flex;

@@ -116,6 +116,63 @@ describe("VirtualList", () => {
     expect(host.querySelectorAll("ul.list__spacer > li.list__item > .row").length).toBe(3);
   });
 
+  it("says each li its place in the whole list, wherever it is scrolled", () => {
+    restore = pinListViewport("list", 200, 300, ROW);
+    act(() =>
+      root.render(
+        createElement(VirtualList<string>, {
+          items,
+          itemKey: (item) => item,
+          estimate: () => ROW,
+          render: (item) => item,
+          className: "list",
+          spacer: { as: "ul" },
+          item: { as: "li" },
+          revealKey: "row 30",
+        }),
+      ),
+    );
+    act(() => void present(host.querySelector(".list"), "the list").dispatchEvent(new Event("scroll")));
+    const row = present([...host.querySelectorAll("li")].find((li) => li.textContent === "row 30"), "row 30");
+    expect([row.getAttribute("aria-posinset"), row.getAttribute("aria-setsize")]).toEqual(["31", "500"]);
+  });
+
+  describe("the item given the keyboard (focusItem)", () => {
+    const onItemFocused = vi.fn();
+    const renderFocusing = (key: string | null, list: readonly string[] = items) =>
+      act(() =>
+        root.render(
+          createElement(VirtualList<string>, {
+            items: list,
+            itemKey: (item) => item,
+            estimate: () => ROW,
+            render: (item) => createElement("div", null, createElement("button", null, "fold"), createElement("button", { "data-item-focus": true }, item)),
+            className: "list",
+            focusItem: key === null ? null : { key, how: {} },
+            onItemFocused,
+          }),
+        ),
+      );
+
+    it("brings a row that is not on the page into view, then focuses its own control, and says so", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderFocusing(null);
+      onItemFocused.mockClear();
+      renderFocusing("row 90");
+      act(() => void present(host.querySelector(".list"), "the list").dispatchEvent(new Event("scroll")));
+      expect(document.activeElement?.textContent).toBe("row 90");
+      expect(onItemFocused).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets go of an item the list does not have", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      onItemFocused.mockClear();
+      renderFocusing("row 900");
+      expect(onItemFocused).toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   describe("the item kept in view (revealKey)", () => {
     const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number) =>
       act(() =>

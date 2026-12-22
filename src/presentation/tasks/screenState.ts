@@ -9,6 +9,7 @@
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
+import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
 import type { FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
@@ -92,14 +93,15 @@ export function initialScreen(startsOn: string | null): ScreenState {
 }
 
 export type ScreenAction =
-  /** A row was clicked; `open` is the task open now, if any. */
-  | { type: "row"; id: string; open: string | null }
+  /** A row was clicked, or walked to; `open` is the task open now, if any.
+   * `from` the card when it was there that the person asked. */
+  | { type: "row"; id: string; open: string | null; from?: "card" }
   /** A link on the card of `from` was pressed, at `place`: its task opens. */
   | { type: "follow"; from: string; place: TrailPlace; to: { id: string; uid: string } }
   /** Back or forward along the trail, to its stop `at` (`trailTarget`). */
   | { type: "walk"; at: number; id: string }
   /** Put the open task away. */
-  | { type: "close" }
+  | { type: "close"; open: string | null }
   /** The form, opened on its own or in an epic. */
   | { type: "compose"; epic?: string }
   | { type: "cancelCompose" }
@@ -114,13 +116,14 @@ export type ScreenAction =
    * to choose from: what a link, the board or the deck may change, with no
    * act of the person's in the dialog. */
   | { type: "shown"; task: { id: string; uid: string } | null; teams: number }
-  | { type: "escape"; detailOpen: boolean; layerOpen: boolean }
+  | { type: "escape"; open: string | null; layerOpen: boolean }
   | { type: "team"; id: string }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
   | { type: "toggleActivity" }
-  /** A label to narrow to; null, or the one already narrowing, widens. */
-  | { type: "label"; label: string | null }
+  /** A label to narrow to; null, or the one already narrowing, widens. By
+   * the filter's own control when `from` says so, else by a row's label. */
+  | { type: "label"; label: string | null; from?: "filter" }
   /** A task was created from the form: it opens, the form goes. */
   | { type: "created"; id: string }
   /** The restore's button: its confirm comes up. */
@@ -133,6 +136,8 @@ export interface ScreenOutcome {
   state: ScreenState;
   /** The task to make the open one — null to open none. Absent: unchanged. */
   focus?: string | null;
+  /** Where the keyboard goes. Absent: it is left where it is. */
+  focusOn?: FocusTarget;
   /** The whole dialog closes. */
   closeDialog?: true;
   /** The person confirmed the restore: run it. */
@@ -158,22 +163,28 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
   switch (action.type) {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
-      return { state: { ...state, composing: false, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus };
+      const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
+      return { state: { ...state, composing: false, layer: null, trail: null, wide: focus === null ? false : state.wide }, focus, focusOn };
     }
     case "follow":
       // The open task's own number leads nowhere.
       if (action.to.uid === action.from) return { state };
-      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, action.to.uid) }, focus: action.to.id };
+      return { state: { ...state, layer: null, trail: followed(state.trail, action.from, action.place, action.to.uid) }, focus: action.to.id, focusOn: { at: "card", id: action.to.id } };
     case "walk":
       if (state.trail === null) return { state };
-      return { state: { ...state, layer: null, trail: walked(state.trail, action.at) }, focus: action.id };
+      return { state: { ...state, layer: null, trail: walked(state.trail, action.at) }, focus: action.id, focusOn: { at: "card", id: action.id } };
     case "close":
-      return { state: { ...state, layer: null, trail: null, wide: false }, focus: null };
+      return {
+        state: { ...state, layer: null, trail: null, wide: false },
+        focus: null,
+        focusOn: action.open === null ? { at: "list" } : { at: "row", key: action.open },
+      };
     case "compose":
+      // The form takes the keyboard to its title.
       return { state: { ...state, composing: true, composeEpic: action.epic ?? null, layer: null, trail: null, wide: false }, focus: null };
     case "cancelCompose":
       // A pick of the form goes with it.
-      return { state: { ...state, composing: false, layer: null } };
+      return { state: { ...state, composing: false, layer: null }, focusOn: { at: "list" } };
     case "toggleCompose":
       return step(state, { type: state.composing ? "cancelCompose" : "compose" });
     case "toggleWide":
@@ -184,7 +195,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "openLayer":
       return { state: { ...state, layer: action.task === null ? { task: null, layer: action.layer } : { task: action.task, layer: action.layer } } };
     case "closeLayer":
-      return { state: { ...state, layer: null } };
+      return { state: { ...state, layer: null }, focusOn: { at: "opener" } };
     case "shown": {
       // What was open over another task is gone for good: it does not wait
       // there for the person to come back. Nor does the trail, when another
@@ -197,7 +208,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail } };
     }
     case "escape":
-      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.detailOpen })) {
+      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null })) {
         case "form":
           return step(state, { type: "cancelCompose" });
         case "layer":
@@ -205,7 +216,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
         case "wide":
           return step(state, { type: "narrow" });
         case "detail":
-          return step(state, { type: "close" });
+          return step(state, { type: "close", open: action.open });
         case "dialog":
           return { state, closeDialog: true };
       }
@@ -217,15 +228,18 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
     case "created":
-      return { state: { ...state, composing: false, layer: null, trail: null, wide: false }, focus: action.id };
+      return { state: { ...state, composing: false, layer: null, trail: null, wide: false }, focus: action.id, focusOn: { at: "card", id: action.id } };
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
-      return { state: { ...state, query: withLabel(queryOn(state, state.chosenTeam), action.label), queryTeam: state.chosenTeam } };
+      return {
+        state: { ...state, query: withLabel(queryOn(state, state.chosenTeam), action.label), queryTeam: state.chosenTeam },
+        ...(action.from === "filter" && { focusOn: { at: "filter" } }),
+      };
     case "askRestore":
       return { state: { ...state, restoring: true } };
     case "cancelRestore":
-      return { state: { ...state, restoring: false } };
+      return { state: { ...state, restoring: false }, focusOn: { at: "opener" } };
     case "confirmRestore":
       // Only a confirm that is up says yes.
       return state.restoring ? { state: { ...state, restoring: false }, restore: true } : { state };

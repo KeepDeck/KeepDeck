@@ -115,6 +115,7 @@ export const DIALOG_WORDS = {
   dismiss: "Dismiss",
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
+  list: "The team's tasks",
   /** The open task's two window buttons, as their tips say them: what the
    * press does, then the keys that need no button. */
   wideTip: (wide: boolean) => `${wide ? "Collapse" : "Expand"} — ${WALK_HINT}`,

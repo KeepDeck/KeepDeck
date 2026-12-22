@@ -54,6 +54,9 @@ function drawn(
         onSelect: vi.fn(),
         onFold: vi.fn(),
         onLabel: vi.fn(),
+        covered: false,
+        focusRow: null,
+        onRowFocused: vi.fn(),
         ...handlers,
       }),
     ),
@@ -226,5 +229,16 @@ describe("TaskList", () => {
     expect(fold.closest(".tasks__row-open")).toBeNull();
     act(() => fold.click());
     expect(onFoldEpic).toHaveBeenCalledWith("uid-epic");
+  });
+
+  it("is a list for a reader, its groups headings around their folds; under a panel only what stays in sight is a Tab stop", () => {
+    drawn(waiting());
+    const list = present(host.querySelector("ul"), "the list");
+    expect([list.getAttribute("role"), list.getAttribute("aria-label")]).toEqual(["list", "The team's tasks"]);
+    expect([...list.querySelectorAll("li > h3 > button")].map((heading) => heading.className.split(" ")[0])).toEqual(Array(7).fill("tasks__group"));
+    const stops = () => [...list.querySelectorAll<HTMLElement>(".tasks__row button")].filter((button) => button.tabIndex >= 0).map((button) => button.className.split(" ")[0]);
+    expect(new Set(stops()).size).toBeGreaterThan(1);
+    drawn(waiting(), { covered: true });
+    expect(new Set(stops())).toEqual(new Set(["tasks__row-open"]));
   });
 });

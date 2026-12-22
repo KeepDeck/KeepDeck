@@ -173,7 +173,7 @@ function WorkspaceBoard({
 
   return (
     <ModalOverlay>
-      <div ref={surface} className={view.className} role="dialog" aria-modal="true" aria-label={DIALOG_WORDS.title}>
+      <div ref={surface} className={view.className} role="dialog" aria-modal="true" aria-label={DIALOG_WORDS.title} onKeyDown={board.onTab}>
         {/* The task in flight: the SAME row, drawn by the same component
             from the same view at the same width, under the point where it
             was gripped — the list's own copy stays put, dimmed, until the
@@ -206,7 +206,7 @@ function WorkspaceBoard({
                 )}
                 {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
                 {board.filters.label && (
-                  <Button size="sm" pressed className="tasks__filter" label={board.filters.label.clear} onClick={() => board.pickLabel(null)}>
+                  <Button size="sm" pressed className="tasks__filter" label={board.filters.label.clear} onClick={() => board.filterBy(null)}>
                     <span className="kd-one-line">{board.filters.label.text}</span>
                   </Button>
                 )}
@@ -224,7 +224,7 @@ function WorkspaceBoard({
                 {DIALOG_WORDS.newTask}
               </Button>
             )}
-            <CloseButton label={DIALOG_WORDS.close} onClick={onClose} autoFocus />
+            <CloseButton label={DIALOG_WORDS.close} onClick={onClose} />
           </div>
         </div>
 
@@ -274,6 +274,9 @@ function WorkspaceBoard({
                   onLabel={board.pickLabel}
                   onPress={board.pressRow}
                   onHover={board.hoverGroup}
+                  covered={view.rowsCovered}
+                  focusRow={board.rowFocus}
+                  onRowFocused={board.onRowFocused}
                 />
               </div>
             )}
@@ -297,7 +300,7 @@ function WorkspaceBoard({
           <PickWindow
             view={board.filterPick}
             onPick={(label) => {
-              board.pickLabel(label);
+              board.filterBy(label);
               return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}

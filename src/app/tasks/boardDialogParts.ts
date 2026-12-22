@@ -166,6 +166,7 @@ export function useRowWalk(
       // The press says more than the target only from inside it: one gone
       // from the page, or left by the focus, says nothing.
       const at = event.target instanceof Node && event.target.contains(pressed.current) ? pressed.current : event.target;
+      const inCard = at instanceof Element && at.closest(".tasks__detail") !== null;
       const step = rowStepOf({
         code: event.code,
         metaKey: event.metaKey,
@@ -173,13 +174,13 @@ export function useRowWalk(
         altKey: event.altKey,
         inField: isTypingTarget(event.target),
         taken: event.defaultPrevented || isOpenPickerTarget(at),
-        inCard: at instanceof Element && at.closest(".tasks__detail") !== null,
+        inCard,
       });
       if (step === null) return;
       const next = stepRow(listItems, openId, step);
       if (next === null) return;
       event.preventDefault();
-      run({ type: "row", id: next, open: null });
+      run({ type: "row", id: next, open: null, ...(inCard && { from: "card" }) });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

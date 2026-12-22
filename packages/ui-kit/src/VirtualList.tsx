@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { marksOf, type ChangeMarks } from "./listMotion";
 import { foldSpacer } from "./foldMotion";
+import type { FocusHow } from "./focusShown";
 import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pinAfterScroll } from "./followEnd";
 import { useFoldMotion } from "./useFoldMotion";
 import { useFocusHandoff } from "./useFocusHandoff";
@@ -55,6 +56,12 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * may be taller than the view and is read from its first line. Absent,
    * the list scrolls just enough. */
   revealAt?: "start";
+  /** The item to give the keyboard: revealed, and focused once it is
+   * mounted — on its control marked `data-item-focus`, else its first. A
+   * new object is a new ask; `onItemFocused` says it was carried out, or
+   * that the item is not in the list, and the consumer takes it back. */
+  focusItem?: { key: string; how: FocusHow } | null;
+  onItemFocused?: () => void;
   /** A heading pinned over the list's top edge, drawn from the first row
    * in view — a grouped list's "which group am I in". Items are placed
    * absolutely, so CSS `position: sticky` cannot reach one of them; this
@@ -142,6 +149,8 @@ export function VirtualList<T>({
   revealKey = null,
   revealNth,
   revealAt,
+  focusItem = null,
+  onItemFocused,
   sticky,
   easeKey,
   spacer,
@@ -207,6 +216,11 @@ export function VirtualList<T>({
     }
   }, [revealKey, revealNth]);
 
+  useFocusItem(scrollRef, focusItem, items, itemKey, onItemFocused, (index) => {
+    fold.settle();
+    reveal(index);
+  });
+
   const frame = fold.frame;
   const pinned = usePinnedHeading(
     scrollRef,
@@ -223,6 +237,8 @@ export function VirtualList<T>({
   // announced.
   const named = { role, "aria-label": ariaLabel, id };
   const spacerIsList = Spacer === "ul";
+  // Only the rows in view are on the page: each says its place in the whole.
+  const placeOf = (index: number) => (Item === "li" ? { "aria-posinset": index + 1, "aria-setsize": items.length } : {});
   return (
     // Focusable by script only — the handoff's landing, never a Tab stop.
     <div
@@ -259,7 +275,7 @@ export function VirtualList<T>({
             ...frame.rows
               .filter((row) => row.box === null)
               .map((row) => (
-                <Item key={row.key} ref={rowWindow.measure} data-index={row.index} className={item?.className} style={placed(row.top)}>
+                <Item key={row.key} ref={rowWindow.measure} data-index={row.index} {...placeOf(row.index)} className={item?.className} style={placed(row.top)}>
                   <RowContent item={items[row.index]} index={row.index} render={render} />
                 </Item>
               )),
@@ -272,7 +288,7 @@ export function VirtualList<T>({
                 {frame.rows
                   .filter((row) => row.box === box.segment)
                   .map((row) => (
-                    <Item key={row.key} ref={rowWindow.measure} data-index={row.index} className={item?.className} style={placed(row.top)}>
+                    <Item key={row.key} ref={rowWindow.measure} data-index={row.index} {...placeOf(row.index)} className={item?.className} style={placed(row.top)}>
                       <RowContent item={items[row.index]} index={row.index} render={render} />
                     </Item>
                   ))}
@@ -294,7 +310,7 @@ export function VirtualList<T>({
           ]
         ) : (
           rowWindow.items.map((slot) => (
-            <Item key={slot.key} ref={rowWindow.measure} data-index={slot.index} className={item?.className} style={placed(slot.start)}>
+            <Item key={slot.key} ref={rowWindow.measure} data-index={slot.index} {...placeOf(slot.index)} className={item?.className} style={placed(slot.start)}>
               <RowContent item={items[slot.index]} index={slot.index} render={render} />
             </Item>
           ))
@@ -362,6 +378,34 @@ function useFollowEnd<T>(
     // event, before the handler hears it, and a commit writing it would
     // hide the very move up the handler is there to see.
     stand(footAfter({ pinned: pinned.current, readAtFoot: atListFoot(box) }));
+  });
+}
+
+/** `focusItem` carried out: the item revealed once per ask, and its control
+ * focused at the first commit that has it — the window mounts a row far away
+ * only after the scroll. */
+function useFocusItem<T>(
+  scrollRef: RefObject<HTMLElement | null>,
+  ask: { key: string; how: FocusHow } | null,
+  items: readonly T[],
+  itemKey: (item: T) => string,
+  onDone: (() => void) | undefined,
+  reveal: (index: number) => void,
+) {
+  const revealed = useRef<typeof ask>(null);
+  useLayoutEffect(() => {
+    if (ask === null) return;
+    const index = items.findIndex((item) => itemKey(item) === ask.key);
+    if (index < 0) return onDone?.();
+    if (revealed.current !== ask) {
+      revealed.current = ask;
+      reveal(index);
+    }
+    const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
+    const control = row?.querySelector<HTMLElement>("[data-item-focus]") ?? row?.querySelector<HTMLElement>("button, a[href]");
+    if (!control) return;
+    control.focus({ ...ask.how, preventScroll: true });
+    onDone?.();
   });
 }
 

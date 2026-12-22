@@ -6,12 +6,14 @@ import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
+import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
 import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  DIALOG_WORDS,
   headingNote,
   isListHeading,
   listHeadingDropClassName,
@@ -56,11 +58,17 @@ interface TaskListProps {
    * it, and only that, eases the list and holds the folded row in place
    * (VirtualList easeKey). Only the person's folds write it. */
   folds: unknown;
+  /** A panel lies over the rows' ends: their labels and signs are no Tab
+   * stops. */
+  covered: boolean;
+  /** The row to give the keyboard; `onRowFocused` once it has it. */
+  focusRow: { key: string; how: FocusHow } | null;
+  onRowFocused(): void;
 }
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover }: TaskListProps) {
+export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -75,8 +83,15 @@ export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, on
       itemKey={listItemKey}
       estimate={listItemEstimate}
       className="tasks__list"
-      item={{ className: "tasks__list-item" }}
+      // A list for a reader: Safari takes a list's role from one with no
+      // marks, so it is said.
+      spacer={{ as: "ul", className: "tasks__list-rows" }}
+      item={{ as: "li", className: "tasks__list-item" }}
+      role="list"
+      ariaLabel={DIALOG_WORDS.list}
       revealKey={openId}
+      focusItem={focusRow}
+      onItemFocused={onRowFocused}
       easeKey={folds}
       sticky={{
         className: "tasks__list-pinned",
@@ -137,6 +152,7 @@ export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, on
               }}
               onLabel={onLabel}
               onSelect={onSelect}
+              covered={covered}
             />
           </div>
         )
@@ -163,22 +179,25 @@ function GroupHeading({
   onPointerLeave?(): void;
   onPointerUp?(): void;
 }) {
+  // A heading for a reader; the pinned one is a picture of it.
+  const Box = pinned ? "div" : "h3";
   return (
-    <button
-      type="button"
-      {...drop}
-      className={className}
-      aria-expanded={pinned ? undefined : !heading.folded}
-      aria-hidden={pinned || undefined}
-      tabIndex={pinned ? -1 : undefined}
-      onClick={() => onFold(heading.status)}
-    >
-      <DisclosureChevron open={!heading.folded} />
-      <StatusRing {...heading.ring} />
-      <span className="tasks__group-label">{heading.label}</span>
-      <span className="tasks__group-count">{heading.count}</span>
-      {note !== null && <span className="tasks__group-note kd-one-line">{note}</span>}
-    </button>
+    <Box className="tasks__group-box" {...drop}>
+      <button
+        type="button"
+        className={className}
+        aria-expanded={pinned ? undefined : !heading.folded}
+        aria-hidden={pinned || undefined}
+        tabIndex={pinned ? -1 : undefined}
+        onClick={() => onFold(heading.status)}
+      >
+        <DisclosureChevron open={!heading.folded} />
+        <StatusRing {...heading.ring} />
+        <span className="tasks__group-label">{heading.label}</span>
+        <span className="tasks__group-count">{heading.count}</span>
+        {note !== null && <span className="tasks__group-note kd-one-line">{note}</span>}
+      </button>
+    </Box>
   );
 }
 
@@ -222,6 +241,7 @@ export function TaskRowLine({
   open,
   onLabel,
   onSelect,
+  covered = false,
 }: {
   line: TaskRowView;
   /** The row's own control — absent on the ghost, a picture. */
@@ -232,7 +252,10 @@ export function TaskRowLine({
   };
   onLabel?(label: string): void;
   onSelect?(id: string): void;
+  /** Its labels and signs lie under a panel. */
+  covered?: boolean;
 }) {
+  const tabIndex = covered ? -1 : undefined;
   const head = (
     <>
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
@@ -250,6 +273,7 @@ export function TaskRowLine({
         <button
           type="button"
           className="tasks__row-open"
+          data-item-focus
           aria-pressed={open.pressed}
           onPointerDown={open.onPointerDown}
           onClick={open.onClick}
@@ -263,7 +287,7 @@ export function TaskRowLine({
         <span className="tasks__row-labels">
           {line.labels.map(({ name, className }) =>
             onLabel ? (
-              <button key={name} type="button" className={className} title={name} aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
+              <button key={name} type="button" tabIndex={tabIndex} className={className} title={name} aria-label={QUERY_WORDS.pickLabel(name)} onClick={() => onLabel(name)}>
                 <span className="kd-one-line">{name}</span>
               </button>
             ) : (
@@ -281,6 +305,7 @@ export function TaskRowLine({
             ariaLabel={line.moreLabels.label}
             title={line.moreLabels.label}
             size="sm"
+            untabbed={covered}
             actions={line.moreLabels.names.map((name) => ({ id: name, label: name, onSelect: () => onLabel(name) }))}
           >
             {line.moreLabels.text}
@@ -291,7 +316,7 @@ export function TaskRowLine({
       {line.blockerSigns.map((sign) =>
         onSelect ? (
           <Tooltip key={sign.kind} className="tasks__row-control" tip={<TipLines lines={[sign.tip.head, ...sign.tip.lines]} />} delayMs={BAR_TIP_DELAY_MS}>
-            <button type="button" className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
+            <button type="button" tabIndex={tabIndex} className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
               <BlockerSignFace sign={sign} />
             </button>
           </Tooltip>
