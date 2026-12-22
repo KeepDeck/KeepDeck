@@ -947,7 +947,7 @@ export async function startDeck(
 
   return {
     runtime,
-    usage: pageUsage(host, runtime, usageLedger.status),
+    usage: pageUsage(host, runtime, usageLedger),
     stub,
     slot: (paneId) => sessions.paneSessionState(paneId).kind,
     phase(paneId) {

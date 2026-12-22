@@ -41,6 +41,9 @@ export type BookedTeam = { kind: "member"; name: string; source: "recorded" | "j
 export interface PageUsage {
   /** Whether the page heard that the history kept before it started is in. */
   historyIn(): boolean;
+  /** The state of the figures the page heard of last; higher with every later
+   * one. */
+  rev(): number;
   /** Whether the page was told that usage cannot be saved at the moment. */
   savingFails(): boolean;
   /** What is booked of `sessionId`; no calls and no tokens for a session with
@@ -62,7 +65,7 @@ const CLASSES = ["input", "cacheRead", "cacheWrite", "cacheWrite1h", "output", "
 export function pageUsage(
   host: Host,
   runtime: Pick<AppRuntime, "limits">,
-  ledger: () => LedgerStatus | null,
+  ledger: { status(): LedgerStatus | null; rev(): number },
 ): PageUsage {
   const stands = (agent: string, which: WhichWindow): WindowStands | null => {
     const account = runtime.limits.getSnapshot()?.agents.find((known) => known.agent === agent)?.account;
@@ -77,10 +80,11 @@ export function pageUsage(
   };
   return {
     historyIn: () => {
-      const status = ledger();
+      const status = ledger.status();
       return status !== null && !status.loading && status.trouble === null;
     },
-    savingFails: () => (ledger()?.trouble ?? null) !== null,
+    rev: () => ledger.rev(),
+    savingFails: () => (ledger.status()?.trouble ?? null) !== null,
     spent(sessionId) {
       const spent: Spent = { calls: 0 };
       for (const { calls, tokens } of bookedOf(host.home, sessionId)) {

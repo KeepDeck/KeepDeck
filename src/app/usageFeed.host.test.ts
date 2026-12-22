@@ -52,8 +52,10 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
 
   it("asks nothing while no screen is open, and has what was booked meanwhile when one opens", async () => {
     const { look, calls, tokens } = await withAgent();
+    const before = deck?.usage.rev() ?? 0;
     await calls("a", 100);
     await until("the call is booked", () => (deck?.usage.latest() ?? 0) > 0);
+    await until("the page heard of new figures", () => (deck?.usage.rev() ?? 0) > before);
     expect(callsOf(host(), "usage_ask")).toEqual([]);
     look(7);
     await until("it is in the figures", () => tokens() === 100);
@@ -183,14 +185,14 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
   });
 
   it("asks again when the answer no longer holds, though nothing is booked", async () => {
-    const { look, calls, tokens } = await withAgent();
+    const { look, calls, tokens, feed } = await withAgent();
     look(7);
     await until("the first answer is in", () => tokens() === 0);
     // A call from a clock that runs ahead: booked now, and counted once its
     // time has come.
     const at = Date.now() + 6_000;
     await calls("ahead", 100, at);
-    await until("it is booked", () => (deck?.usage.latest() ?? 0) >= at);
+    await until("the figures shown know of it", () => feed.getSnapshot("overview").reply?.holdsUntil === at);
     expect(tokens()).toBe(0);
     const mark = host().tape.length;
     await until("its time has come", () => tokens() === 100);

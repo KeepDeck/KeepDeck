@@ -358,7 +358,7 @@ describe("how the ledger stands", () => {
     });
     const ledger = createUsageLedger(subscribe);
     void ledger.init();
-    const changed = vi.fn();
+    const changed = vi.fn(() => ledger.rev());
     ledger.subscribe(changed);
     const tell = (status = statusOf(), rev = 1) => say({ kind: "ledger", status, rev });
     return { ledger, subscribe, changed, tell, ask: (ask: UsageAsk) => say(ask) };
@@ -398,10 +398,10 @@ describe("how the ledger stands", () => {
   });
 
   it("tells of new figures also when it stands as it did", () => {
-    const { ledger, changed, tell } = heardLedger();
+    const { changed, tell } = heardLedger();
     tell(statusOf(), 4);
     tell(statusOf(), 5);
-    expect([ledger.rev(), changed.mock.calls.length]).toEqual([5, 2]);
+    expect(changed.mock.results.map(({ value }) => value), "which it has by then").toEqual([4, 5]);
   });
 
   it("hands on what the user is to be told, which is nothing new of the ledger", () => {
