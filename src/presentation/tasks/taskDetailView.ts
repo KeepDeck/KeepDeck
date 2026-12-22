@@ -12,7 +12,7 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { taskByKey, type HeldBoard } from "./boardView";
+import { headsOf, type HeldBoard } from "./boardView";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -490,15 +490,6 @@ export function taskDetailViewOf(
 
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
-
-/** The heads of the tasks `keys` name, each found on `board`; a key it
- * does not hold names none. */
-function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
-  return keys.flatMap((key) => {
-    const found = taskByKey(board, key);
-    return found ? [found.head] : [];
-  });
-}
 
 /** The tasks under `epic`, in its team's queue — one the queue does not
  * name after those it does. */

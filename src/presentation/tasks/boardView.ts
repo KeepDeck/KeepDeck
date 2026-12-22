@@ -9,6 +9,7 @@ import type { Delta } from "../../ipc/generated/tasks/Delta";
 import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { TeamFacts } from "../../ipc/generated/tasks/TeamFacts";
 
@@ -75,4 +76,13 @@ export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
     byKey.set(board, keys);
   }
   return keys.get(key);
+}
+
+/** The heads of the tasks `keys` name, each found on `board`; a key it
+ * does not hold names none. */
+export function headsOf(board: HeldBoard, keys: readonly string[]): TaskHead[] {
+  return keys.flatMap((key) => {
+    const found = taskByKey(board, key);
+    return found ? [found.head] : [];
+  });
 }
