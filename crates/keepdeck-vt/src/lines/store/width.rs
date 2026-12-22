@@ -3,8 +3,7 @@
 
 use std::ops::Range;
 
-use super::read::geometry_need;
-use super::{body, LineStore, Need};
+use super::{LineStore, Need};
 
 impl LineStore {
     /// Lays the held lines out at `width` from now on, whatever memory lacks:
@@ -51,16 +50,7 @@ impl LineStore {
                 rows
             }
             None => {
-                // Forms read for a frame stay as fresh as they are.
-                let lines = self.lines_from(
-                    block,
-                    width,
-                    || {
-                        let shapes = self.cache.peek_shapes(block.made);
-                        shapes.ok_or_else(|| geometry_need(block))
-                    },
-                    || body::peek(&self.cache, block),
-                )?;
+                let lines = self.lines_at(block, width)?;
                 if simple {
                     let rows = lines.map(|(_, rows)| u64::from(rows)).sum();
                     self.blocks[at].lay_sum(width, rows, !trimmed);

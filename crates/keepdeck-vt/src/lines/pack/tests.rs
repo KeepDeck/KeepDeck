@@ -156,25 +156,24 @@ fn without_protection_the_oldest_body_still_leaves_first() {
     assert_eq!(cache.bodies.len(), CACHED);
 }
 
-/// A look at kept shapes that is no use — the store's check looks so —
-/// leaves the entry as fresh and as old as it was: the shapes leaving for a
-/// new entry are the ones that would have left without the look. Counted as
-/// a use, the same look takes the entry's freshness and makes it the
-/// oldest used, so it leaves instead.
+/// A look at kept shapes that is no use — the store's check and its reads
+/// look so — leaves the entry as old as it was: the shapes leaving for a new
+/// entry are the ones that would have left without the look. A use makes the
+/// same entry the most recently used, so the next oldest leaves instead.
 #[test]
 fn a_look_at_shapes_that_is_no_use_changes_no_eviction() {
-    type Look = for<'a> fn(&'a Cache, u64) -> Option<&'a [Shape]>;
     let kept = GEOMETRY_CACHED as u64;
-    let looks: [(Look, u64); 2] = [(Cache::peek_shapes, 1), (Cache::shapes, 0)];
-    for (look, leaves) in looks {
+    for (used, leaves) in [(false, 0), (true, 1)] {
         let mut cache = Cache::default();
         for made in 0..kept {
             cache.keep_shapes(made, shapes());
         }
-        assert!(look(&cache, 0).is_some(), "the shapes are there to look at");
-        for made in 1..kept {
-            assert!(cache.shapes(made).is_some());
-        }
+        let found = if used {
+            cache.shapes(0).is_some()
+        } else {
+            cache.peek_shapes(0).is_some()
+        };
+        assert!(found, "the shapes are there to look at");
         cache.keep_shapes(9, shapes());
         for made in (0..kept).chain([9]) {
             assert_eq!(

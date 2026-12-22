@@ -9,7 +9,6 @@
 //! is never given to another, so a result that comes back late is right for
 //! its block, or for no block at all.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use super::block::{BlockView, Builder};
@@ -146,38 +145,27 @@ struct Body {
     shapes: Option<Box<[Shape]>>,
 }
 
-/// One verified geometry entry kept without a body, by its block serial and
-/// ordered by last use. A freshly installed entry is protected from LRU
-/// eviction until its first `shapes` hit or until the entry leaves the
-/// cache: only another fresh one takes its place.
+/// The verified shapes kept for a block without a body.
 struct GeometryEntry {
     made: u64,
     shapes: Box<[Shape]>,
-    used: Cell<u64>,
-    fresh: Cell<bool>,
 }
 
 /// The unpacked bodies of the blocks read last, by their blocks' serials,
-/// and the shapes read without one.
+/// and the shapes read without one. A reader that only looks changes neither
+/// order: all that does takes the cache as its own to change.
+#[derive(Default)]
 pub(super) struct Cache {
     /// The least recently used first.
     bodies: Vec<Body>,
     /// The block whose body came from disk last: its body, always here with
     /// its shapes, does not leave for another.
     protected: Option<u64>,
+    /// The least recently used first.
     geometry: Vec<GeometryEntry>,
-    clock: Cell<u64>,
-}
-
-impl Default for Cache {
-    fn default() -> Self {
-        Self {
-            bodies: Vec::new(),
-            protected: None,
-            geometry: Vec::new(),
-            clock: Cell::new(0),
-        }
-    }
+    /// The block whose shapes came from disk alone last, while they are kept
+    /// in `geometry`: they do not leave for those of a body that left.
+    awaited: Option<u64>,
 }
 
 impl Cache {
@@ -191,8 +179,7 @@ impl Cache {
     }
 
     /// Makes room for one body: the least recently used unprotected one
-    /// leaves past four, its shapes staying as long as no fresh ones have to
-    /// leave for them.
+    /// leaves past four, its shapes staying without it.
     fn evict_unprotected(&mut self) {
         if self.bodies.len() < CACHED {
             return;
@@ -204,7 +191,7 @@ impl Cache {
             .expect("one of four bodies is unprotected");
         let Body { made, shapes, .. } = self.bodies.remove(at);
         if let Some(shapes) = shapes {
-            self.insert_geometry(made, shapes, false);
+            self.insert_geometry(made, shapes);
         }
     }
 
@@ -260,41 +247,23 @@ impl Cache {
         });
     }
 
-    fn tick(&self) -> u64 {
-        let next = self.clock.get().wrapping_add(1);
-        self.clock.set(next);
-        next
-    }
-
     fn remove_geometry(&mut self, made: u64) {
         self.geometry.retain(|entry| entry.made != made);
     }
 
-    /// Keeps `shapes` without a body, the least recently used entry leaving
-    /// past four, a fresh one last. Those not `fresh` are dropped when only
-    /// fresh ones could leave for them.
-    fn insert_geometry(&mut self, made: u64, shapes: Box<[Shape]>, fresh: bool) {
+    /// Keeps `shapes` without a body as the most recently used, the least
+    /// recently used not awaited leaving past four.
+    fn insert_geometry(&mut self, made: u64, shapes: Box<[Shape]>) {
         self.remove_geometry(made);
-        while self.geometry.len() >= GEOMETRY_CACHED {
-            let (victim, awaited) = self
+        if self.geometry.len() >= GEOMETRY_CACHED {
+            let at = self
                 .geometry
                 .iter()
-                .enumerate()
-                .min_by_key(|(_, entry)| (entry.fresh.get(), entry.used.get()))
-                .map(|(at, entry)| (at, entry.fresh.get()))
-                .expect("a full geometry cache has an eviction victim");
-            if awaited && !fresh {
-                return;
-            }
-            self.geometry.remove(victim);
+                .position(|entry| self.awaited != Some(entry.made))
+                .expect("one of four geometry entries is not awaited");
+            self.geometry.remove(at);
         }
-        let used = self.tick();
-        self.geometry.push(GeometryEntry {
-            made,
-            shapes,
-            used: Cell::new(used),
-            fresh: Cell::new(fresh),
-        });
+        self.geometry.push(GeometryEntry { made, shapes });
     }
 
     /// The shapes kept with block `made`'s body.
@@ -303,19 +272,18 @@ impl Cache {
     }
 
     /// Verified shapes for block `made`, from its body when they came with
-    /// it or from the bounded geometry cache.
-    pub(super) fn shapes(&self, made: u64) -> Option<&[Shape]> {
-        if let Some(shapes) = self.body_shapes(made) {
-            return Some(shapes);
+    /// it or from the bounded geometry cache, where they become the most
+    /// recently used.
+    pub(super) fn shapes(&mut self, made: u64) -> Option<&[Shape]> {
+        if self.body_shapes(made).is_none() {
+            let at = self.geometry.iter().position(|entry| entry.made == made)?;
+            self.geometry[at..].rotate_left(1);
         }
-        let entry = self.geometry.iter().find(|entry| entry.made == made)?;
-        entry.fresh.set(false);
-        entry.used.set(self.tick());
-        Some(entry.shapes.as_ref())
+        self.peek_shapes(made)
     }
 
-    /// The same shapes without counting as a use: a fresh entry stays
-    /// protected for the read that asked for it.
+    /// The same shapes without counting as a use: what leaves next stays as
+    /// it was.
     pub(super) fn peek_shapes(&self, made: u64) -> Option<&[Shape]> {
         self.body_shapes(made).or_else(|| {
             self.geometry
@@ -326,14 +294,15 @@ impl Cache {
     }
 
     /// Keeps verified geometry shapes for block `made` without touching any
-    /// cached body; a body that has its shapes needs no others. A replacement
-    /// clears the old entry's freshness before the new entry is protected.
+    /// cached body, awaited in place of the ones before, which may leave for
+    /// them; a body that has its shapes needs no others.
     pub(super) fn keep_shapes(&mut self, made: u64, shapes: Box<[Shape]>) {
         self.remove_geometry(made);
-        if self.body_shapes(made).is_some() {
-            return;
+        let apart = self.body_shapes(made).is_none();
+        self.awaited = apart.then_some(made);
+        if apart {
+            self.insert_geometry(made, shapes);
         }
-        self.insert_geometry(made, shapes, true);
     }
 
     /// The cached body for `made` and its shapes, only together: none for a
@@ -368,6 +337,9 @@ impl Cache {
         self.remove_geometry(made);
         if self.protected == Some(made) {
             self.protected = None;
+        }
+        if self.awaited == Some(made) {
+            self.awaited = None;
         }
     }
 }

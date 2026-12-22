@@ -108,7 +108,7 @@ impl LinesAt<'_> {
     }
 }
 
-pub(super) fn geometry_need(block: &Block) -> Need {
+fn geometry_need(block: &Block) -> Need {
     Need::geometry(
         block
             .recorded_reserve()
@@ -199,7 +199,7 @@ impl LineStore {
     }
 
     /// Sums `block`'s held rows at `width`, reading its body only when it
-    /// holds a unit, and its protected forms when a Simple record is
+    /// holds a unit, and the forms kept for it when a Simple record is
     /// narrower than its `max_cells`.
     pub(super) fn count_block(&self, block: &Block, width: usize) -> Result<u64, Need> {
         self.count_to(block, block.end, width)
@@ -250,8 +250,8 @@ impl LineStore {
     /// at the block's width; at another laid out from the header, and from
     /// the body — read once, around the cache — for a line with a unit.
     /// Simple geometry uses one row at `width >= max_cells`, and otherwise
-    /// the protected forms for its original line indices.
-    fn lines_at<'a>(
+    /// the forms kept for its original line indices. The cache keeps its order.
+    pub(super) fn lines_at<'a>(
         &'a self,
         block: &'a Block,
         width: usize,
@@ -261,7 +261,7 @@ impl LineStore {
             width,
             || {
                 self.cache
-                    .shapes(block.made)
+                    .peek_shapes(block.made)
                     .ok_or_else(|| geometry_need(block))
             },
             || body::peek(&self.cache, block),
@@ -286,7 +286,7 @@ impl LineStore {
 
     /// `block`'s lines at `width`, its forms or its body asked for only
     /// when their rows take them.
-    pub(super) fn lines_from<'a, E>(
+    fn lines_from<'a, E>(
         &'a self,
         block: &'a Block,
         width: usize,
@@ -628,7 +628,7 @@ impl LineStore {
     /// geometry missing to tell its shape.
     pub(super) fn prefix(&self, block: &Block, index: usize) -> Result<LinePrefix, Need> {
         let shape = if block.simple_max_cells().is_some() {
-            let shapes = self.cache.shapes(block.made);
+            let shapes = self.cache.peek_shapes(block.made);
             shapes.ok_or_else(|| geometry_need(block))?[index]
         } else {
             block.shape(index)
