@@ -35,6 +35,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
   foundByKey,
   openedClosedOn,
+  isQuery,
   narrows,
   nothingFoundOf,
   searchNotes,
@@ -383,8 +384,8 @@ export function useBoardDialog(
   const query = queryOn(screen, listKey);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
-  // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const openedClosed = openedClosedOn(screen, listKey);
+  // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
   const { by, epics: foldedParents } = boardFolds;
@@ -398,8 +399,12 @@ export function useBoardDialog(
     [posture.folded, foldedParents, openedClosed, screen.queryFoldTurns],
   );
   /** The task the list `key` starts at. One narrowed is of all its tasks: what
-   * was chosen waits until the query goes. */
-  const topOf = (key: string | null) => (held === null || by === "status" || (key === listKey && narrowed) ? null : topOn(screen, key, held));
+   * was chosen waits until the query goes. The list on screen is narrowed once
+   * its search is answered; another has no answer yet, so its query says. */
+  const topOf = (key: string | null) => {
+    if (held === null || by === "status") return null;
+    return (key === listKey ? narrowed : isQuery(queryOn(screen, key))) ? null : topOn(screen, key, held);
+  };
   const top = topOf(listKey);
   const listedAs = listKey === null ? null : listName(listKey, by, top?.head.uid ?? null);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);

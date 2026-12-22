@@ -7,6 +7,7 @@ import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { TasksBy } from "../../domain/deck";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
@@ -64,6 +65,8 @@ let host: HTMLDivElement;
 let root: Root;
 let shown: BoardDialog | null;
 let focus: TaskFocus | null;
+/** What the list is grouped by. */
+let by: TasksBy;
 /** Task `taskId` of the workspace the dialog is shown first. */
 const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 /** Every frame the hook rendered: its open task and that task's brief. */
@@ -75,6 +78,7 @@ beforeEach(() => {
   root = createRoot(host);
   shown = null;
   focus = null;
+  by = "status";
   frames = [];
 });
 afterEach(() => {
@@ -147,7 +151,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       panes,
       1_000,
       artifactReads,
-      { by: "status", onBy: vi.fn(), epics: [], onEpics: vi.fn(), groups: {}, onGroups },
+      { by, onBy: vi.fn(), epics: [], onEpics: vi.fn(), groups: {}, onGroups },
       { uids: [], onChange: vi.fn() },
       { current: null },
     );
@@ -208,6 +212,61 @@ describe("the board dialog over the feed", () => {
     act(() => feed.switched(true));
     expect(opens).toEqual([WS]);
     await settle();
+  });
+
+  describe("the place in the list a task is come back to", () => {
+    const place = { key: "task-2", by: 3, group: null, top: 340 };
+    /** The board at 1@9, and task-3 of another team. */
+    const opened = () => {
+      by = "parent";
+      const rig = mounted();
+      act(() => rig.feed.switched(true));
+      const message = shownAt(1, 9);
+      if (message.kind !== "board" || message.stage.kind !== "ready") throw new Error("a ready board at 1@9");
+      const { board } = message.stage;
+      const [one] = board.tasks;
+      const theirs = { ...one, head: { ...one.head, id: "task-3", uid: "uid-3", teamId: "team-2" } };
+      rig.send({ ...message, stage: { ...message.stage, board: { ...board, tasks: [...board.tasks, theirs] } } });
+      return rig;
+    };
+    const open = (id: string) => act(() => dialog().openTask(id));
+    const walk = (step: "back" | "forward") => act(() => dialog().walk(step));
+
+    it("is the one it was left at in the same list, and none in one of another top or view", async () => {
+      const { render } = opened();
+      act(() => dialog().startAt("uid-1"));
+      open("task-1");
+      act(() => dialog().onListPlace(place));
+      open("task-2");
+      walk("back");
+      expect([dialog().openId, dialog().returned?.list]).toEqual(["task-1", place]);
+      walk("forward");
+      act(() => dialog().startAt("uid-4"));
+      walk("back");
+      expect([dialog().openId, dialog().returned?.list]).toEqual(["task-1", null]);
+      // Of all the tasks in either view.
+      act(() => dialog().goUp(null));
+      act(() => dialog().onListPlace(place));
+      open("task-2");
+      by = "status";
+      render();
+      walk("back");
+      expect([dialog().openId, dialog().returned?.list]).toEqual(["task-1", null]);
+      await settle();
+    });
+
+    it("is found again from another team's list, in one narrowed over its top", async () => {
+      opened();
+      act(() => dialog().startAt("uid-1"));
+      act(() => dialog().pickLabel("docs"));
+      open("task-1");
+      act(() => dialog().onListPlace(place));
+      open("task-3");
+      expect(dialog().listKey).toBe("team-2");
+      walk("back");
+      expect([dialog().listKey, dialog().returned?.list]).toEqual(["team-1", place]);
+      await settle();
+    });
   });
 
   it("keeps the board and its open card when the team chosen is gone", async () => {
